@@ -1,8 +1,6 @@
 """The built-in IdP's secrets are sealed to its account in the platform's
 project only (finding D10)."""
 
-from collections.abc import Iterator
-
 import pytest
 from naas_abi_core.engine.call_context import CallContext, Principal
 from naas_abi_core.services.iam import modules
@@ -13,15 +11,10 @@ from naas_abi_core.services.secret.adaptors.secret_nats_contract import (
     may_use,
 )
 
-
-@pytest.fixture
-def project() -> Iterator[None]:
-    before = modules.platform_project()
-    yield
-    modules.set_platform_project(before)
+# The project is restored after each test (libs/naas-abi-core/conftest.py).
 
 
-def test_the_idp_is_the_module_of_the_platforms_project_only(project):
+def test_the_idp_is_the_module_of_the_platforms_project_only():
     assert is_idp("idp")
     assert is_idp("module/default/idp")
     assert not is_idp("module/other/idp")
@@ -33,7 +26,7 @@ def test_the_idp_is_the_module_of_the_platforms_project_only(project):
     assert not is_idp("module/default/idp")
 
 
-def test_an_idp_seal_admits_the_platforms_idp_account_only(project):
+def test_an_idp_seal_admits_the_platforms_idp_account_only():
     seal = Seal("abi:secret:secret/idp%2F*", "idp", module_id="idp")
 
     def account(name: str) -> CallContext:

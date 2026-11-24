@@ -2053,7 +2053,9 @@ add a permission.
   (`roles.DELEGATION_SIDS`), which `_derive` keeps out of its broker permissions.
   A module renews its delegation with its own token (same audience, `abi.iam.v1.exchange_token`
   is in `broker.IAM_ALWAYS`), an expired one too, until `abi_since` + 8 hours
-  (`MAX_DELEGATION_SECONDS`); then it is refused. A delegation for a suspended user is
+  (`MAX_DELEGATION_SECONDS`); then it is refused. A renewal also needs the key that signed
+  the token to be current (not retired: a retired key's copy could sign back-dated tokens)
+  and `abi_since` no later than `iat` (audit #904, E6). A delegation for a suspended user is
   refused at issue, and one already issued is denied at the next check.
 - **Scope** (`abi_scope`, `tokens.normalize_scope`): a list of Allow statements (at most
   32, 64 patterns each). An exchange only narrows: the subject's own scope is kept,
@@ -2111,9 +2113,11 @@ iam.broker_permissions(principal, key)  # records from authenticate_key; never c
   bits of entropy), compared in constant time; the key is shown once. The value reaches
   a module as `ABI_SERVICE_KEY`. At most five active per account; `ci/*` keys expire in 90
   days by default, module keys (`module/...`) in a year (by default and at most), personal
-  keys within a year. A module's key is replaced with overlap: create a second key
-  (`abi iam key create`), deploy it, then revoke the first; `abi dev up` makes a fresh one
-  at every start. Keys made before this rule keep the life they had (none). Revocation takes effect at the next
+  keys within a year. A module's key is replaced with overlap: `abi iam key rotate <account>
+  --overlap` makes a second key, deploy it, then revoke the first (the command prints how);
+  `abi dev up` makes a fresh one at every start. The serving engine logs a warning naming
+  each module key that expires within 30 days, at start and every six hours
+  (`engine/key_expiry.py`): for the built-in IdP's, an expired key means nobody signs in. Keys made before this rule keep the life they had (none). Revocation takes effect at the next
   exchange and at the broker within seconds: the engine's connection warden ends
   the key's connections, and the callout refuses them when they reconnect. `rotate_key` gives the new key a fresh default life and, at the
   limit of five, revokes the old key first. `last_used_at` is written at most
@@ -2858,13 +2862,25 @@ write at all. Every subscriber that acts on what it receives drops a message Jet
 server's requests. A module's service key expires in a year, and the built-in IdP's seals admit
 `module/<platform project>/idp` only (`modules.platform_project`, set from
 `nats.discovery.project`).
-*Consequences.* A module can no longer stop the serving engine, keep a new one from starting,
-rewrite discovery, forge an event or a login admission. Changing the `engine` password changes
-the seal key: the lease and the registry written under the old one read as unsealed (an engine
-takes the lease over after one lease period; modules register again at their next renewal), as
-they do once after upgrading from a release that did not seal them. A new core subscriber must
+*Consequences.* A module can no longer make the serving engine step down (SIGTERM), keep a new
+one from starting, rewrite discovery, forge an event or a login admission. It can still flood
+the lease's key with pub acks until every renewal loses its compare-and-swap: the engine then
+fences (stops serving) until the flood ends ("Known limits"). The key is derived from the
+configured `nats.nats_url` (`nats_seal.engine_seal_key`), never from the server a connection
+happens to be on (one it learned has no login in its URL), and a URL that names a login but
+yields none raises rather than give the empty key. Changing the `engine` password changes the
+seal key: the lease and the registry written under the old one read as unsealed (an engine
+takes the lease over after one lease period; modules register again at their next renewal).
+During a rolling upgrade, a holder the release before seals wrote (every `Holder` field, no
+`seal`) is a live engine, as before: a new engine stands by or fails behind it, never takes it
+over; the registry that release wrote reads as empty once (modules register again). A new core subscriber must
 drop `jetstream_answer` messages. The root fix, modules in NATS accounts of their own, is a
-follow-up; "Known limits" lists what it still has to close.
+follow-up; "Known limits" lists what it still has to close. A delegation is renewed only
+while the key that signed it is current: a run quiet across a key's retirement (20 minutes
+after the next key signs, every 30 days) can no longer renew it, whether a job trigger
+waited in its queue or an agent run waited on a person (a confirmation); its calls for the
+person then fail (a delegation that cannot be had is never replaced by the module's own
+rights), and the person starts it again.
 
 **Levels per organisation (#905).**
 *Decision.* A level group is owned by the container whose people it serves (Nexus: each
@@ -2905,8 +2921,8 @@ stay on platform groups that the module keeps in step (Nexus's "Member models").
   Closed by #918: the engine's lease and discovery registry are sealed (`engine/nats_seal.py`, HMAC
   with a key derived from the `engine` login's password): a revision no engine wrote is read as
   silence, never as a holder or a registry, and the next write replaces it, so a module can neither
-  make the serving engine step down nor keep a new one from starting, nor corrupt or rewrite
-  discovery. The auth callout answers only the server's own requests (`$SYS._INBOX.` reply, signed
+  make the serving engine step down (it used to SIGTERM itself) nor keep a new one from starting,
+  nor corrupt or rewrite discovery. The auth callout answers only the server's own requests (`$SYS._INBOX.` reply, signed
   by the server it is connected to); live-event subscribers (SDK `LiveEvents`, core
   `EventService.subscribe` through the bus), the job hosts' event bridges and bus fan-out
   subscribers (SDK and core) drop what JetStream sent (`naas_abi_sdk.messages.jetstream_answer`), and
@@ -2917,7 +2933,10 @@ stay on platform groups that the module keeps in step (Nexus's "Member models").
   `discovery/adapters/secondary/discovery_jetstream_test.py`, `engine/nats_auth_callout_test.py`.
 
   What remains until modules have NATS accounts of their own (their own JetStream, the kernel
-  reached through exports and imports; a follow-up of #904): a pub ack still lands as a message in
+  reached through exports and imports; a follow-up of #904): a sustained flood of pub acks on
+  `$KV.ABI_ENGINE.owner` can make every renewal lose its compare-and-swap (`FORGED_RETRIES` each
+  time), and the engine then fences (stops serving) until the flood ends, without stepping down;
+  a pub ack still lands as a message in
   another topic's queue stream, a fetched message still reaches any other core subscriber (one that
   acts on it without these checks: a new subscriber must drop `jetstream_answer` messages), bus
   messages are not authenticated, and module fetches and acknowledgements still use `$JS.API`

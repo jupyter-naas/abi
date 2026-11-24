@@ -56,9 +56,15 @@ taken over after one lease period all the same), takes the lease from nobody (a 
 writes over it at its next renewal and keeps serving), and is freed by a release. Writes over such
 revisions retry `FORGED_RETRIES` times; a renewal that kept losing to them is no renewal (it may
 fence), never a loss.
+A holder as the release before seals wrote it (every `Holder` field and nothing else, no `seal`)
+is an engine's write too: during a rolling upgrade the old engine still serves, so a new one stands
+by or fails behind it as before. What a module aims at the key never has that shape (a pub ack is
+`{"stream", "seq"}`, an acknowledgement is empty, and a fetched message is stored under its own
+subject).
 *Consequences.* A module can no longer make the serving engine step down (it SIGTERMed itself on
-`on_lost`) nor keep a new engine from starting. A lease written by an engine of an earlier release,
-or under another `engine` password, is unsealed: taken over after one lease period.
+`on_lost`) nor keep a new engine from starting. A sustained flood of pub acks can still make every
+renewal lose and the engine fence until it ends (`services/iam/AGENTS.md`, "Known limits"). A lease
+sealed under another `engine` password is unsealed: taken over after one lease period.
 
 **One serving engine per NATS account, handed over by lease.**
 *Decision.* Kernel subjects carry no project, so two engines on one account would split requests between two copies of
@@ -119,8 +125,10 @@ timestamps, so hosts' clocks are never compared.
 - `JetStreamLease.open(nc, bucket="ABI_ENGINE", seal_key=...)` creates the bucket
   (history 1) on first use. A value is the holder's fields (readable by earlier
   releases) and `seal`, an HMAC over them, the bucket and the key
-  (`nats_seal.seal_text`); `create_engine_ownership` keys it with
-  `nats_seal.engine_seal_key(nc)`, the credentials of the engine's own login. JetStream's "wrong last sequence" maps to `LeaseConflict`, whether
+  (`nats_seal.seal_text`); the engine keys it with `nats_seal.engine_seal_key(nats.nats_url)`,
+  the configured login (`create_engine_ownership(..., seal_key=)`; without one, the login `nc`
+  was configured with, `engine_seal_key_of`, never the server it happens to be on). A holder
+  with no `seal` and every field (the release before seals) reads as sealed. JetStream's "wrong last sequence" maps to `LeaseConflict`, whether
   nats-py raises `KeyWrongLastSequenceError` or `BadRequestError` 10071 (delete).
   `wait_for_change` uses a KV watch. A value it cannot parse, or whose seal does not
   verify, reads as unsealed.

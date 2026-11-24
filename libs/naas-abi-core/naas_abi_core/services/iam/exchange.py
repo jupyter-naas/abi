@@ -239,7 +239,11 @@ class TokenExchanger:
         token = request.subject_token
         try:
             # As of its own issue time: an agent token that expired while its
-            # run was quiet is renewed all the same, until the cap.
+            # run was quiet is renewed all the same, until the cap, as long as
+            # the key that signed it has not retired since (current_key below):
+            # a run quiet across a key's retirement, 20 minutes after the next
+            # key signs (a job trigger queued, an agent waiting on a person),
+            # renews no more.
             at = float(jwt.decode(token, options={"verify_signature": False})["iat"])
         except (jwt.InvalidTokenError, KeyError, TypeError, ValueError) as exc:
             raise InvalidServiceTokenError("not an engine token") from exc

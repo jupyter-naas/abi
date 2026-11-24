@@ -28,7 +28,8 @@ side.
 | `nats_credentials.py` | Where a core process's tokens and JWKS come from: the serving engine's own issuer, or a service key exchanged over NATS |
 | `nats_auth_callout.py` | The broker's auth callout, answered by the serving engine |
 | `nats_nkeys.py` | NATS nkeys and user JWTs for the callout |
-| `nats_seal.py` | Seals on the records the engine keeps in JetStream (lease, discovery registry), keyed by the `engine` login |
+| `nats_seal.py` | Seals on the records the engine keeps in JetStream (lease, discovery registry), keyed by the `engine` login of `nats.nats_url` |
+| `key_expiry.py` | Warns about module service keys expiring within 30 days, at start and every six hours |
 | `nats_broker_control.py` | `abi.broker.v1.*`: the streams, consumers and job messages modules use, written by the engine |
 | `nats_rpc.py`, `nats_dispatch.py`, `nats_tracing.py`, `nats_runtime.py` | The RPC transport (`authenticate_request`), per-primary worker capacity (`DomainRPCDispatcher`), traced micro services, the shared client |
 | `nats_transfer.py`, `nats_overflow.py`, `nats_sessions.py` | Transfer sessions, RPC overflow host, session ownership at a handover |
@@ -212,7 +213,9 @@ login, and `auth`, the callout responder's. There is no shared `abi` or `module`
   reply, signed (`iss`) by the server it names and the responder is connected to. A message a
   module made JetStream deliver there (its own subject, a `$JS.ACK.` reply) or a request any other
   nkey signed is dropped, so no module writes an admission (the warden would kick the wrong
-  connection).
+  connection). The callout assumes one nats-server (every template runs one): a cluster's other
+  servers sign their own requests, which this check drops, so a cluster needs an allowlist of its
+  servers' keys first.
 - **Connections end on IAM changes** (`nats_connection_warden.py`, ADR
   `20261119_kick_connections_on_iam_change`). The engine logs in to the broker's system account
   as `sys`. After an IAM change (made in this process, or the store's revision moving, checked
@@ -360,14 +363,16 @@ request with no verified user is anonymous and denied everywhere.
 **The engine seals what it keeps in JetStream, keyed by its own broker login (#918).**
 *Decision.* Every record a module could make JetStream write a revision of (the ownership lease,
 the discovery registry) carries an HMAC-SHA256 (`nats_seal.py`). The key is derived from the
-credentials of the connection that writes it, the `engine` login: every engine of the account has
-it before it opens a backend, no module does, and it needs no new secret or configuration (the task
-proposed a key in `IAMSecrets`, which the secret service holds: the lease is claimed before any
-backend opens). An unsealed revision is read as no write.
+`engine` login of the configured `nats.nats_url` (`engine_seal_key`): every engine of the account
+has it before it opens a backend, no module does, and it needs no new secret or configuration (the
+task proposed a key in `IAMSecrets`, which the secret service holds: the lease is claimed before any
+backend opens). It is never read from the live connection, which may be reconnecting or on a server
+it learned (no login in that URL). An unsealed revision is read as no write.
 *Consequences.* A broker without a password gives an empty key, where anyone may write anything
-anyway. Rotating the `engine` password invalidates the seals once (an engine takes the lease over
-after one lease period; modules register again at their next renewal), as does the first start
-after upgrading.
+anyway; a URL that names a login and yields none raises instead. Rotating the `engine` password
+invalidates the seals once (an engine takes the lease over after one lease period; modules register
+again at their next renewal). Upgrading from the release before seals does not: its holder records
+still count as a live engine (`ownership/AGENTS.md`), and only its registry reads as empty once.
 
 **The broker confines each module; the engine writes what a module could abuse.**
 *Decision.* The broker has two static logins (`engine`, `auth`); everyone else is admitted by the auth callout with

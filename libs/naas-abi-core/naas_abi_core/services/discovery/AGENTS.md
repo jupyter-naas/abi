@@ -8,8 +8,8 @@ leases are not execution locks. Clients remain independent of ABI core.
 `discovery_service.py` owns validation and readiness. `discovery_ports.py` defines
 an async revisioned snapshot port. Transport DTOs live in the standalone proto
 package. The JetStream adapter stores an opaque protobuf snapshot using CAS,
-sealed (`engine/nats_seal.py`, keyed by the `engine` login: `start_discovery`
-derives it from its connection). A module can make JetStream write a revision of
+sealed (`engine/nats_seal.py`, keyed by the `engine` login's configured
+`nats_url`: `start_discovery(seal_key=)`, which the engine passes). A module can make JetStream write a revision of
 the registry's key (a pub ack aimed at `$KV.ABI_DISCOVERY_<project>.registry`); an
 unsealed revision is read as the last sealed snapshot this replica read or wrote
 (empty in a process that knew none: modules register again at their next

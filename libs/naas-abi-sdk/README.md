@@ -137,9 +137,10 @@ holds a service key (`abi_sk_...`), never a signing secret. An admin creates bot
 abi iam service-account create module/default/acme.research --key
 ```
 
-The key expires in a year. Replace it before then with overlap: `abi iam key create
-module/default/acme.research`, deploy the new value, then `abi iam key revoke` the old
-one (an account holds five active keys). `abi dev up` makes a fresh key at every start.
+The key expires in a year (the engine logs a warning naming it 30 days before). Replace it
+with overlap: `abi iam key rotate module/default/acme.research --overlap` makes a second
+key, deploy the new value, then run the `abi iam key revoke ...` it printed (an account
+holds five active keys). `abi dev up` makes a fresh key at every start.
 On another host than the broker's, connect over TLS (`tls://` in `ABI_NATS_URL`) or a
 private network: the key is the connection's password.
 

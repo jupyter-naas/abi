@@ -26,7 +26,9 @@ the server's reply inbox (``$SYS._INBOX.``), signed by the server this
 responder is connected to. A module can make JetStream deliver a message of
 its choosing to any subject (a fetch with that reply subject): it arrives
 under its own subject, with a ``$JS.ACK.`` reply, and is dropped, as is a
-request any other nkey signed.
+request any other nkey signed. This assumes one nats-server, as every
+template runs: in a cluster, the other servers' requests would be dropped,
+so a cluster needs an allowlist of its servers' public keys first.
 
 A pass carries finite limits (``SUBSCRIPTIONS`` by kind, the broker's own
 ``max_payload``). nats-server enforces no ``data`` limit on a user, so none
