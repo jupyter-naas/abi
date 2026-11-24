@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 
 from naas_abi_core.engine.ownership.ownership_ports import (
+    UNKNOWN_HOLDER,
     EngineLeasePort,
     Holder,
     LeaseConflict,
@@ -37,6 +38,14 @@ class InMemoryLease(EngineLeasePort):
     def _next(self, holder: Holder) -> LeaseRecord:
         self._last_revision += 1
         return LeaseRecord(holder, self._last_revision)
+
+    async def forge(self) -> int:
+        """Write a revision no engine wrote, as a JetStream answer a module
+        aimed at the key would (a pub ack, an empty acknowledgement): on a
+        free lease too. For tests."""
+        self._last_revision += 1
+        await self._write(LeaseRecord(UNKNOWN_HOLDER, self._last_revision, False))
+        return self._last_revision
 
     async def read(self) -> LeaseRecord | None:
         return self._record

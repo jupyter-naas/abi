@@ -56,6 +56,7 @@ from naas_abi_sdk.jobs import (
     stream_name,
     trigger_reserve,
 )
+from naas_abi_sdk.messages import jetstream_answer
 from naas_abi_sdk.services.errors import DocumentNotFound, VersionConflict
 from naas_abi_sdk.services.models import CollectionSpec, FieldSpec
 from naas_abi_sdk.telemetry import current_trace_id, record_error, server_span
@@ -732,7 +733,9 @@ class JobHost:
             data: Any = json.loads(raw) if raw else None
         except (ValueError, UnicodeDecodeError):
             data = raw.decode(errors="replace")
-        if trigger is not None and not trigger.matches(data):
+        if trigger is not None and not (
+            _of_its_type(trigger.subject, data) and trigger.matches(data)
+        ):
             return
         stream = stream_name(self.project)
         headers = {TRIGGER_HEADER: "event", "Nats-TTL": TRIGGER_TTLS["event"]}
@@ -786,6 +789,12 @@ class JobHost:
     ) -> Any:
         async def on_event(msg: Any) -> None:
             if self._draining or self._closing:
+                return
+            if jetstream_answer(msg) or not subject_matches(
+                trigger.subject, str(getattr(msg, "subject", ""))
+            ):
+                # What JetStream delivered here: a fetch a module aimed at the
+                # subject keeps its own subject and JetStream's reply.
                 return
             self._spawn(self.bridge_event(js, descriptor, msg, trigger))
 
@@ -1017,7 +1026,7 @@ class JobHost:
             sealed = await self._sealed(
                 getattr(msg, "subject", ""), "cancel", msg.data, msg.headers
             )
-        except Exception:  # noqa: BLE001 - a cancel is best effort
+        except Exception:
             logger.warning("Could not check a cancel's seal; ignored", exc_info=True)
             return
         if not sealed:
@@ -1597,3 +1606,28 @@ class JobHost:
             self._running.pop(run_id, None)
             self._work.pop(run_id, None)
             self._interrupted.discard(run_id)
+
+
+def subject_matches(pattern: str, subject: str) -> bool:
+    """NATS matching of a concrete ``subject`` against ``pattern``."""
+    want, got = pattern.split("."), subject.split(".")
+    for index, token in enumerate(want):
+        if token == ">":
+            return len(got) > index
+        if index >= len(got) or (token != "*" and token != got[index]):
+            return False
+    return len(got) == len(want)
+
+
+def _of_its_type(pattern: str, data: Any) -> bool:
+    """For an event type's trigger (``evt.<its hash>.>``, ``OnEvent(event_type=)``),
+    whether ``data`` declares that type, as every event the event service
+    broadcasts does: a pub ack a module aimed at the subject declares none.
+    Any other subject's events are taken as they come."""
+    root = pattern.split(".")
+    if len(root) != 3 or root[0] != "evt" or root[2] != ">" or len(root[1]) != 32:
+        return True
+    declared = data.get("_class_uri") if isinstance(data, dict) else None
+    return isinstance(declared, str) and (
+        hashlib.sha256(declared.encode()).hexdigest()[:32] == root[1]
+    )

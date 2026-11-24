@@ -119,6 +119,7 @@ def test_every_session_the_engine_owns_carries_the_id_that_holds_the_lease(
 ):
     from langchain_core.language_models.fake_chat_models import FakeListChatModel
     from langchain_core.messages import HumanMessage
+    from naas_abi_core.engine.nats_seal import engine_seal_key
     from naas_abi_core.engine.ownership.adapters.secondary.lease_jetstream import (
         JetStreamLease,
     )
@@ -141,7 +142,8 @@ def test_every_session_the_engine_owns_carries_the_id_that_holds_the_lease(
         nc = await nats.connect(broker)
         call = caller(nc, engine)
         try:
-            record = await (await JetStreamLease.open(nc)).read()
+            lease = await JetStreamLease.open(nc, seal_key=engine_seal_key(nc))
+            record = await lease.read()
             assert record is not None
             found = {record.holder.instance_id}
             for prefix, operation in TRANSFER_HOSTS:

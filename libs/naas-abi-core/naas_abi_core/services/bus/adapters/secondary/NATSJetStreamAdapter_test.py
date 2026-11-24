@@ -463,3 +463,44 @@ def test_a_subscriber_that_finishes_closes_its_connection_without_a_loss(
 
     assert connections[0].is_closed
     assert stops == []
+
+
+def test_a_subscriber_never_takes_what_jetstream_delivered_on_its_topic(
+    monkeypatch, stops
+):
+    """A module fetching from its own queue picks where JetStream delivers: a
+    message of its choosing, under its own subject, with JetStream's
+    acknowledgement as its reply. Live events and graph changes are published,
+    never delivered so."""
+    connections = _fake_connections(monkeypatch)
+    adapter = NATSJetStreamAdapter("nats://127.0.0.1:4222")
+    received: list[bytes] = []
+
+    def take(body):
+        received.append(body)
+        if body == b"published":
+            raise StopIteration
+
+    async def scenario():
+        subscriber = asyncio.create_task(adapter._subscribe_forever("t", "#", take))
+        await _subscribed(connections, subscriber)
+        on_message = connections[0].on_message
+        await on_message(
+            MagicMock(
+                subject="demo.inbox.a",
+                reply="$JS.ACK.naas-abi-x.c.1.5.5.1.0",
+                headers=None,
+                data=b"forged",
+            )
+        )
+        await on_message(
+            MagicMock(subject="t.x", reply="", headers={"Status": "408"}, data=b"")
+        )
+        await on_message(
+            MagicMock(subject="t.x", reply="", headers=None, data=b"published")
+        )
+        await subscriber
+
+    asyncio.run(scenario())
+
+    assert received == [b"published"]

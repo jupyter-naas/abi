@@ -12,6 +12,7 @@ from uuid import uuid4
 
 from naas_abi_proto.event.v1 import event_pb2 as pb
 
+from naas_abi_sdk.messages import jetstream_answer
 from naas_abi_sdk.services._codec import ServiceProxy, message
 from naas_abi_sdk.services._streams import open_stream
 from naas_abi_sdk.services.models import StoredEvent
@@ -48,7 +49,9 @@ def live_event_class(data: bytes) -> str | None:
 
 class LiveEvents:
     """The live events of one type: a message of any other class is dropped,
-    whoever put it on the type's topic."""
+    whoever put it on the type's topic, and so is what JetStream delivered
+    there (a fetch a module aimed at the topic, ``messages.jetstream_answer``):
+    only the event service publishes live events."""
 
     def __init__(self, subscription: Any, event_type: str) -> None:
         self._subscription, self.event_type = subscription, event_type
@@ -59,14 +62,19 @@ class LiveEvents:
         while True:
             remaining = max(deadline - loop.time(), 0.001)
             msg = await self._subscription.next_msg(timeout=remaining)
-            if live_event_class(msg.data) == self.event_type:
+            if self._live(msg):
                 return msg
 
     @property
     async def messages(self) -> Any:
         async for msg in self._subscription.messages:
-            if live_event_class(msg.data) == self.event_type:
+            if self._live(msg):
                 yield msg
+
+    def _live(self, msg: Any) -> bool:
+        return not jetstream_answer(msg) and (
+            live_event_class(msg.data) == self.event_type
+        )
 
     def __getattr__(self, name: str) -> Any:
         return getattr(self._subscription, name)

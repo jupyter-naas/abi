@@ -27,7 +27,7 @@ from naas_abi_sdk.credentials import (
     host_audience,
 )
 from naas_abi_sdk.lifeline import Lifeline
-from naas_abi_sdk.messages import message_size
+from naas_abi_sdk.messages import message_size, secure_inboxes
 from naas_abi_sdk.telemetry import (
     TransferTrace,
     client_span,
@@ -133,7 +133,7 @@ class Transport:
         # (fresh token, its expiry).
         self._renewed: dict[str, tuple[str, float]] = {}
         self.options = connection_options
-        self.connection = Client()
+        self.connection = secure_inboxes(Client())
         self._lock = asyncio.Lock()
         self._connected = False
         self._closed = False
@@ -156,7 +156,7 @@ class Transport:
                 except BaseException:
                     watched.closing = True
                     await connection.close()
-                    self.connection = Client()
+                    self.connection = secure_inboxes(Client())
                     raise
                 self._lifeline = watched
                 self._connected = True
@@ -177,7 +177,7 @@ class Transport:
             if not watched.closing and connection is self.connection:
                 # nats-py gave up reconnecting: a later call connects afresh.
                 self._connected = False
-                self.connection = Client()
+                self.connection = secure_inboxes(Client())
             await watched.closed()
 
         return closed
@@ -212,7 +212,11 @@ class Transport:
                 raise RuntimeError("Client is closed")
             old, watched = self.connection, self._lifeline
             connected = self._connected
-            self.connection, self._connected, self._lifeline = Client(), False, None
+            self.connection, self._connected, self._lifeline = (
+                secure_inboxes(Client()),
+                False,
+                None,
+            )
         if connected:
             if watched is not None:
                 await watched.close(old)

@@ -15,6 +15,7 @@ from naas_abi_core.utils.Logger import logger
 from naas_abi_sdk import claim_check
 from naas_abi_sdk.broker_flush import flush_to_broker
 from naas_abi_sdk.lifeline import Lifeline
+from naas_abi_sdk.messages import jetstream_answer, secure_inboxes
 from nats.aio.client import Client as NATSClient
 from nats.aio.msg import Msg
 from nats.js import JetStreamContext
@@ -153,11 +154,13 @@ class NATSJetStreamAdapter(IBusAdapter):
 
         # Closed for good (nats-py gave up reconnecting): see naas_abi_sdk.lifeline.
         watched = Lifeline("abi-bus")
-        nc = await nats.connect(
-            self.__nats_url,
-            pending_size=0,
-            name=connection_name("abi-bus"),
-            closed_cb=watched.closed,
+        nc = secure_inboxes(
+            await nats.connect(
+                self.__nats_url,
+                pending_size=0,
+                name=connection_name("abi-bus"),
+                closed_cb=watched.closed,
+            )
         )
         js = nc.jetstream()
         self.__nc = nc
@@ -318,15 +321,21 @@ class NATSJetStreamAdapter(IBusAdapter):
         self, topic: str, routing_key: str, callback: Callable[[bytes], None]
     ) -> None:
         watched = Lifeline("abi-bus:subscriber")
-        nc = await nats.connect(
-            self.__nats_url,
-            name=connection_name("abi-bus:subscriber"),
-            closed_cb=watched.closed,
+        nc = secure_inboxes(
+            await nats.connect(
+                self.__nats_url,
+                name=connection_name("abi-bus:subscriber"),
+                closed_cb=watched.closed,
+            )
         )
         subject = self._subject(topic, self._to_nats_pattern(routing_key))
         stop_event = asyncio.Event()
 
         async def _on_message(msg: Msg) -> None:
+            if jetstream_answer(msg):
+                # Delivered by JetStream, not published: a fetch a module aimed
+                # at this topic (its own message, under its own subject).
+                return
             try:
                 callback(await claim_check.resolve(nc, msg))
             except StopIteration:
@@ -406,10 +415,12 @@ class NATSJetStreamAdapter(IBusAdapter):
         self, topic: str, routing_key: str, callback: Callable[[bytes], None]
     ) -> None:
         watched = Lifeline("abi-bus:worker")
-        nc = await nats.connect(
-            self.__nats_url,
-            name=connection_name("abi-bus:worker"),
-            closed_cb=watched.closed,
+        nc = secure_inboxes(
+            await nats.connect(
+                self.__nats_url,
+                name=connection_name("abi-bus:worker"),
+                closed_cb=watched.closed,
+            )
         )
         try:
             js = nc.jetstream()

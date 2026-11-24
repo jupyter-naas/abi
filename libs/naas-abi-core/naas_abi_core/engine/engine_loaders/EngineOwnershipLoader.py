@@ -123,13 +123,16 @@ class EngineOwnershipLoader:
             create_engine_ownership,
         )
         from naas_abi_sdk.lifeline import Lifeline
+        from naas_abi_sdk.messages import secure_inboxes
 
         # Closed for good (nats-py gave up reconnecting): see naas_abi_sdk.lifeline.
         self._lifeline = Lifeline("abi-engine-ownership")
-        self._nc = await nats.connect(
-            self.configuration.nats_url,
-            name=connection_name("abi-engine-ownership"),
-            closed_cb=self._lifeline.closed,
+        self._nc = secure_inboxes(
+            await nats.connect(
+                self.configuration.nats_url,
+                name=connection_name("abi-engine-ownership"),
+                closed_cb=self._lifeline.closed,
+            )
         )
         return await create_engine_ownership(self._nc, me, settings.timing())
 

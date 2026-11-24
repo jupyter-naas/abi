@@ -1,6 +1,7 @@
 import re
 
 from naas_abi_core.engine.nats_auth import TokenVerifier
+from naas_abi_core.engine.nats_seal import engine_seal_key
 from naas_abi_core.services.discovery.adapters.primary.discovery_nats import (
     DiscoveryNATS,
 )
@@ -22,7 +23,8 @@ async def start_discovery(
     iam: IIAMService | None = None,
 ) -> DiscoveryNATS:
     """Serve discovery for ``project``; with ``iam``, every operation is
-    authorized (the serving engine always passes its IAM)."""
+    authorized (the serving engine always passes its IAM). ``nc`` is the
+    engine's own login: its credentials key the registry's seal."""
     if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", project):
         raise ValueError("Invalid discovery project")
     js = nc.jetstream()
@@ -35,7 +37,7 @@ async def start_discovery(
         )
     primary = DiscoveryNATS(
         DiscoveryService(
-            JetStreamRegistry(js, bucket, name),
+            JetStreamRegistry(js, bucket, name, seal_key=engine_seal_key(nc)),
             lease_seconds=lease_seconds,
             project=project,
             iam=iam,

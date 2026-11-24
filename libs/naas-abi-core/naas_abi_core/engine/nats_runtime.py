@@ -29,6 +29,7 @@ import nats
 from naas_abi_core import logger
 from naas_abi_core.engine.nats_naming import connection_name
 from naas_abi_sdk.lifeline import Lifeline
+from naas_abi_sdk.messages import secure_inboxes
 from nats.aio.client import Client as NATSClient
 
 _loop: asyncio.AbstractEventLoop | None = None
@@ -89,11 +90,15 @@ def get_connection(nats_url: str, timeout: float = 10.0) -> NATSClient:
             _close_locked()
         # Closed for good (nats-py gave up reconnecting): see naas_abi_sdk.lifeline.
         watched = Lifeline("abi-engine")
-        _nc = run_coro(
-            nats.connect(
-                nats_url, name=connection_name("abi-engine"), closed_cb=watched.closed
-            ),
-            timeout=timeout,
+        _nc = secure_inboxes(
+            run_coro(
+                nats.connect(
+                    nats_url,
+                    name=connection_name("abi-engine"),
+                    closed_cb=watched.closed,
+                ),
+                timeout=timeout,
+            )
         )
         _nc_url = nats_url
         _nc_lifeline = watched

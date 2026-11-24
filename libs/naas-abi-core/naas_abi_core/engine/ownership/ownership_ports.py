@@ -36,17 +36,28 @@ class Holder:
         )
 
 
+# The holder of a record no engine wrote.
+UNKNOWN_HOLDER = Holder("", "", 0, "", "", "")
+
+
 @dataclass(frozen=True)
 class LeaseRecord:
     holder: Holder
     revision: int
+    # Written by an engine: the adapter checked its seal. An unsealed record is
+    # a revision no engine wrote (a JetStream answer a module aimed at the key),
+    # with ``UNKNOWN_HOLDER``: it proves no engine alive and takes the lease
+    # from none.
+    sealed: bool = True
 
 
 class EngineLeasePort(ABC):
     """One record, written only by compare-and-swap on its revision.
 
     Revisions are positive and only move forward; an absent record has
-    revision 0.
+    revision 0. Every record an adapter writes is sealed; a revision someone
+    else wrote reads as unsealed (``LeaseRecord.sealed``), and the next write
+    at its revision replaces it.
     """
 
     @abstractmethod

@@ -34,6 +34,7 @@ from naas_abi_core import logger
 from naas_abi_core.engine.nats_naming import connection_name
 from naas_abi_core.services.iam.broker import BrokerPermissions
 from naas_abi_core.services.iam.IAMPorts import KeyRefusedError
+from naas_abi_sdk.messages import secure_inboxes
 
 CONNZ_ALL = "$SYS.REQ.SERVER.PING.CONNZ"
 CONNZ_SERVER = "$SYS.REQ.SERVER.{server}.CONNZ"
@@ -172,8 +173,10 @@ class ConnectionWarden:
         self._loop = asyncio.get_running_loop()
         self._changed = asyncio.Event()
         self._kick_lock = asyncio.Lock()
-        self._nc = await nats.connect(
-            self.system_url, name=connection_name("abi-engine:connection-warden")
+        self._nc = secure_inboxes(
+            await nats.connect(
+                self.system_url, name=connection_name("abi-engine:connection-warden")
+            )
         )
         self._revision = await asyncio.to_thread(self.iam.store.revision)
         self.iam.add_change_listener(self._on_change)

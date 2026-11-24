@@ -66,7 +66,7 @@ from naas_abi_core.services.iam.IAMPorts import IAMError
 from naas_abi_core.services.iam.IAMService import IAMService
 from naas_abi_core.services.iam.modules import parse_account
 from naas_abi_core.services.iam.names import resource_name
-from naas_abi_sdk.messages import message_size, reply_allowed
+from naas_abi_sdk.messages import message_size, reply_allowed, secure_inboxes
 
 SUBJECT_PREFIX = "abi.broker.v1"
 QUEUE = "abi-broker-control"
@@ -97,8 +97,10 @@ class BrokerControl:
         self._grants: dict[str, tuple[int, broker.BrokerPermissions]] = {}
 
     async def start(self) -> None:
-        self._nc = await nats.connect(
-            self.nats_url, name=connection_name("abi-engine:broker-control")
+        self._nc = secure_inboxes(
+            await nats.connect(
+                self.nats_url, name=connection_name("abi-engine:broker-control")
+            )
         )
         await self._nc.subscribe(f"{SUBJECT_PREFIX}.*", queue=QUEUE, cb=self._handle)
         await self._nc.flush()

@@ -8,6 +8,7 @@ from datetime import UTC, datetime
 from importlib.metadata import PackageNotFoundError, version
 from uuid import uuid4
 
+from naas_abi_core.engine.nats_seal import engine_seal_key
 from naas_abi_core.engine.ownership.adapters.secondary.lease_jetstream import (
     DEFAULT_BUCKET,
     JetStreamLease,
@@ -47,4 +48,7 @@ async def create_engine_ownership(
     *,
     bucket: str = DEFAULT_BUCKET,
 ) -> EngineOwnership:
-    return EngineOwnership(await JetStreamLease.open(nc, bucket), me, timing)
+    """Over the lease ``nc`` reads and writes: ``nc`` is the engine's own login,
+    whose credentials key the lease's seals (``nats_seal.engine_seal_key``)."""
+    lease = await JetStreamLease.open(nc, bucket, seal_key=engine_seal_key(nc))
+    return EngineOwnership(lease, me, timing)
