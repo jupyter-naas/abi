@@ -248,7 +248,7 @@ For a caller who may not read every graph:
 * the query runs over a `QueryDataset` of the graphs the caller may read:
   `GRAPH ?g` ranges over the readable named graphs and the default graph is the
   readable graphs only, whatever union-default setting the backend has;
-* a `SERVICE` anywhere needs every graph;
+* a `SERVICE` anywhere is refused, for every caller (see "SERVICE and LOAD" below);
 * an unparsable request is `Exceptions.InvalidRequest` (`INVALID_ARGUMENT`), and
   so is an update sent to `query_view`, for every caller (a view is queried,
   never updated; a view query is always parsed for this).
@@ -278,13 +278,13 @@ touches.
 | `INSERT DATA` | `Insert` |
 | `DELETE DATA` | `Remove` |
 | `DELETE/INSERT ... WHERE` | `Insert` and/or `Remove` on the targets, `Query` on the graphs `WHERE` reads |
-| `LOAD` | `Insert`, and `Query` on every graph: the store dereferences the source itself and it may be one of its own graphs |
+| `LOAD` | refused, for every caller (see "SERVICE and LOAD" below) |
 | `CLEAR` / `DROP` / `CREATE` | `ClearGraph` / `DropGraph` / `CreateGraph` |
 | `ADD` | `Query` on the source, `Insert` on the target |
 | `COPY`, `MOVE` | as `ADD`, plus `ClearGraph` on the target (they replace it), and `DropGraph` on the source for `MOVE` |
 
 `DEFAULT`, `NAMED`, `ALL` and graph variables need the action on every graph
-(in practice `graph/*`); a `SERVICE` anywhere in `WHERE` needs every graph,
+(in practice `graph/*`); a `SERVICE` anywhere in `WHERE` is refused,
 `USING` or not; on a union-default store a read of the default graph is a read
 of every graph. A request the parser cannot classify is refused
 (`INVALID_ARGUMENT`).
@@ -293,7 +293,30 @@ Each request is parsed once (`sparql_access.analyze`), under a lock of its own:
 rdflib's grammar (pyparsing) is not thread-safe. Other rdflib parsing in the
 process does not take it. A confined query therefore costs the graph list, a
 filter and one parse; broad callers pay none of it, except on a view, which is
-always parsed to refuse an update.
+always parsed to refuse an update, and a request holding the word `SERVICE` or
+`LOAD`, parsed to tell a keyword from a literal.
+
+### SERVICE and LOAD (#921)
+
+*Decision.* `SERVICE` (in a query or an update's `WHERE`) and `LOAD` are refused
+with `PermissionDeniedError` for every caller: confined ones, those allowed every
+graph, the engine (`internal_call`) and a service wired into no IAM. The store
+would fetch the IRI itself, from its own host and network: rdflib's
+`evalServiceQuery` uses `urlopen` in process on the filesystem and
+object-storage adapters (any scheme, `file://` included), and Oxigraph
+(pyoxigraph and the server) and Fuseki federate over HTTP. Before, only confined
+callers were refused, and a caller allowed every graph reached the cloud
+metadata endpoint from the store host. `sparql_access.Analysis.reaches_out` says
+whether a request does; `TripleStoreService_federation_test.py` checks every
+form against a local listener that must see no connection.
+
+*Consequences.* Federation and loading from a URL are not features of the
+store: data comes in through `insert`, the schema loader and module ontologies.
+The refusal names no graph, so a caller with no rights gets `PERMISSION_DENIED`
+rather than not-found. The stores themselves still federate when queried
+directly: the bundled `oxigraph_server` takes a bearer token, and Fuseki's port
+is published on loopback only, on the stack's network otherwise. What the
+engine sends never reaches out.
 
 ### Other rules
 

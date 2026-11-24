@@ -3,6 +3,7 @@ import hashlib
 import inspect
 import io
 import os
+import re
 import threading
 import time
 import uuid
@@ -119,6 +120,9 @@ ASK WHERE {{
 
 
 # What a SPARQL Update may need, besides reading (sparql_access).
+# A request that may hold SERVICE or LOAD, parsed to tell (a literal may say it).
+_MAY_REACH_OUT = re.compile(r"(?i)\b(?:SERVICE|LOAD)\b")
+
 _UPDATE_ACTIONS = (
     "Query",
     "Insert",
@@ -129,7 +133,9 @@ _UPDATE_ACTIONS = (
 )
 # What writes a graph: the schema graph takes these only from a caller who may load
 # every schema (LoadSchema on schema/*): a module loads its own through LoadSchema.
-_GRAPH_WRITES = frozenset({"Insert", "Remove", "CreateGraph", "ClearGraph", "DropGraph"})
+_GRAPH_WRITES = frozenset(
+    {"Insert", "Remove", "CreateGraph", "ClearGraph", "DropGraph"}
+)
 # Every triple of a query's default graph: a confined dump or export.
 _EVERYTHING = "CONSTRUCT { ?s ?p ?o } WHERE { ?s ?p ?o }"
 
@@ -363,10 +369,25 @@ class TripleStoreService(ServiceBase, ITripleStoreService):
 
         ``updates=False`` (a view): an update is refused for every caller,
         broad ones included, so the request is always parsed.
+
+        ``SERVICE`` and ``LOAD`` are refused for every caller, the engine and a
+        store wired into no IAM included: the store would fetch the IRI itself,
+        from its host (rdflib's ``urlopen`` takes ``file://`` too; Oxigraph and
+        Fuseki federate over HTTP). A request naming neither word is not parsed
+        for it.
         """
+        analysis = None
+        if _MAY_REACH_OUT.search(request):
+            analysis = self.__analyze(request)
+            if analysis.reaches_out:
+                raise PermissionDeniedError(
+                    self._guard.action(action),
+                    message="SERVICE and LOAD are refused: the store fetches no IRI",
+                )
         if self._guard.iam is None:
             return None
-        analysis = None if updates else self.__analyze(request)
+        if analysis is None and not updates:
+            analysis = self.__analyze(request)
         if analysis is not None and analysis.update:
             raise Exceptions.InvalidRequest("A SPARQL update is not a query")
         actions = (action, *_UPDATE_ACTIONS) if updates else (action,)
@@ -398,11 +419,6 @@ class TripleStoreService(ServiceBase, ITripleStoreService):
             self.__parsed_name(graph)
         for graph in shape.named:
             self.__graph(action, graph, parsed=True)
-        if shape.service:
-            raise PermissionDeniedError(
-                self._guard.action(action),
-                message=f"SERVICE needs {action} on every graph",
-            )
         return self.__dataset(action, shape)
 
     def __analyze(self, request: str) -> sparql.Analysis:
