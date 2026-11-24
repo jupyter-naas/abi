@@ -94,10 +94,24 @@ describe('MAPS_PUBLIC_FEEDS', () => {
       '/api/%2f%2fevil.example',
       '/api/x%20y',
       '/api/%E0%A4%A',
+      '/api/%zz/x',
+      '/api/x%25zz',
       undefined,
     ]) {
       expect(isNexusApiPath(bad)).toBe(false);
       expect(mapsApiFeedUrl(bad, 'ws-1')).toBeNull();
+    }
+  });
+
+  it('checks the path alone, as the API does: a query keeps its own encoding', () => {
+    for (const good of [
+      '/api/maps/feeds/energy.geojson?name=a%2Db',
+      '/api/x?city=New%20York',
+      '/api/x?next=//a/../b',
+      '/api/caf%C3%A9',
+      '/api/%FF',
+    ]) {
+      expect(isNexusApiPath(good)).toBe(true);
     }
   });
 });

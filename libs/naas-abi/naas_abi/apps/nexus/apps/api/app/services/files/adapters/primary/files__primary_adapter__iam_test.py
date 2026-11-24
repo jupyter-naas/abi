@@ -502,6 +502,26 @@ async def test_an_operation_on_a_folder_never_reaches_what_is_denied_below_it(
 
 
 @pytest.mark.asyncio
+async def test_an_archive_leaves_out_a_folder_the_caller_may_not_list(
+    client, team, org_storage
+) -> None:
+    """A Deny of ``ListOrgFiles`` alone on a folder hides it in the browser: its
+    files stay out of the archive of its parent too (review of #920)."""
+    org_storage.put_object(f"{ORG1}/teams/private", "notes.md", b"# private")
+    org_storage.put_object(f"{ORG1}/teams/ops", "plan.md", b"# plan")
+    team.deny(
+        "member",
+        ["nexus:ListOrgFiles"],
+        ["${scope}/nexus:file/organization/teams/private"],
+        team.org("org-1"),
+    )
+    async with client("member") as http:
+        assert await archived(http, "teams", org()) == {"ops/plan.md"}
+    async with client("viewer") as http:
+        assert await archived(http, "teams", org()) == {"ops/plan.md", "private/notes.md"}
+
+
+@pytest.mark.asyncio
 async def test_an_upload_is_decided_on_the_file_it_writes(client, team, org_storage) -> None:
     """A Deny written as ``locked/*`` covers what is uploaded into ``locked``, not only
     a request naming a file there (#904, B2)."""
@@ -523,6 +543,31 @@ async def test_an_upload_is_decided_on_the_file_it_writes(client, team, org_stor
     assert org_storage.get_object(f"{ORG1}/open", "up.txt") == b"x"
     with pytest.raises(Exceptions.ObjectNotFound):
         org_storage.get_object(f"{ORG1}/locked", "up.txt")
+
+
+@pytest.mark.asyncio
+async def test_an_uploads_file_name_never_names_the_workspace(client, storage) -> None:
+    """The folder is resolved first, then the file name added: a name is never read
+    as the legacy ``<workspace>/`` segment of a path (review of #920)."""
+
+    async def upload(http: AsyncClient, data: dict[str, str]):
+        return await http.post(
+            "/api/files/upload", data=data, files={"file": ("ws-1", b"x", "text/plain")}
+        )
+
+    async with client("member") as http:
+        # No workspace and no folder: as before, the workspace must be named.
+        unnamed = await upload(http, {"path": ""})
+        assert unnamed.status_code == 400, unnamed.text
+        # Named after its workspace, it is a file in the drive, not the drive itself.
+        named = await upload(http, {"path": "", "workspace_id": "ws-1"})
+        assert named.status_code == 200, named.text
+        assert named.json()["path"] == f"{WS1}/ws-1"
+        nested = await upload(http, {"path": "docs", "workspace_id": "ws-1"})
+        assert nested.json()["path"] == f"{WS1}/docs/ws-1"
+    assert storage.get_object(WS1, "ws-1") == b"x"
+    assert storage.get_object(f"{WS1}/docs", "ws-1") == b"x"
+    assert storage.get_object(WS1, "readme.md") == b"# one"
 
 
 @pytest.mark.asyncio
