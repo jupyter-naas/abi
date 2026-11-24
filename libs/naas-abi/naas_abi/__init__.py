@@ -573,6 +573,8 @@ _ENV_OVERRIDABLE_NEXUS_FIELDS = (
     "nexus_env",
     "api_url",
     "frontend_url",
+    # Pages SSO: the portals may come from PAGES_SSO_PORTALS (JSON) too.
+    "pages_sso_portals",
 )
 
 

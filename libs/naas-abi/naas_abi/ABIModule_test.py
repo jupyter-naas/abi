@@ -311,3 +311,33 @@ def test_nexus_urls_follow_the_environment_unless_yaml_sets_them(
         **nexus_settings_kwargs(NexusConfig(api_url="https://abi.example"))
     )
     assert configured.api_url == "https://abi.example"
+
+
+def test_pages_sso_settings_follow_the_environment_unless_yaml_sets_them(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Review of #911: NexusConfig's empty default list shadowed
+    PAGES_SSO_PORTALS, so the portals could never come from the environment."""
+    from naas_abi import nexus_settings_kwargs
+    from naas_abi.apps.nexus.apps.api.app.core.config import Settings
+
+    monkeypatch.setenv(
+        "PAGES_SSO_PORTALS",
+        '[{"organization": "acme", "hostnames": ["portal.acme.example"]}]',
+    )
+    monkeypatch.setenv("PAGES_SSO_SIGNING_KEY", "pem-from-env")
+
+    settings = Settings(**nexus_settings_kwargs(NexusConfig()))
+    assert [p.hostnames for p in settings.pages_sso_portals] == [
+        ["portal.acme.example"]
+    ]
+    assert settings.pages_sso_signing_key == "pem-from-env"
+
+    configured = Settings(
+        **nexus_settings_kwargs(
+            NexusConfig(
+                pages_sso_portals=[{"organization": "beta", "hostnames": ["b.example"]}]
+            )
+        )
+    )
+    assert [p.organization for p in configured.pages_sso_portals] == ["beta"]
