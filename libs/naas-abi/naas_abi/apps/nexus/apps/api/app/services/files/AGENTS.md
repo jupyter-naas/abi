@@ -37,14 +37,16 @@ path deleted a whole drive, its system files (`.settings`, `.home`, `.manifest.j
 
 Decision:
 
-- **Archive**: the folder's files (`FilesService.tree`) are filtered with IAM's `filter` on the read action, as a
-  request naming each would be; what the caller may not read is left out of the zip.
-- **Rename**: the caller must see everything moved (`list` on each folder, `read` on each file, the target
-  included), may delete each entry where it is, and may write each where it lands (`FileTree.moved_to`); else
-  403 and nothing moves.
+- **Archive**: the zip holds what browsing the folder shows: each file (`FilesService.tree`) the caller may
+  `read`, in folders they may all `list` (IAM's `filter`, as a request naming each would be decided).
+- **Rename**: the caller must see everything moved (`list` on each folder, `read` on each file, **the target
+  included**: renaming a file you may not read would move it where you can), may delete each entry where it is,
+  and may write each where it lands (`FileTree.moved_to`); else 403 and nothing moves.
 - **Delete**: `delete` on the target, as before, and for everything below it `list`/`read` and `delete`: what a
   policy hides below a folder is not deleted through it. A single file stays decided by `delete` alone.
-- **Upload**: decided on `path/filename`, the file it writes.
+- **Upload**: decided on `path/filename`, the file it writes. The folder is resolved first (in Workspace
+  Files, as before: no workspace and no folder is a 400), then the file name added, so a name is never read
+  as a path's `<workspace>/` segment.
 - **A drive's root** (the empty path, or the view's root as a storage path) is never deleted or renamed: 400, for
   everyone, the platform admin included. The system files all live at a drive's root, so this keeps them; a
   dot-entry below a folder (an extracted archive's `.git`) is the user's and moves or goes with its folder.

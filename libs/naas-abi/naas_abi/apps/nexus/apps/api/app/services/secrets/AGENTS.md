@@ -24,7 +24,11 @@ People list them masked and change them; nobody reads a value back over HTTP. Ne
   20 characters and the last 4 of a longer one, never the first ones (`mask_secret_value`).
 - **One rule for a key and a value**, however they are written: a key matches `SECRET_KEY_PATTERN` within
   `SECRET_KEY_MAX_LENGTH`, a value is non-empty within `SECRET_VALUE_MAX_LENGTH`. An import is checked whole
-  before anything is written: one bad line refuses it (400, naming each problem).
+  before anything is written: an invalid key or an oversized value refuses it (400, naming each problem); a
+  line with an empty value (`OPTIONAL=`, `X=""`) is skipped and named in the answer's `skipped`.
+- **A secret is read with its row.** Every reader opens a value with `secret_binding(workspace_id, id)`:
+  `SecretsService` (`to_output`, `resolve_runtime_secret`) and chat's provider keys (`ChatSecretRecord` carries
+  the row's workspace and id). A reader without the binding fails once the start has bound the value.
 
 ## Decision: secrets bound to their row, a strong key or no start (#904, B8, Bn3, Bn7)
 

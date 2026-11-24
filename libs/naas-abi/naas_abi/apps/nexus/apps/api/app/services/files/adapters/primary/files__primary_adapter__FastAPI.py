@@ -156,14 +156,15 @@ class _Target:
         return not _below(self.path, self.root)
 
 
-async def _all_allowed(current_user: User, target: _Target, op: str, paths: Sequence[str]) -> bool:
-    """Whether the caller may ``op`` every one of ``paths`` (storage paths below
-    ``target``'s root), in one IAM ``filter``."""
+async def _allowed_of(
+    current_user: User, target: _Target, op: str, paths: Sequence[str]
+) -> list[str]:
+    """The ``paths`` the caller may ``op``, in one IAM ``filter``."""
     if not paths:
-        return True
+        return []
     action = _ACTIONS[op][target.scope]
     type_name = TYPE_OF[action]
-    allowed = await authz.AUTHZ.filter(
+    return await authz.AUTHZ.filter(
         action,
         paths,
         user=current_user,
@@ -171,21 +172,22 @@ async def _all_allowed(current_user: User, target: _Target, op: str, paths: Sequ
             type_name, container=target.container, id=target.id_of(path)
         ),
     )
-    return len(allowed) == len(paths)
+
+
+async def _all_allowed(current_user: User, target: _Target, op: str, paths: Sequence[str]) -> bool:
+    """Whether the caller may ``op`` every one of ``paths``."""
+    return len(await _allowed_of(current_user, target, op, paths)) == len(paths)
 
 
 async def _readable(current_user: User, target: _Target, tree: FileTree) -> list[str]:
-    """The files of ``tree`` the caller may read."""
-    action = _ACTIONS["read"][target.scope]
-    type_name = TYPE_OF[action]
-    return await authz.AUTHZ.filter(
-        action,
-        tree.files,
-        user=current_user,
-        resource_of=lambda path: nexus_resource(
-            type_name, container=target.container, id=target.id_of(path)
-        ),
-    )
+    """The files of ``tree`` the caller would see browsing it: each one they may
+    read, in folders they may all list (the browser hides a folder ``list`` is
+    denied on, and what is in it)."""
+    hidden = set(tree.dirs) - set(await _allowed_of(current_user, target, "list", tree.dirs))
+    readable = await _allowed_of(current_user, target, "read", tree.files)
+    return [
+        path for path in readable if not any(path == d or path.startswith(f"{d}/") for d in hidden)
+    ]
 
 
 async def _require_visible_and(
@@ -837,8 +839,11 @@ async def upload_file(
     filename = PurePosixPath(file.filename or "untitled").name or "untitled"
     _reject_system_path(path, filename)
     # Decided on the file it writes, not on the folder: a Deny written as
-    # ``folder/*`` covers an upload into ``folder`` (#904, B2).
+    # ``folder/*`` covers an upload into ``folder`` (#904, B2). The folder is
+    # resolved first, so the file name is never read as a path's workspace segment.
     folder = FilesService.normalize_relative_path(path, allow_empty=True)
+    if scope == SCOPE_WORKSPACE:
+        workspace_id, folder = _resolve_workspace_scoped_path(folder, workspace_id)
     target = await _authorize_target(
         current_user,
         f"{folder}/{filename}" if folder else filename,
@@ -847,6 +852,8 @@ async def upload_file(
         "write",
         files_service=files_service,
     )
+    if target.is_root or PurePosixPath(target.path).name != filename:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid file name")
     content = await read_upload(file, files_service.max_upload_size)
     return _to_file_info_schema(
         files_service.upload_file(

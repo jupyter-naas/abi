@@ -22,7 +22,6 @@ import re
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import replace
 from typing import Any
-from urllib.parse import unquote
 
 from naas_abi.apps.nexus.apps.api.app.services.graph.adapters.secondary.scoped_store import (
     query_shape,
@@ -79,33 +78,45 @@ def _projected(sparql: str) -> set[str]:
     return {str(v) for v in prepareQuery(sparql).algebra.get("PV") or []}
 
 
-def _decoded(value: str) -> str | None:
-    """``value`` as a server reads it, percent-decoding included (twice encoded
-    too); None for one that still decodes further after a few rounds."""
+_ESCAPE = re.compile(r"%([0-9A-Fa-f]{2})")
+_BAD_ESCAPE = re.compile(r"%(?![0-9A-Fa-f]{2})")
+
+
+def _unescaped(path: str) -> str | None:
+    """``path`` with every ``%XX`` decoded as the API would (twice encoded too), one
+    byte to one character; None for a stray ``%`` or one that still decodes after
+    a few rounds. The web's ``isNexusApiPath`` follows the same steps."""
     for _ in range(4):
-        decoded = unquote(value)
-        if decoded == value:
-            return value
-        value = decoded
+        if _BAD_ESCAPE.search(path):
+            return None
+        decoded = _ESCAPE.sub(lambda match: chr(int(match.group(1), 16)), path)
+        if decoded == path:
+            return path
+        path = decoded
     return None
 
 
+def _has_control(value: str) -> bool:
+    return any(ord(ch) <= 0x20 or ord(ch) == 0x7F for ch in value)
+
+
+def _clean_path(form: str) -> bool:
+    return "//" not in form and ".." not in form and "\\" not in form and not _has_control(form)
+
+
 def is_nexus_api_path(value: str) -> bool:
-    """Same-host API path, checked as written and as the API decodes it
-    (``%2e%2e`` is ``..``, #904 Bn6): the member's browser fetches it with their
-    session."""
-    if not value.startswith("/api/") or len(value) > MAX_URL_LENGTH:
+    """Same-host API path (the member's browser fetches it with their session),
+    its path checked as written and as the API decodes it (``%2e%2e`` is ``..``,
+    #904 Bn6). The query is the target's to read: only its characters are checked."""
+    if not value.startswith("/api/") or len(value) > MAX_URL_LENGTH or _has_control(value):
         return False
-    decoded = _decoded(value)
-    if decoded is None:
-        return False
-    return all(
-        decoded.startswith("/api/")
-        and "//" not in form
-        and ".." not in form
-        and "\\" not in form
-        and not any(ch.isspace() for ch in form)
-        for form in (value, decoded)
+    path = value.split("?", 1)[0].split("#", 1)[0]
+    decoded = _unescaped(path)
+    return (
+        decoded is not None
+        and decoded.startswith("/api/")
+        and _clean_path(path)
+        and _clean_path(decoded)
     )
 
 

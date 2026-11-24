@@ -212,4 +212,4 @@ async def bulk_import_secrets(
         )
     except SecretValidationError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
-    return {"imported": result.imported, "updated": result.updated}
+    return {"imported": result.imported, "updated": result.updated, "skipped": result.skipped}

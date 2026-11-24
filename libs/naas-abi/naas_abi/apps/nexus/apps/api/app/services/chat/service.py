@@ -46,12 +46,22 @@ from naas_abi.apps.nexus.apps.api.app.services.provider_runtime import (
 from naas_abi.apps.nexus.apps.api.app.services.provider_runtime import (
     complete_chat as complete_with_provider,
 )
-from naas_abi.apps.nexus.apps.api.app.services.secrets_crypto import decrypt_secret_value
+from naas_abi.apps.nexus.apps.api.app.services.secrets_crypto import (
+    decrypt_secret_value,
+    secret_binding,
+)
 from naas_abi.apps.nexus.apps.api.app.services.skills.service import SkillService
 from naas_abi_core.services.agent.thread_owners import (
     AgentMemoryNotShared,
     adopt_agent_thread,
 )
+
+
+def _secret_value(record: Any) -> str:
+    """A workspace secret's plaintext, opened with the row it is sealed to (#904, Bn7)."""
+    return decrypt_secret_value(
+        record.encrypted_value, bound_to=secret_binding(record.workspace_id, record.id)
+    )
 
 
 class ProviderNotConfiguredError(ValueError):
@@ -1722,8 +1732,8 @@ class ChatService:
                                 type="cloudflare",
                                 enabled=True,
                                 endpoint=None,
-                                api_key=decrypt_secret_value(token.encrypted_value),
-                                account_id=decrypt_secret_value(account.encrypted_value),
+                                api_key=_secret_value(token),
+                                account_id=_secret_value(account),
                                 model=agent.model_id,
                             )
 
@@ -1756,7 +1766,7 @@ class ChatService:
                                 type=agent.provider,
                                 enabled=True,
                                 endpoint=endpoint_map.get(agent.provider),
-                                api_key=decrypt_secret_value(secret.encrypted_value),
+                                api_key=_secret_value(secret),
                                 account_id=None,
                                 model=agent.model_id,
                             )

@@ -120,12 +120,16 @@ export function SecretsPanel() {
     if (ok) deleteSecret(id);
   };
 
-  const handleImport = () => {
+  const [importSkipped, setImportSkipped] = useState<string[]>([]);
+
+  const handleImport = async () => {
     if (!importContent.trim()) return;
     if (!currentWorkspaceId) return;
-    importFromEnv(currentWorkspaceId, importContent);
+    const content = importContent;
     setImportContent('');
     setShowImportModal(false);
+    const result = await importFromEnv(currentWorkspaceId, content);
+    setImportSkipped(result.skipped);
   };
 
   const handleLoadFromRootEnv = async () => {
@@ -214,6 +218,11 @@ export function SecretsPanel() {
   return (
     <div className="space-y-6">
       {error && <SettingsNotice tone="error">{error}</SettingsNotice>}
+      {importSkipped.length > 0 && (
+        <SettingsNotice tone="info">
+          Not imported (empty value): {importSkipped.join(', ')}
+        </SettingsNotice>
+      )}
       <SettingsPageHeader
         title="Secrets"
         badge={`${secrets.length} stored`}

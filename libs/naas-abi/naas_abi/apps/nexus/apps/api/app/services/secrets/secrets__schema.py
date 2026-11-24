@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Literal
 
@@ -50,6 +50,8 @@ class SecretOutput:
 class SecretBulkImportResult:
     imported: int
     updated: int
+    # Keys whose value was empty: not imported.
+    skipped: list[str] = field(default_factory=list)
 
 
 @dataclass

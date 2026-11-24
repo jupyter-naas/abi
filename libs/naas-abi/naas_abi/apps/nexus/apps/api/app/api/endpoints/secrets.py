@@ -33,12 +33,14 @@ def _encrypt(value: str) -> str:
     return deprecated_encrypt(value)
 
 
-def _decrypt(encrypted_value: str) -> str:
-    return decrypt_secret_value(encrypted_value)
+def _decrypt(encrypted_value: str, *, bound_to: str | None = None) -> str:
+    """A workspace secret's value is sealed to its row: pass ``bound_to``
+    (``secrets_crypto.secret_binding``), or use ``resolve_secret_async``."""
+    return decrypt_secret_value(encrypted_value, bound_to=bound_to)
 
 
-def _try_decrypt(encrypted_value: str) -> str | None:
-    return try_decrypt_secret_value(encrypted_value)
+def _try_decrypt(encrypted_value: str, *, bound_to: str | None = None) -> str | None:
+    return try_decrypt_secret_value(encrypted_value, bound_to=bound_to)
 
 
 def _mask_value(value: str) -> str:

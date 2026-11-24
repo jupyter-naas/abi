@@ -36,7 +36,10 @@ interface SecretsState {
   getSecretByKey: (key: string) => Secret | undefined;
   
   // Bulk operations
-  importFromEnv: (workspaceId: string, envContent: string) => Promise<{ imported: number; updated: number }>;
+  importFromEnv: (
+    workspaceId: string,
+    envContent: string,
+  ) => Promise<{ imported: number; updated: number; skipped: string[] }>;
   exportToEnv: () => string;
 }
 
@@ -148,17 +151,21 @@ export const useSecretsStore = create<SecretsState>()(
           }),
         });
         
-        if (!response.ok) throw new Error('Failed to import secrets');
-        
+        if (!response.ok) {
+          // A refused import names each bad key or value: show it.
+          const body = await response.json().catch(() => ({}));
+          throw new Error(typeof body?.detail === 'string' ? body.detail : 'Failed to import secrets');
+        }
+
         const result = await response.json();
-        
+
         // Refresh the secrets list
         await get().fetchSecrets(workspaceId);
-        
-        return result;
+
+        return { imported: result.imported ?? 0, updated: result.updated ?? 0, skipped: result.skipped ?? [] };
       } catch (error) {
         set({ error: error instanceof Error ? error.message : 'Failed to import secrets' });
-        return { imported: 0, updated: 0 };
+        return { imported: 0, updated: 0, skipped: [] };
       }
     },
 

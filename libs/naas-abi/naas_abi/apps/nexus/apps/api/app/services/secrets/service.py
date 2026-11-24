@@ -41,8 +41,9 @@ def mask_secret_value(value: str) -> str:
     return "****" + value[-4:]
 
 
-def secret_problems(key: str, value: str) -> list[str]:
-    """Why ``key`` and ``value`` cannot be a secret: nothing when they can."""
+def secret_problems(key: str, value: str, *, empty_value_allowed: bool = False) -> list[str]:
+    """Why ``key`` and ``value`` cannot be a secret: nothing when they can. An import
+    allows an empty value (the line is skipped, not refused)."""
     problems: list[str] = []
     shown = key if len(key) <= 40 else f"{key[:40]}..."
     if not key or len(key) > SECRET_KEY_MAX_LENGTH or not re.fullmatch(SECRET_KEY_PATTERN, key):
@@ -51,7 +52,8 @@ def secret_problems(key: str, value: str) -> list[str]:
             f"{SECRET_KEY_MAX_LENGTH} characters at most"
         )
     if not value:
-        problems.append(f"{shown}: the value is empty")
+        if not empty_value_allowed:
+            problems.append(f"{shown}: the value is empty")
     elif len(value) > SECRET_VALUE_MAX_LENGTH:
         problems.append(f"{shown}: the value is over {SECRET_VALUE_MAX_LENGTH} characters")
     return problems
@@ -195,6 +197,7 @@ class SecretsService:
         # (#904, Bn3).
         entries: list[tuple[str, str]] = []
         problems: list[str] = []
+        skipped: list[str] = []
         for line in data.env_content.split("\n"):
             trimmed = line.strip()
             if not trimmed or trimmed.startswith("#"):
@@ -214,8 +217,11 @@ class SecretsService:
 
             if not key:
                 continue
-            problems += secret_problems(key, value)
-            entries.append((key, value))
+            problems += secret_problems(key, value, empty_value_allowed=True)
+            if value:
+                entries.append((key, value))
+            else:
+                skipped.append(key)
         if problems:
             raise SecretValidationError(problems)
 
@@ -246,7 +252,7 @@ class SecretsService:
             imported += 1
 
         await self.adapter.commit()
-        return SecretBulkImportResult(imported=imported, updated=updated)
+        return SecretBulkImportResult(imported=imported, updated=updated, skipped=skipped)
 
     async def resolve_runtime_secret(self, workspace_id: str, key: str) -> str | None:
         """The plaintext of a workspace secret, for Nexus's own runtime.
