@@ -156,21 +156,17 @@ async def test_sign_in_is_counted_per_client_address(engine, monkeypatch) -> Non
     await usage_limits.sign_in("203.0.113.8")
 
 
-@pytest.mark.asyncio
-async def test_events_older_than_a_day_are_cleaned_up(engine, monkeypatch) -> None:
-    old = datetime.now(UTC).replace(tzinfo=None) - timedelta(days=2)
-    async with engine.begin() as conn:
-        await conn.execute(
-            text("INSERT INTO rate_limit_events VALUES ('old', 'user:u1', 'usage:x', :at, 1)"),
-            {"at": old},
-        )
-    monkeypatch.setattr(usage_limits, "_last_cleanup", 0.0)
+def test_the_housekeeping_purge_keeps_every_event_a_limit_counts() -> None:
+    """``rate_limit_events`` is purged by the hourly housekeeping (#922,
+    ``rate_limit.event_retention()``), not by this meter: no window of a usage
+    limit may be longer than what it keeps."""
+    from naas_abi.apps.nexus.apps.api.app.services import rate_limit
+    from pydantic import ValidationError
 
-    await usage_limits.spend(usage_limits.Charge("user:u1", "usage:test", 5, 60))
-
-    async with engine.connect() as conn:
-        left = await conn.scalar(text("SELECT COUNT(*) FROM rate_limit_events WHERE id = 'old'"))
-    assert left == 0
+    assert usage_limits.DAY_SECONDS <= rate_limit.event_retention().total_seconds()
+    assert not hasattr(usage_limits, "_maybe_clean_up")
+    with pytest.raises(ValidationError):
+        RequestRate(requests=1, window_seconds=usage_limits.DAY_SECONDS + 1)
 
 
 # -- concurrent requests (review of #923: parallel calls passed every limit) -------

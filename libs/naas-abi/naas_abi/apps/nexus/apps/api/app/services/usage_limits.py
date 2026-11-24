@@ -6,7 +6,8 @@ Each limit counts what its holder spent in a sliding window, in
 counts the request's size (characters sent to a model, bytes of audio). A request
 is refused with 429 and ``Retry-After`` once what was spent reaches a limit: the
 request that crosses a budget runs, the next one does not. A refused request
-spends nothing. A limit of 0, or ``rate_limit_enabled: false``, is no limit.
+spends nothing. A limit of 0, or ``rate_limit_enabled: false``, is no limit. Old
+events are purged by the housekeeping, which keeps every window here whole.
 
 The settings are read at call time: the API replaces ``config.settings`` once the
 engine loaded its configuration.
@@ -14,7 +15,6 @@ engine loaded its configuration.
 
 from __future__ import annotations
 
-import time
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from uuid import uuid4
@@ -26,10 +26,9 @@ from naas_abi.apps.nexus.apps.api.app.core.datetime_compat import UTC
 from naas_abi.apps.nexus.usage_limits_config import RequestRate, UsageLimitsConfig
 from sqlalchemy import text
 
+# The longest window: the hourly housekeeping (``services/housekeeping``) purges
+# ``rate_limit_events`` older than ``rate_limit.event_retention()``, at least a day.
 DAY_SECONDS = 24 * 60 * 60
-# Events are kept a day: no window is longer.
-_CLEANUP_EVERY_SECONDS = 15 * 60
-_last_cleanup = time.monotonic()
 
 MODEL_TURNS = "usage:model_turns"
 MODEL_CHARS = "usage:model_chars"
@@ -160,21 +159,6 @@ async def spend(*charges: Charge) -> None:
                     left = (oldest + timedelta(seconds=charge.window_seconds) - now).total_seconds()
                     retry = int(min(max(left, 1), charge.window_seconds) + 0.999)
                 raise _refused(charge, retry)  # rolls the inserts back
-    await _maybe_clean_up(now)
-
-
-async def _maybe_clean_up(now: datetime) -> None:
-    """Forget events older than a day, at most once every quarter of an hour."""
-    global _last_cleanup
-    clock = time.monotonic()
-    if clock - _last_cleanup < _CLEANUP_EVERY_SECONDS:
-        return
-    _last_cleanup = clock
-    async with async_engine.begin() as conn:
-        await conn.execute(
-            text("DELETE FROM rate_limit_events WHERE created_at < :cutoff"),
-            {"cutoff": now - timedelta(seconds=DAY_SECONDS)},
-        )
 
 
 async def model_turn(user_id: object, workspace_id: str | None, *, chars: int) -> None:

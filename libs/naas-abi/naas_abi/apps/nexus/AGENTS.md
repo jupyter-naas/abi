@@ -133,7 +133,8 @@ Decision:
   nothing. Every API process shares the count. Concurrent requests are serialized per holder and bucket
   (PostgreSQL: a transaction-scoped advisory lock; SQLite: the write lock its first insert takes), so a burst
   of parallel calls passes no limit: the rows are written first, the totals read after, and a refusal rolls
-  back. Events older than a day are deleted as it goes.
+  back. Old events are purged by the hourly housekeeping (`services/housekeeping`,
+  `rate_limit.event_retention()`, at least a day), which keeps every window here whole.
 - **Model turns**: the chat (`/api/chat/complete`, `/api/chat/stream`, once the turn is authorized) and the
   OpenAI gateway (`/api/v1/chat/completions`) count against the same per-user and per-workspace rates and
   daily character budgets. Nexus meters no provider's tokens: the budget is in characters a client asks a
@@ -164,9 +165,9 @@ Consequences:
   (a coding environment's agent, a batch job with a personal key) raises the rates it needs.
 - Each check takes a lock per holder and bucket for the length of one small transaction: one caller's
   parallel requests queue on it, other callers do not. The web limits are per web process.
-- `rate_limit_events` is also purged by the hourly housekeeping of #922 (`rate_limit.event_retention()`);
-  this meter counts the table itself, so its windows stay at most a day (`RequestRate.window_seconds`), the
-  shortest retention there. Once both have landed, one purge is enough.
+- This meter counts `rate_limit_events` itself (`SUM(units)`), not through `rate_limit.ensure_under_limit`,
+  so the housekeeping does not learn its windows: they stay at most a day (`RequestRate.window_seconds`), the
+  shortest retention it keeps. A longer window needs `event_retention()` raised with it.
 - A 429 from the chat or the gateway is an error the client shows; nothing is queued or retried.
 - Tests: `services/usage_limits_test.py`; route tests next to each route (`speech_test.py`,
   `transcribe_test.py`, `chat__primary_adapter__FastAPI_test.py`,
