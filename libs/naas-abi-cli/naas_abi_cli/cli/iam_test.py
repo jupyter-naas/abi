@@ -103,6 +103,29 @@ def test_keys_are_shown_once_listed_rotated_and_revoked(cli, service):
         service.exchange_key(rotated)
 
 
+def test_a_modules_key_is_rotated_with_overlap_without_naming_it(cli, service):
+    """The built-in IdP's key expires in a year: rotating it must not cut
+    sign-in off before the new value is deployed (finding E10 of #904)."""
+    cli("service-account", "create", "module/acme/idp")
+    old = key_in(cli("key", "create", "module/acme/idp"))
+    out = cli("key", "rotate", "module/acme/idp", "--overlap")
+    new = key_in(out)
+    # Both work until the old one is revoked, which the output says how to do.
+    assert service.exchange_key(old) and service.exchange_key(new)
+    old_id = old.split("_")[2]
+    assert f"abi iam key revoke module/acme/idp {old_id}" in out.output
+    account = service.store.find_service_account("module/acme/idp")
+    assert service.store.list_keys(account.id)[-1].expires_at is not None
+
+
+def test_a_rotation_without_a_key_id_needs_one_active_key(cli, service):
+    cli("service-account", "create", "module/acme/people")
+    key_in(cli("key", "create", "module/acme/people"))
+    key_in(cli("key", "create", "module/acme/people"))
+    result = cli("key", "rotate", "module/acme/people")
+    assert result.exit_code != 0 and "KEY_ID" in result.output
+
+
 def test_a_manifest_is_listed_shown_approved_or_narrowed(cli, service, tmp_path):
     cli("service-account", "create", "module/acme/people")
     submit(service)

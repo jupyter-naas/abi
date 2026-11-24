@@ -397,11 +397,12 @@ two pages look alike.
 | Where | How |
 |---|---|
 | `abi dev up` | automatic in NATS mode when the project names no other provider, or names `provisioning: builtin` (`dev_modules.with_builtin_idp`); the overlay configures the provider; mail goes to the local email adapter (`storage/email/`) |
-| Docker (`abi deploy local`) | the `idp` service of `docker-compose.yml`, its own SDK-only container; create its key once the stack is up (`abi iam service-account create module/<project>/idp --key` into `.env` `IDP_SERVICE_KEY`, `abi iam module approve ...`) |
+| Docker (`abi deploy local`) | the `idp` service of `docker-compose.yml`, its own SDK-only container; create its key once the stack is up (`abi iam service-account create module/<project>/idp --key` into `.env` `IDP_SERVICE_KEY`, `abi iam module approve ...`). The key expires in a year (the engine logs a warning naming it 30 days before, then every six hours): replace it with `abi iam key rotate module/<project>/idp --overlap`, put the new value in `IDP_SERVICE_KEY`, restart `idp`, then run the `abi iam key revoke ...` it printed. Once it has expired, nobody signs in to Nexus. |
 | By hand | `ABI_NATS_URL=... ABI_SERVICE_KEY=abi_sk_... ABI_DISCOVERY_PROJECT=... ABI_IDP_ISSUER=... python -m naas_abi_idp` |
 
 Module id `idp` is reserved to this module: the seals and the secret endpoint
-treat any account `module/<project>/idp` as the IdP, and only an admin creates
+treat the account `module/<project>/idp` of the platform's project
+(`nats.discovery.project`, the one Nexus binds) as the IdP, and only an admin creates
 accounts.
 
 **Accounts of the old Nexus login** move here (`abi user migrate`; the Nexus side is in `services/oidc/AGENTS.md`, "Accounts of the old login"):

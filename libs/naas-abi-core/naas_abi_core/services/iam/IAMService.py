@@ -4723,6 +4723,35 @@ class IAMService(IIAMService, PolicySource):
         self.secrets.put(ENGINE_KEY_SECRET, created.value)
         return created.value
 
+    def expiring_module_keys(
+        self, within: timedelta, *, now: datetime | None = None
+    ) -> list[tuple[str, KeyRecord]]:
+        """The usable keys of module accounts that expire within ``within``,
+        with each account's name, soonest first. In process only (the engine's
+        warning, ``engine/key_expiry.py``): no caller is authorized."""
+        now = now or datetime.now(UTC)
+        names: dict[str, str | None] = {}
+        found: list[tuple[str, KeyRecord]] = []
+        for key in self.store.list_keys(None):
+            if (
+                key.kind != "service"
+                or key.expires_at is None
+                or not key.usable(now)
+                or key.expires_at > now + within
+            ):
+                continue
+            if key.principal_id not in names:
+                try:
+                    names[key.principal_id] = self.store.get_principal(
+                        key.principal_id
+                    ).name
+                except IAMNotFoundError:
+                    names[key.principal_id] = None
+            name = names[key.principal_id]
+            if name is not None and modules.parse_account(name) is not None:
+                found.append((name, key))
+        return sorted(found, key=lambda pair: pair[1].expires_at or now)
+
     # =========================================================================
     # Keys
     # =========================================================================

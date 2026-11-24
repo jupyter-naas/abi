@@ -11,6 +11,7 @@ it drops its cache at once instead of within a minute.
     abi iam key create ci/nightly            # prints the key, once
     abi iam key list ci/nightly
     abi iam key rotate ci/nightly <key id>   # new key, old one revoked
+    abi iam key rotate module/default/idp --overlap   # new key, old kept until revoked
     abi iam key revoke ci/nightly <key id>
     abi iam module list --status pending
     abi iam module approve module/acme/people [--document narrowed.yaml]
@@ -377,13 +378,49 @@ def key_revoke(ctx: click.Context, account: str, key_id: str) -> None:
 
 @key.command("rotate")
 @click.argument("account")
-@click.argument("key_id")
+@click.argument("key_id", required=False)
+@click.option(
+    "--overlap",
+    is_flag=True,
+    help="Keep KEY_ID until you revoke it, once the new key is deployed.",
+)
 @click.pass_context
-def key_rotate(ctx: click.Context, account: str, key_id: str) -> None:
-    """Replace KEY_ID with a new key (printed once) and revoke it."""
+def key_rotate(
+    ctx: click.Context, account: str, key_id: str | None, overlap: bool
+) -> None:
+    """Replace KEY_ID with a new key (printed once) and revoke it.
+
+    Without KEY_ID, the account's one active key. With --overlap, the old key
+    keeps working until you revoke it: deploy the new value first (a module's
+    ABI_SERVICE_KEY, IDP_SERVICE_KEY for the built-in IdP), then run the
+    revoke command printed. A module's key expires in a year."""
     with _iam(ctx, change=True) as service:
-        created = service.rotate_key(_account(service, account).id, key_id)
-        click.echo(f"key {created.record.key_id} replaces {key_id}", err=True)
+        principal_id = _account(service, account).id
+        if key_id is None:
+            now = datetime.now(UTC)
+            active = [k for k in service.list_keys(principal_id) if k.usable(now)]
+            if len(active) != 1:
+                raise click.ClickException(
+                    f"{account} holds {len(active)} active keys: name the KEY_ID "
+                    "to replace (abi iam key list)"
+                )
+            key_id = active[0].key_id
+        if overlap:
+            old = next(
+                (k for k in service.list_keys(principal_id) if k.key_id == key_id),
+                None,
+            )
+            if old is None:
+                raise click.ClickException(f"Key {key_id} not found")
+            created = service.create_key(principal_id, description=old.description)
+            click.echo(
+                f"key {created.record.key_id} added; once it is deployed: "
+                f"abi iam key revoke {account} {key_id}",
+                err=True,
+            )
+        else:
+            created = service.rotate_key(principal_id, key_id)
+            click.echo(f"key {created.record.key_id} replaces {key_id}", err=True)
         _show_key(created.value)
 
 

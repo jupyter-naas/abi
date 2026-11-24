@@ -595,6 +595,11 @@ services:
   # put the key in .env as IDP_SERVICE_KEY, approve its permissions
   #   abi iam module approve module/{{ DISCOVERY_PROJECT }}/idp
   # and start it: docker compose up -d idp
+  # The key expires in a year (the engine warns 30 days before): nobody signs in
+  # once it has. Replace it with overlap:
+  #   abi iam key rotate module/{{ DISCOVERY_PROJECT }}/idp --overlap
+  # put the new key in .env as IDP_SERVICE_KEY, docker compose up -d idp, then
+  # run the `abi iam key revoke ...` it printed.
   idp:
     build:
       context: ./.abi/libs/naas-abi-idp

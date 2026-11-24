@@ -13,6 +13,7 @@ if TYPE_CHECKING:
     from naas_abi_core.engine.engine_loaders.EngineOwnershipLoader import (
         EngineOwnershipLoader,
     )
+    from naas_abi_core.engine.key_expiry import KeyExpiryWatch
 
 from naas_abi_core import logger
 from naas_abi_core.engine.call_context import as_service_account
@@ -114,6 +115,7 @@ class Engine(IEngine):
         self.__nats_runtime_started = False
         self.__job_loader = None
         self.__ownership = None
+        self.__key_expiry: KeyExpiryWatch | None = None
         self.__serving_lock = threading.RLock()
         self.__job_loader_lock = threading.Lock()
 
@@ -539,7 +541,9 @@ class Engine(IEngine):
         return self.__credentials
 
     def __keep_engine_key(self) -> None:
-        """Keep the engine's key in the secret service, for client-role engines."""
+        """Keep the engine's key in the secret service, for client-role engines,
+        and warn about module keys that expire soon (``key_expiry.py``)."""
+        from naas_abi_core.engine.key_expiry import KeyExpiryWatch
         from naas_abi_core.services.iam.IAMService import IAMService
 
         if isinstance(self.__services.iam, IAMService):
@@ -547,6 +551,9 @@ class Engine(IEngine):
                 self.__services.iam.engine_service_key()
             except Exception as exc:  # noqa: BLE001 - clients report it themselves
                 logger.warning(f"Could not keep the engine's service key: {exc}")
+            if getattr(self, "_Engine__key_expiry", None) is None:
+                self.__key_expiry = KeyExpiryWatch(self.__services.iam)
+                self.__key_expiry.start()
 
     def __stop_serving(self, drain_seconds: float = 0) -> None:
         """Stop every started primary adapter.
@@ -780,6 +787,11 @@ class Engine(IEngine):
         reaps naturally -- this only makes the *clean* shutdown path
         actually clean, it's not required for correctness.
         """
+        # getattr: tests make engines without __init__.
+        watch = getattr(self, "_Engine__key_expiry", None)
+        self.__key_expiry = None
+        if watch is not None:
+            watch.stop()
         # Jobs first: running ones still save their run records over NATS.
         with self.__job_loader_lock:
             job_loader, self.__job_loader = self.__job_loader, None
