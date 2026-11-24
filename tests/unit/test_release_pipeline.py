@@ -141,7 +141,9 @@ def test_release_builds_without_secrets_on_hashed_build_dependencies() -> None:
         pyproject = tomllib.loads(
             (REPO / "libs" / package / "pyproject.toml").read_text()
         )
-        for requirement in pyproject["build-system"]["requires"]:
+        # Without [build-system], PEP 517's default: setuptools.
+        build_system = pyproject.get("build-system", {"requires": ["setuptools"]})
+        for requirement in build_system["requires"]:
             name = re.split(r"[<>=!~;\[ ]", requirement)[0]
             assert re.search(rf"^{name}==", pins, re.MULTILINE), (package, name)
     # Only the files of this build are uploaded, and attested as release.yml's.
