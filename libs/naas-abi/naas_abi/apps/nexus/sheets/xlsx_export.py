@@ -12,12 +12,14 @@ _EXTERNAL_FUNCTION = re.compile(
     r"|CALL|REGISTER(?:\.ID)?|RTD|EXEC|DDE(?:AUTO)?|SQL\.REQUEST)\s*\(",
     re.IGNORECASE,
 )
-_STRING_LITERAL = re.compile(r'"(?:[^"]|"")*"')
-# A quoted sheet name: 'P&L'!A1, with '' for a quote inside it.
-_QUOTED_SHEET = re.compile(r"'(?:[^']|'')*'")
-# Characters an Excel sheet name cannot hold: inside a quoted name they make it a path
-# or a URL (``'\\host\share\[book.xlsx]S'!A1``, ``'https://host/[book.xlsx]S'!A1``).
-_PATH_IN_SHEET_NAME = re.compile(r"[\\/:\[\]]")
+# A string literal ("a ""b""") or a quoted sheet name ('P&L', 'it''s'), read in one
+# left-to-right pass: whichever quote comes first starts its own token, so a '"' inside
+# a sheet name never opens a string that hides the code after it.
+_QUOTED = re.compile(r"\"(?:[^\"]|\"\")*\"|'(?:[^']|'')*'")
+# Characters an Excel sheet name cannot hold, and '"': inside a quoted name they make
+# it a path or a URL (``'\\host\share\[book.xlsx]S'!A1``, ``'https://host/[b.xlsx]S'!A1``)
+# or a name built to confuse a reader of the formula.
+_SUSPECT_IN_SHEET_NAME = re.compile(r"[\\/:\[\]\"]")
 
 _PCT_HEADER = re.compile(r"%|percent|margin|ratio|variance\s*%", re.IGNORECASE)
 _MONEY_HEADER = re.compile(
@@ -46,16 +48,32 @@ def is_external_formula(value: object) -> bool:
     a ``[`` outside a string literal (``[book.xlsx]S!A1``, ``[1]S!A1``; a structured
     table reference ``Table1[Col]`` is written as text too), or a quoted sheet name
     holding a path or URL (``'\\\\host\\share\\S'!A1``, ``'https://host/S'!A1``).
+    Strings and quoted sheet names are read in one pass (``_QUOTED``), and a sheet name
+    holding a ``"`` or a quote left unbalanced makes the formula text too: a ``"`` in a
+    sheet name must not open a string that hides the rest (security review of #912).
     A workbook is edited by its workspace's members and by agents reading untrusted
     content, so such a formula would run on the machine of whoever opens the export
     (#904, G6).
     """
     if not isinstance(value, str) or not value.strip().startswith("="):
         return False
-    code = _STRING_LITERAL.sub('""', value)
-    if "|" in code or "[" in code or _EXTERNAL_FUNCTION.search(code):
+    code: list[str] = []
+    sheet_names: list[str] = []
+    at = 0
+    for token in _QUOTED.finditer(value):
+        code.append(value[at : token.start()])
+        code.append(" ")
+        if token.group(0).startswith("'"):
+            sheet_names.append(token.group(0)[1:-1])
+        at = token.end()
+    code.append(value[at:])
+    outside = "".join(code)
+    # A quote left outside every token is unbalanced: a formula we cannot read is text.
+    if '"' in outside or "'" in outside:
         return True
-    return any(_PATH_IN_SHEET_NAME.search(name) for name in _QUOTED_SHEET.findall(code))
+    if "|" in outside or "[" in outside or _EXTERNAL_FUNCTION.search(outside):
+        return True
+    return any(_SUSPECT_IN_SHEET_NAME.search(name) for name in sheet_names)
 
 
 def workbook_to_xlsx_bytes(workbook: SheetWorkbook) -> bytes:
