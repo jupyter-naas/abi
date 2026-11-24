@@ -13,6 +13,7 @@ from collections.abc import Iterator
 from typing import Any
 
 import pytest
+from naas_abi_core.services.agent.confirmation import confirmations_granted
 from naas_abi_core.services.agent.context import agent_container, agent_user_id
 from naas_abi_core.services.object_storage.adapters.secondary.ObjectStorageSecondaryAdapterFS import (
     ObjectStorageSecondaryAdapterFS,
@@ -54,8 +55,10 @@ def storage(tmp_path, monkeypatch) -> ObjectStorageService:
 
 
 @pytest.fixture
-def tools(world, storage) -> dict[str, Any]:
-    return {t.name: t for t in tools_module.files_tools()}
+def tools(world, storage) -> Iterator[dict[str, Any]]:
+    # The user approved each write (asking first is ``test_a_write_from_a_turn_asks_first``).
+    with confirmations_granted():
+        yield {t.name: t for t in tools_module.files_tools()}
 
 
 @pytest.fixture
@@ -169,3 +172,37 @@ def test_the_tools_ask_the_routes_actions_on_the_routes_ids(
         ("PutFile", "ws-1", ("workspace", "hr", "new.csv")),
         ("GetMyFile", None, ("member", "mine.md")),
     ]
+
+
+def test_a_write_from_a_turn_asks_first(world, storage, as_user) -> None:
+    """#908 (C3): a page or a document cannot make the agent write a file; the
+    user approves the write in the chat, and it runs only then."""
+    import contextvars
+
+    from naas_abi_core.services.agent.confirmation import (
+        AWAITING_CONFIRMATION,
+        ConfirmationChannel,
+        PendingConfirmations,
+        agent_confirmation_channel,
+        run_confirmation,
+    )
+
+    as_user("member")
+    store = PendingConfirmations()
+    ctx = contextvars.copy_context()
+    ctx.run(
+        agent_confirmation_channel.set,
+        ConfirmationChannel(user_id="member", thread_id="t1", store=store),
+    )
+    write = {t.name: t for t in tools_module.files_tools()}["write_text_file"]
+
+    out = ctx.run(write.invoke, {"path": "notes/a.txt", "content": "hello"})
+
+    assert out["status"] == AWAITING_CONFIRMATION
+    read = {t.name: t for t in tools_module.files_tools()}["read_text_file"]
+    assert "error" in ctx.run(read.invoke, {"path": "notes/a.txt"})
+    done = run_confirmation(
+        out["confirmation_id"], user_id="member", approve=True, store=store
+    )
+    assert done["status"] == "done", done
+    assert ctx.run(read.invoke, {"path": "notes/a.txt"})["content"] == "hello"
