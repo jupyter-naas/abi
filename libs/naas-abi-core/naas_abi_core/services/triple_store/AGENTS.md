@@ -310,9 +310,13 @@ metadata endpoint from the store host. `sparql_access.Analysis.reaches_out` says
 whether a request does, and every parse in the service refuses one
 (`__analyze`). A request is parsed for it when it holds a `\u` or `\U`
 (parsers expand escapes before they parse, so `\u0053ERVICE` is `SERVICE`), or
-when `SERVICE` or `LOAD` is followed, after spaces and comments (a comment
-ends at CR or LF), by what it takes (`_MAY_REACH_OUT`): an IRI, a prefixed name,
-or for `SERVICE` a variable. Whatever letter stands before it: Oxigraph needs no
+when `SERVICE` or `LOAD` is followed, after SPARQL's whitespace (space, tab,
+CR, LF: not Python's `\s`, which takes U+1680, a letter to SPARQL) and comments
+(ending at CR or LF), by any character that may start what it takes
+(`_MAY_REACH_OUT`): anything but whitespace and punctuation no IRI, variable or
+prefixed name starts with. What may start a prefix is not enumerated: SPARQL's
+`PN_CHARS_BASE` holds ZWNJ, CJK punctuation, letter-like symbols and Kangxi
+radicals, which `\w` does not match. Whatever letter stands before it: Oxigraph needs no
 space after a boolean (`trueSERVICE <…>` is `true`, `SERVICE <…>`). Only right
 after `?`, `$` or `:` is it part of a variable or a prefixed name (`?load`,
 `ex:load`), which every parser reads whole. A
@@ -328,8 +332,8 @@ store's own syntax, such as Jena's `text:query` next to a `SERVICE`) is refused
 with `InvalidRequest`, for every caller: the service cannot tell what the store
 would fetch. So is a request with escapes parsers read differently, and any
 request with a `\u` or `\U` is parsed. A name that ends in `service` or `load`
-and is followed by an IRI or a prefixed name (`ex:myservice <…>`) is parsed
-too, on purpose: a false match costs a parse, a missed one a request out. A
+and is followed by almost anything (`ex:myservice <…>`, `?x ex:preload ?y`) is
+parsed too, on purpose: a false match costs a parse, a missed one a request out. A
 request in a store's own syntax with no escape and no such keyword (one naming
 `schema:Service` or `ex:load`) is not parsed for it and runs as before on an
 engine without IAM. Federation and loading from a URL are not features of the

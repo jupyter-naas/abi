@@ -120,19 +120,25 @@ ASK WHERE {{
 
 
 # What a SPARQL Update may need, besides reading (sparql_access).
-# SERVICE or LOAD followed (after spaces and comments) by what each takes: an
-# IRI, a prefixed name, or for SERVICE a variable. A letter before it proves
+# SERVICE or LOAD followed (after spaces and comments) by what may start what
+# each takes (an IRI, a prefixed name, a variable; or SILENT). A letter before it proves
 # nothing: a parser may need no space there (Oxigraph reads trueSERVICE as
 # true, SERVICE), so a name that ends in "service" before an IRI is parsed
 # too. Right after "?", "$" or ":" it is always part of a variable or a
 # prefixed name (?load, ex:load). A request with \u or \U is always parsed
 # (_may_reach_out). A match is parsed to tell (a literal may say it too).
-_SPACE = r"(?:\s|#[^\r\n]*)*"  # a comment ends at CR or LF
-_TARGET = r"(?:<|[^\W\d][\w.-]*:|:)"
+# SPARQL's whitespace only: Python's \s also takes U+1680, a letter to SPARQL
+# (a prefix may start with it). A comment ends at CR or LF.
+_SPACE = r"(?:[ \t\r\n]|#[^\r\n]*)*"
+# What may start a target: anything but a space or a character no IRI, variable
+# or prefixed name starts with. Not an enumeration of what may start a prefix
+# (SPARQL's PN_CHARS_BASE holds ZWNJ, CJK punctuation, letter-like symbols that
+# Python's \w does not): over-matching costs a parse, under-matching a request
+# out.
+_TARGET = r"[^ \t\r\n{}.;,()\[\]\"'>^|/*+=!&#]"
 _MAY_REACH_OUT = re.compile(
     r"(?i)(?<![:?$])"
-    rf"(?:SERVICE{_SPACE}(?:SILENT{_SPACE})?(?:{_TARGET}|[?$])"
-    rf"|LOAD{_SPACE}(?:SILENT{_SPACE})?{_TARGET})"
+    rf"(?:SERVICE|LOAD){_SPACE}{_TARGET}"
 )
 
 

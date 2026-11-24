@@ -117,6 +117,17 @@ def _requests(url: str) -> list[str]:
             f"PREFIX x: <{url}> "
             "SELECT * WHERE { GRAPH ?g { ?s ?p falseService x:y { ?a ?b ?c } } }"
         ),
+        # A prefix may start with what Python's \\w does not match: ZWNJ, CJK
+        # punctuation, letter-like symbols, Kangxi radicals (security review 2).
+        *(
+            form
+            # U+1680 is a space to Python's \\s and a letter to SPARQL.
+            for prefix in ("\u200ca", "\u3001a", "\u2103a", "\u2f00a", "\u1680.a")
+            for form in (
+                f"PREFIX {prefix}: <{url}> SELECT * WHERE {{ SERVICE {prefix}:x {{ ?s ?p ?o }} }}",
+                f"PREFIX {prefix}: <{url}> LOAD {prefix}:x",
+            )
+        ),
     ]
 
 
