@@ -196,15 +196,12 @@ def test_traefik_routes_each_host_to_its_service(
 
     targets = {rule: service for service, rule in rules.values()}
     assert targets[web] == "nexus-web"
-    assert targets[f"{web} && PathPrefix(`/app-html/`)"] == "abi"
     assert targets[api] == "abi"
-
-    abi, nexus = _labels(services["abi"]), _labels(services["nexus-web"])
-    app_html = next(r for r, (_, rule) in rules.items() if "app-html" in rule)
-    nexus_web = next(r for r, (_, rule) in rules.items() if rule == web)
-    assert int(abi[f"traefik.http.routers.{app_html}.priority"]) > int(
-        nexus[f"traefik.http.routers.{nexus_web}.priority"]
-    )
+    # #904 G2: a module's app runs on the API host, sandboxed. The web host
+    # sends /app-html/ to nexus-web like everything else, never to the API.
+    assert not any("app-html" in rule for _, rule in rules.values())
+    assert all(rule != web or service == "nexus-web" for service, rule in rules.values())
+    nexus = _labels(services["nexus-web"])
     for name in ("abi", "nexus-web"):
         assert "dokploy-network" in services[name]["networks"]
         assert _labels(services[name])["traefik.docker.network"] == "dokploy-network"

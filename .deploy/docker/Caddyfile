@@ -1,4 +1,6 @@
 {$PUBLIC_WEB_HOST:localhost} {
+    # Everything on this host goes to nexus-web, /app-html/ included: a module's
+    # app runs on the API host, sandboxed (/app-module/, /app-remote/).
     reverse_proxy nexus-web:3000 {
         header_up X-Forwarded-Proto {scheme}
     }

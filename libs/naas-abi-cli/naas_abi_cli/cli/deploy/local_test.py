@@ -59,6 +59,18 @@ def test_a_generated_stack_runs_on_nats_by_default(tmp_path: Path) -> None:
     assert "NATS_JWT_SECRET" not in env
 
 
+def test_the_web_host_serves_no_module_app_itself(tmp_path: Path) -> None:
+    """#904 G2: a module's app runs on the API host, sandboxed, never with the
+    web origin's authority. On the web host, /app-html/ reaches nexus-web, which
+    sends a link to the app's grant URL on the API host."""
+    setup_local_deploy(str(tmp_path), base_domain="localhost", nats=True)
+    caddyfile = next(tmp_path.rglob("Caddyfile")).read_text(encoding="utf-8")
+    web = caddyfile[caddyfile.index("{$PUBLIC_WEB_HOST") : caddyfile.index("{$PUBLIC_API_HOST")]
+
+    assert "abi:9879" not in web
+    assert "reverse_proxy nexus-web:3000" in web
+
+
 def test_a_generated_nats_stack_runs_the_idp_in_its_own_container(
     tmp_path: Path,
 ) -> None:

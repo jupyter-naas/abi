@@ -63,8 +63,9 @@ const nextConfig = {
         source: '/register',
         destination: '/auth/register',
       },
-      // /app-html/* is handled by the route handler (or Caddy → ABI). Do not
-      // rewrite here and never forge ABI_API_KEY for anonymous browsers.
+      // /app-html/* is handled by its route handler, which sends an app link to
+      // the app's grant URL on the API origin (a module's app never runs on this
+      // one). Do not rewrite here and never forge ABI_API_KEY for anonymous browsers.
     ];
   },
   images: {

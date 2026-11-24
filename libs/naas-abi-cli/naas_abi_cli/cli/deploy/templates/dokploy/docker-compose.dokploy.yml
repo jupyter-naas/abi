@@ -150,12 +150,9 @@ services:
       - traefik.http.routers.${ABI_STACK_NAME}-api.entrypoints=websecure
       - traefik.http.routers.${ABI_STACK_NAME}-api.tls.certresolver=${TRAEFIK_CERT_RESOLVER:-letsencrypt}
       - traefik.http.routers.${ABI_STACK_NAME}-api.service=${ABI_STACK_NAME}-abi
-      # Same-origin /app-html/ on the web host, ahead of the nexus-web route.
-      - traefik.http.routers.${ABI_STACK_NAME}-app-html.rule=Host(`${PUBLIC_WEB_HOST}`) && PathPrefix(`/app-html/`)
-      - traefik.http.routers.${ABI_STACK_NAME}-app-html.entrypoints=websecure
-      - traefik.http.routers.${ABI_STACK_NAME}-app-html.tls.certresolver=${TRAEFIK_CERT_RESOLVER:-letsencrypt}
-      - traefik.http.routers.${ABI_STACK_NAME}-app-html.priority=100
-      - traefik.http.routers.${ABI_STACK_NAME}-app-html.service=${ABI_STACK_NAME}-abi
+      # No route of the web host reaches the API: a module's app runs on the API
+      # host, sandboxed (/app-module/, /app-remote/), and nexus-web sends an
+      # /app-html/ link there.
       - traefik.http.services.${ABI_STACK_NAME}-abi.loadbalancer.server.port=9879
     networks:
       abi-network:
