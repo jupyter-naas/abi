@@ -46,7 +46,8 @@ def _secret_service():
     """Load the secret service from the project's engine configuration.
 
     Returns None if the config can't be loaded (e.g. running outside a project).
-    The dotenv adapter falls back to os.environ, so docker-compose-set vars work.
+    It serves the configured stores only, not the process environment:
+    ``_get_secret`` reads that first.
     """
     try:
         from naas_abi_core.engine.engine_configuration.EngineConfiguration import (
@@ -59,11 +60,15 @@ def _secret_service():
 
 
 def _get_secret(key: str, default: str | None = None) -> str | None:
+    """``key`` from the environment (a shell export, a compose variable), then
+    the project's secret store, as ``{{ secret.X }}`` is rendered."""
+    import os
+
+    if key in os.environ:
+        return os.environ[key]
     service = _secret_service()
     if service is None:
-        import os
-
-        return os.environ.get(key, default)
+        return default
     value = service.get(key)
     return str(value) if value is not None else default
 

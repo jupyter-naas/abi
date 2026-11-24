@@ -246,6 +246,35 @@ def test_nexus_web_url_falls_back_when_email_missing(monkeypatch) -> None:
     assert stack_module._nexus_web_url() == "http://127.0.0.1:3042/auth/login"
 
 
+class _Secrets:
+    def __init__(self, values: dict[str, str]) -> None:
+        self.values = values
+
+    def get(self, key, default=None):
+        return self.values.get(key, default)
+
+
+def test_a_variable_the_shell_exports_wins_over_the_store(monkeypatch) -> None:
+    # As when the configuration is rendered: the store no longer reads the
+    # environment itself (#921).
+    monkeypatch.setattr(
+        stack_module, "_secret_service", lambda: _Secrets({"NEXUS_WEB_PORT": "4000"})
+    )
+    monkeypatch.setenv("NEXUS_WEB_PORT", "5000")
+
+    assert stack_module._get_secret("NEXUS_WEB_PORT", "3042") == "5000"
+
+
+def test_the_store_answers_a_name_the_shell_does_not_export(monkeypatch) -> None:
+    monkeypatch.setattr(
+        stack_module, "_secret_service", lambda: _Secrets({"NEXUS_WEB_PORT": "4000"})
+    )
+    monkeypatch.delenv("NEXUS_WEB_PORT", raising=False)
+
+    assert stack_module._get_secret("NEXUS_WEB_PORT", "3042") == "4000"
+    assert stack_module._get_secret("NEXUS_USER_ADMIN_EMAIL") is None
+
+
 def test_start_stack_retries_compose_up_before_succeeding(monkeypatch) -> None:
     attempts = {"count": 0}
     messages: list[str] = []

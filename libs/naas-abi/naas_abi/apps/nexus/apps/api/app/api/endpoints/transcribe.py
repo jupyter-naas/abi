@@ -30,16 +30,11 @@ router = APIRouter(
 
 
 def _secret(name: str) -> str | None:
-    from naas_abi import ABIModule
-    from naas_abi_core.engine.call_context import as_service_account
+    # The platform's key, after the route authorized its caller: the secret
+    # store as ourselves, then the deployment's environment.
+    from naas_abi.apps.nexus.apps.api.app.services.platform_secret import platform_secret
 
-    # The platform's key, after the route authorized its caller: read as ourselves.
-    with as_service_account("api"):
-        value = ABIModule.get_instance().engine.services.secret.get(name)
-    if value is None:
-        return None
-    text = str(value).strip()
-    return text or None
+    return platform_secret(name)
 
 
 def resolve_transcription_backend() -> tuple[str, str, str] | None:

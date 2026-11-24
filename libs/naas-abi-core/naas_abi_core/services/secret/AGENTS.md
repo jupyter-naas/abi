@@ -147,10 +147,12 @@ Decision:
 Consequences:
 
 - A key that only the environment holds (a shell `export`, a compose
-  `environment:` entry) reaches the configuration, not `Secret.get`. Code that
-  reads a provider key at run time (`OPENAI_API_KEY` for Nexus embeddings and
-  transcription) finds it in `.env`, or in the environment with
-  `environment_first: true`.
+  `environment:` entry) reaches the configuration, not `Secret.get`. A caller
+  that reads such a key at run time reads the environment itself, at its call
+  site: Nexus's provider keys go through `services/platform_secret.py` (the
+  store as `api`, then the environment, never for a reserved name), `abi stack`
+  reads `NEXUS_WEB_PORT` and the admin email from the environment first
+  (`_get_secret`), and agent memory jobs read `POSTGRES_URL` the same way.
 - A reserved name is set in the deployment (`.env` by hand, the compose file,
   the platform's environment), never through the store. The config loader's
   prompt for a missing reserved secret uses the value for that boot without
