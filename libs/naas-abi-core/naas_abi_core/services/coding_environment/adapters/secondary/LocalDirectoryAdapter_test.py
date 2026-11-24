@@ -263,6 +263,9 @@ def test_local_directory_harness_keeps_its_own_environment_and_credentials(
         _provision(adapter)
     seen = json.loads(record.read_text())
     assert "ENGINE_ONLY_SECRET" not in seen["env"]
+    # The sandbox's OpenCode asks before a command, an edit or a fetch (#908).
+    config = json.loads(seen["env"]["OPENCODE_CONFIG_CONTENT"])
+    assert config["permission"] == {"bash": "ask", "edit": "ask", "webfetch": "ask"}
     home = Path(seen["env"]["HOME"])
     assert home != Path.home()
     assert home.is_relative_to(tmp_path / "workspaces")

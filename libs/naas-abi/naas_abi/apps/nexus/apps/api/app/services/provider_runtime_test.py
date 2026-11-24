@@ -351,3 +351,33 @@ def test_an_opencode_permission_request_makes_a_stream_frame() -> None:
         {"type": "permission.updated", "properties": {"id": "per_1"}}
     )
     assert frame == {"event": "agent.permission", "status": "updated"}
+
+
+@pytest.mark.asyncio
+async def test_a_refused_turn_leaves_the_users_answers_for_the_next(monkeypatch) -> None:
+    """#908 review: the notes of what the user decided are taken only by a turn
+    that runs."""
+    from naas_abi.apps.nexus.apps.api.app.services import provider_runtime as runtime
+    from naas_abi_core.services.agent.context import (
+        agent_user_id,
+        agent_workspace_enabled_class_names,
+    )
+
+    taken: list[str] = []
+    monkeypatch.setattr(runtime, "_confirmations_decided", lambda t: taken.append(t) or "")
+    monkeypatch.setattr(runtime, "_resolve_inprocess_abi_agent", lambda _name: object())
+    agent_user_id.set("u1")
+    agent_workspace_enabled_class_names.set(frozenset())  # may use no agent
+
+    chunks = [
+        c
+        async for c in runtime.stream_with_abi_inprocess(
+            [runtime.Message(role="user", content="hi")],
+            runtime.ProviderConfig(id="p", name="Abi", type="abi", enabled=True, model="Abi"),
+            "conv-1",
+            user_context_preamble=None,
+        )
+    ]
+
+    assert "may not use the agent" in "".join(str(c) for c in chunks)
+    assert taken == []

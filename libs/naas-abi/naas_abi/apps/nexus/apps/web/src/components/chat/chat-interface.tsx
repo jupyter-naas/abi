@@ -58,6 +58,7 @@ import { PresentationInfoBlock } from './presentation-info-block';
 import { SuggestionsBlock } from './suggestions-block';
 import { ToolConfirmations } from './tool-confirmations';
 import {
+  UNSETTLED,
   answeredState,
   parseConfirmation,
   withConfirmation,
@@ -607,27 +608,54 @@ export function ChatInterface({
   const [isStreaming, setIsStreaming] = useState(false);
   // Tool calls the agent asked the user to confirm (nothing ran yet).
   const [confirmations, setConfirmations] = useState<ToolConfirmation[]>([]);
-  const answerConfirmation = useCallback(async (id: string, approve: boolean) => {
-    setConfirmations((list) =>
-      list.map((c) => (c.id === id ? { ...c, state: 'sending', detail: undefined } : c)),
-    );
-    let next: Pick<ToolConfirmation, 'state' | 'detail'>;
-    try {
-      const response = await authFetch(
-        `${getApiBase()}/api/chat/confirmations/${encodeURIComponent(id)}`,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ approve }),
-        },
-      );
-      const body = await response.json().catch(() => ({}));
-      next = answeredState(approve, response.status, body);
-    } catch {
-      next = { state: 'pending', detail: 'Could not reach the server. Try again.' };
-    }
-    setConfirmations((list) => list.map((c) => (c.id === id ? { ...c, ...next } : c)));
-  }, []);
+  const setConfirmationState = useCallback(
+    (id: string, next: Pick<ToolConfirmation, 'state' | 'detail'>) =>
+      setConfirmations((list) => list.map((c) => (c.id === id ? { ...c, ...next } : c))),
+    [],
+  );
+  const followConfirmation = useCallback(
+    async (id: string) => {
+      // The approved call runs on the server; read how it ends (15 min at most).
+      const deadline = Date.now() + 15 * 60 * 1000;
+      while (Date.now() < deadline) {
+        await new Promise((resolve) => setTimeout(resolve, 2000));
+        let next: Pick<ToolConfirmation, 'state' | 'detail'>;
+        try {
+          const response = await authFetch(
+            `${getApiBase()}/api/chat/confirmations/${encodeURIComponent(id)}`,
+          );
+          next = answeredState(response.status, await response.json().catch(() => ({})));
+        } catch {
+          next = answeredState(0, {});
+        }
+        setConfirmationState(id, next);
+        if (!UNSETTLED.has(next.state)) return;
+      }
+    },
+    [setConfirmationState],
+  );
+  const answerConfirmation = useCallback(
+    async (id: string, approve: boolean) => {
+      setConfirmationState(id, { state: 'sending', detail: undefined });
+      let next: Pick<ToolConfirmation, 'state' | 'detail'>;
+      try {
+        const response = await authFetch(
+          `${getApiBase()}/api/chat/confirmations/${encodeURIComponent(id)}`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ approve }),
+          },
+        );
+        next = answeredState(response.status, await response.json().catch(() => ({})));
+      } catch {
+        next = answeredState(0, {});
+      }
+      setConfirmationState(id, next);
+      if (UNSETTLED.has(next.state)) void followConfirmation(id);
+    },
+    [followConfirmation, setConfirmationState],
+  );
   const streamControllerRef = useRef<AbortController | null>(null);
   // Stop can be pressed before the request is even built (the composer button
   // flips as soon as the message is sent, but the AbortController is only

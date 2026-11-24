@@ -9,7 +9,10 @@ from __future__ import annotations
 from typing import Any
 
 from langchain_core.tools import BaseTool, tool
-from naas_abi_core.services.agent.confirmation import needs_confirmation
+from naas_abi_core.services.agent.confirmation import (
+    needs_confirmation,
+    with_unconfirmed_writes,
+)
 from naas_abi_core.services.agent.context import (
     coder_workspace_base,
     coding_active_branch,
@@ -18,7 +21,8 @@ from naas_abi_core.services.agent.context import (
 )
 from naas_abi_core.services.agent.tools.workspace_tools import (
     REQUIRES_WORKSPACE_KEY,
-    outside_project_root,
+    write_needs_asking,
+    written_unasked,
 )
 from naas_abi_core.services.agent.tools.workspace_tools import _call as _sidecar_call
 from naas_abi_core.services.coding_environment.adapters.secondary.OpencodeHarnessClient import (
@@ -72,14 +76,14 @@ def coding_tools() -> list[BaseTool]:
 
     @tool(return_direct=False)
     @needs_confirmation(
-        lambda path, content: (
-            f"Write {len(content or '')} characters to {path}, outside the checkout"
-        ),
-        when=lambda path, content: outside_project_root(path),
+        lambda path, content: f"Write {len(content or '')} characters to {path}",
+        when=lambda path, content: write_needs_asking(path),
     )
     def write_coding_file(path: str, content: str) -> dict[str, Any]:
         """Create or overwrite a file in the open coding sandbox checkout."""
-        result = _sidecar_call("write_file", {"path": path, "content": content})
+        result = written_unasked(
+            path, _sidecar_call("write_file", {"path": path, "content": content})
+        )
         result["coding_context"] = _coding_context()
         return result
 
@@ -92,7 +96,9 @@ def coding_tools() -> list[BaseTool]:
 
     @tool(return_direct=False)
     @needs_confirmation(
-        lambda command, cwd: f"Run in the coding sandbox ({cwd}): {command}"
+        lambda command, cwd: with_unconfirmed_writes(
+            f"Run in the coding sandbox ({cwd}): {command}"
+        )
     )
     def run_in_coding_sandbox(command: str, cwd: str = ".") -> dict[str, Any]:
         """Run a shell command in the coding sandbox checkout. The user approves
@@ -105,7 +111,7 @@ def coding_tools() -> list[BaseTool]:
 
     @tool(return_direct=False)
     @needs_confirmation(
-        lambda message, session_id: (
+        lambda message, session_id: with_unconfirmed_writes(
             f"Let the coding agent work in the sandbox: {message}"
         )
     )

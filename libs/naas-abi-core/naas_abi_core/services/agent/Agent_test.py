@@ -1132,3 +1132,42 @@ def test_ai_content_effectively_empty():
     assert Agent._ai_content_effectively_empty("hello") is False
     assert Agent._ai_content_effectively_empty([{"type": "text", "text": ""}]) is True
     assert Agent._ai_content_effectively_empty([{"type": "text", "text": "hi"}]) is False
+
+
+def test_a_turn_no_boundary_bound_trusts_its_own_prompt_once() -> None:
+    """#908 review: two prompts in one context (the terminal agent's loop) each
+    trust the URLs of their own prompt only, and nothing stays bound after."""
+    from langchain_core.language_models.fake_chat_models import FakeListChatModel
+    from langgraph.checkpoint.memory import MemorySaver
+    from naas_abi_core.services.agent.Agent import Agent, AgentConfiguration
+    from naas_abi_core.services.agent.confirmation import (
+        agent_turn_trust,
+        url_given_this_turn,
+    )
+
+    seen: list[tuple[bool, bool]] = []
+
+    class _Recording(Agent):
+        def onHumanMessage(self, message):  # noqa: N802 - the hook's name
+            seen.append(
+                (
+                    url_given_this_turn("https://first.example/a"),
+                    url_given_this_turn("https://second.example/b"),
+                )
+            )
+
+    agent = _Recording(
+        name="Test Agent",
+        description="A test agent",
+        chat_model=FakeListChatModel(responses=["one", "two"]),
+        tools=[],
+        agents=[],
+        memory=MemorySaver(),
+        configuration=AgentConfiguration(),
+    )
+
+    agent.invoke("read https://first.example/a")
+    agent.invoke("now https://second.example/b")
+
+    assert seen == [(True, False), (False, True)]
+    assert agent_turn_trust.get() is None

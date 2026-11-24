@@ -50,6 +50,8 @@ F = TypeVar("F", bound=Callable[..., Any])
 
 AWAITING_CONFIRMATION = "awaiting_confirmation"
 CONFIRMATION_TTL_S = 15 * 60
+# How long an answer is kept: its outcome for the card, its note for the next turn.
+RESOLUTION_TTL_S = 24 * 60 * 60
 _MAX_ARGUMENT_CHARS = 2_000
 _MAX_RESOLUTIONS_PER_THREAD = 20
 
@@ -123,32 +125,111 @@ class Resolution:
 
 
 class PendingConfirmations:
-    """Pending calls of this process, by id, and the answers given, by thread."""
+    """Pending calls of this process, by id; the outcome of each answered one,
+    by id; and the answers given, by thread.
 
-    def __init__(self, ttl_s: float = CONFIRMATION_TTL_S) -> None:
+    A call nobody answers within ``ttl_s`` expires: it is declined (its
+    ``on_decline`` runs, so a process waiting on it is told no). ``sweep`` does
+    it; with ``sweep_every_s`` a daemon thread sweeps on its own (``PENDING``),
+    else every ``put`` and ``take`` does.
+    """
+
+    def __init__(
+        self,
+        ttl_s: float = CONFIRMATION_TTL_S,
+        *,
+        sweep_every_s: float | None = None,
+        keep_s: float = RESOLUTION_TTL_S,
+    ) -> None:
         self.ttl_s = ttl_s
+        self.keep_s = keep_s
         self._lock = threading.Lock()
         self._pending: dict[str, PendingToolCall] = {}
-        self._resolved: dict[tuple[str, str], list[Resolution]] = {}
+        self._outcomes: dict[str, tuple[str, float, dict[str, Any]]] = {}
+        self._resolved: dict[tuple[str, str], list[tuple[float, Resolution]]] = {}
+        self._sweep_every_s = sweep_every_s
+        self._sweeper: threading.Thread | None = None
 
-    def _expire(self, now: float) -> None:
-        for key in [k for k, p in self._pending.items() if p.expires_at <= now]:
-            del self._pending[key]
+    def _take_expired(self, now: float) -> list[PendingToolCall]:
+        expired = [p for p in self._pending.values() if p.expires_at <= now]
+        for pending in expired:
+            del self._pending[pending.id]
+        for key in [k for k, (_, at, _) in self._outcomes.items() if at <= now]:
+            del self._outcomes[key]
+        for key, notes in list(self._resolved.items()):
+            notes[:] = [(at, n) for at, n in notes if at > now]
+            if not notes:
+                del self._resolved[key]
+        return expired
+
+    def _decline_expired(self, expired: list[PendingToolCall]) -> None:
+        for pending in expired:
+            _decline(pending)
+            self.resolve(pending, approved=False, outcome="expired")
+
+    def sweep(self) -> int:
+        """Decline every call past its time; how many."""
+        with self._lock:
+            expired = self._take_expired(time.monotonic())
+        self._decline_expired(expired)
+        return len(expired)
+
+    def _start_sweeper(self) -> None:
+        if self._sweep_every_s is None or self._sweeper is not None:
+            return
+        interval = self._sweep_every_s
+
+        def _loop() -> None:
+            while True:
+                time.sleep(interval)
+                try:
+                    self.sweep()
+                except Exception:
+                    logger.exception("confirmation sweep failed")
+
+        self._sweeper = threading.Thread(
+            target=_loop, name="confirmation-sweeper", daemon=True
+        )
+        self._sweeper.start()
 
     def put(self, pending: PendingToolCall) -> None:
         with self._lock:
-            self._expire(time.monotonic())
+            expired = self._take_expired(time.monotonic())
             self._pending[pending.id] = pending
+            self._start_sweeper()
+        self._decline_expired(expired)
 
     def take(self, confirmation_id: str, *, user_id: str) -> PendingToolCall:
         """Remove and return the call ``user_id`` may answer."""
         with self._lock:
-            self._expire(time.monotonic())
+            expired = self._take_expired(time.monotonic())
             pending = self._pending.get(confirmation_id)
-            if pending is None or not user_id or pending.user_id != user_id:
-                raise ConfirmationNotFound(confirmation_id)
-            del self._pending[confirmation_id]
-            return pending
+            found = pending is not None and bool(user_id) and pending.user_id == user_id
+            if found:
+                del self._pending[confirmation_id]
+        self._decline_expired(expired)
+        if not found or pending is None:
+            raise ConfirmationNotFound(confirmation_id)
+        return pending
+
+    def record(self, pending: PendingToolCall, outcome: dict[str, Any]) -> None:
+        """Keep what an answered call came to, for its user to read back."""
+        with self._lock:
+            self._outcomes[pending.id] = (
+                pending.user_id or "",
+                time.monotonic() + self.keep_s,
+                outcome,
+            )
+
+    def outcome(self, confirmation_id: str, *, user_id: str) -> dict[str, Any]:
+        with self._lock:
+            entry = self._outcomes.get(confirmation_id)
+            pending = self._pending.get(confirmation_id)
+        if entry is not None and user_id and entry[0] == user_id:
+            return dict(entry[2])
+        if pending is not None and user_id and pending.user_id == user_id:
+            return {"status": "pending", "id": pending.id, "summary": pending.summary}
+        raise ConfirmationNotFound(confirmation_id)
 
     def resolve(
         self, pending: PendingToolCall, *, approved: bool, outcome: str
@@ -156,18 +237,31 @@ class PendingConfirmations:
         if not pending.thread_id or not pending.user_id:
             return
         key = (pending.thread_id, pending.user_id)
+        note = Resolution(pending.tool, pending.summary, approved, outcome)
         with self._lock:
             notes = self._resolved.setdefault(key, [])
-            notes.append(Resolution(pending.tool, pending.summary, approved, outcome))
+            notes.append((time.monotonic() + self.keep_s, note))
             del notes[:-_MAX_RESOLUTIONS_PER_THREAD]
 
     def take_resolutions(self, thread_id: str, *, user_id: str) -> list[Resolution]:
         """The answers given in ``thread_id`` since the last call, oldest first."""
+        now = time.monotonic()
         with self._lock:
-            return self._resolved.pop((thread_id, user_id), [])
+            notes = self._resolved.pop((thread_id, user_id), [])
+        return [note for at, note in notes if at > now]
 
 
-PENDING = PendingConfirmations()
+def _decline(pending: PendingToolCall) -> None:
+    """Tell whatever waits on ``pending`` no (its ``on_decline``), as the turn."""
+    if pending.on_decline is None:
+        return
+    try:
+        pending.context.copy().run(pending.on_decline)
+    except Exception:
+        logger.exception("declining %s failed", pending.tool)
+
+
+PENDING = PendingConfirmations(sweep_every_s=30.0)
 
 
 class ConfirmationChannel:
@@ -313,25 +407,8 @@ def _outcome(result: Any) -> tuple[str, str]:
     return "done", "done"
 
 
-def run_confirmation(
-    confirmation_id: str,
-    *,
-    user_id: str,
-    approve: bool,
-    store: PendingConfirmations | None = None,
-) -> dict[str, Any]:
-    """Answer a pending call: run it (``approve``) as the turn that asked, or
-    drop it. Raises ``ConfirmationNotFound`` when ``user_id`` has no such call."""
-    store = store or PENDING
-    pending = store.take(confirmation_id, user_id=user_id)
-    if not approve:
-        if pending.on_decline is not None:
-            try:
-                pending.context.copy().run(pending.on_decline)
-            except Exception:
-                logger.exception("declining %s failed", pending.tool)
-        store.resolve(pending, approved=False, outcome="declined")
-        return {"status": "declined", "id": pending.id, "summary": pending.summary}
+def _execute(pending: PendingToolCall, store: PendingConfirmations) -> dict[str, Any]:
+    """Run an approved call as the turn that asked; its outcome."""
 
     def _call() -> Any:
         # The turn's identity, never a turn's channel: what runs now is confirmed.
@@ -344,20 +421,83 @@ def run_confirmation(
     except Exception:
         logger.exception("confirmed tool %s failed", pending.tool)
         store.resolve(pending, approved=True, outcome="failed")
-        return {
+        outcome: dict[str, Any] = {
             "status": "failed",
             "id": pending.id,
             "summary": pending.summary,
             "error": f"{pending.tool} failed. Check the server logs.",
         }
-    status, line = _outcome(result)
-    store.resolve(pending, approved=True, outcome=line)
-    return {
-        "status": status,
-        "id": pending.id,
-        "summary": pending.summary,
-        "result": _jsonable(result),
-    }
+    else:
+        status, line = _outcome(result)
+        store.resolve(pending, approved=True, outcome=line)
+        outcome = {
+            "status": status,
+            "id": pending.id,
+            "summary": pending.summary,
+            "result": _jsonable(result),
+        }
+    store.record(pending, outcome)
+    return outcome
+
+
+def _declined(pending: PendingToolCall, store: PendingConfirmations) -> dict[str, Any]:
+    _decline(pending)
+    store.resolve(pending, approved=False, outcome="declined")
+    outcome = {"status": "declined", "id": pending.id, "summary": pending.summary}
+    store.record(pending, outcome)
+    return outcome
+
+
+def run_confirmation(
+    confirmation_id: str,
+    *,
+    user_id: str,
+    approve: bool,
+    store: PendingConfirmations | None = None,
+) -> dict[str, Any]:
+    """Answer a pending call and wait for it: run it (``approve``) as the turn
+    that asked, or decline it. Raises ``ConfirmationNotFound`` when ``user_id``
+    has no such call."""
+    store = store or PENDING
+    pending = store.take(confirmation_id, user_id=user_id)
+    if not approve:
+        return _declined(pending, store)
+    return _execute(pending, store)
+
+
+def start_confirmation(
+    confirmation_id: str,
+    *,
+    user_id: str,
+    approve: bool,
+    store: PendingConfirmations | None = None,
+) -> dict[str, Any]:
+    """Answer a pending call without waiting for it: an approved call runs on a
+    thread of its own (a command may take minutes, longer than a proxy holds a
+    request) and answers ``running``; ``confirmation_status`` reads how it ended.
+    Raises ``ConfirmationNotFound`` when ``user_id`` has no such call."""
+    store = store or PENDING
+    pending = store.take(confirmation_id, user_id=user_id)
+    if not approve:
+        return _declined(pending, store)
+    running = {"status": "running", "id": pending.id, "summary": pending.summary}
+    store.record(pending, running)
+    threading.Thread(
+        target=_execute,
+        args=(pending, store),
+        name=f"confirmed-{pending.tool}",
+        daemon=True,
+    ).start()
+    return running
+
+
+def confirmation_status(
+    confirmation_id: str, *, user_id: str, store: PendingConfirmations | None = None
+) -> dict[str, Any]:
+    """Where a call of ``user_id`` stands: ``pending``, ``running``, ``done``,
+    ``failed``, ``declined``. Raises ``ConfirmationNotFound`` for none (or one
+    expired, or answered more than a day ago)."""
+    return (store or PENDING).outcome(confirmation_id, user_id=user_id)
 
 
 def resolutions_note(resolutions: Iterable[Resolution]) -> str:
@@ -376,17 +516,26 @@ def resolutions_note(resolutions: Iterable[Resolution]) -> str:
     )
 
 
+_DEFAULT_PORTS = {"http": 80, "https": 443}
+
+
 def _url_key(url: str) -> str:
-    parsed = urllib.parse.urlparse((url or "").strip())
-    return urllib.parse.urlunparse(
-        (
-            (parsed.scheme or "").lower(),
-            (parsed.netloc or "").lower(),
-            parsed.path or "",
-            "",
-            parsed.query or "",
-            "",
-        )
+    """One spelling per URL: scheme and host lower case, no default port, no
+    userinfo, ``/`` for an empty path, no fragment."""
+    try:
+        parsed = urllib.parse.urlsplit((url or "").strip())
+        scheme = (parsed.scheme or "").lower()
+        host = (parsed.hostname or "").lower()
+        port = parsed.port
+    except ValueError:
+        return ""
+    if not scheme or not host:
+        return ""
+    if ":" in host:
+        host = f"[{host}]"
+    netloc = host if port in (None, _DEFAULT_PORTS.get(scheme)) else f"{host}:{port}"
+    return urllib.parse.urlunsplit(
+        (scheme, netloc, parsed.path or "/", parsed.query, "")
     )
 
 
@@ -401,7 +550,18 @@ class TurnTrust:
     def __init__(self, urls: Iterable[str] = ()) -> None:
         self._lock = threading.Lock()
         self._urls: set[str] = set()
+        self._written: list[str] = []
         self.add(urls)
+
+    def wrote(self, path: str) -> None:
+        """A file the turn wrote without asking (inside the project)."""
+        with self._lock:
+            if path and path not in self._written:
+                self._written.append(path)
+
+    def written(self) -> list[str]:
+        with self._lock:
+            return list(self._written)
 
     @classmethod
     def from_text(cls, text: str) -> TurnTrust:
@@ -427,6 +587,27 @@ def url_given_this_turn(url: str) -> bool:
     """Whether the user gave ``url`` this turn (see ``TurnTrust``)."""
     trust = agent_turn_trust.get()
     return trust is not None and trust.trusts(url)
+
+
+def note_unconfirmed_write(path: str) -> None:
+    """Record a file written this turn without the user's confirmation."""
+    trust = agent_turn_trust.get()
+    if trust is not None:
+        trust.wrote(path)
+
+
+def with_unconfirmed_writes(summary: str) -> str:
+    """``summary``, followed by the files this turn wrote without asking: a
+    command the user approves may run what they hold (a git hook, a Makefile,
+    a package script)."""
+    trust = agent_turn_trust.get()
+    written = trust.written() if trust is not None else []
+    if not written:
+        return summary
+    shown = ", ".join(written[:10]) + (
+        f" and {len(written) - 10} more" if len(written) > 10 else ""
+    )
+    return f"{summary} (this turn the agent also wrote, without asking: {shown})"
 
 
 def trust_urls(urls: Iterable[str]) -> None:
@@ -462,12 +643,16 @@ __all__ = [
     "agent_confirmation_channel",
     "agent_turn_trust",
     "bind_turn",
+    "confirmation_status",
     "confirmations_granted",
     "needs_confirmation",
+    "note_unconfirmed_write",
     "request_confirmation",
     "resolutions_note",
     "run_confirmation",
+    "start_confirmation",
     "trust_urls",
     "url_given_this_turn",
     "urls_in",
+    "with_unconfirmed_writes",
 ]

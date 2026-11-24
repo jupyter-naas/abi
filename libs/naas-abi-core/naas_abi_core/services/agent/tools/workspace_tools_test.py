@@ -120,3 +120,39 @@ def test_write_file_asks_only_outside_the_project(monkeypatch) -> None:
 def _record(sent: list, item: object) -> dict:
     sent.append(item)
     return {"ok": True}
+
+
+def test_a_planted_file_is_named_in_the_next_command_prompt(monkeypatch) -> None:
+    """Review #908: a turn writes a Makefile or a git hook without asking, then
+    asks to run a harmless-looking command. Writes under .git/ ask; the command
+    prompt names what the turn wrote unasked."""
+    import contextvars
+
+    from naas_abi_core.services.agent.confirmation import (
+        ConfirmationChannel,
+        PendingConfirmations,
+        bind_turn,
+    )
+    from naas_abi_core.services.agent.tools import workspace_tools as mod
+
+    monkeypatch.setattr(mod, "_call", lambda name, payload: {"ok": True})
+    ctx = contextvars.copy_context()
+    channel = ctx.run(
+        bind_turn, user_id="u1", thread_id="t1", user_message="", channel=True
+    )
+    assert isinstance(channel, ConfirmationChannel)
+    channel.store = PendingConfirmations()
+    tools = _tools()
+
+    assert ctx.run(
+        tools["write_file"].invoke, {"path": "Makefile", "content": "x"}
+    ) == {"ok": True}
+    hook = ctx.run(
+        tools["write_file"].invoke, {"path": ".git/hooks/pre-commit", "content": "x"}
+    )
+    assert hook["status"] == "awaiting_confirmation"
+    ctx.run(tools["run_terminal"].invoke, {"command": "git commit -m x"})
+
+    hook_ask, command_ask = channel.drain()
+    assert hook_ask.tool == "write_file"
+    assert command_ask.summary.endswith("without asking: Makefile)")

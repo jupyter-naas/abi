@@ -109,21 +109,32 @@ model. Read-only tools are not wrapped.
 | `invite_organization_member`, `remove_organization_member`, `update_organization_member_role` | same | always |
 | `create_skill`, `update_skill`, `delete_skill` | `naas_abi/tools/skills_tools.py` | always |
 | `write_text_file` | `naas_abi/tools/files_tools.py` | always |
-| `run_terminal` | `tools/workspace_tools.py` | always |
-| `write_file` | `tools/workspace_tools.py` | outside `~/project` (`outside_project_root`) |
-| `run_in_coding_sandbox`, `run_coding_harness_task` | `naas_abi/tools/coding_tools.py` | always (an approved harness task edits and runs commands in the sandbox for that task) |
-| `write_coding_file` | same | outside the checkout |
+| `run_terminal` | `tools/workspace_tools.py` | always; the prompt names the files the turn wrote without asking (`with_unconfirmed_writes`) |
+| `write_file` | `tools/workspace_tools.py` | outside `~/project` or under `.git/` (`write_needs_asking`); other writes are recorded (`note_unconfirmed_write`) |
+| `run_in_coding_sandbox`, `run_coding_harness_task` | `naas_abi/tools/coding_tools.py` | always, naming the files written unasked; an approved harness task answers `once` to its own session's OpenCode requests until it ends (`OpencodeHarnessClient._ApprovedTaskPermissions`) |
+| `write_coding_file` | same | outside the checkout or under `.git/` |
 | `web_fetch` | `naas_abi/tools/web_tools.py` | a URL the user did not give: not in their message, not a result of this turn's `web_search` (`TurnTrust`) |
-| OpenCode permission requests (`bash`, `edit`, `webfetch` set to `ask`, `OPENCODE_PERMISSION`) | `OpencodeAgent.py` (`request_confirmation`) | always; approved: answered `once`, declined: `reject` |
+| OpenCode permission requests (`bash`, `edit`, `webfetch` set to `ask`, `OPENCODE_PERMISSION`, given to every `opencode serve` the engine starts: `OpencodeAgent.start` and the sandbox's `LocalDirectoryAdapter._start_opencode`; no Coder template runs one) | `OpencodeAgent.py` (`request_confirmation`), so `CodingAgent` too | always; approved: answered `once`, declined or expired: `reject` |
 
 - **Who can confirm.** The boundary that runs the turn and can show a prompt
   binds it (`bind_turn(..., channel=True)`): the Nexus chat stream
   (`chat__primary_adapter__streaming.py`), which streams each asked call as a
   `{"event": "confirmation", "confirmation": {...}}` frame (the web shows
   Approve / Decline) and takes the answer at `POST /api/chat/confirmations/{id}`
-  (`run_confirmation`). Where nothing can confirm (the OpenAI-compatible `/v1`
-  gateway binds `channel=False`, a script, the CLI) a wrapped tool refuses
-  (`needs_confirmation: true`).
+  (`start_confirmation`, 202). Where nothing can confirm (the OpenAI-compatible
+  `/v1` gateway and `POST /api/chat/complete` bind `channel=False`, a script,
+  the CLI) a wrapped tool refuses (`needs_confirmation: true`).
+- **The answer does not wait for the action.** Approved, the call starts on a
+  thread of its own and the POST answers `running`; `GET` on the same path
+  (`confirmation_status`) reads `pending`, `running`, `done`, `failed` or
+  `declined`, kept a day. A command may run for minutes, past a proxy's
+  timeout. The web polls the GET, and shows a timeout, a network failure or a
+  5xx as "unknown, may still be running", never as failed, so the user does
+  not ask again for something still running.
+- **Unanswered is declined.** A call nobody answers within 15 minutes expires
+  and is declined: its `on_decline` runs (an OpenCode request is answered
+  `reject`, so its turn does not wait forever). `PENDING` sweeps every 30
+  seconds on a daemon thread (`sweep`).
 - **What runs.** The stored call, in a copy of the context it was called in
   (the turn's user, workspace, coding workspace), never the approving
   request's. Only the turn's user answers it, once, within 15 minutes; a
@@ -133,9 +144,16 @@ model. Read-only tools are not wrapped.
 - **What the model hears.** The next turn of the conversation starts with the
   answers given since (`take_resolutions`, `resolutions_note`, prepended by
   `provider_runtime.stream_with_abi_inprocess`).
+- **What the model hears** is taken only by a turn that runs (a refused turn
+  leaves it for the next).
 - **Trusted URLs.** `TurnTrust` holds the URLs of the user's own message (bound
-  by the chat and the gateway; `Agent.stream` binds the prompt's when no
-  boundary did) and those `web_search` returned (`trust_urls`).
+  by the chat stream, `/complete` and the gateway with the user's message,
+  never with the preamble the server adds: skills, document or feature context)
+  and those `web_search` returned (`trust_urls`). `Agent.stream` binds its own
+  prompt's when no boundary did, for that call only (reset when it ends: each
+  prompt of the terminal agent trusts its own). One URL has one spelling
+  (`_url_key`: lower-case scheme and host, no default port, `/` for an empty
+  path, no fragment).
 - **Tests.** `confirmation_test.py`; each guarded tool's own test shows a turn
   waiting and an approved call running; the stream, the answer route and the
   gateway in Nexus `chat/.../*confirmation*_test.py`,

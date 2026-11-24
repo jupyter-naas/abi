@@ -266,3 +266,135 @@ def test_turn_trust_is_read_from_the_turn() -> None:
         return bound is not None and bound.trusts("https://a.example/")
 
     assert contextvars.Context().run(_run)
+
+
+# -- review round 1 ---------------------------------------------------------------------------------
+
+
+def _waiting(store: PendingConfirmations, told: list[str], user: str = "u1") -> str:
+    """A process (as OpenCode) waiting on the user's answer: its pending id."""
+    from naas_abi_core.services.agent.confirmation import request_confirmation
+
+    ctx, _ = _bound(store, user=user)
+    pending = ctx.run(
+        request_confirmation,
+        tool="opencode_permission",
+        summary="Run bash",
+        arguments={},
+        run=lambda: told.append("once"),
+        on_decline=lambda: told.append("reject"),
+    )
+    assert pending is not None
+    return pending.id
+
+
+def test_an_expired_request_is_declined_once() -> None:
+    told: list[str] = []
+    store = PendingConfirmations(ttl_s=0.01)
+    pending = _waiting(store, told)
+    time.sleep(0.02)
+
+    assert store.sweep() == 1
+    assert store.sweep() == 0
+    with pytest.raises(ConfirmationNotFound):
+        run_confirmation(pending, user_id="u1", approve=True, store=store)
+    assert told == ["reject"]
+    (note,) = store.take_resolutions("t1", user_id="u1")
+    assert (note.approved, note.outcome) == (False, "expired")
+
+
+def test_the_sweeper_declines_what_nobody_answers() -> None:
+    told: list[str] = []
+    store = PendingConfirmations(ttl_s=0.01, sweep_every_s=0.01)
+    _waiting(store, told)
+
+    deadline = time.monotonic() + 2
+    while not told and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert told == ["reject"]
+
+
+def test_an_approved_call_runs_in_the_background_and_reports_its_end() -> None:
+    import threading
+
+    from naas_abi_core.services.agent.confirmation import (
+        confirmation_status,
+        start_confirmation,
+    )
+
+    release = threading.Event()
+
+    @tool
+    @needs_confirmation(lambda: "Run a long command")
+    def slow() -> dict:
+        """Take a while."""
+        release.wait(5)
+        return {"ok": True}
+
+    store = PendingConfirmations()
+    ctx, _ = _bound(store)
+    out = ctx.run(slow.invoke, {})
+    cid = out["confirmation_id"]
+    assert confirmation_status(cid, user_id="u1", store=store)["status"] == "pending"
+
+    started = start_confirmation(cid, user_id="u1", approve=True, store=store)
+    assert started["status"] == "running"
+    assert confirmation_status(cid, user_id="u1", store=store)["status"] == "running"
+    with pytest.raises(ConfirmationNotFound):
+        confirmation_status(cid, user_id="u2", store=store)
+    with pytest.raises(ConfirmationNotFound):
+        start_confirmation(cid, user_id="u1", approve=True, store=store)
+
+    release.set()
+    deadline = time.monotonic() + 5
+    while confirmation_status(cid, user_id="u1", store=store)["status"] == "running":
+        assert time.monotonic() < deadline
+        time.sleep(0.01)
+    final = confirmation_status(cid, user_id="u1", store=store)
+    assert final["status"] == "done"
+    assert final["result"] == {"ok": True}
+
+
+def test_answers_are_kept_a_limited_time() -> None:
+    calls: list[dict] = []
+    set_role = _make_tool(calls)
+    store = PendingConfirmations(keep_s=0.01)
+    ctx, _ = _bound(store)
+    out = ctx.run(set_role.invoke, {"member": "bob"})
+    run_confirmation(out["confirmation_id"], user_id="u1", approve=False, store=store)
+    time.sleep(0.02)
+
+    assert store.take_resolutions("t1", user_id="u1") == []
+
+
+def test_one_url_has_one_spelling() -> None:
+    trust = TurnTrust.from_text("see https://Example.com and http://example.org:80/a")
+    for url in (
+        "https://example.com/",
+        "https://example.com:443",
+        "https://EXAMPLE.com/#top",
+        "http://example.org/a",
+    ):
+        assert trust.trusts(url), url
+    assert not trust.trusts("https://example.com:8443/")
+    assert not trust.trusts("https://user@example.com.evil.example/")
+
+
+def test_a_command_prompt_names_the_files_the_turn_wrote_unasked() -> None:
+    from naas_abi_core.services.agent.confirmation import (
+        note_unconfirmed_write,
+        with_unconfirmed_writes,
+    )
+
+    def _run() -> str:
+        agent_turn_trust.set(TurnTrust())
+        assert with_unconfirmed_writes("Run git commit") == "Run git commit"
+        note_unconfirmed_write("Makefile")
+        note_unconfirmed_write("Makefile")
+        return with_unconfirmed_writes("Run git commit")
+
+    text = contextvars.Context().run(_run)
+    assert (
+        text
+        == "Run git commit (this turn the agent also wrote, without asking: Makefile)"
+    )

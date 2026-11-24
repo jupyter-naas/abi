@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -122,6 +123,85 @@ def create_session(base_url: str, *, title: str = "abi-coding-harness") -> str:
     return str(session_id)
 
 
+def answer_task_permission(
+    base_url: str,
+    session_id: str,
+    event: dict[str, Any],
+    answered: set[str],
+) -> bool:
+    """Answer ``once`` to a permission request of ``session_id``: the user
+    approved the task this session runs (``run_coding_harness_task`` asks
+    first). Another session's request is left to whoever runs it."""
+    if not str(event.get("type") or "").startswith("permission."):
+        return False
+    properties = event.get("properties") or {}
+    if not isinstance(properties, dict) or properties.get("sessionID") != session_id:
+        return False
+    permission_id = str(properties.get("id") or "")
+    if not permission_id.startswith("per_") or permission_id in answered:
+        return False
+    answered.add(permission_id)
+    _request_json(
+        "POST",
+        f"{base_url.rstrip('/')}/session/{session_id}/permissions/{permission_id}",
+        {"response": "once"},
+        timeout_s=10.0,
+    )
+    return True
+
+
+class _ApprovedTaskPermissions:
+    """While an approved task runs, answer its session's permission requests.
+
+    The sandbox's OpenCode asks before a command, an edit or a fetch
+    (``OPENCODE_PERMISSION``); a task the user approved as a whole is answered
+    for, its session only, until it ends."""
+
+    def __init__(self, base_url: str, session_id: str) -> None:
+        self._base_url = base_url
+        self._session_id = session_id
+        self._answered: set[str] = set()
+        self._stop = threading.Event()
+        self._response: Any = None
+        self._thread = threading.Thread(
+            target=self._watch, name="opencode-task-permissions", daemon=True
+        )
+
+    def __enter__(self) -> None:
+        self._thread.start()
+
+    def __exit__(self, *_exc: object) -> None:
+        self._stop.set()
+        response = self._response
+        if response is not None:
+            try:
+                response.close()
+            except OSError:
+                pass
+
+    def _watch(self) -> None:
+        try:
+            self._response = urllib.request.urlopen(  # nosec B310
+                f"{self._base_url.rstrip('/')}/event", timeout=None
+            )
+            for raw in self._response:
+                if self._stop.is_set():
+                    return
+                line = raw.decode("utf-8", errors="replace").strip()
+                if not line.startswith("data:"):
+                    continue
+                try:
+                    event = json.loads(line.removeprefix("data:").strip())
+                except json.JSONDecodeError:
+                    continue
+                if isinstance(event, dict):
+                    answer_task_permission(
+                        self._base_url, self._session_id, event, self._answered
+                    )
+        except (OSError, ValueError, OpencodeHarnessError):
+            return
+
+
 def run_task(
     base_url: str,
     message: str,
@@ -145,12 +225,13 @@ def run_task(
         model_payload = _model_payload(model)
         if model_payload is not None:
             body["model"] = model_payload
-        payload = _request_json(
-            "POST",
-            f"{base_url.rstrip('/')}/session/{active_session}/message",
-            body,
-            timeout_s=timeout_s,
-        )
+        with _ApprovedTaskPermissions(base_url, active_session):
+            payload = _request_json(
+                "POST",
+                f"{base_url.rstrip('/')}/session/{active_session}/message",
+                body,
+                timeout_s=timeout_s,
+            )
         text = _extract_text(_extract_parts(payload))
         return {
             "session_id": active_session,

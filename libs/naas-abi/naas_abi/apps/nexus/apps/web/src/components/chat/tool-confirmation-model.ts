@@ -8,10 +8,18 @@
 export type ToolConfirmationState =
   | 'pending'
   | 'sending'
+  | 'running'
+  | 'unknown'
   | 'done'
   | 'failed'
   | 'declined'
   | 'expired';
+
+/** States the card polls `GET /api/chat/confirmations/{id}` in. */
+export const UNSETTLED: ReadonlySet<ToolConfirmationState> = new Set(['running', 'unknown']);
+
+const UNKNOWN_DETAIL =
+  'No clear answer from the server: the action may still be running. Do not ask again yet.';
 
 export interface ToolConfirmation {
   id: string;
@@ -58,28 +66,47 @@ export function withConfirmation(
   return list.some((c) => c.id === item.id) ? list : [...list, item];
 }
 
-/** The state an answer of the server leaves a confirmation in. */
+/**
+ * The state a reply of the server leaves a confirmation in: the answer
+ * (`POST`, 202) or a status read (`GET`). `status` 0 is a network failure.
+ * A timeout, a network failure or a 5xx says nothing about the action, which
+ * may still be running: `unknown`, never `failed`.
+ */
 export function answeredState(
-  approve: boolean,
   status: number,
   body: unknown,
 ): Pick<ToolConfirmation, 'state' | 'detail'> {
   if (status === 404) {
     return { state: 'expired', detail: 'No longer pending. Ask again in the chat.' };
   }
+  if (status === 0 || status === 408 || status >= 500) {
+    return { state: 'unknown', detail: UNKNOWN_DETAIL };
+  }
   const value = body && typeof body === 'object' ? (body as Record<string, unknown>) : {};
   if (status < 200 || status >= 300) {
     const detail = typeof value.detail === 'string' ? value.detail : `Refused (${status}).`;
     return { state: 'failed', detail };
   }
-  if (!approve || value.status === 'declined') return { state: 'declined' };
-  if (value.status === 'done') return { state: 'done' };
-  const result = value.result as Record<string, unknown> | undefined;
-  const error =
-    (typeof value.error === 'string' && value.error) ||
-    (result && typeof result.error === 'string' && result.error) ||
-    'The action failed.';
-  return { state: 'failed', detail: error };
+  switch (value.status) {
+    case 'pending':
+      return { state: 'pending' };
+    case 'running':
+      return { state: 'running' };
+    case 'declined':
+      return { state: 'declined' };
+    case 'done':
+      return { state: 'done' };
+    case 'failed': {
+      const result = value.result as Record<string, unknown> | undefined;
+      const error =
+        (typeof value.error === 'string' && value.error) ||
+        (result && typeof result.error === 'string' && result.error) ||
+        'The action failed.';
+      return { state: 'failed', detail: error };
+    }
+    default:
+      return { state: 'unknown', detail: UNKNOWN_DETAIL };
+  }
 }
 
 /** The arguments shown under the summary, one `name: value` per line. */

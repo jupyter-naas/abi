@@ -2853,11 +2853,26 @@ Reformat the input into clean, readable Markdown. Preserve all meaning and detai
         Yields:
             str: The model's response text
         """
-        prompt_str = self._stringify_content(prompt)
         # A turn no boundary bound (a script, the CLI) trusts the URLs of its own
-        # prompt; the Nexus chat binds the user's message alone (confirmation.py).
+        # prompt, for this call only; the Nexus chat, /complete and the gateway
+        # bind the user's message alone (confirmation.py), never a preamble.
+        token = None
         if agent_turn_trust.get() is None:
-            agent_turn_trust.set(TurnTrust.from_text(prompt_str or ""))
+            token = agent_turn_trust.set(
+                TurnTrust.from_text(self._stringify_content(prompt) or "")
+            )
+        try:
+            yield from self._stream_turn(prompt)
+        finally:
+            if token is not None:
+                try:
+                    agent_turn_trust.reset(token)
+                except ValueError:  # closed from another context
+                    agent_turn_trust.set(None)
+
+    def _stream_turn(self, prompt: str) -> Generator[dict[str, Any] | Any, None, None]:
+        """The turn of ``stream``, once its trust is bound."""
+        prompt_str = self._stringify_content(prompt)
         self._publish_agent_event(
             AgentUserMessageReceived(
                 agent_name=self._name,

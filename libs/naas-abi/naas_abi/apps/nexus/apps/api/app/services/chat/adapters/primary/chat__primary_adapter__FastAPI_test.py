@@ -117,7 +117,18 @@ class FakeChat:
         return self.agents.get(agent_id)
 
     async def complete_chat_request(self, user_id, request, now):
+        from naas_abi_core.services.agent.confirmation import (
+            agent_confirmation_channel,
+            url_given_this_turn,
+        )
+
         self.completed.append((user_id, request.conversation_id))
+        # What the turn's tools would see (complete_with_abi runs the agent here).
+        self.turn_seen = {
+            "channel": agent_confirmation_channel.get(),
+            "message_url": url_given_this_turn("https://example.com/report"),
+            "preamble_url": url_given_this_turn("https://attacker.example/x"),
+        }
         return SimpleNamespace(
             conversation_id=request.conversation_id or "conv-new",
             assistant_message_id="m-2",
@@ -777,6 +788,19 @@ def _ask(user: str, calls: list[str]) -> str:
     return ctx.run(promote, "bob")["confirmation_id"]
 
 
+def _until_settled(world, user: str, path: str) -> dict:
+    import time
+
+    deadline = time.monotonic() + 5
+    while True:
+        status = call(world, user, "GET", path)
+        assert status.status_code == 200, status.text
+        if status.json()["status"] not in ("pending", "running"):
+            return status.json()
+        assert time.monotonic() < deadline
+        time.sleep(0.01)
+
+
 def test_the_turns_user_approves_a_pending_tool_call_once(world) -> None:
     calls: list[str] = []
     pending = _ask("member", calls)
@@ -784,12 +808,17 @@ def test_the_turns_user_approves_a_pending_tool_call_once(world) -> None:
 
     stranger = call(world, "admin", "POST", path, json={"approve": True})
     assert stranger.status_code == 404
+    assert call(world, "admin", "GET", path).status_code == 404
+    assert call(world, "member", "GET", path).json()["status"] == "pending"
     assert calls == []
 
     approved = call(world, "member", "POST", path, json={"approve": True})
-    assert approved.status_code == 200, approved.text
-    assert approved.json()["status"] == "done"
-    assert approved.json()["result"] == {"status": "updated", "member": "bob"}
+    # Started, not waited for: a command may outlast the proxy's timeout.
+    assert approved.status_code == 202, approved.text
+    assert approved.json()["status"] == "running"
+    done = _until_settled(world, "member", path)
+    assert done["status"] == "done"
+    assert done["result"] == {"status": "updated", "member": "bob"}
     assert calls == ["bob"]
 
     again = call(world, "member", "POST", path, json={"approve": True})
@@ -805,7 +834,7 @@ def test_a_declined_tool_call_never_runs(world) -> None:
         world, "member", "POST", f"/api/chat/confirmations/{pending}", json={"approve": False}
     )
 
-    assert declined.status_code == 200
+    assert declined.status_code == 202
     assert declined.json()["status"] == "declined"
     assert calls == []
 
@@ -827,3 +856,25 @@ def test_a_credential_with_a_limit_answers_no_confirmation(world, monkeypatch) -
     with pytest.raises(PermissionDeniedError):
         call(world, "member", "POST", f"/api/chat/confirmations/{pending}", json={"approve": True})
     assert calls == []
+
+
+def test_a_complete_turn_trusts_the_users_message_not_the_preamble(world) -> None:
+    """#908 review: /complete binds the turn with the user's own message, so a URL
+    the server injects (a skill, a document's context) is not given by the user,
+    and nothing can be confirmed there."""
+    world.chat.add("member", "conv-m")
+
+    response = call(
+        world,
+        "member",
+        "POST",
+        "/api/chat/complete",
+        json={"message": "read https://example.com/report", "conversation_id": "conv-m"},
+    )
+
+    assert response.status_code == 200, response.text
+    assert world.chat.turn_seen == {
+        "channel": None,
+        "message_url": True,
+        "preamble_url": False,
+    }

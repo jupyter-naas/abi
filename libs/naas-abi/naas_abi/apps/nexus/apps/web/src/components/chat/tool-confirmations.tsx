@@ -10,6 +10,8 @@ import { argumentLines, type ToolConfirmation } from './tool-confirmation-model'
 const STATE_TEXT: Record<ToolConfirmation['state'], string> = {
   pending: 'Waiting for your approval',
   sending: 'Sending your answer…',
+  running: 'Approved: running…',
+  unknown: 'Unknown',
   done: 'Approved and done',
   failed: 'Approved, but it failed',
   declined: 'Declined: nothing was done',
@@ -54,7 +56,9 @@ function ToolConfirmationCard({
       aria-label="Action waiting for your approval"
       className={cn(
         'rounded-lg border px-3 py-2 text-sm',
-        pending ? 'border-amber-500/60 bg-amber-500/5' : 'border-border bg-muted/40',
+        pending || item.state === 'unknown'
+          ? 'border-amber-500/60 bg-amber-500/5'
+          : 'border-border bg-muted/40',
       )}
     >
       <div className="flex items-start gap-2">

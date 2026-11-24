@@ -1792,11 +1792,6 @@ async def stream_with_abi_inprocess(
     if user_context_preamble:
         latest_user_message = f"{user_context_preamble.strip()}\n\n{latest_user_message}"
 
-    # What the user answered to the confirmations the last turns asked for.
-    decided = _confirmations_decided(thread_id)
-    if decided:
-        latest_user_message = f"{decided}\n\n{latest_user_message}"
-
     agent_name = config.model
     template_agent = _resolve_inprocess_abi_agent(agent_name)
     llm_model = resolve_inprocess_llm_model_for_turn(
@@ -1820,6 +1815,11 @@ async def stream_with_abi_inprocess(
     if agent is None:
         yield f"\n\n**Error:** You may not use the agent {agent_name} here."
         return
+    # What the user answered to the confirmations the last turns asked for:
+    # taken once this turn runs, so a refused turn leaves them for the next.
+    decided = _confirmations_decided(thread_id)
+    if decided:
+        latest_user_message = f"{decided}\n\n{latest_user_message}"
     # The agent's own models are its users', whatever their model set.
     with agents_own_models(agent):
         async for chunk in _stream_inprocess_turn(

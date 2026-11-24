@@ -22,7 +22,11 @@ import urllib.request
 from typing import Any
 
 from langchain_core.tools import BaseTool, Tool, tool
-from naas_abi_core.services.agent.confirmation import needs_confirmation
+from naas_abi_core.services.agent.confirmation import (
+    needs_confirmation,
+    note_unconfirmed_write,
+    with_unconfirmed_writes,
+)
 from naas_abi_core.services.agent.context import (
     coder_workspace_base,
     coder_workspace_secret,
@@ -139,13 +143,31 @@ def outside_project_root(path: str) -> bool:
     return False
 
 
+def write_needs_asking(path: str) -> bool:
+    """A write the user approves first: outside the project, or under ``.git/``
+    (a hook runs at the next git command)."""
+    if outside_project_root(path):
+        return True
+    parts = [
+        p
+        for p in (path or "").strip().replace("\\", "/").split("/")
+        if p not in ("", ".")
+    ]
+    return ".git" in parts
+
+
+def written_unasked(path: str, result: dict[str, Any]) -> dict[str, Any]:
+    """Record a write that needed no confirmation, for the next command prompt."""
+    if isinstance(result, dict) and not result.get("error"):
+        note_unconfirmed_write(path)
+    return result
+
+
 def workspace_tools() -> list[Tool | BaseTool]:
     @tool(return_direct=False)
     @needs_confirmation(
-        lambda path, content: (
-            f"Write {len(content or '')} characters to {path}, outside the project"
-        ),
-        when=lambda path, content: outside_project_root(path),
+        lambda path, content: f"Write {len(content or '')} characters to {path}",
+        when=lambda path, content: write_needs_asking(path),
     )
     def write_file(path: str, content: str) -> dict:
         """Create or overwrite a file in the user's coding workspace at ~/project.
@@ -154,7 +176,9 @@ def workspace_tools() -> list[Tool | BaseTool]:
         show them). ``path`` is relative to the project root (e.g. 'src/main.py').
         ``content`` is the full file content.
         """
-        return _call("write_file", {"path": path, "content": content})
+        return written_unasked(
+            path, _call("write_file", {"path": path, "content": content})
+        )
 
     @tool(return_direct=False)
     def read_file(path: str) -> dict:
@@ -174,7 +198,7 @@ def workspace_tools() -> list[Tool | BaseTool]:
 
     @tool(return_direct=False)
     @needs_confirmation(
-        lambda command, timeout_s, cwd: (
+        lambda command, timeout_s, cwd: with_unconfirmed_writes(
             f"Run in the coding workspace ({cwd}): {command}"
         )
     )

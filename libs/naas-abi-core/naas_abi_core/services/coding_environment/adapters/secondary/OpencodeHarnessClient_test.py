@@ -59,3 +59,46 @@ def test_run_task_unhealthy() -> None:
         result = run_task("http://127.0.0.1:18200", "fix tests")
     assert result["error"]
     assert "not healthy" in result["error"]
+
+
+def test_an_approved_task_answers_its_own_sessions_permissions_only(
+    monkeypatch,
+) -> None:
+    """#908: the sandbox's OpenCode asks before commands and edits; a task the
+    user approved answers ``once`` for its session, never for another one."""
+    from naas_abi_core.services.coding_environment.adapters.secondary import (
+        OpencodeHarnessClient as client,
+    )
+
+    posted: list[tuple[str, dict]] = []
+    monkeypatch.setattr(
+        client,
+        "_request_json",
+        lambda method, url, payload=None, **_: posted.append((url, payload)) or {},
+    )
+    answered: set[str] = set()
+
+    def event(session: str, pid: str) -> dict:
+        return {
+            "type": "permission.updated",
+            "properties": {"sessionID": session, "id": pid},
+        }
+
+    assert client.answer_task_permission(
+        "http://h", "ses_1", event("ses_1", "per_1"), answered
+    )
+    assert not client.answer_task_permission(
+        "http://h", "ses_1", event("ses_1", "per_1"), answered
+    )
+    assert not client.answer_task_permission(
+        "http://h", "ses_1", event("ses_2", "per_2"), answered
+    )
+    assert not client.answer_task_permission(
+        "http://h",
+        "ses_1",
+        {"type": "message.part.updated", "properties": {}},
+        answered,
+    )
+    assert posted == [
+        ("http://h/session/ses_1/permissions/per_1", {"response": "once"})
+    ]

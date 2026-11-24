@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  UNSETTLED,
   answeredState,
   argumentLines,
   parseConfirmation,
@@ -47,13 +48,25 @@ describe('tool confirmations', () => {
   });
 
   it('turns the answer into the state the card shows', () => {
-    expect(answeredState(true, 200, { status: 'done', result: {} })).toEqual({ state: 'done' });
-    expect(answeredState(false, 200, { status: 'declined' })).toEqual({ state: 'declined' });
-    expect(answeredState(true, 200, { status: 'failed', result: { error: 'Member not found' } }))
+    expect(answeredState(202, { status: 'running' })).toEqual({ state: 'running' });
+    expect(answeredState(202, { status: 'declined' })).toEqual({ state: 'declined' });
+    expect(answeredState(200, { status: 'done', result: {} })).toEqual({ state: 'done' });
+    expect(answeredState(200, { status: 'pending' })).toEqual({ state: 'pending' });
+    expect(answeredState(200, { status: 'failed', result: { error: 'Member not found' } }))
       .toEqual({ state: 'failed', detail: 'Member not found' });
-    expect(answeredState(true, 404, {}).state).toBe('expired');
-    expect(answeredState(true, 403, { detail: 'A credential with a limit cannot answer' }))
+    expect(answeredState(404, {}).state).toBe('expired');
+    expect(answeredState(403, { detail: 'A credential with a limit cannot answer' }))
       .toEqual({ state: 'failed', detail: 'A credential with a limit cannot answer' });
+  });
+
+  it('never reports a timeout or a server error as a failed action', () => {
+    for (const status of [0, 408, 502, 504]) {
+      const answer = answeredState(status, {});
+      expect(answer.state, String(status)).toBe('unknown');
+      expect(answer.detail).toMatch(/may still be running/);
+    }
+    expect(UNSETTLED.has('running') && UNSETTLED.has('unknown')).toBe(true);
+    expect(UNSETTLED.has('done')).toBe(false);
   });
 
   it('lists the arguments that say something', () => {

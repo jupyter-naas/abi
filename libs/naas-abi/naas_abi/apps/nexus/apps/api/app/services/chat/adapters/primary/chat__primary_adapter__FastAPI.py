@@ -356,9 +356,19 @@ async def complete_chat(
     current_user: User = Depends(get_current_user_required),
     db: AsyncSession = Depends(get_db),
 ) -> ChatResponse:
+    from naas_abi_core.services.agent.confirmation import bind_turn
+
     with bind_registry(db) as registry:
         await authorize_turn(registry.chat, request, current_user)
         await bind_turn_agents(registry, request, current_user)
+        # No window to approve a tool call in; the URLs of the user's own message
+        # are theirs, never those of the preamble the server adds (skills, context).
+        bind_turn(
+            user_id=str(current_user.id),
+            thread_id=request.conversation_id,
+            user_message=request.message,
+            channel=False,
+        )
         try:
             result = await registry.chat.complete_chat_request(
                 user_id=current_user.id,
@@ -401,6 +411,7 @@ class ConfirmationAnswer(BaseModel):
 @router.post(
     "/confirmations/{confirmation_id}",
     dependencies=[declares("SendMessage")],
+    status_code=202,
 )
 async def answer_confirmation(
     confirmation_id: str,
@@ -408,22 +419,25 @@ async def answer_confirmation(
     current_user: User = Depends(get_current_user_required),
 ) -> dict:
     """The user's answer to a tool call their chat turn asked them to confirm
-    (core services/agent/confirmation.py): approved, the call runs as the
-    turn that asked; declined, it is dropped. Only the turn's user answers, once.
-    A credential with a limit (a coding agent's key) answers nothing."""
+    (core services/agent/confirmation.py). Declined, it is dropped; approved,
+    it starts as the turn that asked and the answer is ``running``: a command
+    may take minutes, longer than a proxy holds a request. ``GET`` the same path
+    reads how it ended. Only the turn's user answers, once. A credential with a
+    limit (a coding agent's key) answers nothing."""
     from naas_abi.apps.nexus.apps.api.app.services.auth.credentials import (
         refuse_a_limited_credential,
     )
     from naas_abi_core.services.agent.confirmation import (
         ConfirmationNotFound,
-        run_confirmation,
+        start_confirmation,
     )
     from starlette.concurrency import run_in_threadpool
 
     refuse_a_limited_credential("answer a confirmation")
     try:
+        # A decline may tell a waiting process no (an HTTP call): off the loop.
         return await run_in_threadpool(
-            run_confirmation,
+            start_confirmation,
             confirmation_id,
             user_id=str(current_user.id),
             approve=answer.approve,
@@ -433,6 +447,27 @@ async def answer_confirmation(
             status_code=404,
             detail="This confirmation is no longer pending. Ask again in the chat.",
         ) from exc
+
+
+@router.get(
+    "/confirmations/{confirmation_id}",
+    dependencies=[declares("SendMessage")],
+)
+async def confirmation_outcome(
+    confirmation_id: str,
+    current_user: User = Depends(get_current_user_required),
+) -> dict:
+    """Where a confirmation of the user stands: ``pending``, ``running``,
+    ``done``, ``failed`` or ``declined`` (kept a day)."""
+    from naas_abi_core.services.agent.confirmation import (
+        ConfirmationNotFound,
+        confirmation_status,
+    )
+
+    try:
+        return confirmation_status(confirmation_id, user_id=str(current_user.id))
+    except ConfirmationNotFound as exc:
+        raise HTTPException(status_code=404, detail="No such confirmation.") from exc
 
 
 @router.patch("/conversations/{conversation_id}", dependencies=[declares("UpdateConversation")])
