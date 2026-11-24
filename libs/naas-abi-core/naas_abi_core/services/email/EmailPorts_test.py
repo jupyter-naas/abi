@@ -14,6 +14,29 @@ def test_recipients_are_split_trimmed_and_deduplicated():
     ) == ["a@example.com", "b@example.com", "c+tag@sub.example.org"]
 
 
+def test_line_breaks_at_the_edge_of_a_part_are_trimmed():
+    # Pasted lists and textareas carry CR/LF between addresses: that is no
+    # header injection, a line break inside an address is.
+    assert resolve_recipients("a@example.com,\r\nb@example.com\n") == [
+        "a@example.com",
+        "b@example.com",
+    ]
+    assert resolve_recipients(None, ["\r\n c@example.com \t"]) == ["c@example.com"]
+
+
+@pytest.mark.parametrize(
+    "value", ["user@bücher.de", "jörg@example.com", "user@xn--bcher-kva.de"]
+)
+def test_internationalized_addresses_are_refused_in_unicode_only(value):
+    # Decided for #921: no SMTPUTF8. A Unicode address is refused; its
+    # punycode (ASCII) host is a plain address.
+    if value.isascii():
+        assert resolve_recipients(value) == [value]
+    else:
+        with pytest.raises(InvalidRecipient):
+            resolve_recipients(value)
+
+
 @pytest.mark.parametrize(
     "value",
     [
@@ -26,7 +49,6 @@ def test_recipients_are_split_trimmed_and_deduplicated():
         "a b@example.com",
         "a@exa mple.com",
         "a@example.com\nBcc: victim@example.com",
-        "a@example.com\r\n",
         "a@example.com;b@example.com",
         "a@[127.0.0.1]",
         "a@example..com",

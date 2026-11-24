@@ -293,7 +293,7 @@ def test_unexpected_exception_maps_to_internal_and_does_not_leak_message():
     assert "sensitive internal detail" not in response.error.message
 
 
-def test_an_invalid_recipient_is_an_invalid_argument():
+def test_an_invalid_recipient_has_its_own_code():
     from naas_abi_core.services.email.EmailPorts import resolve_recipients
 
     class _ResolvingAdapter(_StubAdapter):
@@ -315,7 +315,7 @@ def test_an_invalid_recipient_is_an_invalid_argument():
 
     response = email_pb2.SendResponse()
     response.ParseFromString(request.responses[0])
-    assert response.error.code == "INVALID_ARGUMENT"
+    assert response.error.code == "INVALID_RECIPIENT"
     assert response.error.retryable is False
 
 

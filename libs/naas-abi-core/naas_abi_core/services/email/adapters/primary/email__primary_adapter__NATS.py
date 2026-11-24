@@ -234,9 +234,9 @@ class EmailPrimaryAdapterNATS(ServicePrimary):
             )
             return
         except InvalidRecipient as exc:
-            # Its message names no value.
+            # Its own code (the client maps it back); its message names no value.
             await self._respond_error(
-                request, response_cls, "INVALID_ARGUMENT", str(exc), retryable=False
+                request, response_cls, "INVALID_RECIPIENT", str(exc), retryable=False
             )
             return
         except SentEmailNotFound as exc:
