@@ -10,7 +10,8 @@ import { useWorkspaceConversationSummaries } from '@/stores/conversation-list-se
 import { useAgentsStore } from '@/stores/agents';
 import { useSkillsStore } from '@/stores/skills';
 import { useAuthStore } from '@/stores/auth';
-import { canDeleteSkill, isWorkspaceAdminRole } from '@/lib/skill-permissions';
+import { canDeleteSkill } from '@/lib/skill-permissions';
+import { useWorkspaceAdministration } from '@/hooks/use-workspace-administration';
 import { PrivateToPerson, usePrivateTo } from '@/components/view-as/private-to-person';
 import { CollapsibleSection } from '@/components/shell/sidebar/collapsible-section';
 import { SidebarNewItem } from '@/components/shell/sidebar/sidebar-new-item';
@@ -61,10 +62,8 @@ export function ChatSection({ collapsed, detailOnly }: { collapsed: boolean; det
   const skillsByWorkspace = useSkillsStore((s) => s.skillsByWorkspace);
   const deleteSkill = useSkillsStore((s) => s.deleteSkill);
   const currentUserId = useAuthStore((s) => s.user?.id);
-  const workspaceRole = useWorkspaceStore(
-    (s) => s.workspaces.find((w) => w.id === s.currentWorkspaceId)?.currentUserRole
-  );
-  const skillEditor = { userId: currentUserId, workspaceAdmin: isWorkspaceAdminRole(workspaceRole) };
+  const administration = useWorkspaceAdministration(currentWorkspaceId);
+  const skillEditor = { userId: currentUserId, ...administration };
   const privateTo = usePrivateTo();
   const setPendingComposerText = useWorkspaceStore((s) => s.setPendingComposerText);
   const safeAgents = useMemo(() => (Array.isArray(agents) ? agents : []), [agents]);
@@ -278,19 +277,23 @@ export function ChatSection({ collapsed, detailOnly }: { collapsed: boolean; det
                 <>
                   <div className="chat-context-menu-backdrop" onClick={() => setAgentMenuId(null)} />
                   <div className="chat-context-menu">
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        void setDefaultAgent(agent.id);
-                        setAgentMenuId(null);
-                      }}
-                      disabled={agent.isDefault}
-                      className="chat-context-menu-item"
-                    >
-                      <Star size={12} />
-                      {agent.isDefault ? 'Default agent' : 'Set as default'}
-                    </button>
+                    {/* The workspace default is an agent's configuration
+                        (UpdateAgent): the workspace's admins'. */}
+                    {administration.workspaceAdmin && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          void setDefaultAgent(agent.id);
+                          setAgentMenuId(null);
+                        }}
+                        disabled={agent.isDefault}
+                        className="chat-context-menu-item"
+                      >
+                        <Star size={12} />
+                        {agent.isDefault ? 'Default agent' : 'Set as default'}
+                      </button>
+                    )}
                     {canManageAgents && (
                       <button
                         type="button"

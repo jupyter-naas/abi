@@ -21,8 +21,8 @@ import {
 } from '@/components/settings/settings-ui';
 import { useSkillsStore, type SkillScope } from '@/stores/skills';
 import { useAuthStore } from '@/stores/auth';
-import { useWorkspaceStore } from '@/stores/workspace';
-import { canDeleteSkill, canModifySkill, isWorkspaceAdminRole, skillScopesFor } from '@/lib/skill-permissions';
+import { useWorkspaceAdministration } from '@/hooks/use-workspace-administration';
+import { canDeleteSkill, canModifySkill, skillScopesFor } from '@/lib/skill-permissions';
 
 const SCOPE_OPTIONS: Record<SkillScope, string> = {
   user: 'Private (only me)',
@@ -44,8 +44,7 @@ export default function SkillsSettingsPage() {
   const { skillsByWorkspace, fetchSkills, createSkill, updateSkill, deleteSkill } =
     useSkillsStore();
   const currentUserId = useAuthStore((s) => s.user?.id);
-  const workspaceRole = useWorkspaceStore((s) => s.workspaces.find((w) => w.id === workspaceId)?.currentUserRole);
-  const editor = { userId: currentUserId, workspaceAdmin: isWorkspaceAdminRole(workspaceRole) };
+  const editor = { userId: currentUserId, ...useWorkspaceAdministration(workspaceId) };
   const scopeOptions = skillScopesFor(editor);
 
   const [searchQuery, setSearchQuery] = useState('');

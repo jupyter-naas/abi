@@ -1,12 +1,14 @@
 import { describe, expect, it } from 'vitest';
 
-import { canDeleteSkill, canModifySkill, isWorkspaceAdminRole, skillScopesFor } from './skill-permissions';
+import { canDeleteSkill, canModifySkill, skillScopesFor } from './skill-permissions';
+import { isWorkspaceAdminRole, workspaceAdministration } from './workspace-role';
 
 const skill = (scope: 'user' | 'workspace' | 'organization', userId = 'author') => ({ scope, userId });
-const member = { userId: 'author', workspaceAdmin: false };
-const admin = { userId: 'admin', workspaceAdmin: true };
+const member = { userId: 'author', workspaceAdmin: false, organizationAdmin: false };
+const admin = { userId: 'admin', workspaceAdmin: true, organizationAdmin: false };
+const orgAdmin = { userId: 'org', workspaceAdmin: true, organizationAdmin: true };
 
-describe('skill permissions', () => {
+describe('workspace administration', () => {
   it('reads admins from the workspace role', () => {
     expect(isWorkspaceAdminRole('owner')).toBe(true);
     expect(isWorkspaceAdminRole('admin')).toBe(true);
@@ -14,9 +16,31 @@ describe('skill permissions', () => {
     expect(isWorkspaceAdminRole(undefined)).toBe(false);
   });
 
-  it('offers a member personal skills only', () => {
+  it('counts the platform admin and the organization admins as workspace admins', () => {
+    expect(workspaceAdministration({ workspaceRole: 'member' })).toEqual({
+      workspaceAdmin: false,
+      organizationAdmin: false,
+    });
+    expect(workspaceAdministration({ workspaceRole: 'admin', organizationRole: 'member' })).toEqual({
+      workspaceAdmin: true,
+      organizationAdmin: false,
+    });
+    expect(workspaceAdministration({ workspaceRole: null, organizationRole: 'admin' })).toEqual({
+      workspaceAdmin: true,
+      organizationAdmin: true,
+    });
+    expect(workspaceAdministration({ workspaceRole: 'viewer', platformAdmin: true })).toEqual({
+      workspaceAdmin: true,
+      organizationAdmin: true,
+    });
+  });
+});
+
+describe('skill permissions', () => {
+  it('offers each scope to whoever administers it', () => {
     expect(skillScopesFor(member)).toEqual(['user']);
-    expect(skillScopesFor(admin)).toEqual(['user', 'workspace', 'organization']);
+    expect(skillScopesFor(admin)).toEqual(['user', 'workspace']);
+    expect(skillScopesFor(orgAdmin)).toEqual(['user', 'workspace', 'organization']);
   });
 
   it('lets a member change only their personal skills', () => {
@@ -26,6 +50,11 @@ describe('skill permissions', () => {
     expect(canModifySkill(skill('workspace'), member)).toBe(false);
     expect(canModifySkill(skill('workspace', 'other'), admin)).toBe(true);
     expect(canModifySkill(skill('user', 'other'), admin)).toBe(false);
+  });
+
+  it('keeps organization skills to the organization admins', () => {
+    expect(canModifySkill(skill('organization', 'other'), admin)).toBe(false);
+    expect(canModifySkill(skill('organization', 'other'), orgAdmin)).toBe(true);
   });
 
   it('lets the author take a shared skill back', () => {

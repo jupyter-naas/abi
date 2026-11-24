@@ -186,10 +186,22 @@ _SHARED_SKILLS_HEADER = (
     "message.\n\n"
 )
 
-# ``/<slug> [args]`` at the start of a message, as the web's composer sends it.
-_SKILL_COMMAND_RE = re.compile(r"^/([a-zA-Z0-9][a-zA-Z0-9_-]*)(?=\s|$)")
+# ``/<slug> [args]`` at the start of a message, read as the web's composer reads it
+# (``SLASH_COMMAND_RE`` in ``chat-interface.tsx``): the slug is the longest run of
+# letters, digits, ``_`` and ``-`` after ``/``, whatever follows it.
+_SKILL_COMMAND_RE = re.compile(r"^/([a-zA-Z0-9][a-zA-Z0-9_-]*)(?=[^a-zA-Z0-9_-]|$)")
 _SKILL_FRAME_END_RE = re.compile(r"</\s*skill_content", re.IGNORECASE)
 _SKILL_LABEL_CHARS = {"name": 120, "description": 240}
+
+
+def _skill_command(content: str) -> str | None:
+    """The slug a user message runs (``/<slug> ...``), lowercased, or None. A
+    regenerated turn carries ``REGENERATION_DIRECTIVE`` before it."""
+    text = content.lstrip()
+    if text.startswith(REGENERATION_DIRECTIVE):
+        text = text[len(REGENERATION_DIRECTIVE) :].lstrip()
+    command = _SKILL_COMMAND_RE.match(text)
+    return command.group(1).lower() if command else None
 
 
 def _skill_label(value: object, field: str) -> str:
@@ -741,44 +753,42 @@ class ChatService:
         user_id: str | None,
         workspace_id: str | None,
     ) -> list[ProviderMessage]:
-        """Bring the text of a skill the user ran into their message.
+        """Bring the text of the skills the user ran into their messages.
 
-        When the latest user message starts with ``/<slug>`` naming a skill the
-        user may run here, its prompt is appended to that message, framed as
-        content the user supplied: never to the system prompt. Any other message
-        is returned as it is."""
+        Each user message of the transcript that starts with ``/<slug>`` (after a
+        regeneration's directive) naming a skill the user may run here gets its
+        prompt appended, framed as content the user supplied: never the system
+        prompt. Earlier ones too, so a skill that asked a question still holds when
+        the answer comes in the next turn (history is stored as the bare command).
+        Any other message is returned as it is."""
         if not self.skills_service or not user_id or not workspace_id:
             return provider_messages
-        index = next(
-            (
-                i
-                for i in range(len(provider_messages) - 1, -1, -1)
-                if provider_messages[i].role == "user"
-            ),
-            -1,
-        )
-        if index < 0:
+        commands: dict[int, str] = {}
+        for index, message in enumerate(provider_messages):
+            if message.role == "user":
+                slug = _skill_command(message.content or "")
+                if slug:
+                    commands[index] = slug
+        if not commands:
             return provider_messages
-        content = provider_messages[index].content or ""
-        command = _SKILL_COMMAND_RE.match(content.lstrip())
-        if not command:
-            return provider_messages
-        slug = command.group(1).lower()
         try:
             skills = await self._skills_in_reach(user_id, workspace_id)
         except Exception:
-            logger.warning("Failed to load skills for /%s", slug, exc_info=True)
+            logger.warning(
+                "Failed to load skills for %s", sorted(set(commands.values())), exc_info=True
+            )
             return provider_messages
-        skill = next((s for s in skills if str(s.slug).lower() == slug), None)
-        if skill is None:
-            return provider_messages
-        block = _skill_invocation_block(skill, own=getattr(skill, "user_id", None) == user_id)
+        by_slug = {str(s.slug).lower(): s for s in skills}
         augmented = list(provider_messages)
-        augmented[index] = ProviderMessage(
-            role="user",
-            content=f"{content}\n\n{block}",
-            images=provider_messages[index].images,
-        )
+        for index, slug in commands.items():
+            skill = by_slug.get(slug)
+            if skill is None:
+                continue
+            block = _skill_invocation_block(skill, own=getattr(skill, "user_id", None) == user_id)
+            message = provider_messages[index]
+            augmented[index] = ProviderMessage(
+                role="user", content=f"{message.content}\n\n{block}", images=message.images
+            )
         return augmented
 
     @staticmethod

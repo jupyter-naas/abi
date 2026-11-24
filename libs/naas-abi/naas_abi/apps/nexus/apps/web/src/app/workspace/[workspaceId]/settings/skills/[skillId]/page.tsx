@@ -15,8 +15,8 @@ import {
 } from '@/components/settings/settings-ui';
 import { useSkillsStore, type SkillScope } from '@/stores/skills';
 import { useAuthStore } from '@/stores/auth';
-import { useWorkspaceStore } from '@/stores/workspace';
-import { canModifySkill, isWorkspaceAdminRole, skillScopesFor } from '@/lib/skill-permissions';
+import { useWorkspaceAdministration } from '@/hooks/use-workspace-administration';
+import { canModifySkill, skillScopesFor } from '@/lib/skill-permissions';
 
 const SCOPE_OPTIONS: Record<SkillScope, string> = {
   user: 'Private (only me)',
@@ -32,8 +32,7 @@ export default function SkillEditorPage() {
 
   const { skillsByWorkspace, fetchSkills, updateSkill } = useSkillsStore();
   const currentUserId = useAuthStore((s) => s.user?.id);
-  const workspaceRole = useWorkspaceStore((s) => s.workspaces.find((w) => w.id === workspaceId)?.currentUserRole);
-  const editor = { userId: currentUserId, workspaceAdmin: isWorkspaceAdminRole(workspaceRole) };
+  const editor = { userId: currentUserId, ...useWorkspaceAdministration(workspaceId) };
 
   const skill = useMemo(
     () => (skillsByWorkspace[workspaceId] ?? []).find((s) => s.id === skillId),
@@ -128,7 +127,9 @@ export default function SkillEditorPage() {
         <SettingsNotice>
           {skill.scope === 'user'
             ? 'Only the creator can modify this private skill.'
-            : "Only the workspace's admins can modify a shared skill. Run it in the chat with its command."}
+            : skill.scope === 'organization'
+              ? "Only the organization's admins can modify an organization skill. Run it in the chat with its command."
+              : "Only the workspace's admins can modify a shared skill. Run it in the chat with its command."}
         </SettingsNotice>
       )}
       {error && <SettingsNotice tone="error">{error}</SettingsNotice>}

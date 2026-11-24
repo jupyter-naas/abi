@@ -7,8 +7,7 @@ import { cn } from '@/lib/utils';
 import { getLogoUrl } from '@/lib/logo-url';
 import { readAgentRoster, useAgentsStore } from '@/stores/agents';
 import { useIntegrationsStore } from '@/stores/integrations';
-import { useWorkspaceStore } from '@/stores/workspace';
-import { isWorkspaceAdminRole } from '@/lib/workspace-role';
+import { useWorkspaceAdministration } from '@/hooks/use-workspace-administration';
 import { Button } from '@/components/ui/button';
 import { Input, Textarea } from '@/components/ui/input';
 import {
@@ -58,9 +57,7 @@ export default function AgentEditPage() {
   const { refreshProviders } = useIntegrationsStore();
   // An agent's prompt is the system prompt of everyone who chats with it: only
   // the workspace's admins write one (the API refuses anyone else).
-  const canEdit = isWorkspaceAdminRole(
-    useWorkspaceStore((s) => s.workspaces.find((w) => w.id === workspaceId)?.currentUserRole)
-  );
+  const canEdit = useWorkspaceAdministration(workspaceId).workspaceAdmin;
 
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);

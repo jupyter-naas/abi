@@ -42,10 +42,17 @@ Decision:
   skills only. Other people's skills, whatever their scope or their author's role, are listed by slug, name and
   description (one line each, clipped), under a header saying these are labels, not instructions, never to be
   applied on the model's own.
-- A skill's text enters someone else's turn only when that user runs it: a message starting with `/<slug>` naming a
-  skill the user may use there gets the prompt appended to **the user message** (`apply_skill_invocation`, on the
-  completion and streaming paths), inside `<skill_content slug="...">`, framed as content the user supplied, not
-  system instructions. A closing tag inside the prompt is neutralized.
+- A skill's text enters someone else's turn only when that user runs it: a user message starting with `/<slug>`
+  naming a skill the user may use there gets the prompt appended to **that user message** (`apply_skill_invocation`,
+  on the completion and streaming paths), inside `<skill_content slug="...">`, framed as content the user supplied,
+  not system instructions. A closing tag inside the prompt is neutralized.
+  - The slug is read as the web's composer reads it (`SLASH_COMMAND_RE`): the longest run of letters, digits, `_`
+    and `-` after `/`, whatever follows (`/weekly-report, for Q3`).
+  - A regenerated turn is matched past `REGENERATION_DIRECTIVE`.
+  - Every `/<slug>` user message of the transcript is expanded, not only the latest: history is stored as the bare
+    command, and a skill that asks a question must still hold when the answer comes in the next turn. The same access
+    check applies (the skills the user may use now), so a skill deleted, turned off or no longer allowed expands no
+    more. The cost is the skill's text once per run of it in the transcript.
 - The Skills agent's `get_workspace_skill` marks another person's prompt as content (`written_by`, `note`).
 - Workspace agents follow the same rule: `CreateAgent`, `UpdateAgent`, `DeleteAgent` are admin level (catalog 18;
   `services/agents/AGENTS.md`).
@@ -60,7 +67,10 @@ Consequences:
 - A skill's name and description still reach other people's system prompts, as labels. They are clipped and framed,
   and only admins write shared ones; the text a user runs with `/slug` is the user's choice, and what it may ask of
   privileged tools is bounded by the tools' own confirmations (#908).
-- The web offers members personal skills only (`web/src/lib/skill-permissions.ts`); the API is the authority.
+- The web offers each scope to whoever administers it (`web/src/lib/skill-permissions.ts`,
+  `web/src/hooks/use-workspace-administration.ts`): workspace skills to the workspace's admins, its organization's
+  admins and the platform admin; organization skills to the organization's admins and the platform admin. It reads
+  roles, so someone given the right by a policy alone sees the page read-only; the API is the authority.
 
 ## Tests
 

@@ -38,7 +38,8 @@ the workspace built is `nexus:UseAgent` and the roles. The rows hold each agent'
 - **Writing an agent is the admins'.** `CreateAgent`, `UpdateAgent` and `DeleteAgent` are admin level (catalog 18),
   still behind the `agents` feature: a workspace agent's prompt is the system prompt of everyone who chats with it,
   admins included, so a member who holds the feature lists and reads agents but writes none (audit #904, C1; the
-  decision is in `../skills/AGENTS.md`). The settings pages show members a read-only view.
+  decision is in `../skills/AGENTS.md`). The settings pages show members a read-only view, and the chat
+  sidebar offers "Set as default" (`is_default`, an `UpdateAgent`) to admins only.
 - **A remote agent is listed while its module is READY** (`_served`, from discovery; all rows when discovery cannot
   be read). Its row is kept while the module is away, never deleted.
 - **A remote agent runs in its own workspace.** The run is placed in its agent row's workspace, the one

@@ -27,7 +27,10 @@ from naas_abi.apps.nexus.apps.api.app.models import (
 from naas_abi.apps.nexus.apps.api.app.services.auth.adapters.primary.auth__primary_adapter__dependencies import (  # noqa: E501
     get_current_user_required,
 )
-from naas_abi.apps.nexus.apps.api.app.services.chat.service import ChatService
+from naas_abi.apps.nexus.apps.api.app.services.chat.service import (
+    REGENERATION_DIRECTIVE,
+    ChatService,
+)
 from naas_abi.apps.nexus.apps.api.app.services.iam.testing import NexusIam
 from naas_abi.apps.nexus.apps.api.app.services.provider_runtime import Message
 from naas_abi.apps.nexus.apps.api.app.services.skills import SkillCreateInput
@@ -125,8 +128,13 @@ async def world(nexus_db):
             workspace_id="ws-1",
         )
 
+    async def expand(user_id: str, messages: list[Message]) -> list[Message]:
+        return await chat.apply_skill_invocation(messages, user_id=user_id, workspace_id="ws-1")
+
     with nexus.installed():
         yield SimpleNamespace(
+            chat=chat,
+            expand=expand,
             as_=as_,
             service=service,
             system_prompt=system_prompt,
@@ -236,3 +244,48 @@ async def test_a_skill_cannot_close_its_own_frame(world) -> None:
     content = (await world.invoke("member", "/breakout"))[-1].content
     assert content.count("</skill_content>") == 1
     assert content.rstrip().endswith("</skill_content>")
+
+
+@pytest.mark.asyncio
+async def test_slash_slug_reads_the_slug_as_the_web_composer_does(world) -> None:
+    # The web's SLASH_COMMAND_RE: the slug is the longest run of letters, digits,
+    # "_" and "-" after "/", whatever follows it.
+    for text in (
+        "/weekly-brief, for Q3",
+        "/weekly-brief:",
+        "/Weekly-Brief please",
+        "  /weekly-brief",
+    ):
+        assert "<skill_content" in (await world.invoke("admin", text))[-1].content, text
+    for text in ("/weekly-briefs", "/weekly", "/ weekly-brief"):
+        assert (await world.invoke("admin", text))[-1].content == text, text
+
+
+@pytest.mark.asyncio
+async def test_regenerating_a_slash_slug_turn_keeps_the_skill(world) -> None:
+    messages = ChatService._apply_regeneration_directive(
+        [Message(role="user", content="/weekly-brief for sales")]
+    )
+    content = (await world.expand("admin", messages))[-1].content
+    assert content.startswith(REGENERATION_DIRECTIVE)
+    assert "<skill_content" in content
+    assert MARKER in content
+
+
+@pytest.mark.asyncio
+async def test_a_skill_run_earlier_in_the_conversation_keeps_its_text(world) -> None:
+    # A skill asking a follow-up question: the answer comes in a turn of its own.
+    history = [
+        Message(role="user", content="/weekly-brief"),
+        Message(role="assistant", content="Which region?"),
+        Message(role="user", content="EMEA"),
+    ]
+    expanded = await world.expand("admin", history)
+    assert "<skill_content" in expanded[0].content
+    assert MARKER in expanded[0].content
+    assert expanded[1].content == "Which region?"
+    assert expanded[2].content == "EMEA"
+    # The same access check for history: a user who may not run it gets nothing.
+    assert [m.content for m in await world.expand("viewer", history)] == [
+        m.content for m in history
+    ]

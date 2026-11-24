@@ -7,8 +7,7 @@ import { getLogoUrl } from '@/lib/logo-url';
 import { useIntegrationsStore } from '@/stores/integrations';
 import { SETTINGS_RECONCILE_MS, ensureAgentsSynced, useAgentsStore, type Agent } from '@/stores/agents';
 import { useModelsStore, modelDisplayName } from '@/stores/models';
-import { useWorkspaceStore } from '@/stores/workspace';
-import { isWorkspaceAdminRole } from '@/lib/workspace-role';
+import { useWorkspaceAdministration } from '@/hooks/use-workspace-administration';
 import { useParams, useRouter } from 'next/navigation';
 import { Button } from '@/components/ui/button';
 import { useConfirm } from '@/components/ui/dialogs';
@@ -81,9 +80,7 @@ export default function AgentsPage() {
   const { models, fetchModels } = useModelsStore();
   // An agent's prompt is the system prompt of everyone who chats with it: only
   // the workspace's admins write one (the API refuses anyone else).
-  const canEdit = isWorkspaceAdminRole(
-    useWorkspaceStore((s) => s.workspaces.find((w) => w.id === workspaceId)?.currentUserRole)
-  );
+  const canEdit = useWorkspaceAdministration(workspaceId).workspaceAdmin;
   const { confirm: confirmDelete, dialog: confirmDialog } = useConfirm();
 
   // The roster, reconciled with the code's agents when the last reconciliation is older

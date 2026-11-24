@@ -27,7 +27,7 @@ API (FastAPI, hexagonal):
 - {_API}/services/skills/service.py: SkillService — IAM scopes, workspace access, scope and slug validation, RESERVED_SLUGS, normalize_slug and suggest_skill_slug.
 - {_API}/services/skills/adapters/primary/skills__primary_adapter__FastAPI.py: GET|POST /api/skills/, GET|PATCH|DELETE /api/skills/{{skill_id}}, POST /api/skills/{{skill_id}}/use.
 - {_API}/services/skills/adapters/secondary/postgres.py and naas_abi/apps/nexus/apps/api/migrations/0037_add_skills.sql: the skills table and the visibility query (own user skills, the workspace's, the organization's).
-- {_API}/services/chat/service.py: _build_skills_block injects the enabled skills with their full prompts into every chat turn (system prompt for cloud providers, user-message preamble for in-process ABI agents).
+- {_API}/services/chat/service.py: _build_skills_block puts the skills catalog into every chat turn (system prompt for cloud providers, user-message preamble for in-process ABI agents): the user's own enabled skills with their prompts, other people's as labels (slug, name, description). apply_skill_invocation appends a skill's prompt to the user's message when they run it with /<slug>, framed as content the user supplied. Decision: {_API}/services/skills/AGENTS.md.
 Agent: naas_abi/agents/SkillsAgent.py and naas_abi/tools/skills_tools.py (this agent)."""
 
 SKILLS_CAPABILITIES = """- A skill is a reusable prompt for a recurring task. It has a name, a chat command slug (/weekly-report), a one-line description, the prompt itself, a scope and an on/off switch.
@@ -77,7 +77,8 @@ class SkillsAgent(IntentAgent):
         "Office agent for Nexus Skills. Writes and saves reusable prompts "
         "(skills) the user invokes with /slug, lists, edits, enables and "
         "deletes them, and explains how Skills works (scopes, slugs, the "
-        "catalog injected into every chat turn) from the code."
+        "catalog in every chat turn: your own skills applied, other people's "
+        "run on /slug) from the code."
     )
     logo_url: str = (
         "https://naasai-public.s3.eu-west-3.amazonaws.com/abi-demo/ontology_ABI.png"
@@ -157,7 +158,7 @@ Abi hands a skill request to you, so the user often arrives mid-conversation: th
         {
             "label": "How is Skills built?",
             "value": "How is the Skills feature implemented? Read the code and cite the files.",
-            "description": "Scopes, slugs, the catalog in every chat turn",
+            "description": "Scopes, slugs, the catalog in chat turns, /slug",
         },
     ]
 
