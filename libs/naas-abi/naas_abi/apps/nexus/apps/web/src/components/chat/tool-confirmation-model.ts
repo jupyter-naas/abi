@@ -67,35 +67,45 @@ export function withConfirmation(
 }
 
 /**
- * The state a reply of the server leaves a confirmation in: the answer
- * (`POST`, 202) or a status read (`GET`). `status` 0 is a network failure.
- * A timeout, a network failure or a 5xx says nothing about the action, which
- * may still be running: `unknown`, never `failed`.
+ * The state a reply of the server leaves a confirmation in. `phase` is what
+ * was sent: the user's `answer` (`POST`, 202) or a status `poll` (`GET`).
+ * `status` 0 is a network failure. `detail` is always set (undefined for
+ * none), so a stale warning never outlives the state it described.
+ *
+ * Nothing unclear is ever reported as a failed action: the action may still be
+ * running, and a user told it failed asks again (it would run twice).
+ * - A timeout, a network failure or a 5xx: `unknown`.
+ * - On a poll, any other refusal (401 when the session expired, 403, 429, a
+ *   404 after a server restart): `unknown`, and the card keeps polling.
+ * - On an answer, a refusal (403, 429...) means nothing ran: the card stays
+ *   `pending` and says why; a 404 means it is no longer pending (`expired`).
  */
 export function answeredState(
   status: number,
   body: unknown,
+  phase: 'answer' | 'poll' = 'answer',
 ): Pick<ToolConfirmation, 'state' | 'detail'> {
-  if (status === 404) {
-    return { state: 'expired', detail: 'No longer pending. Ask again in the chat.' };
-  }
+  const value = body && typeof body === 'object' ? (body as Record<string, unknown>) : {};
   if (status === 0 || status === 408 || status >= 500) {
     return { state: 'unknown', detail: UNKNOWN_DETAIL };
   }
-  const value = body && typeof body === 'object' ? (body as Record<string, unknown>) : {};
   if (status < 200 || status >= 300) {
-    const detail = typeof value.detail === 'string' ? value.detail : `Refused (${status}).`;
-    return { state: 'failed', detail };
+    if (phase === 'poll') return { state: 'unknown', detail: UNKNOWN_DETAIL };
+    if (status === 404) {
+      return { state: 'expired', detail: 'No longer pending. Ask again in the chat.' };
+    }
+    const reason = typeof value.detail === 'string' ? value.detail : `Refused (${status}).`;
+    return { state: 'pending', detail: `Your answer was not taken: ${reason}` };
   }
   switch (value.status) {
     case 'pending':
-      return { state: 'pending' };
+      return { state: 'pending', detail: undefined };
     case 'running':
-      return { state: 'running' };
+      return { state: 'running', detail: undefined };
     case 'declined':
-      return { state: 'declined' };
+      return { state: 'declined', detail: undefined };
     case 'done':
-      return { state: 'done' };
+      return { state: 'done', detail: undefined };
     case 'failed': {
       const result = value.result as Record<string, unknown> | undefined;
       const error =

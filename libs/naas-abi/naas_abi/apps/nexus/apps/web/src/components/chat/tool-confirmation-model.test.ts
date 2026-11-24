@@ -48,25 +48,50 @@ describe('tool confirmations', () => {
   });
 
   it('turns the answer into the state the card shows', () => {
-    expect(answeredState(202, { status: 'running' })).toEqual({ state: 'running' });
-    expect(answeredState(202, { status: 'declined' })).toEqual({ state: 'declined' });
-    expect(answeredState(200, { status: 'done', result: {} })).toEqual({ state: 'done' });
-    expect(answeredState(200, { status: 'pending' })).toEqual({ state: 'pending' });
-    expect(answeredState(200, { status: 'failed', result: { error: 'Member not found' } }))
+    expect(answeredState(202, { status: 'running' })).toEqual({ state: 'running', detail: undefined });
+    expect(answeredState(202, { status: 'declined' })).toEqual({ state: 'declined', detail: undefined });
+    expect(answeredState(200, { status: 'done', result: {} }, 'poll'))
+      .toEqual({ state: 'done', detail: undefined });
+    expect(answeredState(200, { status: 'failed', result: { error: 'Member not found' } }, 'poll'))
       .toEqual({ state: 'failed', detail: 'Member not found' });
     expect(answeredState(404, {}).state).toBe('expired');
-    expect(answeredState(403, { detail: 'A credential with a limit cannot answer' }))
-      .toEqual({ state: 'failed', detail: 'A credential with a limit cannot answer' });
+  });
+
+  it('keeps a refused answer pending: nothing ran', () => {
+    for (const status of [401, 403, 429]) {
+      const answer = answeredState(status, { detail: 'A credential with a limit cannot answer' });
+      expect(answer.state, String(status)).toBe('pending');
+      expect(answer.detail).toContain('not taken');
+    }
   });
 
   it('never reports a timeout or a server error as a failed action', () => {
     for (const status of [0, 408, 502, 504]) {
-      const answer = answeredState(status, {});
-      expect(answer.state, String(status)).toBe('unknown');
-      expect(answer.detail).toMatch(/may still be running/);
+      for (const phase of ['answer', 'poll'] as const) {
+        const answer = answeredState(status, {}, phase);
+        expect(answer.state, `${phase} ${status}`).toBe('unknown');
+        expect(answer.detail).toMatch(/may still be running/);
+      }
     }
     expect(UNSETTLED.has('running') && UNSETTLED.has('unknown')).toBe(true);
     expect(UNSETTLED.has('done')).toBe(false);
+  });
+
+  it('never reports a refused status read as a failed action', () => {
+    // A session expired during a long run, a 403, a 429, a server restarted.
+    for (const status of [401, 403, 404, 429]) {
+      const read = answeredState(status, { detail: 'Not authenticated' }, 'poll');
+      expect(read.state, String(status)).toBe('unknown');
+      expect(UNSETTLED.has(read.state)).toBe(true);
+    }
+  });
+
+  it('drops a stale warning once the state is clear', () => {
+    const stale = { state: 'unknown' as const, detail: 'may still be running' };
+    for (const status of ['pending', 'running', 'done', 'declined']) {
+      const next = answeredState(200, { status }, 'poll');
+      expect({ ...stale, ...next }.detail, status).toBeUndefined();
+    }
   });
 
   it('lists the arguments that say something', () => {

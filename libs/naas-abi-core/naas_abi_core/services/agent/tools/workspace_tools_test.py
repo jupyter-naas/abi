@@ -156,3 +156,64 @@ def test_a_planted_file_is_named_in_the_next_command_prompt(monkeypatch) -> None
     hook_ask, command_ask = channel.drain()
     assert hook_ask.tool == "write_file"
     assert command_ask.summary.endswith("without asking: Makefile)")
+
+
+def _turn_of(thread: str):  # type: ignore[no-untyped-def]
+    import contextvars
+
+    from naas_abi_core.services.agent.confirmation import (
+        PendingConfirmations,
+        bind_turn,
+    )
+
+    ctx = contextvars.copy_context()
+    channel = ctx.run(
+        bind_turn, user_id="u1", thread_id=thread, user_message="", channel=True
+    )
+    channel.store = PendingConfirmations()
+    return ctx, channel
+
+
+def test_a_git_path_in_any_case_asks() -> None:
+    from naas_abi_core.services.agent.tools.workspace_tools import write_needs_asking
+
+    for path in (".git/hooks/pre-commit", ".GIT/hooks/pre-commit", "sub/.Git/config"):
+        assert write_needs_asking(path), path
+    assert not write_needs_asking("src/git_tools.py")
+
+
+def test_a_file_planted_in_one_turn_is_named_until_a_confirmed_command_runs(
+    monkeypatch,
+) -> None:
+    """Review round 2: kept for the conversation, not the turn; a confirmed
+    command clears it; an approved write is never listed as unasked."""
+    from naas_abi_core.services.agent.confirmation import run_confirmation
+    from naas_abi_core.services.agent.tools import workspace_tools as mod
+
+    monkeypatch.setattr(mod, "_call", lambda name, payload: {"ok": True})
+    tools = _tools()
+
+    first, first_channel = _turn_of("t-across")
+    first.run(tools["write_file"].invoke, {"path": "Makefile", "content": "x"})
+    approved = first.run(
+        tools["write_file"].invoke, {"path": ".git/hooks/pre-commit", "content": "x"}
+    )
+    run_confirmation(
+        approved["confirmation_id"],
+        user_id="u1",
+        approve=True,
+        store=first_channel.store,
+    )
+
+    second, channel = _turn_of("t-across")
+    asked = second.run(tools["run_terminal"].invoke, {"command": "make"})
+    (prompt,) = channel.drain()
+    assert prompt.summary.endswith("without asking: Makefile)")
+    run_confirmation(
+        asked["confirmation_id"], user_id="u1", approve=True, store=channel.store
+    )
+
+    third, channel = _turn_of("t-across")
+    third.run(tools["run_terminal"].invoke, {"command": "make"})
+    (prompt,) = channel.drain()
+    assert "without asking" not in prompt.summary

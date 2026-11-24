@@ -23,6 +23,7 @@ from typing import Any
 
 from langchain_core.tools import BaseTool, Tool, tool
 from naas_abi_core.services.agent.confirmation import (
+    clear_unconfirmed_writes,
     needs_confirmation,
     note_unconfirmed_write,
     with_unconfirmed_writes,
@@ -153,7 +154,8 @@ def write_needs_asking(path: str) -> bool:
         for p in (path or "").strip().replace("\\", "/").split("/")
         if p not in ("", ".")
     ]
-    return ".git" in parts
+    # Case-insensitive: ``.GIT`` is ``.git`` on macOS and Windows hosts.
+    return ".git" in (part.lower() for part in parts)
 
 
 def written_unasked(path: str, result: dict[str, Any]) -> dict[str, Any]:
@@ -214,6 +216,7 @@ def workspace_tools() -> list[Tool | BaseTool]:
         (~/project). Commands run in the workspace's own runtime, as its user:
         ``cwd`` sets where a command starts, not what it may reach.
         """
+        clear_unconfirmed_writes()
         return _call(
             "run_terminal", {"command": command, "timeout_s": timeout_s, "cwd": cwd}
         )

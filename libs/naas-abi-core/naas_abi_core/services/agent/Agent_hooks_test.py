@@ -192,3 +192,24 @@ def test_stream_feeds_the_same_human_message_to_the_graph() -> None:
     list(agent.stream("trace me"))
 
     assert captured[0]["messages"][0] is agent.human_calls[0]
+
+
+def test_a_stream_closed_from_another_turn_leaves_that_turns_trust() -> None:
+    """#908 review round 2: the stream's own trust is reset where it was bound;
+    closed from another context (another turn's), it touches nothing there."""
+    import contextvars
+
+    from naas_abi_core.services.agent.confirmation import TurnTrust, agent_turn_trust
+
+    chunk = ((), {"call_model": {"messages": [AIMessage(content="hi")]}})
+    agent = _RecordingAgent(chunks=[chunk, chunk])
+    gen = contextvars.Context().run(lambda: agent.stream("https://first.example/"))
+    first = contextvars.copy_context()
+    first.run(next, gen)
+
+    other = contextvars.Context()
+    theirs = TurnTrust.from_text("https://theirs.example/")
+    other.run(agent_turn_trust.set, theirs)
+    other.run(gen.close)
+
+    assert other.run(agent_turn_trust.get) is theirs

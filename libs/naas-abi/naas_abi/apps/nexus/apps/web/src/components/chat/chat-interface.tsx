@@ -624,9 +624,13 @@ export function ChatInterface({
           const response = await authFetch(
             `${getApiBase()}/api/chat/confirmations/${encodeURIComponent(id)}`,
           );
-          next = answeredState(response.status, await response.json().catch(() => ({})));
+          next = answeredState(
+            response.status,
+            await response.json().catch(() => ({})),
+            'poll',
+          );
         } catch {
-          next = answeredState(0, {});
+          next = answeredState(0, {}, 'poll');
         }
         setConfirmationState(id, next);
         if (!UNSETTLED.has(next.state)) return;

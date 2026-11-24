@@ -266,6 +266,16 @@ def test_local_directory_harness_keeps_its_own_environment_and_credentials(
     # The sandbox's OpenCode asks before a command, an edit or a fetch (#908).
     config = json.loads(seen["env"]["OPENCODE_CONFIG_CONTENT"])
     assert config["permission"] == {"bash": "ask", "edit": "ask", "webfetch": "ask"}
+    # A cloned repository's opencode.json / .opencode/agent cannot turn the
+    # prompts off: project configuration is not loaded at all, and the inline
+    # configuration (above the project's) pins each built-in agent (#908).
+    assert seen["env"]["OPENCODE_DISABLE_PROJECT_CONFIG"] == "1"
+    assert seen["env"]["OPENCODE_CONFIG_PROJECT_DISABLE"] == "1"
+    for agent in ("build", "general"):
+        assert config["agent"][agent]["permission"] == config["permission"], agent
+    for agent in ("plan", "explore"):
+        assert config["agent"][agent]["permission"]["bash"] == "ask", agent
+        assert config["agent"][agent]["permission"]["edit"] == "deny", agent
     home = Path(seen["env"]["HOME"])
     assert home != Path.home()
     assert home.is_relative_to(tmp_path / "workspaces")

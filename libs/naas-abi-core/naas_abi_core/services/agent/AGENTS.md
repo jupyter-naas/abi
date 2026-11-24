@@ -109,12 +109,12 @@ model. Read-only tools are not wrapped.
 | `invite_organization_member`, `remove_organization_member`, `update_organization_member_role` | same | always |
 | `create_skill`, `update_skill`, `delete_skill` | `naas_abi/tools/skills_tools.py` | always |
 | `write_text_file` | `naas_abi/tools/files_tools.py` | always |
-| `run_terminal` | `tools/workspace_tools.py` | always; the prompt names the files the turn wrote without asking (`with_unconfirmed_writes`) |
-| `write_file` | `tools/workspace_tools.py` | outside `~/project` or under `.git/` (`write_needs_asking`); other writes are recorded (`note_unconfirmed_write`) |
-| `run_in_coding_sandbox`, `run_coding_harness_task` | `naas_abi/tools/coding_tools.py` | always, naming the files written unasked; an approved harness task answers `once` to its own session's OpenCode requests until it ends (`OpencodeHarnessClient._ApprovedTaskPermissions`) |
+| `run_terminal` | `tools/workspace_tools.py` | always; the prompt names the files the agent wrote without asking since the last confirmed command in the conversation (`with_unconfirmed_writes`, `UNASKED_WRITES`; cleared when a confirmed command runs) |
+| `write_file` | `tools/workspace_tools.py` | outside `~/project` or under `.git/` in any case (`write_needs_asking`); other writes are recorded (`note_unconfirmed_write`), an approved one is not |
+| `run_in_coding_sandbox`, `run_coding_harness_task` | `naas_abi/tools/coding_tools.py` | always, naming the files written unasked; an approved harness task answers `once` to the requests of its session and of the subagent sessions it creates, until it ends (`OpencodeHarnessClient._ApprovedTaskPermissions`: the task is sent once the event stream is subscribed; a failed answer is retried and does not stop the watch) |
 | `write_coding_file` | same | outside the checkout or under `.git/` |
 | `web_fetch` | `naas_abi/tools/web_tools.py` | a URL the user did not give: not in their message, not a result of this turn's `web_search` (`TurnTrust`) |
-| OpenCode permission requests (`bash`, `edit`, `webfetch` set to `ask`, `OPENCODE_PERMISSION`, given to every `opencode serve` the engine starts: `OpencodeAgent.start` and the sandbox's `LocalDirectoryAdapter._start_opencode`; no Coder template runs one) | `OpencodeAgent.py` (`request_confirmation`), so `CodingAgent` too | always; approved: answered `once`, declined or expired: `reject` |
+| OpenCode permission requests (`bash`, `edit`, `webfetch` set to `ask`, `OPENCODE_PERMISSION`, given to every `opencode serve` the engine starts: `OpencodeAgent.start` and the sandbox's `LocalDirectoryAdapter._start_opencode`; no Coder template runs one). `opencode_permission_environment` also pins it on each built-in agent in the inline config and turns project configuration off (`OPENCODE_DISABLE_PROJECT_CONFIG`), so a cloned repository's `opencode.json` or `.opencode/agent` cannot allow commands | `OpencodeAgent.py` (`request_confirmation`), so `CodingAgent` too | always; approved: answered `once`, declined or expired: `reject` |
 
 - **Who can confirm.** The boundary that runs the turn and can show a prompt
   binds it (`bind_turn(..., channel=True)`): the Nexus chat stream
@@ -128,9 +128,13 @@ model. Read-only tools are not wrapped.
   thread of its own and the POST answers `running`; `GET` on the same path
   (`confirmation_status`) reads `pending`, `running`, `done`, `failed` or
   `declined`, kept a day. A command may run for minutes, past a proxy's
-  timeout. The web polls the GET, and shows a timeout, a network failure or a
-  5xx as "unknown, may still be running", never as failed, so the user does
-  not ask again for something still running.
+  timeout. The web polls the GET, and shows a timeout, a network failure, a
+  5xx, or any refused status read (401 after the session expired, 403, 429, 404
+  after a restart) as "unknown, may still be running", never as failed, so the
+  user does not ask again for something still running. A refused answer (the
+  POST) leaves the card pending: nothing ran.
+- **A turn sent while an approved action runs** hears "approved, still running"
+  (a resolution recorded when it starts), then how it ended.
 - **Unanswered is declined.** A call nobody answers within 15 minutes expires
   and is declined: its `on_decline` runs (an OpenCode request is answered
   `reject`, so its turn does not wait forever). `PENDING` sweeps every 30

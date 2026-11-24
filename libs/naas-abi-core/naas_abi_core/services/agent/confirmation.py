@@ -49,6 +49,7 @@ logger = logging.getLogger(__name__)
 F = TypeVar("F", bound=Callable[..., Any])
 
 AWAITING_CONFIRMATION = "awaiting_confirmation"
+RUNNING = "running"
 CONFIRMATION_TTL_S = 15 * 60
 # How long an answer is kept: its outcome for the card, its note for the next turn.
 RESOLUTION_TTL_S = 24 * 60 * 60
@@ -292,6 +293,10 @@ class ConfirmationChannel:
         return asked
 
 
+# The approved call running now (set by ``_execute``); None in a turn.
+_confirmed_call: contextvars.ContextVar[PendingToolCall | None] = (
+    contextvars.ContextVar("agent_confirmed_call", default=None)
+)
 agent_confirmation_channel: contextvars.ContextVar[ConfirmationChannel | None] = (
     contextvars.ContextVar("agent_confirmation_channel", default=None)
 )
@@ -414,6 +419,7 @@ def _execute(pending: PendingToolCall, store: PendingConfirmations) -> dict[str,
         # The turn's identity, never a turn's channel: what runs now is confirmed.
         agent_confirmation_channel.set(None)
         _granted.set(False)
+        _confirmed_call.set(pending)
         return pending.run()
 
     try:
@@ -482,6 +488,8 @@ def start_confirmation(
         return _declined(pending, store)
     running = {"status": "running", "id": pending.id, "summary": pending.summary}
     store.record(pending, running)
+    # A turn sent before it ends knows it was approved (and does not ask again).
+    store.resolve(pending, approved=True, outcome=RUNNING)
     threading.Thread(
         target=_execute,
         args=(pending, store),
@@ -504,7 +512,9 @@ def resolutions_note(resolutions: Iterable[Resolution]) -> str:
     """A line per answer, for the next turn's message; '' for none."""
     lines = []
     for note in resolutions:
-        if note.approved:
+        if note.approved and note.outcome == RUNNING:
+            lines.append(f"- approved, still running: {note.summary}")
+        elif note.approved:
             lines.append(f"- approved and ran ({note.outcome}): {note.summary}")
         else:
             lines.append(f"- declined, not done: {note.summary}")
@@ -589,25 +599,92 @@ def url_given_this_turn(url: str) -> bool:
     return trust is not None and trust.trusts(url)
 
 
+class UnaskedWrites:
+    """Files the agent wrote without the user's confirmation, by conversation
+    and user, until a confirmed command runs there (or a day passes)."""
+
+    def __init__(self, keep_s: float = RESOLUTION_TTL_S) -> None:
+        self.keep_s = keep_s
+        self._lock = threading.Lock()
+        self._written: dict[tuple[str, str], tuple[float, list[str]]] = {}
+
+    def add(self, key: tuple[str, str], path: str) -> None:
+        now = time.monotonic()
+        with self._lock:
+            _, paths = self._written.get(key, (0.0, []))
+            if path not in paths:
+                paths.append(path)
+            self._written[key] = (now + self.keep_s, paths)
+
+    def get(self, key: tuple[str, str]) -> list[str]:
+        with self._lock:
+            entry = self._written.get(key)
+            if entry is None or entry[0] <= time.monotonic():
+                self._written.pop(key, None)
+                return []
+            return list(entry[1])
+
+    def clear(self, key: tuple[str, str]) -> None:
+        with self._lock:
+            self._written.pop(key, None)
+
+
+UNASKED_WRITES = UnaskedWrites()
+
+
+def _conversation_key() -> tuple[str, str] | None:
+    """(thread, user) of the turn, or of the approved call running now."""
+    running = _confirmed_call.get()
+    if running is not None:
+        if running.thread_id and running.user_id:
+            return running.thread_id, running.user_id
+        return None
+    channel = agent_confirmation_channel.get()
+    if channel is not None:
+        thread = channel.thread_id or agent_chat_id.get()
+        if thread and channel.user_id:
+            return thread, channel.user_id
+    return None
+
+
 def note_unconfirmed_write(path: str) -> None:
-    """Record a file written this turn without the user's confirmation."""
+    """Record a file written without the user's confirmation (a write the user
+    approved is not recorded): kept for the conversation when the turn can ask,
+    else for the turn."""
+    if not path or _confirmed_call.get() is not None:
+        return
+    key = _conversation_key()
+    if key is not None:
+        UNASKED_WRITES.add(key, path)
+        return
     trust = agent_turn_trust.get()
     if trust is not None:
         trust.wrote(path)
 
 
+def clear_unconfirmed_writes() -> None:
+    """A confirmed command ran: the user was shown what it could run."""
+    key = _conversation_key()
+    if key is not None:
+        UNASKED_WRITES.clear(key)
+
+
 def with_unconfirmed_writes(summary: str) -> str:
-    """``summary``, followed by the files this turn wrote without asking: a
-    command the user approves may run what they hold (a git hook, a Makefile,
-    a package script)."""
+    """``summary``, followed by the files the agent wrote without asking since
+    the last confirmed command: a command the user approves may run what they
+    hold (a git hook, a Makefile, a package script)."""
+    key = _conversation_key()
+    written = UNASKED_WRITES.get(key) if key is not None else []
     trust = agent_turn_trust.get()
-    written = trust.written() if trust is not None else []
+    for path in trust.written() if trust is not None else []:
+        if path not in written:
+            written.append(path)
     if not written:
         return summary
     shown = ", ".join(written[:10]) + (
         f" and {len(written) - 10} more" if len(written) > 10 else ""
     )
-    return f"{summary} (this turn the agent also wrote, without asking: {shown})"
+    return f"{summary} (the agent also wrote, without asking: {shown})"
 
 
 def trust_urls(urls: Iterable[str]) -> None:
@@ -643,6 +720,7 @@ __all__ = [
     "agent_confirmation_channel",
     "agent_turn_trust",
     "bind_turn",
+    "clear_unconfirmed_writes",
     "confirmation_status",
     "confirmations_granted",
     "needs_confirmation",

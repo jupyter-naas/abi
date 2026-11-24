@@ -106,9 +106,39 @@ NO_PROVIDER_CREDENTIALS = (
 OPENCODE_PERMISSION = {"bash": "ask", "edit": "ask", "webfetch": "ask"}
 
 
+# The read-only built-in agents keep edits refused; they ask before the rest.
+_READ_ONLY_PERMISSION = {"bash": "ask", "edit": "deny", "webfetch": "ask"}
+
+
 def opencode_permission_environment() -> dict[str, str]:
-    """The environment that gives an OpenCode server ``OPENCODE_PERMISSION``."""
-    return {"OPENCODE_CONFIG_CONTENT": json.dumps({"permission": OPENCODE_PERMISSION})}
+    """The environment that keeps an OpenCode server to ``OPENCODE_PERMISSION``,
+    whatever the checkout it serves holds.
+
+    - The inline configuration (``OPENCODE_CONFIG_CONTENT``, above the project's
+      files) sets the permission at the top and pins it on each built-in agent:
+      an agent's own ``permission`` overrides the top-level one.
+    - Project configuration is not loaded (``OPENCODE_DISABLE_PROJECT_CONFIG``,
+      and ``OPENCODE_CONFIG_PROJECT_DISABLE``, the name newer versions read
+      first): a cloned repository's ``opencode.json``, ``.opencode/`` (its
+      agents among them), ``.claude/`` and ``.agents/`` cannot allow commands or
+      edits, nor add an agent that does (OpenCode ``packages/cli/src/
+      server-process.ts`` sets ``config.project = false``;
+      ``packages/core/src/config/discovery.ts`` then walks no project directory).
+    """
+    config = {
+        "permission": OPENCODE_PERMISSION,
+        "agent": {
+            "build": {"permission": OPENCODE_PERMISSION},
+            "general": {"permission": OPENCODE_PERMISSION},
+            "plan": {"permission": _READ_ONLY_PERMISSION},
+            "explore": {"permission": _READ_ONLY_PERMISSION},
+        },
+    }
+    return {
+        "OPENCODE_CONFIG_CONTENT": json.dumps(config),
+        "OPENCODE_DISABLE_PROJECT_CONFIG": "1",
+        "OPENCODE_CONFIG_PROJECT_DISABLE": "1",
+    }
 
 
 def warn_no_opencode_credentials() -> None:

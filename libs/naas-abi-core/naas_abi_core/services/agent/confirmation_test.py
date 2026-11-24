@@ -394,7 +394,31 @@ def test_a_command_prompt_names_the_files_the_turn_wrote_unasked() -> None:
         return with_unconfirmed_writes("Run git commit")
 
     text = contextvars.Context().run(_run)
-    assert (
-        text
-        == "Run git commit (this turn the agent also wrote, without asking: Makefile)"
+    assert text == "Run git commit (the agent also wrote, without asking: Makefile)"
+
+
+def test_a_turn_sent_while_an_approved_action_runs_hears_it_was_approved() -> None:
+    import threading
+
+    from naas_abi_core.services.agent.confirmation import (
+        resolutions_note,
+        start_confirmation,
     )
+
+    release = threading.Event()
+
+    @tool
+    @needs_confirmation(lambda: "Run the long build")
+    def build() -> str:
+        """Build."""
+        release.wait(5)
+        return "ok"
+
+    store = PendingConfirmations()
+    ctx, _ = _bound(store, thread="t-running")
+    out = ctx.run(build.invoke, {})
+    start_confirmation(out["confirmation_id"], user_id="u1", approve=True, store=store)
+
+    note = resolutions_note(store.take_resolutions("t-running", user_id="u1"))
+    release.set()
+    assert "approved, still running: Run the long build" in note

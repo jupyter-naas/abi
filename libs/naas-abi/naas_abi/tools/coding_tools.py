@@ -10,6 +10,7 @@ from typing import Any
 
 from langchain_core.tools import BaseTool, tool
 from naas_abi_core.services.agent.confirmation import (
+    clear_unconfirmed_writes,
     needs_confirmation,
     with_unconfirmed_writes,
 )
@@ -103,6 +104,7 @@ def coding_tools() -> list[BaseTool]:
     def run_in_coding_sandbox(command: str, cwd: str = ".") -> dict[str, Any]:
         """Run a shell command in the coding sandbox checkout. The user approves
         each command in the chat before it runs."""
+        clear_unconfirmed_writes()
         result = _sidecar_call(
             "run_terminal", {"command": command, "cwd": cwd, "timeout_s": 120}
         )
@@ -122,6 +124,7 @@ def coding_tools() -> list[BaseTool]:
         base = coding_harness_base.get()
         if not base:
             return {"error": _NO_HARNESS, "coding_context": _coding_context()}
+        clear_unconfirmed_writes()
         result = run_harness_task(
             base,
             message,

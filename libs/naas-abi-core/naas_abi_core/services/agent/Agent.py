@@ -2867,8 +2867,10 @@ Reformat the input into clean, readable Markdown. Preserve all meaning and detai
             if token is not None:
                 try:
                     agent_turn_trust.reset(token)
-                except ValueError:  # closed from another context
-                    agent_turn_trust.set(None)
+                except ValueError:
+                    # Closed from another context (another turn's): its trust
+                    # is its own, and this one went with the context it was in.
+                    pass
 
     def _stream_turn(self, prompt: str) -> Generator[dict[str, Any] | Any, None, None]:
         """The turn of ``stream``, once its trust is bound."""
