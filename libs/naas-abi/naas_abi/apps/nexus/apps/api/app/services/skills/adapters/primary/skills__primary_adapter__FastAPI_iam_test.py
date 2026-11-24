@@ -121,14 +121,19 @@ async def test_every_role_reads_skills_and_a_stranger_does_not(world) -> None:
 
 @pytest.mark.asyncio
 async def test_a_private_skill_is_its_creators_alone(world) -> None:
+    """Someone else's personal skill is not found, as one that does not exist: a 403
+    told that it did (#904, Bn5)."""
     async with world.as_("member") as http:
         assert (await http.get("/mine")).status_code == 200
     async with world.as_("admin") as http:
         assert "mine" not in {s["id"] for s in (await http.get("/?workspace_id=ws-1")).json()}
-        assert (await http.get("/mine")).status_code == 403
-        assert (await http.patch("/mine", json={"name": "x"})).status_code == 403
-        assert (await http.delete("/mine")).status_code == 403
-        assert (await http.post("/mine/use")).status_code == 403
+        for path in ("/mine", "/no-such-skill"):
+            got = await http.get(path)
+            assert got.status_code == 404, path
+            assert got.json() == {"detail": "Skill not found"}
+        assert (await http.patch("/mine", json={"name": "x"})).status_code == 404
+        assert (await http.delete("/mine")).status_code == 404
+        assert (await http.post("/mine/use")).status_code == 404
     assert "mine" in world.store.records
 
 

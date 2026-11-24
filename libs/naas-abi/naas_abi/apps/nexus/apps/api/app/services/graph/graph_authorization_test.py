@@ -292,6 +292,26 @@ async def test_a_graph_shared_for_writing_is_written_by_members_never_viewers(wo
 
 
 @pytest.mark.asyncio
+async def test_a_graphs_label_is_its_owners_to_change(world) -> None:
+    """A workspace given shared write on a graph writes its data, never its label,
+    description or role, which every workspace reading it sees (#904, B7)."""
+    shared = await world.create("admin", "ws-1")
+    await world.share("ws-2", WorkspaceGraphPolicyConfig(read=[shared.uri], write=[shared.uri]))
+    for user in ("admin2", "owner2", "member2"):
+        service = await world.service(user, "ws-2")
+        with world.acting(user), pytest.raises(GraphAccessError):
+            await service.update_graph("ws-2", shared.uri, "Hijacked", "x", None)
+    # In its own workspace, editing it is as deleting it: its admins'.
+    member = await world.service("member", "ws-1")
+    with world.acting("member"), pytest.raises(GraphAccessError):
+        await member.update_graph("ws-1", shared.uri, "Renamed", None, None)
+    admin = await world.service("admin", "ws-1")
+    with world.acting("admin"):
+        updated = await admin.update_graph("ws-1", shared.uri, "Renamed", None, None)
+    assert updated.label == "Renamed"
+
+
+@pytest.mark.asyncio
 async def test_revoking_a_share_closes_it_and_leaves_no_policy(world, team) -> None:
     shared = await world.create("member", "ws-1")
     world.put(shared.uri)

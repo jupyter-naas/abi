@@ -4,7 +4,8 @@ import {
   getMapsDataset,
   getMapsDatasetsByGroup,
   isMapsDatasetId,
-  mapsCustomFeedUrl,
+  isNexusApiPath,
+  mapsApiFeedUrl,
   MAPS_DATASETS,
   MAPS_PUBLIC_FEEDS,
 } from './datasets';
@@ -76,12 +77,27 @@ describe('MAPS_PUBLIC_FEEDS', () => {
     expect(MAPS_PUBLIC_FEEDS.iss).toBe('/api/maps/iss');
   });
 
-  it('routes Custom datasets through the authed /api/maps/custom proxy', () => {
-    expect(mapsCustomFeedUrl('acme-sites', 'ws-1')).toBe(
-      '/api/maps/custom/acme-sites?workspace_id=ws-1',
+  it('reads an API feed from its feed_url on the Nexus API, for the workspace', () => {
+    expect(mapsApiFeedUrl('/api/maps/feeds/acme', 'ws 1', 'https://api.test')).toBe(
+      'https://api.test/api/maps/feeds/acme?workspace_id=ws+1',
     );
-    expect(mapsCustomFeedUrl('acme sites/../x', 'ws 1')).toBe(
-      '/api/maps/custom/acme%20sites%2F..%2Fx?workspace_id=ws+1',
-    );
+    expect(mapsApiFeedUrl('/api/x?kind=a', 'ws-1')).toBe('/api/x?kind=a&workspace_id=ws-1');
+  });
+
+  it('refuses a feed_url that leaves the API once decoded', () => {
+    for (const bad of [
+      'https://evil.example/x',
+      '//evil.example/x',
+      '/api/../admin',
+      '/api/%2e%2e/admin',
+      '/api/%252e%252e/admin',
+      '/api/%2f%2fevil.example',
+      '/api/x%20y',
+      '/api/%E0%A4%A',
+      undefined,
+    ]) {
+      expect(isNexusApiPath(bad)).toBe(false);
+      expect(mapsApiFeedUrl(bad, 'ws-1')).toBeNull();
+    }
   });
 });

@@ -54,9 +54,10 @@ async def app():
     from naas_abi.apps.nexus.apps.api.app.services.registry import ServiceRegistry
 
     with (
-        knowledge_team(),
+        knowledge_team() as team,
         patch.object(ServiceRegistry, "instance", return_value=SimpleNamespace(graph=None)),
     ):
+        application.state.team = team
         yield application
     await engine.dispose()
 
@@ -129,3 +130,32 @@ async def test_a_view_of_another_workspace_is_reached_by_nobody_outside_it(app) 
             assert filters.status_code == 403
             preview = {"workspace_id": "ws-1"}
             assert (await other.post("/api/view/filters/preview", json=preview)).status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_a_delete_acts_on_the_view_it_authorized(app) -> None:
+    """The body's ``uri`` could name another view than the path's, which alone was
+    authorized (#904, B6)."""
+    from naas_abi.apps.nexus.apps.api.app.services.iam.names import workspace_container
+
+    hidden = await create(app)
+    other = await create(app)
+    app.state.team.deny(
+        "member",
+        ["nexus:DeleteView"],
+        [f"${{scope}}/nexus:view/{hidden}"],
+        workspace_container("org-1", "ws-1"),
+    )
+    params = {"workspace_id": "ws-1"}
+    async with client(app, "member") as member:
+        assert (await member.delete(f"/api/view/{hidden}", params=params)).status_code == 403
+        for uri in (f"/api/view/{hidden}", hidden, f"https://nexus.example/api/view/{hidden}"):
+            body = {"workspace_id": "ws-1", "uri": uri}
+            sent = await member.request("DELETE", f"/api/view/{other}", params=params, json=body)
+            assert sent.status_code in (400, 403), (uri, sent.text)
+        got = await member.get(f"/api/view/{hidden}", params=params)
+        assert got.status_code == 200
+        # A body naming the path's own view is the same request.
+        same = {"workspace_id": "ws-1", "uri": f"/api/view/{other}"}
+        deleted = await member.request("DELETE", f"/api/view/{other}", params=params, json=same)
+        assert deleted.status_code == 200

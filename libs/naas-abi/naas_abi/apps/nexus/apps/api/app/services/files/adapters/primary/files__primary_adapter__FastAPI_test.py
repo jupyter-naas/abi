@@ -88,7 +88,7 @@ async def test_authorize_workspace_path_asks_iam_for_the_workspace(team) -> None
         op="read",
     )
 
-    assert scoped_path == "naas_abi/workspace-drive/ws-1/docs/readme.md"
+    assert scoped_path.path == "naas_abi/workspace-drive/ws-1/docs/readme.md"
     with pytest.raises(AuthzDenied) as denied:
         await files_api._authorize_workspace_path(
             current_user=SimpleNamespace(id="stranger"),

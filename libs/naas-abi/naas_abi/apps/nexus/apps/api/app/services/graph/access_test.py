@@ -333,7 +333,11 @@ class ServiceIsolationTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(
             {g.uri for p in await fresh.list_graphs("alpha") for g in p.graphs}, {a.uri}
         )
-        await fresh.update_graph("alpha", a.uri, "Renamed", None)
+        # Who may edit a graph's metadata is IAM's (``DropGraph``, graph_authorization_test).
+        from naas_abi.apps.nexus.apps.api.app.services.graph.adapters.secondary import graph_iam
+
+        with patch.object(graph_iam, "allowed", lambda _action, iris, user: set(iris)):
+            await fresh.update_graph("alpha", a.uri, "Renamed", None)
         packs = await fresh.list_graphs("alpha")
         self.assertEqual([g.label for p in packs for g in p.graphs], ["Renamed"])
 

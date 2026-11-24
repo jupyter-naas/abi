@@ -56,9 +56,25 @@ def test_office_conversion_keeps_the_api_environment_out(tmp_path, monkeypatch) 
     seen = json.loads(record.read_text())
     assert "a-secret-of-the-api" not in json.dumps(seen["env"])
     assert "another-secret" not in json.dumps(seen["env"])
-    assert set(seen["env"]) <= {
-        "PATH", "HOME", "TMPDIR", "LANG", "LC_ALL", "SAL_USE_VCLPLUGIN", "PWD", "LC_CTYPE",
+    proxies = {
+        p
+        for v in ("http", "https", "ftp", "all", "no")
+        for p in (f"{v}_proxy", f"{v.upper()}_PROXY")
     }
+    assert (
+        set(seen["env"])
+        <= {
+            "PATH",
+            "HOME",
+            "TMPDIR",
+            "LANG",
+            "LC_ALL",
+            "SAL_USE_VCLPLUGIN",
+            "PWD",
+            "LC_CTYPE",
+        }
+        | proxies
+    )
     assert seen["sid"] is True  # a session of its own, killed as a whole
     profile = [a for a in seen["argv"] if a.startswith("-env:UserInstallation=")]
     assert len(profile) == 1
@@ -131,3 +147,55 @@ def test_office_preview_keeps_linked_content_unloaded() -> None:
         server.shutdown()
     assert pdf.startswith(b"%PDF")
     assert hits == []
+
+
+# -- no network by default (#904, Bn8) -------------------------------------------
+
+
+def test_the_converter_reaches_no_proxy_and_no_host_through_its_profile() -> None:
+    """Whatever isolation the host offers, LibreOffice's own fetches (linked images,
+    remote templates, WebDAV) go to a proxy where nothing listens."""
+    settings = office_conversion.PROFILE_SETTINGS
+    assert '"ooInetProxyType" oor:op="fuse"><value>1</value>' in settings
+    for scheme in ("HTTP", "HTTPS", "FTP"):
+        assert f'"ooInet{scheme}ProxyName" oor:op="fuse"><value>127.0.0.1</value>' in settings
+        assert f'"ooInet{scheme}ProxyPort" oor:op="fuse"><value>9</value>' in settings
+
+
+def test_the_converter_environment_points_every_proxy_nowhere(tmp_path) -> None:
+    env = office_conversion.converter_environment(tmp_path)
+    for name in ("http_proxy", "https_proxy", "ftp_proxy", "all_proxy"):
+        assert env[name] == env[name.upper()] == "http://127.0.0.1:9"
+    assert env["no_proxy"] == env["NO_PROXY"] == ""
+
+
+def test_the_converter_runs_in_a_network_namespace_of_its_own_where_the_host_allows(
+    tmp_path, monkeypatch
+) -> None:
+    monkeypatch.delenv("NEXUS_OFFICE_CONVERTER_WRAPPER", raising=False)
+    monkeypatch.setattr(
+        office_conversion, "_network_namespace", lambda: ["/usr/bin/unshare", "-rn", "--"]
+    )
+    command = office_conversion.isolated_command(["soffice", "--headless"], wrapper="")
+    assert command == ["/usr/bin/unshare", "-rn", "--", "soffice", "--headless"]
+    # A deployment's own wrapper (another container, a sandbox) replaces it.
+    command = office_conversion.isolated_command(["soffice"], wrapper="bwrap --unshare-net")
+    assert command == ["bwrap", "--unshare-net", "soffice"]
+    # Where namespaces are refused, the profile and the environment are what is left.
+    monkeypatch.setattr(office_conversion, "_network_namespace", lambda: [])
+    assert office_conversion.isolated_command(["soffice"], wrapper="") == ["soffice"]
+
+
+@pytest.mark.skipif(not shutil.which("unshare"), reason="unshare is not installed")
+def test_the_namespace_probe_answers_what_the_host_allows() -> None:
+    import subprocess
+
+    office_conversion._network_namespace.cache_clear()
+    prefix = office_conversion._network_namespace()
+    works = (
+        subprocess.run(
+            [shutil.which("unshare") or "unshare", "-rn", "true"], capture_output=True
+        ).returncode
+        == 0
+    )
+    assert bool(prefix) is works

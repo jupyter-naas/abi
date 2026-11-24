@@ -8,6 +8,8 @@ admin, a member and a viewer, plus a stranger) and a filesystem object storage.
 
 from __future__ import annotations
 
+import io
+import zipfile
 from types import SimpleNamespace
 
 import pytest
@@ -32,6 +34,7 @@ from naas_abi_core.services.iam.IAMService import LEGACY_NEXUS_ISSUER
 from naas_abi_core.services.object_storage.adapters.secondary.ObjectStorageSecondaryAdapterFS import (  # noqa: E501
     ObjectStorageSecondaryAdapterFS,
 )
+from naas_abi_core.services.object_storage.ObjectStoragePort import Exceptions
 from naas_abi_core.services.object_storage.ObjectStorageService import ObjectStorageService
 
 WS1 = "naas_abi/workspace-drive/ws-1"
@@ -435,8 +438,118 @@ async def test_a_deny_at_the_organization_hides_a_folder(client, team, org_stora
         assert (await http.get("/api/files/finance/budget.md", params=org())).status_code == 403
         assert (await http.get("/api/files/", params=org(path="finance"))).status_code == 403
         assert (await http.get("/api/files/policy.md", params=org())).status_code == 200
+        # The drive's archive leaves the folder out (#904, B2).
+        names = await archived(http, "", org())
+        assert {"policy.md", "operations/plan.md"} <= names
+        assert not [name for name in names if name.startswith("finance")]
     async with client("viewer") as http:
         assert (await http.get("/api/files/finance/budget.md", params=org())).status_code == 200
+        assert "finance/budget.md" in await archived(http, "", org())
+
+
+async def archived(http: AsyncClient, path: str, params: dict[str, str]) -> set[str]:
+    """The names in the archive of ``path``."""
+    response = await http.get(f"/api/files/archive/{path}", params=params)
+    assert response.status_code == 200, response.text
+    return set(zipfile.ZipFile(io.BytesIO(response.content)).namelist())
+
+
+def org_rename(old_path: str, new_path: str) -> dict[str, str]:
+    return {
+        "old_path": old_path,
+        "new_path": new_path,
+        "workspace_id": "ws-1",
+        "scope": "organization_drive",
+    }
+
+
+@pytest.mark.asyncio
+async def test_an_operation_on_a_folder_never_reaches_what_is_denied_below_it(
+    client, team, org_storage
+) -> None:
+    """Members write every Organization File but ``teams/finance``, hidden from them:
+    renaming, deleting or archiving a folder above it reaches it no more than a
+    request naming it (#904, B2)."""
+    org_storage.put_object(f"{ORG1}/teams/finance", "budget.md", b"# budget")
+    org_storage.put_object(f"{ORG1}/teams/ops", "plan.md", b"# plan")
+    scope = team.org("org-1")
+    team.allow(
+        "member",
+        ["nexus:PutOrgFile", "nexus:DeleteOrgFile"],
+        ["${scope}/nexus:file/organization/*"],
+        scope,
+    )
+    team.deny(
+        "member",
+        ["nexus:ListOrgFiles", "nexus:GetOrgFile"],
+        [
+            "${scope}/nexus:file/organization/teams/finance",
+            "${scope}/nexus:file/organization/teams/finance/*",
+        ],
+        scope,
+    )
+    async with client("member") as http:
+        for old, new in (("teams", "groups"), ("teams/finance", "teams/open")):
+            moved = await http.post("/api/files/rename", json=org_rename(old, new))
+            assert moved.status_code == 403, (old, moved.text)
+        assert (await http.delete("/api/files/teams", params=org())).status_code == 403
+        assert await archived(http, "teams", org()) == {"ops/plan.md"}
+        # What is not hidden still moves.
+        moved = await http.post("/api/files/rename", json=org_rename("teams/ops", "teams/run"))
+        assert moved.status_code == 200, moved.text
+    assert org_storage.get_object(f"{ORG1}/teams/finance", "budget.md") == b"# budget"
+    assert org_storage.get_object(f"{ORG1}/teams/run", "plan.md") == b"# plan"
+
+
+@pytest.mark.asyncio
+async def test_an_upload_is_decided_on_the_file_it_writes(client, team, org_storage) -> None:
+    """A Deny written as ``locked/*`` covers what is uploaded into ``locked``, not only
+    a request naming a file there (#904, B2)."""
+    scope = team.org("org-1")
+    team.allow("member", ["nexus:PutOrgFile"], ["${scope}/nexus:file/organization/*"], scope)
+    team.deny("member", ["nexus:PutOrgFile"], ["${scope}/nexus:file/organization/locked/*"], scope)
+
+    async def upload(http: AsyncClient, path: str) -> int:
+        response = await http.post(
+            "/api/files/upload",
+            data={"path": path, "workspace_id": "ws-1", "scope": "organization_drive"},
+            files={"file": ("up.txt", b"x", "text/plain")},
+        )
+        return response.status_code
+
+    async with client("member") as http:
+        assert await upload(http, "locked") == 403
+        assert await upload(http, "open") == 200
+    assert org_storage.get_object(f"{ORG1}/open", "up.txt") == b"x"
+    with pytest.raises(Exceptions.ObjectNotFound):
+        org_storage.get_object(f"{ORG1}/locked", "up.txt")
+
+
+@pytest.mark.asyncio
+async def test_no_drive_is_deleted_or_renamed_whole(client, team, storage, org_storage) -> None:
+    """The root of a drive holds its system files (``.settings``, ``.home``, the
+    manifest): nobody deletes or renames it, its owners and the platform admin
+    included (#904, B4)."""
+    storage.put_object(f"{WS1}/.settings/logos", "logo.png", b"png")
+    storage.put_object(f"{ORG1}/.settings", "org.json", b"{}")
+    team.platform_admin("root")
+    for user in ("member", "admin", "owner"):
+        async with client(user) as http:
+            for path in ("", WS1, "naas_abi/workspace-drive"):
+                deleted = await http.delete(f"/api/files/{path}", params=ws())
+                assert deleted.status_code == 400, (user, path, deleted.text)
+                rename = {"old_path": path or WS1, "new_path": "moved", "workspace_id": "ws-1"}
+                renamed = await http.post("/api/files/rename", json=rename)
+                assert renamed.status_code == 400, (user, path, renamed.text)
+    async with client("owner") as http:
+        assert (await http.delete("/api/files/", params=org())).status_code == 400
+    async with client("root") as http:
+        system = {"scope": "system_drive"}
+        assert (await http.delete("/api/files/", params=system)).status_code == 400
+        assert (await http.delete("/api/files/", params=PLATFORM_FILES)).status_code == 400
+    assert storage.get_object(f"{WS1}/.settings/logos", "logo.png") == b"png"
+    assert storage.get_object(WS1, "readme.md") == b"# one"
+    assert storage.get_object(f"{ORG1}/.settings", "org.json") == b"{}"
 
 
 @pytest.mark.asyncio
