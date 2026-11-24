@@ -88,15 +88,68 @@ def test_an_infrastructure_error_is_named_by_its_type_only() -> None:
         assert INTERNAL not in tool_error_message("t", exc)
 
 
+def test_an_error_a_tool_raises_to_explain_itself_is_kept() -> None:
+    message = tool_error_message(
+        "read_records", ToolException("The table 'x' does not exist")
+    )
+
+    assert "The table 'x' does not exist" in message
+
+
+def test_an_iam_refusal_is_kept() -> None:
+    from naas_abi_core.services.iam.IAMPorts import PermissionDeniedError
+
+    message = tool_error_message(
+        "read_records", PermissionDeniedError("may not read t")
+    )
+
+    assert "may not read t" in message
+
+
 @pytest.mark.parametrize(
     "exc",
     [
-        ToolException("The table 'x' does not exist"),
-        ValueError("The table 'x' does not exist"),
+        # Library errors that are ValueErrors, and carry addresses, credentials or bytes.
+        pytest.param("invalid_url", id="requests-InvalidURL"),
+        pytest.param("missing_schema", id="requests-MissingSchema"),
+        pytest.param("unicode", id="UnicodeDecodeError"),
+        pytest.param("plain", id="ValueError"),
     ],
 )
-def test_an_error_a_tool_raises_to_explain_itself_is_kept(exc: Exception) -> None:
-    assert "The table 'x' does not exist" in tool_error_message("read_records", exc)
+def test_a_library_value_error_is_named_by_its_type_only(exc: str) -> None:
+    import requests
+
+    secret = "http://user:pw@10.0.0.5/x"
+    error: Exception = {
+        "invalid_url": requests.exceptions.InvalidURL(secret),
+        "missing_schema": requests.exceptions.MissingSchema(secret),
+        "unicode": UnicodeDecodeError("utf-8", secret.encode(), 0, 1, "bad"),
+        "plain": ValueError(f"invalid dsn {secret}"),
+    }[exc]
+
+    message = tool_error_message("fetch", error)
+
+    assert "10.0.0.5" not in message and "pw" not in message
+    assert type(error).__name__ in message
+
+
+def test_an_argument_validation_error_names_fields_not_values() -> None:
+    """The model sent arguments the tool's schema refuses: it is told which field
+    and why, never the values (which a ValidationError raised inside the tool,
+    on a response it parsed, would hold)."""
+    from pydantic import BaseModel, ValidationError
+
+    class Args(BaseModel):
+        table: str
+        limit: int
+
+    with pytest.raises(ValidationError) as raised:
+        Args.model_validate({"limit": "postgres://user:pw@10.0.0.5/db"})
+
+    message = tool_error_message("read_records", raised.value)
+
+    assert "table" in message and "limit" in message
+    assert "10.0.0.5" not in message and "pw@" not in message
 
 
 def test_a_failed_tool_streams_no_internal_host(logged) -> None:

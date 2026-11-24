@@ -108,3 +108,26 @@ def test_the_api_starts_the_housekeeping() -> None:
 
     assert "start_housekeeping(" in startup
     assert "start_socket_revalidation(" in startup
+
+
+@pytest.mark.asyncio
+async def test_a_failed_step_does_not_skip_the_other(nexus_db, monkeypatch) -> None:
+    async def broken() -> None:
+        raise RuntimeError("rate_limit_events is locked")
+
+    monkeypatch.setattr(rate_limit, "cleanup_old_rate_limit_events", broken)
+    async with nexus_db() as db:
+        db.add(UserModel(id="a", email="a@example.com", name="a"))
+        db.add_all(
+            [
+                _session("a-old", "a", created_days=60, ended_days=59),
+                _session("a-live", "a", created_days=1),
+            ]
+        )
+        await db.commit()
+
+    await housekeeping.run_housekeeping(nexus_db, now=NOW)
+
+    async with nexus_db() as db:
+        sessions = (await db.execute(select(AuthSessionModel.id))).scalars().all()
+    assert sessions == ["a-live"]

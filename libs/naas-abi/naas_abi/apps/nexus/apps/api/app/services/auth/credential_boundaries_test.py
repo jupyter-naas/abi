@@ -478,3 +478,28 @@ def test_an_app_declares_api_paths_of_its_module_only(path, valid):
     )
 
     assert valid_app_api_path(path, nexus_segments=frozenset({"workspaces", "apps"})) is valid
+
+
+# -- strict: a check that errors is not a refusal (#904, C8, the socket checks) ------------------
+
+
+def test_a_strict_bearer_check_raises_when_iam_errors(iam, ada, monkeypatch):
+    made = credentials_of(iam, ada)
+
+    def broken():
+        raise RuntimeError("IAM unreachable")
+
+    credentials.configure_iam(broken)
+    try:
+        assert asyncio.run(credentials.bearer_credential(made["engine_session"])) is None
+        with pytest.raises(RuntimeError):
+            asyncio.run(credentials.bearer_credential(made["engine_session"], strict=True))
+    finally:
+        credentials.configure_iam(lambda: iam)
+
+
+def test_a_strict_bearer_check_still_refuses_a_revoked_token(iam, ada):
+    made = credentials_of(iam, ada)
+    asyncio.run(credentials.revoke_user_credentials(ada.id))
+
+    assert asyncio.run(credentials.bearer_credential(made["engine_session"], strict=True)) is None

@@ -387,3 +387,87 @@ async def test_a_failed_check_keeps_the_socket_until_the_next_one(
     await runtime.revalidate_sockets()
 
     disconnect.assert_not_awaited()
+
+
+# -- review round 1: "cannot check now" is not "ended" ---------------------------------------------
+
+
+@pytest.fixture
+def sessions_of(monkeypatch):
+    """The session store as the socket check reads it: secret -> "live", "ended"
+    or "unavailable" (its provider away during a due refresh)."""
+    from types import SimpleNamespace
+
+    from naas_abi.apps.nexus.apps.api.app.core import database
+    from naas_abi.apps.nexus.apps.api.app.services.oidc import runtime as oidc_runtime
+    from naas_abi.apps.nexus.apps.api.app.services.oidc.service import SessionUnverifiable
+
+    states: dict[str, str] = {}
+
+    class Db:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *exc):
+            return False
+
+    class Service:
+        async def resolve(self, secret, *, strict=False):
+            state = states.get(secret, "ended")
+            if state == "unavailable":
+                if strict:
+                    raise SessionUnverifiable("the provider is away")
+                return None
+            if state == "ended":
+                return None
+            return SimpleNamespace(id=f"s-{secret}", user_id=secret.removeprefix("secret-"))
+
+    monkeypatch.setattr(database, "AsyncSessionLocal", Db)
+    monkeypatch.setattr(oidc_runtime, "RUNTIME", SimpleNamespace(service=lambda db: Service()))
+    monkeypatch.setattr(runtime.view_as_runtime, "is_viewing", AsyncMock(return_value=False))
+    return states
+
+
+@pytest.mark.asyncio
+async def test_a_session_its_provider_cannot_refresh_now_keeps_its_socket(
+    team: NexusIam, socket, sessions_of, monkeypatch
+) -> None:
+    """The identity provider restarting while a session's refresh is due: the
+    socket stays, and the next check decides. A session that ended is still cut."""
+    disconnect = AsyncMock()
+    monkeypatch.setattr(runtime.sio, "disconnect", disconnect)
+    away = socket.connect("member", ("cookie", "secret-member"))
+    ended = socket.connect("admin", ("cookie", "secret-admin"))
+    sessions_of["secret-member"] = "unavailable"
+    sessions_of["secret-admin"] = "ended"
+
+    await runtime.revalidate_sockets()
+
+    disconnect.assert_awaited_once_with(ended)
+    assert away in runtime._connected
+
+    sessions_of["secret-member"] = "live"
+    await runtime.revalidate_sockets()
+    assert disconnect.await_count == 1
+
+
+@pytest.mark.asyncio
+async def test_a_bearer_check_that_errors_keeps_the_socket(team: NexusIam, socket, monkeypatch):
+    """A token that cannot be checked now (IAM away) is not a refused one."""
+    disconnect = AsyncMock()
+    monkeypatch.setattr(runtime.sio, "disconnect", disconnect)
+    calls: list[dict] = []
+
+    async def bearer_credential(token, **kwargs):
+        calls.append(kwargs)
+        if kwargs.get("strict"):
+            raise OSError("IAM away")
+        return None
+
+    monkeypatch.setattr(runtime, "bearer_credential", bearer_credential)
+    socket.connect("member", ("bearer", "a-token"))
+
+    await runtime.revalidate_sockets()
+
+    disconnect.assert_not_awaited()
+    assert calls == [{"strict": True}]

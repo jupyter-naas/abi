@@ -154,3 +154,36 @@ def test_a_picture_is_served_only_by_its_stored_url(
     assert client.get(path).status_code == 404
     assert client.get(f"{path}?v=000000000000").status_code == 404
     assert client.get(f"{path}?v={digest(b'face')}").status_code == 404
+
+
+def test_one_bad_legacy_entry_does_not_stop_the_move(storage: ObjectStorageService) -> None:
+    """A folder entry, a file another process moved meanwhile, a write that
+    fails: each is skipped and logged, the others move, and only real moves count."""
+    storage.put_object(LEGACY, "user-1-a.png", b"one")
+    storage.put_object(LEGACY, "user-3-c.png", b"three")
+    storage.put_object(f"{LEGACY}/folder", "inner.png", b"nested")
+    listed = storage.list_objects(LEGACY)
+    real_list = storage.list_objects
+    real_put = storage.put_object
+
+    def list_objects(prefix="", queue=None):
+        if prefix == LEGACY:
+            # As if another process took user-2 between the listing and the read.
+            return [*listed, f"{LEGACY}/user-2-gone.png"]
+        return real_list(prefix, queue)
+
+    def put_object(prefix, key, content):
+        if key == "user-1-a.png":
+            raise OSError("storage refused the write")
+        return real_put(prefix, key, content)
+
+    storage.list_objects = list_objects  # type: ignore[method-assign]
+    storage.put_object = put_object  # type: ignore[method-assign]
+
+    assert auth_adapter.move_legacy_avatars(storage) == 1
+
+    assert storage.get_object(NEW, "user-3-c.png") == b"three"
+    assert not _exists(storage, LEGACY, "user-3-c.png")
+    # The one that could not be written stays where it is, still served from there.
+    assert _exists(storage, LEGACY, "user-1-a.png")
+    assert _exists(storage, f"{LEGACY}/folder", "inner.png")
