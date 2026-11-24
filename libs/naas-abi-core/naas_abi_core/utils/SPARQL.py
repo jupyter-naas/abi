@@ -12,7 +12,7 @@ from naas_abi_core.utils.SPARQLTemplate import escape_literal
 
 class SPARQLUtils:
     """Queries over the triple store built from IRIs and identifiers a caller
-    (often a model's tool call) supplies. Every IRI goes through ``iri_n3`` and
+    (often an agent's tool call) supplies. Every IRI goes through ``iri_n3`` and
     every literal through ``escape_literal``: a name that is no IRI raises
     ``Exceptions.InvalidRequest`` before any query runs."""
 
