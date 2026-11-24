@@ -125,9 +125,9 @@ export const useAuthStore = create<AuthState>()(
           isAuthenticated: false,
           error: null,
         });
-        // Every Nexus key of the browser's storage goes: nothing of this person stays
-        // for the next one (lib/nexus-storage.ts, #904 Gn5). Queued deferred writes
-        // would otherwise re-create the stores' keys.
+        // Every key of the browser's storage goes but the theme: nothing of this person
+        // stays for the next one (lib/nexus-storage.ts, #904 Gn5). Queued deferred
+        // writes would otherwise re-create the stores' keys.
         discardDeferredStorage();
         clearNexusStorage(browserStorages());
       },

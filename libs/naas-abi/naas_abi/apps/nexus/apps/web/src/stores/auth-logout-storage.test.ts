@@ -20,6 +20,7 @@ function memoryStorage(entries: Record<string, string>): Storage {
   };
 }
 
+/** One key of each kind the app writes (review round 1 of #912). */
 const NEXUS_KEYS = {
   'nexus-workspace-storage': '{"state":{}}',
   'nexus-maps': '{}',
@@ -27,14 +28,25 @@ const NEXUS_KEYS = {
   'nexus-search-scopes': '{}',
   'nexus-starred-files': '[]',
   'nexus-models': '{}',
+  'nexus:documents:selected': 'quarterly-report',
+  'nexus:code:selected-repo': 'acme/secret-repo',
+  'nexus.chat.slidesOpenBySlug': '{"deck":"conv-1"}',
+  'nexus.tasks.pane-dismissed': '1',
+  'nexus.apps.last_open.ws-1': 'crm',
+  'nexus.system.jobs.failures-seen': '3',
+  'graph-imports-ws-1': '[{"file":"customers.csv","count":1200}]',
+  'ontology-imports-ws-1': '[{"file":"acme.ttl"}]',
+  'composer-inspect-width-v2': '420',
+  'models-panel-visible-columns-v2': '["model"]',
 };
 
 let local: Storage;
 let session: Storage;
 
 beforeEach(() => {
-  local = memoryStorage({ ...NEXUS_KEYS, 'other-app': 'kept' });
-  session = memoryStorage({ 'nexus-page-draft': 'x', 'other-app': 'kept' });
+  // `theme` is the device's light/dark choice (next-themes): not the person's data.
+  local = memoryStorage({ ...NEXUS_KEYS, theme: 'dark' });
+  session = memoryStorage({ 'nexus-page-draft': 'x', 'ontology-route:ws-1': '/x' });
   vi.stubGlobal('localStorage', local);
   vi.stubGlobal('sessionStorage', session);
   vi.stubGlobal('window', { location: { pathname: '/workspace/w', href: '' }, localStorage: local, sessionStorage: session });
@@ -46,12 +58,12 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals());
 
 describe('sign-out leaves no Nexus data in the browser (#904, Gn5)', () => {
-  it('removes every nexus- key, maps, datasets and search scopes included', () => {
+  it('removes everything the origin kept but the theme, whatever its key', () => {
     useAuthStore.getState().logout();
     expect(Object.keys(NEXUS_KEYS).filter((k) => local.getItem(k) !== null)).toEqual([]);
-    expect(session.getItem('nexus-page-draft')).toBeNull();
-    expect(local.getItem('other-app')).toBe('kept');
-    expect(session.getItem('other-app')).toBe('kept');
+    expect(session.length).toBe(0);
+    expect(local.getItem('theme')).toBe('dark');
+    expect(local.length).toBe(1);
   });
 
   it('removes them when the session expires too', async () => {

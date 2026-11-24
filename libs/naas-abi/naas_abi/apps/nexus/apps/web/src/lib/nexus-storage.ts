@@ -1,13 +1,16 @@
 /**
  * What Nexus keeps in the browser's storage, and its removal at sign-out.
  *
- * Every key Nexus writes to `localStorage` or `sessionStorage` starts with `nexus-`
- * (the persisted stores, the starred files, the maps, datasets and search scopes, the
- * view's preferences). A sign-out, and a session the API no longer knows, remove them
- * all, so the next person on the browser reads nothing of the last one (#904, Gn5).
+ * The web origin is Nexus's alone, and its keys come in many shapes (`nexus-…` stores,
+ * `nexus:…` and `nexus.…` selections and panes, `graph-imports-<ws>`, column widths…),
+ * so a sign-out, and a session the API no longer knows, remove every key of
+ * `localStorage` and `sessionStorage` but the device's own preferences
+ * (`DEVICE_PREFERENCE_KEYS`): the next person on the browser reads nothing of the last
+ * one, and a key added later is covered without a list to update (#904, Gn5).
  */
 
-export const NEXUS_STORAGE_PREFIX = 'nexus-';
+/** Kept across a sign-out: the device's light/dark choice (next-themes), not anyone's data. */
+export const DEVICE_PREFERENCE_KEYS: readonly string[] = ['theme'];
 
 /** The persisted stores' keys: removed by name too, should a storage not list its keys. */
 export const NEXUS_STORE_KEYS = [
@@ -30,15 +33,15 @@ function keysOf(storage: Storage): string[] {
   try {
     for (let i = 0; i < storage.length; i += 1) {
       const key = storage.key(i);
-      if (key?.startsWith(NEXUS_STORAGE_PREFIX) && !keys.includes(key)) keys.push(key);
+      if (key !== null && !keys.includes(key)) keys.push(key);
     }
   } catch {
     // A storage that cannot list its keys: the stores' keys, by name, are all we remove.
   }
-  return keys;
+  return keys.filter((key) => !DEVICE_PREFERENCE_KEYS.includes(key));
 }
 
-/** The Nexus keys of `storages`, removed; returns them. */
+/** Every key of `storages` but the device's preferences, removed; returns them. */
 export function clearNexusStorage(storages: (Storage | undefined)[]): string[] {
   const removed = new Set<string>();
   for (const storage of storages) {
