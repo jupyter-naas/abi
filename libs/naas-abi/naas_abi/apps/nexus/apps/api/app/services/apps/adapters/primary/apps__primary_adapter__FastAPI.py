@@ -470,13 +470,28 @@ def apps_catalog() -> tuple[AppInfo, ...]:
     return _scan_apps_catalog()
 
 
+def catalog_app(app_id: str) -> AppInfo | None:
+    """The engine app whose catalog id is exactly ``app_id``; None for any
+    other id, one that names the same folder split another way included
+    (``a:b/c`` for module ``a.b``'s app ``c``)."""
+    try:
+        catalog = _scan_apps_catalog()
+    except Exception:  # noqa: BLE001 - no engine loaded: no app
+        _log.debug("No catalog to find %s in", app_id, exc_info=True)
+        return None
+    return next((app for app in catalog if app.app_id == app_id), None)
+
+
 def module_app_dir(app_id: str) -> Path | None:
-    """Folder on disk of a catalog app (``<module_path>:<app_name>``).
+    """Folder on disk of a catalog app, named by its exact catalog id
+    (``<module_path>:<app_name>``): an id split another way finds nothing.
 
     Read from the browser asset map, so a module that reshapes discovery
     (Bob's nested ``apps/<library>/<name>``) resolves like the Apps page.
     App projects use it to copy a module app ("Edit").
     """
+    if catalog_app(app_id) is None:
+        return None
     module_path, sep, app_name = app_id.partition(":")
     if not sep or not module_path or not app_name:
         return None

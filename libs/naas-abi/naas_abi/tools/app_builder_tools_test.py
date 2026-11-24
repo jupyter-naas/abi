@@ -266,3 +266,30 @@ def test_each_tool_asks_its_routes_action_on_the_project(
     assert "error" in _in("demo", lambda: tools[tool_name].invoke(args))
     asked, target = calls[0]
     assert (asked, target["workspace"], target["id"]) == (action, WS, resource)
+
+
+def test_edit_module_app_asks_to_open_the_app_as_its_route_does(
+    as_user, monkeypatch
+) -> None:
+    """Security review of #911: the tool imported with CreateAppProject alone,
+    though /api/app-projects/import asks module:OpenApp on the app too."""
+    from pathlib import Path as _Path
+
+    from naas_abi.apps.nexus.apps.api.app.services.apps.adapters.primary import (
+        apps__primary_adapter__FastAPI as catalog,
+    )
+
+    app = catalog._build_app_info("bob", _Path("/modules/budget"), {"name": "Budget"})
+    monkeypatch.setattr(catalog, "_scan_apps_catalog", lambda: (app,))
+    service = tools_module._service()
+    imported: list[str] = []
+    monkeypatch.setattr(
+        service, "import_module_app", lambda *a, **k: imported.append(k.get("app_id"))
+    )
+    tools = as_user("member")  # holds CreateAppProject, not bob:budget
+
+    refused = tools["edit_module_app"].invoke({"app_id": "bob:budget"})
+    resplit = tools["edit_module_app"].invoke({"app_id": "bob/x:budget"})
+
+    assert "error" in refused and "error" in resplit
+    assert imported == []

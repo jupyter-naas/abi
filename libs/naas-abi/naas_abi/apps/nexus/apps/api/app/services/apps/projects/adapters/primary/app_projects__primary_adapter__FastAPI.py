@@ -30,6 +30,9 @@ from naas_abi.apps.nexus.apps.api.app.services.apps.projects.factory import (
     AppProjectsUnavailableError,
     build_app_projects_service,
 )
+from naas_abi.apps.nexus.apps.api.app.services.apps.projects.import_access import (
+    authorize_module_app_import,
+)
 from naas_abi.apps.nexus.apps.api.app.services.apps.projects.placement import (
     draft_placement,
 )
@@ -51,7 +54,6 @@ from naas_abi.apps.nexus.apps.api.app.services.apps.projects.preview_token impor
 from naas_abi.apps.nexus.apps.api.app.services.apps.projects.service import (
     AppProjectsService,
 )
-from naas_abi.apps.nexus.apps.api.app.services.apps.scopes import app_scope
 from naas_abi.apps.nexus.apps.api.app.services.iam import authz, placements
 from naas_abi.apps.nexus.apps.api.app.services.iam.guards import declares, guard
 from naas_abi.apps.nexus.apps.api.app.services.view_as.runtime import audited_open
@@ -396,19 +398,18 @@ async def import_module_app(
     current_user: User = Depends(get_current_user_required),
     service: AppProjectsService = Depends(get_app_projects_service),
 ) -> ProjectResponse:
-    """Duplicate a module app into a new project ("Edit" works like create): an
-    app the user may open in the workspace (``module:OpenApp``), its browser
-    files alone."""
-    await authz.require("CreateAppProject", user=current_user, workspace=body.workspace_id, id="-")
-    scope = app_scope(body.app_id)
-    if scope is None:
-        raise HTTPException(status_code=404, detail=f"Unknown module app: {body.app_id}")
-    await authz.require_scope(scope, user=current_user, workspace=body.workspace_id)
+    """Duplicate a module app into a new project ("Edit" works like create): a
+    catalog app the user may open in the workspace, its browser files alone
+    (``import_access``, the check the App Builder agent makes too)."""
+    try:
+        app_id = await authorize_module_app_import(current_user, body.workspace_id, body.app_id)
+    except AppProjectNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
     await placements.place(draft_placement(body.workspace_id))
     info = await _run(
         service.import_module_app,
         body.workspace_id,
-        app_id=body.app_id,
+        app_id=app_id,
         author=_author(current_user),
         title=body.title,
     )

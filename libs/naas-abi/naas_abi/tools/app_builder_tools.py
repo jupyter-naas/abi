@@ -114,6 +114,34 @@ def _authorize(
     return _run_async(require_action(user_id, workspace_id, action, id=id))
 
 
+def _authorize_import(
+    user_id: str, workspace_id: str, app_id: str
+) -> str | dict[str, str]:
+    """What ``POST /api/app-projects/import`` checks (``import_access``): the
+    catalog id of the app the user may copy here, else an error for the model."""
+    from naas_abi.apps.nexus.apps.api.app.services.apps.projects.import_access import (
+        authorize_module_app_import,
+    )
+    from naas_abi.apps.nexus.apps.api.app.services.apps.projects.port import (
+        AppProjectNotFoundError,
+    )
+    from naas_abi.apps.nexus.apps.api.app.services.iam.authz import AuthzDenied
+
+    async def check() -> str | dict[str, str]:
+        try:
+            return await authorize_module_app_import(user_id, workspace_id, app_id)
+        except AuthzDenied:
+            return {"error": "You do not have access to this in this workspace."}
+        except AppProjectNotFoundError:
+            if not app_id:
+                return {
+                    "error": "Pass the module app_id to copy (see list_workspace_apps)."
+                }
+            return {"error": f"Unknown module app: {app_id} (see list_workspace_apps)."}
+
+    return _run_async(check())
+
+
 def _service() -> Any:
     from naas_abi.apps.nexus.apps.api.app.services.apps.projects.factory import (
         build_app_projects_service,
@@ -246,17 +274,15 @@ def app_builder_tools() -> list[BaseTool]:
         if isinstance(caller, dict):
             return caller
         workspace_id, user_id, author = caller
-        denied = _authorize(user_id, workspace_id, "CreateAppProject")
-        if denied:
-            return denied
         chosen = (app_id or "").strip() or (active_feature_resource_id("app") or "")
-        if not chosen:
-            return {
-                "error": "Pass the module app_id to copy (see list_workspace_apps)."
-            }
+        # The route's whole check (import_access): CreateAppProject, the catalog
+        # app by its exact id, and module:OpenApp on it.
+        allowed = _authorize_import(user_id, workspace_id, chosen)
+        if isinstance(allowed, dict):
+            return allowed
         try:
             info = _service().import_module_app(
-                workspace_id, app_id=chosen, author=author
+                workspace_id, app_id=allowed, author=author
             )
         except Exception as exc:  # noqa: BLE001
             return _tool_error(exc)

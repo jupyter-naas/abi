@@ -18,6 +18,7 @@ on/off state of its own for an app.
 | `module_app_routes.py` | `/app-module/<grant>/…` (a bundled app, sandboxed), `/app-html/…` (the catalog URL), `AppApiFromSandbox` (CORS of its page on its `api_paths`) |
 | `sandbox.py` | The sandbox CSP and headers of `/app-module/` and `/app-remote/`; `planted_link` (a `?token=` from another site) |
 | `assets.py` | The browser files of an app: what `/app-html/` serves and an import copies |
+| `projects/import_access.py` | Who may copy a module app into a project: the route's and the agent tool's one check |
 | `pages_sso.py`, `adapters/secondary/workspace_organization.py` | ES256 tokens for the Pages portals of an organization; the organization of a workspace |
 
 ## Rules
@@ -61,8 +62,11 @@ any DOM XSS in any installed app ran with the web origin's authority (its sessio
   never credentials, an unhandled error included (a 500 the page can read). A sign-out ends these links with the
   remote apps' grants (`links.revoke_app_links`).
 - **The page reads its own URL**: the workspace from `?workspace=`, the grant from its path; never `window.parent`.
-- **Import** (`POST /api/app-projects/import`) asks `module:OpenApp` on the app in the workspace and copies its
-  browser files alone (#904 C7).
+- **Import** (#904 C7): one check, `projects/import_access.authorize_module_app_import`, which the route
+  (`POST /api/app-projects/import`) and the App Builder agent's `edit_module_app` both make: `CreateAppProject`, the
+  catalog app named by its exact id (`catalog_app`; `module_app_dir` finds no folder for any other id, so `a:b/c` for
+  module `a.b`'s app `c`, allowed by an offer of module `a` whole, copies nothing), then `module:OpenApp` on that app.
+  The copy holds the app's browser files alone.
 - **Pages SSO** (`pages_sso.py`, #904 C13): a token is minted only for a hostname the configuration registers to the
   organization of the workspace (`pages_sso_portals`), names that organization (`org`) and hostname (`aud`), and is
   signed with ES256 by `pages_sso_signing_key`; portals verify with `GET /api/apps/pages-sso/jwks.json` (public) and

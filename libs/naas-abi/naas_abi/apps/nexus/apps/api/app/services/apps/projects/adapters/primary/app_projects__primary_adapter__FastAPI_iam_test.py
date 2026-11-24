@@ -220,10 +220,16 @@ def test_the_shared_repository_is_worked_in_as_nexus_for_no_user() -> None:
 
 
 @pytest.mark.asyncio
-async def test_importing_an_app_needs_leave_to_open_it(world) -> None:
+async def test_importing_an_app_needs_leave_to_open_it(world, monkeypatch) -> None:
     """#904 C7: CreateAppProject alone copied any module app, one the user may
     not open included."""
+    from naas_abi.apps.nexus.apps.api.app.services.apps.adapters.primary import (
+        apps__primary_adapter__FastAPI as catalog,
+    )
     from naas_abi.apps.nexus.apps.api.app.services.iam.authz import ModuleScope
+
+    app = catalog._build_app_info("acme.ops", Path("/modules/map"), {"name": "Map"})
+    monkeypatch.setattr(catalog, "_scan_apps_catalog", lambda: (app,))
 
     body = {**WS, "app_id": "acme.ops:map"}
     async with world.as_("member") as http:
@@ -238,3 +244,39 @@ async def test_importing_an_app_needs_leave_to_open_it(world) -> None:
     assert refused.status_code == 403
     assert allowed.status_code == 404  # may open it: this world has no module app to copy
     assert unknown.status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_an_app_id_split_another_way_imports_nothing(world, monkeypatch) -> None:
+    """Security review of #911: "a:b/c" and "a.b:c" named the same folder, while
+    IAM was asked about module a's app "b/c". A workspace offering the parent
+    module whole (module:app/acme/*) let a member copy the nested module's app
+    (acme.ops:map). The import resolves the catalog app first, exactly."""
+    from pathlib import Path as _Path
+
+    from naas_abi.apps.nexus.apps.api.app.services.apps.adapters.primary import (
+        apps__primary_adapter__FastAPI as catalog,
+    )
+
+    app = catalog._build_app_info("acme.ops", _Path("/modules/map"), {"name": "Map"})
+    monkeypatch.setattr(catalog, "_scan_apps_catalog", lambda: (app,))
+    asked: list[str] = []
+
+    class Spy:
+        def get(self, app_id: str):
+            asked.append(app_id)
+            return None
+
+    world.service.module_source = Spy()
+    ws = world.nexus.workspace("org-1", "ws-1")
+    # The workspace offers the parent module whole, as workspace_offer does.
+    world.nexus.allow("member", ["module:OpenApp"], ["${scope}/module:app/acme/*"], ws)
+
+    async with world.as_("member") as http:
+        resplit = await http.post(f"{BASE}/import", json={**WS, "app_id": "acme:ops/map"})
+        dotted = await http.post(f"{BASE}/import", json={**WS, "app_id": "acme/ops:map"})
+        real = await http.post(f"{BASE}/import", json={**WS, "app_id": "acme.ops:map"})
+
+    assert resplit.status_code == 404 and dotted.status_code == 404
+    assert real.status_code == 403  # the nested module's app is not offered
+    assert asked == []  # nothing was read, let alone copied
