@@ -58,6 +58,14 @@ class ProviderNotConfiguredError(ValueError):
         super().__init__("This provider is not configured for the workspace.")
 
 
+AGENT_MEMORY_UNAVAILABLE = "This conversation's memory could not be loaded. Try again in a moment."
+
+
+class AgentMemoryUnavailable(RuntimeError):
+    """The conversation's agent memory was not bound to its user: the engine
+    agent's turn must not run (``ChatService.adopt_agent_memory``)."""
+
+
 @dataclass
 class ResolvedProvider:
     id: str
@@ -1019,22 +1027,22 @@ class ChatService:
         Memory stored under its id before threads had owners is the user's only
         when the conversation is older than owners: one created since, even
         under an id the client chose (``"1"``, an old gateway thread), starts
-        fresh. Never fails the turn: a refusal means the thread is someone
-        else's, and the turn's own writes are refused with a clear message; an
-        unreachable memory service is the turn's to report.
+        fresh. A refusal (the thread is someone else's, or the call names
+        nobody) is logged: the turn's own writes are refused with a clear
+        message. Any other failure raises ``AgentMemoryUnavailable``: the turn
+        must not run, or its first write would claim the thread fresh and the
+        user's older memory would be out of reach for good; a retry adopts it.
         """
         try:
             row = await self.adapter.get_conversation_by_id_for_user(conversation_id, user_id)
             if row is None:
-                return
+                raise LookupError("the conversation is not the user's")
             await asyncio.to_thread(self.agent_memory, row.id, row.created_at)
-        except PermissionError:
-            logger.warning(
-                "The agent memory of conversation %s belongs to someone else",
-                conversation_id,
-            )
-        except Exception:  # noqa: BLE001 - logged; the turn reports its own failure
+        except PermissionError as exc:
+            logger.warning("The agent memory of conversation %s: %s", conversation_id, exc)
+        except Exception as exc:
             logger.exception("The agent memory of conversation %s was not adopted", conversation_id)
+            raise AgentMemoryUnavailable(AGENT_MEMORY_UNAVAILABLE) from exc
 
     async def get_conversation_for_user(
         self,

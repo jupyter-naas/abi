@@ -20,6 +20,7 @@ from naas_abi.apps.nexus.apps.api.app.services.chat.service import (
     _SKILLS_HANDOFF_NOTE,
     AGENT_SYSTEM_PROMPTS,
     REGENERATION_DIRECTIVE,
+    AgentMemoryUnavailable,
     ChatService,
     ResolvedProvider,
     _render_documents_context_block,
@@ -1626,26 +1627,12 @@ async def test_an_engine_turn_adopts_the_memory_of_the_users_conversation() -> N
 
 
 @pytest.mark.asyncio
-async def test_a_conversation_that_is_not_the_users_adopts_nothing() -> None:
-    adopted: list[tuple] = []
-    adapter = SimpleNamespace(get_conversation_by_id_for_user=AsyncMock(return_value=None))
-    service = ChatService(adapter=adapter, agent_memory=lambda *a: adopted.append(a))
-
-    await service.adopt_agent_memory("user-1", "someone-elses")
-
-    assert adopted == []
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize(
-    "failure", [PermissionError("someone else's"), TimeoutError("nats: timeout")]
-)
-async def test_adopting_never_fails_the_turn(failure: Exception) -> None:
-    """A refusal or an unreachable memory service is logged: the turn's own
-    writes report it."""
+async def test_a_refusal_is_logged_and_the_turn_goes_on() -> None:
+    """Someone else's thread, or a call naming nobody: the turn's own writes are
+    refused with a clear message."""
 
     def refuse(*_args) -> None:
-        raise failure
+        raise PermissionError("someone else's")
 
     adapter = SimpleNamespace(
         get_conversation_by_id_for_user=AsyncMock(return_value=_own_conversation(datetime.now()))
@@ -1654,13 +1641,82 @@ async def test_adopting_never_fails_the_turn(failure: Exception) -> None:
 
 
 @pytest.mark.asyncio
-async def test_finding_the_conversation_never_fails_the_turn_either() -> None:
+@pytest.mark.parametrize(
+    "failure",
+    [TimeoutError("nats: timeout"), RuntimeError("document service down")],
+)
+async def test_a_memory_that_was_not_adopted_stops_the_turn(failure: Exception) -> None:
+    """Run anyway, the turn's first write would claim the thread fresh and the
+    user's older memory would be out of reach for good: it must not run, so a
+    retry can still adopt."""
+
+    def unreachable(*_args) -> None:
+        raise failure
+
     adapter = SimpleNamespace(
-        get_conversation_by_id_for_user=AsyncMock(side_effect=RuntimeError("db down"))
+        get_conversation_by_id_for_user=AsyncMock(return_value=_own_conversation(datetime.now()))
     )
-    await ChatService(adapter=adapter, agent_memory=lambda *a: None).adopt_agent_memory(
-        "user-1", "conv-1"
+    with pytest.raises(AgentMemoryUnavailable):
+        await ChatService(adapter=adapter, agent_memory=unreachable).adopt_agent_memory(
+            "user-1", "conv-1"
+        )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("lookup", [RuntimeError("db down"), None])
+async def test_a_conversation_not_found_stops_the_turn_too(lookup) -> None:
+    adopted: list[tuple] = []
+    found = AsyncMock(side_effect=lookup) if lookup is not None else AsyncMock(return_value=None)
+    adapter = SimpleNamespace(get_conversation_by_id_for_user=found)
+    with pytest.raises(AgentMemoryUnavailable):
+        await ChatService(
+            adapter=adapter, agent_memory=lambda *a: adopted.append(a)
+        ).adopt_agent_memory("user-1", "conv-1")
+    assert adopted == []
+
+
+@pytest.mark.asyncio
+async def test_a_completion_whose_memory_was_not_adopted_runs_no_agent(monkeypatch) -> None:
+    called: list[str] = []
+
+    async def _fake_complete_chat(*_args, **_kwargs):
+        called.append("agent")
+        return "answer"
+
+    monkeypatch.setattr(
+        "naas_abi.apps.nexus.apps.api.app.services.chat.service.complete_with_provider",
+        _fake_complete_chat,
     )
+    provider = ResolvedProvider(
+        id="p1",
+        name="Abi",
+        type="abi",
+        enabled=True,
+        endpoint="inprocess://abi",
+        api_key=None,
+        account_id=None,
+        model="Abi",
+    )
+    service = _completing_service(provider, [])
+
+    def unreachable(*_args) -> None:
+        raise TimeoutError("nats: timeout")
+
+    service.agent_memory = unreachable
+
+    result = await service.complete_chat_request(
+        request=CompleteChatInput(
+            message="hello",
+            agent="abi",
+            workspace_id="ws-1",
+            messages=[ChatInputMessage(role="user", content="hello")],
+        ),
+        user_id="user-1",
+        now=datetime.now(),
+    )
+
+    assert called == []
+    assert result.provider_used == "Abi (error)"
 
 
 @pytest.mark.asyncio

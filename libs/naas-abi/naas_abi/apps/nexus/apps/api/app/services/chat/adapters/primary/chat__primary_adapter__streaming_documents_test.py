@@ -21,6 +21,7 @@ from naas_abi.apps.nexus.apps.api.app.services.chat.adapters.primary import (
 from naas_abi.apps.nexus.apps.api.app.services.chat.adapters.primary.chat__primary_adapter__schemas import (
     ChatRequest,
 )
+from naas_abi.apps.nexus.apps.api.app.services.chat.service import AgentMemoryUnavailable
 from naas_abi_core.services.agent.context import (
     documents_active_slug,
     documents_creation_intent,
@@ -53,6 +54,8 @@ class _Capture:
         self.frames: list[dict[str, Any]] = []
         # The (user, conversation) whose agent memory the turn adopted first.
         self.adopted: list[tuple[str, str]] = []
+        # Set to make the adoption fail, as an unreachable memory service would.
+        self.memory_unavailable = False
 
 
 def _install_fakes(monkeypatch: pytest.MonkeyPatch, capture: _Capture) -> None:
@@ -102,6 +105,8 @@ def _install_fakes(monkeypatch: pytest.MonkeyPatch, capture: _Capture) -> None:
             return None, "assistant-msg-1"
 
         async def adopt_agent_memory(self, user_id: str, conversation_id: str) -> None:
+            if capture.memory_unavailable:
+                raise AgentMemoryUnavailable("This conversation's memory could not be loaded.")
             capture.adopted.append((user_id, conversation_id))
 
     @contextmanager
@@ -140,8 +145,9 @@ async def _run_turn(
     monkeypatch: pytest.MonkeyPatch,
     message: str,
     context: dict[str, Any] | None = None,
+    capture: _Capture | None = None,
 ) -> _Capture:
-    capture = _Capture()
+    capture = capture or _Capture()
     _install_fakes(monkeypatch, capture)
     request = ChatRequest(
         conversation_id="conv-1",
@@ -268,3 +274,19 @@ async def test_an_in_process_turn_binds_the_agent_memory_to_its_user_first(
     hands it to the user (or claims it fresh) before the agent runs."""
     capture = await _run_turn(monkeypatch, "hello")
     assert capture.adopted == [("user-1", "conv-1")]
+
+
+@pytest.mark.asyncio
+async def test_a_turn_whose_memory_was_not_adopted_does_not_run(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """#909: run anyway, its first write would set the user's older memory
+    aside for good. The request answers 503; a retry adopts it."""
+    from fastapi import HTTPException
+
+    capture = _Capture()
+    capture.memory_unavailable = True
+    with pytest.raises(HTTPException) as refused:
+        await _run_turn(monkeypatch, "hello", capture=capture)
+    assert refused.value.status_code == 503
+    assert capture.llm_model is None  # the agent never ran
