@@ -633,6 +633,17 @@ async def test_an_account_of_another_provider_is_not_linked_to_an_email_of_the_d
 
 
 @pytest.mark.asyncio
+async def test_add_existing_refuses_an_account_of_another_provider_too(world):
+    """#906 review: adding someone by id keeps the same rule as by email."""
+    world.store.rows["usr_b"] = PlatformUser(
+        "usr_b", "x@corp.example", "X", UserStatus.ACTIVE, "builtin"
+    )
+    with pytest.raises(EmailOfAnotherProviderError):
+        await world.service.add_existing(user_id="usr_b", grant=WS, by=ADMIN)
+    assert "usr_b" not in world.access.seats and world.store.invitations == {}
+
+
+@pytest.mark.asyncio
 async def test_the_domains_own_account_is_linked(world):
     world.store.rows["usr_c"] = PlatformUser(
         "usr_c", "y@corp.example", "Y", UserStatus.INVITED, "corp"

@@ -206,7 +206,24 @@ def test_a_refresh_without_an_id_token_is_bound_to_its_subject(idp, service):
 def test_a_refresh_without_an_id_token_or_userinfo_is_refused(idp, service):
     signed_in = sign_in(service, idp, idp.create_user(_email("rff")))
     idp.refresh_returns_id_token = False
-    idp.userinfo_enabled = False
+    idp.userinfo_status = 404
+    with as_service_account(CALLER), pytest.raises(SignInError) as refused:
+        service.refresh(
+            idp.provider_name,
+            refresh_token=signed_in.tokens.refresh_token or "",
+            principal_id=signed_in.user.principal_id,
+        )
+    assert refused.value.error == "subject_unknown"
+
+
+@pytest.mark.parametrize("status", [500, 503])
+def test_a_userinfo_failure_after_the_exchange_ends_the_refresh(idp, service, status):
+    """#906 review: the token endpoint has accepted (and may have rotated) the refresh
+    token, so a userinfo failure is no "try again later" (the old token is spent): a
+    final ``SignInError``, and the user signs in again."""
+    signed_in = sign_in(service, idp, idp.create_user(_email("rfg")))
+    idp.refresh_returns_id_token = False
+    idp.userinfo_status = status
     with as_service_account(CALLER), pytest.raises(SignInError) as refused:
         service.refresh(
             idp.provider_name,

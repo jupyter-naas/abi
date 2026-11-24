@@ -73,3 +73,19 @@ def test_an_unprefixed_session_cookie_is_ignored_when_secure(monkeypatch) -> Non
     monkeypatch.setattr(settings, "frontend_url", "https://abi.example.com")
     assert _secret(f"{settings.oidc_session_cookie}=planted") is None
     assert _secret("") is None
+
+
+def test_the_binding_cookie_of_before_is_cleared_over_local_http(monkeypatch) -> None:
+    """#906 review: over plain http the binding cookie keeps its name but moved from
+    ``/api/auth/oidc`` to ``/``; one left at the old path would make two, and the
+    next callback ``browser_mismatch``."""
+    from fastapi.responses import Response
+
+    monkeypatch.setattr(settings, "frontend_url", "http://localhost:3000")
+    response = Response()
+    oidc_api._drop_binding(response)
+    cleared = [
+        c for c in response.headers.getlist("set-cookie") if c.startswith("nexus_oidc_binding=")
+    ]
+    assert any(f"Path={settings.api_prefix}/auth/oidc" in c for c in cleared)
+    assert any("Path=/;" in c or c.endswith("Path=/") for c in cleared)

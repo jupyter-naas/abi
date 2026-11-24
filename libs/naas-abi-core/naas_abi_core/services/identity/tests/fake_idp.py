@@ -111,8 +111,8 @@ class FakeIdP:
         self.jwks_cache_control: str | None = None
         # OIDC Core §12.2: a refresh response may leave the ID token out.
         self.refresh_returns_id_token = True
-        # Whether ``/userinfo`` answers (a 404 when not).
-        self.userinfo_enabled = True
+        # What ``/userinfo`` answers: 200 (the user), else this status and no body.
+        self.userinfo_status = 200
         self.redirect_uri = redirect_uri
         self._lock = threading.Lock()
         self._keys: list[_Key] = [_new_key("RS256")]
@@ -388,8 +388,8 @@ class FakeIdP:
         }
 
     def _userinfo(self, authorization: str | None) -> tuple[int, dict[str, Any]]:
-        if not self.userinfo_enabled:
-            return 404, {}
+        if self.userinfo_status != 200:
+            return self.userinfo_status, {}
         scheme, _, token = (authorization or "").partition(" ")
         with self._lock:
             subject = self._access.get(token) if scheme.lower() == "bearer" else None

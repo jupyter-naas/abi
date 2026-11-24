@@ -141,8 +141,11 @@ class NexusHarness:
             params["email"] = email
         started = await client.get("/api/auth/oidc/login", params=params)
         assert started.status_code == 302, started.text
-        binding = started.headers.get("set-cookie", "")
-        assert binding.startswith(f"{runtime.binding_cookie_name()}=")
+        (binding,) = [
+            c
+            for c in started.headers.get_list("set-cookie")
+            if c.startswith(f"{runtime.binding_cookie_name()}=") and "max-age=600" in c.lower()
+        ]
         assert "path=/;" in binding.lower() or binding.lower().endswith("path=/")
         callback = harness.sign_in(started.headers["location"], user)
         assert callback.startswith(CALLBACK)
@@ -1150,6 +1153,36 @@ class TestEmailsBoundToTheDomainsProvider(NexusHarness):
         assert (row.status, row.principal_id) == ("invited", None)
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("verified", "asserted"),
+        [
+            ("exämple.com", "xn--exmple-cua.com"),  # stored in Unicode, sent in ASCII
+            ("xn--bcher-kva.com", "bücher.com"),  # and the reverse
+        ],
+    )
+    async def test_another_spelling_of_the_domain_is_the_domain(
+        self, routed, harness, other, verified, asserted
+    ):
+        """#906 review: ``exämple.com`` and ``xn--exmple-cua.com`` are one domain, so
+        another provider cannot pass one off as the other."""
+        client, _, sessions = routed
+        async with sessions() as db:
+            db.add(
+                OrganizationDomainModel(
+                    id=f"dom-{verified}",
+                    organization_id="org-a",
+                    domain=verified,
+                    is_verified=True,
+                    provider=harness.provider_name,
+                )
+            )
+            await db.commit()
+        email = f"alice-{os.urandom(3).hex()}@{asserted}"
+        await self._sign_in(client, other, other.create_user(email))
+        me = (await client.get("/api/auth/me")).json()
+        assert me["email"] == f"{me['id']}@unverified.internal"
+
+    @pytest.mark.asyncio
     async def test_an_email_of_no_verified_domain_is_trusted_from_any_provider(self, routed, other):
         client, _, _ = routed
         email = f"dev-{os.urandom(3).hex()}@example.com"
@@ -1301,6 +1334,52 @@ class TestNexusSignInWithFakeIdP(NexusSignInContract):
             # Neither the groups nor the ID token (the logout hint) were dropped.
             assert (after.group_ids, after.id_token_enc) == kept
         assert (await client.get("/api/whoami")).json()["groups"] == [group.id]
+
+    @pytest.mark.asyncio
+    async def test_sign_out_ends_a_session_its_provider_cannot_vouch_for_now(
+        self, nexus, harness, monkeypatch
+    ):
+        """#906 review: a due refresh whose provider is down verifies no session, yet
+        the web app's sign-out (its CSRF token) still ends it and clears the cookie;
+        otherwise the next person at the computer is signed in once the provider is back."""
+        from naas_abi_core.services.identity.IdentityPorts import ProviderUnavailableError
+
+        client, _, sessions = nexus
+        user = harness.create_user(f"pat-{os.urandom(3).hex()}@example.com")
+        await self._sign_in(client, harness, user)
+        csrf = (await client.get("/api/auth/oidc/session")).json()["csrf_token"]
+        async with sessions() as db:
+            await db.execute(
+                update(AuthSessionModel).values(refresh_at=datetime_now() - timedelta(seconds=1))
+            )
+            await db.commit()
+
+        async def down(*_args, **_kwargs):
+            raise ProviderUnavailableError("down")
+
+        monkeypatch.setattr(EngineIdentityGateway, "refresh", down)
+        assert (await client.get("/api/auth/me")).status_code == 401  # not vouched for now
+        # A form another page posts still cannot end it, nor can a wrong token.
+        form = {"Sec-Fetch-Dest": "document", "Sec-Fetch-Mode": "navigate"}
+        assert (await client.post("/api/auth/oidc/logout", headers=form)).status_code == 403
+        wrong = await client.post("/api/auth/oidc/logout", headers={"X-CSRF-Token": "nope"})
+        assert wrong.status_code == 403
+        async with sessions() as db:
+            assert (await db.execute(select(AuthSessionModel))).scalars().one().revoked_at is None
+
+        secret = client.cookies.get(runtime.session_cookie_name())
+        out = await client.post("/api/auth/oidc/logout", headers={"X-CSRF-Token": csrf})
+        assert out.status_code == 200
+        assert any(
+            c.startswith(f"{runtime.session_cookie_name()}=") and "max-age=0" in c.lower()
+            for c in out.headers.get_list("set-cookie")
+        )
+        async with sessions() as db:
+            assert (await db.execute(select(AuthSessionModel))).scalars().one().revoked_at
+        # The provider is back: the old cookie names nobody.
+        monkeypatch.undo()
+        client.cookies.set(runtime.session_cookie_name(), secret or "", domain="testserver")
+        assert (await client.get("/api/auth/me")).status_code == 401
 
     @pytest.mark.asyncio
     async def test_a_refresh_the_provider_refuses_ends_the_session(self, nexus, harness):
