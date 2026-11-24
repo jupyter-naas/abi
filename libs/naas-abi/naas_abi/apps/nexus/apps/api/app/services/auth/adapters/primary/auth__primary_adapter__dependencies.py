@@ -127,7 +127,7 @@ def _refuse(request: Request) -> HTTPException:
         # the account, a coding agent's key anywhere but the gateway.
         return HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail=f"A {refused} credential cannot be used here",
+            detail=f"{'An' if refused[:1] in 'aeiou' else 'A'} {refused} credential cannot be used here",
         )
     return HTTPException(
         status_code=status.HTTP_401_UNAUTHORIZED,
