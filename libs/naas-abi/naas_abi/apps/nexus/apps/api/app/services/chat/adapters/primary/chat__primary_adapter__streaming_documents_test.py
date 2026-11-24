@@ -51,6 +51,8 @@ class _Capture:
         self.llm_model: str | None = None
         self.metadata: dict[str, Any] | None = None
         self.frames: list[dict[str, Any]] = []
+        # The (user, conversation) whose agent memory the turn adopted first.
+        self.adopted: list[tuple[str, str]] = []
 
 
 def _install_fakes(monkeypatch: pytest.MonkeyPatch, capture: _Capture) -> None:
@@ -98,6 +100,9 @@ def _install_fakes(monkeypatch: pytest.MonkeyPatch, capture: _Capture) -> None:
 
         async def create_streaming_message_pair(self, **_kwargs):
             return None, "assistant-msg-1"
+
+        async def adopt_agent_memory(self, user_id: str, conversation_id: str) -> None:
+            capture.adopted.append((user_id, conversation_id))
 
     @contextmanager
     def fake_bind_registry(_db):
@@ -253,3 +258,13 @@ async def test_ordinary_question_keeps_the_selected_model(
     """Guard against over-triggering: a plain chat turn must be left alone."""
     capture = await _run_turn(monkeypatch, "combien font 2 + 2 ?")
     assert capture.llm_model == WEAK_MODEL
+
+
+@pytest.mark.asyncio
+async def test_an_in_process_turn_binds_the_agent_memory_to_its_user_first(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """#909: the engine agent reads the conversation's memory, so the turn
+    hands it to the user (or claims it fresh) before the agent runs."""
+    capture = await _run_turn(monkeypatch, "hello")
+    assert capture.adopted == [("user-1", "conv-1")]

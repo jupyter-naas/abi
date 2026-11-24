@@ -64,6 +64,9 @@ def _install_fakes(monkeypatch, calls: list[dict[str, Any]]) -> None:
         async def create_streaming_message_pair(self, **_kwargs):
             return None, "assistant-msg-1"
 
+        async def adopt_agent_memory(self, user_id: str, conversation_id: str) -> None:
+            return None
+
     @contextmanager
     def fake_bind_registry(_db):
         yield SimpleNamespace(chat=_FakeChat())

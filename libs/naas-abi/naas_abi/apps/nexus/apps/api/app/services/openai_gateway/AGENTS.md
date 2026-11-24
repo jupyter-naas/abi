@@ -54,7 +54,9 @@ Decision:
 Consequences:
 
 - Gateway chats from before this change (`openai-<chat id>`) are not continued:
-  their next turn starts a fresh thread.
+  their next turn starts a fresh thread. Their stored memory stays out of reach
+  under any id: a Nexus conversation created as `openai-<chat id>` claims that
+  thread fresh, since it is not older than owners.
 - Tests: `test_the_owner_keeps_its_conversation_across_turns`,
   `test_another_user_sending_the_marker_gets_a_thread_of_its_own`,
   `test_a_marker_the_server_did_not_append_is_ignored`,

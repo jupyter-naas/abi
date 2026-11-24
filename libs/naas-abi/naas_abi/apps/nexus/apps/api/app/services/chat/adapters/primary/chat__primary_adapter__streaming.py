@@ -354,6 +354,10 @@ async def stream_chat_response(
                     current_user=current_user,
                     now=now,
                 )
+                if provider.type == "abi":
+                    # The in-process engine agent reads its memory: bind it to
+                    # the user before the turn (logged, never fails the turn).
+                    await registry.chat.adopt_agent_memory(str(current_user.id), conversation_id)
                 # Tag agent-emitted events (AgentToolCalled, AgentAIMessageEmitted, …)
                 # with request identity. Set on the request's asyncio context so
                 # nested awaits and the Thread spawned by Agent.stream_invoke

@@ -593,7 +593,7 @@ class ChatService:
         auth_adapter: AuthPersistencePort | None = None,
         skills_service: SkillService | None = None,
         skill_access: Callable[[str, str, list], Awaitable[list]] | None = None,
-        agent_memory: Callable[[str], None] | None = None,
+        agent_memory: Callable[[str, datetime | None], None] | None = None,
     ):
         self.adapter = adapter
         self.auth_adapter = auth_adapter
@@ -602,7 +602,9 @@ class ChatService:
         self.skill_access = skill_access or self._usable_skills
         # Binds a conversation's agent memory thread to the caller (the engine's
         # by default): blocking, run in a worker thread with the request's context.
-        self.agent_memory = agent_memory or (lambda thread_id: adopt_agent_thread(thread_id))
+        self.agent_memory = agent_memory or (
+            lambda thread_id, created_at: adopt_agent_thread(thread_id, created_at)
+        )
 
     async def build_system_prompt(
         self,
@@ -1009,6 +1011,31 @@ class ChatService:
         access there). Never returned to a caller."""
         return await self.adapter.get_conversation_by_id(conversation_id)
 
+    async def adopt_agent_memory(self, user_id: str, conversation_id: str) -> None:
+        """Bind the conversation's agent memory to its user before an engine
+        agent's turn runs on it (in-process turns only: no other provider reads
+        that memory).
+
+        Memory stored under its id before threads had owners is the user's only
+        when the conversation is older than owners: one created since, even
+        under an id the client chose (``"1"``, an old gateway thread), starts
+        fresh. Never fails the turn: a refusal means the thread is someone
+        else's, and the turn's own writes are refused with a clear message; an
+        unreachable memory service is the turn's to report.
+        """
+        try:
+            row = await self.adapter.get_conversation_by_id_for_user(conversation_id, user_id)
+            if row is None:
+                return
+            await asyncio.to_thread(self.agent_memory, row.id, row.created_at)
+        except PermissionError:
+            logger.warning(
+                "The agent memory of conversation %s belongs to someone else",
+                conversation_id,
+            )
+        except Exception:  # noqa: BLE001 - logged; the turn reports its own failure
+            logger.exception("The agent memory of conversation %s was not adopted", conversation_id)
+
     async def get_conversation_for_user(
         self,
         user_id: str,
@@ -1074,10 +1101,6 @@ class ChatService:
                         agent=agent,
                         now=now,
                     )
-                # The user's own conversation, from before this request: its agent
-                # memory, if stored before threads had owners, is theirs. A
-                # conversation created below with a client-chosen id adopts nothing.
-                await asyncio.to_thread(self.agent_memory, row.id)
                 return row.id
 
             existing_conversation = await self.adapter.get_conversation_by_id(conversation_id)
@@ -1430,6 +1453,9 @@ class ChatService:
                     provider.llm_model, request.context, request.message
                 )
 
+                if provider.type == "abi" and (provider.endpoint or "").startswith("inprocess://"):
+                    # The engine agent reads its memory: bind it to the user first.
+                    await self.adopt_agent_memory(user_id, conversation_id)
                 response_content = await complete_with_provider(
                     messages=provider_messages,
                     config=ProviderConfig(
