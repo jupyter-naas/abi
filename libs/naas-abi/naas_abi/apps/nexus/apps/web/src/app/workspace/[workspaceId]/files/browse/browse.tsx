@@ -83,7 +83,7 @@ import {
 import { usePublishFeatureResource } from '@/stores/feature-pane';
 import { PrivateToPerson, usePrivateTo } from '@/components/view-as/private-to-person';
 import './browse.css';
-import { withScriptNonce } from '@/lib/csp-nonce';
+import { DocumentFrame } from '@/components/document-frame';
 
 type FileWithRelativeDir = { file: File; relativeDir?: string };
 
@@ -1948,9 +1948,9 @@ function FilesBrowser() {
                       <div className="files-browse-preview-status is-error">{textViewerError}</div>
                     )}
                     {!textViewerLoading && !textViewerError && textViewerIsHtml && htmlPreview && (
-                      <iframe
+                      <DocumentFrame
                         title={textViewerFileName ?? 'HTML preview'}
-                        srcDoc={withScriptNonce(textViewerContent)}
+                        html={textViewerContent}
                         sandbox="allow-scripts allow-popups allow-forms allow-modals"
                         className="files-browse-preview-html"
                       />
