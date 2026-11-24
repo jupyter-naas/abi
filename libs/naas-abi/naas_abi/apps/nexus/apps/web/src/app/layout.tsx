@@ -1,7 +1,6 @@
 import type { Metadata } from 'next';
 import { headers } from 'next/headers';
 import localFont from 'next/font/local';
-import Script from 'next/script';
 import { AnalyticsPageTracker } from '@/components/analytics-page-tracker';
 import { AuthSessionManager } from '@/components/auth-session-manager';
 import { ReceivedInvitations } from '@/components/invitations/received-invitations';
@@ -123,29 +122,32 @@ export default async function RootLayout({
   // and next-themes' carry it; Next puts it on its own. Reading it renders every page
   // per request, as a nonce must be new on each.
   const nonce = (await headers()).get('x-nonce') ?? undefined;
-  // Inline first so client modules never race an external /runtime-config.js
-  // load (App Router can schedule async chunks before beforeInteractive src).
+  // Inline, so the config is there before /runtime-config.js and any module.
   const runtimeConfig = getServerRuntimeConfig();
 
   return (
     <html lang="en" className={`${inter.variable} ${jetbrainsMono.variable}`} suppressHydrationWarning>
       <body className={`${inter.className} antialiased`}>
-        {/* During a view ("View as") the browser keeps nothing: before any store exists. */}
-        <Script
+        {/* Plain scripts, parsed before the app's modules run (they run only once the page
+            hydrates, from data streamed after these): during a view ("View as") the
+            browser keeps nothing, before any store exists; then the runtime config. Each
+            carries the page's nonce; the browser hides it from the DOM once the script
+            ran, hence suppressHydrationWarning. */}
+        <script
           id="nexus-view-storage-guard"
-          strategy="beforeInteractive"
           nonce={nonce}
+          suppressHydrationWarning
           dangerouslySetInnerHTML={{ __html: VIEW_STORAGE_GUARD }}
         />
-        <Script
+        <script
           id="nexus-runtime-config-inline"
-          strategy="beforeInteractive"
           nonce={nonce}
+          suppressHydrationWarning
           dangerouslySetInnerHTML={{
-            __html: `window.__NEXUS_RUNTIME_CONFIG__=${JSON.stringify(runtimeConfig)};`,
+            __html: `window.__NEXUS_RUNTIME_CONFIG__=${JSON.stringify(runtimeConfig).replace(/</g, '\\u003c')};`,
           }}
         />
-        <Script src="/runtime-config.js" strategy="beforeInteractive" nonce={nonce} />
+        <script src="/runtime-config.js" nonce={nonce} suppressHydrationWarning />
         <ThemeProvider
           attribute="class"
           defaultTheme="dark"
