@@ -99,6 +99,15 @@ def test_raise_for_error_maps_internal_to_runtime_error():
         _raise_for_error(common_pb2.CallError(code="INTERNAL", message="boom"))
 
 
+def test_raise_for_error_maps_invalid_argument_to_invalid_recipient():
+    from naas_abi_core.services.email.EmailPorts import InvalidRecipient
+
+    with pytest.raises(InvalidRecipient):
+        _raise_for_error(
+            common_pb2.CallError(code="INVALID_ARGUMENT", message="not an address")
+        )
+
+
 def test_raise_for_error_maps_unauthenticated_to_runtime_error():
     with pytest.raises(RuntimeError, match="UNAUTHENTICATED"):
         _raise_for_error(
@@ -229,7 +238,9 @@ def nats_url(tmp_path_factory):
         # pattern in NATSJetStreamAdapter_test.py / ObjectStorageSecondaryAdapterNATSClient_test.py.
         from testcontainers.core.container import DockerContainer
 
-        with DockerContainer("nats:2.14.7-alpine").with_exposed_ports(4222) as container:
+        with DockerContainer("nats:2.14.7-alpine").with_exposed_ports(
+            4222
+        ) as container:
             host = container.get_container_host_ip()
             port = container.get_exposed_port(4222)
             url = f"nats://{host}:{port}"

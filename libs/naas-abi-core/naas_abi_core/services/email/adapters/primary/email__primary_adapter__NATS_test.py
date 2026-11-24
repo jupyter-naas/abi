@@ -293,6 +293,32 @@ def test_unexpected_exception_maps_to_internal_and_does_not_leak_message():
     assert "sensitive internal detail" not in response.error.message
 
 
+def test_an_invalid_recipient_is_an_invalid_argument():
+    from naas_abi_core.services.email.EmailPorts import resolve_recipients
+
+    class _ResolvingAdapter(_StubAdapter):
+        def send(self, *, to_email=None, to_emails=None, cc_emails=None, **_):
+            resolve_recipients(to_email, to_emails)
+
+    adapter = EmailPrimaryAdapterNATS(_ResolvingAdapter(), SECRET)
+    request = _FakeRequest(
+        data=email_pb2.SendRequest(
+            to_email="a@example.com\nBcc: x@example.com",
+            subject="Hello",
+            text_body="Hello world",
+            from_email="noreply@example.com",
+        ).SerializeToString(),
+        headers={AUTH_HEADER: _valid_token()},
+    )
+
+    asyncio.run(adapter._handle_send(request))
+
+    response = email_pb2.SendResponse()
+    response.ParseFromString(request.responses[0])
+    assert response.error.code == "INVALID_ARGUMENT"
+    assert response.error.retryable is False
+
+
 # ---------------------------------------------------------------------------
 # Lifecycle no-ops.
 # ---------------------------------------------------------------------------

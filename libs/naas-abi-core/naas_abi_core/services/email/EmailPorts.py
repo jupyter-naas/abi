@@ -1,7 +1,18 @@
 from __future__ import annotations
 
+import re
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
+
+# A bare address (RFC 5322 dot-atom local part, a DNS host name): no display
+# name, no quoted local part, no address literal, no space or line break.
+_ATOM = r"[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+"
+_LABEL = r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
+_ADDRESS = re.compile(rf"{_ATOM}(?:\.{_ATOM})*@{_LABEL}(?:\.{_LABEL})*")
+
+
+class InvalidRecipient(ValueError):
+    """A recipient that is not one bare address. The message names no value."""
 
 
 @dataclass(frozen=True)
@@ -25,7 +36,10 @@ def resolve_recipients(
     Either argument may be a single address, a comma-separated string, or a list
     of those. Both are accepted together; addresses are trimmed and de-duplicated
     while preserving first-seen order. Raises ``ValueError`` when no address is
-    found so callers never silently send to nobody.
+    found so callers never silently send to nobody, and ``InvalidRecipient``
+    when a part is not one bare address (``a@example.com``): a display name, a
+    quoted local part, a line break or a second ``@`` is refused here, for every
+    caller and adapter, rather than left to each to check.
     """
 
     seen: set[str] = set()
@@ -36,7 +50,9 @@ def resolve_recipients(
         parts = [value] if isinstance(value, str) else value
         for part in parts:
             for address in part.split(","):
-                cleaned = address.strip()
+                cleaned = address.strip(" \t")
+                if cleaned and not _ADDRESS.fullmatch(cleaned):
+                    raise InvalidRecipient("A recipient is not an email address.")
                 if cleaned and cleaned not in seen:
                     seen.add(cleaned)
                     recipients.append(cleaned)
