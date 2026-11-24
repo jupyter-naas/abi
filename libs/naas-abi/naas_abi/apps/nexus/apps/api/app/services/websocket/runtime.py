@@ -122,13 +122,14 @@ async def connect(sid, environ, auth):
 
 async def _session_user(secret: str) -> str | None:
     """The user of a live session cookie, None when it names none (unknown,
-    ended, expired, suspended) or the session views as someone. Raises when the
-    lookup itself fails."""
-    from naas_abi.apps.nexus.apps.api.app.core.database import AsyncSessionLocal
+    ended, expired, suspended) or the session views as someone. Raises when it
+    cannot be told now: the lookup fails, or a due refresh finds its provider
+    away (``SessionUnverifiable``)."""
+    from naas_abi.apps.nexus.apps.api.app.core import database
     from naas_abi.apps.nexus.apps.api.app.services.oidc import runtime as oidc_runtime
 
-    async with AsyncSessionLocal() as db:
-        session = await oidc_runtime.RUNTIME.service(db).resolve(secret)
+    async with database.AsyncSessionLocal() as db:
+        session = await oidc_runtime.RUNTIME.service(db).resolve(secret, strict=True)
     if session is None:
         return None
     if await view_as_runtime.is_viewing(session.id):
@@ -165,7 +166,10 @@ async def _holder(credential: Credential) -> str | None:
     kind, value = credential
     if kind == "cookie":
         return await _session_user(value)
-    found = await bearer_credential(value)
+    # Refused (expired, revoked, suspended): None. Not checkable now: raises.
+    # The engine's session token expires within minutes and cannot be swapped on
+    # an open socket: a bearer client reconnects with a fresh one.
+    found = await bearer_credential(value, strict=True)
     if found is None or found.kind != SESSION:
         return None
     return found.user_id

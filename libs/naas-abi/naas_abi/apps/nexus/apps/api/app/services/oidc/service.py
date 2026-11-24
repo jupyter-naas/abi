@@ -117,6 +117,12 @@ def safe_next_path(value: str | None) -> str:
     return value[:2048]
 
 
+class SessionUnverifiable(Exception):
+    """A session nobody can vouch for right now: its refresh was due and its
+    provider did not answer (or another request's refresh lapsed). Not an ended
+    session: the next request tries again. Raised by ``resolve(strict=True)``."""
+
+
 class OidcLoginError(Exception):
     """A sign-in that cannot complete; ``code`` is what the login page shows.
 
@@ -437,9 +443,21 @@ class OidcSignInService:
     # Sessions
     # =========================================================================
 
-    async def resolve(self, secret: str | None) -> ActiveSession | None:
+    async def resolve(self, secret: str | None, *, strict: bool = False) -> ActiveSession | None:
         """The session a cookie names, refreshed at the provider when due;
-        None when it is unknown, ended, expired, suspended or refused."""
+        None when it is unknown, ended, expired, suspended or refused.
+
+        A due refresh its provider cannot answer now authenticates nothing: None,
+        or with ``strict`` ``SessionUnverifiable``, for a caller that must tell it
+        from an ended session (the WebSocket's checks of open sockets)."""
+        try:
+            return await self._resolve(secret)
+        except SessionUnverifiable:
+            if strict:
+                raise
+            return None
+
+    async def _resolve(self, secret: str | None) -> ActiveSession | None:
         if not secret:
             return None
         record = await self.adapter.get_session(digest(secret))
@@ -501,7 +519,7 @@ class OidcSignInService:
             logger.warning(f"Session refresh at {record.provider} failed: {exc}")
             await self.adapter.swap_refresh_at(record.id, expected=lease, value=record.refresh_at)
             await self.adapter.commit()
-            return None
+            raise SessionUnverifiable(record.provider) from exc
         except (SignInError, TokenRejectedError, PrincipalSuspendedError) as exc:
             # A refresh another worker completed (after a lapsed claim) spent
             # the token: the session is alive.
@@ -550,7 +568,10 @@ class OidcSignInService:
         now = self._clock()
         if latest is None or latest.revoked_at is not None or latest.expires_at <= now:
             return None
-        return latest if latest.refresh_at > now else None
+        if latest.refresh_at <= now:
+            # The other request's lease lapsed without a refresh: not vouched for now.
+            raise SessionUnverifiable(latest.provider)
+        return latest
 
     async def logout(
         self, secret: str | None, *, post_logout_redirect_uri: str | None

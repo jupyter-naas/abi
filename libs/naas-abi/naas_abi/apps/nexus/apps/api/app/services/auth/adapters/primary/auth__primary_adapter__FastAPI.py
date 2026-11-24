@@ -269,23 +269,39 @@ def _read_avatar(object_storage: ObjectStorageService, filename: str) -> bytes:
 
 def move_legacy_avatars(object_storage: ObjectStorageService) -> int:
     """Move the pictures of LEGACY_AVATAR_STORAGE_PREFIX under AVATAR_STORAGE_PREFIX
-    (run once at start; a picture already there is kept). Returns how many legacy
-    files went."""
+    (run at each start until none is left; a picture already there is kept).
+
+    Each file on its own: a folder entry is skipped, a file another process moved
+    meanwhile is skipped, a write or delete that fails is logged and left for the
+    next start (the read path serves it from either place). Returns how many
+    files were moved."""
     try:
         names = object_storage.list_objects(LEGACY_AVATAR_STORAGE_PREFIX)
     except StorageExceptions.ObjectNotFound:
         return 0
     moved = 0
     for key in names:
-        filename = key.rsplit("/", 1)[-1]
-        if not filename:
+        filename = key.rstrip("/").rsplit("/", 1)[-1]
+        if not filename or key.endswith("/"):
             continue
         try:
-            object_storage.get_object(AVATAR_STORAGE_PREFIX, filename)
-        except StorageExceptions.ObjectNotFound:
             content = object_storage.get_object(LEGACY_AVATAR_STORAGE_PREFIX, filename)
-            object_storage.put_object(AVATAR_STORAGE_PREFIX, filename, content)
-        object_storage.delete_object(LEGACY_AVATAR_STORAGE_PREFIX, filename)
+        except StorageExceptions.ObjectNotFound:
+            continue  # a folder, or moved by another process
+        except Exception as exc:  # noqa: BLE001 - next start retries
+            logger.warning("Legacy avatar %s not read: %s", filename, type(exc).__name__)
+            continue
+        try:
+            try:
+                object_storage.get_object(AVATAR_STORAGE_PREFIX, filename)
+            except StorageExceptions.ObjectNotFound:
+                object_storage.put_object(AVATAR_STORAGE_PREFIX, filename, content)
+            object_storage.delete_object(LEGACY_AVATAR_STORAGE_PREFIX, filename)
+        except StorageExceptions.ObjectNotFound:
+            continue  # deleted by another process meanwhile
+        except Exception as exc:  # noqa: BLE001 - next start retries
+            logger.warning("Legacy avatar %s not moved: %s", filename, type(exc).__name__)
+            continue
         moved += 1
     return moved
 

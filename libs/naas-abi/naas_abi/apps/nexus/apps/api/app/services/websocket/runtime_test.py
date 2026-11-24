@@ -434,7 +434,11 @@ async def test_a_session_its_provider_cannot_refresh_now_keeps_its_socket(
 ) -> None:
     """The identity provider restarting while a session's refresh is due: the
     socket stays, and the next check decides. A session that ended is still cut."""
-    disconnect = AsyncMock()
+
+    async def gone(sid):  # as the server's disconnect handler does
+        runtime._connected.pop(sid, None)
+
+    disconnect = AsyncMock(side_effect=gone)
     monkeypatch.setattr(runtime.sio, "disconnect", disconnect)
     away = socket.connect("member", ("cookie", "secret-member"))
     ended = socket.connect("admin", ("cookie", "secret-admin"))

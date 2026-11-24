@@ -189,20 +189,20 @@ def _surface_refusal(response: AIMessage) -> AIMessage:
 THREAD_NOT_OWNED_MESSAGE = FOREIGN_THREAD_MESSAGE
 
 
-# Errors a tool raises to tell the model what went wrong (a bad argument, a
-# refusal): their text is for the model, which can correct its call.
-_TOOL_FACING_ERRORS: tuple[type[BaseException], ...] = (ToolException, ValueError)
-
-
 def tool_error_message(tool_name: str, exc: BaseException) -> str:
     """What the model, and so the chat, reads when ``tool_name`` fails.
 
-    The text of an error a tool raises to explain itself is kept. Any other
-    exception (a connection refused by an internal host, a driver error naming
-    its database, a path) is named by its type only: its text stays in the
-    server log (#904, Cn7)."""
-    if isinstance(exc, _TOOL_FACING_ERRORS) or _iam_refusal(exc):
+    Kept: a ``ToolException`` (how a tool tells the model what went wrong) and
+    IAM's refusal (it names the action refused). A pydantic ``ValidationError``
+    (arguments the tool's schema refuses) is told by field and reason, never by
+    value. Any other exception, ``ValueError`` and its library subclasses
+    included (a URL with its credentials, an address, bytes), is named by its
+    type only: its text stays in the server log (#904, Cn7)."""
+    if isinstance(exc, ToolException) or _iam_refusal(exc):
         return f"Tool call {tool_name} failed: {exc!s}"
+    reasons = _validation_reasons(exc)
+    if reasons is not None:
+        return f"Tool call {tool_name} failed: invalid arguments: {reasons}"
     return (
         f"Tool call {tool_name} failed ({type(exc).__name__}). "
         "The details are in the server log."
@@ -216,6 +216,24 @@ def _iam_refusal(exc: BaseException) -> bool:
     except ImportError:  # pragma: no cover - IAM ships with core
         return False
     return isinstance(exc, PermissionDeniedError)
+
+
+def _validation_reasons(exc: BaseException) -> str | None:
+    """``field: reason`` of each error of a pydantic ``ValidationError``, without
+    the input values; None for any other exception."""
+    try:
+        from pydantic import ValidationError
+    except ImportError:  # pragma: no cover - pydantic ships with core
+        return None
+    if not isinstance(exc, ValidationError):
+        return None
+    reasons = []
+    for error in exc.errors(
+        include_url=False, include_input=False, include_context=False
+    ):
+        where = ".".join(str(part) for part in error.get("loc", ())) or "arguments"
+        reasons.append(f"{where}: {error.get('msg', 'invalid')}")
+    return "; ".join(reasons) or "invalid"
 
 
 def _friendly_model_invoke_error(exc: BaseException) -> str:

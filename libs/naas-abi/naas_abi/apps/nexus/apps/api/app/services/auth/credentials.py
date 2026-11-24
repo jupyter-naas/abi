@@ -220,9 +220,15 @@ def _active(iam: Any, user_id: str) -> bool:
 
 async def bearer_credential(
     token: str,
+    *,
+    strict: bool = False,
 ) -> Credential | None:
     """The credential a bearer token is, or None: unknown, expired, revoked,
-    suspended, or a kind this API does not read at all. Fails closed."""
+    suspended, or a kind this API does not read at all. Fails closed.
+
+    With ``strict``, a check that could not be made (IAM unreachable, an
+    unexpected error) raises instead of answering None, for a caller that must
+    tell it from a refusal (the WebSocket's checks of open sockets)."""
     token = token.strip()
     if not token:
         return None
@@ -235,6 +241,8 @@ async def bearer_credential(
             return await asyncio.to_thread(_engine_credential, token)
         return None
     except Exception as exc:  # noqa: BLE001 - fail closed
+        if strict:
+            raise
         logger.warning(f"A credential could not be checked; it names no user: {exc}")
         return None
 

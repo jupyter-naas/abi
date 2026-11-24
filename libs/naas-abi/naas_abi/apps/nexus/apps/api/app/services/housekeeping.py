@@ -1,7 +1,8 @@
 """Nexus's scheduled cleanup of the rows that only grow (#904, An3).
 
-* ``rate_limit_events``: an attempt is counted within its window (the longest
-  is a day), so the rows older than ``rate_limit.EVENT_RETENTION`` are dropped.
+* ``rate_limit_events``: an attempt is counted within its window, so the rows
+  older than ``rate_limit.event_retention()`` (at least a day, and the longest
+  window configured or asked for) are dropped.
 * ``auth_sessions``: a session that ended (signed out, revoked, expired) more
   than ``SESSION_RETENTION`` ago is dropped, except each user's most recent row,
   whose groups view-as reads (``services/view_as``).
@@ -33,13 +34,26 @@ SessionFactory = Callable[[], Any]
 
 
 async def run_housekeeping(sessions: SessionFactory, now: datetime | None = None) -> None:
-    """One pass: old rate limit events, then sessions that ended long ago."""
+    """One pass: old rate limit events, then sessions that ended long ago. Each
+    step on its own: one that fails is logged and retried at the next pass, and
+    never skips the other."""
     now = now or datetime.now(UTC).replace(tzinfo=None)
-    await rate_limit.cleanup_old_rate_limit_events()
-    async with sessions() as db:
-        adapter = OidcSessionSecondaryAdapterPostgres(db)
-        purged = await adapter.purge_ended_sessions(now - SESSION_RETENTION)
-        await adapter.commit()
+    try:
+        await rate_limit.cleanup_old_rate_limit_events()
+    except asyncio.CancelledError:
+        raise
+    except Exception:  # noqa: BLE001 - retried at the next pass
+        logger.warning("[housekeeping] rate limit events not purged", exc_info=True)
+    try:
+        async with sessions() as db:
+            adapter = OidcSessionSecondaryAdapterPostgres(db)
+            purged = await adapter.purge_ended_sessions(now - SESSION_RETENTION)
+            await adapter.commit()
+    except asyncio.CancelledError:
+        raise
+    except Exception:  # noqa: BLE001 - retried at the next pass
+        logger.warning("[housekeeping] ended sessions not purged", exc_info=True)
+        return
     if purged:
         logger.info("[housekeeping] purged %d sessions that ended long ago", purged)
 
