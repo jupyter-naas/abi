@@ -179,10 +179,13 @@ def parse_upload(
 
 def _child_environment() -> dict[str, str]:
     """The allow-list, and where this interpreter finds its packages when the
-    deployment says so (``PYTHONPATH``, the engine's own setting)."""
+    deployment says so (``PYTHONPATH``, the engine's own setting). On Windows,
+    ``SYSTEMROOT`` too: an interpreter does not start without it."""
     extra = {}
     if os.environ.get("PYTHONPATH"):
         extra["PYTHONPATH"] = os.environ["PYTHONPATH"]
+    if sys.platform == "win32" and os.environ.get("SYSTEMROOT"):
+        extra["SYSTEMROOT"] = os.environ["SYSTEMROOT"]
     return allowed_environment(extra=extra)
 
 

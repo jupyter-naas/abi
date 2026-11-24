@@ -260,3 +260,16 @@ def test_rdf_upload_parser_gets_none_of_the_engine_secrets(monkeypatch) -> None:
     assert isinstance(env, dict)
     assert "NATS_ENGINE_PASSWORD" not in env
     assert "OPENAI_API_KEY" not in env
+
+
+def test_rdf_upload_parser_keeps_what_windows_needs_to_start(monkeypatch) -> None:
+    """A Windows interpreter cannot start without SYSTEMROOT: not a secret."""
+    monkeypatch.setattr(rdf_upload.sys, "platform", "win32")
+    monkeypatch.setenv("SYSTEMROOT", "C:\\Windows")
+    monkeypatch.setenv("OPENAI_API_KEY", "provider-key")
+    env = rdf_upload._child_environment()
+    assert env["SYSTEMROOT"] == "C:\\Windows"
+    assert "OPENAI_API_KEY" not in env
+
+    monkeypatch.setattr(rdf_upload.sys, "platform", "linux")
+    assert "SYSTEMROOT" not in rdf_upload._child_environment()
