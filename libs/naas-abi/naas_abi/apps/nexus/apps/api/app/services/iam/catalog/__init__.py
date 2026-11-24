@@ -64,7 +64,10 @@ SERVICE = "nexus"
 #     an organization ``DeletePlatformOrganization`` (on the platform-level
 #     ``organization_record``: no role's, the platform admin's); ``DeleteOrganization``
 #     deprecated (kept for ``delete_container``, which Nexus calls as ``api``).
-VERSION = 17
+# 18: a person's text is no instruction for others (audit #904, C1): ``CreateAgent``,
+#     ``UpdateAgent`` and ``DeleteAgent`` are ``admin``; ``ManageWorkspaceSkills``
+#     (admin) for workspace skills.
+VERSION = 18
 
 _MODULES = (
     organizations,

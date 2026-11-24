@@ -36,6 +36,10 @@ from naas_abi.apps.nexus.apps.api.app.services.skills.service import (
 )
 
 PROMPT = "Answer in three bullet points."
+# How a chat lists the organization skill ``_org_skill`` makes. Its admin wrote it,
+# so a member's turn lists it by name and carries no instruction of it
+# (``workspace_skills_test.py``).
+LISTED = "/org-brief"
 
 
 @pytest_asyncio.fixture
@@ -101,7 +105,7 @@ async def _org_skill(world) -> str:
 async def test_an_organization_skill_keeps_to_the_organizations_admins(world) -> None:
     async with world.as_("member1") as http:
         assert (await http.post("/", json=_new("organization"))).status_code == 403
-        own = await http.post("/", json=_new("workspace"))
+        own = await http.post("/", json=_new("user"))
         assert own.status_code == 200, own.text
         widened = await http.patch(f"/{own.json()['id']}", json={"scope": "organization"})
         assert widened.status_code == 403
@@ -111,7 +115,10 @@ async def test_an_organization_skill_keeps_to_the_organizations_admins(world) ->
     async with world.as_("member2") as http:
         listed = await http.get("/?workspace_id=ws-2")
     assert [s["id"] for s in listed.json()] == [sid]
-    assert PROMPT in await world.block("member2", "ws-2")
+    block = await world.block("member2", "ws-2")
+    assert LISTED in block
+    assert PROMPT not in block
+    assert PROMPT in await world.block("orgadmin", "ws-2")
 
 
 @pytest.mark.asyncio
@@ -124,22 +131,22 @@ async def test_a_workspace_keeps_an_organization_skill_out_of_its_chats(world) -
         off = await http.put(f"/{sid}/workspaces/ws-2", json={"enabled": False})
     assert off.status_code == 200, off.text
     assert off.json()["enabled_here"] is False
-    assert PROMPT not in await world.block("member2", "ws-2")
+    assert LISTED not in await world.block("member2", "ws-2")
     # Only there: the organization's other workspaces still carry it.
-    assert PROMPT in await world.block("member1", "ws-1")
+    assert LISTED in await world.block("member1", "ws-1")
     async with world.as_("admin2") as http:
         on = await http.put(f"/{sid}/workspaces/ws-2", json={"enabled": True})
     assert on.json()["enabled_here"] is True
-    assert PROMPT in await world.block("member2", "ws-2")
+    assert LISTED in await world.block("member2", "ws-2")
 
 
 @pytest.mark.asyncio
 async def test_the_chat_keeps_the_skills_its_user_may_not_use_out(world) -> None:
     await _org_skill(world)
     # A viewer of ws-2 has no skills feature there.
-    assert PROMPT not in await world.block("viewer2", "ws-2")
-    assert PROMPT not in await world.block("stranger", "ws-2")
-    assert PROMPT in await world.block("member2", "ws-2")
+    assert LISTED not in await world.block("viewer2", "ws-2")
+    assert LISTED not in await world.block("stranger", "ws-2")
+    assert LISTED in await world.block("member2", "ws-2")
 
 
 @pytest.mark.asyncio
@@ -152,7 +159,7 @@ async def test_a_switch_keeps_to_organization_skills(world) -> None:
         assert narrowed.status_code == 200, narrowed.text
         listed = await http.get("/?workspace_id=ws-1")
     assert [(s["id"], s["enabled_here"]) for s in listed.json()] == [(sid, True)]
-    assert PROMPT in await world.block("member1", "ws-1")
+    assert LISTED in await world.block("member1", "ws-1")
 
 
 @pytest.mark.asyncio
@@ -187,8 +194,8 @@ async def test_an_organization_skill_without_its_organization_recorded_keeps_to_
 async def test_a_skill_prompt_keeps_to_its_length(world) -> None:
     long = "x" * (MAX_PROMPT_CHARS + 1)
     async with world.as_("member1") as http:
-        assert (await http.post("/", json=_new("workspace", prompt=long))).status_code == 422
-        made = await http.post("/", json=_new("workspace"))
+        assert (await http.post("/", json=_new("user", prompt=long))).status_code == 422
+        made = await http.post("/", json=_new("user"))
         patched = await http.patch(f"/{made.json()['id']}", json={"prompt": long})
     assert patched.status_code == 422
     # The service refuses it too, for the callers that are not the route.

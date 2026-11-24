@@ -46,6 +46,9 @@ def _install_fakes(monkeypatch, calls: list[dict[str, Any]]) -> None:
         def _inject_chat_vector_context(self, provider_messages, **_kwargs):
             return provider_messages, []
 
+        async def apply_skill_invocation(self, provider_messages, **_kwargs):
+            return provider_messages
+
         async def build_system_prompt(self, **_kwargs) -> str:
             return "system"
 

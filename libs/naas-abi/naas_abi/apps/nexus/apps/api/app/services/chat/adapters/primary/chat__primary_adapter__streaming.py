@@ -611,6 +611,11 @@ async def stream_chat_response(
                     conversation_id=conversation_id,
                     user_id=current_user.id,
                 )
+                provider_messages = await registry.chat.apply_skill_invocation(
+                    provider_messages,
+                    user_id=current_user.id,
+                    workspace_id=request.workspace_id,
+                )
                 prior_messages = list(request.messages or [])
                 system_prompt = await registry.chat.build_system_prompt(
                     agent=request.agent,

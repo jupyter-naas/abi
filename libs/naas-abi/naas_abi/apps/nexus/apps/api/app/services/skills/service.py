@@ -53,8 +53,12 @@ class RequestContext:
 
 # ``await may_manage(user_id, org_id)``: whether the user administers the organization.
 OrganizationGate = Callable[[str, str], Awaitable[bool]]
+# ``await may_share(user_id, workspace_id, skill_id)``: whether the user manages the
+# workspace's shared skills (``skill_id`` is ``"-"`` for one not made yet).
+WorkspaceGate = Callable[[str, str, str], Awaitable[bool]]
 
 ORGANIZATION = "organization"
+WORKSPACE = "workspace"
 
 
 async def _organization_admin(user_id: str, org_id: str) -> bool:
@@ -65,6 +69,16 @@ async def _organization_admin(user_id: str, org_id: str) -> bool:
     return await AUTHZ.allowed("UpdateOrganization", user=user_id, org=org_id)
 
 
+async def _workspace_skills_manager(user_id: str, workspace_id: str, skill_id: str) -> bool:
+    """A workspace skill is listed in every chat of the workspace: making,
+    changing or deleting one is the workspace's admins' to do."""
+    from naas_abi.apps.nexus.apps.api.app.services.iam.authz import AUTHZ
+
+    return await AUTHZ.allowed(
+        "ManageWorkspaceSkills", user=user_id, workspace=workspace_id, id=skill_id
+    )
+
+
 class SkillService:
     """Skills of a workspace.
 
@@ -73,12 +87,27 @@ class SkillService:
     private to its creator, whatever role anyone holds. An organization skill
     reaches every workspace of the organization, so creating one, widening a skill
     to it, and changing or deleting one also need the organization's
-    administration (``may_manage``).
+    administration (``may_manage``). A workspace skill is listed to every member
+    of the workspace, so the same takes ``ManageWorkspaceSkills`` there
+    (``may_share``, admin level); its author may still delete it.
     """
 
-    def __init__(self, adapter: SkillPersistencePort, may_manage: OrganizationGate | None = None):
+    def __init__(
+        self,
+        adapter: SkillPersistencePort,
+        may_manage: OrganizationGate | None = None,
+        may_share: WorkspaceGate | None = None,
+    ):
         self.adapter = adapter
         self._may_manage = may_manage or _organization_admin
+        self._may_share = may_share or _workspace_skills_manager
+
+    async def _require_workspace(self, user_id: str, workspace_id: str, skill_id: str) -> None:
+        if not await self._may_share(user_id, workspace_id, skill_id):
+            raise SkillPermissionError(
+                "Only the workspace's admins manage its shared skills; "
+                "a personal skill is yours to make"
+            )
 
     async def _require_organization(self, user_id: str, org_id: str | None) -> None:
         if not org_id:
@@ -96,8 +125,8 @@ class SkillService:
             raise SkillValidationError(f"Prompt is longer than {MAX_PROMPT_CHARS} characters")
 
     def _ensure_can_modify(self, context: RequestContext, skill: SkillRecord) -> None:
-        # User-scoped skills are private to their creator; wider scopes are
-        # editable by anyone IAM lets update skills in the skill's workspace.
+        # User-scoped skills are private to their creator; a wider scope also
+        # needs its administration (``_require_workspace``, ``_require_organization``).
         if skill.scope == "user" and skill.user_id != context.actor_user_id:
             raise SkillPermissionError("Only the creator can modify this skill")
 
@@ -147,6 +176,8 @@ class SkillService:
             await self._require_organization(
                 data.user_id, await self.adapter.organization_of(data.workspace_id)
             )
+        elif data.scope == WORKSPACE:
+            await self._require_workspace(data.user_id, data.workspace_id, "-")
         # Models often set slug to "create-skill" because that was the slash
         # command that started the draft. Remap before validation.
         data.slug = await self._validate_slug(
@@ -175,6 +206,8 @@ class SkillService:
                 existing.workspace_id
             )
             await self._require_organization(context.actor_user_id, org_id)
+        if WORKSPACE in (existing.scope, updates.scope):
+            await self._require_workspace(context.actor_user_id, existing.workspace_id, existing.id)
         if updates.slug is not None:
             updates.slug = await self._validate_slug(
                 existing.workspace_id,
@@ -209,6 +242,8 @@ class SkillService:
                 existing.workspace_id
             )
             await self._require_organization(context.actor_user_id, org_id)
+        if existing.scope == WORKSPACE and existing.user_id != context.actor_user_id:
+            await self._require_workspace(context.actor_user_id, existing.workspace_id, existing.id)
         return await self.adapter.delete(skill_id)
 
     async def set_enabled_in(

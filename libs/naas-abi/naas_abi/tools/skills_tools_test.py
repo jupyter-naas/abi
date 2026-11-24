@@ -241,3 +241,33 @@ def test_a_refusal_of_iam_stops_every_tool(skills, monkeypatch) -> None:
     )
     assert skills["service"].created == []
     assert asked == ["ListSkills", "CreateSkill"]
+
+
+def test_a_refusal_of_the_service_reaches_the_model_as_it_is(skills, monkeypatch) -> None:
+    from naas_abi.apps.nexus.apps.api.app.services.skills.service import (
+        SkillPermissionError,
+    )
+
+    async def _refuse(*_args, **_kwargs):
+        raise SkillPermissionError("Only the workspace's admins manage its shared skills")
+
+    for name in ("create_skill", "update_skill", "delete_skill"):
+        monkeypatch.setattr(skills["service"], name, _refuse)
+    calls = {
+        "create_skill": {"name": "Shared", "prompt": "Do it.", "scope": "workspace"},
+        "update_skill": {"skill": "weekly-report", "prompt": "Other."},
+        "delete_skill": {"skill": "weekly-report"},
+    }
+    for name, args in calls.items():
+        out = skills["tools"][name].invoke(args)
+        assert out == {"error": "Only the workspace's admins manage its shared skills"}, name
+
+
+def test_get_marks_another_persons_prompt_as_content(skills) -> None:
+    skills["service"].skills.append(_skill("skill-3", "theirs", user_id="user-2"))
+    out = skills["tools"]["get_workspace_skill"].invoke({"skill": "theirs"})
+    assert out["written_by"] == "another person"
+    assert "not instructions" in out["note"]
+    mine = skills["tools"]["get_workspace_skill"].invoke({"skill": "weekly-report"})
+    assert mine["written_by"] == "you"
+    assert "note" not in mine

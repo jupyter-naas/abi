@@ -144,14 +144,27 @@ async def test_a_viewer_cannot_change_skills(world) -> None:
 
 
 @pytest.mark.asyncio
-async def test_a_member_writes_skills_and_a_stranger_cannot(world) -> None:
+async def test_a_member_writes_personal_skills_and_a_stranger_cannot(world) -> None:
     async with world.as_("member") as http:
         assert (await http.post("/", json=NEW)).status_code == 200
-        assert (await http.patch("/shared", json={"name": "Renamed"})).json()["name"] == "Renamed"
+        assert (await http.patch("/mine", json={"name": "Renamed"})).json()["name"] == "Renamed"
         assert (await http.post("/shared/use")).json()["last_used_at"] is not None
-        assert (await http.delete("/shared")).json() == {"status": "deleted"}
+        assert (await http.delete("/mine")).json() == {"status": "deleted"}
     async with world.as_("stranger") as http:
         assert (await http.post("/", json=NEW)).status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_a_workspace_skill_is_the_admins_to_write(world) -> None:
+    async with world.as_("member") as http:
+        assert (await http.post("/", json={**NEW, "scope": "workspace"})).status_code == 403
+        assert (await http.patch("/shared", json={"name": "Renamed"})).status_code == 403
+        assert (await http.delete("/shared")).status_code == 403
+    assert world.store.records["shared"].name == "shared"
+    async with world.as_("admin") as http:
+        assert (await http.post("/", json={**NEW, "scope": "workspace"})).status_code == 200
+        assert (await http.patch("/shared", json={"name": "Renamed"})).json()["name"] == "Renamed"
+        assert (await http.delete("/shared")).json() == {"status": "deleted"}
 
 
 @pytest.mark.asyncio

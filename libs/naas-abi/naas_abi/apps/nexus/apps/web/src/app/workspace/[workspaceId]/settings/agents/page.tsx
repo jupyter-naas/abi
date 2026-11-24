@@ -7,6 +7,8 @@ import { getLogoUrl } from '@/lib/logo-url';
 import { useIntegrationsStore } from '@/stores/integrations';
 import { SETTINGS_RECONCILE_MS, ensureAgentsSynced, useAgentsStore, type Agent } from '@/stores/agents';
 import { useModelsStore, modelDisplayName } from '@/stores/models';
+import { useWorkspaceStore } from '@/stores/workspace';
+import { isWorkspaceAdminRole } from '@/lib/workspace-role';
 import { useParams, useRouter } from 'next/navigation';
 import { Button } from '@/components/ui/button';
 import { useConfirm } from '@/components/ui/dialogs';
@@ -77,6 +79,11 @@ export default function AgentsPage() {
     fetchAgents,
   } = useAgentsStore();
   const { models, fetchModels } = useModelsStore();
+  // An agent's prompt is the system prompt of everyone who chats with it: only
+  // the workspace's admins write one (the API refuses anyone else).
+  const canEdit = isWorkspaceAdminRole(
+    useWorkspaceStore((s) => s.workspaces.find((w) => w.id === workspaceId)?.currentUserRole)
+  );
   const { confirm: confirmDelete, dialog: confirmDialog } = useConfirm();
 
   // The roster, reconciled with the code's agents when the last reconciliation is older
@@ -199,14 +206,16 @@ export default function AgentsPage() {
         badge={`${displayAgents.length} ${displayAgents.length === 1 ? 'agent' : 'agents'}`}
         description="The agents of this workspace you may use, from its modules and those it builds. Who uses each is decided by policies, on Roles & permissions."
         actions={
-          <Button onClick={() => setShowAddForm(true)}>
-            <Plus size={16} />
-            Add Agent
-          </Button>
+          canEdit ? (
+            <Button onClick={() => setShowAddForm(true)}>
+              <Plus size={16} />
+              Add Agent
+            </Button>
+          ) : undefined
         }
       />
 
-      {showAddForm && (
+      {showAddForm && canEdit && (
         <SettingsSection title="Add New Agent">
           <div className="grid gap-4">
             <div className="grid grid-cols-2 gap-4">
@@ -389,21 +398,23 @@ export default function AgentsPage() {
                               e.stopPropagation();
                               handleOpenAgentEditor(agent.id);
                             }}
-                            title="Edit"
+                            title={canEdit ? 'Edit' : 'View'}
                           >
                             <Pencil size={14} />
                           </Button>
-                          <Button
-                            variant="destructive-ghost"
-                            size="icon"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              handleDeleteAgent(agent.id);
-                            }}
-                            title="Delete"
-                          >
-                            <Trash2 size={14} />
-                          </Button>
+                          {canEdit && (
+                            <Button
+                              variant="destructive-ghost"
+                              size="icon"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleDeleteAgent(agent.id);
+                              }}
+                              title="Delete"
+                            >
+                              <Trash2 size={14} />
+                            </Button>
+                          )}
                         </div>
                       </td>
                     </tr>

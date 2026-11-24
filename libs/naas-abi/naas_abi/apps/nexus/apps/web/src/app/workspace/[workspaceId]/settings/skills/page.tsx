@@ -21,6 +21,14 @@ import {
 } from '@/components/settings/settings-ui';
 import { useSkillsStore, type SkillScope } from '@/stores/skills';
 import { useAuthStore } from '@/stores/auth';
+import { useWorkspaceStore } from '@/stores/workspace';
+import { canDeleteSkill, canModifySkill, isWorkspaceAdminRole, skillScopesFor } from '@/lib/skill-permissions';
+
+const SCOPE_OPTIONS: Record<SkillScope, string> = {
+  user: 'Private (only me)',
+  workspace: 'Workspace',
+  organization: 'Organization',
+};
 
 const SCOPE_LABELS: Record<SkillScope, string> = {
   user: 'Private',
@@ -36,6 +44,9 @@ export default function SkillsSettingsPage() {
   const { skillsByWorkspace, fetchSkills, createSkill, updateSkill, deleteSkill } =
     useSkillsStore();
   const currentUserId = useAuthStore((s) => s.user?.id);
+  const workspaceRole = useWorkspaceStore((s) => s.workspaces.find((w) => w.id === workspaceId)?.currentUserRole);
+  const editor = { userId: currentUserId, workspaceAdmin: isWorkspaceAdminRole(workspaceRole) };
+  const scopeOptions = skillScopesFor(editor);
 
   const [searchQuery, setSearchQuery] = useState('');
   const [scopeFilter, setScopeFilter] = useState('all');
@@ -181,9 +192,11 @@ export default function SkillsSettingsPage() {
                 onChange={(e) => setNewSkill({ ...newSkill, scope: e.target.value as SkillScope })}
                 className="w-auto"
               >
-                <option value="user">Private (only me)</option>
-                <option value="workspace">Workspace</option>
-                <option value="organization">Organization</option>
+                {scopeOptions.map((option) => (
+                  <option key={option} value={option}>
+                    {SCOPE_OPTIONS[option]}
+                  </option>
+                ))}
               </Select>
             </SettingsField>
             {formError && <SettingsNotice tone="error">{formError}</SettingsNotice>}
@@ -265,7 +278,8 @@ export default function SkillsSettingsPage() {
               </tr>
             ) : (
               filteredSkills.map((skill) => {
-                const canModify = skill.scope !== 'user' || skill.userId === currentUserId;
+                const canModify = canModifySkill(skill, editor);
+                const canDelete = canDeleteSkill(skill, editor);
                 return (
                   <tr
                     key={skill.id}
@@ -302,7 +316,7 @@ export default function SkillsSettingsPage() {
                       />
                     </td>
                     <td className={settingsTable.td} onClick={(e) => e.stopPropagation()}>
-                      {canModify && (
+                      {canDelete && (
                         <Button
                           variant="destructive-ghost"
                           size="icon"

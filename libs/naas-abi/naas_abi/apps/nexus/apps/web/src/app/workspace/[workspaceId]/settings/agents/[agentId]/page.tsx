@@ -7,6 +7,8 @@ import { cn } from '@/lib/utils';
 import { getLogoUrl } from '@/lib/logo-url';
 import { readAgentRoster, useAgentsStore } from '@/stores/agents';
 import { useIntegrationsStore } from '@/stores/integrations';
+import { useWorkspaceStore } from '@/stores/workspace';
+import { isWorkspaceAdminRole } from '@/lib/workspace-role';
 import { Button } from '@/components/ui/button';
 import { Input, Textarea } from '@/components/ui/input';
 import {
@@ -54,6 +56,11 @@ export default function AgentEditPage() {
 
   const { agents, updateAgent } = useAgentsStore();
   const { refreshProviders } = useIntegrationsStore();
+  // An agent's prompt is the system prompt of everyone who chats with it: only
+  // the workspace's admins write one (the API refuses anyone else).
+  const canEdit = isWorkspaceAdminRole(
+    useWorkspaceStore((s) => s.workspaces.find((w) => w.id === workspaceId)?.currentUserRole)
+  );
 
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -218,15 +225,19 @@ export default function AgentEditPage() {
             )}
           </div>
         }
-        title="Edit Agent"
+        title={canEdit ? 'Edit Agent' : 'Agent'}
         description={serviceAgent.name}
         actions={
-          <Button onClick={handleSave} disabled={saving}>
-            <Save size={16} />
-            {saving ? 'Saving...' : 'Save'}
-          </Button>
+          canEdit ? (
+            <Button onClick={handleSave} disabled={saving}>
+              <Save size={16} />
+              {saving ? 'Saving...' : 'Save'}
+            </Button>
+          ) : undefined
         }
       />
+
+      {!canEdit && <SettingsNotice>Only the workspace&apos;s admins can change an agent.</SettingsNotice>}
 
       {saved && (
         <SettingsNotice tone="success" icon={<CheckCircle size={14} />}>
@@ -237,29 +248,36 @@ export default function AgentEditPage() {
       <SettingsSection title="General">
         <div className="space-y-4">
           <SettingsField label="Name">
-            <Input value={name} onChange={(e) => setName(e.target.value)} />
+            <Input value={name} onChange={(e) => setName(e.target.value)} disabled={!canEdit} />
           </SettingsField>
           <SettingsField label="Description">
-            <Textarea value={description} onChange={(e) => setDescription(e.target.value)} rows={3} className="resize-none" />
+            <Textarea
+              value={description}
+              onChange={(e) => setDescription(e.target.value)}
+              rows={3}
+              className="resize-none"
+              disabled={!canEdit}
+            />
           </SettingsField>
           <SettingsField label="System Prompt">
             <Textarea
               value={systemPrompt}
               onChange={(e) => setSystemPrompt(e.target.value)}
+              disabled={!canEdit}
               rows={12}
               className="min-h-[14rem] resize-y"
             />
           </SettingsField>
           <div className="grid grid-cols-2 gap-3">
             <SettingsField label="Provider">
-              <Input value={provider} onChange={(e) => setProvider(e.target.value)} />
+              <Input value={provider} onChange={(e) => setProvider(e.target.value)} disabled={!canEdit} />
             </SettingsField>
             <SettingsField label="Model ID">
-              <Input value={modelId} onChange={(e) => setModelId(e.target.value)} />
+              <Input value={modelId} onChange={(e) => setModelId(e.target.value)} disabled={!canEdit} />
             </SettingsField>
           </div>
           <SettingsField label="Logo URL">
-            <Input value={logoUrl} onChange={(e) => setLogoUrl(e.target.value)} />
+            <Input value={logoUrl} onChange={(e) => setLogoUrl(e.target.value)} disabled={!canEdit} />
           </SettingsField>
         </div>
       </SettingsSection>

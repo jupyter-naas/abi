@@ -35,6 +35,10 @@ the workspace built is `nexus:UseAgent` and the roles. The rows hold each agent'
 - **A `model_id` is a name.** `POST /` and `PATCH /{id}` refuse one that is not letters, digits and `. _ : @ + / -`
   with no empty, `.` or `..` part (`model_id_refusal`, 422): it names a model or an agent on a workspace's ABI
   server, and chat places it in that server's URL as one encoded path segment, with the server's token in a header.
+- **Writing an agent is the admins'.** `CreateAgent`, `UpdateAgent` and `DeleteAgent` are admin level (catalog 18),
+  still behind the `agents` feature: a workspace agent's prompt is the system prompt of everyone who chats with it,
+  admins included, so a member who holds the feature lists and reads agents but writes none (audit #904, C1; the
+  decision is in `../skills/AGENTS.md`). The settings pages show members a read-only view.
 - **A remote agent is listed while its module is READY** (`_served`, from discovery; all rows when discovery cannot
   be read). Its row is kept while the module is away, never deleted.
 - **A remote agent runs in its own workspace.** The run is placed in its agent row's workspace, the one

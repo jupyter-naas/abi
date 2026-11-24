@@ -15,6 +15,14 @@ import {
 } from '@/components/settings/settings-ui';
 import { useSkillsStore, type SkillScope } from '@/stores/skills';
 import { useAuthStore } from '@/stores/auth';
+import { useWorkspaceStore } from '@/stores/workspace';
+import { canModifySkill, isWorkspaceAdminRole, skillScopesFor } from '@/lib/skill-permissions';
+
+const SCOPE_OPTIONS: Record<SkillScope, string> = {
+  user: 'Private (only me)',
+  workspace: 'Workspace',
+  organization: 'Organization',
+};
 
 export default function SkillEditorPage() {
   const params = useParams();
@@ -24,6 +32,8 @@ export default function SkillEditorPage() {
 
   const { skillsByWorkspace, fetchSkills, updateSkill } = useSkillsStore();
   const currentUserId = useAuthStore((s) => s.user?.id);
+  const workspaceRole = useWorkspaceStore((s) => s.workspaces.find((w) => w.id === workspaceId)?.currentUserRole);
+  const editor = { userId: currentUserId, workspaceAdmin: isWorkspaceAdminRole(workspaceRole) };
 
   const skill = useMemo(
     () => (skillsByWorkspace[workspaceId] ?? []).find((s) => s.id === skillId),
@@ -58,7 +68,10 @@ export default function SkillEditorPage() {
     }
   }, [skill, loadedId]);
 
-  const canModify = skill ? skill.scope !== 'user' || skill.userId === currentUserId : false;
+  const canModify = skill ? canModifySkill(skill, editor) : false;
+  // The scopes this person may give, and the one the skill has.
+  const scopeOptions = skillScopesFor(editor);
+  if (skill && !scopeOptions.includes(skill.scope)) scopeOptions.push(skill.scope);
 
   const handleSave = async () => {
     if (!skill) return;
@@ -111,7 +124,13 @@ export default function SkillEditorPage() {
         }
       />
 
-      {!canModify && <SettingsNotice>Only the creator can modify this private skill.</SettingsNotice>}
+      {!canModify && (
+        <SettingsNotice>
+          {skill.scope === 'user'
+            ? 'Only the creator can modify this private skill.'
+            : "Only the workspace's admins can modify a shared skill. Run it in the chat with its command."}
+        </SettingsNotice>
+      )}
       {error && <SettingsNotice tone="error">{error}</SettingsNotice>}
 
       <SettingsSection>
@@ -149,9 +168,11 @@ export default function SkillEditorPage() {
                 disabled={!canModify}
                 className="w-auto"
               >
-                <option value="user">Private (only me)</option>
-                <option value="workspace">Workspace</option>
-                <option value="organization">Organization</option>
+                {scopeOptions.map((option) => (
+                  <option key={option} value={option}>
+                    {SCOPE_OPTIONS[option]}
+                  </option>
+                ))}
               </Select>
             </SettingsField>
             <Checkbox

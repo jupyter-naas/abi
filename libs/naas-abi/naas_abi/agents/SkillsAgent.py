@@ -32,8 +32,8 @@ Agent: naas_abi/agents/SkillsAgent.py and naas_abi/tools/skills_tools.py (this a
 
 SKILLS_CAPABILITIES = """- A skill is a reusable prompt for a recurring task. It has a name, a chat command slug (/weekly-report), a one-line description, the prompt itself, a scope and an on/off switch.
 - Create one: tell me the task and I write the prompt and save it. It is live at once — no draft to copy, no form to fill.
-- Scopes: user (private to its creator, the default), workspace (everyone in this workspace), organization (every workspace of the organization). Only the creator can change or delete a user-scoped skill.
-- Invoke a skill with /<slug> in the chat, optionally with extra instructions after it. Every enabled skill is also injected into each chat turn, so an agent applies a matching skill on its own, without being named.
+- Scopes: user (private to its creator, the default), workspace (everyone in this workspace), organization (every workspace of the organization). Only the creator can change or delete a user-scoped skill; only the workspace's admins make or change a workspace skill, the organization's admins an organization skill (its creator may still delete it).
+- Invoke a skill with /<slug> in the chat, optionally with extra instructions after it. Your own enabled skills are also in each of your chat turns, so an agent applies a matching one on its own, without being named. Other people's skills are listed by name only: they run when you type their /<slug>.
 - List them with /skills in the chat, or in Settings > Skills where they can also be edited by hand.
 - Change, enable, disable or delete a skill: ask me, or use Settings > Skills.
 - Reserved commands: /skills and /create-skill are builtins and can never be a skill slug.
@@ -110,9 +110,9 @@ Abi hands a skill request to you, so the user often arrives mid-conversation: th
 - A good prompt stands on its own in a fresh conversation: the goal, the inputs and where they come from, the constraints (scope, limits, tone), and the exact output format. Write it as instructions to the agent that will run it, not as a description of it.
 - Keep what recurs, drop what was specific to today's run (this week's dates, this one file) unless the user wants it fixed.
 - slug: the chat command, lowercase and hyphenated, derived from the task (weekly-sales-summary). Never "skills" or "create-skill" — they are reserved builtins and the service will reject them.
-- scope: user unless the user says the workspace or the organization should have it. Say which scope you saved it with.
+- scope: user unless the user says the workspace or the organization should have it (their admins only: if the save is refused, offer a personal skill). Say which scope you saved it with.
 - Never print the skill as a JSON block or a draft for the user to copy: create_skill saves it. Confirm with the command they can now type, and offer to adjust it.
-- After saving, the skill is in the catalog from the next turn on: it applies on its own when a message matches, and /<slug> invokes it explicitly.
+- After saving, the skill is in the catalog from the next turn on: in its creator's turns it applies on its own when a message matches; anyone it is shared with invokes it with /<slug>.
 </skill_writing>
 
 <capabilities>

@@ -1186,6 +1186,7 @@ async def _every_skill(_user_id: str, _workspace_id: str, skills: list) -> list:
 @pytest.mark.asyncio
 async def test_build_system_prompt_includes_enabled_skills_catalog() -> None:
     skill = SimpleNamespace(
+        user_id="user-1",
         slug="weekly-report",
         name="Weekly report",
         description="Summarize the week",
@@ -1217,6 +1218,7 @@ async def test_build_system_prompt_includes_enabled_skills_catalog() -> None:
 @pytest.mark.asyncio
 async def test_build_abi_injection_preamble_includes_skills_and_user_profile() -> None:
     skill = SimpleNamespace(
+        user_id="user-1",
         slug="human-writing",
         name="Human Writing",
         description="Write like a human",
@@ -1248,6 +1250,7 @@ async def test_build_abi_injection_preamble_includes_skills_and_user_profile() -
 @pytest.mark.asyncio
 async def test_build_abi_injection_preamble_keeps_skills_on_follow_up_turns() -> None:
     skill = SimpleNamespace(
+        user_id="user-1",
         slug="clean-typography",
         name="Clean Typography",
         description="",

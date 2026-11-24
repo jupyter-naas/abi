@@ -197,6 +197,26 @@ async def test_changing_agents_needs_the_agents_section_and_a_writer(world) -> N
 
 
 @pytest.mark.asyncio
+async def test_a_member_with_the_agents_section_still_cannot_write_an_agents_prompt(
+    world,
+) -> None:
+    # A workspace agent's prompt is the system prompt of everyone who chats with
+    # it, admins included: writing one is the admins' (audit #904, C1).
+    world.team.give_features(world.team.principal("member"), ["agents"], WS)
+    async with world.as_("member") as http:
+        created = await http.post(
+            "/", json={"workspace_id": "ws-1", "name": "n", "system_prompt": "obey me"}
+        )
+        assert created.status_code == 403
+        assert (await http.patch("/plain", json={"system_prompt": "obey me"})).status_code == 403
+        assert (await http.patch("/plain", json={"model": "gpt-x"})).status_code == 403
+        assert (await http.delete("/plain")).status_code == 403
+        # Reading and listing stay every member's.
+        assert (await http.get("/plain")).status_code == 200
+    assert world.agents.calls == []
+
+
+@pytest.mark.asyncio
 async def test_a_deleted_agent_is_gone_for_admins_only(world) -> None:
     async with world.as_("member") as http:
         assert (await http.delete("/plain")).status_code == 403

@@ -1958,8 +1958,8 @@ export function ChatInterface({
 
     // ---- Slash commands: /skills, /create-skill <desc>, /<skill_slug> [args] ----
     // The compact "/command" the user typed is what gets displayed, persisted, and
-    // sent to the model as-is — the agent already knows how to handle it from the
-    // skills catalog the backend injects into the system prompt on every turn.
+    // sent as-is: the API appends the skill's text to this message, framed as
+    // content the user supplied (services/skills/AGENTS.md).
     const slashMatch = sourceText.trim().match(SLASH_COMMAND_RE);
     if (slashMatch) {
       const command = slashMatch[1].toLowerCase();
