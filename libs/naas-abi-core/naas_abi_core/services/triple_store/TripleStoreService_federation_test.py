@@ -25,10 +25,13 @@ from naas_abi_core.services.triple_store.adaptors.secondary.TripleStoreService__
     TripleStoreService__SecondaryAdaptor__OxigraphEmbedded as OxigraphEmbedded,
 )
 from naas_abi_core.services.triple_store.iam_catalog import CATALOG
+from naas_abi_core.services.triple_store.TripleStorePorts import Exceptions
 from naas_abi_core.services.triple_store.TripleStoreService import TripleStoreService
 from rdflib import Graph, Literal, URIRef
 
 GRAPH = URIRef("http://g/shared")
+# Refused: reaching out, or a request the service cannot tell about.
+_REFUSED = (PermissionDeniedError, Exceptions.InvalidRequest)
 
 
 class _Bus:
@@ -93,6 +96,14 @@ def _requests(url: str) -> list[str]:
         f"SELECT * WHERE {{ SERVICE # a comment\n <{url}> {{ ?s ?p ?o }} }}",
         f"PREFIX x: <{url}> SELECT * WHERE {{ SERVICE x: {{ ?s ?p ?o }} }}",
         f"SELECT * WHERE {{ VALUES ?u {{ <{url}> }} SERVICE ?u {{ ?s ?p ?o }} }}",
+        # A comment ends at CR as at LF (#921 security review).
+        f"SELECT * WHERE {{ SERVICE #x\r<{url}> {{ ?s ?p ?o }} }}",
+        f"LOAD #x\r<{url}>",
+        "LOAD #x\r<file:///etc/hostname>",
+        # Escapes parsers read differently: rdflib takes 8 hex digits after
+        # \\u where the spec takes 4; JavaCC (Jena) reads \\uu as \\u.
+        f"PREFIX beef: <{url}> SELECT * WHERE {{ SERVICE \\u000abeef:x {{ ?s ?p ?o }} }}",
+        f"SELECT * WHERE {{ \\uu0053ERVICE <{url}> {{ ?s ?p ?o }} }}",
     ]
 
 
@@ -129,11 +140,11 @@ def test_a_caller_allowed_every_graph_cannot_reach_out(tmp_path, listener, index
     request = _requests(f"http://127.0.0.1:{listener.port}/sparql")[index]
     for name in ("broad", "confined"):
         with use_call_context(caller(name)):
-            with pytest.raises(PermissionDeniedError):
+            with pytest.raises(_REFUSED):
                 store.query(request)
-            with pytest.raises(PermissionDeniedError), store.query_stream(request):
+            with pytest.raises(_REFUSED), store.query_stream(request):
                 pass
-    with internal_call(), pytest.raises(PermissionDeniedError):
+    with internal_call(), pytest.raises(_REFUSED):
         store.query(request)
     assert listener.connections == 0
 
@@ -142,7 +153,7 @@ def test_a_caller_allowed_every_graph_cannot_reach_out(tmp_path, listener, index
 def test_a_store_wired_into_no_iam_cannot_reach_out_either(tmp_path, listener, index):
     store = _store(tmp_path, wired=False)
     request = _requests(f"http://127.0.0.1:{listener.port}/sparql")[index]
-    with pytest.raises(PermissionDeniedError):
+    with pytest.raises(_REFUSED):
         store.query(request)
     assert listener.connections == 0
 
@@ -181,3 +192,28 @@ def test_a_name_that_says_service_is_not_parsed_for_it(tmp_path, monkeypatch, qu
     store = _store(tmp_path, wired=False)
     monkeypatch.setattr(sparql_access, "analyze", analyze)
     assert list(store.query(query)) == []
+
+
+@pytest.mark.parametrize("wired", [True, False])
+def test_an_update_that_says_load_in_a_literal_still_runs(tmp_path, monkeypatch, wired):
+    """A request parsed for SERVICE or LOAD is not refused as "not a query"
+    when it is an update sent to query(): it reaches the store."""
+    store = _store(tmp_path, wired=wired)
+    sent: list[str] = []
+    monkeypatch.setattr(store.adapter, "query", lambda request: sent.append(request))
+    update = f'INSERT DATA {{ GRAPH <{GRAPH}> {{ <http://a> <http://b> "run LOAD <http://x>" }} }}'
+    with use_call_context(caller("broad")) if wired else internal_call():
+        store.query(update)
+    assert sent == [update]
+
+
+@pytest.mark.parametrize("wired", [True, False])
+def test_a_query_with_plain_escapes_still_runs(tmp_path, wired):
+    store = _store(tmp_path, wired=wired)
+    query = (
+        f"SELECT ?o WHERE {{ GRAPH <{GRAPH}> {{ ?s ?p ?o "
+        'FILTER(?o != "caf\\u00e9" && ?o != "C:\\\\users") } }'
+    )
+    with use_call_context(caller("broad")) if wired else internal_call():
+        rows = list(store.query(query))
+    assert [str(row[0]) for row in rows] == ["x"]

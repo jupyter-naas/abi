@@ -125,7 +125,7 @@ ASK WHERE {{
 # and comments) by what each takes: an IRI, a prefixed name, or for SERVICE a
 # variable. Matched after SPARQL's \u and \U escapes are expanded, as every
 # parser does first. A match is parsed to tell (a literal may say it too).
-_SPACE = r"(?:\s|#[^\n]*(?:\n|$))*"
+_SPACE = r"(?:\s|#[^\r\n]*)*"  # a comment ends at CR or LF
 _TARGET = r"(?:<|[^\W\d][\w.-]*:|:)"
 _MAY_REACH_OUT = re.compile(
     rf"(?i)(?<![A-Za-z_:?$])"
@@ -134,16 +134,39 @@ _MAY_REACH_OUT = re.compile(
 )
 
 
+# SPARQL's escapes, as the grammar reads them: \u and four hex digits, \U and
+# eight.
+_SPEC_ESCAPE = re.compile(r"\\u([0-9A-Fa-f]{4})|\\U([0-9A-Fa-f]{8})")
+# What JavaCC (Jena) also reads as one: \uu...u and four hex digits.
+_JAVACC_ESCAPE = re.compile(r"\\u{2,}[0-9A-Fa-f]{4}")
+
+
 def _may_reach_out(request: str) -> bool:
-    """Whether ``request`` may hold SERVICE or LOAD: then it is parsed. A
-    request whose escapes do not decode is parsed too (and refused there)."""
+    """Whether ``request`` may hold SERVICE or LOAD: then it is parsed. Any
+    request with a ``\\u`` or ``\\U`` is: parsers expand escapes before they
+    parse, and not all the same way (``_check_escapes``)."""
+    if "\\u" in request or "\\U" in request:
+        return True
+    return _MAY_REACH_OUT.search(request) is not None
+
+
+def _check_escapes(request: str) -> None:
+    """Refuse a request whose escapes parsers read differently: rdflib takes
+    eight hex digits after ``\\u`` where the grammar takes four, and JavaCC
+    reads ``\\uu0053``. What rdflib parses must be what the store runs."""
     from rdflib.plugins.sparql.parser import expandUnicodeEscapes
 
+    def spec(match: re.Match[str]) -> str:
+        return chr(int(match.group(1) or match.group(2), 16))
+
     try:
-        text = expandUnicodeEscapes(request)
+        same = expandUnicodeEscapes(request) == _SPEC_ESCAPE.sub(spec, request)
     except ValueError:
-        return True
-    return _MAY_REACH_OUT.search(text) is not None
+        same = False
+    if not same or _JAVACC_ESCAPE.search(request):
+        raise Exceptions.InvalidRequest(
+            "A SPARQL escape that parsers read differently is refused"
+        )
 
 
 _UPDATE_ACTIONS = (
@@ -406,10 +429,11 @@ class TripleStoreService(ServiceBase, ITripleStoreService):
             analysis = self.__analyze(action, request)
         if self._guard.iam is None:
             return None
-        if analysis is None and not updates:
-            analysis = self.__analyze(action, request)
-        if analysis is not None and analysis.update:
-            raise Exceptions.InvalidRequest("A SPARQL update is not a query")
+        if not updates:
+            if analysis is None:
+                analysis = self.__analyze(action, request)
+            if analysis.update:
+                raise Exceptions.InvalidRequest("A SPARQL update is not a query")
         actions = (action, *_UPDATE_ACTIONS) if updates else (action,)
         broad = all(self._guard.allows_every(a, GRAPH) for a in actions)
         # A caller allowed every graph is parsed all the same when the request
@@ -442,7 +466,9 @@ class TripleStoreService(ServiceBase, ITripleStoreService):
         return self.__dataset(action, shape)
 
     def __analyze(self, action: str, request: str) -> sparql.Analysis:
-        """The request, parsed; refused when it reaches out (SERVICE, LOAD)."""
+        """The request, parsed; refused when it reaches out (SERVICE, LOAD) or
+        when parsers would read its escapes differently."""
+        _check_escapes(request)
         analysis = sparql.analyze(
             request,
             union_default_graph=getattr(

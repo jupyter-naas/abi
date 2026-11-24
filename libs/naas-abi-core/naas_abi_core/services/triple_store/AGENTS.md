@@ -308,19 +308,24 @@ object-storage adapters (any scheme, `file://` included), and Oxigraph
 callers were refused, and a caller allowed every graph reached the cloud
 metadata endpoint from the store host. `sparql_access.Analysis.reaches_out` says
 whether a request does, and every parse in the service refuses one
-(`__analyze`). A request is parsed for it when, its `\uXXXX` / `\UXXXXXXXX`
-escapes expanded (rdflib, Oxigraph and Fuseki expand them before parsing, so
-`\u0053ERVICE` is `SERVICE`), `SERVICE` or `LOAD` stands where a keyword can,
-followed by what it takes (`_MAY_REACH_OUT`): not inside a prefixed name
-(`schema:Service`), a variable (`?load`) or an IRI. A request with escapes that
-do not decode is parsed too. `TripleStoreService_federation_test.py` checks
+(`__analyze`). A request is parsed for it when it holds a `\u` or `\U`
+(parsers expand escapes before they parse, so `\u0053ERVICE` is `SERVICE`), or
+when `SERVICE` or `LOAD` stands where a keyword can, after spaces and comments
+(a comment ends at CR or LF), followed by what it takes (`_MAY_REACH_OUT`): not
+inside a prefixed name (`schema:Service`), a variable (`?load`) or an IRI. A
+parsed request whose escapes parsers read differently is refused
+(`InvalidRequest`, `_check_escapes`): rdflib takes eight hex digits after `\u`
+where the grammar takes four (`\u000abeef`), and JavaCC (Jena) reads
+`\uu0053`; what rdflib checks must be what the store runs. `TripleStoreService_federation_test.py` checks
 every form, escaped ones included, for a confined, a broad, the engine and a
 no-IAM caller, against a local listener that must see no connection.
 
 *Consequences.* A request that may reach out and that rdflib cannot parse (a
 store's own syntax, such as Jena's `text:query` next to a `SERVICE`) is refused
 with `InvalidRequest`, for every caller: the service cannot tell what the store
-would fetch. A request in a store's own syntax with no such keyword (one naming
+would fetch. So is a request with escapes parsers read differently, and any
+request with a `\u` or `\U` is parsed. A request in a store's own syntax with
+no escape and no such keyword (one naming
 `schema:Service` or `ex:load`) is not parsed for it and runs as before on an
 engine without IAM. Federation and loading from a URL are not features of the
 store: data comes in through `insert`, the schema loader and module ontologies.
