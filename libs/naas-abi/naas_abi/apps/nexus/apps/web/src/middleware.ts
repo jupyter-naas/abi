@@ -94,11 +94,20 @@ function needsWebPass(pathname: string): boolean {
   );
 }
 
-/** The origin the browser sees: a TLS proxy in front of Next says the scheme it served. */
+/** A host as a URL's authority may carry it (name or IPv4, optional port): nothing else reaches the policy. */
+const HOST = /^[A-Za-z0-9.-]{1,253}(?::\d{1,5})?$/;
+
+/**
+ * The origin the browser sees. A proxy in front of Next (Caddy, Traefik) says the
+ * scheme and host it served (`X-Forwarded-Proto`, `X-Forwarded-Host`, else `Host`);
+ * `next start` alone puts its own host in `nextUrl`.
+ */
 function pageOriginOf(request: NextRequest): string {
-  const forwarded = request.headers.get('x-forwarded-proto')?.split(',')[0]?.trim();
+  const first = (name: string) => request.headers.get(name)?.split(',')[0]?.trim() || null;
+  const forwarded = first('x-forwarded-proto');
   const protocol = forwarded === 'https' || forwarded === 'http' ? `${forwarded}:` : request.nextUrl.protocol;
-  return `${protocol}//${request.nextUrl.host}`;
+  const host = [first('x-forwarded-host'), first('host')].find((h): h is string => !!h && HOST.test(h));
+  return `${protocol}//${host ?? request.nextUrl.host}`;
 }
 
 export function middleware(request: NextRequest) {

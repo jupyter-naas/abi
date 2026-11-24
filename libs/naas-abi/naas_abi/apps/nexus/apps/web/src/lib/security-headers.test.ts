@@ -153,6 +153,18 @@ describe('middleware security headers (#904, G4)', () => {
     }
   });
 
+  it('sends HSTS behind a TLS proxy, from the host and scheme it forwards', () => {
+    vi.stubEnv('NODE_ENV', 'production');
+    const req = new NextRequest('http://localhost:3000/workspace/w/chat', {
+      headers: { 'x-forwarded-proto': 'https', 'x-forwarded-host': 'nexus.example.com' },
+    });
+    req.cookies.set('nexus-auth-flag', 'true');
+    const response = middleware(req);
+    expect(response.headers.get('strict-transport-security')).toBe('max-age=31536000');
+    // The API is derived from the public host when none is configured.
+    expect(response.headers.get('content-security-policy')).toContain('wss://api.nexus.example.com');
+  });
+
   it('sends a new nonce on every request', () => {
     vi.stubEnv('NODE_ENV', 'production');
     const a = middleware(page('/workspace/w/chat')).headers.get('content-security-policy');
