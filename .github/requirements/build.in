@@ -1,0 +1,8 @@
+# Build backends of the published packages (release.yml, build job): hatchling
+# for the packages that declare it, setuptools for naas-abi and
+# naas-abi-marketplace, which declare no [build-system] (PEP 517's default).
+# `uv build --build-constraints` reads this file's compiled .txt with
+# --require-hashes, so a build installs nothing that is not listed there with
+# its hash.
+hatchling
+setuptools

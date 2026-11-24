@@ -32,10 +32,11 @@ version_toml = ["pyproject.toml:project.version"]
 # breaking change bumps the minor until the contracts are declared stable.
 allow_zero_version = true
 major_on_zero = false
+# Relocks only, and builds nothing: semantic-release runs this next to the
+# release PAT. release.yml's build job builds the package from its tag.
 build_command = """
-    uv lock --upgrade-package "$PACKAGE_NAME"
+    uv lock --no-build --upgrade-package "$PACKAGE_NAME"
     git add uv.lock
-    uv build
 """
 
 [tool.semantic_release.commit_parser_options]
