@@ -340,7 +340,7 @@ def lease_connections(monkeypatch):
         connections.append(FakeConnection(options.get("closed_cb")))
         return connections[-1]
 
-    async def create(nc, me, timing):
+    async def create(nc, me, timing, *, seal_key=None):
         return EngineOwnership(InMemoryLease(), me, timing)
 
     monkeypatch.setattr(nats, "connect", connect)

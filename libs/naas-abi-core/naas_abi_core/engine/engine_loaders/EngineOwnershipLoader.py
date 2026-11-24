@@ -119,6 +119,7 @@ class EngineOwnershipLoader:
     ) -> EngineOwnership:
         import nats
         from naas_abi_core.engine.nats_naming import connection_name
+        from naas_abi_core.engine.nats_seal import engine_seal_key
         from naas_abi_core.engine.ownership.ownership_factory import (
             create_engine_ownership,
         )
@@ -134,7 +135,12 @@ class EngineOwnershipLoader:
                 closed_cb=self._lifeline.closed,
             )
         )
-        return await create_engine_ownership(self._nc, me, settings.timing())
+        return await create_engine_ownership(
+            self._nc,
+            me,
+            settings.timing(),
+            seal_key=engine_seal_key(self.configuration.nats_url),
+        )
 
     def _require(self) -> EngineOwnership:
         if self._ownership is None:

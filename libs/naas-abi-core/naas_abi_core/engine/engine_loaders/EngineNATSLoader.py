@@ -30,6 +30,8 @@ clients receive LangChain proxies instead of serialized live model objects.
 
 from __future__ import annotations
 
+from collections.abc import Callable
+
 from naas_abi_core import logger
 from naas_abi_core.engine import nats_dispatch, nats_runtime
 from naas_abi_core.engine.engine_configuration.EngineConfiguration import (
@@ -240,6 +242,7 @@ class EngineNATSLoader:
         nc = nats_runtime.get_connection(nats_config.nats_url)
         started: list[object] = []
         if nats_config.discovery is not None:
+            from naas_abi_core.engine.nats_seal import engine_seal_key
             from naas_abi_core.services.discovery.discovery_factory import (
                 start_discovery,
             )
@@ -253,6 +256,8 @@ class EngineNATSLoader:
                         nats_config.discovery.lease_seconds,
                         # Every registration and use is authorized in process.
                         iam=services.iam if services.iam_available() else None,
+                        # The registry's seal: the key of the engine's login.
+                        seal_key=engine_seal_key(nats_config.nats_url),
                     )
                 )
             )
@@ -510,26 +515,21 @@ class EngineNATSLoader:
         return started
 
 
-def _engine_host(services: IEngine.Services | None):
-    """The subject token of the engine's account, read from IAM once."""
-    found: list[str] = []
-
-    def own_host() -> str | None:
-        if found:
-            return found[0]
-        if services is None or not services.iam_available():
-            return None
+def _engine_host(services: IEngine.Services | None) -> Callable[[], str | None]:
+    """The subject token of the engine's account, read from IAM once, here (IAM
+    is loaded when the primaries start): never on the NATS loop, per request."""
+    token: str | None = None
+    if services is not None and services.iam_available():
         from naas_abi_core.engine.call_context import as_service_account
         from naas_abi_core.services.iam.modules import subject_token
 
         try:
             with as_service_account("engine"):
                 account = services.iam.find_service_account("engine")
-        except Exception:  # noqa: BLE001 - IAM not ready: no host token yet
-            return None
-        if account is None:
-            return None
-        found.append(subject_token(account.id))
-        return found[0]
-
-    return own_host
+            token = subject_token(account.id) if account is not None else None
+        except Exception as exc:  # noqa: BLE001 - no host token is taken then
+            logger.warning(
+                "EngineNATSLoader: the engine's account is unknown, the overflow "
+                f"host takes no host token ({exc!r})"
+            )
+    return lambda: token

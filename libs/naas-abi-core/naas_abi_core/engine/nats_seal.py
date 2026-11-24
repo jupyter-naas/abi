@@ -21,7 +21,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 from typing import Any
-from urllib.parse import unquote
+from urllib.parse import SplitResult, unquote, urlsplit
 
 # What the seal key is derived for: bumped if the derivation ever changes.
 _LABEL = b"abi engine records v1"
@@ -29,18 +29,52 @@ _MAGIC = b"ABIS1"
 _MAC_BYTES = 32
 
 
-def engine_seal_key(nc: Any) -> bytes:
-    """The seal key of the login ``nc`` connected with (``nats.aio.client.Client``)."""
-    url = getattr(nc, "connected_url", None)
+def _derive(secret: str) -> bytes:
+    return hmac.new(_LABEL, secret.encode("utf-8"), hashlib.sha256).digest()
+
+
+def _login(url: SplitResult) -> str | None:
+    """The secret of a server URL's login: its password, else a token (the
+    user part alone); None for a URL with no login."""
+    if url.password:
+        return unquote(url.password)
+    if url.username:
+        return unquote(url.username)
+    return None
+
+
+def engine_seal_key(nats_url: str) -> bytes:
+    """The seal key of the engine's configured login (``nats.nats_url``).
+
+    Several servers (comma-separated): the first that carries a login. A URL
+    with no login anywhere is a broker without authentication: the empty key.
+    A URL that names a login (``@``) and yields none raises: never the empty
+    key by mistake."""
+    servers = [s.strip() for s in (nats_url or "").split(",") if s.strip()]
+    for server in servers:
+        secret = _login(urlsplit(server if "://" in server else f"nats://{server}"))
+        if secret:
+            return _derive(secret)
+    if any("@" in server for server in servers):
+        raise ValueError("The NATS URL names a login, but no password or token")
+    return _derive("")
+
+
+def engine_seal_key_of(nc: Any) -> bytes:
+    """The seal key of the login ``nc`` (a ``nats.aio.client.Client``) was
+    configured with: the servers it was given, or the user and password
+    passed apart. Never the server it happens to be connected to, which may
+    be one it learned (no login in its URL) or none while it reconnects."""
+    for url in getattr(nc, "servers", None) or ():
+        secret = _login(url)
+        if secret:
+            return _derive(secret)
     options = getattr(nc, "options", None) or {}
-    secret = ""
-    if url is not None and (url.password or url.username):
-        secret = unquote(url.password or url.username or "")
     for name in ("password", "token"):
         value = options.get(name)
-        if not secret and isinstance(value, str):
-            secret = value
-    return hmac.new(_LABEL, secret.encode("utf-8"), hashlib.sha256).digest()
+        if isinstance(value, str) and value:
+            return _derive(value)
+    return _derive("")
 
 
 def _mac(key: bytes, purpose: str, data: bytes) -> bytes:
