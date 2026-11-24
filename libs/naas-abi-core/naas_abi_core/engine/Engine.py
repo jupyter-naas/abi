@@ -39,6 +39,7 @@ from naas_abi_core.engine.engine_loaders.EngineServiceLoader import EngineServic
 from naas_abi_core.engine.IEngine import IEngine
 from naas_abi_core.engine.ownership.ownership_service import Claim
 from naas_abi_core.module.Module import BaseModule, ModuleDependencies
+from naas_abi_core.services.iam.modules import set_platform_project
 
 
 class Engine(IEngine):
@@ -164,6 +165,12 @@ class Engine(IEngine):
         module_dependencies = self.__engine_module_loader.get_modules_dependencies(
             module_names
         )
+
+        # The project of the platform's own modules: what is sealed to the
+        # built-in IdP is its account's in this project only.
+        nats = self.__configuration.nats
+        if nats is not None and nats.discovery is not None:
+            set_platform_project(nats.discovery.project)
 
         # Before any backend opens: a second serving engine fails here, and so
         # does a deploy that would hand over with data on this host.

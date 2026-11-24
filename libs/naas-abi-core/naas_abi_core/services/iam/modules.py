@@ -58,6 +58,29 @@ RESERVED_MODULE_IDS = frozenset({"default", "naas_abi_core"})
 _RESERVED_PREFIXES = ("naas_abi_core.",)
 
 
+# The project the platform's own modules run in (``nats.discovery.project``):
+# the built-in IdP is ``module/<it>/idp``, and only that account holds what is
+# sealed to module ``idp`` (``Seal.module_id``, the secret endpoint's
+# ``is_idp``). The engine sets it when it loads its configuration.
+_platform_project = "default"
+
+
+def platform_project() -> str:
+    return _platform_project
+
+
+def set_platform_project(project: str) -> None:
+    global _platform_project
+    if not _PROJECT.match(project or ""):
+        raise ValueError(f"Invalid project {project!r}")
+    _platform_project = project
+
+
+def platform_module(name: str | None, module_id: str) -> bool:
+    """Whether ``name`` is the account of the platform's module ``module_id``."""
+    return parse_account(name) == (_platform_project, module_id)
+
+
 def reserved_module_id(module_id: str) -> bool:
     """Whether ``module_id`` names one of the core's own namespaces."""
     folded = module_id.lower()

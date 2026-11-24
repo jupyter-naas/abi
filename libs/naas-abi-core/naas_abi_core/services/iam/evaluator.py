@@ -296,16 +296,16 @@ def _narrowed(subject: Subject | None, action: str) -> Subject | None:
 
 def _owns(seal: Seal, ctx: CallContext) -> bool:
     """Whether the actor is the owner of ``seal``: the service account it names,
-    or the module account of the module it names."""
+    or the module account of the module it names in the platform's project
+    (``modules.platform_project``)."""
     if seal.owner in _names(ctx):
         return True
     principal = ctx.principal
     if seal.module_id is None or principal.kind != "service_account":
         return False
-    from naas_abi_core.services.iam.modules import parse_account
+    from naas_abi_core.services.iam.modules import platform_module
 
-    account = parse_account(principal.name)
-    return account is not None and account[1] == seal.module_id
+    return platform_module(principal.name, seal.module_id)
 
 
 def _names(ctx: CallContext) -> set[str]:

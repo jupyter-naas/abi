@@ -1113,10 +1113,11 @@ class Explanation:
 class Seal:
     """A resource pattern only ``owner`` (a service-account name) may ever reach.
 
-    ``module_id``: the module account of that id (``module/<project>/<id>``) owns
-    it too. The built-in IdP runs as a module, so its seals name module ``idp``
-    beside the built-in account of that name. Module ids are the admin's to hand
-    out: nothing else makes an account of that name.
+    ``module_id``: the module account of that id in the platform's project
+    (``module/<project>/<id>``, ``modules.platform_project``) owns it too. The
+    built-in IdP runs as a module, so its seals name module ``idp`` beside the
+    built-in account of that name; the same module id in another project owns
+    nothing sealed.
     """
 
     pattern: str
