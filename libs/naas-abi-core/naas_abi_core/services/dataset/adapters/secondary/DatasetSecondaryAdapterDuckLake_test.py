@@ -1208,3 +1208,41 @@ def test_postgres_catalog_clean_up_waits_out_the_grace(tmp_path, monkeypatch):
         assert adapter.clean_up()["files_deleted"] == scheduled
         assert _files(adapter, data_path)["scheduled"] == 0
         assert adapter.query("SELECT count(*) AS n FROM events").rows == [{"n": 103}]
+
+
+@pytest.mark.parametrize(
+    "statement",
+    [
+        "SELECT * FROM read_csv('{outside}')",
+        "SELECT * FROM '{outside}'",
+        "SELECT * FROM glob('{root}/*')",
+        "ATTACH '{root}/other.duckdb' AS other",
+        "COPY (SELECT 1) TO '{root}/written.csv'",
+        "INSTALL httpfs",
+        "SET enable_external_access = true",
+        "SET allowed_directories = ['/']",
+    ],
+)
+def test_reads_reach_no_file_outside_the_data_path(tmp_path, statement):
+    """A read connection runs SQL a caller wrote: DuckDB itself keeps it to the
+    catalog's data (finding B11 of #904), whatever the SQL allow-list misses."""
+    import duckdb
+
+    outside = tmp_path / "outside.csv"
+    outside.write_text("secret\nvalue\n")
+    adapter = _upserted_table(tmp_path)
+    snapshot = adapter.list_snapshots()[-1].snapshot_id
+    sql = statement.format(outside=outside, root=tmp_path)
+
+    with pytest.raises(duckdb.Error):
+        adapter.query(sql)
+    with pytest.raises(duckdb.Error):
+        adapter.query(sql, snapshot_id=snapshot)
+    with pytest.raises(duckdb.Error), adapter.query_stream(sql) as stream:
+        list(stream.rows)
+    assert not (tmp_path / "written.csv").exists()
+    # The catalog's own data is read as before, on the same connections.
+    assert len(_contents(adapter)) == 1006
+    assert (
+        len(adapter.query("SELECT id FROM messages", snapshot_id=snapshot).rows) == 1006
+    )

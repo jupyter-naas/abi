@@ -618,6 +618,11 @@ class DatasetSecondaryAdapterDuckLake(IDatasetPort):
                     connection = self._connect(snapshot_id=snapshot_id)
                 except Exception as exc:
                     raise DatasetSnapshotNotFoundError(snapshot_id) from exc
+                try:
+                    self._lock_down(connection)
+                except Exception:
+                    connection.close()
+                    raise
                 entry = (time.monotonic(), connection)
                 self._snapshot_connections[snapshot_id] = entry
             self._snapshot_connections.move_to_end(snapshot_id)
@@ -967,8 +972,41 @@ class DatasetSecondaryAdapterDuckLake(IDatasetPort):
             connection = self._read_connection
             if connection is None:
                 connection = self._connect()
+                try:
+                    self._lock_down(connection)
+                except Exception:
+                    connection.close()
+                    raise
                 self._read_connection = connection
             return connection
+
+    def _lock_down(self, con: Any) -> None:
+        """Keep a read connection, which runs SQL a caller wrote, to the
+        catalog's data: no file or URL outside ``data_path`` (no
+        ``read_csv('/etc/...')``, ``ATTACH``, ``COPY ... TO``), no extension to
+        install or load, and no setting to change back.
+
+        The SQL allow-list (``sql_references.py``) refuses such SQL first; this
+        is DuckDB's own barrier behind it. Called once the catalog is attached
+        and the extensions are loaded: the catalog's own files stay readable,
+        and DuckDB still spills to its temporary directory. Write connections
+        run the adapter's own statements and stage files elsewhere: they are
+        not locked.
+        """
+        allowed = [self._data_path]
+        if not _is_s3_data_path(self._data_path):
+            absolute = str(Path(self._data_path).resolve()).rstrip("/") + "/"
+            if absolute not in allowed:
+                allowed.append(absolute)
+        # The secret manager reads its directory on first use: open it now.
+        con.execute("SELECT count(*) FROM duckdb_secrets()").fetchall()
+        con.execute(
+            "SET allowed_directories = ["
+            + ", ".join(self._sql_string(path) for path in allowed)
+            + "]"
+        )
+        con.execute("SET enable_external_access = false")
+        con.execute("SET lock_configuration = true")
 
     def _read(self, operation: Callable[[Any], _T]) -> _T:
         """Run a read-only ``operation`` against the shared read connection.

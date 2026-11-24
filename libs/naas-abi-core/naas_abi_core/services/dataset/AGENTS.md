@@ -284,12 +284,20 @@ in the adapter.
   dataset skips only the per-dataset checks, as a file read reads no dataset.
 * `QueryUnchecked` (admin, on `catalog/-`) skips the SQL check, for SQL the
   check cannot vouch for: catalog maintenance (`DESCRIBE`, `ALTER`,
-  `CALL ducklake_*`, `duckdb_tables()`) and, with it, DuckDB's file-reading
-  functions on the engine host. The engine holds it through its grant;
-  `builtin.api` denies it, so neither a Nexus user (through `api`) nor a remote
-  module (the default manifest carries the same Deny) reads files on the engine
-  host. A policy allowing `dataset:*` on `*` allows reading those files: only
-  platform-level grants should say so.
+  `CALL ducklake_*`, `duckdb_tables()`). The engine holds it through its grant;
+  `builtin.api` denies it, and so does a remote module's default manifest. A
+  policy allowing `dataset:*` on `*` allows it: only platform-level grants
+  should say so. Even then, DuckDB reads no file outside `data_path` (below).
+* Read connections are locked down (`_lock_down` in the DuckLake adapter, #921):
+  once the catalog is attached and the extensions loaded, each read and
+  snapshot connection sets `allowed_directories` to `data_path`,
+  `enable_external_access = false` and `lock_configuration = true`. A file or
+  URL outside `data_path` (`read_csv('/etc/...')`, `FROM '/path'`, `glob`,
+  `ATTACH`, `COPY ... TO`), `INSTALL` / `LOAD` and changing a setting back fail
+  with a DuckDB error, whatever SQL reached the connection: the SQL check above
+  is the first barrier, DuckDB the second. DuckDB still spills to its temporary
+  directory. Write connections run the adapter's own statements and stage rows
+  in a temporary directory: they are not locked.
 * A module that owns tables in the catalog (the X module's) runs its own
   maintenance through `catalog_maintenance(dataset)` (`CatalogMaintenance.py`,
   typed to a dataset): each call on the dataset it wraps runs as the engine, and
@@ -306,6 +314,27 @@ in the adapter.
   comes from a backend (DuckDB, pyarrow), may name paths or connection strings,
   and is an internal error: logged, never sent.
 * `list` keeps the datasets the caller may list.
+
+## Decision: datasets are platform-level and shared across organizations
+
+The dataset service is global: a namespace belongs to no workspace or
+organization, and Nexus places `dataset/<namespace>/<name>` on the platform
+(`abi:nexus:dataset/...`, `services/iam/catalog/datasets.py` in Nexus). Every
+workspace viewer and member may ask for the platform's datasets
+(`ListDatasets`, `GetDataset`, `PreviewDataset`, `QueryDataset`, through the
+roles' platform companions); the kernel answers with the namespaces the
+deployment shares (`shared_dataset_namespaces`) and no other.
+
+Consequences:
+
+- A dataset in a shared namespace is readable by the members of every
+  organization of the deployment, by design: put only data meant for all of
+  them there. Data of one organization belongs in a namespace the deployment
+  does not share, or in a store scoped to the organization.
+- A policy that denies `dataset/<namespace>` hides it from every workspace;
+  nothing narrows a namespace to some organizations.
+- Writes never come from Nexus users: modules and the engine write, each in the
+  namespaces their grants name (a module's `default` is its own).
 
 ## Tests
 
