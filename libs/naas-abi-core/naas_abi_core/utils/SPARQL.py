@@ -1,13 +1,21 @@
-
 import rdflib
 from rdflib import DCTERMS, OWL, RDF, RDFS, XSD, Graph, URIRef, query
 
 from naas_abi_core import logger
-from naas_abi_core.services.triple_store.TripleStorePorts import ITripleStoreService
+from naas_abi_core.services.triple_store.TripleStorePorts import (
+    ITripleStoreService,
+    iri_n3,
+)
 from naas_abi_core.utils.Graph import ABI, BFO, CCO
+from naas_abi_core.utils.SPARQLTemplate import escape_literal
 
 
 class SPARQLUtils:
+    """Queries over the triple store built from IRIs and identifiers a caller
+    (often a model's tool call) supplies. Every IRI goes through ``iri_n3`` and
+    every literal through ``escape_literal``: a name that is no IRI raises
+    ``Exceptions.InvalidRequest`` before any query runs."""
+
     __triple_store_service: ITripleStoreService
 
     def __init__(self, triple_store_service: ITripleStoreService):
@@ -54,7 +62,7 @@ class SPARQLUtils:
             PREFIX owl: <http://www.w3.org/2002/07/owl#>
             SELECT ?type
             WHERE {{
-                <{uri}> rdf:type ?type .
+                {iri_n3(uri)} rdf:type ?type .
                 FILTER(?type != owl:NamedIndividual)
             }}
             LIMIT 1
@@ -87,7 +95,7 @@ class SPARQLUtils:
             PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
             SELECT ?label
             WHERE {{
-                <{uri}> rdfs:label ?label .
+                {iri_n3(uri)} rdfs:label ?label .
             }}
             LIMIT 1
         """
@@ -124,7 +132,7 @@ class SPARQLUtils:
         sparql_query = f"""
             SELECT ?s
             WHERE {{
-                ?s <{type!s}> "{identifier}" .
+                ?s {iri_n3(type)} "{escape_literal(identifier)}" .
             }}
             LIMIT 1
         """
@@ -161,11 +169,12 @@ class SPARQLUtils:
         Returns:
             dict[str, URIRef]: Dictionary mapping identifiers to their URIs
         """
+        class_pattern = f"?s a {iri_n3(class_uri)} ." if class_uri else ""
         sparql_query = f"""
             SELECT ?s ?id
             WHERE {{
-                ?s <{property_uri!s}> ?id .
-                {f"?s a <{class_uri!s}> ." if class_uri else ""}
+                ?s {iri_n3(property_uri)} ?id .
+                {class_pattern}
             }}
         """
         try:
@@ -208,18 +217,19 @@ class SPARQLUtils:
         construct_clauses = []
         where_clauses = []
 
+        subject = iri_n3(uri)
         # Add patterns for each depth level
         for i in range(depth):
             if i == 0:
-                construct_clauses.append(f"<{uri!s}> ?p{i} ?o{i} .")
-                where_clauses.append(f"<{uri!s}> ?p{i} ?o{i} .")
+                construct_clauses.append(f"{subject} ?p{i} ?o{i} .")
+                where_clauses.append(f"{subject} ?p{i} ?o{i} .")
             else:
                 construct_clauses.append(f"?o{i - 1} ?p{i} ?o{i} .")
                 where_clauses.append(
                     f"OPTIONAL {{ ?o{i - 1} ?p{i} ?o{i} . FILTER(isURI(?o{i - 1})) }}"
                 )
 
-        values = " ".join(f"<{graph_name}>" for graph_name in graph_names)
+        values = " ".join(iri_n3(graph_name) for graph_name in graph_names)
 
         sparql_query = f"""
             PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
