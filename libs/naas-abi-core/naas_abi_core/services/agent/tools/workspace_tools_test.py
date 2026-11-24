@@ -170,6 +170,7 @@ def _turn_of(thread: str):  # type: ignore[no-untyped-def]
     channel = ctx.run(
         bind_turn, user_id="u1", thread_id=thread, user_message="", channel=True
     )
+    assert channel is not None
     channel.store = PendingConfirmations()
     return ctx, channel
 
