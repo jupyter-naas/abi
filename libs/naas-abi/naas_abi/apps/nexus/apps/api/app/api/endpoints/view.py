@@ -9,7 +9,10 @@ from naas_abi.apps.nexus.apps.api.app.api.endpoints.auth import (
 )
 from naas_abi.apps.nexus.apps.api.app.api.endpoints.graph import GraphData, GraphEdge, GraphNode
 from naas_abi.apps.nexus.apps.api.app.core.database import get_db
-from naas_abi.apps.nexus.apps.api.app.services.graph.graph__schema import GraphAccessError
+from naas_abi.apps.nexus.apps.api.app.services.graph.graph__schema import (
+    GraphAccessError,
+    GraphQuerySpecError,
+)
 from naas_abi.apps.nexus.apps.api.app.services.iam import authz
 from naas_abi.apps.nexus.apps.api.app.services.iam.guards import declares, guard
 from naas_abi.apps.nexus.apps.api.app.services.view.service import (
@@ -193,6 +196,8 @@ async def list_graph_filter_options(
             predicate_uri=predicate_uri,
             object_uri=object_uri,
         )
+    except GraphQuerySpecError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     except GraphAccessError as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
     except ViewServiceUnavailableError as exc:
@@ -218,6 +223,8 @@ async def preview_graph_filters(
             filters=[item.model_dump() for item in payload.filters],
             limit=payload.limit,
         )
+    except GraphQuerySpecError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     except GraphAccessError as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
     except ViewServiceUnavailableError as exc:

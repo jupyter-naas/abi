@@ -105,3 +105,22 @@ class PreviewTest(unittest.IsolatedAsyncioTestCase):
             )
         # The synchronous store never runs on the event loop's thread.
         self.assertNotIn(threading.get_ident(), self.threads)
+
+
+class FilterIriTest(PreviewTest):
+    async def test_a_filter_iri_cannot_close_itself(self):
+        from naas_abi.apps.nexus.apps.api.app.services.graph.graph__schema import (
+            GraphQuerySpecError,
+        )
+
+        # rdflib expands \u003E to ">" before parsing: the filter would end
+        # there and "|| true" would match every triple.
+        evil = "http://a\\u003E\t||\ttrue\t||\t?s\t=\t<http://b"
+        with self.assertRaises(GraphQuerySpecError):
+            await self.service.preview_graph_filters(
+                graph_names=[ALPHA, REF], filters=[{"subject_uri": evil}], limit=10
+            )
+        with self.assertRaises(GraphQuerySpecError):
+            await self.service.list_graph_filter_options(
+                graph_names=[ALPHA, REF], subject_uri=evil
+            )

@@ -80,9 +80,10 @@ def _sparql_iri(value: str | None) -> str | None:
     candidate = value.strip()
     if not candidate:
         return None
-    if any(char in candidate for char in ("<", ">", '"', "'", " ")):
-        return None
-    return f"<{candidate}>"
+    # The shared check (GraphQuerySpecError): a backslash would let rdflib,
+    # which expands \uXXXX escapes before parsing, read "\u003E" as the end
+    # of the IRI (finding B10 of #904).
+    return sparql_iri(candidate)
 
 
 def _label_from_iri(iri: str) -> str:
