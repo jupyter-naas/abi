@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import re
@@ -47,6 +48,7 @@ from naas_abi.apps.nexus.apps.api.app.services.provider_runtime import (
 )
 from naas_abi.apps.nexus.apps.api.app.services.secrets_crypto import decrypt_secret_value
 from naas_abi.apps.nexus.apps.api.app.services.skills.service import SkillService
+from naas_abi_core.services.agent.thread_owners import adopt_agent_thread
 
 
 class ProviderNotConfiguredError(ValueError):
@@ -591,12 +593,16 @@ class ChatService:
         auth_adapter: AuthPersistencePort | None = None,
         skills_service: SkillService | None = None,
         skill_access: Callable[[str, str, list], Awaitable[list]] | None = None,
+        agent_memory: Callable[[str], None] | None = None,
     ):
         self.adapter = adapter
         self.auth_adapter = auth_adapter
         self.skills_service = skills_service
         # Which of the listed skills the turn's user may use (IAM by default).
         self.skill_access = skill_access or self._usable_skills
+        # Binds a conversation's agent memory thread to the caller (the engine's
+        # by default): blocking, run in a worker thread with the request's context.
+        self.agent_memory = agent_memory or (lambda thread_id: adopt_agent_thread(thread_id))
 
     async def build_system_prompt(
         self,
@@ -1068,6 +1074,10 @@ class ChatService:
                         agent=agent,
                         now=now,
                     )
+                # The user's own conversation, from before this request: its agent
+                # memory, if stored before threads had owners, is theirs. A
+                # conversation created below with a client-chosen id adopts nothing.
+                await asyncio.to_thread(self.agent_memory, row.id)
                 return row.id
 
             existing_conversation = await self.adapter.get_conversation_by_id(conversation_id)

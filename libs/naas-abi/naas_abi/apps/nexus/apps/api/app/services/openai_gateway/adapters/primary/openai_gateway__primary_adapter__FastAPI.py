@@ -16,6 +16,7 @@ translation layer is unit-testable without running a real agent.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import time
@@ -317,10 +318,14 @@ async def _sse(
     yield "data: [DONE]\n\n"
 
 
-# A hidden chat-id marker embedded in each assistant reply. The client (Continue)
+# A hidden chat-id marker appended to each assistant reply. The client (Continue)
 # resends prior assistant messages verbatim, so the id round-trips back to us; the
 # markdown renderer hides the HTML comment from the user.
-_CHAT_MARKER_RE = re.compile(r"<!--\s*abi-chat:([0-9a-f]{8,})\s*-->")
+_CHAT_MARKER_RE = re.compile(r"<!--\s*abi-chat:([0-9a-f]{32})\s*-->")
+# Only where the server puts it: last in an assistant message. A marker anywhere
+# else (a page the agent quoted, text a model was steered into writing) is not
+# the conversation's.
+_SERVER_MARKER_RE = re.compile(r"<!--\s*abi-chat:([0-9a-f]{32})\s*-->\s*\Z")
 
 
 def _chat_marker(chat_id: str) -> str:
@@ -328,21 +333,30 @@ def _chat_marker(chat_id: str) -> str:
 
 
 def _resolve_chat_id(messages: list[ChatMessage]) -> str:
-    """The conversation id, recovered from the marker embedded in a prior reply,
-    or a fresh one for a new conversation.
+    """The conversation id the server appended to the latest reply, or a fresh
+    one for a new conversation.
 
     OpenAI chat-completions requests are stateless and carry no conversation id, so
-    we mint one on the first turn and hide it in the reply as an HTML comment. The
-    client resends that reply in the history, so on later turns we read it back and
-    reuse it as the agent's checkpointer thread — giving each conversation stable,
-    collision-free memory, while a brand-new chat (no marker) starts fresh.
+    we mint one on the first turn and append it to the reply as an HTML comment. The
+    client resends that reply in the history, so on later turns we read it back. The
+    id is client data: it names a conversation of the caller only (``_thread_of``).
     """
-    for m in messages:
+    for m in reversed(messages):
         if m.role == "assistant" and m.content:
-            match = _CHAT_MARKER_RE.search(m.content)
+            match = _SERVER_MARKER_RE.search(m.content)
             if match:
                 return match.group(1)
     return uuid.uuid4().hex
+
+
+def _thread_of(user_id: str, chat_id: str) -> str:
+    """The agent memory thread of ``user_id``'s chat ``chat_id``.
+
+    Derived from the caller, so a chat id sent by anyone else (copied from a
+    reply, guessed, planted) names a thread of their own, never this user's.
+    """
+    digest = hashlib.sha256(f"{user_id}\0{chat_id}".encode()).hexdigest()
+    return f"openai-{digest}"
 
 
 async def _sidecar_of(user_id: str, sidecar_base: str) -> tuple[str | None, str | None]:
@@ -455,9 +469,9 @@ async def chat_completions(
     processes = await usable_process_scopes(current_user, where)
     completion_id = f"chatcmpl-{uuid.uuid4().hex}"
     # Stable per-conversation thread id (recovered from / embedded in the reply)
-    # so follow-up turns keep the agent's checkpointer memory.
+    # so follow-up turns keep the agent's checkpointer memory; the caller's own.
     chat_id = _resolve_chat_id(body.messages)
-    thread_id = f"openai-{chat_id}"
+    thread_id = _thread_of(str(current_user.id), chat_id)
     marker = f"\n\n{_chat_marker(chat_id)}"
     ws_base, ws_secret = await _workspace_target(request)
     preamble = _user_context_preamble(current_user, body.messages)

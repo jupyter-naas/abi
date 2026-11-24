@@ -1591,3 +1591,107 @@ async def test_build_user_context_addendum_empty_when_lookup_fails() -> None:
     )
 
     assert addendum == ""
+
+
+# --- agent memory: a conversation the user already owned adopts its thread ---------------
+
+
+def _own_conversation(now: datetime, user_id: str = "user-1") -> ChatConversationRecord:
+    return ChatConversationRecord(
+        id="conv-1",
+        workspace_id="ws-1",
+        user_id=user_id,
+        title="Title",
+        agent="aia",
+        created_at=now,
+        updated_at=now,
+    )
+
+
+@pytest.mark.asyncio
+async def test_continuing_ones_own_conversation_adopts_its_agent_memory() -> None:
+    """A thread stored before memory had owners is nobody's until Nexus, which
+    authorized the conversation as the user's, adopts it for them."""
+    now = datetime.now()
+    adopted: list[str] = []
+    adapter = SimpleNamespace(
+        get_conversation_by_id_for_user=AsyncMock(return_value=_own_conversation(now)),
+        update_conversation_agent=AsyncMock(),
+    )
+    service = ChatService(adapter=adapter, agent_memory=adopted.append)
+
+    await service.get_or_create_conversation(
+        conversation_id="conv-1",
+        workspace_id="ws-1",
+        user_id="user-1",
+        request_message="hello",
+        agent="aia",
+        now=now,
+    )
+
+    assert adopted == ["conv-1"]
+
+
+@pytest.mark.asyncio
+async def test_a_conversation_created_now_adopts_no_stored_memory() -> None:
+    """A client may name the id of a conversation it creates: that id must not
+    adopt a thread stored under it before (an old gateway chat, a shared default)."""
+    now = datetime.now()
+    adopted: list[str] = []
+    adapter = SimpleNamespace(
+        get_conversation_by_id_for_user=AsyncMock(return_value=None),
+        get_conversation_by_id=AsyncMock(return_value=None),
+        create_conversation=AsyncMock(return_value=_own_conversation(now)),
+    )
+    service = ChatService(adapter=adapter, agent_memory=adopted.append)
+
+    conversation_id = await service.get_or_create_conversation(
+        conversation_id="openai-legacy",
+        workspace_id="ws-1",
+        user_id="user-1",
+        request_message="hello",
+        agent="aia",
+        now=now,
+    )
+
+    assert conversation_id == "openai-legacy"
+    assert adopted == []
+
+
+@pytest.mark.asyncio
+async def test_by_default_the_engine_memory_adopts_the_thread(monkeypatch) -> None:
+    from naas_abi.apps.nexus.apps.api.app.services.chat import service as chat_service
+    from naas_abi_core.engine.call_context import call_subject
+
+    now = datetime.now()
+    seen: list[tuple[str, str | None]] = []
+    monkeypatch.setattr(
+        chat_service,
+        "adopt_agent_thread",
+        lambda thread_id: seen.append((thread_id, call_subject())),
+    )
+    adapter = SimpleNamespace(
+        get_conversation_by_id_for_user=AsyncMock(return_value=_own_conversation(now)),
+        update_conversation_agent=AsyncMock(),
+    )
+    from naas_abi_core.engine.call_context import (
+        CallContext,
+        service_account,
+        use_call_context,
+        user,
+    )
+
+    with use_call_context(
+        CallContext(principal=service_account("api"), on_behalf_of=user("user-1"))
+    ):
+        await ChatService(adapter=adapter).get_or_create_conversation(
+            conversation_id="conv-1",
+            workspace_id="ws-1",
+            user_id="user-1",
+            request_message="hello",
+            agent="aia",
+            now=now,
+        )
+
+    # In a worker thread, as the request's user.
+    assert seen == [("conv-1", "user-1")]
