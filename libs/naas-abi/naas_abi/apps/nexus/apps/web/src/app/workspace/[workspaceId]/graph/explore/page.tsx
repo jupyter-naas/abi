@@ -52,6 +52,7 @@ import {
 import { serializeTriples, type TripleExportFormat } from '@/lib/triples-export';
 import { SparqlQueryPreview } from '@/components/graph/SparqlQueryPreview';
 import { authFetch } from '@/stores/auth';
+import { quoteCsvField } from '@/lib/csv-field';
 import {
   useKnowledgeGraphStore,
   type DiscoveryViewState,
@@ -2769,10 +2770,8 @@ function exportFlatTableToCsv(
   const { encoding, separator, decimal } = options;
   const applyDecimal = (v: string) =>
     decimal === '.' ? v : v.replace(/(?<=\d)\.(?=\d)/g, decimal);
-  const escape = (v: string) => {
-    const val = applyDecimal((v ?? '').replace(/"/g, '""'));
-    return `"${val}"`;
-  };
+  // Quoted, and never read as a formula by a spreadsheet (#904, G6).
+  const escape = (v: string) => quoteCsvField(applyDecimal(v ?? ''));
   const header = columns.map((c) => escape(c.label)).join(separator);
   const lines  = rows.map((row) => columns.map((c) => escape(row[c.id] ?? '')).join(separator));
   let content  = [header, ...lines].join('\n');

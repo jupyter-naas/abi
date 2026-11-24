@@ -1,7 +1,4 @@
-/** Escape one field per RFC 4180. */
-function escapeCsvField(value: string): string {
-  return /[",\r\n]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value;
-}
+import { escapeCsvField } from '@/lib/csv-field';
 
 function escapeXml(value: string): string {
   return value
@@ -31,9 +28,9 @@ function userValues(row: UsersExportRow): string[] {
 
 const USERS_COLUMN_WIDTHS = [24, 32, 12, 48];
 
-/** Any table as CSV (RFC 4180). */
+/** Any table as CSV (RFC 4180), no field read as a formula (`lib/csv-field.ts`). */
 export function tableToCsv(headers: readonly string[], rows: readonly (readonly string[])[]): string {
-  return [headers, ...rows].map((values) => values.map(escapeCsvField).join(',')).join('\r\n');
+  return [headers, ...rows].map((values) => values.map((value) => escapeCsvField(value)).join(',')).join('\r\n');
 }
 
 /** One row per user. Groups are joined with "; " so Excel keeps them in one cell. */

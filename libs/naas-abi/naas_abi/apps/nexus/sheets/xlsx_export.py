@@ -5,6 +5,15 @@ import re
 
 from naas_abi.apps.nexus.sheets.model import SheetWorkbook
 
+# Functions that reach outside the workbook when Excel (or LibreOffice, Google Sheets)
+# opens it: web requests, links that carry cell data, external programs and add-ins.
+_EXTERNAL_FUNCTION = re.compile(
+    r"\b(?:WEBSERVICE|FILTERXML|HYPERLINK|IMPORT(?:XML|DATA|HTML|FEED|RANGE)|IMAGE"
+    r"|CALL|REGISTER(?:\.ID)?|RTD|EXEC|DDE(?:AUTO)?|SQL\.REQUEST)\s*\(",
+    re.IGNORECASE,
+)
+_STRING_LITERAL = re.compile(r'"(?:[^"]|"")*"')
+
 _PCT_HEADER = re.compile(r"%|percent|margin|ratio|variance\s*%", re.IGNORECASE)
 _MONEY_HEADER = re.compile(
     r"eur|usd|cash|amount|revenue|cogs|opex|payroll|budget|actual|inflow|outflow|cost",
@@ -23,8 +32,26 @@ def _header_format(header: str) -> str | None:
     return None
 
 
+def is_external_formula(value: object) -> bool:
+    """Whether ``value`` is a formula that reaches outside the workbook.
+
+    A call to a function of ``_EXTERNAL_FUNCTION``, or a DDE link (``=cmd|' /C calc'!A0``:
+    a ``|`` outside a string literal). A workbook is edited by its workspace's members
+    and by agents reading untrusted content, so such a formula would run on the machine
+    of whoever opens the export (#904, G6).
+    """
+    if not isinstance(value, str) or not value.strip().startswith("="):
+        return False
+    code = _STRING_LITERAL.sub('""', value)
+    return "|" in code or bool(_EXTERNAL_FUNCTION.search(code))
+
+
 def workbook_to_xlsx_bytes(workbook: SheetWorkbook) -> bytes:
-    """Export the live model to XLSX, preserving ``=`` formula strings."""
+    """Export the live model to XLSX, preserving ``=`` formula strings.
+
+    A formula that reaches outside the workbook (``is_external_formula``) is written
+    as text: Excel shows it and never evaluates it.
+    """
     try:
         import openpyxl
         from openpyxl.styles import Font, PatternFill
@@ -57,10 +84,16 @@ def workbook_to_xlsx_bytes(workbook: SheetWorkbook) -> bytes:
         for r_idx, row in enumerate(tab.rows, start=1):
             for c_idx, value in enumerate(row, start=1):
                 cell = ws.cell(row=r_idx, column=c_idx, value=value)
+                if is_external_formula(value):
+                    cell.data_type = "s"
                 if r_idx == 1:
                     cell.font = header_font
                     continue
-                is_formula = isinstance(value, str) and value.strip().startswith("=")
+                is_formula = (
+                    isinstance(value, str)
+                    and value.strip().startswith("=")
+                    and not is_external_formula(value)
+                )
                 is_input = (
                     not is_formula
                     and isinstance(value, (int, float))

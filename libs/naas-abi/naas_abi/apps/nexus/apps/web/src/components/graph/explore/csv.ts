@@ -1,12 +1,8 @@
 // CSV serialization + download for the Explore results table.
 
 import type { ColumnMeta, Row } from '@/lib/graph-query/types'
+import { escapeCsvField } from '@/lib/csv-field'
 import { formatCell } from './format'
-
-/** Escape one field per RFC 4180: quote it when it contains a delimiter, quote or newline. */
-function escapeCsvField(value: string): string {
-  return /[",\r\n]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value
-}
 
 /**
  * Serialize the result table to CSV text — one header row, then one row per result row.
