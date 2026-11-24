@@ -618,6 +618,8 @@ services:
       - ABI_IDP_CLIENT_ID=abi
       - ABI_IDP_CLIENT_SECRET=${ABI_IDP_CLIENT_SECRET:?run abi deploy local}
       - ABI_IDP_REDIRECT_URIS=${NEXUS_API_URL}/api/auth/oidc/callback
+      # Where Nexus's sign-out returns (its frontend_url), matched exactly.
+      - ABI_IDP_POST_LOGOUT_REDIRECT_URIS=https://${PUBLIC_WEB_HOST}/auth/login
       - LOG_LEVEL=${LOG_LEVEL:-INFO}
     depends_on:
       abi:

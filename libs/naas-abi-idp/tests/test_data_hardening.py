@@ -29,9 +29,9 @@ from naas_abi_idp.service import _challenge_id, _requester, normalize_email
         "a[b]@example.com",
         '"a b"@example.com',
         "a\\b@example.com",
-        "a​@example.com",
-        "a@exa​mple.com",
-        "a@example.com​",
+        "a\u200b@example.com",
+        "a@exa\u200bmple.com",
+        "a@example.com\u200b",
         "été@example.com",
         "a@exa_mple.com",
         "a@-example.com",
@@ -75,7 +75,12 @@ def test_a_valid_address_is_stored_in_one_ascii_form(good, stored):
 
 @pytest.mark.parametrize(
     "uri",
-    ["http://app.example/cb", "http://10.0.0.5/cb", "ftp://localhost/cb", "https://a/cb#x"],
+    [
+        "http://app.example/cb",
+        "http://10.0.0.5/cb",
+        "ftp://localhost/cb",
+        "https://a/cb#x",
+    ],
 )
 def test_a_configured_redirect_uri_is_https_off_localhost(uri):
     with pytest.raises(ValueError):
@@ -103,7 +108,11 @@ def test_the_environment_seeds_checked_uris():
     assert config.clients[0].post_logout_redirect_uris == [
         "https://web.example/auth/login"
     ]
-    for uri in ("http://localhost:3000/cb", "http://127.0.0.1:3000/cb", "http://[::1]:3/cb"):
+    for uri in (
+        "http://localhost:3000/cb",
+        "http://127.0.0.1:3000/cb",
+        "http://[::1]:3/cb",
+    ):
         ClientConfiguration(client_id="x", redirect_uris=[uri])
 
 
@@ -139,7 +148,9 @@ def test_the_code_key_rotates_and_a_code_of_the_old_key_still_opens(
     late = mailer.last_code("alice@example.com")
     second, _ = service.keys.code_key()
     assert second != first
-    assert service.verify_code("alice@example.com", early, "192.0.2.1", requester="early")
+    assert service.verify_code(
+        "alice@example.com", early, "192.0.2.1", requester="early"
+    )
     service.request_code("alice@example.com", "192.0.2.2", requester="late")
     late = mailer.last_code("alice@example.com")
     clock.advance(config.code_ttl_seconds + 1)

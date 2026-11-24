@@ -19,7 +19,7 @@ from support import (
 
 from naas_abi_idp.adapters.memory import MemoryDocumentStore
 from naas_abi_idp.limits import RateLimiter
-from naas_abi_idp.models import AUTH_REQUESTS
+from naas_abi_idp.models import AUTH_REQUESTS, COLLECTIONS
 from naas_abi_idp.ports import InvalidCode, RateLimited
 from naas_abi_idp.secrets_hash import hash_secret
 from naas_abi_idp.service import client_key
@@ -192,6 +192,8 @@ class _Busy(MemoryDocumentStore):
 
 def test_a_busy_shared_counter_does_not_refuse_when_told_so(clock):
     store = _Busy()
+    for spec in COLLECTIONS:
+        store.ensure(spec)
     limiter = RateLimiter(store, 300, clock)
     limiter.consume("k", 5)  # creates the counter
     with pytest.raises(RateLimited):
@@ -220,9 +222,7 @@ def test_the_client_budget_does_not_tell_registered_addresses_apart(service):
     assert known[0] == 303
 
 
-def test_a_registered_and_an_unknown_address_cost_a_guess_the_same(
-    service, mailer
-):
+def test_a_registered_and_an_unknown_address_cost_a_guess_the_same(service, mailer):
     from test_service import _CountingStore
 
     from naas_abi_idp.adapters.memory import MemorySecretStore
@@ -341,7 +341,9 @@ def test_authorize_past_its_budget_is_refused_and_writes_nothing(service):
     assert "abi_idp_login" not in refused.headers.get("set-cookie", "")
     assert auth_requests(service) == before
     # Another client is not refused.
-    assert start(at(service, "203.0.113.71"), authorize_params(Pkce())).status_code == 200
+    assert (
+        start(at(service, "203.0.113.71"), authorize_params(Pkce())).status_code == 200
+    )
 
 
 def test_a_cross_site_authorize_sends_no_mail_and_shows_the_filled_form(

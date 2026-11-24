@@ -52,6 +52,16 @@ class AdminAPI:
             Route("/users/{user_id}", self.user, methods=["GET", "PATCH", "DELETE"]),
             Route("/users/{user_id}/disable", self.disable, methods=["POST"]),
             Route("/users/{user_id}/enable", self.enable, methods=["POST"]),
+            Route(
+                "/users/{user_id}/sessions",
+                self.sessions,
+                methods=["GET", "DELETE"],
+            ),
+            Route(
+                "/users/{user_id}/sessions/{session_id}",
+                self.session,
+                methods=["DELETE"],
+            ),
             Route("/groups", self.groups, methods=["GET", "POST"]),
             Route("/groups/{group}", self.group, methods=["DELETE"]),
             Route(
@@ -143,6 +153,29 @@ class AdminAPI:
             ).public(),
         )
 
+    async def sessions(self, request: Request) -> Response:
+        """The user's provider sessions (``GET``), or end them all (``DELETE``)."""
+        user_id = request.path_params["user_id"]
+
+        def run() -> Any:
+            self.service.get_user(user_id)  # 404 for nobody
+            if request.method == "DELETE":
+                self.service.end_user_sessions(user_id)
+                return 204, None
+            return {"sessions": self.service.list_sessions(user_id)}
+
+        return await self._run(request, run)
+
+    async def session(self, request: Request) -> Response:
+        user_id = request.path_params["user_id"]
+
+        def end() -> Any:
+            self.service.get_user(user_id)
+            self.service.end_user_session(user_id, request.path_params["session_id"])
+            return 204, None
+
+        return await self._run(request, end)
+
     async def groups(self, request: Request) -> Response:
         if request.method == "GET":
             return await self._run(
@@ -194,6 +227,7 @@ class AdminAPI:
                 grant_types=_list(body, "grant_types") or ["client_credentials"],
                 scopes=_list(body, "scopes"),
                 confidential=_flag(body, "confidential", True),
+                post_logout_redirect_uris=_list(body, "post_logout_redirect_uris"),
             )
             # The secret is shown once: only its hash is kept.
             return 201, {**client.public(), "client_secret": secret}

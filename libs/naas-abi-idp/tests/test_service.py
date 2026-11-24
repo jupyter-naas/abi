@@ -101,7 +101,9 @@ def test_a_wrong_guess_counts_against_every_live_code_of_its_sign_in(service, ma
         wrong(service, "alice@example.com")
     service.request_code("alice@example.com", None)  # a second live code
     second = mailer.last_code("alice@example.com")
-    wrong(service, "alice@example.com")  # the first code's last guess, the second's first
+    wrong(
+        service, "alice@example.com"
+    )  # the first code's last guess, the second's first
     with pytest.raises(InvalidCode):
         service.verify_code("alice@example.com", first, None)  # void
     assert service.verify_code("alice@example.com", second, None)
@@ -169,7 +171,11 @@ def _live_codes(service, email):
     from naas_abi_idp.service import _challenge_id
 
     doc = service.store.get(CHALLENGES, _challenge_id(email))
-    return 0 if doc is None else sum(1 for c in doc.data["codes"] if c["exp"] > service.clock())
+    return (
+        0
+        if doc is None
+        else sum(1 for c in doc.data["codes"] if c["exp"] > service.clock())
+    )
 
 
 def test_sign_in_codes_keep_a_bounded_budget_across_windows(service, mailer, clock):
@@ -211,7 +217,9 @@ def test_one_client_keeps_to_its_own_daily_budget(service, mailer, clock):
         service.verify_code("alice@example.com", code, None)
     clock.advance(config.failure_window_seconds)
     service.request_code("alice@example.com", None)
-    assert service.verify_code("alice@example.com", mailer.last_code("alice@example.com"), None)
+    assert service.verify_code(
+        "alice@example.com", mailer.last_code("alice@example.com"), None
+    )
 
 
 def test_an_address_keeps_signing_in_after_others_fail(service, mailer, clock):
@@ -230,12 +238,16 @@ def test_an_address_keeps_signing_in_after_others_fail(service, mailer, clock):
             pass  # the address's mails of the window: a short wait, not a lock
         for _ in range(config.max_failures + 2):
             try:
-                service.verify_code("owner@example.com", "00000000", ip, requester=login)
+                service.verify_code(
+                    "owner@example.com", "00000000", ip, requester=login
+                )
             except (InvalidCode, RateLimited):
                 pass
             # A stranger who somehow had the owner's code still could not use it.
             with pytest.raises((InvalidCode, RateLimited)):
-                service.verify_code("owner@example.com", owner_code, ip, requester=login)
+                service.verify_code(
+                    "owner@example.com", owner_code, ip, requester=login
+                )
     user = service.verify_code(
         "owner@example.com", owner_code, "198.51.100.7", requester="owner-login"
     )
@@ -261,12 +273,19 @@ def test_past_the_address_total_each_code_keeps_one_guess(service, mailer):
     service.request_code("alice@example.com", "198.51.100.1", requester="login")
     code = mailer.last_code("alice@example.com")
     with pytest.raises(InvalidCode):
-        service.verify_code("alice@example.com", "00000000", "198.51.100.1", requester="login")
+        service.verify_code(
+            "alice@example.com", "00000000", "198.51.100.1", requester="login"
+        )
     with pytest.raises(InvalidCode):  # its one guess is spent
-        service.verify_code("alice@example.com", code, "198.51.100.1", requester="login")
+        service.verify_code(
+            "alice@example.com", code, "198.51.100.1", requester="login"
+        )
     service.request_code("alice@example.com", "198.51.100.1", requester="login")
     assert service.verify_code(
-        "alice@example.com", mailer.last_code("alice@example.com"), "198.51.100.1", requester="login"
+        "alice@example.com",
+        mailer.last_code("alice@example.com"),
+        "198.51.100.1",
+        requester="login",
     )
 
 
@@ -517,13 +536,13 @@ def test_a_shared_client_address_is_not_locked_out_by_ordinary_sign_ins(service)
         assert service.request_code(f"user{i}@example.com", "10.9.9.9") is True
 
 
-def test_only_failures_spend_the_tight_client_budget_and_requests_a_loose_one(service):
+def test_code_requests_spend_one_loose_client_budget_registered_or_not(service):
+    """An unregistered address costs the client what a registered one does: a
+    tighter budget for it alone would tell them apart (audit #904, D2)."""
     config = service.configuration
     config.rate_limit_email_sends = 100
-    for i in range(config.rate_limit_ip_attempts):
+    for i in range(config.rate_limit_ip_attempts + 5):
         assert service.request_code(f"ghost{i}@example.com", "10.9.9.8") is False
-    with pytest.raises(RateLimited):
-        service.request_code("ghost-x@example.com", "10.9.9.8")
     config.rate_limit_ip_sends = 3
     service.create_user("real@example.com")
     for _ in range(3):
@@ -670,4 +689,6 @@ def test_password_guesses_keep_an_address_wide_bound(service, clock):
     assert judged == config.max_attempts
     assert refused == 50 - config.max_attempts
     clock.advance(config.rate_limit_window_seconds + 1)
-    assert service.verify_password("alice@example.com", "a long and right password", "198.51.100.7")
+    assert service.verify_password(
+        "alice@example.com", "a long and right password", "198.51.100.7"
+    )

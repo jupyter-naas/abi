@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass, field
+import copy
+from collections.abc import Callable
+from dataclasses import asdict, dataclass, field, fields
 from typing import Any
 
 from authlib.oauth2.rfc6749 import ClientMixin, TokenMixin
@@ -20,6 +22,8 @@ SESSIONS = "sessions"
 REFRESH_TOKENS = "refresh_tokens"
 RATE_LIMITS = "rate_limits"
 KEYS = "keys"
+CODE_KEYS = "code_keys"
+DEVICES = "devices"
 
 COLLECTIONS = (
     CollectionSpec(USERS, unique=(("email",),), indexed=("email",)),
@@ -32,6 +36,8 @@ COLLECTIONS = (
     CollectionSpec(REFRESH_TOKENS, indexed=("family", "user_id", "code_id")),
     CollectionSpec(RATE_LIMITS),
     CollectionSpec(KEYS),
+    CollectionSpec(CODE_KEYS),
+    CollectionSpec(DEVICES),
 )
 
 
@@ -49,6 +55,10 @@ class User:
     groups: list[str] = field(default_factory=list)
     password_hash: str | None = field(default=None, repr=False)
     last_login_at: float | None = None
+    # When a sign-in code mailed to ``email`` last opened the account: the
+    # address is proved. Cleared when the email changes; ``email_verified``
+    # says whether it is set.
+    email_verified_at: float | None = None
 
     def to_doc(self) -> dict[str, Any]:
         return asdict(self)
@@ -94,6 +104,14 @@ class Client(ClientMixin):
     disabled: bool = False
     # "config" (seeded at start, follows the configuration) or "admin".
     source: str = "admin"
+    # Where ``/logout`` may send the browser back to, matched exactly.
+    post_logout_redirect_uris: list[str] = field(default_factory=list)
+
+    # Not stored: what the provider does once a secret kept with an older
+    # release's hash matched (it keeps the secret's new hash).
+    on_legacy_secret: Callable[[str], None] | None = field(
+        default=None, repr=False, compare=False
+    )
 
     # -- authlib's ClientMixin ----------------------------------------------
 
@@ -114,13 +132,19 @@ class Client(ClientMixin):
         return redirect_uri in self.redirect_uris
 
     def check_client_secret(self, client_secret: str) -> bool:
-        from naas_abi_idp.secrets_hash import verify_secret
+        from naas_abi_idp.secrets_hash import (
+            is_legacy_client_hash,
+            verify_client_secret,
+        )
 
-        return (
+        ok = (
             self.secret_hash is not None
-            and verify_secret(client_secret, self.secret_hash)
+            and verify_client_secret(client_secret, self.secret_hash)
             and not self.disabled
         )
+        if ok and is_legacy_client_hash(self.secret_hash) and self.on_legacy_secret:
+            self.on_legacy_secret(client_secret)
+        return ok
 
     def check_endpoint_auth_method(self, method: str, endpoint: str) -> bool:
         # A client with a secret proves it at every endpoint; one without is public.
@@ -141,14 +165,18 @@ class Client(ClientMixin):
     # -- documents ----------------------------------------------------------
 
     def to_doc(self) -> dict[str, Any]:
-        return asdict(self)
+        return {
+            f.name: copy.deepcopy(getattr(self, f.name))
+            for f in fields(self)
+            if f.name != "on_legacy_secret"
+        }
 
     @classmethod
     def from_doc(cls, data: dict[str, Any]) -> Client:
         return cls(**data)
 
     def public(self) -> dict[str, Any]:
-        data = asdict(self)
+        data = self.to_doc()
         data.pop("secret_hash")
         data["confidential"] = self.secret_hash is not None
         return data
@@ -215,6 +243,12 @@ class RefreshToken(TokenMixin):
     code_id: str | None = None
     revoked: bool = False
     rotated: bool = False
+    # When the family began (its sign-in): no rotation takes it past
+    # ``refresh_token_max_days`` from there. None in an older release's records.
+    family_created_at: float | None = None
+    # The sign-in's own time and methods, which a refreshed ID token carries.
+    auth_time: int | None = None
+    amr: list[str] = field(default_factory=list)
 
     def check_client(self, client: Client) -> bool:
         return client.client_id == self.client_id

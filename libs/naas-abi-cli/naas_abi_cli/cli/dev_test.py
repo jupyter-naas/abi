@@ -1561,8 +1561,11 @@ def test_only_the_idp_module_is_told_the_client_secret(monkeypatch, tmp_path) ->
     monkeypatch.setattr(dev, "_project_root", lambda: tmp_path)
     monkeypatch.setattr(dev, "_read_pid", lambda spec: None)
     monkeypatch.setattr(
-        dev, "_load_or_create_instance", lambda: {"ports": {"api": 9942}}
+        dev,
+        "_load_or_create_instance",
+        lambda: {"ports": {"api": 9942, "nexus-web": 12042}},
     )
+    monkeypatch.delenv("ABI_DEV_IDP_SIGNUP", raising=False)
     monkeypatch.setattr(
         dev,
         "_spawn",
@@ -1589,7 +1592,48 @@ def test_only_the_idp_module_is_told_the_client_secret(monkeypatch, tmp_path) ->
         spawned["idp"]["ABI_IDP_REDIRECT_URIS"]
         == "http://localhost:9942/api/auth/oidc/callback"
     )
+    # Nexus's sign-out returns to its login page, registered exactly.
+    assert (
+        spawned["idp"]["ABI_IDP_POST_LOGOUT_REDIRECT_URIS"]
+        == "http://localhost:12042/auth/login"
+    )
+    assert spawned["idp"]["ABI_IDP_SIGNUP"] == "1"  # loopback: this machine only
     assert not any(k.startswith("ABI_IDP_") for k in spawned["researcher"])
+
+
+def test_a_wide_bind_keeps_self_registration_off_and_says_so(
+    monkeypatch, tmp_path, capsys
+) -> None:
+    spawned: dict = {}
+    monkeypatch.setattr(dev, "BIND_HOST", "0.0.0.0")
+    monkeypatch.delenv("ABI_DEV_IDP_SIGNUP", raising=False)
+    monkeypatch.delenv("ABI_IDP_SIGNUP", raising=False)
+    monkeypatch.setattr(dev, "_dev_dir", lambda: tmp_path)
+    monkeypatch.setattr(dev, "_project_root", lambda: tmp_path)
+    monkeypatch.setattr(dev, "_read_pid", lambda spec: None)
+    monkeypatch.setattr(
+        dev, "_load_or_create_instance", lambda: {"ports": {"api": 9942}}
+    )
+    monkeypatch.setattr(
+        dev,
+        "_spawn",
+        lambda spec, cmd, cwd, env: spawned.update({spec.name: env}) or 4242,
+    )
+    monkeypatch.setattr(
+        dev, "_module_key", lambda module, overlay: "abi_sk_" + "a" * 16 + "_k"
+    )
+    overlay = {
+        "nats": {"nats_url": "nats://127.0.0.1:13042", "discovery": {"project": "zen"}}
+    }
+    from naas_abi_cli.cli.dev_modules import implicit_idp_module
+
+    dev._start_module(implicit_idp_module(), overlay)
+    assert "ABI_IDP_SIGNUP" not in spawned["idp"]
+    out = capsys.readouterr().out
+    assert "self-registration is off" in out and "ABI_DEV_IDP_SIGNUP=1" in out
+    monkeypatch.setenv("ABI_DEV_IDP_SIGNUP", "1")
+    dev._start_module(implicit_idp_module(), overlay)
+    assert spawned["idp"]["ABI_IDP_SIGNUP"] == "1"
 
 
 def test_nexus_web_keeps_its_open_key_next_to_nats() -> None:

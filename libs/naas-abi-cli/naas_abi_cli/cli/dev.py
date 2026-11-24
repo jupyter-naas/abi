@@ -78,11 +78,13 @@ from naas_abi_cli.cli.admin_credentials import (
 )
 from naas_abi_cli.cli.dev_modules import (
     IDP_ISSUER_ENV,
+    IDP_SIGNUP_ENV,
     builtin_identity,
     configured_identity,
     configured_nats,
     has_identity_providers,
     idp_environment,
+    idp_signup_allowed,
     is_builtin_idp,
     load_dev_modules,
     module_command,
@@ -1335,10 +1337,24 @@ def _start_module(module, overlay: dict) -> ServiceSpec:
     base = dict(os.environ)
     if is_builtin_idp(module):
         # Only the IdP is told the secret of the client Nexus signs in with.
+        ports = _load_or_create_instance()["ports"]
+        signup = idp_signup_allowed(BIND_HOST, os.environ)
+        if not signup and IDP_SIGNUP_ENV not in os.environ:
+            click.echo(
+                f"{module.name}: self-registration is off: abi dev listens on "
+                f"{BIND_HOST}, beyond this machine. Invite people (abi user invite), "
+                f"or set {IDP_SIGNUP_ENV}=1 to let any address register."
+            )
         base.update(
             idp_environment(
-                _api_origin(_load_or_create_instance()["ports"]),
+                _api_origin(ports),
                 ensure_idp_client_secret(_project_root() / ".env"),
+                web_origin=(
+                    f"http://{BROWSER_HOST}:{ports['nexus-web']}"
+                    if "nexus-web" in ports
+                    else None
+                ),
+                signup=signup,
             )
         )
     env = module_environment(

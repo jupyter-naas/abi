@@ -100,6 +100,10 @@ def test_a_generated_nats_stack_runs_the_idp_in_its_own_container(
         environment["ABI_IDP_REDIRECT_URIS"]
         == "${NEXUS_API_URL}/api/auth/oidc/callback"
     )
+    assert (
+        environment["ABI_IDP_POST_LOGOUT_REDIRECT_URIS"]
+        == "https://${PUBLIC_WEB_HOST}/auth/login"
+    )
     assert environment["ABI_IDP_CLIENT_SECRET"].startswith("${ABI_IDP_CLIENT_SECRET")
     # No broker password or signing secret is handed to it.
     assert not any(
