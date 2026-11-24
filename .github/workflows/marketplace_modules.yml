@@ -7,6 +7,10 @@ on:
       - 'libs/naas-abi-marketplace-modules/**'
       - '.github/workflows/marketplace_modules.yml'
   workflow_dispatch:
+
+permissions:
+  contents: read
+
 jobs:
   changed:
     runs-on: ubuntu-latest
@@ -23,12 +27,16 @@ jobs:
           BASE: ${{ github.event.pull_request.base.sha }}
         run: |
           python3 - << 'PY'
-          import json, os, subprocess, sys
+          import json, os, re, subprocess, sys
 
           event = os.environ["EVENT"]
           root = "libs/naas-abi-marketplace-modules"
           req_dir = os.path.join(root, "requirements")
-          all_apps = sorted(name[:-4] for name in os.listdir(req_dir) if name.endswith(".txt"))
+          all_apps = sorted(
+              name[:-4]
+              for name in os.listdir(req_dir)
+              if re.fullmatch(r"[a-z0-9][a-z0-9_]*\.txt", name)
+          )
 
           def emit(apps, tests):
               with open(os.environ["GITHUB_OUTPUT"], "a") as out:
@@ -94,11 +102,15 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
       # The build fails if naas_abi_core (or naas_abi, naas_abi_marketplace) is
       # installed, or if the module cannot be imported without it.
+      # The app name comes from file names in the pull request: it reaches the
+      # script through the environment, quoted, never interpolated into it.
       - name: Build the SDK-only image
         working-directory: libs
+        env:
+          APP: ${{ matrix.app }}
         run: |
           docker build -f naas-abi-marketplace-modules/Dockerfile \
             --build-context abi_proto=naas-abi-proto \
             --build-context abi_sdk=naas-abi-sdk \
-            --build-arg APP=${{ matrix.app }} \
-            -t abi-app-${{ matrix.app }}:ci naas-abi-marketplace-modules
+            --build-arg "APP=$APP" \
+            -t "abi-app-$APP:ci" naas-abi-marketplace-modules

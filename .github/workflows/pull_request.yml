@@ -4,9 +4,16 @@ on:
   pull_request:
     branches: [ main, master ]
 
+# Jobs here run the pull request's code: they get a read-only token and no
+# secret (a step after that code runs with whatever it wrote to $GITHUB_ENV).
+permissions:
+  contents: read
+
 jobs:
-  # The locks that run hold no package with an advisory that
-  # .github/advisories-allowlist.txt does not record, with its reason.
+  # The locks that run hold no package with an advisory that the allow-lists
+  # do not record, with its reason: the root and Nexus API uv locks
+  # (.github/advisories-allowlist.txt) and the Nexus apps' pnpm lock, production
+  # dependencies, moderate and above (.github/npm-advisories-allowlist.txt).
   advisories:
     runs-on: ubuntu-latest
     permissions:
@@ -18,7 +25,15 @@ jobs:
       - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e  # v6
         with:
           version: "0.13.7"
-      - name: Audit uv.lock and the Nexus API's lock
+      - name: Set up Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020  # v4
+        with:
+          node-version: '22'
+      - name: Install pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115  # v6.1.1
+        with:
+          version: 8.15.0
+      - name: Audit the uv locks and the Nexus pnpm lock
         run: scripts/check_advisories.sh
 
   document-tests:
@@ -147,27 +162,6 @@ jobs:
 
       - name: Run integration tests
         run: make test-integration-core
-
-      - name: Run API tests
-        env:
-          ABI_API_KEY: ${{ secrets.ABI_API_KEY }}
-          NAAS_CREDENTIALS_JWT_TOKEN: ${{ secrets.NAAS_CREDENTIALS_JWT_TOKEN }}
-          NAAS_API_KEY: ${{ secrets.NAAS_CREDENTIALS_JWT_TOKEN }}
-
-        run: |
-          # make test-api
-          echo "🚨🚨🚨🚨🚨🚨🚨🚨🚨 Skipping API tests (disabled) WE NEED TO REMEDIATE THIS 🚨🚨🚨🚨🚨🚨🚨🚨🚨"
-
-      - name: Test API initialization with production secrets
-        env:
-          ABI_API_KEY: ${{ secrets.ABI_API_KEY }}
-          NAAS_CREDENTIALS_JWT_TOKEN: ${{ secrets.NAAS_CREDENTIALS_JWT_TOKEN }}
-          NAAS_API_KEY: ${{ secrets.NAAS_CREDENTIALS_JWT_TOKEN }}
-          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
-          GITHUB_ACCESS_TOKEN: ${{ secrets.ACCESS_TOKEN }}
-        run: |
-          # make test-api-init-container
-          echo "🚨🚨🚨🚨🚨🚨🚨🚨🚨 Skipping API initialization tests (disabled) WE NEED TO REMEDIATE THIS 🚨🚨🚨🚨🚨🚨🚨🚨🚨"
 
   container-scan:
     runs-on: ubuntu-latest
