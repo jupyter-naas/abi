@@ -476,25 +476,48 @@ Decision:
 - Tooling the workflows install comes from hashed files in `.github/requirements/`
   (`*.in` and the `uv pip compile` command in each `.txt` header). Docker logins to
   ghcr.io use the job's `GITHUB_TOKEN`.
-- `release.yml` has two jobs. `release` versions, builds and tags each package and makes
-  its GitHub release; the release PAT is in one step's environment and the checkout keeps
-  no token. `publish` uploads the files `release` built (an artifact) to PyPI as the
-  trusted publisher (workflow `release.yml`, environment `pypi`), with `id-token: write`
-  and nothing else.
-- `deploy_api.yml` runs only after a `Build ABI Container` run that succeeded.
+- `release.yml` keeps the release PAT away from every build. `release` versions, tags
+  and pushes each package and makes its GitHub release; the PAT is in one step's
+  environment, the checkout keeps no token, and that step runs no build backend
+  (each package's `build_command` is `uv lock --no-build` only, and `UV_NO_BUILD=1`).
+  `build` builds each released package from its tag with no secret and a read-only
+  token: `uv build --build-constraints .github/requirements/build.txt --require-hashes`
+  (hatchling, and setuptools for the packages without a `[build-system]`), under
+  `UV_EXCLUDE_NEWER`. `attest` attests the built files (`attest-build-provenance`) and
+  attaches them to the GitHub releases with the job token. `publish` uploads them to
+  PyPI as the trusted publisher (workflow `release.yml`, environment `pypi`), with
+  `id-token: write` and nothing else. `publish-existing` uploads only files of the
+  tag's package that `release.yml` attested from `main` or `dev`.
+- Every workflow declares the permissions of its token (`contents: read` unless a job
+  asks for more). Jobs a pull request triggers hold no secret, and their scripts
+  interpolate nothing the pull request controls (`github.event.*`, a matrix computed
+  from its files): such values reach the script through `env:`, quoted. The project
+  template's workflow (`abi new project`) follows the same pins and permissions.
+- `deploy_api.yml` runs only after a `Build ABI Container` run that succeeded, and
+  deploys no public demo.
 - The root `uv.lock` and the Nexus API's resolve with a release-age cooldown
   (`[tool.uv] exclude-newer = "7 days"`, uv 0.9.17 or later). `make check-advisories`
   (`scripts/check_advisories.sh`, the `advisories` job of `pull_request.yml`) runs
-  `uv audit` on both and fails on any advisory that `.github/advisories-allowlist.txt`
-  does not list with its reason.
+  `uv audit` on both and `pnpm audit --prod --audit-level=moderate` on the Nexus
+  `pnpm-lock.yaml`, and fails on any advisory that `.github/advisories-allowlist.txt`
+  (uv) or `.github/npm-advisories-allowlist.txt` (npm) does not list with its reason,
+  and on a line of either that no lock reports any more. Transitive npm fixes are
+  `pnpm.overrides` in the Nexus `package.json`, at releases a week old.
 - Projects that are never published carry names under the `naas-abi-` prefix:
   `naas-abi-workspace` (the root) and `naas-abi-nexus-api`.
 
 Consequences:
 
-- A lock refresh that moves past an allow-listed advisory leaves a stale line: remove it.
-  An advisory with no fixed release is listed `until-fixed`, and fails the check once a
-  fix exists.
+- A lock refresh that moves past an allow-listed advisory leaves a stale line, which
+  fails the check: remove it. An advisory with no fixed release is listed `until-fixed`,
+  and fails the check once a fix exists.
+- A new build backend (a `[build-system]` requirement) goes into
+  `.github/requirements/build.in`, and `build.txt` is compiled again, or the release
+  build fails.
+- Release files published before the `attest` job have no attestation:
+  `publish-existing` cannot upload them. Release them again instead.
+- The repository settings are the owner's: the `pypi` environment's deployment branches
+  and required reviewers, and the release PAT's scope.
 - A Dependabot security-update pull request on the IdP's `uv.lock` fails
   `libs/naas-abi-idp/tests/test_image.py` until `requirements.txt` is exported again on
   its branch.
