@@ -18,6 +18,7 @@ from naas_abi_core.services.iam.adapters.secondary.IAMStoreMemory import IAMStor
 from naas_abi_core.services.iam.enforcement import internal_call
 from naas_abi_core.services.iam.IAMPorts import PermissionDeniedError
 from naas_abi_core.services.iam.IAMService import IAMService
+from naas_abi_core.services.iam.names import encode_segment
 from naas_abi_core.services.iam.tests.data_service_contract import caller
 from naas_abi_core.services.iam.tests.iam_harness import document, statement
 from naas_abi_core.services.triple_store.adaptors.secondary.TripleStoreService__SecondaryAdaptor__OxigraphEmbedded import (
@@ -83,6 +84,15 @@ def _requests(url: str) -> list[str]:
         f"LOAD <{url}>",
         f"LOAD SILENT <{url}> INTO GRAPH <{GRAPH}>",
         "LOAD <file:///etc/hostname>",
+        # SPARQL escapes are expanded before the request is parsed (rdflib,
+        # Oxigraph, Fuseki): the keyword hides behind one.
+        f"SELECT * WHERE {{ \\u0053ERVICE <{url}> {{ ?s ?p ?o }} }}",
+        f"SELECT * WHERE {{ \\U00000053ervice\\u0020<{url}> {{ ?s ?p ?o }} }}",
+        f"\\u004cOAD <{url}>",
+        "\\u004COAD <file:///etc/hostname>",
+        f"SELECT * WHERE {{ SERVICE # a comment\n <{url}> {{ ?s ?p ?o }} }}",
+        f"PREFIX x: <{url}> SELECT * WHERE {{ SERVICE x: {{ ?s ?p ?o }} }}",
+        f"SELECT * WHERE {{ VALUES ?u {{ <{url}> }} SERVICE ?u {{ ?s ?p ?o }} }}",
     ]
 
 
@@ -93,14 +103,18 @@ def _store(tmp_path, *, wired: bool) -> TripleStoreService:
         iam.bootstrap()
         with internal_call():
             iam.register_catalog(CATALOG)
-            iam.create_service_account("broad")
-            policy = iam.create_policy(
-                "broad",
-                document(statement("Allow", [f"{CATALOG.service}:*"], ["*"])),
-            )
-            record = iam.store.find_service_account("broad")
-            assert record is not None
-            iam.attach_policy(policy.id, record.id)
+            for name, resources in (
+                ("broad", ["*"]),
+                ("confined", [f"abi:triple_store:graph/{encode_segment(str(GRAPH))}"]),
+            ):
+                iam.create_service_account(name)
+                policy = iam.create_policy(
+                    name,
+                    document(statement("Allow", [f"{CATALOG.service}:*"], resources)),
+                )
+                record = iam.store.find_service_account(name)
+                assert record is not None
+                iam.attach_policy(policy.id, record.id)
         store.set_services(IEngine.Services(iam=iam, bus=_Bus()))  # type: ignore[arg-type]
     graph = Graph()
     graph.add((URIRef("http://s/x"), URIRef("http://p"), Literal("x")))
@@ -113,11 +127,12 @@ def _store(tmp_path, *, wired: bool) -> TripleStoreService:
 def test_a_caller_allowed_every_graph_cannot_reach_out(tmp_path, listener, index):
     store = _store(tmp_path, wired=True)
     request = _requests(f"http://127.0.0.1:{listener.port}/sparql")[index]
-    with use_call_context(caller("broad")):
-        with pytest.raises(PermissionDeniedError):
-            store.query(request)
-        with pytest.raises(PermissionDeniedError), store.query_stream(request):
-            pass
+    for name in ("broad", "confined"):
+        with use_call_context(caller(name)):
+            with pytest.raises(PermissionDeniedError):
+                store.query(request)
+            with pytest.raises(PermissionDeniedError), store.query_stream(request):
+                pass
     with internal_call(), pytest.raises(PermissionDeniedError):
         store.query(request)
     assert listener.connections == 0
@@ -142,3 +157,27 @@ def test_the_word_service_in_a_literal_is_no_service(tmp_path):
             )
         )
     assert len(rows) == 1
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        (
+            "PREFIX schema: <http://schema.org/> "
+            "SELECT ?s WHERE { GRAPH ?g { ?s a schema:Service } }"
+        ),
+        "SELECT ?s WHERE { GRAPH ?g { ?s <http://x/service> ?o } }",
+        "PREFIX ex: <http://x/> SELECT ?load WHERE { GRAPH ?g { ?load ex:load ?o } }",
+    ],
+)
+def test_a_name_that_says_service_is_not_parsed_for_it(tmp_path, monkeypatch, query):
+    """Only SERVICE and LOAD in keyword position are parsed for: a query in a
+    store's own syntax that names schema:Service still runs as it is."""
+    from naas_abi_core.services.triple_store import sparql_access
+
+    def analyze(*_args, **_kwargs):
+        raise AssertionError("parsed")
+
+    store = _store(tmp_path, wired=False)
+    monkeypatch.setattr(sparql_access, "analyze", analyze)
+    assert list(store.query(query)) == []

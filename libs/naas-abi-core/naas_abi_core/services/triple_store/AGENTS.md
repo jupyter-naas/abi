@@ -293,8 +293,8 @@ Each request is parsed once (`sparql_access.analyze`), under a lock of its own:
 rdflib's grammar (pyparsing) is not thread-safe. Other rdflib parsing in the
 process does not take it. A confined query therefore costs the graph list, a
 filter and one parse; broad callers pay none of it, except on a view, which is
-always parsed to refuse an update, and a request holding the word `SERVICE` or
-`LOAD`, parsed to tell a keyword from a literal.
+always parsed to refuse an update, and a request that may hold `SERVICE` or
+`LOAD` (below).
 
 ### SERVICE and LOAD (#921)
 
@@ -307,10 +307,22 @@ object-storage adapters (any scheme, `file://` included), and Oxigraph
 (pyoxigraph and the server) and Fuseki federate over HTTP. Before, only confined
 callers were refused, and a caller allowed every graph reached the cloud
 metadata endpoint from the store host. `sparql_access.Analysis.reaches_out` says
-whether a request does; `TripleStoreService_federation_test.py` checks every
-form against a local listener that must see no connection.
+whether a request does, and every parse in the service refuses one
+(`__analyze`). A request is parsed for it when, its `\uXXXX` / `\UXXXXXXXX`
+escapes expanded (rdflib, Oxigraph and Fuseki expand them before parsing, so
+`\u0053ERVICE` is `SERVICE`), `SERVICE` or `LOAD` stands where a keyword can,
+followed by what it takes (`_MAY_REACH_OUT`): not inside a prefixed name
+(`schema:Service`), a variable (`?load`) or an IRI. A request with escapes that
+do not decode is parsed too. `TripleStoreService_federation_test.py` checks
+every form, escaped ones included, for a confined, a broad, the engine and a
+no-IAM caller, against a local listener that must see no connection.
 
-*Consequences.* Federation and loading from a URL are not features of the
+*Consequences.* A request that may reach out and that rdflib cannot parse (a
+store's own syntax, such as Jena's `text:query` next to a `SERVICE`) is refused
+with `InvalidRequest`, for every caller: the service cannot tell what the store
+would fetch. A request in a store's own syntax with no such keyword (one naming
+`schema:Service` or `ex:load`) is not parsed for it and runs as before on an
+engine without IAM. Federation and loading from a URL are not features of the
 store: data comes in through `insert`, the schema loader and module ontologies.
 The refusal names no graph, so a caller with no rights gets `PERMISSION_DENIED`
 rather than not-found. The stores themselves still federate when queried

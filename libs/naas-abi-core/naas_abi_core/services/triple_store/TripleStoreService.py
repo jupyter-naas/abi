@@ -120,8 +120,31 @@ ASK WHERE {{
 
 
 # What a SPARQL Update may need, besides reading (sparql_access).
-# A request that may hold SERVICE or LOAD, parsed to tell (a literal may say it).
-_MAY_REACH_OUT = re.compile(r"(?i)\b(?:SERVICE|LOAD)\b")
+# SERVICE or LOAD where a keyword stands: not part of a prefixed name
+# (schema:Service), a variable (?load) or an IRI, and followed (after spaces
+# and comments) by what each takes: an IRI, a prefixed name, or for SERVICE a
+# variable. Matched after SPARQL's \u and \U escapes are expanded, as every
+# parser does first. A match is parsed to tell (a literal may say it too).
+_SPACE = r"(?:\s|#[^\n]*(?:\n|$))*"
+_TARGET = r"(?:<|[^\W\d][\w.-]*:|:)"
+_MAY_REACH_OUT = re.compile(
+    rf"(?i)(?<![A-Za-z_:?$])"
+    rf"(?:SERVICE{_SPACE}(?:SILENT{_SPACE})?(?:{_TARGET}|[?$])"
+    rf"|LOAD{_SPACE}(?:SILENT{_SPACE})?{_TARGET})"
+)
+
+
+def _may_reach_out(request: str) -> bool:
+    """Whether ``request`` may hold SERVICE or LOAD: then it is parsed. A
+    request whose escapes do not decode is parsed too (and refused there)."""
+    from rdflib.plugins.sparql.parser import expandUnicodeEscapes
+
+    try:
+        text = expandUnicodeEscapes(request)
+    except ValueError:
+        return True
+    return _MAY_REACH_OUT.search(text) is not None
+
 
 _UPDATE_ACTIONS = (
     "Query",
@@ -373,21 +396,18 @@ class TripleStoreService(ServiceBase, ITripleStoreService):
         ``SERVICE`` and ``LOAD`` are refused for every caller, the engine and a
         store wired into no IAM included: the store would fetch the IRI itself,
         from its host (rdflib's ``urlopen`` takes ``file://`` too; Oxigraph and
-        Fuseki federate over HTTP). A request naming neither word is not parsed
-        for it.
+        Fuseki federate over HTTP). Every parse refuses them (``__analyze``); a
+        request without either keyword in keyword position, escapes expanded, is
+        not parsed for it. One that has it and that rdflib cannot parse is
+        refused (``InvalidRequest``), whatever store would run it.
         """
         analysis = None
-        if _MAY_REACH_OUT.search(request):
-            analysis = self.__analyze(request)
-            if analysis.reaches_out:
-                raise PermissionDeniedError(
-                    self._guard.action(action),
-                    message="SERVICE and LOAD are refused: the store fetches no IRI",
-                )
+        if _may_reach_out(request):
+            analysis = self.__analyze(action, request)
         if self._guard.iam is None:
             return None
         if analysis is None and not updates:
-            analysis = self.__analyze(request)
+            analysis = self.__analyze(action, request)
         if analysis is not None and analysis.update:
             raise Exceptions.InvalidRequest("A SPARQL update is not a query")
         actions = (action, *_UPDATE_ACTIONS) if updates else (action,)
@@ -397,7 +417,7 @@ class TripleStoreService(ServiceBase, ITripleStoreService):
         if broad and (not updates or self.__schema_writer()):
             return None
         if analysis is None:
-            analysis = self.__analyze(request)
+            analysis = self.__analyze(action, request)
         if analysis.update:
             # Every name an IRI before any check: no answer depends on a later one.
             for need in analysis.needs:
@@ -421,13 +441,20 @@ class TripleStoreService(ServiceBase, ITripleStoreService):
             self.__graph(action, graph, parsed=True)
         return self.__dataset(action, shape)
 
-    def __analyze(self, request: str) -> sparql.Analysis:
-        return sparql.analyze(
+    def __analyze(self, action: str, request: str) -> sparql.Analysis:
+        """The request, parsed; refused when it reaches out (SERVICE, LOAD)."""
+        analysis = sparql.analyze(
             request,
             union_default_graph=getattr(
                 self.__triple_store_adapter, "union_default_graph", False
             ),
         )
+        if analysis.reaches_out:
+            raise PermissionDeniedError(
+                self._guard.action(action),
+                message="SERVICE and LOAD are refused: the store fetches no IRI",
+            )
+        return analysis
 
     def __confined_query(self, query: str, dataset: QueryDataset) -> Any:
         try:
