@@ -93,7 +93,8 @@ EXCEPTION_TO_HTTP: dict[type[Exception], tuple[int, DetailResolver]] = {
     GraphProtectedError: (400, _default_detail),
     GraphServiceUnavailableError: (500, _default_detail),
     OntologyPathNotFoundError: (404, _default_detail),
-    OntologyServiceUnavailableError: (500, _default_detail),
+    # What failed is in the server log, never in the answer (#904, A5).
+    OntologyServiceUnavailableError: (500, lambda _exc: "The ontology service is unavailable"),
     OntologyParseError: (500, lambda _: "Failed to parse ontology file"),
     OntologyFileNotFoundError: (404, lambda _: "Ontology file does not exist"),
     # Grant only what you hold: the refusal names what the caller does not hold.

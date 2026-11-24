@@ -167,6 +167,12 @@ class OidcSessionPersistencePort(ABC):
     async def revoke_session(self, session_id: str, now: datetime) -> None: ...
 
     @abstractmethod
+    async def purge_ended_sessions(self, before: datetime) -> int:
+        """Delete the sessions that ended (revoked or expired) before ``before``,
+        except each user's most recent one (view-as reads its groups); returns
+        how many went."""
+
+    @abstractmethod
     async def commit(self) -> None: ...
 
 

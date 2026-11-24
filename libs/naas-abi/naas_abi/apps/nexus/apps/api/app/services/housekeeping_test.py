@@ -97,8 +97,14 @@ async def test_housekeeping_runs_on_a_schedule_and_survives_a_failure(monkeypatc
 
 
 def test_the_api_starts_the_housekeeping() -> None:
-    import inspect
+    import importlib.util
+    from pathlib import Path
 
-    from naas_abi.apps.nexus.apps.api.app import main
+    # Read, not imported: importing main builds the app.
+    spec = importlib.util.find_spec("naas_abi.apps.nexus.apps.api.app.main")
+    assert spec is not None and spec.origin is not None
+    source = Path(spec.origin).read_text()
+    startup = source[source.index("async def _startup(") :]
 
-    assert "start_housekeeping(" in inspect.getsource(main._startup)
+    assert "start_housekeeping(" in startup
+    assert "start_socket_revalidation(" in startup

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from typing import Any
 
 import httpx
@@ -19,6 +20,8 @@ OPENAI_TRANSCRIBE_URL = "https://api.openai.com/v1/audio/transcriptions"
 OPENROUTER_TRANSCRIBE_URL = "https://openrouter.ai/api/v1/audio/transcriptions"
 OPENAI_TRANSCRIBE_MODEL = "gpt-4o-transcribe"
 OPENROUTER_TRANSCRIBE_MODEL = "openai/gpt-4o-transcribe"
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(
     dependencies=[
@@ -122,28 +125,37 @@ async def transcribe_audio(
             },
             status_code=504,
         )
+    # The provider's answer and the exception's text (addresses, keys it echoes)
+    # stay in the server log; the client gets a fixed message (#904, Cn7).
     except httpx.HTTPError as exc:
-        message = str(exc) if str(exc) else "Network error while calling transcription API"
+        logger.warning("Transcription request failed: %s: %s", type(exc).__name__, exc)
         return JSONResponse(
-            {"error": message, "conversation_id": preserved_conversation_id},
+            {
+                "error": "The transcription provider could not be reached",
+                "conversation_id": preserved_conversation_id,
+            },
             status_code=502,
         )
-    except Exception as exc:
-        message = str(exc) if str(exc) else "Unknown error"
+    except Exception:
+        logger.exception("Transcription request failed")
         return JSONResponse(
-            {"error": message, "conversation_id": preserved_conversation_id},
+            {"error": "Transcription failed", "conversation_id": preserved_conversation_id},
             status_code=500,
         )
 
     if response.status_code >= 400:
-        detail = response.text if response.text else ""
+        logger.warning(
+            "Transcription provider answered %s: %s",
+            response.status_code,
+            response.text[:500],
+        )
+        # A 502, never the provider's own status: its 401 is not the caller's session.
         return JSONResponse(
             {
-                "error": f"Transcription failed ({response.status_code})",
-                "detail": detail,
+                "error": f"Transcription failed (the provider answered {response.status_code})",
                 "conversation_id": preserved_conversation_id,
             },
-            status_code=response.status_code,
+            status_code=502,
         )
 
     try:

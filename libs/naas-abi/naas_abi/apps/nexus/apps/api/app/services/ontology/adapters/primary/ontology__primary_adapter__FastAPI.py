@@ -372,7 +372,6 @@ async def get_ontology_overview_graph(
                 "message": "Failed to compute ontology overview graph",
                 "mode": "single_ontology" if ontology_path else "imports_overview",
                 "ontology_path": ontology_path,
-                "error": str(exc),
             },
         ) from exc
     return OntologyOverviewGraph(

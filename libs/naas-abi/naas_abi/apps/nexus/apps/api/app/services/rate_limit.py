@@ -101,10 +101,15 @@ async def check_invitation_mail_quota(
     await check_rate_limit(scope, INVITATION_MAIL, settings.invitation_mails_per_day, _DAY_SECONDS)
 
 
+# Longer than every window an event counts in (the longest is a day: the
+# invitation mails); older events are purged by ``services/housekeeping``.
+EVENT_RETENTION = timedelta(hours=24)
+
+
 async def cleanup_old_rate_limit_events() -> None:
-    """Clean up rate limit events older than 24 hours (background task)."""
-    cutoff = datetime.now(UTC).replace(tzinfo=None) - timedelta(hours=24)
-    # cutoff_str removed
+    """Delete the rate limit events older than ``EVENT_RETENTION`` (run on a
+    schedule by ``services/housekeeping``)."""
+    cutoff = datetime.now(UTC).replace(tzinfo=None) - EVENT_RETENTION
 
     async with async_engine.begin() as conn:
         await conn.execute(

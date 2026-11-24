@@ -332,7 +332,7 @@ def test_revoking_all_of_a_users_tokens_stops_their_sessions_and_agents(client, 
 def socket(monkeypatch):
     accepted: list[str] = []
 
-    async def accept(sid, user_id):
+    async def accept(sid, user_id, credential=None):
         accepted.append(user_id)
         return True
 

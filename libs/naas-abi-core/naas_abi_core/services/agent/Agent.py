@@ -31,7 +31,7 @@ from urllib.parse import urlsplit
 import pydash as pd
 from langchain_core.language_models import BaseChatModel
 from langchain_core.runnables import RunnableConfig
-from langchain_core.tools import BaseTool, StructuredTool, Tool, tool
+from langchain_core.tools import BaseTool, StructuredTool, Tool, ToolException, tool
 from langgraph.prebuilt import InjectedState
 from naas_abi_core.models.Model import ChatModel
 from naas_abi_core.utils.Expose import Expose
@@ -187,6 +187,35 @@ def _surface_refusal(response: AIMessage) -> AIMessage:
 
 
 THREAD_NOT_OWNED_MESSAGE = FOREIGN_THREAD_MESSAGE
+
+
+# Errors a tool raises to tell the model what went wrong (a bad argument, a
+# refusal): their text is for the model, which can correct its call.
+_TOOL_FACING_ERRORS: tuple[type[BaseException], ...] = (ToolException, ValueError)
+
+
+def tool_error_message(tool_name: str, exc: BaseException) -> str:
+    """What the model, and so the chat, reads when ``tool_name`` fails.
+
+    The text of an error a tool raises to explain itself is kept. Any other
+    exception (a connection refused by an internal host, a driver error naming
+    its database, a path) is named by its type only: its text stays in the
+    server log (#904, Cn7)."""
+    if isinstance(exc, _TOOL_FACING_ERRORS) or _iam_refusal(exc):
+        return f"Tool call {tool_name} failed: {exc!s}"
+    return (
+        f"Tool call {tool_name} failed ({type(exc).__name__}). "
+        "The details are in the server log."
+    )
+
+
+def _iam_refusal(exc: BaseException) -> bool:
+    """IAM's refusal names the action refused, which the model may report."""
+    try:
+        from naas_abi_core.services.iam.IAMPorts import PermissionDeniedError
+    except ImportError:  # pragma: no cover - IAM ships with core
+        return False
+    return isinstance(exc, PermissionDeniedError)
 
 
 def _friendly_model_invoke_error(exc: BaseException) -> str:
@@ -2549,7 +2578,7 @@ Reformat the input into clean, readable Markdown. Preserve all meaning and detai
                         update={
                             "messages": [
                                 ToolMessage(
-                                    content=f"Tool call {tool_name} failed: {e!s}",
+                                    content=tool_error_message(tool_name, e),
                                     name=tool_name,
                                     tool_call_id=tool_call["id"],
                                 )

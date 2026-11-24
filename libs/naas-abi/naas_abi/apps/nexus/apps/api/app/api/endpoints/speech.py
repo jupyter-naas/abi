@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import re
 from typing import Any
 
@@ -108,6 +109,8 @@ _IT_WORDS = frozenset(
 _EN_WORDS = frozenset(
     {"the", "and", "you", "are", "is", "hello", "thanks", "with", "that", "this", "have", "what"}
 )
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(
     dependencies=[
@@ -389,21 +392,21 @@ async def synthesize_speech(body: SpeechRequest) -> Response:
             response = await client.post(url, headers=headers, json=payload)
     except httpx.TimeoutException:
         return JSONResponse({"error": "Speech request timed out"}, status_code=504)
+    # The provider's answer and the exception's text (addresses, keys it echoes)
+    # stay in the server log; the client gets a fixed message (#904, Cn7).
     except httpx.HTTPError as exc:
-        message = str(exc) if str(exc) else "Network error while calling speech API"
-        return JSONResponse({"error": message}, status_code=502)
-    except Exception as exc:
-        message = str(exc) if str(exc) else "Unknown error"
-        return JSONResponse({"error": message}, status_code=500)
+        logger.warning("Speech request failed: %s: %s", type(exc).__name__, exc)
+        return JSONResponse({"error": "The speech provider could not be reached"}, status_code=502)
+    except Exception:
+        logger.exception("Speech request failed")
+        return JSONResponse({"error": "Speech synthesis failed"}, status_code=500)
 
     if response.status_code >= 400:
-        detail = response.text if response.text else ""
+        logger.warning("Speech provider answered %s: %s", response.status_code, response.text[:500])
+        # A 502, never the provider's own status: its 401 is not the caller's session.
         return JSONResponse(
-            {
-                "error": f"Speech synthesis failed ({response.status_code})",
-                "detail": detail,
-            },
-            status_code=response.status_code,
+            {"error": f"Speech synthesis failed (the provider answered {response.status_code})"},
+            status_code=502,
         )
 
     content_type = response.headers.get("content-type") or "audio/mpeg"

@@ -623,6 +623,22 @@ async def _place_workspace_resources() -> None:
         logging.getLogger(__name__).exception("Nexus could not place its workspaces' resources")
 
 
+async def _move_legacy_avatars() -> None:
+    """Move the pictures of the old avatar layout once (never on a read)."""
+    try:
+        from naas_abi import ABIModule
+        from naas_abi.apps.nexus.apps.api.app.services.auth.adapters.primary.auth__primary_adapter__FastAPI import (  # noqa: E501
+            move_legacy_avatars,
+        )
+
+        storage = ABIModule.get_instance().engine.services.object_storage
+        moved = await asyncio.to_thread(move_legacy_avatars, storage)
+        if moved:
+            logging.getLogger(__name__).info("Moved %d avatars of the old layout", moved)
+    except Exception:  # noqa: BLE001 - served from either place meanwhile; next start retries
+        logging.getLogger(__name__).warning("Legacy avatars not moved", exc_info=True)
+
+
 async def _startup(app: FastAPI) -> None:
     """Application startup handler."""
     configure_logging()
@@ -746,6 +762,30 @@ async def _startup(app: FastAPI) -> None:
         start_admin_event_relay()
     except Exception:
         logging.getLogger(__name__).exception("Unable to start admin event relay")
+
+    # Connected sockets are checked again on a schedule (#904, C8): a session that
+    # ended is disconnected, a workspace or role taken away is left.
+    try:
+        from naas_abi.apps.nexus.apps.api.app.services.websocket.runtime import (
+            start_socket_revalidation,
+        )
+
+        start_socket_revalidation()
+    except Exception:
+        logging.getLogger(__name__).exception("Unable to start the socket checks")
+
+    # Rate limit events past every window and sessions that ended long ago are
+    # purged on a schedule (#904, An3); avatars of the old layout are moved once,
+    # off the read path (#904, An4).
+    try:
+        from naas_abi.apps.nexus.apps.api.app.core.database import AsyncSessionLocal
+        from naas_abi.apps.nexus.apps.api.app.services.housekeeping import start_housekeeping
+
+        with as_service_account("api"):
+            start_housekeeping(AsyncSessionLocal)
+            asyncio.create_task(_move_legacy_avatars())
+    except Exception:
+        logging.getLogger(__name__).exception("Unable to start the housekeeping")
 
     # Pre-populate the agent class registry in the background so the first
     # GET /agents/ request returns instantly from cache instead of waiting

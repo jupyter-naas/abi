@@ -116,6 +116,7 @@ Where each part of the permission system lives (read the one you touch):
 | Invitations and IdP group bindings | `apps/api/app/services/invites/AGENTS.md` |
 | Graph access (placements and shared graphs as IAM policies) | `apps/api/app/services/graph/AGENTS.md` |
 | The built-in identity provider and its trusted `/idp` route | `libs/naas-abi-idp/AGENTS.md` |
+| The WebSocket: rooms, who may broadcast what, checks of connected sockets | `apps/api/app/services/websocket/AGENTS.md` |
 
 ### Sign-in through identity providers
 
@@ -150,6 +151,14 @@ hours, revocable) that open their own routes and are never sessions. The table, 
 delegations Nexus makes over NATS for the signed-in user are in
 `apps/api/app/services/oidc/AGENTS.md` ("Credentials: which kind goes where"). Personal API keys:
 `services/api_keys/` (`/api/iam/api-keys`, session-only; the page is `app/account/api-keys`).
+
+### What a client is told, what the log keeps, what is purged (#904)
+
+- **Errors.** An answer carries a fixed message, never an exception's text, a traceback or an upstream body: those name hosts, paths and keys, and stay in the server log. The ontology routes (`OntologyServiceUnavailableError` and the overview graph, A5), speech and transcription (`api/endpoints/speech.py`, `transcribe.py`: a provider's refusal is a 502 naming its status, never the provider's own status, whose 401 the web app would read as the end of its session), chat ingestion jobs and agent tool errors (Cn7: `naas_abi_core` `tool_error_message` keeps the text of a `ToolException`, a `ValueError` or an IAM refusal, which the model needs to correct its call, and names any other exception by its type). `provider_runtime.client_error_message` does the same for chat providers.
+- **Logs.** Socket.IO and Engine.IO log no packets (`services/websocket/AGENTS.md`, C9).
+- **Housekeeping** (`services/housekeeping.py`, started by the API, hourly in each process, An3): `rate_limit_events` older than `rate_limit.EVENT_RETENTION` (a day, the longest window), and `auth_sessions` that ended more than 30 days ago except each user's most recent one (view as reads its groups). A rate limit with a window longer than a day must raise `EVENT_RETENTION` with it.
+- **Anonymous routes** are listed with their reason in `apps/api/app/main_public_routes_test.py`: routes, mounts (`/avatars`, `/organizations`, `/uploads`, `/ws`) and the modules' `unguarded_api_paths` and `api_checks_its_callers`, read from their source (An5). A new one fails the test until it is listed.
+- **Avatars.** `/api/auth/avatar/user/{id}[/org[/{org}]]` answers only with the `?v=` of the stored URL (the start of the picture's SHA-256), so pictures cannot be listed by user id; the legacy `/api/auth/avatar/{filename}` reads and never writes, its files are moved once at start (`move_legacy_avatars`, An4).
 
 ### Business workspace vs Code workspace
 

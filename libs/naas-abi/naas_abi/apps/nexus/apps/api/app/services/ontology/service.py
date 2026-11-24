@@ -5,7 +5,6 @@ import hashlib
 import os
 import re
 import shutil
-import traceback
 from collections.abc import Callable, Iterable
 from contextvars import ContextVar
 from datetime import datetime, timedelta
@@ -1768,9 +1767,11 @@ class OntologyService:
             raise
         except Exception as exc:
             mode = "single_ontology" if ontology_path else "imports_overview"
+            # The traceback and the exception's text (paths, hosts) stay in the
+            # server log; the client gets the fixed message (#904, A5).
+            logger.exception(f"Failed to compute ontology overview graph ({mode})")
             raise OntologyServiceUnavailableError(
-                f"Failed to compute ontology overview graph ({mode}): "
-                f"{type(exc).__name__}: {exc}\n{traceback.format_exc()}"
+                f"Failed to compute ontology overview graph ({mode})"
             ) from exc
 
     async def get_class_parents(

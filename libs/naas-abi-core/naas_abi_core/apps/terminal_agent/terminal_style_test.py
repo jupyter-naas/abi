@@ -17,9 +17,6 @@ def test_print_image_opens_the_file_on_windows_without_a_shell(
     monkeypatch.delenv("DISPLAY", raising=False)
     monkeypatch.setattr(terminal_style.os, "startfile", opened.append, raising=False)
     monkeypatch.setattr(subprocess, "run", lambda *a, **k: runs.append((a, k)))
-    monkeypatch.setattr(
-        terminal_style.subprocess, "run", lambda *a, **k: runs.append((a, k))
-    )
     path = 'C:\\out\\graph.png" & calc & "'
 
     terminal_style.print_image(path)

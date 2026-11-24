@@ -137,6 +137,7 @@ def _upstream(monkeypatch: pytest.MonkeyPatch, handler) -> None:
         "resolve_speech_backend",
         lambda: ("https://tts.example/v1/audio/speech", "sk-test", "tts-1", "alloy"),
     )
+    monkeypatch.setattr(speech, "_secret", lambda name: None)
 
 
 def test_a_provider_refusal_is_not_relayed(team: NexusIam, monkeypatch) -> None:

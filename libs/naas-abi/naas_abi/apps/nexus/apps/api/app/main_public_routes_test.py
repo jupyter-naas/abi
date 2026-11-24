@@ -268,8 +268,13 @@ def _declared_openings() -> tuple[set[tuple[str, str]], set[str]]:
                             target = statement.targets[0]
                         elif isinstance(statement, ast.AnnAssign):
                             target = statement.target
-                        if not isinstance(target, ast.Name) or statement.value is None:
+                        if (
+                            not isinstance(target, ast.Name)
+                            or target.id not in ("unguarded_api_paths", "api_checks_its_callers")
+                            or statement.value is None
+                        ):
                             continue
+                        # A literal, so that this test reads what the module declares.
                         value = ast.literal_eval(statement.value)
                         if target.id == "unguarded_api_paths":
                             paths.update((module, path) for path in value)

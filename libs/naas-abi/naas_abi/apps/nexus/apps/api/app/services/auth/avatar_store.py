@@ -39,10 +39,20 @@ def avatar_prefix(user_id: str) -> str:
     return drive_settings.settings_prefix(user_id, SECTION)
 
 
+VERSION_LENGTH = 12
+
+
+def avatar_version(content: bytes) -> str:
+    """The ``v`` of a picture's URL: the start of its SHA-256. It changes with the
+    picture, so caches refresh, and it is what the anonymous route asks for, so
+    a picture is fetched only by the URL Nexus stored (#904, An4)."""
+    return versioned_files.digest(content)[:VERSION_LENGTH]
+
+
 def avatar_url(user_id: str, digest: str, basename: str = AVATAR_BASENAME) -> str:
     """URL stored on the user (or member); the digest changes with the picture, so caches refresh."""
     suffix = "/org" if basename == ORG_AVATAR_BASENAME else ""
-    return f"/api/auth/avatar/user/{user_id}{suffix}?v={digest[:12]}"
+    return f"/api/auth/avatar/user/{user_id}{suffix}?v={digest[:VERSION_LENGTH]}"
 
 
 def org_avatar_basename(org_id: str) -> str:
@@ -52,7 +62,7 @@ def org_avatar_basename(org_id: str) -> str:
 
 def org_avatar_url(user_id: str, org_id: str, digest: str) -> str:
     """URL stored on the membership; the digest changes with the picture, so caches refresh."""
-    return f"/api/auth/avatar/user/{user_id}/org/{org_id}?v={digest[:12]}"
+    return f"/api/auth/avatar/user/{user_id}/org/{org_id}?v={digest[:VERSION_LENGTH]}"
 
 
 def read_avatar(

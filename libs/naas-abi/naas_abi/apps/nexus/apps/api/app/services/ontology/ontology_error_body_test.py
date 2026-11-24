@@ -3,8 +3,6 @@ its traceback and its text (paths, hosts) stay in the server log."""
 
 from __future__ import annotations
 
-import logging
-
 import pytest
 from fastapi import HTTPException
 from naas_abi.apps.nexus.apps.api.app.services.exceptions import _resolve_exception_mapping
@@ -15,6 +13,7 @@ from naas_abi.apps.nexus.apps.api.app.services.ontology.ontology__schema import 
     OntologyServiceUnavailableError,
 )
 from naas_abi.apps.nexus.apps.api.app.services.ontology.service import OntologyService
+from naas_abi_core import logger
 
 INTERNAL = "/srv/internal/ontologies at triplestore.internal:7878"
 
@@ -31,17 +30,20 @@ def _failing_service() -> OntologyService:
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("ontology_path", [None, "workspace/a.ttl"])
-async def test_the_overview_graph_error_carries_no_traceback(ontology_path, caplog) -> None:
-    caplog.set_level(logging.ERROR)
-
-    with pytest.raises(OntologyServiceUnavailableError) as raised:
-        await _failing_service().get_overview_graph(ontology_path=ontology_path)
+async def test_the_overview_graph_error_carries_no_traceback(ontology_path) -> None:
+    logged: list[str] = []
+    sink = logger.add(logged.append, level="ERROR", format="{message}\n{exception}")
+    try:
+        with pytest.raises(OntologyServiceUnavailableError) as raised:
+            await _failing_service().get_overview_graph(ontology_path=ontology_path)
+    finally:
+        logger.remove(sink)
 
     message = str(raised.value)
     assert "Traceback" not in message
     assert INTERNAL not in message
     # The server keeps what happened.
-    assert INTERNAL in caplog.text
+    assert INTERNAL in "".join(logged)
 
 
 @pytest.mark.asyncio

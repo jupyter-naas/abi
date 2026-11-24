@@ -19,6 +19,11 @@ class WebSocketService:
         )
         return {"status": "broadcasted", "workspace_id": workspace_id}
 
+    async def emit_to_user(self, user_id: str, event: str, data: dict[str, Any]) -> None:
+        """Emit to the sockets of one user (``runtime.user_room``): what is
+        theirs alone never goes to a workspace room (#904, C8)."""
+        await runtime.sio.emit(event, data, room=runtime.user_room(user_id))
+
     def get_workspace_presence(self, workspace_id: str) -> list[str]:
         return runtime.get_workspace_presence(workspace_id)
 
