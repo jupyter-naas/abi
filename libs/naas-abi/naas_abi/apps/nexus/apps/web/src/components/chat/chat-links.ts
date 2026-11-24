@@ -11,7 +11,9 @@
  *   proxy (`/api/image-data`: public internet only, raster images only).
  */
 
-import { apiOrigin, isApiUrl } from '@/lib/api-origin';
+import { defaultUrlTransform, type UrlTransform } from 'react-markdown';
+
+import { apiBaseUrl, isApiUrl } from '@/lib/api-origin';
 import type { ToolCall } from '@/stores/workspace';
 
 const MD_LINK_RE = /\[([^\]]*)\]\((https?:\/\/[^)\s]+)\)/g;
@@ -74,21 +76,26 @@ export type ChatImagePlan =
   /** Never loaded: only its link is offered. */
   | { load: 'never'; host: string };
 
+/** A path from the root (`/x`), not a host (`//x`, `/\\x`). */
+const ABSOLUTE_PATH_RE = /^\/(?![/\\])/;
+
 /** How the chat shows the image `src` of an answer. */
 export function chatImagePlan(src: string | undefined, apiBase: string, here?: string): ChatImagePlan {
   const value = (src ?? '').trim();
   if (!value) return { load: 'never', host: '' };
   if (INLINE_IMAGE_RE.test(value)) return { load: 'inline', src: value };
-  // A path is one of the API's, as the app's other API paths are.
-  const origin = apiOrigin(apiBase, here);
+  // A relative src is under the API base, as the app's other API paths are.
+  const base = apiBaseUrl(apiBase, here);
   let url: URL;
   try {
-    url = new URL(value, origin ? `${origin}/` : undefined);
+    url = ABSOLUTE_PATH_RE.test(value) && base
+      ? new URL(`${base.replace(/\/$/, '')}${value}`)
+      : new URL(value, base ?? undefined);
   } catch {
     return { load: 'never', host: '' };
   }
   if (isApiUrl(url.href, apiBase, here)) {
-    return { load: 'click', src: apiImageUrl(value, apiBase, url), host: url.host };
+    return { load: 'click', src: url.href, host: url.host };
   }
   if (url.protocol === 'https:') {
     return {
@@ -100,8 +107,26 @@ export function chatImagePlan(src: string | undefined, apiBase: string, here?: s
   return { load: 'never', host: url.protocol === 'http:' ? url.host : '' };
 }
 
-/** An image path of the API keeps the API base's prefix, as the app's other API URLs do. */
-function apiImageUrl(value: string, apiBase: string, resolved: URL): string {
-  if (/^\/(?![/\\])/.test(value) && apiBase) return `${apiBase.replace(/\/$/, '')}${value}`;
-  return resolved.href;
+/**
+ * react-markdown's URL filter for an answer: its default one, which drops
+ * `data:` URLs, except for the raster `data:image` src of an image, which
+ * carries its bytes and needs no request.
+ */
+export const chatUrlTransform: UrlTransform = (url, key, node) =>
+  key === 'src' && node.tagName === 'img' && INLINE_IMAGE_RE.test(url.trim())
+    ? url
+    : defaultUrlTransform(url);
+
+/** A node of the markdown tree, as react-markdown hands it to a component. */
+export interface MarkdownNode {
+  type?: string;
+  tagName?: string;
+  children?: readonly MarkdownNode[];
+}
+
+/** Whether a markdown node holds an image, at any depth. */
+export function containsImage(node: MarkdownNode | undefined): boolean {
+  if (!node) return false;
+  if (node.type === 'element' && node.tagName === 'img') return true;
+  return (node.children ?? []).some(containsImage);
 }

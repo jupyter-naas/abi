@@ -1,6 +1,14 @@
 import { describe, expect, it } from 'vitest';
 
-import { chatImagePlan, citedUrlParts, collectCitationUrls, extractUrlsFromContent, isPdfUrl } from './chat-links';
+import {
+  chatImagePlan,
+  chatUrlTransform,
+  citedUrlParts,
+  collectCitationUrls,
+  containsImage,
+  extractUrlsFromContent,
+  isPdfUrl,
+} from './chat-links';
 
 const API = 'https://api.nexus.example';
 const WEB = 'https://nexus.example/workspace/w/chat';
@@ -63,6 +71,12 @@ describe('an image of an answer', () => {
       load: 'click',
       src: 'https://api.nexus.example/base/api/files/a.png',
     });
+    // A relative src is under the API base, its path prefix kept.
+    expect(chatImagePlan('files/a.png', `${API}/base`, WEB)).toMatchObject({
+      load: 'click',
+      src: 'https://api.nexus.example/base/files/a.png',
+    });
+    expect(chatImagePlan('/\\attacker.example/a.png', `${API}/base`, WEB)).toMatchObject({ host: 'attacker.example' });
   });
 
   it('is never loaded from a plain http or non-web URL', () => {
@@ -70,5 +84,27 @@ describe('an image of an answer', () => {
     expect(chatImagePlan('javascript:alert(1)', API, WEB).load).toBe('never');
     expect(chatImagePlan('', API, WEB).load).toBe('never');
     expect(chatImagePlan(undefined, API, WEB).load).toBe('never');
+  });
+});
+
+describe('the URL filter of an answer', () => {
+  const img = { type: 'element', tagName: 'img', properties: {}, children: [] } as const;
+  const a = { type: 'element', tagName: 'a', properties: {}, children: [img] } as const;
+
+  it('keeps a raster data image as an image src, and drops every other data URL', () => {
+    const dot = 'data:image/png;base64,iVBORw0KGgo=';
+    expect(chatUrlTransform(dot, 'src', img)).toBe(dot);
+    expect(chatUrlTransform(dot, 'href', a)).toBe('');
+    expect(chatUrlTransform('data:image/svg+xml;base64,PHN2Zz4=', 'src', img)).toBe('');
+    expect(chatUrlTransform('data:text/html,<script>1</script>', 'src', img)).toBe('');
+    expect(chatUrlTransform('javascript:alert(1)', 'href', a)).toBe('');
+    expect(chatUrlTransform('https://a.example/x', 'href', a)).toBe('https://a.example/x');
+  });
+
+  it('finds an image inside a link at any depth', () => {
+    expect(containsImage(a)).toBe(true);
+    expect(containsImage({ type: 'element', tagName: 'a', children: [{ type: 'element', tagName: 'strong', children: [img] }] })).toBe(true);
+    expect(containsImage({ type: 'element', tagName: 'a', children: [{ type: 'text' }] })).toBe(false);
+    expect(containsImage(undefined)).toBe(false);
   });
 });

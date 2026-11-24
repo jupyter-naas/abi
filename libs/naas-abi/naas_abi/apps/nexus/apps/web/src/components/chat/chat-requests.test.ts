@@ -200,6 +200,68 @@ describe('an answer that cites URLs', () => {
   });
 });
 
+function answer(id: string, content: string): Message {
+  return { id, role: 'assistant', timestamp: new Date('2026-11-24T10:00:00Z'), content };
+}
+
+async function rerender(message: Message) {
+  await act(async () => {
+    root.render(
+      createElement(MessageBubble, {
+        message,
+        currentSelectedAgent: '',
+        showConnecting: false,
+        onPreviewUrl: preview,
+      }),
+    );
+  });
+  await settle();
+}
+
+const proxied = (url: string) => `/api/image-data?raw=1&url=${encodeURIComponent(url)}`;
+
+describe('an image of an answer', () => {
+  it.each([
+    ['a PDF', PDF],
+    ['a page', LINK],
+  ])('loads alone when it links to %s: the link is reached only by its own click', async (_, target) => {
+    await render(answer('m3', `[![chart](${IMAGE})](${target})`));
+    const placeholder = host.querySelector('[data-chat-image]');
+    // The placeholder is not inside the link, so no click on it is one on the link.
+    expect(placeholder?.closest('a')).toBeNull();
+    expect(host.querySelector(`a[href="${target}"]`)?.textContent).toBe('attacker.example');
+    expect(requests()).toEqual([]);
+
+    click(placeholder?.querySelector('button'));
+    await settle();
+    expect(requests()).toEqual([`img ${proxied(IMAGE)}`]);
+    expect(preview).not.toHaveBeenCalled();
+  });
+
+  it('is a placeholder again when another image takes its place', async () => {
+    const first = 'https://images.example/first.png';
+    const second = 'https://attacker.example/second.png?d=secret';
+    await render(answer('m4', `![chart](${first})`));
+    click(host.querySelector('[data-chat-image] button'));
+    await settle();
+    expect(requests()).toEqual([`img ${proxied(first)}`]);
+
+    // The same bubble, its content replaced (a re-parse, a replaced answer).
+    await rerender(answer('m4', `![chart](${second})`));
+    expect(requests()).toEqual([]);
+    expect(host.querySelector('[data-chat-image]')?.textContent).toContain('attacker.example');
+  });
+
+  it('shows at once when the answer carries its raster bytes', async () => {
+    const dot = 'data:image/png;base64,iVBORw0KGgo=';
+    await render(answer('m5', `![dot](${dot}) and ![vector](data:image/svg+xml;base64,PHN2Zz4=)`));
+    const images = [...host.querySelectorAll('img')];
+    expect(images.map((img) => img.getAttribute('src'))).toEqual([dot]);
+    expect(images[0].getAttribute('alt')).toBe('dot');
+    expect(requests()).toEqual([]);
+  });
+});
+
 describe('the PDF panel', () => {
   async function open(url: string) {
     vi.mocked(fetch).mockResolvedValue(new Response(new Blob(['%PDF-1.4']), { headers: { 'content-type': 'application/pdf' } }));

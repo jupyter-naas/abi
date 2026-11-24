@@ -90,7 +90,15 @@ import { slidesOpenDeckBranch, slidesOpenDeckPath } from '@/lib/slides-pane-conv
 import { sheetsOpenWorkbookBranch, sheetsOpenWorkbookPath } from '@/lib/sheets-pane-conversation';
 import { ContextUsageMeter } from './context-usage-meter';
 import { ChatMarkdownImage } from './chat-markdown-image';
-import { citedUrlParts, collectCitationUrls, extractUrlsFromContent, isPdfUrl } from './chat-links';
+import {
+  chatUrlTransform,
+  citedUrlParts,
+  collectCitationUrls,
+  containsImage,
+  extractUrlsFromContent,
+  isPdfUrl,
+  type MarkdownNode,
+} from './chat-links';
 import { isApiUrl } from '@/lib/api-origin';
 import { getApiUrl, getOllamaUrl } from '@/lib/config';
 import { getLogoUrl } from '@/lib/logo-url';
@@ -3970,27 +3978,42 @@ export const MessageBubble = React.memo(function MessageBubble({
       a: ({
         href,
         children,
+        node,
         ...props
-      }: React.AnchorHTMLAttributes<HTMLAnchorElement> & { children?: React.ReactNode }) => {
-        if (!href || !/^https?:\/\//i.test(href)) {
-          return <a href={href} {...props}>{children}</a>;
-        }
-        if (isPdfUrl(href) && onPreviewUrl) {
+      }: React.AnchorHTMLAttributes<HTMLAnchorElement> & { children?: React.ReactNode; node?: MarkdownNode }) => {
+        const link = (label: React.ReactNode) => {
+          if (!href || !/^https?:\/\//i.test(href)) {
+            return <a href={href} {...props}>{label}</a>;
+          }
+          if (isPdfUrl(href) && onPreviewUrl) {
+            return (
+              <a
+                href={href}
+                onClick={(e) => { e.preventDefault(); onPreviewUrl(href); }}
+                className="text-workspace-accent hover:text-workspace-accent/90 underline underline-offset-2 break-all cursor-pointer"
+              >
+                {label}
+              </a>
+            );
+          }
           return (
-            <a
-              href={href}
-              onClick={(e) => { e.preventDefault(); onPreviewUrl(href); }}
-              className="text-workspace-accent hover:text-workspace-accent/90 underline underline-offset-2 break-all cursor-pointer"
-            >
-              {children ?? href}
-            </a>
+            <LinkWithPreview href={href} isUserBubble={false}>
+              {label}
+            </LinkWithPreview>
+          );
+        };
+        // A linked image (`[![alt](img)](url)`) is not put inside its link: its
+        // placeholder's Load button would be a click on the link too. The link
+        // follows it, named by its host.
+        if (containsImage(node)) {
+          return (
+            <span>
+              {children}{' '}
+              {link(href ? citedUrlParts(href).host || href : null)}
+            </span>
           );
         }
-        return (
-          <LinkWithPreview href={href} isUserBubble={false}>
-            {children ?? href}
-          </LinkWithPreview>
-        );
+        return link(children ?? href);
       },
       // An image of the answer is a placeholder until the user loads it: its
       // URL was chosen by the model or by what it read (chat-links.ts).
@@ -4219,13 +4242,13 @@ export const MessageBubble = React.memo(function MessageBubble({
           ) : isStillProcessing ? (
             <div className="max-w-full">
               {responseForRender && (
-                <ReactMarkdown remarkPlugins={[remarkGfm]} components={markdownComponents}>
+                <ReactMarkdown remarkPlugins={[remarkGfm]} components={markdownComponents} urlTransform={chatUrlTransform}>
                   {responseForRender as string}
                 </ReactMarkdown>
               )}
             </div>
           ) : (
-            <ReactMarkdown remarkPlugins={[remarkGfm]} components={markdownComponents}>
+            <ReactMarkdown remarkPlugins={[remarkGfm]} components={markdownComponents} urlTransform={chatUrlTransform}>
               {transformBareUrls(responseForRender as string)}
             </ReactMarkdown>
           )}

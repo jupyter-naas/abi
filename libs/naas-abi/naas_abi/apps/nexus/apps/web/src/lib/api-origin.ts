@@ -23,10 +23,17 @@ function isHttp(url: URL): boolean {
   return url.protocol === 'https:' || url.protocol === 'http:';
 }
 
+/** The API base as an absolute URL ending in `/`; a relative API base is on this page's origin. */
+export function apiBaseUrl(apiBase: string, here: string | undefined = currentHref()): string | null {
+  const base = parse(apiBase || '/', here);
+  if (!base || !isHttp(base)) return null;
+  return base.href.endsWith('/') ? base.href : `${base.href}/`;
+}
+
 /** The API's origin; a relative API base is this page's origin. */
 export function apiOrigin(apiBase: string, here: string | undefined = currentHref()): string | null {
-  const base = parse(apiBase || '/', here);
-  return base && isHttp(base) ? base.origin : null;
+  const base = apiBaseUrl(apiBase, here);
+  return base ? new URL(base).origin : null;
 }
 
 /** Whether `url` (absolute, or a path under the API base) is on the API's origin. */
