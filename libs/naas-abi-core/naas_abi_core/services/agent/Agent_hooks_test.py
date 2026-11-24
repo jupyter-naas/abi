@@ -46,6 +46,7 @@ class _HookAgent:
     onAImessage = Agent.onAImessage
     _notify_ai_message = Agent._notify_ai_message
     stream = Agent.stream
+    _stream_turn = Agent._stream_turn
 
 
 class _RecordingAgent(_HookAgent):
