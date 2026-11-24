@@ -34,7 +34,9 @@ from naas_abi.apps.nexus.apps.api.app.services.auth.adapters.secondary.postgres 
 from naas_abi.apps.nexus.apps.api.app.services.oidc import runtime
 from naas_abi.apps.nexus.apps.api.app.services.oidc.service import (
     OidcLoginError,
+    csrf_matches,
     csrf_token,
+    digest,
 )
 from naas_abi.apps.nexus.apps.api.app.services.oidc.web_pass import (
     MAX_PASS_LENGTH,
@@ -53,6 +55,9 @@ router = APIRouter()
 
 # ``__Host-`` cookies have Path=/: the binding cookie too (#904 A3).
 _COOKIE_PATH = "/"
+# Where the binding cookie lived before (bare name): cleared, or over plain http,
+# where the name stays, a sign-in begun before the upgrade leaves two.
+_OLD_BINDING_PATH = f"{settings.api_prefix}/auth/oidc"
 
 
 class RouteRequest(BaseModel):
@@ -81,6 +86,11 @@ def _drop_binding(response: Response) -> None:
     """Clear the binding cookie, with the attributes it was set with: a browser
     ignores a ``__Host-`` cookie (even an expired one) that is not Secure."""
     response.delete_cookie(runtime.binding_cookie_name(), path=_COOKIE_PATH, **_binding_options())
+    _drop_old_binding(response)
+
+
+def _drop_old_binding(response: Response) -> None:
+    response.delete_cookie(runtime.BINDING_COOKIE, path=_OLD_BINDING_PATH, **_binding_options())
 
 
 @router.get("/providers")
@@ -135,6 +145,7 @@ async def login(
     except OidcLoginError as exc:
         return RedirectResponse(_frontend("/auth/login", sso_error=exc.code), status_code=302)
     response = RedirectResponse(started.authorization_url, status_code=302)
+    _drop_old_binding(response)
     response.set_cookie(
         runtime.binding_cookie_name(),
         started.binding,
@@ -274,27 +285,38 @@ async def _end_remote_app_grants(user_id: str) -> None:
 @router.post("/logout")
 async def logout(request: Request, db: AsyncSession = Depends(get_db)) -> JSONResponse:
     """End the session the request verified (``request.state.nexus_session``: its
-    cookie, and its CSRF token). A cookie that names no verified session is refused,
-    never ended from its raw value: a form another page posts (a navigation, no
-    CSRF token) cannot sign the user out (#904 A4)."""
+    cookie and its CSRF token), never from a cookie's raw value alone: a form another
+    page posts (a navigation, no CSRF token) cannot sign the user out (#904 A4).
+
+    A cookie whose session was not verified (its refresh is due and the provider
+    cannot be reached, a lookup failed) is ended too when the request carries that
+    cookie's CSRF token, which no other page can make: otherwise the web app shows
+    the person signed out while the cookie signs the next one in once the provider
+    is back. Without that token, a 403."""
     if getattr(request.state, "nexus_csrf_failed", False):
         raise HTTPException(status_code=403, detail="CSRF token missing or invalid")
     session = getattr(request.state, "nexus_session", None)
-    if session is None:
-        if runtime.session_secret(request.headers) is not None:
-            raise HTTPException(status_code=403, detail="No verified session to end")
-        response = JSONResponse({"status": "logged out", "end_session_url": None})
-        response.delete_cookie(
-            runtime.session_cookie_name(), path=_COOKIE_PATH, **_cookie_options()
-        )
-        return response
+    if session is not None:
+        session_id = session.id
+    else:
+        secret = runtime.session_secret(request.headers)
+        if secret is None:
+            return _signed_out(None)
+        if not csrf_matches(secret, request.headers.get(runtime.CSRF_HEADER)):
+            raise HTTPException(status_code=403, detail="CSRF token missing or invalid")
+        session_id = digest(secret)
     # The sign-out ends the session's view with it (recorded as "sign-out").
-    await view_as_runtime.end_on_sign_out(session)
-    end_session_url = await runtime.RUNTIME.service(db).logout(
-        session.id, post_logout_redirect_uri=_frontend("/auth/login")
+    await view_as_runtime.end_on_sign_out(session_id)
+    ended = await runtime.RUNTIME.service(db).logout(
+        session_id, post_logout_redirect_uri=_frontend("/auth/login")
     )
-    await _end_remote_app_grants(session.user_id)
-    await log_logout(session.user_id, request)
+    if ended is not None:
+        await _end_remote_app_grants(ended.user_id)
+        await log_logout(ended.user_id, request)
+    return _signed_out(ended.end_session_url if ended is not None else None)
+
+
+def _signed_out(end_session_url: str | None) -> JSONResponse:
     response = JSONResponse({"status": "logged out", "end_session_url": end_session_url})
     response.delete_cookie(runtime.session_cookie_name(), path=_COOKIE_PATH, **_cookie_options())
     return response

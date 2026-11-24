@@ -18,6 +18,7 @@ from naas_abi.apps.nexus.apps.api.app.services.oidc.port import (
     SessionRecord,
     UserConflictError,
 )
+from naas_abi.apps.nexus.apps.api.app.services.organizations.domain_proof import domain_spellings
 from sqlalchemy import delete, exists, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -258,7 +259,7 @@ class OidcSessionSecondaryAdapterPostgres(OidcSessionPersistencePort):
             await self.db.execute(
                 select(OrganizationDomainModel.provider)
                 .where(
-                    func.lower(OrganizationDomainModel.domain) == domain.lower(),
+                    func.lower(OrganizationDomainModel.domain).in_(domain_spellings(domain)),
                     OrganizationDomainModel.is_verified.is_(True),
                     OrganizationDomainModel.provider.is_not(None),
                 )

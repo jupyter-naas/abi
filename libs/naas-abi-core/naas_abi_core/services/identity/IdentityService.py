@@ -35,6 +35,7 @@ from naas_abi_core.services.identity.IdentityPorts import (
     PrincipalSuspendedError,
     ProviderInfo,
     ProviderMetadata,
+    ProviderUnavailableError,
     ProvisionedUser,
     ProvisioningNone,
     ProvisioningPort,
@@ -460,16 +461,26 @@ class IdentityService(IIdentityService):
     def _userinfo_subject(self, provider: IdentityProvider, tokens: TokenSet) -> str:
         """The subject the provider's userinfo names for ``tokens``' access token:
         what binds a refresh that sends no ID token to its user. A provider with
-        no userinfo endpoint, or that answers none, binds nothing: refused."""
+        no userinfo endpoint, or that answers none, binds nothing: refused. Any
+        failure here is final (``SignInError``), never ``ProviderUnavailableError``."""
         endpoint = self._keys[provider.name].metadata().userinfo_endpoint
         if not endpoint or not tokens.access_token:
             raise SignInError(
                 "subject_unknown",
                 f"Provider {provider.name} sent no ID token and has no userinfo",
             )
-        status, body = self._http.get_userinfo(
-            endpoint, access_token=tokens.access_token
-        )
+        try:
+            status, body = self._http.get_userinfo(
+                endpoint, access_token=tokens.access_token
+            )
+        except ProviderUnavailableError as exc:
+            # The token endpoint has accepted the refresh token, and may have
+            # rotated it: the old one is spent, so this is no "try again later"
+            # (a retry would replay it). Final: the user signs in again.
+            raise SignInError(
+                "subject_unknown",
+                f"Provider {provider.name}'s userinfo failed after the refresh: {exc}",
+            ) from exc
         subject = body.get("sub") if status == 200 else None
         if not isinstance(subject, str) or not subject:
             raise SignInError(

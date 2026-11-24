@@ -537,6 +537,7 @@ class PeopleService:
         user = await self.store.get(user_id)
         if user is None:
             raise UnknownUserError(user_id)
+        await self._refuse_another_providers(user, user.email)
         access = await self._plan(grant)
         if access is not None and await self._needs_consent(user, access):
             invitation, sent = await self._offer(

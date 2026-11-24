@@ -17,6 +17,7 @@ from naas_abi.apps.nexus.apps.api.app.models import (
 from naas_abi.apps.nexus.apps.api.app.services.organizations.adapters.secondary.postgres import (
     OrganizationSecondaryAdapterPostgres,
 )
+from naas_abi.apps.nexus.apps.api.app.services.organizations.domain_proof import domain_spellings
 from naas_abi.apps.nexus.apps.api.app.services.people.port import (
     EmailTakenError,
     Grant,
@@ -225,7 +226,7 @@ class PeopleSecondaryAdapterPostgres(PeopleStorePort):
             await self.db.execute(
                 select(OrganizationDomainModel.provider)
                 .where(
-                    func.lower(OrganizationDomainModel.domain) == domain.lower(),
+                    func.lower(OrganizationDomainModel.domain).in_(domain_spellings(domain)),
                     OrganizationDomainModel.is_verified.is_(True),
                     OrganizationDomainModel.provider.is_not(None),
                 )

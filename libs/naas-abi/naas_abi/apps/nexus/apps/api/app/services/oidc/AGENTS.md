@@ -51,7 +51,9 @@ This file covers `services/oidc/` (the sign-in and the session) and `services/au
   (`oidc_login_requests`, single use, 10 minutes), bound to the browser by an httpOnly
   `__Host-nexus_oidc_binding` cookie (`Secure`, path `/`, `Lax`; `nexus_oidc_binding` over plain
   http on this machine) that the callback must present (`browser_mismatch` otherwise). A row
-  stored before the upgrade, in plaintext, opens to nothing: `expired_request`. `next` is reduced to a
+  stored before the upgrade, in plaintext, opens to nothing: `expired_request`. The binding
+  cookie's old path (`/api/auth/oidc`) is cleared by `login` and the callback, so over plain http,
+  where the name is the same, a sign-in begun before the upgrade leaves no second cookie. `next` is reduced to a
   path of the web app (`safe_next_path`: never another origin).
 - Failures redirect to the web app's `/auth/login?sso_error=<code>` (`no_provider`,
   `unknown_provider`, `expired_request`, `browser_mismatch`, `sign_in_failed`,
@@ -113,9 +115,12 @@ This file covers `services/oidc/` (the sign-in and the session) and `services/au
 - Each request also checks that the IAM principal is active (cached 5 s): a suspension ends
   the session within 5 s, and the kernel denies the user's calls at once.
 - **Logout** (`POST /api/auth/oidc/logout`, CSRF-checked) ends the session the request
-  verified (`request.state.nexus_session`, never the cookie's raw value: a request with a cookie
-  but no verified session, such as a form another page posts, is a 403; #904 A4), revokes its
-  refresh token at the provider, ends the user's remote-app grants, ends the session's view
+  verified (`request.state.nexus_session`), never on a cookie's raw value alone (#904 A4). A cookie
+  whose session was not verified (its refresh is due and the provider cannot be reached, a lookup
+  failed) is ended too, by its digest, when the request carries that cookie's CSRF token, which no
+  other page can make; otherwise the web app would show the person signed out while the cookie signs
+  the next person at the computer in once the provider is back. Without that token (a form another
+  page posts) it is a 403. It revokes its refresh token at the provider, ends the user's remote-app grants, ends the session's view
   (below, recorded "sign-out"), and returns the provider's `end_session_url` when it has one.
 - **A view on the session** ([`view_as/AGENTS.md`](../view_as/AGENTS.md)): an administrator's cookie
   session can carry a read-only view of another person in one workspace, 15 minutes at most
@@ -181,6 +186,9 @@ Decision:
   to it is as good as unverified: a new account gets the placeholder
   (`<principal id>@unverified.internal`), an existing one keeps its email, an invited or old-login
   row is not bound by it. Whichever organization verified the domain, as the login page routes.
+  A domain is one name in every spelling (`organizations/domain_proof.domain_spellings`: as typed,
+  IDNA ASCII `xn--` and Unicode, IDNA 2008 and 2003): domains are stored as typed and providers send
+  either form, so `xn--exmple-cua.com` is `exämple.com` in both adapters' `provider_for_domain`.
 - **Any other address** is trusted from any configured provider that verified it (or that
   `trust_email` covers), as before: no organization owns it.
 - **The provider that vouched for a row's email is the row's provider** (`users.idp_provider`):
@@ -201,9 +209,10 @@ Consequences:
 - An organization whose old accounts sign in through the built-in provider while its domain routes
   elsewhere names that provider on them (`users[].provider`), as before.
 - IAM's pending grants (`abi iam invite`) already name their provider: unchanged.
-- Tests: `oidc_sign_in_test.py::TestEmailsBoundToTheDomainsProvider`,
-  `people/service_test.py` (`test_an_account_of_another_provider_is_not_linked_to_an_email_of_the_domain`
-  and the three after it).
+- `add_existing` (by user id) refuses such an account the same way.
+- Tests: `oidc_sign_in_test.py::TestEmailsBoundToTheDomainsProvider` (with both spellings of a
+  domain), `people/service_test.py` (`test_an_account_of_another_provider_is_not_linked_to_an_email_of_the_domain`
+  and the tests after it), `people/adapters/secondary/postgres_test.py`, `organizations/domain_proof_test.py`.
 
 ## Credentials: which kind goes where
 

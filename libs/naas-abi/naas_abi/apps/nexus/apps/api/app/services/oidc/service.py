@@ -152,6 +152,14 @@ class SignedIn:
 
 
 @dataclass(frozen=True)
+class LoggedOut:
+    """A session a sign-out ended: whose it was, and the provider's logout URL."""
+
+    user_id: str
+    end_session_url: str | None
+
+
+@dataclass(frozen=True)
 class ActiveSession:
     """A session that authenticates the current request."""
 
@@ -603,10 +611,11 @@ class OidcSignInService:
 
     async def logout(
         self, session_id: str | None, *, post_logout_redirect_uri: str | None
-    ) -> str | None:
-        """End the session (``ActiveSession.id``: one the request verified, never a
-        cookie's raw value), revoke its refresh token at the provider, and return
-        the provider's logout URL when it offers one."""
+    ) -> LoggedOut | None:
+        """End the session (``ActiveSession.id``, or the digest of a cookie whose
+        CSRF token the caller checked), revoke its refresh token at the provider,
+        and return whose it was and the provider's logout URL when it offers one;
+        None for a session unknown or ended already."""
         if not session_id:
             return None
         record = await self.adapter.get_session(session_id)
@@ -620,14 +629,15 @@ class OidcSignInService:
         try:
             if refresh_token:
                 await self.identity.revoke(record.provider, refresh_token=refresh_token)
-            return await self.identity.end_session_url(
+            url = await self.identity.end_session_url(
                 record.provider,
                 id_token_hint=id_token,
                 post_logout_redirect_uri=post_logout_redirect_uri,
             )
         except Exception as exc:  # noqa: BLE001 - the session is ended anyway
             logger.warning(f"Logout at {record.provider} failed: {exc}")
-            return None
+            url = None
+        return LoggedOut(user_id=record.user_id, end_session_url=url)
 
     # -- helpers ----------------------------------------------------------------
 

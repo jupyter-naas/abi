@@ -68,6 +68,8 @@ workspace routes code against).
   vouched for its email: `services/oidc`, "Decision: an email is trusted from the provider entitled to it") is that
   domain's; any other row holding the address is given nothing and told nothing, and the call raises
   `EmailOfAnotherProviderError` (an `EmailTakenError`: 409) until an administrator links the accounts.
+  `add_existing` refuses the same account. The domain is matched in every spelling (`domain_spellings`:
+  Unicode and `xn--`).
 - **Levels and admins.** `set_level` changes a person's level in one organization (`container`: any of its
   containers; a workspace in no organization is its own), and nowhere else (#905); IAM allows it to that
   organization's admins, platform admins and the admins of any of the person's workspaces in it, and audits it. `set_workspace_admin` joins or leaves
