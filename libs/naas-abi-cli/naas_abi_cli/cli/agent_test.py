@@ -267,3 +267,29 @@ def test_migrate_memory_dry_run_reports_the_owners_it_would_carry(
     assert (summary["owners"], summary["owner_conflicts"]) == (1, [])
     # Nothing written: not even a collection.
     assert list(documents[0].for_namespace(ENGINE_MEMORY_NAMESPACE).collections()) == []
+
+
+def test_migrate_memory_dry_run_opens_no_documents_when_postgres_has_no_owners(
+    postgres, documents, monkeypatch
+):
+    """A PostgreSQL that never bound owners: the dry run reports copies only,
+    and works without a document service."""
+    from naas_abi_core.services.agent import CheckpointMigration
+
+    class NeverBound:
+        def recorded_since(self):
+            return None
+
+        def get(self, thread_id):
+            return None
+
+    monkeypatch.setattr(
+        CheckpointMigration, "postgres_owners", lambda source: NeverBound()
+    )
+
+    result = invoke()
+
+    assert result.exit_code == 0, (result.output, repr(result.exception))
+    summary = json.loads(result.output)
+    assert (summary["mode"], summary["owners"]) == ("dry-run", 0)
+    assert documents[1] == []  # the document service is not even opened

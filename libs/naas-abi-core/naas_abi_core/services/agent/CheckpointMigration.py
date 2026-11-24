@@ -51,10 +51,15 @@ class MigrationSummary:
     missing: int = 0
     # Threads whose schema 2 history does not continue the source's.
     diverged: list[str] = field(default_factory=list)
-    # Owner records carried over (or, in a dry run, to carry), and the threads
-    # the target already gave another owner (kept as they are).
+    # Owner records carried over (or, in a dry run, to carry).
     owners: int = 0
+    # Threads not copied: the target holds them for another owner, for the same
+    # owner with a lower floor, or (nobody's on the source) for anyone at all.
     owner_conflicts: list[str] = field(default_factory=list)
+    # Threads not copied: their owner's floor on the target is above every
+    # checkpoint the source holds (the target holds newer memory under that id
+    # from before owners), so the copy would show nothing.
+    hidden_by_floor: list[str] = field(default_factory=list)
 
     def as_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -117,9 +122,11 @@ def migrate_checkpoints(
     copied thread keeps its owner and floor, before its checkpoints arrive, so
     no conversation adopts what its owner, or a floor, kept out of reach. A
     record new on the target starts above what the target already holds under
-    that id (it was nobody's there). A thread the target holds for another
-    owner, or for the same owner with a lower floor, is not copied at all
-    (``owner_conflicts``): its checkpoints would show to who must not see them.
+    that id (it was nobody's there). Not copied at all, so its checkpoints never
+    show to who must not see them: a thread the target holds for another owner,
+    for the same owner with a lower floor, or, when nobody owns it on the source,
+    for anyone (``owner_conflicts``); and one whose floor on the target hides
+    every source checkpoint (``hidden_by_floor``, not counted as carried).
     """
     carry_owners = source_owners is not None and target_owners is not None
     if carry_owners and apply:
@@ -144,6 +151,7 @@ def migrate_checkpoints(
             target_owners,  # type: ignore[arg-type]
             target,
             thread_id,
+            history,
             summary,
             apply=apply,
         ):
@@ -158,28 +166,47 @@ def _carry_owner(
     target: ThreadOwnersPort,
     target_saver: DocumentCheckpointSaver | None,
     thread_id: str,
+    history: list[CheckpointTuple],
     summary: MigrationSummary,
     *,
     apply: bool,
 ) -> bool:
     """Carry the thread's owner over; whether its checkpoints may follow."""
+    newest_copied = max(
+        str(item.config["configurable"]["checkpoint_id"]) for item in history
+    )
     owner = source.get(thread_id)
-    if owner is None:
-        return True  # nobody's on the source: copied as nobody's
     held = target.get(thread_id)
-    if held is None:
-        wanted = owner
+    if owner is None:
+        if held is None:
+            return True  # nobody's on either side: copied as nobody's
+        if held.floor is not None and newest_copied < held.floor:
+            summary.hidden_by_floor.append(thread_id)
+        else:
+            summary.owner_conflicts.append(thread_id)
+        return False
+    if held is not None:
+        if held.owner != owner.owner or (held.floor or "") < (owner.floor or ""):
+            summary.owner_conflicts.append(thread_id)
+            return False
+        floor = held.floor
+    else:
+        floor = owner.floor
         newest = target_saver.newest_checkpoint_id(thread_id) if target_saver else None
         if newest is not None:
             # Already on the target, nobody's (older documents, schema 1): kept
             # out of the carried owner's view. "~" sorts after an id's characters.
-            wanted = ThreadOwner(owner.owner, max(owner.floor or "", newest + "~"))
-        held = target.claim(thread_id, wanted) if apply else wanted
-    if held.owner == owner.owner and (held.floor or "") >= (owner.floor or ""):
-        summary.owners += 1
-        return True
-    summary.owner_conflicts.append(thread_id)
-    return False
+            floor = max(floor or "", newest + "~")
+    if floor is not None and newest_copied < floor:
+        summary.hidden_by_floor.append(thread_id)
+        return False
+    if held is None and apply:
+        wanted = ThreadOwner(owner.owner, floor)
+        if target.claim(thread_id, wanted) != wanted:  # claimed meanwhile
+            summary.owner_conflicts.append(thread_id)
+            return False
+    summary.owners += 1
+    return True
 
 
 def _diverged(

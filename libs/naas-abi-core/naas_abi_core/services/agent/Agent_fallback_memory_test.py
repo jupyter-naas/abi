@@ -9,7 +9,7 @@ one cached agent: its memory binds each thread to its owner like the engine's
 from __future__ import annotations
 
 from collections.abc import Iterator
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 
 import pytest
 from langchain_core.messages import AIMessage
@@ -141,11 +141,15 @@ def test_a_conversation_older_than_owners_keeps_its_memory_on_postgres(monkeypat
         agent_module.close_shared_checkpointer()
         try:
             with with_agent_checkpointer_override(None):
-                shared = template(Scripted(replies=[AIMessage("Alice")]))
-                owners = create_checkpointer().owners  # type: ignore[attr-defined]
-                created = owners.since() - timedelta(days=30)
+                # A fresh process: no agent built yet (Nexus builds them lazily,
+                # after the turn binds its memory). Adoption builds the shared
+                # saver itself, and the agent built next gets the same one.
+                assert agent_module._shared_checkpointer is None
+                created = datetime(2020, 1, 1)  # long before owners
                 with acting_for("alice"):
                     adopt_agent_thread("conv-a", created)
+                    shared = template(Scripted(replies=[AIMessage("Alice")]))
+                    assert shared._checkpointer is create_checkpointer()
                     turn(shared, "who am I?", "conv-a")
                 assert "my name is Alice" in shared._chat_model.received[-1]  # type: ignore[attr-defined]
         finally:
@@ -196,9 +200,10 @@ def test_a_stream_on_another_principals_thread_ends_with_a_clear_message(monkeyp
 
 
 def test_with_postgres_unreachable_nothing_is_adopted_and_the_turn_stops(monkeypatch):
-    """The agents fell back to in-memory memory when POSTGRES_URL was
-    unreachable: adoption reports it at once (no reconnection, no sleep per
-    turn), and that fallback keeps nothing for a call for nobody."""
+    """POSTGRES_URL unreachable: adoption tries one connection, never sleeps,
+    and reports it (the turn stops); it does not try again before
+    SHARED_POSTGRES_RETRY_SECONDS, then does, and heals once PostgreSQL is back.
+    The agents' in-memory fallback keeps nothing for a call for nobody."""
     import time
 
     import psycopg
@@ -213,19 +218,28 @@ def test_with_postgres_unreachable_nothing_is_adopted_and_the_turn_stops(monkeyp
     monkeypatch.setattr(psycopg.Connection, "connect", unreachable)
     monkeypatch.setattr(time, "sleep", lambda _seconds: None)
     agent_module.close_shared_checkpointer()
+    clock = [1000.0]
+    monkeypatch.setattr(agent_module.time_module, "monotonic", lambda: clock[0])
     with with_agent_checkpointer_override(None):
         fallback = create_checkpointer()  # as the agents were built
         assert isinstance(fallback, OwnerBoundSaver)
         assert fallback.anonymous is False
-        tried = len(connects)
 
         def no_sleep(_seconds):
             raise AssertionError("a turn must not wait for PostgreSQL")
 
         monkeypatch.setattr(time, "sleep", no_sleep)
+        tried = len(connects)
         with acting_for("alice"), pytest.raises(AgentMemoryNotShared):
             adopt_agent_thread("conv-a", datetime.now(UTC))
-        assert len(connects) == tried  # no reconnection per turn
+        assert len(connects) == tried  # just failed: not tried again
+        clock[0] += agent_module.SHARED_POSTGRES_RETRY_SECONDS + 1
+        with acting_for("alice"), pytest.raises(AgentMemoryNotShared):
+            adopt_agent_thread("conv-a", datetime.now(UTC))
+        assert len(connects) == tried + 1  # one attempt, no sleep
+        with acting_for("alice"), pytest.raises(AgentMemoryNotShared):
+            adopt_agent_thread("conv-a", datetime.now(UTC))
+        assert len(connects) == tried + 1  # and not again before the delay
     agent_module.close_shared_checkpointer()
 
 

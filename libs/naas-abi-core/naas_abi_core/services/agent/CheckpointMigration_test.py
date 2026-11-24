@@ -356,8 +356,8 @@ def _owned_target(tmp_path):
 
 
 def _legacy_source():
-    """PostgreSQL memory with owners: "pending" Alice's, "nested" claimed fresh
-    by Bob over memory from before owners (his floor hides it)."""
+    """PostgreSQL memory with owners: "pending" Alice's, "nested" Bob's from a
+    floor (below its checkpoints here: they all show to him)."""
     source = InMemorySaver()
     approval_graph().compile(checkpointer=source).invoke(
         {"log": ["start"]}, thread("pending")
@@ -368,7 +368,7 @@ def _legacy_source():
     owners = InMemoryThreadOwners()
     owners.start_no_later_than(datetime(2026, 1, 1, tzinfo=UTC))
     owners.claim("pending", ThreadOwner("alice"))
-    owners.claim("nested", ThreadOwner("bob", floor="ffffffff-floor"))
+    owners.claim("nested", ThreadOwner("bob", floor="0-floor"))
     return source, owners
 
 
@@ -382,7 +382,7 @@ def test_owners_and_their_floors_arrive_before_the_checkpoints(tmp_path):
 
     assert summary.owners == 2 and summary.owner_conflicts == []
     assert target_owners.get("pending") == ThreadOwner("alice")
-    assert target_owners.get("nested") == ThreadOwner("bob", floor="ffffffff-floor")
+    assert target_owners.get("nested") == ThreadOwner("bob", floor="0-floor")
     # The documents' start moved back to PostgreSQL's: a conversation created
     # in between adopts nothing.
     assert target_owners.since() == datetime(2026, 1, 1, tzinfo=UTC)
@@ -393,8 +393,7 @@ def test_owners_and_their_floors_arrive_before_the_checkpoints(tmp_path):
             with pytest.raises(ThreadNotOwned):
                 memory.adopt(thread_id, between)
     with acting_for("bob"):
-        # His floor still hides what was stored before he claimed the thread.
-        assert memory.get_tuple({"configurable": memory_config("nested")}) is None
+        assert memory.get_tuple({"configurable": memory_config("nested")}) is not None
     with acting_for("alice"):
         assert memory.get_tuple({"configurable": memory_config("pending")}) is not None
     root.adapter.close()
@@ -538,3 +537,79 @@ def test_a_postgres_source_without_owner_tables_carries_nothing(tmp_path):
         assert summary.threads == 1 and summary.owners == 0
         assert target_owners.since() == started
         root.adapter.close()
+
+
+def test_a_thread_nobody_owned_is_not_copied_into_someone_elses(tmp_path):
+    """The old shared "1" has no owner in PostgreSQL; on documents Bob wrote "1"
+    first: none of PostgreSQL's checkpoints reach him."""
+    source = InMemorySaver()
+    approval_graph().compile(checkpointer=source).invoke(
+        {"log": ["the shared default's"]}, thread("1")
+    )
+    root, target, target_owners = _owned_target(tmp_path)
+    target_owners.claim("1", ThreadOwner("bob"))
+
+    summary = migrate_checkpoints(
+        source, target, source_owners=InMemoryThreadOwners(), target_owners=target_owners
+    )
+
+    assert summary.owner_conflicts == ["1"] and summary.copied == 0
+    assert target.newest_checkpoint_id("1") is None
+    root.adapter.close()
+
+
+def test_a_thread_nobody_owned_beneath_an_owners_floor_is_reported_not_copied(tmp_path):
+    source = InMemorySaver()
+    approval_graph().compile(checkpointer=source).invoke({"log": ["old"]}, thread("1"))
+    root, target, target_owners = _owned_target(tmp_path)
+    target_owners.claim("1", ThreadOwner("bob", floor="ffffffff-floor"))
+
+    summary = migrate_checkpoints(
+        source, target, source_owners=InMemoryThreadOwners(), target_owners=target_owners
+    )
+
+    assert summary.hidden_by_floor == ["1"] and summary.owner_conflicts == []
+    assert target.newest_checkpoint_id("1") is None
+    root.adapter.close()
+
+
+def test_a_floor_that_hides_every_source_checkpoint_counts_nothing_carried(tmp_path):
+    """Bob's PostgreSQL floor is above everything PostgreSQL holds of the
+    thread: copying would show him nothing, so nothing is copied or recorded."""
+    source, source_owners = _legacy_source()
+    source_owners.release("nested")
+    source_owners.claim("nested", ThreadOwner("bob", floor="ffffffff-floor"))
+    root, target, target_owners = _owned_target(tmp_path)
+
+    summary = migrate_checkpoints(
+        source, target, source_owners=source_owners, target_owners=target_owners
+    )
+
+    assert summary.hidden_by_floor == ["nested"] and summary.owners == 1  # "pending"
+    assert target_owners.get("nested") is None
+    assert target.newest_checkpoint_id("nested") is None
+    root.adapter.close()
+
+
+def test_newer_memory_on_the_target_reports_the_thread_instead_of_hiding_it(tmp_path):
+    """Diverged: the documents hold "pending" from before owners, newer than
+    PostgreSQL's. Carried, Alice's floor would sit above every copied checkpoint
+    and she would see none of her history: reported, not carried."""
+    source, source_owners = _legacy_source()  # written first: older
+    root, target, target_owners = _owned_target(tmp_path)
+    reader = DocumentCheckpointSaver(target.documents, agent_id=target.agent_id)
+    approval_graph().compile(checkpointer=reader).invoke(
+        {"log": ["newer, nobody's"]}, thread("pending")
+    )
+
+    summary = migrate_checkpoints(
+        source,
+        target,
+        threads=["pending"],
+        source_owners=source_owners,
+        target_owners=target_owners,
+    )
+
+    assert summary.hidden_by_floor == ["pending"] and summary.owners == 0
+    assert target_owners.get("pending") is None
+    root.adapter.close()

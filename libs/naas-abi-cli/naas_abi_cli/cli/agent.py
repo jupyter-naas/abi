@@ -140,10 +140,14 @@ def migrate_memory(
     with _source(origin, source_url, namespace, agent_id) as (source, thread_ids):
         target = None
         target_owners = None
-        # Who owns each thread goes with it (core services/agent/AGENTS.md); a
-        # dry run reads the target's owners to report what it would carry, and
-        # opens the document service only when there are owners to carry.
+        # Who owns each thread goes with it (core services/agent/AGENTS.md). A
+        # dry run reads the documents' owners to report what it would carry only
+        # when PostgreSQL bound owners; otherwise it opens no document service.
         source_owners = postgres_owners(source)
+        if not apply and (
+            source_owners is None or source_owners.recorded_since() is None
+        ):
+            source_owners = None
         if apply or source_owners is not None:
             documents = _documents(namespace)
             target_owners = DocumentThreadOwners(documents, agent_id=agent_id)

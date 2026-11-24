@@ -44,7 +44,8 @@ CLAIM_RACE_MESSAGE = (
     "This conversation's memory changed hands while it was being opened: try again."
 )
 NOT_SHARED_MESSAGE = (
-    "This conversation's memory could not be loaded: the agent memory is unavailable."
+    "This conversation's memory could not be loaded: the agent memory is "
+    "unreachable. Try again in a minute."
 )
 
 
@@ -71,8 +72,8 @@ class ThreadClaimRace(RuntimeError):
 
 
 class AgentMemoryNotShared(RuntimeError):
-    """``POSTGRES_URL`` names the agents' memory, but no saver for it is shared
-    (it was unreachable when the agents were built): nothing can be adopted."""
+    """``POSTGRES_URL`` names the agents' memory, but it cannot be reached:
+    nothing can be adopted. It is tried again after a while."""
 
     def __init__(self, message: str = NOT_SHARED_MESSAGE) -> None:
         super().__init__(message)
@@ -172,10 +173,13 @@ def adopt_agent_thread(thread_id: str, existed_at: datetime | None = None) -> No
     and that memory stays out of reach. Without either memory (a process's own
     in-memory memory) there is nothing to adopt.
 
+    The shared ``POSTGRES_URL`` memory is built here when no agent has built it
+    yet (agents are built lazily, after this): one connection attempt, and after
+    a failure none again for ``Agent.SHARED_POSTGRES_RETRY_SECONDS``.
+
     ``ThreadNotOwned`` when another principal owns it. Any other error, among
-    them ``AgentMemoryNotShared`` (``POSTGRES_URL`` set, but its memory was
-    unreachable when the agents were built; no reconnection is tried here),
-    means it was not adopted: do not run the turn then.
+    them ``AgentMemoryNotShared`` (``POSTGRES_URL`` set but unreachable), means
+    it was not adopted: do not run the turn then.
     """
     saver = get_default_agent_checkpointer()
     if saver is None:

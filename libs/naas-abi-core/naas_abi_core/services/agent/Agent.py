@@ -8,6 +8,7 @@ import json
 import os
 import re
 import threading
+import time as time_module
 import uuid
 from collections.abc import Callable, Generator, Sequence
 from contextvars import copy_context
@@ -114,6 +115,10 @@ _shared_checkpointer: BaseCheckpointSaver | None = None
 _shared_checkpointer_url: str | None = None
 _shared_postgres_connection: Any | None = None
 _shared_checkpointer_lock = threading.Lock()
+# The last time the shared POSTGRES_URL memory could not be built: (url, monotonic).
+_shared_postgres_failure: tuple[str, float] | None = None
+# How long adoption waits before connecting again after a failure.
+SHARED_POSTGRES_RETRY_SECONDS = 30.0
 
 
 def _close_shared_checkpointer() -> None:
@@ -121,7 +126,10 @@ def _close_shared_checkpointer() -> None:
     global _shared_checkpointer_url
     global _shared_postgres_connection
 
+    global _shared_postgres_failure
+
     conn = _shared_postgres_connection
+    _shared_postgres_failure = None
     _shared_checkpointer = None
     _shared_checkpointer_url = None
     _shared_postgres_connection = None
@@ -463,99 +471,10 @@ def create_checkpointer() -> BaseCheckpointSaver:
     postgres_url = os.getenv("POSTGRES_URL")
 
     if postgres_url:
-        global _shared_checkpointer
-        global _shared_checkpointer_url
-        global _shared_postgres_connection
-
         with _shared_checkpointer_lock:
-            if (
-                _shared_checkpointer is not None
-                and _shared_checkpointer_url == postgres_url
-            ):
-                # logger.debug("Reusing shared PostgreSQL checkpointer")
-                return _shared_checkpointer
-
-            if (
-                _shared_checkpointer is not None
-                and _shared_checkpointer_url is not None
-                and _shared_checkpointer_url != postgres_url
-            ):
-                logger.warning(
-                    "POSTGRES_URL changed at runtime, recreating shared checkpointer"
-                )
-                _close_shared_checkpointer()
-
-            try:
-                import time
-
-                from langgraph.checkpoint.postgres import PostgresSaver
-                from psycopg import Connection
-                from psycopg.rows import dict_row
-
-                # logger.debug(
-                #     f"Using PostgreSQL checkpointer for persistent memory: {postgres_url}"
-                # )
-
-                # Try connection with retries (PostgreSQL might still be starting)
-                max_retries = 3
-                for attempt in range(max_retries):
-                    try:
-                        # Create connection with proper configuration (matching from_conn_string)
-                        conn = Connection.connect(
-                            postgres_url,
-                            autocommit=True,
-                            prepare_threshold=0,
-                            row_factory=dict_row,
-                        )
-                        postgres = PostgresSaver(conn)
-
-                        # Setup tables if they don't exist
-                        postgres.setup()
-                        # logger.debug("PostgreSQL checkpointer tables initialized")
-                        owners = PostgresThreadOwners(
-                            conn, lock=getattr(postgres, "lock", None)
-                        )
-                        owners.setup()
-                        # Shared by every caller of this process (a legacy engine
-                        # without NATS too): no memory for a call for nobody.
-                        checkpointer = OwnerBoundSaver(postgres, owners)
-
-                        _shared_checkpointer = checkpointer
-                        _shared_checkpointer_url = postgres_url
-                        _shared_postgres_connection = conn
-
-                        return checkpointer
-
-                    except Exception:
-                        if attempt < max_retries - 1:
-                            logger.warning(
-                                f"PostgreSQL connection attempt {attempt + 1} failed, retrying in 2 seconds..."
-                            )
-                            time.sleep(2)
-                        else:
-                            raise
-
-            except ImportError:
-                logger.error(
-                    "PostgreSQL checkpointer requested but langgraph.checkpoint.postgres not available. Falling back to in-memory."
-                )
-            except Exception as e:  # noqa: BLE001
-                # The URL carries the password: log its host only, and take
-                # the URL out of the driver's message (a DSN error echoes it).
-                error_msg = str(e).replace(postgres_url, "[POSTGRES_URL]")
-                if "nodename nor servname provided" in error_msg:
-                    logger.error(
-                        "PostgreSQL connection failed - cannot resolve hostname. Check if PostgreSQL is running and hostname is correct in POSTGRES_URL "
-                        f"(host: {urlsplit(postgres_url).hostname})"
-                    )
-                    logger.error(
-                        "Hint: If running outside Docker, use 'localhost' instead of 'postgres' in POSTGRES_URL"
-                    )
-                else:
-                    logger.error(
-                        f"Failed to initialize PostgreSQL checkpointer: {error_msg}"
-                    )
-                logger.error("Falling back to in-memory checkpointer")
+            shared = _shared_postgres(postgres_url, attempts=3)
+        if shared is not None:
+            return shared
 
         # Fallback to in-memory checkpointer. POSTGRES_URL names memory every
         # caller of this process shares: none for a call for nobody here either.
@@ -567,6 +486,91 @@ def create_checkpointer() -> BaseCheckpointSaver:
         return _in_memory_checkpointer(anonymous=True)
 
 
+def _shared_postgres(postgres_url: str, *, attempts: int) -> BaseCheckpointSaver | None:
+    """The shared ``POSTGRES_URL`` memory, built on first use (``attempts``
+    connections, 2 s apart); None when it cannot be built, the failure recorded
+    (``shared_postgres_checkpointer`` waits before trying again). Hold
+    ``_shared_checkpointer_lock``."""
+    global _shared_checkpointer
+    global _shared_checkpointer_url
+    global _shared_postgres_connection
+    global _shared_postgres_failure
+
+    if _shared_checkpointer is not None and _shared_checkpointer_url == postgres_url:
+        return _shared_checkpointer
+    if _shared_checkpointer is not None and _shared_checkpointer_url is not None:
+        logger.warning(
+            "POSTGRES_URL changed at runtime, recreating shared checkpointer"
+        )
+        _close_shared_checkpointer()
+
+    try:
+        import time
+
+        from langgraph.checkpoint.postgres import PostgresSaver
+        from psycopg import Connection
+        from psycopg.rows import dict_row
+
+        # Try connection with retries (PostgreSQL might still be starting)
+        for attempt in range(attempts):
+            try:
+                # Create connection with proper configuration (matching from_conn_string)
+                conn = Connection.connect(
+                    postgres_url,
+                    autocommit=True,
+                    prepare_threshold=0,
+                    row_factory=dict_row,
+                )
+                postgres = PostgresSaver(conn)
+
+                # Setup tables if they don't exist
+                postgres.setup()
+                owners = PostgresThreadOwners(
+                    conn, lock=getattr(postgres, "lock", None)
+                )
+                owners.setup()
+                # Shared by every caller of this process (a legacy engine
+                # without NATS too): no memory for a call for nobody.
+                checkpointer = OwnerBoundSaver(postgres, owners)
+
+                _shared_checkpointer = checkpointer
+                _shared_checkpointer_url = postgres_url
+                _shared_postgres_connection = conn
+                _shared_postgres_failure = None
+                return checkpointer
+
+            except Exception:
+                if attempt < attempts - 1:
+                    logger.warning(
+                        f"PostgreSQL connection attempt {attempt + 1} failed, retrying in 2 seconds..."
+                    )
+                    time.sleep(2)
+                else:
+                    raise
+
+    except ImportError:
+        logger.error(
+            "PostgreSQL checkpointer requested but langgraph.checkpoint.postgres not available. Falling back to in-memory."
+        )
+    except Exception as e:  # noqa: BLE001
+        # The URL carries the password: log its host only, and take
+        # the URL out of the driver's message (a DSN error echoes it).
+        error_msg = str(e).replace(postgres_url, "[POSTGRES_URL]")
+        if "nodename nor servname provided" in error_msg:
+            logger.error(
+                "PostgreSQL connection failed - cannot resolve hostname. Check if PostgreSQL is running and hostname is correct in POSTGRES_URL "
+                f"(host: {urlsplit(postgres_url).hostname})"
+            )
+            logger.error(
+                "Hint: If running outside Docker, use 'localhost' instead of 'postgres' in POSTGRES_URL"
+            )
+        else:
+            logger.error(f"Failed to initialize PostgreSQL checkpointer: {error_msg}")
+        logger.error("Falling back to in-memory checkpointer")
+    _shared_postgres_failure = (postgres_url, time_module.monotonic())
+    return None
+
+
 def _in_memory_checkpointer(*, anonymous: bool) -> BaseCheckpointSaver:
     """This process's own memory, each thread bound to its owner. ``anonymous``:
     keep memory for a call for nobody (a standalone script's)."""
@@ -574,15 +578,28 @@ def _in_memory_checkpointer(*, anonymous: bool) -> BaseCheckpointSaver:
 
 
 def shared_postgres_checkpointer() -> BaseCheckpointSaver | None:
-    """The agents' shared ``POSTGRES_URL`` memory, if it was built: never
-    connects (``create_checkpointer`` does). None when ``POSTGRES_URL`` is unset,
-    changed, or was unreachable when it was asked for."""
+    """The agents' shared ``POSTGRES_URL`` memory, built here when no agent has
+    built it yet (agents are built lazily, after a turn binds its memory). One
+    connection attempt, no sleep; a failure is recorded, and none is tried
+    again for ``SHARED_POSTGRES_RETRY_SECONDS``. None when ``POSTGRES_URL`` is
+    unset or the memory cannot be reached."""
+    postgres_url = os.getenv("POSTGRES_URL")
+    if not postgres_url:
+        return None
     with _shared_checkpointer_lock:
-        if _shared_checkpointer is not None and _shared_checkpointer_url == os.getenv(
-            "POSTGRES_URL"
+        if (
+            _shared_checkpointer is not None
+            and _shared_checkpointer_url == postgres_url
         ):
             return _shared_checkpointer
-    return None
+        failure = _shared_postgres_failure
+        if (
+            failure is not None
+            and failure[0] == postgres_url
+            and time_module.monotonic() - failure[1] < SHARED_POSTGRES_RETRY_SECONDS
+        ):
+            return None
+        return _shared_postgres(postgres_url, attempts=1)
 
 
 class AgentSharedState:

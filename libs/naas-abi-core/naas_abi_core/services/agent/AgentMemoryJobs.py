@@ -118,6 +118,7 @@ class AgentMemoryJobs(JobsMixin):
         }
         _cut(report, "diverged")
         _cut(report, "owner_conflicts")
+        _cut(report, "hidden_by_floor")
         ctx.log(
             f"{report['mode']} from {origin}: {summary.threads} threads, "
             f"{summary.checkpoints} checkpoints; {summary.present} already stored, "
@@ -130,8 +131,14 @@ class AgentMemoryJobs(JobsMixin):
             )
         if summary.owner_conflicts:
             ctx.log(
-                f"{len(summary.owner_conflicts)} threads already have another owner "
-                "on documents: kept as they are"
+                f"{len(summary.owner_conflicts)} threads not copied: documents hold "
+                "them for another owner, for the same owner with a lower floor, or "
+                "for anyone when PostgreSQL holds them for nobody"
+            )
+        if summary.hidden_by_floor:
+            ctx.log(
+                f"{len(summary.hidden_by_floor)} threads not copied: their owner's "
+                "floor on documents is above every checkpoint PostgreSQL holds"
             )
         return report
 

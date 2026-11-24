@@ -510,3 +510,44 @@ def test_a_small_unstored_checkpoint_id_never_becomes_the_floor(memory):
         assert record is not None and record.floor is not None and record.floor > small
         assert saver.get_tuple({"configurable": memory_config("1")}) is None
         assert list(saver.list({"configurable": memory_config("1")})) == []
+
+
+def test_a_postgres_thread_is_read_one_row_for_its_newest_checkpoint():
+    """A PostgresSaver lists newest first across namespaces: one row, never the
+    whole thread under its connection's lock."""
+    from unittest.mock import MagicMock
+
+    newest = MagicMock()
+    newest.config = {"configurable": {"checkpoint_id": "1f0-newest"}}
+    inner = MagicMock(spec=BaseCheckpointSaver)
+    inner.list.return_value = iter([newest])
+    saver = OwnerBoundSaver(inner, InMemoryThreadOwners())
+
+    assert saver._newest("t-1") == "1f0-newest"
+    assert inner.list.call_args.kwargs["limit"] == 1
+
+
+def test_memory_stored_ahead_of_the_clock_is_hidden_and_said(memory, monkeypatch):
+    """A stored id ahead of this host's clock: the floor stays above it (nothing
+    stored shows), and the wait for the clock is logged."""
+    from naas_abi_core.services.agent import OwnerBoundSaver as module
+
+    ahead = "fffffffe-0000-6000-8000-000000000000"
+    before = snapshot(HumanMessage(content="from the future"))
+    before["id"] = ahead
+    with acting_for("someone-before"):
+        memory.inner.put(thread("1"), before, {}, {})
+    warnings: list[str] = []
+    monkeypatch.setattr(
+        module.logger, "warning", lambda message: warnings.append(message)
+    )
+    saver = memory.bound()
+    with acting_for("bob"):
+        configurable = {
+            **memory_config("1"),
+            "checkpoint_ns": "",
+            "checkpoint_id": ahead,
+        }
+        saver.put_writes({"configurable": configurable}, [("messages", "x")], "task")
+    assert memory.owners.get("1") == ThreadOwner("bob", ahead + "~")
+    assert warnings and "clock" in warnings[0]

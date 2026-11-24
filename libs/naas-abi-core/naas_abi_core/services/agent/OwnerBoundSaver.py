@@ -34,6 +34,8 @@ from langgraph.checkpoint.base import (
     CheckpointTuple,
 )
 from langgraph.checkpoint.base.id import uuid6
+from langgraph.checkpoint.memory import InMemorySaver
+from naas_abi_core import logger
 from naas_abi_core.engine.call_context import call_subject
 from naas_abi_core.services.agent.thread_owners import (
     ANONYMOUS_OWNER,
@@ -116,14 +118,19 @@ class OwnerBoundSaver(BaseCheckpointSaver):
 
     def _newest(self, thread_id: str) -> str | None:
         """The greatest checkpoint id ``inner`` holds for the thread, None when
-        it holds none. A saver that can tell it in one read does
-        (``DocumentCheckpointSaver.newest_checkpoint_id``); any other is read
-        through: once per thread, at its first claim."""
+        it holds none, read once per thread at its first claim. A saver that can
+        tell it in one read does (``DocumentCheckpointSaver.newest_checkpoint_id``);
+        a ``PostgresSaver`` lists a thread newest first, across namespaces
+        (``ORDER BY checkpoint_id DESC``), so its first is it; only the in-memory
+        saver, which lists per namespace, is read through."""
         newest = getattr(self.inner, "newest_checkpoint_id", None)
         if callable(newest):
             found = newest(thread_id)
             return None if found is None else str(found)
-        history = iter(self.inner.list({"configurable": {"thread_id": thread_id}}))
+        limit = None if isinstance(self.inner, InMemorySaver) else 1
+        history = iter(
+            self.inner.list({"configurable": {"thread_id": thread_id}}, limit=limit)
+        )
         try:
             return max(
                 (str(item.config["configurable"]["checkpoint_id"]) for item in history),
@@ -163,7 +170,16 @@ class OwnerBoundSaver(BaseCheckpointSaver):
                     fresh = writing
                 else:
                     # "~" sorts after every character of a checkpoint id.
-                    fresh = max(str(uuid6()), newest + "~")
+                    now = str(uuid6())
+                    fresh = max(now, newest + "~")
+                    if fresh != now:
+                        # Stored ahead of this host's clock: the owner's new
+                        # checkpoints stay hidden until the clock passes it.
+                        logger.warning(
+                            f"Agent memory thread {thread_id!r} holds a checkpoint "
+                            "newer than this host's clock: its owner's new "
+                            "checkpoints stay hidden until the clock catches up"
+                        )
             record = self.owners.claim(thread_id, ThreadOwner(principal, fresh))
             self._remember(thread_id, run, record)
         if record.owner != principal:
