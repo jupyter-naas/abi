@@ -10,7 +10,6 @@ import {
   newNonce,
   strictTransportSecurity,
 } from './security-headers';
-import { withScriptNonce } from './csp-nonce';
 
 const require = createRequire(import.meta.url);
 
@@ -61,11 +60,11 @@ describe('contentSecurityPolicy (#904, G4)', () => {
     expect(csp['connect-src']).not.toContain('*');
   });
 
-  it('loads font stylesheets from Google Fonts and Typekit only', () => {
-    expect(csp['style-src']).toContain('https://fonts.googleapis.com');
-    expect(csp['style-src']).toContain('https://use.typekit.net');
-    expect(csp['style-src']).not.toContain('https:');
-    expect(csp['font-src']).toContain('https://fonts.gstatic.com');
+  it('loads styles and fonts over https: a style runs no script', () => {
+    // The srcdoc frames that remain (cover thumbnails, email bodies) inherit this
+    // policy and render CDN stylesheets and icon fonts.
+    expect(csp['style-src']).toEqual(["'self'", "'unsafe-inline'", 'https:']);
+    expect(csp['font-src']).toEqual(["'self'", 'data:', 'https:']);
   });
 
   it('frames this origin, the API and https apps; images from https, data and blob', () => {
@@ -90,13 +89,105 @@ describe('contentSecurityPolicy (#904, G4)', () => {
 
 describe('apiOriginFor', () => {
   it('reads the configured API URL', () => {
-    expect(apiOriginFor('https://nexus.example.com', 'https://api.example.com/base/')).toBe('https://api.example.com');
+    expect(apiOriginFor('https://nexus.example.com', { runtimeUrl: 'https://api.example.com/base/' })).toBe(
+      'https://api.example.com',
+    );
   });
 
   it('derives the API host the browser does when none is configured', () => {
-    expect(apiOriginFor('https://nexus.example.com', '')).toBe('https://api.nexus.example.com');
-    expect(apiOriginFor('https://nexus.localhost', '')).toBe('https://api.localhost');
-    expect(apiOriginFor('http://localhost:3000', '')).toBe('http://localhost:9879');
+    expect(apiOriginFor('https://nexus.example.com', {})).toBe('https://api.nexus.example.com');
+    expect(apiOriginFor('https://nexus.localhost', {})).toBe('https://api.localhost');
+    expect(apiOriginFor('http://localhost:3000', {})).toBe('http://localhost:9879');
+  });
+});
+
+/**
+ * The page's policy allows the API the page calls: for each deployment shape, the
+ * origin the middleware puts in connect-src is the one `getApiUrl()` returns in the
+ * browser, given the runtime config the layout writes and the bundle's env.
+ */
+describe('the policy and the browser agree on the API (#904, G4, review round 1)', () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
+    vi.resetModules();
+  });
+
+  type Case = { page: string; nexusApiUrl?: string; publicApiUrl?: string; nexusEnv?: string; forwarded?: boolean };
+  const CASES: Case[] = [
+    // .env.example: the local API behind Caddy's https://nexus.localhost: the page calls api.localhost.
+    { page: 'https://nexus.localhost', nexusApiUrl: 'http://127.0.0.1:9879' },
+    { page: 'https://nexus.localhost', nexusApiUrl: 'http://localhost:9879', publicApiUrl: 'http://localhost:9879' },
+    // https://localhost through Caddy with a loopback API: the API stays the http one.
+    { page: 'https://localhost', nexusApiUrl: 'http://127.0.0.1:9879', forwarded: true },
+    { page: 'http://localhost:3000', nexusApiUrl: 'http://127.0.0.1:9879' },
+    { page: 'http://localhost:3000' },
+    { page: 'https://nexus.localhost' },
+    { page: 'https://nexus.example.com' },
+    { page: 'https://nexus.example.com', nexusApiUrl: 'https://api.example.com' },
+    { page: 'https://nexus.example.com', publicApiUrl: 'https://api.built.example.com' },
+    { page: 'https://nexus.example.com', nexusEnv: 'staging' },
+    { page: 'http://10.0.0.5:3042', nexusApiUrl: 'http://10.0.0.5:9879' },
+  ];
+
+  async function browserApiUrl(c: Case): Promise<string> {
+    const url = new URL(c.page);
+    vi.stubEnv('NEXUS_API_URL', '');
+    vi.stubEnv('NEXT_PUBLIC_API_URL', c.publicApiUrl ?? '');
+    vi.stubEnv('NEXUS_ENV', c.nexusEnv ?? '');
+    const { serverRuntimeConfig } = await import('./server-runtime-config');
+    // The layout computes the config on the server, where NEXUS_API_URL is set.
+    const runtime = serverRuntimeConfig({ ...process.env, NEXUS_API_URL: c.nexusApiUrl ?? '' });
+    // The bundle carries NEXT_PUBLIC_* only.
+    vi.stubGlobal('window', {
+      location: { protocol: url.protocol, hostname: url.hostname, origin: url.origin },
+      __NEXUS_RUNTIME_CONFIG__: runtime,
+    });
+    vi.resetModules();
+    const { getApiUrl } = await import('./config');
+    return getApiUrl();
+  }
+
+  for (const c of CASES) {
+    it(`${c.page} with NEXUS_API_URL=${c.nexusApiUrl ?? '-'} NEXT_PUBLIC_API_URL=${c.publicApiUrl ?? '-'} NEXUS_ENV=${c.nexusEnv ?? '-'}`, async () => {
+      const api = new URL(await browserApiUrl(c)).origin;
+      vi.unstubAllGlobals();
+      vi.stubEnv('NODE_ENV', 'production');
+      vi.stubEnv('NEXUS_API_URL', c.nexusApiUrl ?? '');
+      const page = new URL(c.page);
+      const req = new NextRequest(`http://${page.host}/workspace/w/chat`, {
+        headers: { 'x-forwarded-proto': page.protocol.replace(':', ''), host: page.host },
+      });
+      req.cookies.set('nexus-auth-flag', 'true');
+      const csp = directives(middleware(req).headers.get('content-security-policy') ?? '');
+      expect(csp['connect-src']).toContain(api);
+      expect(csp['connect-src']).toContain(api.replace(/^http/, 'ws'));
+      // An http API is never upgraded to an https one that does not exist.
+      if (api.startsWith('http:')) expect(csp['upgrade-insecure-requests']).toBeUndefined();
+    });
+  }
+
+  it('https://nexus.localhost with the loopback API of .env.example allows api.localhost', () => {
+    vi.stubEnv('NODE_ENV', 'production');
+    vi.stubEnv('NEXUS_API_URL', 'http://127.0.0.1:9879');
+    const req = new NextRequest('http://nexus.localhost/workspace/w/chat', {
+      headers: { 'x-forwarded-proto': 'https', host: 'nexus.localhost' },
+    });
+    req.cookies.set('nexus-auth-flag', 'true');
+    const csp = directives(middleware(req).headers.get('content-security-policy') ?? '');
+    expect(csp['connect-src']).toEqual(expect.arrayContaining(['https://api.localhost', 'wss://api.localhost']));
+  });
+
+  it('https://localhost with a loopback http API keeps it reachable', () => {
+    vi.stubEnv('NODE_ENV', 'production');
+    vi.stubEnv('NEXUS_API_URL', 'http://127.0.0.1:9879');
+    const req = new NextRequest('http://localhost/workspace/w/chat', {
+      headers: { 'x-forwarded-proto': 'https', host: 'localhost' },
+    });
+    req.cookies.set('nexus-auth-flag', 'true');
+    const csp = directives(middleware(req).headers.get('content-security-policy') ?? '');
+    expect(csp['connect-src']).toEqual(expect.arrayContaining(['http://127.0.0.1:9879', 'ws://127.0.0.1:9879']));
+    expect(csp['upgrade-insecure-requests']).toBeUndefined();
   });
 });
 
@@ -202,18 +293,5 @@ describe('next.config.js headers (#904, G4, Gn6)', () => {
     expect(headers['x-content-type-options']).toBe('nosniff');
     expect(headers['referrer-policy']).toBe('strict-origin-when-cross-origin');
     expect(headers['x-frame-options']).toBe('SAMEORIGIN');
-  });
-});
-
-describe('withScriptNonce', () => {
-  it('puts the page nonce on every script of a preview document', () => {
-    const html = '<html><script>bridge()</script><SCRIPT src="https://x.test/a.js"></SCRIPT></html>';
-    expect(withScriptNonce(html, 'n1')).toBe(
-      '<html><script nonce="n1">bridge()</script><SCRIPT nonce="n1" src="https://x.test/a.js"></SCRIPT></html>',
-    );
-  });
-
-  it('leaves the document as it is without a nonce', () => {
-    expect(withScriptNonce('<script>1</script>', '')).toBe('<script>1</script>');
   });
 });

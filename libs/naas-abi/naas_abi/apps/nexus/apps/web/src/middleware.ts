@@ -12,6 +12,7 @@ import {
   originsFrom,
   strictTransportSecurity,
 } from './lib/security-headers';
+import { serverRuntimeConfig } from './lib/server-runtime-config';
 
 /**
  * Route protection, legacy redirects, and org-scoped routing.
@@ -117,9 +118,15 @@ export function middleware(request: NextRequest) {
   const pageOrigin = pageOriginOf(request);
   const development = process.env.NODE_ENV === 'development';
   const nonce = newNonce();
+  // What the layout hands the page: the policy allows the API the page will call.
+  const runtime = serverRuntimeConfig();
   const policy = contentSecurityPolicy({
     nonce,
-    apiOrigin: apiOriginFor(pageOrigin, process.env.NEXUS_API_URL || process.env.NEXT_PUBLIC_API_URL),
+    apiOrigin: apiOriginFor(pageOrigin, {
+      runtimeUrl: runtime.apiUrl,
+      envUrl: process.env.NEXT_PUBLIC_API_URL,
+      environment: runtime.env,
+    }),
     development,
     https: pageOrigin.startsWith('https:'),
     pageOrigin,

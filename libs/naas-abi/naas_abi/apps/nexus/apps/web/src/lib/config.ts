@@ -5,7 +5,15 @@
  * In Cloudflare: reads from environment bindings
  */
 
-export type Environment = 'local' | 'cloudflare' | 'staging';
+import {
+  DEFAULT_API_URLS,
+  resolveApiUrl,
+  resolveEnvironment,
+  type Environment,
+  type PageLocation,
+} from '@/lib/api-url';
+
+export type { Environment };
 
 export interface NexusConfig {
   env: Environment;
@@ -56,89 +64,31 @@ function getRuntimeConfig() {
   return window.__NEXUS_RUNTIME_CONFIG__;
 }
 
-/** True when the page is served from a public host (not loopback / *.localhost). */
-function isBrowserPublicOrigin(): boolean {
-  if (typeof window === 'undefined') {
-    return false;
-  }
-  const host = window.location.hostname;
-  return host !== 'localhost' && host !== '127.0.0.1' && !host.endsWith('.localhost');
+function currentPage(): PageLocation | null {
+  if (typeof window === 'undefined') return null;
+  return { protocol: window.location.protocol, hostname: window.location.hostname };
 }
 
 /**
- * Last-resort API URL when runtime-config and NEXT_PUBLIC_* are missing on a
- * public origin. Matches Nexus hostname convention: api.<frontend-host>.
+ * The API URL: the runtime config, else the built-in URL, else derived from the page's
+ * host (`lib/api-url.ts`, which the middleware's Content-Security-Policy uses too).
+ * Next.js can evaluate client modules before /runtime-config.js runs; on a public
+ * origin, never loopback or another product's baked default.
  */
-function derivePublicApiUrl(): string {
-  const { protocol, hostname } = window.location;
-  return `${protocol}//api.${hostname}`;
-}
-
-/** BOB/Caddy local compose serves the API at api.localhost, not api.<web-host>. */
-function deriveLocalComposeApiUrl(): string | null {
-  if (typeof window === 'undefined') {
-    return null;
-  }
-  const { protocol, hostname } = window.location;
-  if (!hostname.endsWith('.localhost') || hostname === 'api.localhost') {
-    return null;
-  }
-  return `${protocol}//api.localhost`;
-}
-
-function isLoopbackAbiUrl(url: string): boolean {
-  return /^https?:\/\/(localhost|127\.0\.0\.1):9879\/?$/i.test(url.trim());
-}
-
-/**
- * When the UI is on https://nexus.localhost, calling http://localhost:9879 is
- * mixed content and surfaces as TypeError: Failed to fetch. Prefer the Caddy
- * API host (https://api.localhost) instead.
- */
-function avoidHttpsMixedContentLoopback(resolved: string): string {
-  if (typeof window === 'undefined' || window.location.protocol !== 'https:') {
-    return resolved;
-  }
-  if (!isLoopbackAbiUrl(resolved)) {
-    return resolved;
-  }
-  const envUrl = process.env.NEXT_PUBLIC_API_URL || process.env.NEXUS_API_URL;
-  if (envUrl && !isLoopbackAbiUrl(envUrl)) {
-    return envUrl;
-  }
-  return deriveLocalComposeApiUrl() ?? resolved;
-}
-
 function getResolvedApiUrl(defaultValue: string): string {
-  const runtimeUrl = getRuntimeConfig()?.apiUrl;
-  if (runtimeUrl) {
-    return avoidHttpsMixedContentLoopback(runtimeUrl);
+  const page = currentPage();
+  const { url, derivedFromPublicHost } = resolveApiUrl({
+    runtimeUrl: getRuntimeConfig()?.apiUrl,
+    envUrl: process.env.NEXUS_API_URL || process.env.NEXT_PUBLIC_API_URL,
+    page,
+    fallback: defaultValue,
+  });
+  if (derivedFromPublicHost && page && defaultValue !== url) {
+    console.warn(
+      `Nexus apiUrl missing at runtime on ${window.location.origin}; using ${url} instead of ${defaultValue}.`
+    );
   }
-
-  const envUrl = process.env.NEXUS_API_URL || process.env.NEXT_PUBLIC_API_URL;
-  if (envUrl) {
-    return avoidHttpsMixedContentLoopback(envUrl);
-  }
-
-  // Next.js can evaluate client modules before /runtime-config.js runs. On a
-  // public origin, never use loopback or another product's baked default
-  // (e.g. api.other.example.com while serving app.example.com).
-  if (isBrowserPublicOrigin()) {
-    const derived = derivePublicApiUrl();
-    if (defaultValue !== derived) {
-      console.warn(
-        `Nexus apiUrl missing at runtime on ${window.location.origin}; using ${derived} instead of ${defaultValue}.`
-      );
-    }
-    return avoidHttpsMixedContentLoopback(derived);
-  }
-
-  const localCompose = deriveLocalComposeApiUrl();
-  if (localCompose) {
-    return avoidHttpsMixedContentLoopback(localCompose);
-  }
-
-  return avoidHttpsMixedContentLoopback(defaultValue);
+  return url;
 }
 
 function getResolvedWebsocketPath(defaultValue: string): string {
@@ -160,20 +110,12 @@ export function getEnvironment(): Environment {
   const runtimeEnv = getRuntimeConfig()?.env;
   const env = runtimeEnv || process.env.NEXT_PUBLIC_NEXUS_ENV || process.env.NEXUS_ENV;
 
-  if (env && ['local', 'cloudflare', 'staging'].includes(env)) {
-    return env as Environment;
+  const resolved = resolveEnvironment(env, currentPage());
+  if (env && resolved !== env) {
+    console.warn(`Unknown environment: ${env}, defaulting to '${resolved}'`);
   }
-
-  if (env) {
-    console.warn(`Unknown environment: ${env}, defaulting to 'local'`);
-  }
-
-  // Public hosts should not inherit the local defaults (localhost:9879 API).
-  if (isBrowserPublicOrigin()) {
-    return 'cloudflare';
-  }
-
-  return 'local';
+  // Public hosts do not inherit the local defaults (localhost:9879 API).
+  return resolved;
 }
 
 /**
@@ -186,7 +128,7 @@ const configs: Record<Environment, NexusConfig> = {
     appName: 'NEXUS',
     version: '0.1.0',
     frontendUrl: 'http://localhost:3000',
-    apiUrl: 'http://localhost:9879',
+    apiUrl: DEFAULT_API_URLS.local,
     websocketPath: '/ws/socket.io',
     ollamaUrl: 'http://localhost:11434',
     features: {
@@ -209,7 +151,7 @@ const configs: Record<Environment, NexusConfig> = {
     appName: 'NEXUS',
     version: '0.1.0',
     frontendUrl: 'https://nexus.naas.ai',
-    apiUrl: 'https://api.nexus.naas.ai',
+    apiUrl: DEFAULT_API_URLS.cloudflare,
     websocketPath: '/ws/socket.io',
     ollamaUrl: '',  // No local Ollama in cloud
     features: {
@@ -232,7 +174,7 @@ const configs: Record<Environment, NexusConfig> = {
     appName: 'NEXUS',
     version: '0.1.0',
     frontendUrl: 'https://staging.nexus.naas.ai',
-    apiUrl: 'https://api.staging.nexus.naas.ai',
+    apiUrl: DEFAULT_API_URLS.staging,
     websocketPath: '/ws/socket.io',
     ollamaUrl: '',  // No local Ollama in staging
     features: {

@@ -8,6 +8,7 @@ import { ThemeProvider } from '@/components/theme-provider';
 import { ViewBanner } from '@/components/view-as/view-banner';
 import { TenantProvider } from '@/contexts/tenant-context';
 import { WebSocketProvider } from '@/contexts/websocket-context';
+import { serverRuntimeConfig } from '@/lib/server-runtime-config';
 import { VIEW_STORAGE_GUARD } from '@/lib/view-storage-guard';
 import './globals.css';
 
@@ -92,27 +93,6 @@ export async function generateMetadata(): Promise<Metadata> {
   };
 }
 
-function getServerRuntimeConfig() {
-  return {
-    apiUrl:
-      process.env.NEXUS_API_URL ||
-      process.env.NEXT_PUBLIC_API_URL ||
-      '',
-    env:
-      process.env.NEXUS_ENV ||
-      process.env.NEXT_PUBLIC_NEXUS_ENV ||
-      'local',
-    websocketPath:
-      process.env.NEXUS_WS_PATH ||
-      process.env.NEXT_PUBLIC_WS_PATH ||
-      '/ws/socket.io',
-    frontendUrl:
-      process.env.NEXUS_FRONTEND_URL ||
-      process.env.NEXT_PUBLIC_FRONTEND_URL ||
-      '',
-  };
-}
-
 export default async function RootLayout({
   children,
 }: Readonly<{
@@ -123,7 +103,7 @@ export default async function RootLayout({
   // per request, as a nonce must be new on each.
   const nonce = (await headers()).get('x-nonce') ?? undefined;
   // Inline, so the config is there before /runtime-config.js and any module.
-  const runtimeConfig = getServerRuntimeConfig();
+  const runtimeConfig = serverRuntimeConfig();
 
   return (
     <html lang="en" className={`${inter.variable} ${jetbrainsMono.variable}`} suppressHydrationWarning>
@@ -147,6 +127,8 @@ export default async function RootLayout({
             __html: `window.__NEXUS_RUNTIME_CONFIG__=${JSON.stringify(runtimeConfig).replace(/</g, '\\u003c')};`,
           }}
         />
+        {/* Synchronous on purpose: the container's config (docker-entrypoint.sh) is in place before any module reads it. */}
+        {/* eslint-disable-next-line @next/next/no-sync-scripts */}
         <script src="/runtime-config.js" nonce={nonce} suppressHydrationWarning />
         <ThemeProvider
           attribute="class"
