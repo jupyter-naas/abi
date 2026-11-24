@@ -38,11 +38,14 @@ class ClaimCheckedSubscription:
     ) -> None:
         self._nc, self._subscription, self._store = nc, subscription, store
 
-    async def next_msg(self, timeout: float = 1.0) -> Any:
+    async def next_msg(self, timeout: float | None = 1.0) -> Any:
+        """As nats-py's: None or 0 waits for as long as it takes."""
         loop = asyncio.get_running_loop()
-        deadline = loop.time() + timeout
+        deadline = loop.time() + timeout if timeout else None
         while True:
-            remaining = max(deadline - loop.time(), 0.001)
+            remaining = (
+                max(deadline - loop.time(), 0.001) if deadline is not None else timeout
+            )
             msg = await self._subscription.next_msg(timeout=remaining)
             if not jetstream_answer(msg):
                 return await claim_check.resolve_in_place(

@@ -38,3 +38,35 @@ def test_a_fetch_delivered_on_the_topic_is_dropped():
         assert [m.data async for m in sub.messages] == [b"order"]
 
     asyncio.run(scenario())
+
+
+class Waiting(Subscription):
+    """nats-py's next_msg: None or 0 waits for as long as it takes."""
+
+    def __init__(self, *messages):
+        super().__init__(*messages)
+        self.timeouts = []
+
+    async def next_msg(self, timeout=1.0):
+        self.timeouts.append(timeout)
+        return await super().next_msg(timeout)
+
+
+def test_no_timeout_waits_as_nats_py_does():
+    from naas_abi_sdk.services.event import LiveEvents
+
+    delivered = _msg(b"forged", reply="$JS.ACK.naas-abi-x.c.1.5.5.1.0")
+    published = _msg(b"order")
+
+    async def scenario():
+        for timeout in (None, 0):
+            inner = Waiting(delivered, published)
+            sub = ClaimCheckedSubscription(None, inner)
+            assert (await sub.next_msg(timeout=timeout)).data == b"order"
+            assert inner.timeouts == [timeout, timeout]
+        event = _msg(b'{"_class_uri": "x"}')
+        inner = Waiting(delivered, event)
+        assert (await LiveEvents(inner, "x").next_msg(timeout=None)) is event
+        assert inner.timeouts == [None, None]
+
+    asyncio.run(scenario())
