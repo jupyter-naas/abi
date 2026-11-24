@@ -69,6 +69,7 @@ from naas_abi.apps.nexus.apps.api.app.services.people.port import (
     AlreadyActiveError,
     AlreadyMemberError,
     CreateOrLinkResult,
+    EmailOfAnotherProviderError,
     EmailTakenError,
     Grant,
     GrantNotHeldError,
@@ -228,10 +229,11 @@ class PeopleService:
                 raise NoProviderError(f"{provider!r} is not an identity provider")
         existing = await self.store.by_email(email)
         if existing is not None:
+            await self._refuse_another_providers(existing, email)
             return await self._link(
                 existing, access, by, profile=kept_profile, organization_id=organization_id
             )
-        choice = await self._choose(email, provider, organization_id)
+        choice = await self._choose(email, provider)
         # 1. Authorized before anything exists: IAM accepts, as the inviting person,
         # every group and the level, or nothing is made.
         if access is not None:
@@ -267,6 +269,7 @@ class PeopleService:
                     choice.name, provisioned.subject, email, now=self._clock()
                 )
                 await self.store.commit()
+            await self._refuse_another_providers(taken.user, email)
             return await self._link(
                 taken.user, access, by, profile=kept_profile, organization_id=organization_id
             )
@@ -1045,25 +1048,22 @@ class PeopleService:
     # Providers
     # =========================================================================
 
-    async def _choose(
-        self, email: str, requested: str | None, organization_id: str | None
-    ) -> ProviderInfo:
-        """The one asked for, else the one the organization's verified domain of the
-        email routes to, else the default, else the only one."""
+    async def _choose(self, email: str, requested: str | None) -> ProviderInfo:
+        """The provider the email's verified organization domain routes to (any
+        organization's: where the person signs in, and the one provider trusted with
+        the address, #904 A1), else the one asked for, else the default, else the
+        only one. One asked for that is not the domain's is refused."""
         known, default = await self.identity.providers()
         by_name = {p.name: p for p in known}
-        if requested:
-            found = by_name.get(requested)
-            if found is None:
-                raise NoProviderError(f"{requested!r} is not an identity provider")
-            return found
-        domain = email.rsplit("@", 1)[-1]
-        routed = (
-            None
-            if is_public_mail_domain(domain)
-            else await self.store.provider_for_domain(domain, organization_id)
-        )
-        for name in (routed, default):
+        if requested and requested not in by_name:
+            raise NoProviderError(f"{requested!r} is not an identity provider")
+        routed = await self._domain_provider(email)
+        if routed is not None and requested and requested != routed:
+            raise NoProviderError(
+                f"{email.rsplit('@', 1)[-1]} signs in through {routed!r}: "
+                "invite the address through it"
+            )
+        for name in (routed, requested, default):
             if name and name in by_name:
                 return by_name[name]
         if len(known) == 1:
@@ -1073,6 +1073,26 @@ class PeopleService:
             if known
             else "No identity provider is configured"
         )
+
+    async def _domain_provider(self, email: str) -> str | None:
+        """The provider the email's verified organization domain routes to, if any
+        (never for a public mail domain)."""
+        domain = email.rsplit("@", 1)[-1]
+        if not domain or is_public_mail_domain(domain):
+            return None
+        return await self.store.provider_for_domain(domain)
+
+    async def _refuse_another_providers(self, user: PlatformUser, email: str) -> None:
+        """An account is linked to an email of an organization's verified domain only
+        when it signs in through the provider that domain routes to: its row's
+        provider is the one that vouched for its email (``services/oidc``). Another
+        one (stored before the domain was verified, or an old login's row) is given
+        nothing, told nothing, and the inviting person gets a 409 (#904 A1)."""
+        routed = await self._domain_provider(email)
+        if routed is not None and user.provider != routed:
+            raise EmailOfAnotherProviderError(
+                f"{email} belongs to an account that does not sign in through {routed!r}"
+            )
 
     async def _known_provider_of(self, user: PlatformUser) -> ProviderInfo | None:
         """The provider the person signs in with, None when it is not configured

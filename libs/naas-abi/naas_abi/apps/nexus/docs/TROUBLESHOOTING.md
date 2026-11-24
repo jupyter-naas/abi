@@ -452,7 +452,8 @@ docker exec nexus-postgres psql -U nexus -d nexus -c "SELECT email FROM users;"
 **Solutions:**
 
 ```bash
-# 1. The session is the httpOnly cookie (nexus_session): check it is set and sent
+# 1. The session is the httpOnly cookie (__Host-nexus_session; nexus_session over
+# plain http on localhost): check it is set and sent, and that there is only one.
 # DevTools → Application → Cookies. It is Secure, so use HTTPS or localhost.
 
 # 2. Check system time

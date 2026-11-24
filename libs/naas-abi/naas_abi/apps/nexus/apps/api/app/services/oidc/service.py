@@ -252,8 +252,9 @@ class OidcSignInService:
             LoginRequest(
                 state_hash=digest(state),
                 provider=provider,
-                nonce=nonce,
-                code_verifier=verifier,
+                # Encrypted at rest, like the provider's tokens (#904 An2).
+                nonce=self._encrypt(nonce),
+                code_verifier=self._encrypt(verifier),
                 binding_hash=digest(binding),
                 next_path=safe_next_path(next_path),
                 expires_at=now + timedelta(seconds=LOGIN_REQUEST_SECONDS),
@@ -277,13 +278,18 @@ class OidcSignInService:
             raise OidcLoginError("expired_request", "The sign-in expired: start again")
         if not binding or not hmac.compare_digest(digest(binding), request.binding_hash):
             raise OidcLoginError("browser_mismatch", "The sign-in was started in another browser")
+        nonce = self._decrypt(request.nonce)
+        verifier = self._decrypt(request.code_verifier)
+        if not nonce or not verifier:
+            # Started before the upgrade (stored as such), or under another key.
+            raise OidcLoginError("expired_request", "The sign-in expired: start again")
         try:
             signed = await self.identity.exchange_code(
                 request.provider,
                 code=code,
-                code_verifier=request.code_verifier,
+                code_verifier=verifier,
                 redirect_uri=self.redirect_uri,
-                nonce=request.nonce,
+                nonce=nonce,
             )
         except Exception as exc:  # noqa: BLE001 - mapped for the login page
             raise _login_error(exc) from exc
@@ -334,12 +340,23 @@ class OidcSignInService:
             if token.email and token.email_verified and representable_email(token.email)
             else None
         )
+        if verified_email and not await self.may_assert(provider, verified_email):
+            # Verified, but by a provider the address's organization domain does
+            # not route to: as good as unverified (#904 A1).
+            logger.info(
+                f"{provider} is not the provider of {verified_email.rsplit('@', 1)[1]}: "
+                "its email is not trusted"
+            )
+            verified_email = None
         name = token.display_name or (token.email or "").split("@")[0] or "User"
         now = self._clock()
         existing = await self.adapter.user_by_principal(signed_in.principal_id)
         if existing is not None:
             email = None
-            if verified_email and verified_email != existing.email:
+            # The email of a row is its provider's word, and no other's: a second
+            # identity an administrator linked to it does not rewrite it.
+            from_its_provider = existing.idp_provider in (None, provider)
+            if verified_email and from_its_provider and verified_email != existing.email:
                 if not await self.adapter.email_taken(verified_email, except_user_id=existing.id):
                     email = verified_email
             if email or name != existing.name:
@@ -382,6 +399,17 @@ class OidcSignInService:
                 "email_in_use", f"{verified_email} already belongs to another account"
             ) from exc
         return created, signed_in.principal_id
+
+    async def may_assert(self, provider: str, email: str) -> bool:
+        """Whether ``provider``'s verified email is trusted (#904 A1): an address of
+        an organization's verified domain only from the provider that domain routes
+        to (the login page sends its people there, and the organization proved the
+        domain); any other address from any configured provider that verified it."""
+        domain = email.rsplit("@", 1)[-1].strip().lower()
+        if not domain or is_public_mail_domain(domain):
+            return True
+        owner = await self.adapter.provider_for_domain(domain)
+        return owner is None or owner == provider
 
     async def _may_bind(self, unbound: OidcUser, provider: str) -> bool:
         """Whether this sign-in, with the row's email verified, takes a row no
@@ -574,13 +602,14 @@ class OidcSignInService:
         return latest
 
     async def logout(
-        self, secret: str | None, *, post_logout_redirect_uri: str | None
+        self, session_id: str | None, *, post_logout_redirect_uri: str | None
     ) -> str | None:
-        """End the session, revoke its refresh token at the provider, and return
+        """End the session (``ActiveSession.id``: one the request verified, never a
+        cookie's raw value), revoke its refresh token at the provider, and return
         the provider's logout URL when it offers one."""
-        if not secret:
+        if not session_id:
             return None
-        record = await self.adapter.get_session(digest(secret))
+        record = await self.adapter.get_session(session_id)
         if record is None or record.revoked_at is not None:
             return None
         await self._end(record.id, self._clock())

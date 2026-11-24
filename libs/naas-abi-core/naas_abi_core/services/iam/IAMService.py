@@ -20,6 +20,7 @@ from __future__ import annotations
 import re
 import threading
 import time
+import unicodedata
 from collections import OrderedDict
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
@@ -225,15 +226,40 @@ _FREE_VARIABLE = re.compile(r"\$\{(?!scope\})[^}]+\}")
 _PROVIDER_NAME = re.compile(r"^[a-z0-9-]{1,32}$")
 
 
+def email_key(value: str | None) -> str | None:
+    """The one form an address of a pending grant is kept and matched in, or None
+    when it has none: the built-in IdP's rule (``naas_abi_idp.service.normalize_email``).
+    The local part is ASCII and lowercased, the domain in its IDNA ASCII form
+    (``xn--``); no control, format or space character. ``str.lower`` alone folds
+    look-alikes (U+212A KELVIN SIGN is ``k``), so an address a provider verified
+    could claim the grant of another one (#904 En1)."""
+    email = (value or "").strip()
+    if not email or len(email) > 320:
+        return None
+    if any(unicodedata.category(ch)[0] in "CZ" for ch in email):
+        return None
+    local, at, domain = email.rpartition("@")
+    if not at or not local or not domain or not local.isascii():
+        return None
+    local, domain = local.lower(), domain.lower()
+    if not domain.isascii():
+        try:
+            domain = domain.encode("idna").decode("ascii")
+        except UnicodeError:
+            return None
+    return f"{local}@{domain}"
+
+
 def _grantee(provider: str, value: str, *, email: bool = True) -> tuple[str, str]:
-    """A provider name, and an email (lower case) or a groups claim value."""
+    """A provider name, and an email (``email_key``) or a groups claim value."""
     if not _PROVIDER_NAME.match(provider or ""):
         raise ValueError(f"{provider!r} is not a provider name")
     value = (value or "").strip()
     if email:
-        value = value.lower()
-        if "@" not in value[1:-1] or any(c.isspace() for c in value):
+        key = email_key(value)
+        if key is None or "@" not in key[1:-1]:
             raise ValueError(f"{value!r} is not an email address")
+        value = key
     elif not value:
         raise ValueError("A binding names a groups claim value")
     return provider, value
@@ -3248,8 +3274,7 @@ class IAMService(IIAMService, PolicySource):
     def _invited_caller(self, grant: PendingGrant) -> bool:
         """Whether ``grant`` invites the caller (its provider and email)."""
         return any(
-            record.provider == grant.provider
-            and (record.email or "").strip().lower() == grant.email
+            record.provider == grant.provider and email_key(record.email) == grant.email
             for record in self._callers()
         )
 
@@ -4166,7 +4191,10 @@ class IAMService(IIAMService, PolicySource):
         policy_id: str | None = None,
     ) -> list[PendingGrant]:
         if email is not None:
-            email = email.strip().lower()
+            key = email_key(email)
+            if key is None:
+                return []  # no grant is kept for an address with no key
+            email = key
         found = self.store.list_pending_grants(
             provider=provider, email=email, policy_id=policy_id
         )
@@ -4218,7 +4246,9 @@ class IAMService(IIAMService, PolicySource):
             or not user.provider
         ):
             return []
-        email = user.email.strip().lower()
+        email = email_key(user.email)
+        if email is None:
+            return []  # a look-alike or malformed address matches no grant
         # Every sign-in asks: the common answer (no invitation for this person)
         # costs one read of the revision, the index of who has pending grants
         # being rebuilt only when the store changed.

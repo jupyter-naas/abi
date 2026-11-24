@@ -60,6 +60,14 @@ workspace routes code against).
   changed one). `created` is internal: routes answer both the same way. Someone already in every membership group
   a grant names is `AlreadyMemberError` (409). The profile is written only with a grant (never about someone the
   call gave nothing).
+- **An email of a verified domain is its provider's (#904 A1).** The provider an invitation goes through is the
+  one the email's verified organization domain routes to, whichever organization verified it (`_choose`,
+  `PeopleStorePort.provider_for_domain`: the sign-in's routing), else the one asked for, else the default, else
+  the only one; another provider named for such an email is a `NoProviderError` (422). An existing account is
+  linked (or offered a pending invitation) only when its row's provider (`PlatformUser.provider`, the one that
+  vouched for its email: `services/oidc`, "Decision: an email is trusted from the provider entitled to it") is that
+  domain's; any other row holding the address is given nothing and told nothing, and the call raises
+  `EmailOfAnotherProviderError` (an `EmailTakenError`: 409) until an administrator links the accounts.
 - **Levels and admins.** `set_level` changes a person's level in one organization (`container`: any of its
   containers; a workspace in no organization is its own), and nowhere else (#905); IAM allows it to that
   organization's admins, platform admins and the admins of any of the person's workspaces in it, and audits it. `set_workspace_admin` joins or leaves

@@ -181,7 +181,7 @@ token, and no token signed with `secret_key`. People sign in at an OIDC identity
 trusts (`identity.providers`; the built-in one, `libs/naas-abi-idp`, is the default), and Nexus is its
 relying party. Read `apps/api/app/services/oidc/AGENTS.md` before touching it: sign-in (PKCE, the
 engine redeems the code), one Nexus `users` row per `(issuer, sub)` whose id is the IAM principal id,
-the `nexus_session` cookie and its CSRF token, what a cookie never authenticates (pages, frames), the
+the `__Host-nexus_session` cookie and its CSRF token, which provider an email is trusted from, what a cookie never authenticates (pages, frames), the
 link of the old login's accounts at their first sign-in (`abi user migrate`), and the key of workspace
 secrets (`secrets_encryption_key`, `NEXUS_SECRETS_KEY`).
 

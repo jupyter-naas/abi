@@ -11,11 +11,12 @@ from naas_abi_core.services.identity.IdentityPorts import ProviderInfo, SignIn
 
 @dataclass(frozen=True)
 class LoginRequest:
-    """A sign-in in flight. ``state_hash`` and ``binding_hash`` are SHA-256 hex."""
+    """A sign-in in flight. ``state_hash`` and ``binding_hash`` are SHA-256 hex;
+    ``nonce`` and ``code_verifier`` are encrypted under the secrets key."""
 
     state_hash: str
     provider: str
-    nonce: str
+    nonce: str = field(repr=False)
     code_verifier: str = field(repr=False)
     binding_hash: str = field(repr=False)
     next_path: str

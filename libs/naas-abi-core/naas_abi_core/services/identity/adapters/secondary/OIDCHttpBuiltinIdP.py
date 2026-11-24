@@ -137,6 +137,27 @@ class OIDCHttpBuiltinIdP(OIDCHttpPort):
                 raise
             return answer.status, {}
 
+    def get_userinfo(
+        self, url: str, *, access_token: str
+    ) -> tuple[int, Mapping[str, Any]]:
+        route = self._route(url)
+        if route is None:
+            return self._fallback.get_userinfo(url, access_token=access_token)
+        issuer, path = route
+        answer = self._ask(
+            "GET",
+            issuer,
+            path,
+            urlsplit(url).query,
+            b"",
+            {"authorization": f"Bearer {access_token}"},
+        )
+        if answer.status >= 500:
+            raise ProviderUnavailableError(f"GET {url}: HTTP {answer.status}")
+        if answer.status != 200 or not answer.body:
+            return answer.status, {}
+        return answer.status, _json(answer.body, url)
+
     # -- plumbing ---------------------------------------------------------------------
 
     def _route(self, url: str) -> tuple[str, str] | None:

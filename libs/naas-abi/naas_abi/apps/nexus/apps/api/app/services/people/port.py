@@ -39,6 +39,7 @@ __all__ = [
     "AlreadyActiveError",
     "AlreadyMemberError",
     "CreateOrLinkResult",
+    "EmailOfAnotherProviderError",
     "EmailTakenError",
     "Grant",
     "GrantNotHeldError",
@@ -327,8 +328,9 @@ class PeopleStorePort(ABC):
     async def forget_provisioned(self, provider: str, subject: str) -> None: ...
 
     @abstractmethod
-    async def provider_for_domain(self, domain: str, organization_id: str | None) -> str | None:
-        """The provider a verified domain of the organization routes to."""
+    async def provider_for_domain(self, domain: str) -> str | None:
+        """The provider a verified organization domain routes to (any organization's:
+        the one the sign-in routes the address to, ``services/oidc``), if any."""
 
     @abstractmethod
     async def names(
@@ -369,6 +371,13 @@ class PeopleStorePort(ABC):
 
 class EmailTakenError(Exception):
     """Another row holds the email (a concurrent invitation or sign-in)."""
+
+
+class EmailOfAnotherProviderError(EmailTakenError):
+    """The email is of an organization's verified domain, and the account holding it
+    signs in through another provider than the one that domain routes to (#904 A1):
+    it is not linked, given nothing and told nothing. A 409 like any address another
+    account holds, until an administrator links the accounts."""
 
 
 class IdentityGateway(ABC):

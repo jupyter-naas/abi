@@ -246,8 +246,9 @@ class OidcLoginRequestModel(Base):
 
     state_hash = Column(String(64), primary_key=True)
     provider = Column(String(64), nullable=False)
-    nonce = Column(String(128), nullable=False)
-    code_verifier = Column(String(128), nullable=False)
+    # Both encrypted under the secrets key (#904 An2; migration 0076).
+    nonce = Column(String(512), nullable=False)
+    code_verifier = Column(String(512), nullable=False)
     binding_hash = Column(String(64), nullable=False)
     next_path = Column(String(2048), nullable=True)
     created_at = Column(DateTime(timezone=False), nullable=False, default=_utcnow)

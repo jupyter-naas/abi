@@ -217,16 +217,14 @@ class PeopleSecondaryAdapterPostgres(PeopleStorePort):
         )
         await self.db.commit()
 
-    async def provider_for_domain(self, domain: str, organization_id: str | None) -> str | None:
-        """A domain the organization verified routes to its provider; another
-        organization's domains route nothing here."""
-        if organization_id is None:
-            return None
+    async def provider_for_domain(self, domain: str) -> str | None:
+        """The provider a verified domain routes to, whichever organization verified
+        it: the same answer as the sign-in's routing (``services/oidc``), so a person
+        is invited where they sign in and where their address is trusted (#904 A1)."""
         return (
             await self.db.execute(
                 select(OrganizationDomainModel.provider)
                 .where(
-                    OrganizationDomainModel.organization_id == organization_id,
                     func.lower(OrganizationDomainModel.domain) == domain.lower(),
                     OrganizationDomainModel.is_verified.is_(True),
                     OrganizationDomainModel.provider.is_not(None),

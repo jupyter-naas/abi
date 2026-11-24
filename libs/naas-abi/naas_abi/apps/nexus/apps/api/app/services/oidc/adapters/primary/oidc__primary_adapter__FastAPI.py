@@ -6,19 +6,19 @@
                        (public, limited per client address with ``/route``).
 * ``GET  /callback``   the provider's redirect: the session cookie, then 302 to the web app.
 * ``GET  /session``    the signed-in user, the session's CSRF token and its view (or null).
-* ``POST /logout``     end the session (CSRF-checked like every cookie request).
+* ``POST /logout``     end the verified session (CSRF-checked; 403 for a cookie that names none).
 * ``POST /web-pass``   a pass for the web app's own server routes (``web_pass.py``), CSRF-checked.
 * ``GET  /web-pass``   whose pass ``X-Web-Pass`` is, while it is live (the pass is the credential).
 
-The session cookie is httpOnly, Secure (but on plain http on this machine) and SameSite; nothing the browser can
-read holds a token.
+The session cookie is ``__Host-nexus_session``: httpOnly, Secure, Path=/, no Domain, SameSite (on plain http on
+this machine, ``nexus_session``, not Secure); nothing the browser can read holds a token.
 """
 
 from __future__ import annotations
 
-from urllib.parse import urlencode, urlparse
+from urllib.parse import urlencode
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response, status
 from fastapi.responses import JSONResponse, RedirectResponse
 from naas_abi.apps.nexus.apps.api.app.core.config import settings
 from naas_abi.apps.nexus.apps.api.app.core.database import get_db
@@ -51,8 +51,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 router = APIRouter()
 
-BINDING_COOKIE = "nexus_oidc_binding"
-_BINDING_PATH = f"{settings.api_prefix}/auth/oidc"
+# ``__Host-`` cookies have Path=/: the binding cookie too (#904 A3).
+_COOKIE_PATH = "/"
 
 
 class RouteRequest(BaseModel):
@@ -64,24 +64,23 @@ def _frontend(path: str, **query: str) -> str:
     return f"{base}{path}" + (f"?{urlencode(query)}" if query else "")
 
 
-_LOCAL_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
-
-
-def _secure_cookies() -> bool:
-    """Secure, except for a deployment served over plain http on this machine
-    (``abi dev``): a browser may keep a Secure cookie on http://localhost, but
-    Safari, scripts and proxies do not, and the sign-in would end in
-    ``browser_mismatch``. Anything else is Secure."""
-    url = urlparse(settings.frontend_url)
-    return not (url.scheme == "http" and url.hostname in _LOCAL_HOSTS)
-
-
 def _cookie_options() -> dict:
     return {
         "httponly": True,
-        "secure": _secure_cookies(),
+        "secure": runtime.secure_cookies(),
         "samesite": settings.oidc_cookie_samesite,
     }
+
+
+def _binding_options() -> dict:
+    # Lax at least: it must come back on the provider's top-level redirect.
+    return {**_cookie_options(), "samesite": "lax"}
+
+
+def _drop_binding(response: Response) -> None:
+    """Clear the binding cookie, with the attributes it was set with: a browser
+    ignores a ``__Host-`` cookie (even an expired one) that is not Secure."""
+    response.delete_cookie(runtime.binding_cookie_name(), path=_COOKIE_PATH, **_binding_options())
 
 
 @router.get("/providers")
@@ -137,12 +136,11 @@ async def login(
         return RedirectResponse(_frontend("/auth/login", sso_error=exc.code), status_code=302)
     response = RedirectResponse(started.authorization_url, status_code=302)
     response.set_cookie(
-        BINDING_COOKIE,
+        runtime.binding_cookie_name(),
         started.binding,
         max_age=600,
-        path=_BINDING_PATH,
-        # Lax at least: it must come back on the provider's top-level redirect.
-        **{**_cookie_options(), "samesite": "lax"},
+        path=_COOKIE_PATH,
+        **_binding_options(),
     )
     return response
 
@@ -159,13 +157,13 @@ async def callback(
         response = RedirectResponse(
             _frontend("/auth/login", sso_error=error or "sign_in_failed"), status_code=302
         )
-        response.delete_cookie(BINDING_COOKIE, path=_BINDING_PATH)
+        _drop_binding(response)
         return response
     try:
         signed_in = await runtime.RUNTIME.service(db).complete(
             code=code,
             state=state,
-            binding=request.cookies.get(BINDING_COOKIE),
+            binding=_one_cookie(request, runtime.binding_cookie_name()),
             user_agent=request.headers.get("user-agent"),
         )
     except OidcLoginError as exc:
@@ -176,27 +174,34 @@ async def callback(
             details={"method": "oidc", "reason": exc.code},
         )
         response = RedirectResponse(_frontend("/auth/login", sso_error=exc.code), status_code=302)
-        response.delete_cookie(BINDING_COOKIE, path=_BINDING_PATH)
+        _drop_binding(response)
         return response
     await log_login(signed_in.user_id, success=True, request=request, details={"method": "oidc"})
     response = RedirectResponse(
         _frontend("/auth/callback", next=signed_in.next_path), status_code=302
     )
-    response.delete_cookie(BINDING_COOKIE, path=_BINDING_PATH)
+    _drop_binding(response)
+    if runtime.session_cookie_name() != settings.oidc_session_cookie:
+        # The cookie of before the ``__Host-`` rename (#904 A3) is read no more.
+        response.delete_cookie(settings.oidc_session_cookie, path=_COOKIE_PATH, **_cookie_options())
     response.set_cookie(
-        settings.oidc_session_cookie,
+        runtime.session_cookie_name(),
         signed_in.session_secret,
         max_age=settings.oidc_session_max_age_hours * 3600,
-        path="/",
+        path=_COOKIE_PATH,
         **_cookie_options(),
     )
     return response
 
 
 @router.get("/session")
-async def get_session(request: Request, db: AsyncSession = Depends(get_db)) -> dict:
+async def get_session(
+    request: Request, response: Response, db: AsyncSession = Depends(get_db)
+) -> dict:
     """The cookie session's user and CSRF token. The web app keeps the token in
-    memory and sends it as ``X-CSRF-Token`` on every request that changes state."""
+    memory and sends it as ``X-CSRF-Token`` on every request that changes state.
+    Never stored by a cache (#904 An1)."""
+    response.headers["Cache-Control"] = "no-store"
     session = getattr(request.state, "nexus_session", None)
     secret = runtime.session_secret(request.headers)
     if session is None or secret is None:
@@ -268,19 +273,36 @@ async def _end_remote_app_grants(user_id: str) -> None:
 
 @router.post("/logout")
 async def logout(request: Request, db: AsyncSession = Depends(get_db)) -> JSONResponse:
+    """End the session the request verified (``request.state.nexus_session``: its
+    cookie, and its CSRF token). A cookie that names no verified session is refused,
+    never ended from its raw value: a form another page posts (a navigation, no
+    CSRF token) cannot sign the user out (#904 A4)."""
     if getattr(request.state, "nexus_csrf_failed", False):
         raise HTTPException(status_code=403, detail="CSRF token missing or invalid")
     session = getattr(request.state, "nexus_session", None)
-    if session is not None:
-        # The sign-out ends the session's view with it (recorded as "sign-out").
-        await view_as_runtime.end_on_sign_out(session)
+    if session is None:
+        if runtime.session_secret(request.headers) is not None:
+            raise HTTPException(status_code=403, detail="No verified session to end")
+        response = JSONResponse({"status": "logged out", "end_session_url": None})
+        response.delete_cookie(
+            runtime.session_cookie_name(), path=_COOKIE_PATH, **_cookie_options()
+        )
+        return response
+    # The sign-out ends the session's view with it (recorded as "sign-out").
+    await view_as_runtime.end_on_sign_out(session)
     end_session_url = await runtime.RUNTIME.service(db).logout(
-        runtime.session_secret(request.headers),
-        post_logout_redirect_uri=_frontend("/auth/login"),
+        session.id, post_logout_redirect_uri=_frontend("/auth/login")
     )
-    if session is not None:
-        await _end_remote_app_grants(session.user_id)
-        await log_logout(session.user_id, request)
+    await _end_remote_app_grants(session.user_id)
+    await log_logout(session.user_id, request)
     response = JSONResponse({"status": "logged out", "end_session_url": end_session_url})
-    response.delete_cookie(settings.oidc_session_cookie, path="/", **_cookie_options())
+    response.delete_cookie(runtime.session_cookie_name(), path=_COOKIE_PATH, **_cookie_options())
     return response
+
+
+def _one_cookie(request: Request, name: str) -> str | None:
+    """The value of the one cookie ``name`` of the request, None for none or several."""
+    values = [
+        v for raw in request.headers.getlist("cookie") for v in runtime.cookie_values(raw, name)
+    ]
+    return values[0] if len(values) == 1 and values[0] else None

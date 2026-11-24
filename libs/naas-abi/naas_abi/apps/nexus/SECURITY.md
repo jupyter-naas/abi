@@ -54,19 +54,27 @@ image, or `pip install -U naas-abi`); accounts of the old password login move wi
   with `secret_key`. People sign in at an OIDC identity provider the engine trusts
   (`identity.providers`): the built-in one (`libs/naas-abi-idp`, emailed one-time codes) by
   default, or Okta, Entra, Zitadel, Keycloak and the like. Nexus is the relying party:
-  authorization code with PKCE, `state` and `nonce` kept on the server and bound to the
-  browser.
+  authorization code with PKCE, `state`, `nonce` and code verifier kept on the server
+  (the last two encrypted) and bound to the browser.
 - A person is one account per `(issuer, sub)`. Only an email the provider verified is
-  stored; an email another account holds is refused until an administrator links them.
-  Self-registration is off in Nexus: people join by invitation or configuration.
-- The session is a random value in an httpOnly, host-only cookie (`Secure` outside local
-  http). The server keeps its hash, and the provider's tokens encrypted. The provider is
-  asked again at least every 10 minutes, and a suspended person loses access within
-  seconds. The web app keeps no token in `localStorage`.
+  stored, and an address of an organization's verified domain only from the provider that
+  domain routes to: another provider's claim to it is stored as unverified, and an
+  invitation to it never reaches an account of another provider. An email another account
+  holds is refused until an administrator links them. Self-registration is off in Nexus:
+  people join by invitation or configuration.
+- The session is a random value in an httpOnly `__Host-nexus_session` cookie: `Secure`,
+  host-only, `Path=/`, so no other origin of the site (a coding app on a sibling subdomain)
+  can plant one; a request with two session cookies names nobody. Over plain http on the
+  developer's own machine it is `nexus_session`, not `Secure`. The server keeps its hash,
+  and the provider's tokens encrypted. The provider is asked again at least every 10
+  minutes (a refresh that returns no ID token is bound to its user by the provider's
+  userinfo), and a suspended person loses access within seconds. The web app keeps no
+  token in `localStorage`.
 - Every state-changing request authenticated by the cookie carries a CSRF token derived
-  from the session; the cookie never authenticates a navigation or a framed document.
-- Sign-out ends the session, revokes the provider's refresh token and ends the person's
-  links and app grants.
+  from the session, which is never cached; the cookie never authenticates a navigation or
+  a framed document.
+- Sign-out is CSRF-checked: it ends only the session the request verified, revokes the
+  provider's refresh token and ends the person's links and app grants.
 
 Reference: [`apps/api/app/services/oidc/AGENTS.md`](apps/api/app/services/oidc/AGENTS.md),
 [`libs/naas-abi-idp/AGENTS.md`](../../../../naas-abi-idp/AGENTS.md).

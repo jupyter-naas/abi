@@ -2313,7 +2313,11 @@ iam.list_idp_bindings(provider=None, policy_id=None)
 
 - **A pending grant** attaches a policy at a scope to an email on one provider
   before its user exists (`PendingGrant`; table `iam_pending_grants`, unique per
-  provider, email, policy and scope; the email is lower case). It is claimed at the
+  provider, email, policy and scope; the email in its one form, `email_key`: the built-in
+  IdP's rule, an ASCII local part lowercased and the domain in its IDNA ASCII form, so
+  `str.lower`'s folding of look-alikes such as U+212A KELVIN SIGN never makes two
+  addresses one, #904 En1; an address with no such form is refused, and a user whose
+  address has none claims nothing). It is claimed at the
   first sign-in of a user **of that provider whose record has that email verified**
   (`PrincipalRecord.provider`, `email`, `email_verified`, written by `ensure_user`
   from the token): never on another provider, never on an unverified address, and
