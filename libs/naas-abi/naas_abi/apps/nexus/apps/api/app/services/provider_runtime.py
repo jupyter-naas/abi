@@ -8,6 +8,7 @@ import inspect
 import logging
 import pkgutil
 import threading
+import uuid
 from collections.abc import AsyncGenerator, Callable
 from typing import Any, Literal
 from urllib.parse import quote, urlparse
@@ -821,7 +822,9 @@ async def complete_with_abi(
     latest_user_message = next((m.content for m in reversed(messages) if m.role == "user"), "")
     payload = {
         "prompt": latest_user_message,
-        "thread_id": thread_id or str(hash(tuple(m.content for m in messages[-5:]))),
+        # No thread: a fresh one. One derived from the messages would be shared
+        # by anyone who sends the same words.
+        "thread_id": thread_id or uuid.uuid4().hex,
     }
     url = f"{endpoint}/agents/{agent_path_segment(config.model)}/completion"
     headers = {"Content-Type": "application/json"}
@@ -1059,129 +1062,6 @@ async def check_ollama_status(endpoint: str | None = None) -> dict:
             }
     except Exception as e:
         return {"status": "offline", "error": str(e), "models": [], "multimodal_models": []}
-
-
-async def stream_with_abi(
-    messages: list[Message],
-    config: ProviderConfig,
-    system_prompt: str | None = None,
-) -> AsyncGenerator[str | dict[str, Any], None]:
-    """Stream chat completion from ABI server (custom API).
-
-    ABI uses a custom endpoint format:
-    POST {endpoint}/agents/{agent_name}/stream-completion?token={token}
-
-    Body format (expected):
-    {
-        "prompt": "user message here",
-        "thread_id": "conversation_id"
-    }
-    """
-    import logging
-
-    logger = logging.getLogger(__name__)
-
-    endpoint = validated_provider_endpoint(config) or ""
-    agent_name = config.model  # e.g., "ForvisMazars_Corporate"
-    token = config.api_key
-
-    # ABI expects a single "prompt" field with the latest user message
-    # and a thread_id for conversation continuity
-    latest_user_message = None
-    for msg in reversed(messages):
-        if msg.role == "user":
-            latest_user_message = msg.content
-            break
-
-    if not latest_user_message:
-        logger.warning("No user message found in conversation")
-        yield "Error: No user message to send"
-        return
-
-    # The agent name is one encoded path segment; the token travels in a header.
-    url = f"{endpoint}/agents/{agent_path_segment(agent_name)}/stream-completion"
-    headers = {"Content-Type": "application/json"}
-    if token:
-        headers["Authorization"] = f"Bearer {token}"
-
-    logger.info("🔌 Streaming from ABI: %s (agent: %s)", url, agent_name)
-
-    # Use conversation ID as thread_id (or generate one from messages hash)
-    thread_id = str(
-        hash(tuple(m.content for m in messages[-5:]))
-    )  # Last 5 messages as thread context
-
-    request_body = {
-        "prompt": latest_user_message,
-        "thread_id": thread_id,
-    }
-
-    try:
-        async with provider_client(120.0) as client:
-            async with client.stream(
-                "POST",
-                url,
-                json=request_body,
-                headers=headers,
-            ) as response:
-                response.raise_for_status()
-
-                # ABI returns SSE events. Depending on the agent/runtime, content can
-                # arrive under either:
-                # - event: ai_message
-                # - event: message
-                # Some runtimes emit both (duplicate content), others only one.
-                # We therefore:
-                # 1) prefer ai_message when present,
-                # 2) fallback to message when ai_message is absent,
-                # 3) skip duplicate consecutive chunks.
-                current_event = None
-                saw_ai_message = False
-                last_emitted_chunk = None
-                async for line in response.aiter_lines():
-                    if not line or not line.strip():
-                        continue
-
-                    # Parse SSE format
-                    if line.startswith("event: "):
-                        current_event = line[7:].strip()  # Extract event name
-                    elif line.startswith("data: "):
-                        content = line[6:]  # Remove "data: " prefix
-
-                        # Skip [DONE] marker
-                        if content == "[DONE]":
-                            break
-
-                        if not content.strip():
-                            continue
-
-                        should_emit = False
-                        if current_event == "ai_message":
-                            saw_ai_message = True
-                            should_emit = True
-                        elif current_event == "message" and not saw_ai_message:
-                            # Fallback path when no ai_message events are emitted.
-                            should_emit = True
-
-                        if should_emit and content != last_emitted_chunk:
-                            logger.debug(f"📨 ABI chunk ({current_event}): {content[:100]}...")
-                            yield content
-                            last_emitted_chunk = content
-                        elif current_event == "tool_usage" and content.strip():
-                            yield {"event": "tool_usage", "tool": content.strip()}
-                        elif current_event == "tool_response" and content.strip():
-                            yield {"event": "tool_response", "output": content.strip()}
-                        elif current_event == "call_model" and content.strip():
-                            yield {"event": "call_model", "agent": content.strip()}
-                        elif current_event == "agent_routing" and content.strip():
-                            yield {"event": "agent_routing", "agent": content.strip()}
-
-    except httpx.HTTPStatusError as e:
-        logger.error("ABI API error: status=%s endpoint=%s", e.response.status_code, endpoint)
-        yield f"\n\n**Error:** ABI server returned {e.response.status_code}"
-    except Exception as e:
-        logger.error("ABI streaming error: %s", e)
-        yield f"\n\n**Error:** {client_error_message(e)}"
 
 
 def _normalize_agent_key(value: str) -> str:
@@ -1630,7 +1510,8 @@ def _duplicate_inprocess_agent(
     # current_active_agent = getattr(template_state, "current_active_agent", None)
 
     fresh_state = AgentSharedState(
-        thread_id=str(thread_id) if thread_id else "1",
+        # No thread: a fresh one, never a default shared by every such turn.
+        thread_id=str(thread_id) if thread_id else None,
         supervisor_agent=supervisor,
         # current_active_agent=current_active_agent,
     )

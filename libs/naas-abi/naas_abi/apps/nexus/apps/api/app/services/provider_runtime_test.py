@@ -381,3 +381,20 @@ async def test_a_refused_turn_leaves_the_users_answers_for_the_next(monkeypatch)
 
     assert "may not use the agent" in "".join(str(c) for c in chunks)
     assert taken == []
+
+
+def test_a_turn_without_a_thread_gets_a_fresh_one_of_its_own() -> None:
+    """No thread given: never the shared "1" that every such turn used to read."""
+    import uuid
+
+    from naas_abi.apps.nexus.apps.api.app.services.provider_runtime import (
+        _duplicate_inprocess_agent,
+    )
+
+    lead, _helper = _agents()
+    first = _duplicate_inprocess_agent(lead, None)
+    second = _duplicate_inprocess_agent(lead, None)
+    assert uuid.UUID(first.state.thread_id).version == 4
+    assert first.state.thread_id != second.state.thread_id
+    given = _duplicate_inprocess_agent(lead, "conversation-1")
+    assert given.state.thread_id == "conversation-1"

@@ -97,6 +97,26 @@ async def test_abi_server_call_keeps_the_agent_name_in_one_segment(
 
 
 @pytest.mark.asyncio
+async def test_abi_server_call_without_a_thread_gets_a_fresh_one(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Not one derived from the messages: two people sending the same words would
+    # share the remote agent's memory.
+    seen: list[httpx.Request] = []
+    monkeypatch.setattr(pr, "provider_client", _recording_client(seen))
+    for _ in range(2):
+        await pr.complete_with_abi(
+            [pr.Message(role="user", content="hi")],
+            _abi("https://abi.example.com", "agent"),
+            None,
+            injection_preamble=None,
+        )
+    first, second = (json.loads(request.content)["thread_id"] for request in seen)
+    assert first != second
+    assert str(hash(("hi",))) not in (first, second)
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("name", ["", ".", "..", "a\nb"])
 async def test_abi_server_call_keeps_unusable_agent_names_out(
     monkeypatch: pytest.MonkeyPatch, name: str
@@ -111,22 +131,6 @@ async def test_abi_server_call_keeps_unusable_agent_names_out(
             injection_preamble=None,
         )
     assert seen == []
-
-
-@pytest.mark.asyncio
-async def test_abi_server_stream_keeps_the_token_in_a_header(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    seen: list[httpx.Request] = []
-    monkeypatch.setattr(pr, "provider_client", _recording_client(seen))
-    async for _ in pr.stream_with_abi(
-        [pr.Message(role="user", content="hi")], _abi("https://abi.example.com", "a/b?c")
-    ):
-        pass
-    assert len(seen) == 1
-    assert seen[0].url.query == b""
-    assert seen[0].url.raw_path == b"/agents/a%2Fb%3Fc/stream-completion"
-    assert seen[0].headers["Authorization"] == "Bearer SERVER-TOKEN"
 
 
 _REFUSED = (OutboundRefused, pr.UnsafeProviderEndpointError)
