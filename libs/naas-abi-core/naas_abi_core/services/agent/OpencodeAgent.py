@@ -120,8 +120,8 @@ def opencode_permission_environment() -> dict[str, str]:
     - Project configuration is not loaded (``OPENCODE_DISABLE_PROJECT_CONFIG``,
       and ``OPENCODE_CONFIG_PROJECT_DISABLE``, the name newer versions read
       first): a cloned repository's ``opencode.json``, ``.opencode/`` (its
-      agents among them), ``.claude/`` and ``.agents/`` cannot allow commands or
-      edits, nor add an agent that does (OpenCode ``packages/cli/src/
+      agents among them) and the other agent directories OpenCode reads cannot
+      allow commands or edits, nor add an agent that does (OpenCode ``packages/cli/src/
       server-process.ts`` sets ``config.project = false``;
       ``packages/core/src/config/discovery.ts`` then walks no project directory).
     """
