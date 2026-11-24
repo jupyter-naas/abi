@@ -478,8 +478,9 @@ check: deps check-core check-marketplace check-nexus
 check-package-size:
 	@ scripts/check_package_size.sh
 
-# Fail when uv.lock or the Nexus API's lock holds a package with an advisory
-# that .github/advisories-allowlist.txt does not record
+# Fail when uv.lock, the Nexus API's lock or the Nexus pnpm lock holds a package
+# with an advisory that its allow-list does not record (.github/advisories-allowlist.txt,
+# .github/npm-advisories-allowlist.txt), or an allow-list has a stale line
 check-advisories:
 	@ scripts/check_advisories.sh
 

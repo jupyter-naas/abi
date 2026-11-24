@@ -29,6 +29,15 @@
     "dependencies": {
       "vis-data": "^8.0.3",
       "vis-network": "^10.1.5"
+    },
+    "pnpm": {
+      "overrides": {
+        "dompurify@<3.4.17": "3.4.18",
+        "postcss@<8.5.23": "8.5.33",
+        "socket.io-parser@<4.2.7": "4.2.7",
+        "source-map-js@<1.2.2": "1.2.2",
+        "ws@>=8.0.0 <8.21.0": "8.21.0"
+      }
     }
   }
   

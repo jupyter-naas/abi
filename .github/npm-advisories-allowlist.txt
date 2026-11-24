@@ -1,0 +1,5 @@
+# npm advisories `scripts/check_advisories.sh` lets through in the Nexus apps'
+# pnpm-lock.yaml (production dependencies, moderate and above), one per line:
+#   <GHSA id> <ignore|until-fixed>  # <package> <version>: <why it stays>
+# `until-fixed` stops ignoring an advisory once a fixed release exists.
+# Remove a line once the lock moves past it: the check fails on any other.
