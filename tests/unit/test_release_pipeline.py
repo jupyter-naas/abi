@@ -239,7 +239,7 @@ def test_advisories_job_audits_npm_like_the_uv_locks() -> None:
     assert ".github/npm-advisories-allowlist.txt" in script
     makefile = (REPO / "Makefile").read_text()
     assert re.search(
-        r"^check-advisories:\n\t@ scripts/check_advisories.sh$", makefile, re.M
+        r"^check-advisories:\n\t@ scripts/check_advisories.sh$", makefile, re.MULTILINE
     )
 
 
