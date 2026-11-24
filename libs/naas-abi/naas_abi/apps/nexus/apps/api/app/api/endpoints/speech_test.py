@@ -118,3 +118,54 @@ def test_speech_needs_the_chat_feature(monkeypatch: pytest.MonkeyPatch) -> None:
         response = _signed_in_client("member").post("/api/speech", json={"text": "hello"})
 
     assert response.status_code == 403
+
+
+# -- #904 Cn7: the provider's answer and errors stay in the server log -------------------------
+
+
+def _upstream(monkeypatch: pytest.MonkeyPatch, handler) -> None:
+    import httpx
+
+    real = httpx.AsyncClient
+    monkeypatch.setattr(
+        speech.httpx,
+        "AsyncClient",
+        lambda **kwargs: real(transport=httpx.MockTransport(handler), **kwargs),
+    )
+    monkeypatch.setattr(
+        speech,
+        "resolve_speech_backend",
+        lambda: ("https://tts.example/v1/audio/speech", "sk-test", "tts-1", "alloy"),
+    )
+
+
+def test_a_provider_refusal_is_not_relayed(team: NexusIam, monkeypatch) -> None:
+    import httpx
+
+    _upstream(
+        monkeypatch,
+        lambda request: httpx.Response(
+            401, text='{"error": "key sk-live-upstream-secret refused"}'
+        ),
+    )
+
+    response = _signed_in_client("member").post("/api/speech", json={"text": "hello"})
+
+    # Not the provider's 401 either: the web app would read it as its own session ending.
+    assert response.status_code == 502
+    assert "upstream-secret" not in response.text
+    assert "detail" not in response.json()
+
+
+def test_a_network_error_names_no_host(team: NexusIam, monkeypatch) -> None:
+    import httpx
+
+    def refuse(request):
+        raise httpx.ConnectError("[Errno -2] Name or service not known: tts.internal.svc")
+
+    _upstream(monkeypatch, refuse)
+
+    response = _signed_in_client("member").post("/api/speech", json={"text": "hello"})
+
+    assert response.status_code == 502
+    assert "internal" not in response.text

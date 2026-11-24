@@ -90,3 +90,54 @@ def test_dictation_needs_the_chat_feature(monkeypatch: pytest.MonkeyPatch) -> No
         response = _post(_signed_in_client("member"))
 
     assert response.status_code == 403
+
+
+# -- #904 Cn7: the provider's answer and errors stay in the server log -------------------------
+
+
+def _upstream(monkeypatch: pytest.MonkeyPatch, handler) -> None:
+    import httpx
+
+    real = httpx.AsyncClient
+    monkeypatch.setattr(
+        transcribe.httpx,
+        "AsyncClient",
+        lambda **kwargs: real(transport=httpx.MockTransport(handler), **kwargs),
+    )
+    monkeypatch.setattr(
+        transcribe,
+        "resolve_transcription_backend",
+        lambda: ("https://stt.example/v1/audio/transcriptions", "sk-test", "whisper-1"),
+    )
+
+
+def test_a_provider_refusal_is_not_relayed(team: NexusIam, monkeypatch) -> None:
+    import httpx
+
+    _upstream(
+        monkeypatch,
+        lambda request: httpx.Response(
+            401, text='{"error": "key sk-live-upstream-secret refused"}'
+        ),
+    )
+
+    response = _post(_signed_in_client("member"))
+
+    assert response.status_code == 502
+    assert "upstream-secret" not in response.text
+    assert "detail" not in response.json()
+    assert response.json()["conversation_id"] == "conv-1"
+
+
+def test_a_network_error_names_no_host(team: NexusIam, monkeypatch) -> None:
+    import httpx
+
+    def refuse(request):
+        raise httpx.ConnectError("[Errno -2] Name or service not known: stt.internal.svc")
+
+    _upstream(monkeypatch, refuse)
+
+    response = _post(_signed_in_client("member"))
+
+    assert response.status_code == 502
+    assert "internal" not in response.text
