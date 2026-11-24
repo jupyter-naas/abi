@@ -9,7 +9,11 @@ from typing import Any
 
 from dotenv import dotenv_values, find_dotenv, set_key, unset_key
 from dotenv.parser import parse_stream
-from naas_abi_core.services.secret.SecretPorts import ISecretAdapter, checked_key
+from naas_abi_core.services.secret.SecretPorts import (
+    ISecretAdapter,
+    checked_writable_key,
+    is_reserved_name,
+)
 from naas_abi_core.utils.Logger import logger
 
 # The names docker compose reads from a dotenv file, for interpolation and
@@ -175,10 +179,20 @@ class DotenvSecretSecondaryAdaptor(ISecretAdapter):
     mounted read-only: ``set`` and ``remove`` leave it alone, so the service
     can still write to its other adapters.
 
-    Reads take the file first, then the process environment.
-    ``environment_first`` reverses that, so a variable the deployment sets wins
-    over a value saved in the file earlier, as when the config is rendered;
-    ``list`` shows the same values for the file's keys.
+    Reads take the files only: the process environment is not a secret
+    store. Its variables reach the configuration where it is rendered
+    (``{{ secret.X }}`` reads the environment first), not ``get``.
+    ``environment_first`` opts a deployment that keeps its secrets in the
+    environment (Dokploy's Environment tab) into reading it first, so a
+    variable the deployment sets wins over a value saved in the file earlier;
+    ``list`` shows the same values for the file's keys. Even then, the names
+    of the process and the platform (``is_reserved_name``: ``HOME``,
+    ``NATS_*``, ``ABI_API_KEY``, ...) are never read from it.
+
+    Writes never change ``os.environ``, which every child process inherits;
+    a value saved in this process wins over the environment for its key until
+    the process restarts. Reserved names are neither set nor removed
+    (``ReservedSecretKey``).
     """
 
     def __init__(
@@ -191,6 +205,9 @@ class DotenvSecretSecondaryAdaptor(ISecretAdapter):
         self.sidecar_path = sidecar_path_of(path)
         self.read_only = read_only
         self.environment_first = environment_first
+        # Keys saved by this process: their saved value wins over the
+        # environment, which a write no longer changes.
+        self._saved: set[str] = set()
         self._lock = Lock()
 
         if not os.path.exists(self.path):
@@ -207,40 +224,44 @@ class DotenvSecretSecondaryAdaptor(ISecretAdapter):
         if os.path.exists(self.sidecar_path):
             self.secrets.update(dotenv_values(self.sidecar_path, interpolate=False))
 
+    def _environment_value(self, key: str) -> str | None:
+        """The environment's value for ``key``, where this adapter reads it."""
+        if not self.environment_first or key in self._saved:
+            return None
+        if not isinstance(key, str) or is_reserved_name(key):
+            return None
+        return os.environ.get(key)
+
     def get(self, key: str, default: Any = None) -> str | Any | None:
         with self._lock:
-            env_value = os.environ.get(key)
-            if self.environment_first and env_value is not None:
+            env_value = self._environment_value(key)
+            if env_value is not None:
                 return env_value
 
             secret_value = self.secrets.get(key)
             if secret_value is not None:
                 return str(secret_value)
 
-            if env_value is not None:
-                return env_value
-
         return default
 
     def set(self, key: str, value: str):
-        checked_key(key)
+        checked_writable_key(key)
         if self.read_only:
             self._skip_write("set", key)
             return
         with self._lock:
             if is_compose_name(key):
-                os.environ[key] = value
                 with _keep_owner(self.path):
                     set_key(self.path, key, value)
             else:
-                # Kept out of os.environ too, which child processes inherit.
                 # set_key creates a missing sidecar in one rename, mode 0600.
                 with _keep_owner(self.sidecar_path, owner_of=self.path):
                     set_key(self.sidecar_path, key, value)
             self.secrets[key] = value
+            self._saved.add(key)
 
     def remove(self, key: str):
-        checked_key(key)
+        checked_writable_key(key)
         if self.read_only:
             self._skip_write("remove", key)
             return
@@ -252,7 +273,7 @@ class DotenvSecretSecondaryAdaptor(ISecretAdapter):
                 with _keep_owner(self.sidecar_path):
                     unset_key(self.sidecar_path, key)
             self.secrets.pop(key, None)
-            os.environ.pop(key, None)
+            self._saved.add(key)
 
     def _skip_write(self, operation: str, key: str) -> None:
         if key in self.secrets:
@@ -268,7 +289,8 @@ class DotenvSecretSecondaryAdaptor(ISecretAdapter):
             secrets: dict[str, str | None] = {}
             for key in self.secrets:
                 value = self.secrets.get(key)
-                if self.environment_first and key in os.environ:
-                    value = os.environ[key]
+                env_value = self._environment_value(str(key))
+                if env_value is not None:
+                    value = env_value
                 secrets[str(key)] = str(value)
             return secrets

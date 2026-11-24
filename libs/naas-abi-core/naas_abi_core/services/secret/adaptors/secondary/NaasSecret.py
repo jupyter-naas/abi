@@ -1,4 +1,5 @@
 from typing import Any
+from urllib.parse import quote
 
 import requests
 from naas_abi_core import logger
@@ -8,6 +9,12 @@ from naas_abi_core.services.secret.SecretPorts import (
 )
 
 NAAS_API_URL = "https://api.naas.ai"
+
+
+def _secret_url(base: str, key: str) -> str:
+    """The URL of secret ``key``: the key is one path segment, every ``/``
+    quoted, so a dot segment cannot climb to another endpoint of the API."""
+    return f"{base}/secret/{quote(key, safe='')}"
 
 
 class NaasSecret(ISecretAdapter):
@@ -21,7 +28,7 @@ class NaasSecret(ISecretAdapter):
 
     def get(self, key: str, default: Any = None) -> str | Any | None:
         response = requests.get(
-            f"{self.naas_api_url}/secret/{key}",
+            _secret_url(self.naas_api_url, key),
             headers={"Authorization": f"Bearer {self.naas_api_key}"},
         )
         try:
@@ -57,7 +64,7 @@ class NaasSecret(ISecretAdapter):
 
     def remove(self, key: str):
         response = requests.delete(
-            f"{self.naas_api_url}/secret/{key}",
+            _secret_url(self.naas_api_url, key),
             headers={"Authorization": f"Bearer {self.naas_api_key}"},
         )
 

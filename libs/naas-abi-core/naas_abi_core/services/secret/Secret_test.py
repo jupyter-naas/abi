@@ -240,3 +240,47 @@ def test_publisher_exception_does_not_break_secret_ops() -> None:
     assert adapter.get("k") == SECRET_VALUE
     secret.remove("k")
     assert adapter.get("k") is None
+
+
+@pytest.mark.parametrize(
+    "name", ["PYTHONPATH", "LD_PRELOAD", "HTTPS_PROXY", "ABI_API_KEY"]
+)
+def test_set_and_remove_refuse_loader_proxy_and_platform_names(
+    TestSecretAdapter, name
+) -> None:
+    from naas_abi_core.services.secret.SecretPorts import ReservedSecretKey
+
+    adapter = TestSecretAdapter({})
+    secret = Secret([adapter])
+    with pytest.raises(ReservedSecretKey):
+        secret.set(name, "/uploads/x")
+    with pytest.raises(ReservedSecretKey):
+        secret.remove(name)
+    assert adapter.secrets == {}
+
+
+@pytest.mark.parametrize(
+    "key", ["mod/../../admin/x", "mod/./x", "../x", "mod/..", ".", ".."]
+)
+def test_keys_with_dot_segments_are_no_keys(TestSecretAdapter, key) -> None:
+    from naas_abi_core.services.secret.SecretPorts import (
+        InvalidSecretKey,
+        checked_key,
+    )
+
+    adapter = TestSecretAdapter({key: "reached"})
+    secret = Secret([adapter])
+    with pytest.raises(InvalidSecretKey):
+        checked_key(key)
+    with pytest.raises(InvalidSecretKey):
+        secret.set(key, "v")
+    with pytest.raises(InvalidSecretKey):
+        secret.remove(key)
+    assert secret.get(key, "default") == "default"
+
+
+def test_dotted_names_stay_keys() -> None:
+    from naas_abi_core.services.secret.SecretPorts import checked_key
+
+    for key in ("a.b", "iam/signing-keys/k1", "x/.hidden", "v1..2"):
+        assert checked_key(key) == key

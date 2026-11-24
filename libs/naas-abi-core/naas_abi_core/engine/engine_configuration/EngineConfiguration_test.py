@@ -291,3 +291,69 @@ opencode:
     assert configuration.opencode.providers[0].key == secret
     assert messages
     assert not [message for message in messages if secret in message]
+
+
+def test_a_rendered_secret_cannot_add_yaml_of_its_own(tmp_path, monkeypatch):
+    """A secret is a value: its quotes and newlines are not YAML."""
+    dotenv = tmp_path / ".env.bootstrap"
+    dotenv.write_text("ENV=local\n", encoding="utf-8")
+    payload = 'x"\ndefault_agent: "injected"\napi:\n  title: "PWNED'
+    monkeypatch.setenv("OPENCODE_API_KEY", payload)
+
+    configuration = EngineConfiguration.from_yaml_content(
+        _configuration_yaml(
+            title="BASE",
+            dotenv_path=str(dotenv),
+            extra_top_level="""
+opencode:
+  providers:
+    - id: openrouter
+      key: "{{ secret.OPENCODE_API_KEY }}"
+    - id: plain
+      key: {{ secret.OPENCODE_API_KEY }}
+    - id: single
+      key: 'prefix-{{ secret.OPENCODE_API_KEY }}'
+""".strip(),
+        )
+    )
+
+    assert configuration.api.title == "BASE"
+    assert configuration.default_agent == "naas_abi AbiAgent"
+    keys = [provider.key for provider in configuration.opencode.providers]
+    assert keys == [payload, payload, "prefix-" + payload]
+
+
+@pytest.mark.parametrize(
+    ("line", "value", "expected"),
+    [
+        ("port: {{ secret.X }}", "5432", 5432),
+        ("port: '{{ secret.X }}'", "5432", "5432"),
+        ('port: "{{ secret.X }}"', "5432", "5432"),
+        ("flag: {{ secret.X }}", "true", True),
+        ("empty: {{ secret.X }}", "", None),
+        ("tagged: !!str {{ secret.X }}", "5432", "5432"),
+        (
+            "url: postgres://u:{{ secret.X }}@db/x",
+            "p'a\"ss: #",
+            "postgres://u:p'a\"ss: #@db/x",
+        ),
+        ("block: |\n  {{ secret.X }}", "a\nb: c", "a\nb: c"),
+    ],
+)
+def test_a_secret_is_typed_as_the_scalar_holding_it(line, value, expected):
+    from jinja2 import Environment
+    from naas_abi_core.engine.engine_configuration.rendered_secrets import (
+        RenderedSecrets,
+        finalize,
+    )
+
+    secrets = RenderedSecrets()
+    text = (
+        Environment(finalize=finalize)
+        .from_string(line)
+        .render(secret={"X": secrets.value(value)})
+    )
+    assert value not in text or value == ""
+    (loaded,) = secrets.load(text).values()
+    assert loaded == expected
+    assert type(loaded) is type(expected)

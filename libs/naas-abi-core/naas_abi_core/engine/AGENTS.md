@@ -338,6 +338,17 @@ identity: {...}                      # services/identity/AGENTS.md
 and modules hold service keys (`ABI_SERVICE_KEY`; `ABI_SERVICE_TOKEN` and `NATS_JWT_SECRET` are gone).
 The broker's passwords and the callout seed are generated into `.env` on first run.
 
+**A secret is a value, never YAML (#921).**
+*Decision.* The configuration is a Jinja template rendered to YAML. Each `{{ secret.X }}` prints a
+random token (`engine_configuration/rendered_secrets.py`, Jinja's `finalize`); the YAML is parsed with
+the tokens, and each is replaced by its value in the scalar that holds it. A quoted or block scalar
+stays a string; a plain one without an explicit tag is typed from the value, as before
+(`port: {{ secret.PORT }}` is an int).
+*Consequences.* A secret holding quotes and newlines no longer closes its scalar and adds keys on the
+next boot. Only a bare `{{ secret.X }}` gets a token: a filter or an expression that builds a new
+string (`{{ secret.X | lower }}`, `{{ secret.A ~ secret.B }}`) prints that string into the YAML, so
+keep secrets bare in a configuration. `{% if secret.X %}` sees the value.
+
 ## The raw-send rule
 
 The broker's `max_payload` (8 MB in `nats.conf` and `abi dev`) counts the body **and** the header block;

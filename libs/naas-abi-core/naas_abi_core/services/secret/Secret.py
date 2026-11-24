@@ -29,10 +29,10 @@ from naas_abi_core.services.secret.ontologies.modules.SecretEventOntology import
     SecretSet,
 )
 from naas_abi_core.services.secret.SecretPorts import (
-    SECRET_KEY_PATTERN,
     ISecretAdapter,
     ISecretService,
-    checked_key,
+    checked_writable_key,
+    is_secret_key,
 )
 from naas_abi_core.services.ServiceBase import ServiceBase
 
@@ -100,7 +100,7 @@ class Secret(ServiceBase, ISecretService):
 
         A caller who may not see the key gets ``default``, as for a missing one.
         """
-        if not SECRET_KEY_PATTERN.fullmatch(key if isinstance(key, str) else ""):
+        if not is_secret_key(key):
             return default  # no such key can exist
         try:
             self._guard.require("Get", SECRET, key, not_found=_Invisible)
@@ -133,7 +133,7 @@ class Secret(ServiceBase, ISecretService):
             >>> secret_service = Secret([EnvVarSecretAdapter(), FileSecretAdapter()])
             >>> secret_service.set("API_KEY", "your-secret-api-key")
         """
-        checked_key(key)
+        checked_writable_key(key)
         self._guard.require("Set", SECRET, key)
         try:
             for adapter in self.__adapters:
@@ -162,7 +162,7 @@ class Secret(ServiceBase, ISecretService):
             >>> secret_service = Secret([EnvVarSecretAdapter(), FileSecretAdapter()])
             >>> secret_service.remove("OLD_API_KEY")
         """
-        checked_key(key)
+        checked_writable_key(key)
         self._guard.require("Remove", SECRET, key)
         try:
             for adapter in self.__adapters:
