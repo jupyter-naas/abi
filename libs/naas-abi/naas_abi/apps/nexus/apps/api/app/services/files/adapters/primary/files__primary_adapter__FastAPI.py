@@ -221,6 +221,22 @@ def _ensure_room(files_service: FilesService, target: _Target, adding: int) -> N
     )
 
 
+async def _make_room(
+    files_service: FilesService, target: _Target, size: int, *, replacing: bool = False
+) -> None:
+    """``_ensure_room`` for a write of ``size`` bytes, off the event loop (the drive
+    may be walked: a listing and a stat a file). Writing over a file is charged only
+    what it adds to it."""
+    if target.scope != SCOPE_WORKSPACE or usage_limits.limits().workspace_storage_bytes <= 0:
+        return
+
+    def charge() -> None:
+        adding = size - files_service.file_size(target.path) if replacing else size
+        _ensure_room(files_service, target, max(0, adding))
+
+    await asyncio.to_thread(charge)
+
+
 def _reject_drive_root(target: _Target) -> None:
     """The root of a view is the whole drive, with the system files at its top
     (``.settings``, ``.home``, ``.manifest.json``): never deleted or renamed
@@ -771,7 +787,7 @@ async def create_file(
         "write",
         files_service=files_service,
     )
-    _ensure_room(files_service, target, len(payload.content.encode("utf-8")))
+    await _make_room(files_service, target, len(payload.content.encode("utf-8")))
     return _to_file_info_schema(
         files_service.create_file(
             path=target.path,
@@ -869,7 +885,7 @@ async def upload_file(
     if target.is_root or PurePosixPath(target.path).name != filename:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid file name")
     content = await read_upload(file, files_service.max_upload_size)
-    _ensure_room(files_service, target, len(content))
+    await _make_room(files_service, target, len(content), replacing=True)
     return _to_file_info_schema(
         files_service.upload_file(
             filename=filename,
@@ -920,7 +936,9 @@ async def download_folder_archive(
         if target.path
         else None  # the whole store (System Files): the platform admin's
     )
-    filename, archive_iterator = files_service.stream_folder_archive(
+    # Sizes, reads and the zip itself: off the event loop, before the response starts.
+    filename, archive_iterator = await asyncio.to_thread(
+        files_service.stream_folder_archive,
         path=target.path,
         files=readable,
         max_bytes=usage_limits.limits().archive_max_bytes,
@@ -944,11 +962,13 @@ async def extract_archive(
     target = await _authorize_target(
         current_user, path, workspace_id, scope, "write", files_service=files_service
     )
-    # What it holds is not known before it is read: the archive's own size is
-    # the least it adds, and the extraction caps bound the rest.
-    _ensure_room(files_service, target, files_service.file_size(target.path))
+    # Charged what it will write (its members' sizes), once planned and before
+    # anything is written; in the extraction's worker thread.
     extracted = await _ARCHIVE_EXTRACT.run(
-        current_user.id, files_service.extract_archive, path=target.path
+        current_user.id,
+        files_service.extract_archive,
+        path=target.path,
+        before_write=lambda size: _ensure_room(files_service, target, size),
     )
     return _to_file_info_schema(extracted)
 
@@ -1001,7 +1021,7 @@ async def update_file(
     target = await _authorize_target(
         current_user, path, effective_workspace_id, scope, "write", files_service=files_service
     )
-    _ensure_room(files_service, target, len(payload.content.encode("utf-8")))
+    await _make_room(files_service, target, len(payload.content.encode("utf-8")), replacing=True)
     return _to_file_info_schema(
         files_service.update_file(
             path=target.path,

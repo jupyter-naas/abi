@@ -171,3 +171,90 @@ async def test_events_older_than_a_day_are_cleaned_up(engine, monkeypatch) -> No
     async with engine.connect() as conn:
         left = await conn.scalar(text("SELECT COUNT(*) FROM rate_limit_events WHERE id = 'old'"))
     assert left == 0
+
+
+# -- concurrent requests (review of #923: parallel calls passed every limit) -------
+
+_TABLE = (
+    "CREATE TABLE rate_limit_events (id TEXT PRIMARY KEY, identifier TEXT, "
+    "endpoint TEXT, created_at TIMESTAMP, units BIGINT NOT NULL DEFAULT 1)"
+)
+
+
+async def _sqlite_file_engine(tmp_path):
+    from sqlalchemy.pool import NullPool
+
+    engine = create_async_engine(
+        f"sqlite+aiosqlite:///{tmp_path / 'events.sqlite'}",
+        poolclass=NullPool,
+        connect_args={"timeout": 30},
+    )
+    async with engine.begin() as conn:
+        await conn.execute(text(_TABLE))
+    return engine, None
+
+
+async def _postgres_engine(tmp_path):
+    """A schema of its own on the local Postgres, when one is reachable."""
+    import os
+    import uuid
+
+    url = os.environ.get(
+        "NEXUS_TEST_POSTGRES_URL", "postgresql+asyncpg://nexus:nexus@localhost:5432/postgres"
+    )
+    schema = f"usage_test_{uuid.uuid4().hex[:8]}"
+    admin = create_async_engine(url)
+    try:
+        async with admin.begin() as conn:
+            await conn.execute(text(f"CREATE SCHEMA {schema}"))
+    except Exception:  # noqa: BLE001 - no Postgres here
+        await admin.dispose()
+        pytest.skip("no Postgres reachable")
+    engine = create_async_engine(
+        url, pool_size=40, max_overflow=0, connect_args={"server_settings": {"search_path": schema}}
+    )
+    async with engine.begin() as conn:
+        await conn.execute(text(_TABLE))
+
+    async def drop() -> None:
+        await engine.dispose()
+        async with admin.begin() as conn:
+            await conn.execute(text(f"DROP SCHEMA {schema} CASCADE"))
+        await admin.dispose()
+
+    return engine, drop
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("backend", [_sqlite_file_engine, _postgres_engine])
+async def test_concurrent_requests_never_pass_a_limit(backend, tmp_path, monkeypatch) -> None:
+    import asyncio
+
+    engine, drop = await backend(tmp_path)
+    monkeypatch.setattr(usage_limits, "async_engine", engine)
+    monkeypatch.setattr(usage_limits.config.settings, "rate_limit_enabled", True)
+    try:
+        turn = usage_limits.Charge("user:u1", "usage:turns", limit=5, window_seconds=60)
+        chars = usage_limits.Charge("user:u1", "usage:chars", 10_000, 86400, units=10)
+
+        async def one() -> bool:
+            try:
+                await usage_limits.spend(turn, chars)
+            except HTTPException as refused:
+                assert refused.status_code == 429
+                return False
+            return True
+
+        outcomes = await asyncio.gather(*(one() for _ in range(30)))
+
+        assert sum(outcomes) == 5
+        async with engine.connect() as conn:
+            counted = await conn.scalar(
+                text("SELECT COUNT(*) FROM rate_limit_events WHERE endpoint = 'usage:turns'")
+            )
+        assert counted == 5
+    finally:
+        if drop is not None:
+            await drop()
+        else:
+            await engine.dispose()

@@ -273,3 +273,39 @@ def test_speech_text_is_bounded(team: NexusIam, monkeypatch: pytest.MonkeyPatch)
 
     assert response.status_code == 422
     assert calls == []
+
+
+def test_a_refused_request_prepares_no_text(
+    team: NexusIam, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from naas_abi.apps.nexus.usage_limits_config import RequestRate
+
+    _provider(monkeypatch)
+    _limits(monkeypatch, speech_per_user=RequestRate(requests=1, window_seconds=60))
+    prepared: list[int] = []
+    real = speech.prepare_speech_text
+    monkeypatch.setattr(
+        speech, "prepare_speech_text", lambda raw: prepared.append(len(raw)) or real(raw)
+    )
+    client = _signed_in_client("member")
+
+    assert client.post("/api/speech", json={"text": "hello"}).status_code == 200
+    assert client.post("/api/speech", json={"text": "hello"}).status_code == 429
+    assert prepared == [5]
+
+
+def test_only_a_bounded_prefix_of_the_text_is_prepared(
+    team: NexusIam, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _provider(monkeypatch)
+    prepared: list[int] = []
+    real = speech.prepare_speech_text
+    monkeypatch.setattr(
+        speech, "prepare_speech_text", lambda raw: prepared.append(len(raw)) or real(raw)
+    )
+
+    response = _signed_in_client("member").post("/api/speech", json={"text": "word " * 20_000})
+
+    assert response.status_code == 200
+    assert prepared == [speech.MAX_PREPARED_CHARS]
+    assert speech.MAX_PREPARED_CHARS <= 4 * MAX_INPUT_CHARS

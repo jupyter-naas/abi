@@ -80,19 +80,23 @@ held: a member could fill the disk, or have the API zip gigabytes into a tempora
 Decision:
 
 - **Archive**: the sizes of the files it would hold are added up before anything is read; past
-  `usage_limits.archive_max_bytes` the route answers 413. A file that grew meanwhile ends the archive.
+  `usage_limits.archive_max_bytes` the route answers 413. The zip is built whole (in an anonymous temporary
+  file, off the event loop) before the response starts, so a file that grew meanwhile is a 413 too, never a
+  200 that breaks off.
 - **Quota**: a write to Workspace Files (create, upload, update, extract) that would take the drive past
   `usage_limits.workspace_storage_bytes` is refused (`StorageQuotaExceededError`, 413). What the drive holds is
   walked (`FilesService.total_bytes`) at most once a minute per drive and process (`storage_quota.py`), and what
-  the process writes meanwhile is added. An update counts its whole new content; an extraction, the archive's
-  own size (the extraction caps bound the rest).
+  the process writes meanwhile is added. The walk runs off the event loop. Writing over a file is charged only
+  what it adds (`max(0, new - old)`). An extraction is charged its members' declared sizes once it is planned
+  and before anything is written (`extract_archive(before_write=...)`): a zip member is never read past its
+  declared size and a tar member's is exact, so that is what it writes.
 - My Files, Organization Files and Platform Files have no quota here: their writers are the person (bounded by
   the upload cap) or the organization's and platform's admins.
 
 Consequences:
 
-- The quota can be passed by what several processes, or one extraction, write within a window: it bounds disk
-  filling, it does not account storage. A drive past its quota still reads, renames and deletes.
+- The quota can be passed by what several processes write within one window: it bounds disk filling, it does
+  not account storage. A drive past its quota still reads, renames and deletes.
 - Walking a large drive costs one listing and one stat a file, once a minute at most and only on writes.
 - Tests: `adapters/primary/files__primary_adapter__quota_test.py`.
 

@@ -7,10 +7,10 @@ import stat
 import tarfile
 import tempfile
 import zipfile
-from collections.abc import Collection, Iterator
+from collections.abc import Callable, Collection, Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from pathlib import Path, PurePosixPath
+from pathlib import PurePosixPath
 
 from naas_abi.apps.nexus.apps.api.app.services.files.files__schema import (
     AlreadyExistsError,
@@ -507,39 +507,41 @@ class FilesService:
         folder_name = normalized_path.rsplit("/", 1)[-1] if normalized_path else "files"
         archive_filename = f"{folder_name}.zip"
 
+        # Built whole before the response starts, so a refusal is still a 413; in
+        # an anonymous temporary file, gone once closed, read or not.
+        handle = tempfile.TemporaryFile(suffix=".zip")
+        written = 0
+        try:
+            with zipfile.ZipFile(handle, mode="w", compression=zipfile.ZIP_DEFLATED) as zip_file:
+                for file_path in listed:
+                    if root_prefix and file_path.startswith(root_prefix):
+                        arcname = file_path[len(root_prefix) :]
+                    else:
+                        arcname = file_path
+                    if not arcname:
+                        continue
+                    content = self._read_bytes(file_path)
+                    written += len(content)
+                    if byte_cap > 0 and written > byte_cap:
+                        raise ArchiveTooLargeError(total_bytes=written, max_bytes=byte_cap)
+                    zip_file.writestr(arcname, content)
+            handle.seek(0)
+        except BaseException:
+            handle.close()
+            raise
+
         def _iter_archive() -> Iterator[bytes]:
-            written = 0
-            tmp = tempfile.NamedTemporaryFile(delete=False, suffix=".zip")
-            tmp.close()
-            tmp_path = Path(tmp.name)
             try:
-                with zipfile.ZipFile(
-                    tmp_path, mode="w", compression=zipfile.ZIP_DEFLATED
-                ) as zip_file:
-                    for file_path in listed:
-                        if root_prefix and file_path.startswith(root_prefix):
-                            arcname = file_path[len(root_prefix) :]
-                        else:
-                            arcname = file_path
-                        if not arcname:
-                            continue
-                        content = self._read_bytes(file_path)
-                        written += len(content)
-                        if byte_cap > 0 and written > byte_cap:
-                            raise ArchiveTooLargeError(total_bytes=written, max_bytes=byte_cap)
-                        zip_file.writestr(arcname, content)
-                with tmp_path.open("rb") as handle:
-                    while chunk := handle.read(self.archive_chunk_size):
-                        yield chunk
+                while chunk := handle.read(self.archive_chunk_size):
+                    yield chunk
             finally:
-                try:
-                    tmp_path.unlink(missing_ok=True)
-                except OSError:
-                    pass
+                handle.close()
 
         return archive_filename, _iter_archive()
 
-    def extract_archive(self, path: str) -> FileInfoData:
+    def extract_archive(
+        self, path: str, *, before_write: Callable[[int], None] | None = None
+    ) -> FileInfoData:
         """Extract a stored archive into a sibling folder next to the archive.
 
         Destination is named after the archive stem (``foo.zip`` -> ``foo``).
@@ -586,6 +588,11 @@ class FilesService:
         except Exception as exc:
             raise InvalidArchiveError("Failed to read archive") from exc
 
+        # What it will write is known now (each member's declared size: a zip
+        # member is never read past it, a tar member's is exact): the caller may
+        # refuse it (a storage quota) before anything is written.
+        if before_write is not None:
+            before_write(budget.total)
         written = _ExtractBudget(self, len(archive_bytes))
         self._create_folder_marker(destination)
         try:

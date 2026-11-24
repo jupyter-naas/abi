@@ -947,3 +947,34 @@ def test_a_refused_turn_is_not_counted(world, monkeypatch) -> None:
             json={"message": "hi", "conversation_id": "conv-v"},
         )
         assert refused.status_code == 403
+
+
+def test_images_sent_to_the_model_spend_the_character_budget(world, monkeypatch) -> None:
+    # An image reaches the model (vision tokens on the platform's key): each one
+    # counts ``model_chars_per_image``, in the message and in the history alike.
+    _limits(monkeypatch, model_chars_per_user_per_day=10_000, model_chars_per_image=4_000)
+    image = "data:image/png;base64,AAAA"
+    history = [{"role": "user", "content": "see", "images": [image]}]
+    turn = {"message": "hi", "workspace_id": "ws-1", "images": [image], "messages": history}
+
+    # 2 + 3 characters and two images: 8005, under the budget; the next turn is refused.
+    assert call(world, "member", "POST", "/api/chat/complete", json=turn).status_code == 200
+    assert call(world, "member", "POST", "/api/chat/complete", json=turn).status_code == 200
+    assert call(world, "member", "POST", "/api/chat/complete", json=turn).status_code == 429
+
+
+def test_the_turn_size_counts_images_and_the_client_context() -> None:
+    from naas_abi.apps.nexus.apps.api.app.services.chat.adapters.primary.chat__primary_adapter__dependencies import (  # noqa: E501
+        turn_chars,
+    )
+    from naas_abi.apps.nexus.apps.api.app.services.chat.adapters.primary.chat__primary_adapter__schemas import (  # noqa: E501
+        ChatRequest,
+    )
+
+    plain = ChatRequest(message="hello")
+    pictured = ChatRequest(message="hello", images=["data:image/png;base64,AAAA"] * 2)
+    contextual = ChatRequest(message="hello", context={"page": "x" * 100})
+
+    assert turn_chars(plain, per_image=1000) == 5
+    assert turn_chars(pictured, per_image=1000) == 2005
+    assert turn_chars(contextual, per_image=1000) > 105

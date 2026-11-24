@@ -195,13 +195,21 @@ async def authorize_turn(
     return conversation.workspace_id if conversation is not None else request.workspace_id
 
 
-def turn_chars(request: ChatRequest) -> int:
-    """What a turn asks a model to read: its message, the history and the system
-    prompt the client sends (the usage limits' measure, #904 C10)."""
+def turn_chars(request: ChatRequest, *, per_image: int) -> int:
+    """What a turn asks a model to read (the usage limits' measure, #904 C10): its
+    message, the history and the system prompt the client sends, the client's
+    context as JSON, and ``per_image`` for each image, the message's and the
+    history's."""
+    import json
+
+    images = len(request.images or []) + sum(len(m.images or []) for m in request.messages)
+    context = len(json.dumps(request.context, default=str)) if request.context else 0
     return (
         len(request.message)
         + len(request.system_prompt or "")
         + sum(len(message.content) for message in request.messages)
+        + context
+        + images * per_image
     )
 
 
@@ -213,7 +221,10 @@ async def authorize_and_meter_turn(
     from naas_abi.apps.nexus.apps.api.app.services import usage_limits
 
     workspace = await authorize_turn(chat_service, request, current_user)
-    await usage_limits.model_turn(current_user.id, workspace, chars=turn_chars(request))
+    per_image = usage_limits.limits().model_chars_per_image
+    await usage_limits.model_turn(
+        current_user.id, workspace, chars=turn_chars(request, per_image=per_image)
+    )
 
 
 async def bind_turn_agents(registry: Any, request: ChatRequest, current_user: User) -> None:

@@ -75,6 +75,17 @@ export function instanceImageValue(source: InstanceImageSource): string | undefi
 }
 
 const SAME_ORIGIN_PREFIXES = ['/api/', '/app-html/'];
+/**
+ * API paths served by the API alone, never behind the web host: an icon image a
+ * workspace uploaded (the API's `object_images`, #904 B5). They go to the API base,
+ * where the browser's request carries the session.
+ */
+const API_ONLY_PREFIXES = ['/api/ontology/icons/images/'];
+
+/** `value` as the API's absolute URL when only the API serves it, else unchanged. */
+export function apiOnlyImageUrl(value: string): string {
+  return API_ONLY_PREFIXES.some(prefix => value.startsWith(prefix)) ? (getLogoUrl(value) ?? value) : value;
+}
 
 /**
  * Turn a stored image value into an <img src> the web app can fetch.
@@ -87,6 +98,9 @@ export function browserInstanceImageSrc(value: string | undefined | null): strin
 
   if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
     return getLogoUrl(trimmed);
+  }
+  if (API_ONLY_PREFIXES.some(prefix => trimmed.startsWith(prefix))) {
+    return apiOnlyImageUrl(trimmed);
   }
   if (SAME_ORIGIN_PREFIXES.some(prefix => trimmed.startsWith(prefix))) {
     return trimmed;

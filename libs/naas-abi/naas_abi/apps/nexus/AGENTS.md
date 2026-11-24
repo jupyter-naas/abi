@@ -130,15 +130,20 @@ Decision:
   or a client address spent in a sliding window, in `rate_limit_events` (`units`, migration 0076): 1 a
   request for a rate, the request's size for a budget. A request is refused with 429 and `Retry-After`
   once what was spent reaches a limit (the request that crosses a budget runs); a refused request spends
-  nothing. Every API process shares the count. Events older than a day are deleted as it goes.
+  nothing. Every API process shares the count. Concurrent requests are serialized per holder and bucket
+  (PostgreSQL: a transaction-scoped advisory lock; SQLite: the write lock its first insert takes), so a burst
+  of parallel calls passes no limit: the rows are written first, the totals read after, and a refusal rolls
+  back. Events older than a day are deleted as it goes.
 - **Model turns**: the chat (`/api/chat/complete`, `/api/chat/stream`, once the turn is authorized) and the
   OpenAI gateway (`/api/v1/chat/completions`) count against the same per-user and per-workspace rates and
   daily character budgets. Nexus meters no provider's tokens: the budget is in characters a client asks a
-  model to read (the chat: message, history and system prompt; the gateway: the latest user message, the
-  only one its agent is sent).
+  model to read (the chat: message, history, system prompt and client context, and
+  `model_chars_per_image` for each image of the message or the history; the gateway: the latest user
+  message, the only one its agent is sent).
 - **Speech and transcription** (`/api/speech`, `/api/transcribe`, on the platform's key): a rate and a
   daily budget per user (characters spoken, audio bytes); audio is read within `transcribe_max_bytes`
-  (413). A caller may name only a speech model of the platform's defaults, of its secrets
+  (413). Speech counts the request before it prepares any text, and prepares at most
+  `MAX_PREPARED_CHARS` of it (four times what is spoken). A caller may name only a speech model of the platform's defaults, of its secrets
   (`OPENROUTER_TTS_MODEL`, ...) or of `usage_limits.speech_models`: any other is 400.
 - **Web search** (`/api/search/web`, `/api/search/suggestions`): a rate per user each.
 - **Public sign-in routes** (`/api/auth/oidc/login`, `/api/auth/oidc/route`): one rate per client address
@@ -157,8 +162,11 @@ Consequences:
 
 - `rate_limit_enabled: false` turns every limit off, and 0 turns off one. A deployment that serves scripts
   (a coding environment's agent, a batch job with a personal key) raises the rates it needs.
-- Two processes can both pass a check before either counts: a burst can exceed a limit by the requests in
-  flight. The web limits are per web process.
+- Each check takes a lock per holder and bucket for the length of one small transaction: one caller's
+  parallel requests queue on it, other callers do not. The web limits are per web process.
+- `rate_limit_events` is also purged by the hourly housekeeping of #922 (`rate_limit.event_retention()`);
+  this meter counts the table itself, so its windows stay at most a day (`RequestRate.window_seconds`), the
+  shortest retention there. Once both have landed, one purge is enough.
 - A 429 from the chat or the gateway is an error the client shows; nothing is queued or retried.
 - Tests: `services/usage_limits_test.py`; route tests next to each route (`speech_test.py`,
   `transcribe_test.py`, `chat__primary_adapter__FastAPI_test.py`,

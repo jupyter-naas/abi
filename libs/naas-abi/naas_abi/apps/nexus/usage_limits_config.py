@@ -48,6 +48,9 @@ class UsageLimitsConfig(BaseModel):
     # (about four characters a token): Nexus does not meter a provider's tokens.
     model_chars_per_user_per_day: int = Field(default=20_000_000, ge=0)
     model_chars_per_workspace_per_day: int = Field(default=200_000_000, ge=0)
+    # What one image sent to a model counts against those budgets, whatever its
+    # size: a provider bills an image in vision tokens (about 1,500 for a large one).
+    model_chars_per_image: int = Field(default=6_000, ge=0)
 
     # Text to speech (/api/speech) on the platform's key.
     speech_per_user: RequestRate = Field(

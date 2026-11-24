@@ -36,6 +36,10 @@ OPENAI_TTS_MODEL = "tts-1"
 OPENAI_TTS_VOICE = "alloy"
 
 MAX_INPUT_CHARS = 3500
+# What of a request's text is prepared at most: preparing is regex work on the
+# request's thread, and only MAX_INPUT_CHARS of the result is spoken. A longer
+# reply is still accepted and read from its start.
+MAX_PREPARED_CHARS = 4 * MAX_INPUT_CHARS
 # Upgrade off Kokoro when the reply is long enough to feel like narration.
 NARRATION_MIN_CHARS = 220
 # Languages where Kokoro training data is thin (French has one voice, <11h).
@@ -368,7 +372,9 @@ async def synthesize_speech(
     body: SpeechRequest,
     current_user: User = Depends(get_current_user_required),
 ) -> Response:
-    prepared = prepare_speech_text(body.text)
+    # Counted before any work: a caller past its rate costs nothing more (#904, C10).
+    await usage_limits.speech_request(current_user.id)
+    prepared = prepare_speech_text(body.text[:MAX_PREPARED_CHARS])
     if not prepared:
         return JSONResponse({"error": "No speakable text provided"}, status_code=400)
     explicit_model = (body.model or "").strip() or None
@@ -387,8 +393,8 @@ async def synthesize_speech(
             status_code=500,
         )
 
-    # The platform's key pays: counted per user, refused past the limits (#904, C10).
-    await usage_limits.speech(current_user.id, chars=len(prepared))
+    # The platform's key pays for what is spoken: the daily budget (#904, C10).
+    await usage_limits.speech_chars(current_user.id, chars=len(prepared))
 
     url, api_key, default_model, default_voice = backend
     model, voice, lang = resolve_model_and_voice_for_text(

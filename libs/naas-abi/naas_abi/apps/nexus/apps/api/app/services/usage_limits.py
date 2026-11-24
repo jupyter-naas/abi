@@ -96,15 +96,42 @@ def _refused(charge: Charge, retry_after: int) -> HTTPException:
 
 async def spend(*charges: Charge) -> None:
     """Refuse (429) when any charge's holder already spent its limit in its window;
-    else count every charge. Nothing is counted for a refused request."""
+    else count every charge. Nothing is counted for a refused request.
+
+    Concurrent requests are serialized per holder and bucket, so they cannot all
+    read the same total and all run: on PostgreSQL by a transaction-scoped advisory
+    lock taken before anything is read, on SQLite by the database's write lock,
+    which the first insert takes and holds until the transaction ends. The rows are
+    written first, the totals read after (without this request's own rows), and
+    the transaction rolls back on a refusal."""
     if not config.settings.rate_limit_enabled:
         return
     active = [charge for charge in charges if charge.limit > 0]
     if not active:
         return
     now = datetime.now(UTC).replace(tzinfo=None)
+    ids = [f"rl-{uuid4().hex}" for _ in active]
     async with async_engine.begin() as conn:
-        for charge in active:
+        if conn.dialect.name == "postgresql":
+            for key in sorted({f"{c.identifier}|{c.bucket}" for c in active}):
+                await conn.execute(
+                    text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))"), {"key": key}
+                )
+        for row_id, charge in zip(ids, active, strict=True):
+            await conn.execute(
+                text("""
+                    INSERT INTO rate_limit_events (id, identifier, endpoint, units, created_at)
+                    VALUES (:id, :identifier, :endpoint, :units, :created_at)
+                """),
+                {
+                    "id": row_id,
+                    "identifier": charge.identifier,
+                    "endpoint": charge.bucket,
+                    "units": charge.units,
+                    "created_at": now,
+                },
+            )
+        for row_id, charge in zip(ids, active, strict=True):
             window_start = now - timedelta(seconds=charge.window_seconds)
             row = (
                 await conn.execute(
@@ -114,11 +141,13 @@ async def spend(*charges: Charge) -> None:
                         WHERE identifier = :identifier
                           AND endpoint = :endpoint
                           AND created_at >= :window_start
+                          AND id <> :own
                     """),
                     {
                         "identifier": charge.identifier,
                         "endpoint": charge.bucket,
                         "window_start": window_start,
+                        "own": row_id,
                     },
                 )
             ).fetchone()
@@ -130,21 +159,7 @@ async def spend(*charges: Charge) -> None:
                 if isinstance(oldest, datetime):
                     left = (oldest + timedelta(seconds=charge.window_seconds) - now).total_seconds()
                     retry = int(min(max(left, 1), charge.window_seconds) + 0.999)
-                raise _refused(charge, retry)
-        for charge in active:
-            await conn.execute(
-                text("""
-                    INSERT INTO rate_limit_events (id, identifier, endpoint, units, created_at)
-                    VALUES (:id, :identifier, :endpoint, :units, :created_at)
-                """),
-                {
-                    "id": f"rl-{uuid4().hex}",
-                    "identifier": charge.identifier,
-                    "endpoint": charge.bucket,
-                    "units": charge.units,
-                    "created_at": now,
-                },
-            )
+                raise _refused(charge, retry)  # rolls the inserts back
     await _maybe_clean_up(now)
 
 
@@ -180,12 +195,15 @@ async def model_turn(user_id: object, workspace_id: str | None, *, chars: int) -
     await spend(*charges)
 
 
-async def speech(user_id: object, *, chars: int) -> None:
-    rules = limits()
-    user = f"user:{user_id}"
+async def speech_request(user_id: object) -> None:
+    """One speech request, counted before its text is prepared."""
+    await spend(_rate(f"user:{user_id}", SPEECH, limits().speech_per_user))
+
+
+async def speech_chars(user_id: object, *, chars: int) -> None:
+    """``chars`` characters spoken on the platform's key."""
     await spend(
-        _rate(user, SPEECH, rules.speech_per_user),
-        _budget(user, SPEECH_CHARS, rules.speech_chars_per_user_per_day, chars),
+        _budget(f"user:{user_id}", SPEECH_CHARS, limits().speech_chars_per_user_per_day, chars)
     )
 
 
