@@ -423,7 +423,12 @@ class JWKSVerifier(TokenVerifier):
             clock=self._clock,
         )
 
-    def verify(self, token: str, *, at: float | None = None) -> TokenClaims:
+    def verify(
+        self, token: str, *, at: float | None = None, current_key: bool = False
+    ) -> TokenClaims:
+        """``current_key``: refuse a key retired since, whatever ``at``: what a
+        token buys now (a renewal) is never vouched for by a retired key, whose
+        private half may have leaked."""
         if not token or not isinstance(token, str):
             raise InvalidServiceTokenError("missing token")
         if at is not None and not math.isfinite(at):
@@ -457,6 +462,8 @@ class JWKSVerifier(TokenVerifier):
         except jwt.InvalidTokenError as exc:
             raise InvalidServiceTokenError(str(exc)) from exc
         claims = TokenClaims.from_payload(payload)
+        if retired_at is not None and current_key:
+            raise InvalidServiceTokenError(f"signing key {kid!r} is retired")
         if retired_at is not None:
             # A retired key vouches for what it signed while it signed: a call
             # stored back then (``at``), never a token presented now, or one
