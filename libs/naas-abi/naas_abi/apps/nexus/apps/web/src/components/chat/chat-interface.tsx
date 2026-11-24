@@ -56,6 +56,13 @@ import { DocumentsFilesBlock } from './documents-files-block';
 import { FilesBlock } from './files-block';
 import { PresentationInfoBlock } from './presentation-info-block';
 import { SuggestionsBlock } from './suggestions-block';
+import { ToolConfirmations } from './tool-confirmations';
+import {
+  answeredState,
+  parseConfirmation,
+  withConfirmation,
+  type ToolConfirmation,
+} from './tool-confirmation-model';
 import { slidesEmptyStateCopy } from './slides-empty-state';
 import { templateDisplayName } from '@/lib/slides-templates';
 import { dispatchCodeFileUpdated, useCodeStore } from '@/stores/code';
@@ -598,6 +605,29 @@ export function ChatInterface({
   const [requestSentAt, setRequestSentAt] = useState<number | null>(null);
   const isSubmittingRef = useRef(false);
   const [isStreaming, setIsStreaming] = useState(false);
+  // Tool calls the agent asked the user to confirm (nothing ran yet).
+  const [confirmations, setConfirmations] = useState<ToolConfirmation[]>([]);
+  const answerConfirmation = useCallback(async (id: string, approve: boolean) => {
+    setConfirmations((list) =>
+      list.map((c) => (c.id === id ? { ...c, state: 'sending', detail: undefined } : c)),
+    );
+    let next: Pick<ToolConfirmation, 'state' | 'detail'>;
+    try {
+      const response = await authFetch(
+        `${getApiBase()}/api/chat/confirmations/${encodeURIComponent(id)}`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ approve }),
+        },
+      );
+      const body = await response.json().catch(() => ({}));
+      next = answeredState(approve, response.status, body);
+    } catch {
+      next = { state: 'pending', detail: 'Could not reach the server. Try again.' };
+    }
+    setConfirmations((list) => list.map((c) => (c.id === id ? { ...c, ...next } : c)));
+  }, []);
   const streamControllerRef = useRef<AbortController | null>(null);
   // Stop can be pressed before the request is even built (the composer button
   // flips as soon as the message is sent, but the AbortController is only
@@ -2389,6 +2419,14 @@ export function ChatInterface({
               lastEventWasToolResponse = true;
               return true;
             }
+            case 'confirmation': {
+              const item = parseConfirmation(payload, conversationId!);
+              if (!item) return false;
+              setConfirmations((list) => withConfirmation(list, item));
+              streamActivityLine = `Waiting for your approval: ${truncateLine(singleLine(item.summary), 90)}`;
+              hasDetailedActivity = true;
+              return true;
+            }
             case 'agent.question': {
               const question = getStringValue(payload.question);
               if (!question) return false;
@@ -2992,6 +3030,10 @@ export function ChatInterface({
                 </div>
               </div>
             )}
+            <ToolConfirmations
+              items={confirmations.filter((c) => c.conversationId === activeConversationId)}
+              onAnswer={answerConfirmation}
+            />
             <div ref={messagesEndRef} />
           </div>
         )}
