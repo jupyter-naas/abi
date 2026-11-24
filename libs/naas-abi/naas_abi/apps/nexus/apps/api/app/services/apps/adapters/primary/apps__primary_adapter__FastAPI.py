@@ -347,8 +347,11 @@ def _nexus_api_segments() -> frozenset[str]:
 
 def valid_app_api_path(path: object, *, nexus_segments: frozenset[str] | None = None) -> bool:
     """Whether an app may declare ``path`` (its manifest's ``api_paths``): an
-    ``/api/`` path of its module's, never one of Nexus's own routes (the
-    account, IAM, the gateway, any route of the Nexus API)."""
+    ``/api/`` path that is none of Nexus's own routes (the account, IAM, the
+    gateway, any route of the Nexus API). Which module mounts the path is not
+    checked: a manifest is the code of a module the engine loaded, trusted as
+    that code is, and an app may call another module's API as its user (that
+    module's routes still check the user, or the engine guard does)."""
     if not isinstance(path, str) or not _APP_API_PATH.fullmatch(path):
         return False
     segments = path.strip("/").split("/")

@@ -76,6 +76,29 @@ def mint_app_html_access_token(
     )
 
 
+def validate_app_api_grant(token: str, request: Request) -> bool:
+    """Accept a bundled app's grant, sent as a bearer, on the API paths its app
+    declares (``api_paths``) and the methods it may use there
+    (``credentials.accepts``): the engine's guard of module routes
+    (``module_routes``) asks this too, so a guarded module route answers the
+    app's page as a route that checks its caller does. Never from the query: a
+    URL carries no credential to an API."""
+    from naas_abi.apps.nexus.apps.api.app.services.auth import credentials
+
+    if not token.startswith(GRANT_KEY_PREFIX):
+        return False
+    authorization = request.headers.get("authorization", "")
+    if authorization[7:].strip() != token or authorization[:7].lower() != "bearer ":
+        return False
+    credential = credentials.app_credential(token)
+    return credential is not None and credentials.accepts(
+        credential, routed_path(request), request.method
+    )
+
+
 def register_nexus_app_html_jwt_auth() -> None:
-    """Wire Nexus JWT validation into the shared ``/app-html/`` middleware."""
+    """Wire Nexus's credentials into the engine's shared check (``/app-html/``
+    and the guarded module routes): an app link on its own folder, and an app's
+    grant on its declared API paths."""
     register_app_html_token_validator(validate_app_html_jwt)
+    register_app_html_token_validator(validate_app_api_grant)

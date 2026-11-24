@@ -230,7 +230,7 @@ async def bearer_credential(
         if token.startswith(PERSONAL_KEY_PREFIX):
             return await asyncio.to_thread(_key_credential, token)
         if token.startswith(GRANT_KEY_PREFIX):
-            return await asyncio.to_thread(_app_credential, token)
+            return await asyncio.to_thread(app_credential, token)
         if _is_engine_token(token):
             return await asyncio.to_thread(_engine_credential, token)
         return None
@@ -275,7 +275,7 @@ def _engine_credential(token: str) -> Credential | None:
     return credential
 
 
-def _app_credential(value: str) -> Credential | None:
+def app_credential(value: str) -> Credential | None:
     """A bundled app's grant: an ``/app-html/`` link locked to one app's folder.
     A link to every app, or any other grant (a remote app's, a preview's, the
     web pass), is none."""
