@@ -89,7 +89,9 @@ import { autoTitleOpenDeckIfNeeded } from '@/lib/slides-project-actions';
 import { slidesOpenDeckBranch, slidesOpenDeckPath } from '@/lib/slides-pane-conversation';
 import { sheetsOpenWorkbookBranch, sheetsOpenWorkbookPath } from '@/lib/sheets-pane-conversation';
 import { ContextUsageMeter } from './context-usage-meter';
-import { appOrigins, createProbeFrame, isAppOrigin, PREVIEW_FRAME_SANDBOX } from './citation-frames';
+import { ChatMarkdownImage } from './chat-markdown-image';
+import { citedUrlParts, collectCitationUrls, extractUrlsFromContent, isPdfUrl } from './chat-links';
+import { isApiUrl } from '@/lib/api-origin';
 import { getApiUrl, getOllamaUrl } from '@/lib/config';
 import { getLogoUrl } from '@/lib/logo-url';
 import { activeSuggestions, type ChatSuggestion } from '@/lib/suggestion-row';
@@ -203,182 +205,12 @@ function stripTrailingSources(content: string): string {
   return result.trimEnd();
 }
 
-/** Extract unique HTTP(S) URLs from message content (markdown links + bare URLs). */
-function extractUrlsFromContent(content: string): string[] {
-  if (!content) return [];
-  const urls = new Set<string>();
-  const mdLinkRe = /\[([^\]]*)\]\((https?:\/\/[^)\s]+)\)/g;
-  let m: RegExpExecArray | null;
-  while ((m = mdLinkRe.exec(content)) !== null) urls.add(m[2]);
-  const stripped = content.replace(/\[([^\]]*)\]\((https?:\/\/[^)\s]+)\)/g, '');
-  const bareRe = /https?:\/\/[^\s<>\]\)]+?(?=[\s<>\]\)]|$)/g;
-  while ((m = bareRe.exec(stripped)) !== null) urls.add(m[0]);
-  return Array.from(urls);
-}
-
-/** Merge citation URLs from assistant text, tool outputs, and persisted sources. */
-function collectCitationUrls(
-  content: string | undefined,
-  toolCalls: ToolCall[] | undefined,
-  sources: string[] | undefined,
-): string[] {
-  const merged = new Set<string>();
-  if (content) {
-    extractUrlsFromContent(content).forEach((url) => merged.add(url));
-  }
-  for (const call of toolCalls ?? []) {
-    if (call.output) {
-      extractUrlsFromContent(call.output).forEach((url) => merged.add(url));
-    }
-  }
-  for (const src of sources ?? []) {
-    if (/^https?:\/\//i.test(src)) merged.add(src);
-  }
-  return Array.from(merged);
-}
-
-const LOGIN_REQUIRED_RE = /(?:^|\.)linkedin\.com$/i;
-
-function isLoginRequiredDomain(url: string): boolean {
-  try {
-    return LOGIN_REQUIRED_RE.test(new URL(url).hostname);
-  } catch {
-    return false;
-  }
-}
-
-// Paths and extensions that reliably serve binary/download content.
-// Iframing these URLs triggers a browser download dialog, so we skip the probe.
-const FILE_PATH_RE = /\/asset\/[^/]+\/object\b|\/download\/|\/export\/|\/file\/[^/?#]+(?:[?#]|$)/i;
-const FILE_EXT_RE = /\.(pdf|xlsx?|docx?|pptx?|zip|tar\.gz|gz|csv|tsv|mp4|mp3|wav|png|jpe?g|gif|svg|webp|ico|json|xml|ttl|rdf|owl)(?:[?#]|$)/i;
-
-function isLikelyFileUrl(url: string): boolean {
-  try {
-    const { pathname } = new URL(url);
-    return FILE_PATH_RE.test(url) || FILE_EXT_RE.test(pathname);
-  } catch {
-    return false;
-  }
-}
-
-function isPdfUrl(url: string): boolean {
-  try {
-    const { pathname } = new URL(url);
-    return /\.pdf$/i.test(pathname.split('?')[0]);
-  } catch {
-    return /\.pdf$/i.test(url.split('?')[0]);
-  }
-}
-
-// Module-level cache so URL validity is checked at most twice (CORS GET → no-cors HEAD)
-// and the result is reused across re-renders and component instances.
-const urlValidityCache = new Map<string, boolean>();
-
-/** Right-side preview panel.
- *  Loads the URL directly in an iframe.
- *  If the site blocks embedding (empty contentDocument on load), closes the
- *  panel and opens the URL in a new browser tab instead.
+/** Right-side PDF preview panel, opened by a click on a cited PDF.
+ *  Fetches the file with the session when it is on the API's origin (parsed
+ *  origins, `isApiUrl`), else with no credentials and no referrer; creates a
+ *  blob URL and renders it with PdfViewer (PDFium WASM).
  */
-function PreviewPanel({ url, onClose, width }: { url: string; onClose: () => void; width: number }) {
-  // A page of this app or of the API is never framed: the panel links to it instead.
-  const framable = typeof window !== 'undefined' && !isAppOrigin(url, appOrigins(getApiBase()));
-  const [reloadKey, setReloadKey] = useState(0);
-  const [isLoading, setIsLoading] = useState(true);
-  const iframeRef = useRef<HTMLIFrameElement>(null);
-  const domain = (() => { try { return new URL(url).hostname; } catch { return url; } })();
-
-  useEffect(() => {
-    setIsLoading(true);
-    setReloadKey((k) => k + 1);
-  }, [url]);
-
-  const handleLoad = useCallback(() => {
-    try {
-      const doc = iframeRef.current?.contentDocument;
-      // Accessible + empty body = browser blocked the embed (X-Frame-Options / CSP).
-      // A cross-origin page that loaded successfully throws SecurityError here instead.
-      if (doc && (!doc.body || doc.body.innerHTML === '')) {
-        onClose();
-        window.open(url, '_blank', 'noopener,noreferrer');
-        return;
-      }
-    } catch {
-      // SecurityError = cross-origin page loaded fine — keep the panel open.
-    }
-    setIsLoading(false);
-  }, [url, onClose]);
-
-  const handleReload = () => {
-    setIsLoading(true);
-    setReloadKey((k) => k + 1);
-  };
-
-  return (
-    <div className="flex flex-col border-border bg-background" style={{ width, minWidth: 280, maxWidth: 900 }}>
-      {/* Header */}
-      <div className="flex items-center gap-1.5 border-b border-border px-3 py-2">
-        <span className="min-w-0 flex-1 truncate text-xs font-medium text-foreground">{domain}</span>
-        <a
-          href={url}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="flex h-7 w-7 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-muted hover:text-foreground"
-          title="Open in new tab"
-        >
-          <ExternalLink size={14} />
-        </a>
-        <button
-          type="button"
-          onClick={handleReload}
-          className="flex h-7 w-7 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-muted hover:text-foreground"
-          title="Reload"
-        >
-          <RefreshCw size={13} />
-        </button>
-        <button
-          type="button"
-          onClick={onClose}
-          className="flex h-7 w-7 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-muted hover:text-foreground"
-          title="Close"
-        >
-          <X size={14} />
-        </button>
-      </div>
-
-      {/* Body */}
-      <div className="relative flex-1">
-        {isLoading && framable && (
-          <div className="absolute inset-0 z-10 flex items-center justify-center bg-background">
-            <Loader2 size={20} className="animate-spin text-muted-foreground" />
-          </div>
-        )}
-        {!framable && (
-          <div className="flex h-full items-center justify-center p-4 text-xs text-muted-foreground">
-            <a href={url} target="_blank" rel="noopener noreferrer" className="underline">
-              Open in a new tab
-            </a>
-          </div>
-        )}
-        {framable && <iframe
-          key={reloadKey}
-          ref={iframeRef}
-          src={url}
-          title={domain}
-          className="h-full w-full border-none"
-          sandbox={PREVIEW_FRAME_SANDBOX}
-          referrerPolicy="no-referrer"
-          onLoad={handleLoad}
-        />}
-      </div>
-    </div>
-  );
-}
-
-/** Right-side PDF preview panel.
- *  Fetches the file with auth (internal URLs) or plain fetch (external),
- *  creates a blob URL, and renders it with PdfViewer (PDFium WASM).
- */
-function PdfPreviewPanel({ url, onClose, width }: { url: string; onClose: () => void; width: number }) {
+export function PdfPreviewPanel({ url, onClose, width }: { url: string; onClose: () => void; width: number }) {
   const [blobUrl, setBlobUrl] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -394,10 +226,7 @@ function PdfPreviewPanel({ url, onClose, width }: { url: string; onClose: () => 
   }, [url]);
 
   const apiBase = useMemo(() => getApiBase(), []);
-  const isInternal = useMemo(
-    () => url.startsWith(apiBase) || url.startsWith('/api/') || url.startsWith('/'),
-    [url, apiBase],
-  );
+  const isInternal = useMemo(() => isApiUrl(url, apiBase), [url, apiBase]);
 
   // Stable fetch URL — only recomputed when url or workspace changes.
   // Injects workspace_id for scopes that require it.
@@ -426,7 +255,9 @@ function PdfPreviewPanel({ url, onClose, width }: { url: string; onClose: () => 
 
     (async () => {
       try {
-        const response = isInternal ? await authFetch(fetchUrl) : await fetch(fetchUrl);
+        const response = isInternal
+          ? await authFetch(fetchUrl)
+          : await fetch(fetchUrl, { credentials: 'omit', referrerPolicy: 'no-referrer' });
         if (!response.ok) {
           let detail = `HTTP ${response.status}`;
           try {
@@ -3602,7 +3433,8 @@ export function ChatInterface({
     )}
 
     {/* Drag handle + preview panel */}
-    {previewUrl && (
+    {/* Only a cited PDF opens here; a cited page opens in a new tab, never framed. */}
+    {previewUrl && isPdfUrl(previewUrl) && (
       <>
         {/* Resize handle — 8 px hit-area with a 1 px visible line in the centre */}
         <div
@@ -3618,11 +3450,7 @@ export function ChatInterface({
             ))}
           </div>
         </div>
-        {isPdfUrl(previewUrl) ? (
-          <PdfPreviewPanel url={previewUrl} onClose={() => setPreviewUrl(null)} width={panelWidth} />
-        ) : (
-          <PreviewPanel url={previewUrl} onClose={() => setPreviewUrl(null)} width={panelWidth} />
-        )}
+        <PdfPreviewPanel url={previewUrl} onClose={() => setPreviewUrl(null)} width={panelWidth} />
       </>
     )}
     </div>
@@ -3964,10 +3792,7 @@ function formatMessageStamp(value: Date | string | undefined): string {
   });
 }
 
-// Matches page titles that indicate a soft-404 ("Page Not Found", etc.)
-const NOT_FOUND_TITLE_RE = /\b(404|not found|page not found|introuvable|doesn.t exist|no page)\b/i;
-
-const MessageBubble = React.memo(function MessageBubble({
+export const MessageBubble = React.memo(function MessageBubble({
   message,
   currentSelectedAgent,
   showConnecting,
@@ -4000,12 +3825,6 @@ const MessageBubble = React.memo(function MessageBubble({
     () => (isUser ? null : sectionsDocumentCardFromToolCalls(message.toolCalls)),
     [isUser, message.toolCalls],
   );
-  // true = iframe-embeddable → open in preview panel
-  // false = blocked / unreachable → open new tab
-  // undefined = test in progress
-  const [urlEmbeddability, setUrlEmbeddability] = useState<Record<string, boolean>>({});
-  // true = URL responded (exists), false = network error (unreachable), undefined = testing
-  const [urlExists, setUrlExists] = useState<Record<string, boolean>>({});
   const wasProcessingRef = useRef(false);
   const processingStartRef = useRef<number | null>(null);
   
@@ -4129,165 +3948,6 @@ const MessageBubble = React.memo(function MessageBubble({
     );
   }, [isUser, responseForDisplay, isStillProcessing, message.toolCalls, message.sources]);
 
-  // Probe each URL with a hidden iframe to decide panel vs new-tab behaviour.
-  // Known login-gated domains (e.g. LinkedIn) are marked blocked immediately.
-  // ── Embeddability probe (hidden iframe) ──────────────────────────────────
-  useEffect(() => {
-    if (contentUrls.length === 0) return;
-    let cancelled = false;
-    const addedIframes: HTMLIFrameElement[] = [];
-    const timers: ReturnType<typeof setTimeout>[] = [];
-
-    const ownOrigins = appOrigins(getApiBase());
-    contentUrls.forEach(url => {
-      // A page of this app or of the API is never framed, not even hidden.
-      if (isLoginRequiredDomain(url) || isLikelyFileUrl(url) || isAppOrigin(url, ownOrigins)) {
-        setUrlEmbeddability(prev => ({ ...prev, [url]: false }));
-        return;
-      }
-
-      // Fully sandboxed: no script, and an origin of its own.
-      const iframe = createProbeFrame(url);
-      addedIframes.push(iframe);
-
-      const resolve = (embeddable: boolean) => {
-        if (cancelled) return;
-        setUrlEmbeddability(prev => ({ ...prev, [url]: embeddable }));
-        if (iframe.parentNode) iframe.parentNode.removeChild(iframe);
-      };
-
-      const t = setTimeout(() => resolve(false), 6000);
-      timers.push(t);
-
-      iframe.onload = () => {
-        clearTimeout(t);
-        try {
-          const doc = iframe.contentDocument;
-          resolve(!!(doc?.body && doc.body.innerHTML !== ''));
-        } catch {
-          resolve(true); // SecurityError = cross-origin loaded fine
-        }
-      };
-      iframe.onerror = () => { clearTimeout(t); resolve(false); };
-
-      document.body.appendChild(iframe);
-    });
-
-    return () => {
-      cancelled = true;
-      timers.forEach(clearTimeout);
-      addedIframes.forEach(f => f.parentNode?.removeChild(f));
-    };
-  }, [contentUrls]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  // ── Existence probe (fetch) ───────────────────────────────────────────────
-  // Strategy:
-  //   1. CORS GET → real HTTP status + parse HTML <title> for "not found" text
-  //   2. If CORS blocked → no-cors HEAD → basic reachability only
-  //   3. If network error at either step → mark unreachable
-  // Results are stored in urlValidityCache (module-level) so each URL is
-  // probed at most twice (the two steps above) across all renders/instances.
-  useEffect(() => {
-    if (contentUrls.length === 0) return;
-    let cancelled = false;
-    const controllers: AbortController[] = [];
-
-    contentUrls.forEach(async url => {
-      // Serve from cache — skip network entirely for already-probed URLs.
-      if (urlValidityCache.has(url)) {
-        setUrlExists(prev => ({ ...prev, [url]: urlValidityCache.get(url)! }));
-        return;
-      }
-
-      if (isLoginRequiredDomain(url)) {
-        urlValidityCache.set(url, true);
-        setUrlExists(prev => ({ ...prev, [url]: true }));
-        return;
-      }
-
-      // Internal API URLs require auth — a plain fetch would always return 401.
-      // Trust that they exist and skip the network probe.
-      if (url.startsWith(getApiBase())) {
-        urlValidityCache.set(url, true);
-        setUrlExists(prev => ({ ...prev, [url]: true }));
-        return;
-      }
-
-      const ctrl = new AbortController();
-      controllers.push(ctrl);
-      const timer = setTimeout(() => ctrl.abort(), 8000);
-
-      try {
-        // Step 1: HEAD request to get status + headers without downloading the body.
-        // This avoids triggering a browser download for binary/attachment URLs.
-        const headResp = await fetch(url, { method: 'HEAD', mode: 'cors', signal: ctrl.signal });
-        clearTimeout(timer);
-        if (cancelled) return;
-
-        if (!headResp.ok) {
-          urlValidityCache.set(url, false);
-          setUrlExists(prev => ({ ...prev, [url]: false }));
-          return;
-        }
-
-        const ct = headResp.headers.get('content-type') ?? '';
-        const cd = headResp.headers.get('content-disposition') ?? '';
-
-        // File attachment: exists but never embed in an iframe
-        if (cd.toLowerCase().includes('attachment')) {
-          urlValidityCache.set(url, true);
-          setUrlExists(prev => ({ ...prev, [url]: true }));
-          return;
-        }
-
-        // For HTML responses, do a GET to parse the <title> for soft-404 patterns
-        if (ct.includes('text/html')) {
-          const ctrl2 = new AbortController();
-          controllers.push(ctrl2);
-          const t2 = setTimeout(() => ctrl2.abort(), 8000);
-          const getResp = await fetch(url, { method: 'GET', mode: 'cors', signal: ctrl2.signal });
-          clearTimeout(t2);
-          if (cancelled) return;
-          const text = await getResp.text();
-          if (cancelled) return;
-          const doc = new DOMParser().parseFromString(text, 'text/html');
-          const valid = !NOT_FOUND_TITLE_RE.test(doc.title);
-          urlValidityCache.set(url, valid);
-          setUrlExists(prev => ({ ...prev, [url]: valid }));
-        } else {
-          urlValidityCache.set(url, true);
-          setUrlExists(prev => ({ ...prev, [url]: true }));
-        }
-      } catch {
-        clearTimeout(timer);
-        if (cancelled) return;
-
-        // Step 2: CORS blocked → fall back to no-cors HEAD for basic reachability
-        try {
-          const ctrl2 = new AbortController();
-          controllers.push(ctrl2);
-          const t2 = setTimeout(() => ctrl2.abort(), 5000);
-          await fetch(url, { method: 'HEAD', mode: 'no-cors', signal: ctrl2.signal });
-          clearTimeout(t2);
-          if (!cancelled) {
-            urlValidityCache.set(url, true);
-            setUrlExists(prev => ({ ...prev, [url]: true }));
-          }
-        } catch {
-          if (!cancelled) {
-            urlValidityCache.set(url, false);
-            setUrlExists(prev => ({ ...prev, [url]: false }));
-          }
-        }
-      }
-    });
-
-    return () => {
-      cancelled = true;
-      controllers.forEach(c => c.abort());
-    };
-  }, [contentUrls]); // eslint-disable-line react-hooks/exhaustive-deps
-
   // Strip trailing "Sources" blocks so they don't render inline — the
   // collapsible panel below handles display.
   const responseForRender = useMemo(() => {
@@ -4332,6 +3992,11 @@ const MessageBubble = React.memo(function MessageBubble({
           </LinkWithPreview>
         );
       },
+      // An image of the answer is a placeholder until the user loads it: its
+      // URL was chosen by the model or by what it read (chat-links.ts).
+      img: ({ src, alt }: React.ImgHTMLAttributes<HTMLImageElement>) => (
+        <ChatMarkdownImage src={typeof src === 'string' ? src : undefined} alt={alt} apiBase={getApiBase()} />
+      ),
       // GFM tables are wider than the bubble: wrap them so they scroll inside
       // it instead of spilling over the message. Cell styling lives in
       // globals.css under .chat-message-body.
@@ -4624,45 +4289,34 @@ const MessageBubble = React.memo(function MessageBubble({
             {sourcesExpanded && (
               <div className="mt-2 space-y-1">
                 {contentUrls.map((url, i) => {
-                  const embeddable = urlEmbeddability[url]; // true | false | undefined (testing)
-                  const exists = urlExists[url];             // true | false | undefined (testing)
-                  const isTesting = exists === undefined;
-                  const opensNewTab = embeddable === false;
-                  const displayUrl = url.split('?')[0];
+                  // Nothing here was reached: the host says where a click goes,
+                  // and only the click reaches it (a PDF in the panel, a page in
+                  // a new tab, never framed in the app).
+                  const { host, rest } = citedUrlParts(url);
+                  const pdf = isPdfUrl(url);
                   return (
                     <button
                       key={url}
                       type="button"
+                      title={url}
                       onClick={() => {
-                        if (isPdfUrl(url)) {
-                          onPreviewUrl?.(url);
-                        } else if (opensNewTab) {
-                          window.open(url, '_blank', 'noopener,noreferrer');
+                        if (pdf && onPreviewUrl) {
+                          onPreviewUrl(url);
                         } else {
-                          onPreviewUrl?.(url);
+                          window.open(url, '_blank', 'noopener,noreferrer');
                         }
                       }}
                       className="group flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-xs transition-colors hover:bg-muted"
                     >
                       <span className="w-4 shrink-0 text-center tabular-nums text-muted-foreground">{i + 1}</span>
-                      <span className="flex-1 truncate font-medium text-foreground">{displayUrl}</span>
-
-                      {/* Existence validator */}
-                      {isTesting ? (
-                        <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-label="Checking…" className="shrink-0 animate-spin text-muted-foreground opacity-40"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></svg>
-                      ) : exists ? (
-                        <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" aria-label="URL reachable" className="shrink-0 text-emerald-500"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><polyline points="9 12 11 14 15 10"/></svg>
+                      <span className="flex min-w-0 flex-1 items-baseline">
+                        <span className="shrink-0 font-medium text-foreground">{host}</span>
+                        <span className="truncate text-muted-foreground">{rest}</span>
+                      </span>
+                      {pdf ? (
+                        <FileText size={11} className="shrink-0 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100" aria-hidden />
                       ) : (
-                        <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" aria-label="URL unreachable" className="shrink-0 text-red-500"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
-                      )}
-
-                      {/* Open action icon (visible on hover once tested) */}
-                      {!isTesting && (
-                        isPdfUrl(url) || !opensNewTab ? (
-                          <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" className="shrink-0 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18"/><path d="M9 21V9"/></svg>
-                        ) : (
-                          <ExternalLink size={11} className="shrink-0 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100" />
-                        )
+                        <ExternalLink size={11} className="shrink-0 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100" aria-hidden />
                       )}
                     </button>
                   );

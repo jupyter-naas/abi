@@ -133,6 +133,9 @@ secrets (`secrets_encryption_key`, `NEXUS_SECRETS_KEY`).
 - The web app holds the cookie session only and keeps no token (`stores/auth.ts`): use `authFetch`, or
   `withAuth` / `getAuthHeader(method)` + `authCredentials()` for a raw `fetch`, and `selectSession` /
   `hasSession` to know whether someone is signed in.
+  `authFetch` sends the session (`credentials: 'include'`) and the CSRF token to the API's origin alone
+  (`lib/api-origin.ts`, parsed origins): any other URL gets a plain request with `credentials: 'omit'`,
+  whose 401 never re-reads or ends the session (#904, Gn2; `stores/auth.test.ts`).
 - A route that serves user bytes sends `user_content_headers` (`core/user_content.py`): user content
   never runs on the API origin, which holds the cookie.
 
@@ -680,7 +683,13 @@ Route parsing lives in `lib/chat-route.ts` and is imported by `workspace-layout.
 
 ### Cited links
 
-An answer's sources are every `http(s)` URL of its text, its tool outputs and its sources, so text an agent read chooses them. `components/chat/citation-frames.ts` decides how they are framed: a page of this app or of the API is never framed (it opens in a new tab), the hidden embeddability probe is `sandbox=""` (no script, an origin of its own), and the preview panel's sandbox never holds `allow-same-origin`. Tests: `citation-frames.test.ts`.
+An answer's sources are every `http(s)` URL of its text, its tool outputs and its sources, so the model or text an agent read chooses them (`components/chat/chat-links.ts`).
+
+- **Decision: rendering an answer reaches none of its URLs.** Live or from history, the chat sends no request to a URL of an answer: no existence or embeddability probe, no hidden frame, no remote `<img>`. A URL is reached only on a click: a cited page opens in a new tab (`noopener,noreferrer`), a cited PDF in the PDF panel. An image of an answer (`![alt](src)`) is a placeholder naming its host (`chat-markdown-image.tsx`); its Load button fetches it from the API when it is one of the API's, any other `https` image through `/api/image-data` (public internet only, raster only), and a plain `http` image never. Only a `data:image/(png|jpeg|gif|webp|avif)` image of the answer itself shows at once. Why: a page the agent read could make it cite `https://attacker/?d=<the conversation>` or an intranet URL, and every probe or image load was a zero-click exfiltration or blind GET (#904, G1).
+- **Decision: the chat frames no page an answer cites.** The preview panel that framed any site (sandboxed, but inside the Nexus chrome) is gone; the sources list shows each URL's host first and its full URL on hover (#904, Gn3). Consequences: the sources list no longer marks a URL reachable or not, and no page opens beside the chat. A title or favicon preview, if one comes back, is read through `/api/link-preview` (the web host's guarded fetcher) on a hover or click, never from the browser.
+- **Decision: "the API" is a parsed origin, never a prefix.** `lib/api-origin.ts` (`isApiUrl`) compares scheme, host and port: `https://api.host.attacker.example` starts with `https://api.host` and is another site. The PDF panel reads a PDF with the session only when it is on the API's origin, any other with no credentials and no referrer (#904, Gn1).
+
+Tests: `chat-requests.test.ts` (an answer with a bare URL, a markdown link, a markdown image, a tool output and sources renders with no `fetch`, frame, image or `window.open`, live and from history; each is reached only on its click; the PDF panel's credentials), `chat-links.test.ts`, `lib/api-origin.test.ts`.
 
 ### Semantic CSS
 
