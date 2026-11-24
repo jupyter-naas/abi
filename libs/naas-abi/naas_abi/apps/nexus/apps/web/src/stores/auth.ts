@@ -72,6 +72,7 @@ const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 
 import { getApiUrl } from '@/lib/config';
 import { isApiUrl } from '@/lib/api-origin';
+import { browserStorages, clearNexusStorage } from '@/lib/nexus-storage';
 import {
   SETTINGS_CACHE_HEADER,
   fetchWithSettingsCacheFallback,
@@ -124,27 +125,11 @@ export const useAuthStore = create<AuthState>()(
           isAuthenticated: false,
           error: null,
         });
-        // Clear all persisted stores to prevent data leakage between users
-        const storeKeys = [
-          'nexus-workspace-storage',
-          'nexus-integrations',
-          'nexus-agents',
-          'nexus-skills',
-          'nexus-search',
-          'nexus-ontology',
-          'nexus-knowledge-graph',
-          'nexus-servers',
-        ];
-        // Queued deferred writes would otherwise re-create these keys.
-        discardDeferredStorage(storeKeys);
-        // In a view `localStorage` is memory: the browser's own is kept aside for this clearing.
-        const browserStorage =
-          (typeof window !== 'undefined' &&
-            (window as { __nexusRealLocalStorage?: Storage }).__nexusRealLocalStorage) ||
-          undefined;
-        for (const key of storeKeys) {
-          try { (browserStorage ?? localStorage).removeItem(key); } catch { /* SSR safe */ }
-        }
+        // Every Nexus key of the browser's storage goes: nothing of this person stays
+        // for the next one (lib/nexus-storage.ts, #904 Gn5). Queued deferred writes
+        // would otherwise re-create the stores' keys.
+        discardDeferredStorage();
+        clearNexusStorage(browserStorages());
       },
 
       // Set user manually

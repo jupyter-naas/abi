@@ -138,7 +138,7 @@ The session cookie stays on the API's host, and the web app runs on another one
 session, it asks `POST /api/auth/oidc/web-pass` (cookie session, CSRF-checked) for a **pass**, and hands
 it to the web app's `POST /api/web-pass`, which keeps it in an httpOnly, `SameSite=Strict` cookie of
 the web host (`nexus-web-pass`). Those routes ask `GET /api/auth/oidc/web-pass` (the pass in
-`X-Web-Pass`) whose pass it is, and keep the answer a minute at most; without a live pass they answer
+`X-Web-Pass`) whose pass it is, and keep the answer 15 seconds at most (a pass revoked at the API stops working there within them; #904, Gn7); without a live pass they answer
 401. The pass is a link (`apps/links.py`): an IAM grant of the user, audience `abi:delegated:app`, bound
 to `web-pass` and narrowed to nothing, eight hours at most and never past its session's end
 (`ActiveSession.expires_at`), revoked at sign-out with the remote app grants. It opens no app (the app routes take `/app-html/` and `app-remote/` resources only) and is never
