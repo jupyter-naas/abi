@@ -1148,7 +1148,7 @@ def test_a_turn_no_boundary_bound_trusts_its_own_prompt_once() -> None:
     seen: list[tuple[bool, bool]] = []
 
     class _Recording(Agent):
-        def onHumanMessage(self, message):  # noqa: N802 - the hook's name
+        def onHumanMessage(self, message):
             seen.append(
                 (
                     url_given_this_turn("https://first.example/a"),

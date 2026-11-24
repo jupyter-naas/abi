@@ -154,12 +154,12 @@ class PendingConfirmations:
         expired = [p for p in self._pending.values() if p.expires_at <= now]
         for pending in expired:
             del self._pending[pending.id]
-        for key in [k for k, (_, at, _) in self._outcomes.items() if at <= now]:
-            del self._outcomes[key]
-        for key, notes in list(self._resolved.items()):
+        for done in [k for k, entry in self._outcomes.items() if entry[1] <= now]:
+            del self._outcomes[done]
+        for thread, notes in list(self._resolved.items()):
             notes[:] = [(at, n) for at, n in notes if at > now]
             if not notes:
-                del self._resolved[key]
+                del self._resolved[thread]
         return expired
 
     def _decline_expired(self, expired: list[PendingToolCall]) -> None:

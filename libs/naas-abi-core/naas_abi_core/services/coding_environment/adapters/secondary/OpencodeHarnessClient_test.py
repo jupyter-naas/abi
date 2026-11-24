@@ -71,11 +71,12 @@ def test_an_approved_task_answers_its_own_sessions_permissions_only(
     )
 
     posted: list[tuple[str, dict]] = []
-    monkeypatch.setattr(
-        client,
-        "_request_json",
-        lambda method, url, payload=None, **_: posted.append((url, payload)) or {},
-    )
+
+    def _post(method: str, url: str, payload: dict | None = None, **_: object) -> dict:
+        posted.append((url, payload or {}))
+        return {}
+
+    monkeypatch.setattr(client, "_request_json", _post)
     answered: set[str] = set()
 
     def event(session: str, pid: str) -> dict:
