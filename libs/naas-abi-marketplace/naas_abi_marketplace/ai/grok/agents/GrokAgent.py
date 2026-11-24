@@ -121,7 +121,7 @@ def create_agent(
             system_prompt=SYSTEM_PROMPT,
         )
     if agent_shared_state is None:
-        agent_shared_state = AgentSharedState(thread_id="0")
+        agent_shared_state = AgentSharedState()
 
     return GrokAgent(
         name=NAME,

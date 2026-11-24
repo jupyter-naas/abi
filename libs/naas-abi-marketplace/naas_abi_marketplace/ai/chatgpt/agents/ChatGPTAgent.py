@@ -191,7 +191,7 @@ You are ChatGPT, an agent designed to assist user by performing web search, anal
         if agent_configuration is None:
             agent_configuration = AgentConfiguration(system_prompt=cls.system_prompt)
         if agent_shared_state is None:
-            agent_shared_state = AgentSharedState(thread_id="0")
+            agent_shared_state = AgentSharedState()
 
         return ChatGPTAgent(
             name=cls.name,

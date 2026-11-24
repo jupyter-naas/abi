@@ -64,3 +64,22 @@ def test_a_duplicate_without_a_state_gets_its_own_thread():
 def test_a_thread_given_is_kept():
     agent = build(state=AgentSharedState(thread_id="conversation-1"))
     assert agent.state.thread_id == "conversation-1"
+
+
+def test_no_agent_is_built_on_a_fixed_thread():
+    """Agent factories named "0" (and reset() turned it into "1"): one memory
+    thread for every agent and caller that used them. Scans every package."""
+    import re
+    from pathlib import Path
+
+    libs = Path(__file__).resolve().parents[4]
+    fixed = re.compile(r"AgentSharedState\(\s*thread_id\s*=\s*[\"'][^\"']*[\"']")
+    offenders = [
+        f"{path.relative_to(libs)}"
+        for path in libs.glob("*/naas_abi*/**/*.py")
+        if not path.name.endswith("_test.py")
+        and not path.name.startswith("test_")
+        and "/tests/" not in path.as_posix()
+        and fixed.search(path.read_text(encoding="utf-8", errors="ignore"))
+    ]
+    assert offenders == []

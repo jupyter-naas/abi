@@ -191,7 +191,7 @@ published profile states about someone, using the tools available to you.
 
         # Use provided shared state or create new one
         if agent_shared_state is None:
-            agent_shared_state = AgentSharedState(thread_id="0")
+            agent_shared_state = AgentSharedState()
 
         return cls(
             name=cls.name,
