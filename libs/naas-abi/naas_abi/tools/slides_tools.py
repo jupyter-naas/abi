@@ -52,6 +52,10 @@ from naas_abi_core.services.source_control.SourceControlPorts import (
 from naas_abi_core.utils import outbound
 
 from naas_abi.agents.feature.context import turn_workspace_id
+from naas_abi.agents.feature.runtime import (
+    check_project_action,
+    readable_project_slugs,
+)
 from naas_abi.agents.slides import (
     derive_deck_title,
     is_placeholder_deck_title,
@@ -1195,6 +1199,15 @@ def _resolve_paths(slug: str) -> dict[str, str]:
     }
 
 
+def _authorize(action: str, slug: str = "-") -> dict[str, str] | None:
+    """What the slides router checks for ``action`` on ``project/slides/<slug>``
+    (``project_guard`` or the route's ``authz.require``), for this turn's user in
+    this turn's workspace: ``GetProject`` to read, ``SaveProject`` to replace the
+    whole deck (PUT), ``EditProject`` for slides, ``CreateProject`` and
+    ``ListProjects`` (``slug`` ``-``). None when it passes."""
+    return check_project_action("slides", action, slug)
+
+
 def _resolve_slug(slug: str | None) -> str | dict[str, Any]:
     """Prefer explicit slug; else the open deck from pane context."""
     candidate = (
@@ -2203,6 +2216,9 @@ def _run_slide_mutation(
     resolved = _resolve_slug(slug)
     if isinstance(resolved, dict):
         return resolved
+    denied = _authorize("EditProject", resolved)
+    if denied:
+        return denied
     try:
         original, _source = _load_deck_text(resolved)
         if isinstance(original, dict):
@@ -2291,6 +2307,9 @@ def slides_tools() -> list[BaseTool]:
         """
         if not agent_user_id.get():
             return {"error": "No authenticated user on this agent session."}
+        denied = _authorize("CreateProject")
+        if denied:
+            return denied
         # The deck name shows up in the sidebar tree, the chat card, and the
         # URL, so never keep template filler or a whole sentence.
         clean_title = resolve_deck_title(title, slides_brief.get() or "")
@@ -2351,6 +2370,9 @@ def slides_tools() -> list[BaseTool]:
         """
         if not agent_user_id.get():
             return {"error": "No authenticated user on this agent session."}
+        denied = _authorize("ListProjects")
+        if denied:
+            return denied
         open_slug = slides_active_slug.get()
         try:
             sc = _get_source_control()
@@ -2407,6 +2429,8 @@ def slides_tools() -> list[BaseTool]:
                         "is_open": bool(open_slug and open_slug == slug),
                     }
                 )
+            readable = readable_project_slugs("slides", [p["slug"] for p in projects])
+            projects = [row for row in projects if row["slug"] in readable]
             out: dict[str, Any] = {"projects": projects}
             if open_slug:
                 out["open_slug"] = open_slug
@@ -2433,6 +2457,9 @@ def slides_tools() -> list[BaseTool]:
         resolved = _resolve_slug(slug)
         if isinstance(resolved, dict):
             return resolved
+        denied = _authorize("GetProject", resolved)
+        if denied:
+            return denied
         try:
             html, source = _load_deck_text(resolved)
             if isinstance(html, dict):
@@ -2478,6 +2505,9 @@ def slides_tools() -> list[BaseTool]:
         resolved = _resolve_slug(slug)
         if isinstance(resolved, dict):
             return resolved
+        denied = _authorize("GetProject", resolved)
+        if denied:
+            return denied
         try:
             html, source = _load_deck_text(resolved)
             if isinstance(html, dict):
@@ -2535,6 +2565,9 @@ def slides_tools() -> list[BaseTool]:
         resolved = _resolve_slug(slug)
         if isinstance(resolved, dict):
             return resolved
+        denied = _authorize("EditProject", resolved)
+        if denied:
+            return denied
         if not html or not html.strip():
             return {"error": "html must be a non-empty string"}
         if "<section" not in html.lower():
@@ -2587,6 +2620,9 @@ def slides_tools() -> list[BaseTool]:
         resolved = _resolve_slug(slug)
         if isinstance(resolved, dict):
             return resolved
+        denied = _authorize("EditProject", resolved)
+        if denied:
+            return denied
         parsed = _parse_section_writes(sections)
         if isinstance(parsed, dict) and "error" in parsed:
             return parsed
@@ -2645,6 +2681,9 @@ def slides_tools() -> list[BaseTool]:
         resolved = _resolve_slug(slug)
         if isinstance(resolved, dict):
             return resolved
+        denied = _authorize("EditProject", resolved)
+        if denied:
+            return denied
         try:
             original, source = _load_deck_text(resolved)
             if isinstance(original, dict):
@@ -2861,6 +2900,9 @@ def slides_tools() -> list[BaseTool]:
         resolved = _resolve_slug(slug)
         if isinstance(resolved, dict):
             return resolved
+        denied = _authorize("EditProject", resolved)
+        if denied:
+            return denied
         try:
             original, source = _load_deck_text(resolved)
             if isinstance(original, dict):
@@ -2980,6 +3022,9 @@ def slides_tools() -> list[BaseTool]:
         resolved = _resolve_slug(slug)
         if isinstance(resolved, dict):
             return resolved
+        denied = _authorize("EditProject", resolved)
+        if denied:
+            return denied
         if not old:
             return {"error": "old must be a non-empty string"}
         try:
@@ -3113,6 +3158,9 @@ def slides_tools() -> list[BaseTool]:
         resolved = _resolve_slug(slug)
         if isinstance(resolved, dict):
             return resolved
+        denied = _authorize("GetProject", resolved)
+        if denied:
+            return denied
         try:
             html, source = _load_deck_text(resolved)
             if isinstance(html, dict):
@@ -3163,6 +3211,9 @@ def slides_tools() -> list[BaseTool]:
         resolved = _resolve_slug(slug)
         if isinstance(resolved, dict):
             return resolved
+        denied = _authorize("SaveProject", resolved)
+        if denied:
+            return denied
         if not html or not html.strip():
             return {"error": "html must be a non-empty string"}
         if _SCRIPT_PLACEHOLDER in html:
@@ -3292,6 +3343,9 @@ def slides_tools() -> list[BaseTool]:
         resolved = _resolve_slug(slug)
         if isinstance(resolved, dict):
             return resolved
+        denied = _authorize("GetProject", resolved)
+        if denied:
+            return denied
         try:
             sc = _get_source_control()
             commits = sc.list_commits(

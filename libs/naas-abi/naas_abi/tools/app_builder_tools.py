@@ -6,7 +6,9 @@ the preview renders in the middle, so every write shows up live. Save makes
 a git commit; submit sends the app to its source repository for review.
 
 The tools call ``AppProjectsService`` in-process (no coding sandbox), after
-the same workspace membership check as ``/api/app-projects``. When the user
+the IAM check ``/api/app-projects`` makes for the same call: ``ListAppProjects``
+and ``CreateAppProject`` on ``-``, ``GetAppProject``, ``UpdateAppProject`` and
+``SubmitAppProject`` on the project's slug. When the user
 has a project open, the pane sends it as the open feature resource
 (``app_project``) and tools default to it.
 """
@@ -22,6 +24,7 @@ from naas_abi.agents.feature.context import (
     active_feature_errors,
     active_feature_resource_id,
 )
+from naas_abi.agents.feature.runtime import require_action
 from naas_abi.tools.nexus_admin_tools import (
     _require_user_id,
     _run_async,
@@ -103,6 +106,14 @@ def _caller() -> tuple[str, str, Any] | dict[str, str]:
     return workspace_id, user_id, author
 
 
+def _authorize(
+    user_id: str, workspace_id: str, action: str, id: str = "-"
+) -> dict[str, str] | None:
+    """The route's ``authz.require(action, workspace=..., id=...)``: ``-`` for a
+    list or a create, the project's slug otherwise. None when it passes."""
+    return _run_async(require_action(user_id, workspace_id, action, id=id))
+
+
 def _service() -> Any:
     from naas_abi.apps.nexus.apps.api.app.services.apps.projects.factory import (
         build_app_projects_service,
@@ -154,14 +165,17 @@ def _summary(info: Any, workspace_id: str) -> dict[str, Any]:
     return out
 
 
-def _with_project(slug: str, fn: Any) -> Any:
+def _with_project(slug: str, fn: Any, action: str) -> Any:
     caller = _caller()
     if isinstance(caller, dict):
         return caller
-    workspace_id, _user_id, author = caller
+    workspace_id, user_id, author = caller
     resolved = _resolve_slug(slug)
     if isinstance(resolved, dict):
         return resolved
+    denied = _authorize(user_id, workspace_id, action, resolved)
+    if denied:
+        return denied
     try:
         return fn(_service(), _key(workspace_id, resolved), author, workspace_id)
     except Exception as exc:  # noqa: BLE001
@@ -179,7 +193,10 @@ def app_builder_tools() -> list[BaseTool]:
         caller = _caller()
         if isinstance(caller, dict):
             return caller
-        workspace_id, _user_id, _author = caller
+        workspace_id, user_id, _author = caller
+        denied = _authorize(user_id, workspace_id, "ListAppProjects")
+        if denied:
+            return denied
         try:
             return [
                 _summary(p, workspace_id)
@@ -201,7 +218,10 @@ def app_builder_tools() -> list[BaseTool]:
         caller = _caller()
         if isinstance(caller, dict):
             return caller
-        workspace_id, _user_id, author = caller
+        workspace_id, user_id, author = caller
+        denied = _authorize(user_id, workspace_id, "CreateAppProject")
+        if denied:
+            return denied
         try:
             info = _service().create_project(
                 workspace_id,
@@ -225,7 +245,10 @@ def app_builder_tools() -> list[BaseTool]:
         caller = _caller()
         if isinstance(caller, dict):
             return caller
-        workspace_id, _user_id, author = caller
+        workspace_id, user_id, author = caller
+        denied = _authorize(user_id, workspace_id, "CreateAppProject")
+        if denied:
+            return denied
         chosen = (app_id or "").strip() or (active_feature_resource_id("app") or "")
         if not chosen:
             return {
@@ -250,7 +273,7 @@ def app_builder_tools() -> list[BaseTool]:
             out["files"] = [{"path": f.path, "size": f.size} for f in info.files]
             return out
 
-        return _with_project(slug, _run)
+        return _with_project(slug, _run, "GetAppProject")
 
     @tool
     def read_app_file(path: str, slug: str = "") -> Any:
@@ -273,7 +296,7 @@ def app_builder_tools() -> list[BaseTool]:
                 out["note"] = f"{redacted} embedded data URLs shown as [DATA_URL]."
             return out
 
-        return _with_project(slug, _run)
+        return _with_project(slug, _run, "GetAppProject")
 
     @tool
     def write_app_file(path: str, content: str, slug: str = "") -> Any:
@@ -288,7 +311,7 @@ def app_builder_tools() -> list[BaseTool]:
             written = service.write_file(key, path, content)
             return {"written": written.path, "size": written.size, "saved": False}
 
-        return _with_project(slug, _run)
+        return _with_project(slug, _run, "UpdateAppProject")
 
     @tool
     def replace_in_app_file(path: str, old: str, new: str, slug: str = "") -> Any:
@@ -307,7 +330,7 @@ def app_builder_tools() -> list[BaseTool]:
             written = service.write_file(key, path, text.replace(old, new, 1))
             return {"written": written.path, "size": written.size, "saved": False}
 
-        return _with_project(slug, _run)
+        return _with_project(slug, _run, "UpdateAppProject")
 
     @tool
     def delete_app_file(path: str, slug: str = "") -> Any:
@@ -317,7 +340,7 @@ def app_builder_tools() -> list[BaseTool]:
             service.delete_file(key, path)
             return {"deleted": path, "saved": False}
 
-        return _with_project(slug, _run)
+        return _with_project(slug, _run, "UpdateAppProject")
 
     @tool
     def check_app(slug: str = "") -> Any:
@@ -337,7 +360,7 @@ def app_builder_tools() -> list[BaseTool]:
                 "ok": not errors and not any(i["level"] == "error" for i in issues),
             }
 
-        return _with_project(slug, _run)
+        return _with_project(slug, _run, "GetAppProject")
 
     @tool
     def save_app_project(message: str = "", slug: str = "") -> Any:
@@ -351,7 +374,7 @@ def app_builder_tools() -> list[BaseTool]:
                 return {"saved": False, "note": "Nothing changed since the last save."}
             return {"saved": True, "commit": commit.sha[:12], "message": commit.message}
 
-        return _with_project(slug, _run)
+        return _with_project(slug, _run, "UpdateAppProject")
 
     @tool
     def submit_app_project(module: str = "", slug: str = "") -> Any:
@@ -373,7 +396,7 @@ def app_builder_tools() -> list[BaseTool]:
                 "target_path": submission.target_path,
             }
 
-        return _with_project(slug, _run)
+        return _with_project(slug, _run, "SubmitAppProject")
 
     return [
         list_app_projects,

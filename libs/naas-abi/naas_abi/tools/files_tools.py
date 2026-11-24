@@ -1,10 +1,12 @@
 """FilesAgent tools for Nexus Files (workspace object storage browser).
 
 Same operations as ``/api/files`` for two of the File System's views:
-Workspace Files (``workspace``, ``naas_abi/workspace-drive/<workspace_id>/...``,
-membership checked) and My Files (``my_drive``,
-``naas_abi/my-drive/<user_id>/...``). Paths go through the adapter's own
-scoping helpers, so a tool cannot step outside the caller's view. Organization
+Workspace Files (``workspace``, ``naas_abi/workspace-drive/<workspace_id>/...``)
+and My Files (``my_drive``, ``naas_abi/my-drive/<user_id>/...``). Paths go
+through the adapter's own scoping helpers, so a tool cannot step outside the
+caller's view, and IAM is asked what the router's ``_authorize_path`` asks: the
+same action (``ListFiles``, ``GetFile``, ``PutFile``; ``ListMyFiles``,
+``GetMyFile``, ``PutMyFile``) on the same path id. Organization
 Files, Platform Files and System Files are left to the UI, where IAM decides
 who may open each.
 
@@ -22,9 +24,10 @@ from naas_abi_core.services.agent.confirmation import needs_confirmation
 
 from naas_abi.agents.feature.context import active_feature_resource_id
 from naas_abi.agents.feature.runtime import (
-    check_member,
     guarded,
     jsonable,
+    require_action,
+    run,
     tool_context,
 )
 
@@ -65,6 +68,43 @@ def _scoped(
     if resolved_workspace != workspace_id:
         return {"error": "Path is outside Workspace Files."}
     return scoped
+
+
+def _authorize(
+    op: str, drive: str, scoped: str, user_id: str, workspace_id: str
+) -> dict[str, str] | None:
+    """The router's ``_authorize_workspace_path`` / ``_authorize_my_drive_path``
+    for ``op`` (``list``, ``read``, ``write``) on the storage key ``scoped``:
+    ``file/workspace/<path>`` in the workspace, ``file/<user>/<path>`` in My
+    Files (decided at the platform, as the route names no workspace there)."""
+    from naas_abi.apps.nexus.apps.api.app.services.files.adapters.primary.files__primary_adapter__FastAPI import (
+        _ACTIONS,
+        _below,
+    )
+    from naas_abi.apps.nexus.apps.api.app.services.files.drives.utils.drive_roots import (
+        SCOPE_MY_DRIVE,
+        SCOPE_WORKSPACE,
+        my_drive_root,
+        workspace_drive_root,
+    )
+
+    if drive == "my_drive":
+        return run(
+            require_action(
+                user_id,
+                None,
+                _ACTIONS[op][SCOPE_MY_DRIVE],
+                id=(user_id, *_below(scoped, my_drive_root(user_id))),
+            )
+        )
+    return run(
+        require_action(
+            user_id,
+            workspace_id,
+            _ACTIONS[op][SCOPE_WORKSPACE],
+            id=("workspace", *_below(scoped, workspace_drive_root(workspace_id))),
+        )
+    )
 
 
 _MY_DRIVE_PREFIX = "my_drive:"
@@ -112,13 +152,12 @@ def files_tools() -> list[BaseTool]:
         )
 
         def _run() -> Any:
-            if target_drive == "workspace":
-                role = check_member(user_id, workspace_id)
-                if isinstance(role, dict):
-                    return role
             scoped = _scoped(wanted, target_drive, user_id, workspace_id)
             if isinstance(scoped, dict):
                 return scoped
+            denied = _authorize("list", target_drive, scoped, user_id, workspace_id)
+            if denied:
+                return denied
             try:
                 listing = _service().list_files(
                     path=scoped,
@@ -159,13 +198,12 @@ def files_tools() -> list[BaseTool]:
         target_drive, wanted = _split_drive(raw)
 
         def _run() -> Any:
-            if target_drive == "workspace":
-                role = check_member(user_id, workspace_id)
-                if isinstance(role, dict):
-                    return role
             scoped = _scoped(wanted, target_drive, user_id, workspace_id)
             if isinstance(scoped, dict):
                 return scoped
+            denied = _authorize("read", target_drive, scoped, user_id, workspace_id)
+            if denied:
+                return denied
             try:
                 content = _service().read_file(path=scoped)
             except Exception as exc:
@@ -214,13 +252,12 @@ def files_tools() -> list[BaseTool]:
         target_drive, name = _split_drive(name)
 
         def _run() -> Any:
-            if target_drive == "workspace":
-                role = check_member(user_id, workspace_id)
-                if isinstance(role, dict):
-                    return role
             scoped = _scoped(name, target_drive, user_id, workspace_id)
             if isinstance(scoped, dict):
                 return scoped
+            denied = _authorize("write", target_drive, scoped, user_id, workspace_id)
+            if denied:
+                return denied
             service = _service()
             try:
                 try:

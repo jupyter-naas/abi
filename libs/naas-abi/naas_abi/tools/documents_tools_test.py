@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import contextvars
 import json
 from pathlib import Path
+from typing import Any
 from unittest.mock import patch
 
+import pytest
 from naas_abi_core.services.agent.context import (
     agent_container,
     agent_user_id,
@@ -25,6 +28,7 @@ from naas_abi_core.services.source_control.SourceControlService import (
 )
 
 from naas_abi.apps.nexus.apps.api.app.services.iam.names import workspace_container
+from naas_abi.apps.nexus.apps.api.app.services.iam.testing import NexusIam
 from naas_abi.tools.documents_tools import (
     _DATA_URL_RE,
     _REDACTED_PLACEHOLDER,
@@ -81,6 +85,22 @@ _SAMPLE = """<!DOCTYPE html>
 <script>const IMG = {"hero": "data:image/png;base64,HEAVYASSETDATA"}</script>
 </body></html>
 """
+
+
+@pytest.fixture(autouse=True)
+def _iam_allows(request, monkeypatch):
+    """IAM allows every tool here, unless a test decides with it (``iam`` is a
+    real IAM, ``authz_calls`` records what the tools ask)."""
+    if {"iam", "authz_calls"} & set(request.fixturenames):
+        return
+    monkeypatch.setattr(
+        "naas_abi.tools.documents_tools._authorize", lambda action, slug="-": None
+    )
+    monkeypatch.setattr(
+        "naas_abi.tools.documents_tools.readable_project_slugs",
+        lambda kind, slugs: set(slugs),
+    )
+
 
 _TEMPLATE = (
     Path(__file__).resolve().parents[1]
@@ -1524,3 +1544,157 @@ def test_main_chat_creation_uses_configured_template_and_metadata(monkeypatch):
         assert json.loads(stored.text)["template_id"] == "acme/base-v1"
     finally:
         _reset_tokens(tokens)
+
+
+# -- IAM: each tool asks what its route asks -----------------------------------
+
+_PROJECT = ["${scope}/nexus:project/documents/untitled-local"]
+
+
+@pytest.fixture
+def iam():
+    nexus = NexusIam()
+    with nexus.installed():
+        scope = nexus.workspace(None, "ws-test")
+        for user in ("member", "viewer"):
+            nexus.grant(user, user, scope)
+        nexus.scope = scope
+        yield nexus
+
+
+@pytest.fixture
+def persisted(monkeypatch) -> list[str]:
+    """Slugs written, without git: the document as loaded is _SAMPLE."""
+    writes: list[str] = []
+
+    def _persist(slug, html, message, **_):
+        writes.append(slug)
+        return {"ok": True, "slug": slug}
+
+    monkeypatch.setattr(
+        "naas_abi.tools.documents_tools._load_document_text",
+        lambda slug: (_SAMPLE, "forgejo"),
+    )
+    monkeypatch.setattr("naas_abi.tools.documents_tools._persist_document", _persist)
+    return writes
+
+
+def _as(user: str, tool_name: str, args: dict[str, Any]) -> Any:
+    def _run() -> Any:
+        _sections_context()
+        agent_user_id.set(user)
+        tool = next(t for t in documents_tools() if t.name == tool_name)
+        return tool.invoke(args)
+
+    return contextvars.copy_context().run(_run)
+
+
+_WRITE = {"html": "<html><body><main><section>x</section></main></body></html>"}
+
+
+def test_a_viewer_cannot_write_a_document(iam, persisted) -> None:
+    refused = _as("viewer", "write_document", _WRITE)
+
+    assert "error" in refused
+    assert persisted == []
+    assert "error" not in _as("viewer", "read_document", {})
+
+
+def test_a_member_with_a_project_deny_cannot_write_or_read_it(iam, persisted) -> None:
+    iam.deny("member", ["nexus:SaveProject", "nexus:GetProject"], _PROJECT, iam.scope)
+
+    assert "error" in _as("member", "write_document", _WRITE)
+    assert "error" in _as("member", "read_document", {})
+    assert persisted == []
+
+
+def test_a_member_writes_a_document(iam, persisted) -> None:
+    result = _as("member", "write_document", _WRITE)
+
+    assert "error" not in result, result
+    assert persisted == ["untitled-local"]
+
+
+@pytest.fixture
+def authz_calls(monkeypatch) -> list[tuple[str, dict[str, Any]]]:
+    """What the tools ask IAM; every answer is a refusal."""
+    from naas_abi.apps.nexus.apps.api.app.services.iam import authz
+
+    calls: list[tuple[str, dict[str, Any]]] = []
+
+    async def refuse(action: str, **target: Any) -> None:
+        calls.append((action, target))
+        raise authz.AuthzDenied(403, detail="refused")
+
+    monkeypatch.setattr(authz.AUTHZ, "require", refuse)
+    monkeypatch.setattr(
+        "naas_abi.tools.documents_tools.resolve_documents_template_id",
+        lambda template_id, catalog: "article-light-v1",
+    )
+    return calls
+
+
+@pytest.mark.parametrize(
+    ("tool_name", "args", "action"),
+    [
+        ("list_documents_projects", {}, "ListProjects"),
+        ("list_document_sections", {}, "GetProject"),
+        ("read_document_section", {"index": 0}, "GetProject"),
+        ("read_document", {}, "GetProject"),
+        ("sections_history", {}, "GetProject"),
+        ("write_document", _WRITE, "SaveProject"),
+        ("write_document_section", {"html": "<section>x</section>"}, "EditProject"),
+        (
+            "write_document_sections",
+            {"sections": '[{"index": 0, "html": "<section>x</section>"}]'},
+            "EditProject",
+        ),
+        ("replace_in_document", {"old": "Agenda", "new": "Plan"}, "EditProject"),
+        ("apply_document_commands", {"requests_json": "[]"}, "EditProject"),
+        ("fill_document_slots", {"slots_json": "{}"}, "EditProject"),
+        ("insert_page_break", {}, "EditProject"),
+        ("insert_heading", {}, "EditProject"),
+        ("insert_paragraph", {"text": "x"}, "EditProject"),
+        ("apply_paragraph_style", {"style": "lead"}, "EditProject"),
+        ("insert_section", {}, "EditProject"),
+        ("delete_section", {"index": 0}, "EditProject"),
+        ("duplicate_section", {"index": 0}, "EditProject"),
+        ("reorder_sections", {"from_index": 0, "to_index": 1}, "EditProject"),
+        ("update_title", {"title": "Plan"}, "EditProject"),
+        ("rename_document", {"title": "Plan"}, "UpdateProject"),
+        ("apply_documents_template", {"template_id": "x"}, "ApplyProjectTemplate"),
+    ],
+)
+def test_each_tool_asks_its_routes_action_on_the_document(
+    authz_calls, persisted, tool_name, args, action
+) -> None:
+    result = _as("member", tool_name, args)
+
+    assert "error" in result
+    assert persisted == []
+    asked, target = authz_calls[0]
+    slug = "-" if action == "ListProjects" else "untitled-local"
+    assert (asked, target["workspace"], tuple(target["id"]), target["feature"]) == (
+        action,
+        "ws-test",
+        ("documents", slug),
+        "documents",
+    )
+
+
+def test_creating_a_document_asks_create_project(authz_calls) -> None:
+    def _run() -> Any:
+        _main_chat_context()
+        agent_user_id.set("member")
+        create = next(
+            t for t in documents_tools() if t.name == "create_documents_project"
+        )
+        return create.invoke({"title": "Acme report"})
+
+    assert "error" in contextvars.copy_context().run(_run)
+    asked, target = authz_calls[0]
+    assert (asked, tuple(target["id"]), target["feature"]) == (
+        "CreateProject",
+        ("documents", "-"),
+        "documents",
+    )

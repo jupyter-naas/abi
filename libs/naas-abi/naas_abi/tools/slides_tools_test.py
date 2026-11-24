@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import contextvars
 import json
 import sys
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
+import pytest
 from naas_abi_core.services.agent.context import (
     agent_container,
     agent_user_id,
@@ -25,6 +28,7 @@ from naas_abi_core.services.source_control.SourceControlService import (
 )
 
 from naas_abi.apps.nexus.apps.api.app.services.iam.names import workspace_container
+from naas_abi.apps.nexus.apps.api.app.services.iam.testing import NexusIam
 from naas_abi.tools.slides_tools import (
     _DATA_URL_RE,
     _READ_SECTION_BUDGET,
@@ -81,6 +85,22 @@ _SAMPLE = """<!DOCTYPE html>
 <script>const IMG = {"hero": "data:image/png;base64,HEAVYASSETDATA"}</script>
 </body></html>
 """
+
+
+@pytest.fixture(autouse=True)
+def _iam_allows(request, monkeypatch):
+    """IAM allows every tool here, unless a test decides with it (``iam`` is a
+    real IAM, ``authz_calls`` records what the tools ask)."""
+    if {"iam", "authz_calls"} & set(request.fixturenames):
+        return
+    monkeypatch.setattr(
+        "naas_abi.tools.slides_tools._authorize", lambda action, slug="-": None
+    )
+    monkeypatch.setattr(
+        "naas_abi.tools.slides_tools.readable_project_slugs",
+        lambda kind, slugs: set(slugs),
+    )
+
 
 _TEMPLATE = (
     Path(__file__).resolve().parents[1]
@@ -1359,3 +1379,128 @@ def test_structure_tools_persist_without_returning_html(monkeypatch):
         assert "Risks" in (deck.text or "")
     finally:
         _reset_tokens(tokens)
+
+
+# -- IAM: each tool asks what its route asks -----------------------------------
+
+_DECK = ["${scope}/nexus:project/slides/untitled-local"]
+
+
+@pytest.fixture
+def iam():
+    nexus = NexusIam()
+    with nexus.installed():
+        scope = nexus.workspace(None, "ws-test")
+        for user in ("member", "viewer"):
+            nexus.grant(user, user, scope)
+        nexus.scope = scope
+        yield nexus
+
+
+@pytest.fixture
+def persisted(monkeypatch) -> list[str]:
+    """Slugs written, without git: the deck as loaded is _SAMPLE."""
+    writes: list[str] = []
+
+    def _persist(slug, html, message, **_):
+        writes.append(slug)
+        return {"ok": True, "slug": slug}
+
+    monkeypatch.setattr(
+        "naas_abi.tools.slides_tools._load_deck_text",
+        lambda slug: (_SAMPLE, "forgejo"),
+    )
+    monkeypatch.setattr("naas_abi.tools.slides_tools._persist_deck", _persist)
+    return writes
+
+
+def _as(user: str, tool_name: str, args: dict[str, Any], *, slug="untitled-local"):
+    def _run() -> Any:
+        _slides_context(slug=slug)
+        agent_user_id.set(user)
+        tool = next(t for t in slides_tools() if t.name == tool_name)
+        return tool.invoke(args)
+
+    return contextvars.copy_context().run(_run)
+
+
+_WRITE = {"html": "<html><body><main><section>x</section></main></body></html>"}
+
+
+def test_a_viewer_reads_a_deck_and_cannot_write_it(iam, persisted) -> None:
+    assert "error" in _as("viewer", "write_slides_deck", _WRITE)
+    assert "error" in _as("viewer", "delete_slide", {"index": 1})
+    assert persisted == []
+    assert "error" not in _as("viewer", "read_slides_deck", {})
+
+
+def test_a_member_with_a_deck_deny_cannot_read_or_write_it(iam, persisted) -> None:
+    iam.deny("member", ["nexus:GetProject", "nexus:EditProject"], _DECK, iam.scope)
+
+    assert "error" in _as("member", "read_slides_deck", {})
+    assert "error" in _as("member", "delete_slide", {"index": 1})
+    assert persisted == []
+    assert "error" not in _as("member", "write_slides_deck", _WRITE)
+    assert persisted == ["untitled-local"]
+
+
+@pytest.fixture
+def authz_calls(monkeypatch) -> list[tuple[str, dict[str, Any]]]:
+    """What the tools ask IAM; every answer is a refusal."""
+    from naas_abi.apps.nexus.apps.api.app.services.iam import authz
+
+    calls: list[tuple[str, dict[str, Any]]] = []
+
+    async def refuse(action: str, **target: Any) -> None:
+        calls.append((action, target))
+        raise authz.AuthzDenied(403, detail="refused")
+
+    monkeypatch.setattr(authz.AUTHZ, "require", refuse)
+    return calls
+
+
+@pytest.mark.parametrize(
+    ("tool_name", "args", "action"),
+    [
+        ("list_slides_projects", {}, "ListProjects"),
+        ("create_slides_project", {"title": "Q3 review"}, "CreateProject"),
+        ("list_slides_sections", {}, "GetProject"),
+        ("read_slides_section", {"index": 0}, "GetProject"),
+        ("read_slides_deck", {}, "GetProject"),
+        ("slides_history", {}, "GetProject"),
+        ("write_slides_deck", _WRITE, "SaveProject"),
+        ("write_slides_section", {"html": "<section>x</section>"}, "EditProject"),
+        (
+            "write_slides_sections",
+            {"sections": '[{"index": 0, "html": "<section>x</section>"}]'},
+            "EditProject",
+        ),
+        ("replace_in_slides_deck", {"old": "Agenda", "new": "Plan"}, "EditProject"),
+        ("adapt_deck_images", {"theme": "ocean"}, "EditProject"),
+        (
+            "replace_slide_image",
+            {"new_src": "https://example.com/a.png"},
+            "EditProject",
+        ),
+        ("insert_slide", {}, "EditProject"),
+        ("delete_slide", {"index": 1}, "EditProject"),
+        ("duplicate_slide", {"index": 0}, "EditProject"),
+        ("reorder_slides", {"from_index": 0, "to_index": 1}, "EditProject"),
+    ],
+)
+def test_each_tool_asks_its_routes_action_on_the_deck(
+    authz_calls, persisted, tool_name, args, action
+) -> None:
+    open_slug = None if action == "CreateProject" else "untitled-local"
+    result = _as("member", tool_name, args, slug=open_slug)
+
+    assert "error" in result
+    assert persisted == []
+    asked, target = authz_calls[0]
+    slug = "-" if action in ("ListProjects", "CreateProject") else "untitled-local"
+    assert (asked, target["workspace"], tuple(target["id"]), target["feature"]) == (
+        action,
+        "ws-test",
+        ("slides", slug),
+        "slides",
+    )

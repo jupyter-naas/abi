@@ -65,6 +65,10 @@ from naas_abi.agents.documents import (
     resolve_document_title,
 )
 from naas_abi.agents.feature.context import turn_workspace_id
+from naas_abi.agents.feature.runtime import (
+    check_project_action,
+    readable_project_slugs,
+)
 from naas_abi.tools.documents_html import DocumentHTML, template_fields
 
 _SLUG_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
@@ -482,6 +486,16 @@ def _resolve_paths(slug: str) -> dict[str, str]:
         "document_path": _legacy_document_path(slug),
         "project_path": _legacy_project_path(slug),
     }
+
+
+def _authorize(action: str, slug: str = "-") -> dict[str, str] | None:
+    """What the documents router checks for ``action`` on ``project/documents/<slug>``
+    (``project_guard`` or the route's ``authz.require``), for this turn's user in
+    this turn's workspace: ``GetProject`` to read, ``SaveProject`` to replace the
+    whole document (PUT), ``EditProject`` for sections and commands,
+    ``UpdateProject`` to rename, ``ApplyProjectTemplate``, ``CreateProject`` and
+    ``ListProjects`` (``slug`` ``-``). None when it passes."""
+    return check_project_action("documents", action, slug)
 
 
 def _resolve_slug(slug: str | None) -> str | dict[str, Any]:
@@ -1451,6 +1465,9 @@ def _run_section_mutation(
     resolved = _resolve_slug(slug)
     if isinstance(resolved, dict):
         return resolved
+    denied = _authorize("EditProject", resolved)
+    if denied:
+        return denied
     try:
         original, _source = _load_document_text(resolved)
         if isinstance(original, dict):
@@ -1766,6 +1783,12 @@ def _rename_or_update_document(
     resolved = _resolve_slug(slug)
     if isinstance(resolved, dict):
         return resolved
+    # Renaming is the PATCH route's (UpdateProject); the cover title an edit.
+    actions = ("UpdateProject", "EditProject") if rename_project else ("EditProject",)
+    for action in actions:
+        denied = _authorize(action, resolved)
+        if denied:
+            return denied
     clean = (title or "").strip()
     if not clean:
         return {"error": "title is required"}
@@ -1938,6 +1961,9 @@ def documents_tools() -> list[BaseTool]:
             }
         # The document name shows up in the sidebar tree, the chat card, and the
         # URL, so never keep template filler or a whole sentence.
+        denied = _authorize("CreateProject")
+        if denied:
+            return denied
         clean_title = resolve_document_title(title, documents_brief.get() or "")
         base = _slugify_title(clean_title)
         if not base:
@@ -2010,6 +2036,9 @@ def documents_tools() -> list[BaseTool]:
         """
         if not agent_user_id.get():
             return {"error": "No authenticated user on this agent session."}
+        denied = _authorize("ListProjects")
+        if denied:
+            return denied
         open_slug = documents_active_slug.get()
         try:
             sc = _get_source_control()
@@ -2066,6 +2095,10 @@ def documents_tools() -> list[BaseTool]:
                         "is_open": bool(open_slug and open_slug == slug),
                     }
                 )
+            readable = readable_project_slugs(
+                "documents", [p["slug"] for p in projects]
+            )
+            projects = [row for row in projects if row["slug"] in readable]
             out: dict[str, Any] = {"projects": projects}
             if open_slug:
                 matched = [row for row in projects if row["slug"] == open_slug]
@@ -2096,6 +2129,9 @@ def documents_tools() -> list[BaseTool]:
         resolved = _resolve_slug(slug)
         if isinstance(resolved, dict):
             return resolved
+        denied = _authorize("GetProject", resolved)
+        if denied:
+            return denied
         try:
             html, source = _load_document_text(resolved)
             if isinstance(html, dict):
@@ -2129,6 +2165,9 @@ def documents_tools() -> list[BaseTool]:
         resolved = _resolve_slug(slug)
         if isinstance(resolved, dict):
             return resolved
+        denied = _authorize("GetProject", resolved)
+        if denied:
+            return denied
         try:
             html, source = _load_document_text(resolved)
             if isinstance(html, dict):
@@ -2186,6 +2225,9 @@ def documents_tools() -> list[BaseTool]:
         resolved = _resolve_slug(slug)
         if isinstance(resolved, dict):
             return resolved
+        denied = _authorize("EditProject", resolved)
+        if denied:
+            return denied
         if not html or not html.strip():
             return {"error": "html must be a non-empty string"}
         if "<section" not in html.lower():
@@ -2238,6 +2280,9 @@ def documents_tools() -> list[BaseTool]:
         resolved = _resolve_slug(slug)
         if isinstance(resolved, dict):
             return resolved
+        denied = _authorize("EditProject", resolved)
+        if denied:
+            return denied
         parsed = _parse_section_writes(sections)
         if isinstance(parsed, dict) and "error" in parsed:
             return parsed
@@ -2304,6 +2349,9 @@ def documents_tools() -> list[BaseTool]:
         resolved = _resolve_slug(slug)
         if isinstance(resolved, dict):
             return resolved
+        denied = _authorize("EditProject", resolved)
+        if denied:
+            return denied
         if not old:
             return {"error": "old must be a non-empty string"}
         try:
@@ -2405,6 +2453,9 @@ def documents_tools() -> list[BaseTool]:
         resolved = _resolve_slug(slug)
         if isinstance(resolved, dict):
             return resolved
+        denied = _authorize("GetProject", resolved)
+        if denied:
+            return denied
         try:
             html, source = _load_document_text(resolved)
             if isinstance(html, dict):
@@ -2460,6 +2511,9 @@ def documents_tools() -> list[BaseTool]:
         resolved = _resolve_slug(slug)
         if isinstance(resolved, dict):
             return resolved
+        denied = _authorize("SaveProject", resolved)
+        if denied:
+            return denied
         if not html or not html.strip():
             return {"error": "html must be a non-empty string"}
         if _SCRIPT_PLACEHOLDER in html:
@@ -2878,6 +2932,9 @@ def documents_tools() -> list[BaseTool]:
         target = _resolve_slug(slug)
         if isinstance(target, dict):
             return target
+        denied = _authorize("ApplyProjectTemplate", target)
+        if denied:
+            return denied
         seed = _load_catalog_seed_html(resolved)
         if isinstance(seed, dict):
             return seed
@@ -2921,6 +2978,9 @@ def documents_tools() -> list[BaseTool]:
         resolved = _resolve_slug(slug)
         if isinstance(resolved, dict):
             return resolved
+        denied = _authorize("GetProject", resolved)
+        if denied:
+            return denied
         try:
             sc = _get_source_control()
             commits = sc.list_commits(
