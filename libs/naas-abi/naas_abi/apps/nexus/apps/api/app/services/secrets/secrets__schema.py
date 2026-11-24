@@ -6,6 +6,12 @@ from typing import Literal
 
 SecretCategory = Literal["api_keys", "credentials", "tokens", "other"]
 
+# What a secret's key and value may be, however it is written (one at a time or
+# imported from a .env file): the routes' fields and the service check the same.
+SECRET_KEY_PATTERN = r"^[\w\-. ]+$"
+SECRET_KEY_MAX_LENGTH = 200
+SECRET_VALUE_MAX_LENGTH = 50_000
+
 
 @dataclass(frozen=True)
 class SecretCreateInput:
@@ -54,3 +60,13 @@ class SecretAlreadyExistsError(ValueError):
 @dataclass
 class SecretNotFoundError(ValueError):
     secret_id: str
+
+
+@dataclass
+class SecretValidationError(ValueError):
+    """Keys or values no secret may have, each named in ``problems``."""
+
+    problems: list[str]
+
+    def __str__(self) -> str:
+        return "; ".join(self.problems)

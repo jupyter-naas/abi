@@ -57,7 +57,7 @@ const categoryOptions: { id: Secret['category']; label: string }[] = [
 ];
 
 export function SecretsPanel() {
-  const { secrets, addSecret, updateSecret, deleteSecret, importFromEnv, exportToEnv, fetchSecrets } = useSecretsStore();
+  const { secrets, error, addSecret, updateSecret, deleteSecret, importFromEnv, exportToEnv, fetchSecrets } = useSecretsStore();
   const currentWorkspaceId = useWorkspaceStore((state) => state.currentWorkspaceId);
   
   const [mounted, setMounted] = useState(false);
@@ -213,6 +213,7 @@ export function SecretsPanel() {
 
   return (
     <div className="space-y-6">
+      {error && <SettingsNotice tone="error">{error}</SettingsNotice>}
       <SettingsPageHeader
         title="Secrets"
         badge={`${secrets.length} stored`}

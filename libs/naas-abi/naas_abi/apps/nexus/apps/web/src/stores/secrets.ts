@@ -51,7 +51,10 @@ export const useSecretsStore = create<SecretsState>()(
       try {
         const response = await authFetch(`${getApiBase()}/api/secrets/${workspaceId}`);
         if (!response.ok) {
-          throw new Error('Failed to fetch secrets');
+          // Workspace secrets are listed by its admins alone: say so, not "failed".
+          const body = await response.json().catch(() => ({}));
+          set({ secrets: [] });
+          throw new Error(typeof body?.detail === 'string' ? body.detail : 'Failed to fetch secrets');
         }
         const data = await response.json();
         set({ secrets: data, isLoading: false });

@@ -340,8 +340,9 @@ async def _move_secrets_to_the_secrets_key(app: FastAPI) -> None:
         await db.commit()
     if moved.secrets or moved.session_tokens:
         log.warning(
-            "Re-encrypted %d workspace secret(s) and %d session token(s) under the secrets "
-            "key (NEXUS_SECRETS_KEY): the old SECRET_KEY encrypts nothing and signs nothing now.",
+            "Re-encrypted %d workspace secret(s), each bound to its row, and %d session "
+            "token(s) under the secrets key (NEXUS_SECRETS_KEY): the old SECRET_KEY "
+            "encrypts nothing and signs nothing now.",
             moved.secrets,
             moved.session_tokens,
         )

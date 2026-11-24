@@ -173,7 +173,7 @@ The kernel services have catalogs of their own (core's `iam_catalog.py` of each 
 only forwards to the kernel declares the kernel action. Choices that differ from "viewers read, members
 write, admins administer" and are deliberate: the organization's directory, domains and billing are
 `admin` (not `list`/`read`), as are Organization Files' writes (`PutOrgFile`, `DeleteOrgFile`: members read it, a policy lets them write a folder), layout edits, ontology cache refreshes, `GetResourceAccess` and topic
-edits (`UpdateTopic`, `DeleteTopic`, `PreviewTopic`); Platform Files and System Files are no role's at all
+edits (`UpdateTopic`, `DeleteTopic`, `PreviewTopic`), listing a workspace's secrets (`ListSecrets`, catalog 19: their keys and masks are the admins', #904 B8); Platform Files and System Files are no role's at all
 (platform-level, `policy_only`: a policy grants Platform Files, the platform admin holds both); `SyncAgents` is `write`
 (every client sends it once per session); `CreateAgent`, `UpdateAgent`, `DeleteAgent` and `ManageWorkspaceSkills`
 are `admin` (catalog 18: a workspace agent's prompt and a workspace skill reach other people's turns,

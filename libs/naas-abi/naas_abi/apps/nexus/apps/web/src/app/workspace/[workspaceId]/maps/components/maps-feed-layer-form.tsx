@@ -8,7 +8,8 @@ import { Input, Select } from '@/components/ui/input';
 import { SettingsNotice } from '@/components/settings/settings-ui';
 import { cn } from '@/lib/utils';
 import { getAuthHeader } from '@/stores/auth';
-import { mapsCustomFeedUrl } from '../lib/datasets';
+import { getApiUrl } from '@/lib/config';
+import { mapsApiFeedUrl } from '../lib/datasets';
 import {
   LayoutApiError,
   feedLayerDraft,
@@ -59,7 +60,7 @@ export function useFeedTypes(workspaceId: string, feed: WorkspaceMapLayout | nul
   const url = !feed || !workspaceId
     ? null
     : isFeedLayout(feed)
-      ? mapsCustomFeedUrl(feed.id, workspaceId)
+      ? mapsApiFeedUrl(feed.feed_url, workspaceId, getApiUrl())
       : storedLayerId
         ? feedLayersApi.dataUrl(workspaceId, storedLayerId, { all: true })
         : null;

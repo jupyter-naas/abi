@@ -67,7 +67,11 @@ SERVICE = "nexus"
 # 18: a person's text is no instruction for others (audit #904, C1): ``CreateAgent``,
 #     ``UpdateAgent`` and ``DeleteAgent`` are ``admin``; ``ManageWorkspaceSkills``
 #     (admin) for workspace skills.
-VERSION = 18
+# 19: workspace secrets are listed by their admins alone (audit #904, B8):
+#     ``ListSecrets`` is ``admin``; ``CreateOntologyEntity`` and
+#     ``DeleteOntologyEntity`` deprecated, authorizing nothing (their in-memory
+#     routes are removed, Bn9).
+VERSION = 19
 
 _MODULES = (
     organizations,

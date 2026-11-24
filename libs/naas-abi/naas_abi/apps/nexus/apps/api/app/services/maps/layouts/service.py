@@ -22,6 +22,7 @@ import re
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import replace
 from typing import Any
+from urllib.parse import unquote
 
 from naas_abi.apps.nexus.apps.api.app.services.graph.adapters.secondary.scoped_store import (
     query_shape,
@@ -78,15 +79,33 @@ def _projected(sparql: str) -> set[str]:
     return {str(v) for v in prepareQuery(sparql).algebra.get("PV") or []}
 
 
+def _decoded(value: str) -> str | None:
+    """``value`` as a server reads it, percent-decoding included (twice encoded
+    too); None for one that still decodes further after a few rounds."""
+    for _ in range(4):
+        decoded = unquote(value)
+        if decoded == value:
+            return value
+        value = decoded
+    return None
+
+
 def is_nexus_api_path(value: str) -> bool:
-    """Same-host API path: the web proxy forwards the member's Bearer token to it."""
-    return (
-        value.startswith("/api/")
-        and "//" not in value
-        and ".." not in value
-        and "\\" not in value
-        and not any(ch.isspace() for ch in value)
-        and len(value) <= MAX_URL_LENGTH
+    """Same-host API path, checked as written and as the API decodes it
+    (``%2e%2e`` is ``..``, #904 Bn6): the member's browser fetches it with their
+    session."""
+    if not value.startswith("/api/") or len(value) > MAX_URL_LENGTH:
+        return False
+    decoded = _decoded(value)
+    if decoded is None:
+        return False
+    return all(
+        decoded.startswith("/api/")
+        and "//" not in form
+        and ".." not in form
+        and "\\" not in form
+        and not any(ch.isspace() for ch in form)
+        for form in (value, decoded)
     )
 
 

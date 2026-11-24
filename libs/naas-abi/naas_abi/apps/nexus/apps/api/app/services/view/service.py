@@ -21,6 +21,16 @@ NEXUS_GRAPH_URI = URIRef("http://ontology.naas.ai/graph/nexus")
 GRAPH_BASE_URI = "http://ontology.naas.ai/graph/"
 
 
+def view_id_of(view_id_or_uri: str) -> str:
+    """A view's id, from its id or its URI (``/api/view/<id>``, absolute or not)."""
+    view_id = view_id_or_uri.strip()
+    if view_id.startswith("http://") or view_id.startswith("https://"):
+        view_id = view_id.rsplit("/", 1)[-1]
+    if view_id.startswith("/api/view/"):
+        view_id = view_id.removeprefix("/api/view/")
+    return view_id
+
+
 class ViewServiceUnavailableError(Exception):
     """Raised when the triple store service cannot be resolved."""
 
@@ -712,12 +722,7 @@ class ViewService:
         if self._db is None:
             raise ViewServiceUnavailableError("Database session is not available")
 
-        view_id = view_id_or_uri.strip()
-        if view_id.startswith("http://") or view_id.startswith("https://"):
-            view_id = view_id.rsplit("/", 1)[-1]
-        if view_id.startswith("/api/view/"):
-            view_id = view_id.removeprefix("/api/view/")
-
+        view_id = view_id_of(view_id_or_uri)
         result = await self._db.execute(
             delete(GraphViewModel).where(
                 GraphViewModel.id == view_id,

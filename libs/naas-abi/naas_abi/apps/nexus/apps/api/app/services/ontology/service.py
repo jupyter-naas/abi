@@ -1,11 +1,12 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import os
 import re
 import shutil
 import traceback
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from contextvars import ContextVar
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -59,8 +60,9 @@ from rdflib.query import ResultRow
 from rdflib.term import URIRef
 
 _cache = CacheFactory.CacheFS_find_storage(subpath="nexus/ontology")
-# Resolved BFO buckets, by class IRI. Kept across restarts and cache clears: a
-# class's bucket does not change once known (abi:Person is WHO). Only specific
+# Resolved BFO buckets, by the catalog that resolved them and class IRI (one
+# workspace's catalog never answers for another's, #904 Bn9). Kept across restarts
+# and cache clears: a class's bucket does not change once known (abi:Person is WHO). Only specific
 # buckets are stored; unresolved and entity-only results are retried each time.
 # Cleared one IRI at a time by OntologyService.refresh_bfo_bucket.
 _bfo_bucket_cache = CacheFactory.CacheFS_find_storage(subpath="nexus/ontology_bfo_buckets")
@@ -500,8 +502,10 @@ def _class_ancestors(graph: Graph, class_iri: str) -> list[str]:
     return ancestors
 
 
-def _bfo_bucket_cache_key(class_iri: str) -> str:
-    return f"bfo_bucket:{class_iri}"
+def _bfo_bucket_cache_key(class_iri: str, paths: Iterable[str]) -> str:
+    """The cache key of ``class_iri``'s bucket as the catalog of ``paths`` resolves it."""
+    catalog = hashlib.sha256("\n".join(sorted(set(paths))).encode("utf-8")).hexdigest()[:24]
+    return f"bfo_bucket:{catalog}:{class_iri}"
 
 
 def _local_name(iri: str) -> str:
@@ -546,7 +550,7 @@ class _ImportResolver:
 
     def classify(self, iri: str, preferred: list[str]) -> tuple[str | None, list[str]]:
         """(nearest BFO bucket, ancestors) of ``iri``; specific buckets are cached."""
-        key = _bfo_bucket_cache_key(iri)
+        key = _bfo_bucket_cache_key(iri, self._paths)
         try:
             cached = _bfo_bucket_cache.get(key)
             # Entries written before ancestors were stored are resolved again.
@@ -824,7 +828,6 @@ class OntologyService:
         self._triple_store_getter = triple_store_getter
         self._abi_module_getter = abi_module_getter
         # In-memory storage (replace with persistence later)
-        self._ontology_items: list[OntologyItemData] = []
         # Remote modules' ontologies live in the schema graph of the engine's
         # triple store; the module-level graph loaders read them through this.
         self._remote = RemoteOntologyReader(self._get_triple_store)
@@ -1018,12 +1021,13 @@ class OntologyService:
 
     async def refresh_bfo_bucket(self, iri: str, catalog_refs: list[str] | None) -> str | None:
         """Forget the cached bucket of ``iri`` and resolve it again."""
-        key = _bfo_bucket_cache_key(iri)
+        files = await self.list_ontology_files(catalog_refs=catalog_refs)
+        paths = [file.path for file in files]
+        key = _bfo_bucket_cache_key(iri, paths)
         if _bfo_bucket_cache.exists(key):
             _bfo_bucket_cache.delete(key)
-        files = await self.list_ontology_files(catalog_refs=catalog_refs)
         clear_catalog_import_caches()
-        return _ImportResolver([file.path for file in files]).bucket(iri, [])
+        return _ImportResolver(paths).bucket(iri, [])
 
     async def list_classes(
         self,
@@ -2054,41 +2058,6 @@ class OntologyService:
             nodes=list(result_nodes.values()),
             edges=list(result_edges.values()),
         )
-
-    async def create_entity(
-        self,
-        name: str,
-        description: str | None,
-        base_class: str | None,
-    ) -> OntologyItemData:
-        item = OntologyItemData(
-            id=f"entity-{int(datetime.now().timestamp() * 1000)}",
-            name=name,
-            type="entity",
-            description=description,
-            parent_id=base_class,
-        )
-        self._ontology_items.append(item)
-        return item
-
-    async def create_relationship(
-        self,
-        name: str,
-        description: str | None,
-        base_property: str | None,
-    ) -> OntologyItemData:
-        item = OntologyItemData(
-            id=f"rel-{int(datetime.now().timestamp() * 1000)}",
-            name=name,
-            type="relationship",
-            description=description,
-            parent_id=base_property,
-        )
-        self._ontology_items.append(item)
-        return item
-
-    async def delete_item(self, item_id: str) -> None:
-        self._ontology_items = [i for i in self._ontology_items if i.id != item_id]
 
     async def import_ontology(self, content: str, filename: str) -> ReferenceOntologyData:
         try:

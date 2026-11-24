@@ -127,6 +127,8 @@ REMOVE = [_FEATURE, declares("triple_store:Remove")]
 REPLACE = [_FEATURE, declares("triple_store:Remove"), declares("triple_store:Insert")]
 CLEAR = [_FEATURE, declares("triple_store:ClearGraph")]
 DROP = [_FEATURE, declares("triple_store:DropGraph")]
+# A graph's label, description and role: its owner's, who may drop it (#904, B7).
+METADATA = [_FEATURE, declares("triple_store:Insert"), declares("triple_store:DropGraph")]
 FEATURE_ONLY = [_FEATURE]
 CACHE = [guard("RefreshGraphCache")]
 
@@ -436,7 +438,7 @@ async def get_graph_detail(
     )
 
 
-@router.post("/update", dependencies=INSERT)
+@router.post("/update", dependencies=METADATA)
 async def update_graph(
     payload: GraphUpdate,
     current_user: User = Depends(get_current_user_required),

@@ -18,7 +18,6 @@ from naas_abi.apps.nexus.apps.api.app.services.ontology.adapters.primary.ontolog
     get_ontology_service,
 )
 from naas_abi.apps.nexus.apps.api.app.services.ontology.adapters.primary.ontology__primary_adapter__schemas import (  # noqa: E501
-    EntityCreate,
     ImportRequest,
     OntologyFileItem,
     OntologyItem,
@@ -31,7 +30,6 @@ from naas_abi.apps.nexus.apps.api.app.services.ontology.adapters.primary.ontolog
     ReferenceClass,
     ReferenceOntology,
     ReferenceProperty,
-    RelationshipCreate,
 )
 from naas_abi.apps.nexus.apps.api.app.services.ontology.adapters.secondary.ontology_icons_postgres import (
     OntologyIconsPostgres,
@@ -449,47 +447,6 @@ async def clear_ontology_cache(
 ) -> dict:
     """Refresh permission-keyed local graph snapshots after workspace authorization."""
     await ontology_service.clear_cache(catalog_refs=catalog_refs)
-    return {"success": True}
-
-
-@router.post("/entity", dependencies=[guard("CreateOntologyEntity", literal="-")])
-async def create_entity(
-    data: EntityCreate,
-    workspace_id: str = Query(..., min_length=1),
-    ontology_service: OntologyService = Depends(get_ontology_service),
-) -> OntologyItem:
-    """Create a new ontology entity."""
-    item = await ontology_service.create_entity(
-        name=data.name,
-        description=data.description,
-        base_class=data.base_class,
-    )
-    return _item_to_schema(item)
-
-
-@router.post("/relationship", dependencies=[guard("CreateOntologyEntity", literal="-")])
-async def create_relationship(
-    data: RelationshipCreate,
-    workspace_id: str = Query(..., min_length=1),
-    ontology_service: OntologyService = Depends(get_ontology_service),
-) -> OntologyItem:
-    """Create a new ontology relationship."""
-    item = await ontology_service.create_relationship(
-        name=data.name,
-        description=data.description,
-        base_property=data.base_property,
-    )
-    return _item_to_schema(item)
-
-
-@router.delete("/{item_id}", dependencies=[guard("DeleteOntologyEntity", id="item_id")])
-async def delete_item(
-    item_id: str,
-    workspace_id: str = Query(..., min_length=1),
-    ontology_service: OntologyService = Depends(get_ontology_service),
-) -> dict:
-    """Delete an ontology item."""
-    await ontology_service.delete_item(item_id=item_id)
     return {"success": True}
 
 

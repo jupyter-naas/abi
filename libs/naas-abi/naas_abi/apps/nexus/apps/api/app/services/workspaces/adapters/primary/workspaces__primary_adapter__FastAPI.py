@@ -305,11 +305,17 @@ class InferenceServer(BaseModel):
     endpoint: str
     description: str | None = None
     enabled: bool = True
-    api_key: str | None = None
+    # Whether a key is stored: never the key, nor its ciphertext (#904, Bn2).
+    has_api_key: bool = False
     health_path: str | None = None
     models_path: str | None = None
     created_at: datetime | None = None
     updated_at: datetime | None = None
+
+    @classmethod
+    def of(cls, record: Any) -> InferenceServer:
+        fields = {k: v for k, v in record.__dict__.items() if k != "api_key"}
+        return cls(**fields, has_api_key=bool(record.api_key))
 
 
 class InferenceServerCreate(BaseModel):
@@ -434,8 +440,10 @@ async def get_workspace_by_slug(
     if row is None or (view is not None and row.id != view.workspace_id):
         # A view (services/view_as) is of one workspace: another is not found.
         raise HTTPException(status_code=404, detail="Workspace not found")
-    # The slug names the workspace: a caller who cannot see it learns nothing of it.
-    await authz.require("GetWorkspace", user=current_user, workspace=row.id)
+    # The slug names the workspace: a caller who cannot see it learns nothing of it,
+    # not even that it exists (#904, Bn5).
+    if not await authz.allowed("GetWorkspace", user=current_user, workspace=row.id):
+        raise HTTPException(status_code=404, detail="Workspace not found")
     role = await service.get_workspace_role(current_user.id, row.id)
     flags = await _feature_flags(current_user, [row]) or {}
     return _to_schema(row, role, feature_flags=flags.get(row.id))
@@ -1119,7 +1127,7 @@ async def list_inference_servers(
     service: WorkspaceService = Depends(get_workspace_service),
 ) -> list[InferenceServer]:
     servers = await service.list_inference_servers(workspace_id=workspace_id)
-    return [InferenceServer(**server.__dict__) for server in servers]
+    return [InferenceServer.of(server) for server in servers]
 
 
 @router.post(
@@ -1143,7 +1151,7 @@ async def create_inference_server(
         health_path=server_data.health_path,
         models_path=server_data.models_path,
     )
-    return InferenceServer(**server.__dict__)
+    return InferenceServer.of(server)
 
 
 @router.patch(
@@ -1174,7 +1182,7 @@ async def update_inference_server(
     )
     if server is None:
         raise HTTPException(status_code=404, detail="Server not found")
-    return InferenceServer(**server.__dict__)
+    return InferenceServer.of(server)
 
 
 @router.delete(

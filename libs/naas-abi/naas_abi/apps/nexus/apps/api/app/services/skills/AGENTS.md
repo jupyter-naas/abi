@@ -27,6 +27,8 @@ brings a skill's text into a turn (`services/chat/service.py`); the Skills agent
     off, or to widen a personal skill to; its author may still delete it;
   - an `organization` skill takes `UpdateOrganization` (its admins) the same way;
   - a shared skill (`workspace`, `organization`) is never narrowed to `user`, whoever asks.
+- **Someone else's personal skill is not found** (404, as one that does not exist): a 403 told that it
+  existed (#904, Bn5).
 - **Only a personal skill is ever a system instruction, and only in its creator's turns** (decision below).
 
 ## Decision: a person's skill is no instruction in someone else's turn (audit #904, C1)

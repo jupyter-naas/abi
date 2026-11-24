@@ -17,8 +17,10 @@ export interface Server {
   enabled: boolean;
   status: ServerStatus;
   lastChecked: Date | null;
-  // Optional auth
+  // Optional auth: sent when set or changed, never read back (the API says only
+  // whether one is stored).
   apiKey?: string;
+  hasApiKey?: boolean;
   // Health check endpoint (relative to base)
   healthPath?: string;
   // Models endpoint (relative to base)
@@ -89,7 +91,7 @@ export const useServersStore = create<ServersState>()((set, get) => ({
         enabled: s.enabled,
         status: 'unknown' as ServerStatus,
         lastChecked: null,
-        apiKey: s.api_key,
+        hasApiKey: Boolean(s.has_api_key),
         healthPath: s.health_path,
         modelsPath: s.models_path,
         createdAt: new Date(s.created_at),
@@ -150,7 +152,7 @@ export const useServersStore = create<ServersState>()((set, get) => ({
         enabled: newServerData.enabled,
         status: 'unknown',
         lastChecked: null,
-        apiKey: newServerData.api_key,
+        hasApiKey: Boolean(newServerData.has_api_key),
         healthPath: newServerData.health_path,
         modelsPath: newServerData.models_path,
         createdAt: new Date(newServerData.created_at),
@@ -207,7 +209,7 @@ export const useServersStore = create<ServersState>()((set, get) => ({
                 endpoint: updatedServerData.endpoint,
                 description: updatedServerData.description || '',
                 enabled: updatedServerData.enabled,
-                apiKey: updatedServerData.api_key,
+                hasApiKey: Boolean(updatedServerData.has_api_key),
                 healthPath: updatedServerData.health_path,
                 modelsPath: updatedServerData.models_path,
                 updatedAt: new Date(updatedServerData.updated_at),
@@ -275,7 +277,6 @@ export const useServersStore = create<ServersState>()((set, get) => ({
       const healthUrl = `${server.endpoint}${server.healthPath || '/health'}`;
       const response = await fetch(healthUrl, {
         method: 'GET',
-        headers: server.apiKey ? { 'Authorization': `Bearer ${server.apiKey}` } : {},
         signal: AbortSignal.timeout(5000),
       });
 

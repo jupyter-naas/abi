@@ -7,7 +7,8 @@ import stat
 import tarfile
 import tempfile
 import zipfile
-from collections.abc import Iterator
+from collections.abc import Collection, Iterator
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 
@@ -442,18 +443,36 @@ class FilesService:
             raise PreviewConversionError("Failed to convert presentation to PDF preview.") from exc
         return PdfPreviewData(content=pdf, filename=output_name)
 
-    def stream_folder_archive(self, path: str) -> tuple[str, Iterator[bytes]]:
+    def tree(self, path: str) -> FileTree:
+        """What an operation on ``path`` reaches: the folder itself and every folder
+        and file below it, or the one file. Empty when nothing is there."""
+        normalized_path = self.normalize_relative_path(path)
+        if self._is_directory(normalized_path):
+            files, dirs = self._collect_directory_tree(normalized_path)
+            return FileTree(path=normalized_path, dirs=tuple(dirs), files=tuple(files))
+        if self._file_exists(normalized_path):
+            return FileTree(path=normalized_path, dirs=(), files=(normalized_path,))
+        return FileTree(path=normalized_path, dirs=(), files=())
+
+    def stream_folder_archive(
+        self, path: str, *, files: Collection[str] | None = None
+    ) -> tuple[str, Iterator[bytes]]:
+        """A zip of the folder ``path``: every file below it, or those of ``files``
+        (listed by ``tree`` and narrowed to what the caller may read) below it."""
         normalized_path = self.normalize_relative_path(path, allow_empty=True)
         if not self._is_directory(normalized_path):
             raise NotFoundError("Folder not found")
 
-        files, _dirs = self._collect_directory_tree(normalized_path)
-        if len(files) > self.max_archive_files:
-            raise ArchiveTooLargeError(file_count=len(files), max_files=self.max_archive_files)
+        root_prefix = f"{normalized_path}/" if normalized_path else ""
+        if files is None:
+            listed, _dirs = self._collect_directory_tree(normalized_path)
+        else:
+            listed = [file for file in files if file.startswith(root_prefix)]
+        if len(listed) > self.max_archive_files:
+            raise ArchiveTooLargeError(file_count=len(listed), max_files=self.max_archive_files)
 
         folder_name = normalized_path.rsplit("/", 1)[-1] if normalized_path else "files"
         archive_filename = f"{folder_name}.zip"
-        root_prefix = f"{normalized_path}/" if normalized_path else ""
 
         def _iter_archive() -> Iterator[bytes]:
             tmp = tempfile.NamedTemporaryFile(delete=False, suffix=".zip")
@@ -463,7 +482,7 @@ class FilesService:
                 with zipfile.ZipFile(
                     tmp_path, mode="w", compression=zipfile.ZIP_DEFLATED
                 ) as zip_file:
-                    for file_path in files:
+                    for file_path in listed:
                         if root_prefix and file_path.startswith(root_prefix):
                             arcname = file_path[len(root_prefix) :]
                         else:
@@ -942,6 +961,33 @@ class FilesService:
                     all_files.append(child)
 
         return all_files, all_dirs
+
+
+@dataclass(frozen=True)
+class FileTree:
+    """A folder and what is below it (``dirs`` begins with the folder itself), or one
+    file: storage paths, as the routes authorize them."""
+
+    path: str
+    dirs: tuple[str, ...]
+    files: tuple[str, ...]
+
+    @property
+    def entries(self) -> tuple[str, ...]:
+        return (*self.dirs, *self.files)
+
+    @property
+    def below(self) -> FileTree:
+        """What is strictly below ``path``."""
+        return FileTree(
+            path=self.path,
+            dirs=tuple(d for d in self.dirs if d != self.path),
+            files=tuple(f for f in self.files if f != self.path),
+        )
+
+    def moved_to(self, new_path: str) -> tuple[str, ...]:
+        """Where each entry lands when ``path`` is renamed ``new_path``."""
+        return tuple(new_path + entry[len(self.path) :] for entry in self.entries)
 
 
 class _ExtractBudget:

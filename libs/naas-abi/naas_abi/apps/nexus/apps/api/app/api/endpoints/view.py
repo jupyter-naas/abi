@@ -16,6 +16,7 @@ from naas_abi.apps.nexus.apps.api.app.services.view.service import (
     ViewNotFoundError,
     ViewService,
     ViewServiceUnavailableError,
+    view_id_of,
 )
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -385,13 +386,17 @@ async def delete_view(
     effective_workspace_id = workspace_id or (payload.workspace_id if payload else None)
     if not effective_workspace_id:
         raise HTTPException(status_code=400, detail="workspace_id is required")
+    # The view deleted is the one authorized: a body may repeat it, never name
+    # another (#904, B6).
+    for named in (payload.uri, payload.id) if payload else ():
+        if named and view_id_of(named) != view_id:
+            raise HTTPException(status_code=400, detail="The body names another view")
     await authz.require(
         "DeleteView", user=current_user, workspace=effective_workspace_id, id=view_id
     )
     service = _get_view_service(request, db)
-    resolved = payload.uri if payload and payload.uri else view_id
     try:
-        return await service.delete_view(resolved, workspace_id=effective_workspace_id)
+        return await service.delete_view(view_id, workspace_id=effective_workspace_id)
     except ViewNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except ViewServiceUnavailableError as exc:
