@@ -71,7 +71,9 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.M_ACCESS_TOKEN }}
           # Nothing in this process runs a build backend (hatchling and its
-          # dependencies), which could read the PAT from its parent.
+          # dependencies), which could read the PAT from its parent. Each
+          # build_command runs `uv lock --no-build`, and its build_command_env
+          # passes this on to it.
           UV_NO_BUILD: "1"
         run: |
           set -euo pipefail
@@ -176,11 +178,13 @@ jobs:
             gh release upload "$tag" "libs/${tag%-v*}"/dist/* --repo "$GITHUB_REPOSITORY" --clobber
           done
 
-  # Uploads what the build job built to PyPI, as the trusted publisher
+  # Uploads what the build job built and the attest job attested to PyPI, as the trusted publisher
   # (workflow release.yml, environment pypi). Its only grant is the OIDC token.
   publish:
     runs-on: ubuntu-latest
-    needs: [release, build]
+    # After attest: PyPI gets no file the GitHub release lacks, or that has no
+    # provenance.
+    needs: [release, build, attest]
     if: needs.release.outputs.released != ''
     environment:
       name: pypi

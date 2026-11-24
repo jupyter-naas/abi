@@ -67,6 +67,9 @@ build_command = """
     uv lock --no-build --upgrade-package "$PACKAGE_NAME"
     git add uv.lock
 """
+# semantic-release runs build_command with a filtered environment: this passes
+# the release step's UV_NO_BUILD=1 on, so uv refuses any build there too.
+build_command_env = ["UV_NO_BUILD"]
 [tool.semantic_release.commit_parser_options]
 path_filters = ["."]
 # scope_prefix = "naas-abi-marketplace-"
