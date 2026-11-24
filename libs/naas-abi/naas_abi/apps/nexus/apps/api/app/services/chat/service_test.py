@@ -18,6 +18,7 @@ from naas_abi.apps.nexus.apps.api.app.services.chat.port import (
 )
 from naas_abi.apps.nexus.apps.api.app.services.chat.service import (
     _SKILLS_HANDOFF_NOTE,
+    AGENT_MEMORY_UNAVAILABLE,
     AGENT_SYSTEM_PROMPTS,
     REGENERATION_DIRECTIVE,
     AgentMemoryUnavailable,
@@ -1717,6 +1718,10 @@ async def test_a_completion_whose_memory_was_not_adopted_runs_no_agent(monkeypat
 
     assert called == []
     assert result.provider_used == "Abi (error)"
+    # Its own message, not a provider-configuration hint.
+    content = result.assistant_content
+    assert content == AGENT_MEMORY_UNAVAILABLE
+    assert "provider configuration" not in content
 
 
 @pytest.mark.asyncio

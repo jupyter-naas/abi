@@ -1484,6 +1484,10 @@ class ChatService:
                 )
                 response_content = self._unwrap_json_content(response_content)
                 provider_used = f"{provider.name} ({provider.model})"
+            except AgentMemoryUnavailable as exc:
+                # The agent did not run: not a provider failure.
+                response_content = str(exc)
+                provider_used = f"{provider.name} (error)"
             except Exception as exc:
                 logging.getLogger(__name__).warning(
                     "Provider %s failed: %s", provider.name, exc, exc_info=True
