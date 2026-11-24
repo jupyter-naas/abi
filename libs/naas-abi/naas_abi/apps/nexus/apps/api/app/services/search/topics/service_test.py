@@ -105,6 +105,23 @@ class TestContract:
         with pytest.raises(GraphQuerySpecError):
             render(template, "results", {"q": "x", "limit": 1, "offset": 0})
 
+    def test_an_iri_with_a_hash_does_not_hide_the_literal(self) -> None:
+        # "#" inside <...> is part of the IRI, not a comment.
+        template = (
+            "SELECT ?uri ?title WHERE { ?uri <http://www.w3.org/2000/01/rdf-schema#label> "
+            '?title FILTER(CONTAINS(?title, "{{ q }}")) }'
+        )
+        assert validate_query(template, "results") == []
+        rendered = render(template, "results", {"q": 'x") } DROP ALL #', "limit": 1, "offset": 0})
+        assert '"x\\") } DROP ALL #"' in rendered
+
+    def test_a_quote_inside_an_iri_opens_no_literal(self) -> None:
+        # "'" inside <...> is part of the IRI: {{ q }} after it stands bare.
+        template = "SELECT ?uri ?title WHERE { ?uri <http://x/it's> ?title FILTER(?title = {{ q }}) }"
+        assert any("{{ q }}" in e for e in validate_query(template, "results"))
+        with pytest.raises(GraphQuerySpecError):
+            render(template, "results", {"q": "?title || true", "limit": 1, "offset": 0})
+
     def test_uri_is_validated(self) -> None:
         with pytest.raises(GraphQuerySpecError):
             render("SELECT ?title WHERE { {{ uri }} ?p ?title }", "header", {"uri": "x> } ; <y"})
