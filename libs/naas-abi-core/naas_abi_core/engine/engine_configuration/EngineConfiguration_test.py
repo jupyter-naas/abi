@@ -348,11 +348,9 @@ def test_a_secret_is_typed_as_the_scalar_holding_it(line, value, expected):
     )
 
     secrets = RenderedSecrets()
-    text = (
-        Environment(finalize=finalize)
-        .from_string(line)
-        .render(secret={"X": secrets.value(value)})
-    )
+    # YAML, not HTML: as the configuration's own environment.
+    env = Environment(finalize=finalize, autoescape=False)  # nosec B701
+    text = env.from_string(line).render(secret={"X": secrets.value(value)})
     assert value not in text or value == ""
     (loaded,) = secrets.load(text).values()
     assert loaded == expected

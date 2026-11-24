@@ -101,7 +101,7 @@ def _store(tmp_path, *, wired: bool) -> TripleStoreService:
             record = iam.store.find_service_account("broad")
             assert record is not None
             iam.attach_policy(policy.id, record.id)
-        store.set_services(IEngine.Services(iam=iam, bus=_Bus()))
+        store.set_services(IEngine.Services(iam=iam, bus=_Bus()))  # type: ignore[arg-type]
     graph = Graph()
     graph.add((URIRef("http://s/x"), URIRef("http://p"), Literal("x")))
     with internal_call():
