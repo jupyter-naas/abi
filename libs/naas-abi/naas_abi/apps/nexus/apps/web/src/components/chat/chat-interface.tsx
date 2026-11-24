@@ -8,6 +8,7 @@ import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { cn } from '@/lib/utils';
+import { pdfObjectUrl } from '@/lib/image-object-url';
 import { useWorkspaceStore, getModelHistory, type AgentType, type Message, type MessageFeedback, type MessageFeedbackDetails, type SidebarSection, type ToolCall } from '@/stores/workspace';
 import { useSurfaceConversation } from '@/stores/chat-thread-selectors';
 import { nextChatUrl } from '@/app/workspace/[workspaceId]/chat/lib/chat-route';
@@ -276,8 +277,8 @@ export function PdfPreviewPanel({ url, onClose, width }: { url: string; onClose:
         }
         const blob = await response.blob();
         if (cancelled) return;
-        const pdfBlob = blob.type.includes('pdf') ? blob : new Blob([blob], { type: 'application/pdf' });
-        objectUrl = URL.createObjectURL(pdfBlob);
+        // Typed as a PDF whatever the host said: never an HTML object URL of this origin.
+        objectUrl = pdfObjectUrl(blob);
         setBlobUrl(objectUrl);
       } catch (err) {
         if (!cancelled) setError(err instanceof Error ? err.message : 'Failed to load PDF');
