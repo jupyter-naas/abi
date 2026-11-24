@@ -217,3 +217,24 @@ def test_the_shared_repository_is_worked_in_as_nexus_for_no_user() -> None:
     repository = AppProjectRepositoryGit(Spy(), "abi/monorepo")  # type: ignore[arg-type]
     assert repository.list_projects("ws-1") == []
     assert seen == [("api", None)]
+
+
+@pytest.mark.asyncio
+async def test_importing_an_app_needs_leave_to_open_it(world) -> None:
+    """#904 C7: CreateAppProject alone copied any module app, one the user may
+    not open included."""
+    from naas_abi.apps.nexus.apps.api.app.services.iam.authz import ModuleScope
+
+    body = {**WS, "app_id": "acme.ops:map"}
+    async with world.as_("member") as http:
+        refused = await http.post(f"{BASE}/import", json=body)
+    world.nexus.allow_scope(
+        "member", ModuleScope("app", "acme.ops", "map"), world.nexus.workspace("org-1", "ws-1")
+    )
+    async with world.as_("member") as http:
+        allowed = await http.post(f"{BASE}/import", json=body)
+        unknown = await http.post(f"{BASE}/import", json={**WS, "app_id": "not-an-app"})
+
+    assert refused.status_code == 403
+    assert allowed.status_code == 404  # may open it: this world has no module app to copy
+    assert unknown.status_code == 404

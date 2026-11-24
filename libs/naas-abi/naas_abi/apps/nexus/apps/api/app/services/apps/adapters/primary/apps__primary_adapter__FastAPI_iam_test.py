@@ -52,6 +52,7 @@ def _world(flags: FeatureFlagsConfig | None, monkeypatch):
     monkeypatch.setattr(access, "remote_app_workspace", the_named_workspace)
     app = FastAPI()
     app.include_router(adapter.router, prefix="/api/apps")
+    app.include_router(adapter.public_router, prefix="/api/apps")
     user = {"id": "member"}
     app.dependency_overrides[get_current_user_required] = lambda: SimpleNamespace(
         id=user["id"], email=f"{user['id']}@example.com"
@@ -317,3 +318,80 @@ async def test_the_listing_hands_out_no_demo_credentials(world, monkeypatch) -> 
     assert listed.status_code == 200
     assert "demo1234" not in listed.text and "demo@acme" not in listed.text
     assert all("demo_password" not in a and "demo_login" not in a for a in listed.json()["apps"])
+
+
+@pytest.fixture
+def pages_sso(world, monkeypatch):
+    """A signing key, and portals of two organizations; ws-1 is org-1's."""
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+    from naas_abi.apps.nexus.apps.api.app.services.apps.pages_sso import PagesSsoPortal
+
+    key = ec.generate_private_key(ec.SECP256R1()).private_bytes(
+        serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()
+    )
+    live = SimpleNamespace(
+        pages_sso_signing_key=key.decode(),
+        pages_sso_expire_seconds=300,
+        pages_sso_portals=[
+            PagesSsoPortal(organization="org-1", hostnames=["portal.one.example"]),
+            PagesSsoPortal(organization="beta", hostnames=["portal.two.example"]),
+        ],
+    )
+    monkeypatch.setattr(adapter, "_live_settings", lambda: live)
+
+    async def organization_of(workspace_id):
+        return {"ws-1": ("org-1", "one"), "ws-2": ("org-1", "one")}.get(workspace_id)
+
+    monkeypatch.setattr(adapter, "workspace_organization", organization_of)
+    return live
+
+
+@pytest.mark.asyncio
+async def test_a_pages_sso_token_is_for_a_portal_of_the_workspaces_organization(
+    world, pages_sso
+) -> None:
+    """#904 C13: anyone with UseApp minted a token for any hostname."""
+    from naas_abi.apps.nexus.apps.api.app.services.apps.pages_sso import verify_pages_sso_token
+
+    async with world.as_("member") as http:
+        own = await http.post(
+            "/api/apps/sso-token", json={"workspace_id": "ws-1", "audience": "Portal.One.Example"}
+        )
+        other_orgs = await http.post(
+            "/api/apps/sso-token", json={"workspace_id": "ws-1", "audience": "portal.two.example"}
+        )
+        unknown = await http.post(
+            "/api/apps/sso-token", json={"workspace_id": "ws-1", "audience": "evil.example"}
+        )
+        jwks = await http.get("/api/apps/pages-sso/jwks.json")
+
+    assert own.status_code == 200, own.text
+    assert other_orgs.status_code == 403 and unknown.status_code == 403
+    token = own.json()["token"]
+    keys = jwks.json()
+    assert all("d" not in key for key in keys["keys"])
+    assert (
+        verify_pages_sso_token(
+            token, jwks=keys, audience="portal.one.example", organization_id="org-1"
+        )
+        == "member@example.com"
+    )
+    assert (
+        verify_pages_sso_token(
+            token, jwks=keys, audience="portal.one.example", organization_id="org-2"
+        )
+        is None
+    )
+
+
+@pytest.mark.asyncio
+async def test_pages_sso_is_off_without_a_signing_key(world, pages_sso) -> None:
+    pages_sso.pages_sso_signing_key = ""
+    async with world.as_("member") as http:
+        minted = await http.post(
+            "/api/apps/sso-token", json={"workspace_id": "ws-1", "audience": "portal.one.example"}
+        )
+        jwks = await http.get("/api/apps/pages-sso/jwks.json")
+    assert minted.status_code == 503
+    assert jwks.status_code == 404

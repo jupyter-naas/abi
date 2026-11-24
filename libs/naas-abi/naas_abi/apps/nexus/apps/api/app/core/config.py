@@ -8,6 +8,7 @@ from typing import Any, Literal
 from naas_abi.apps.nexus.access_config import NexusMigrationConfig, NexusModelsConfig
 from naas_abi.apps.nexus.graph_policy_config import WorkspaceGraphPolicyConfig
 from naas_abi.apps.nexus.maps_seed_config import WorkspaceMapsSeedConfig
+from naas_abi.apps.nexus.pages_sso_config import PagesSsoPortal
 from naas_abi.apps.nexus.user_seed_config import UserSeedConfig
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -599,8 +600,13 @@ class Settings(BaseSettings):
     # Lifetime of a link for opening /app-html apps (Bearer or ?token=): an IAM
     # grant: a longer setting is accepted and clamped to eight hours.
     app_html_access_token_expire_minutes: int = Field(default=60, ge=1, le=24 * 60)
-    # HMAC secret for opening Cloudflare Pages portals from Nexus (empty = off).
-    pages_sso_secret: str = ""
+    # Opening a Pages portal of the workspace's organization from Nexus
+    # (services/apps/pages_sso.py): a P-256 private key in PEM that signs the
+    # tokens (ES256; empty = off; portals verify with /api/apps/pages-sso/jwks.json),
+    # and the portals each organization registers. The HMAC pages_sso_secret
+    # is retired: every portal held it, so any portal could forge tokens.
+    pages_sso_signing_key: str = ""
+    pages_sso_portals: list[PagesSsoPortal] = Field(default_factory=list)
     pages_sso_expire_seconds: int = Field(default=300, ge=30, le=15 * 60)
     # Apps builder: "Submit" sends an app project to its source repository
     # (GitHub owner/name) as a review branch. Off unless both the repo and

@@ -235,12 +235,12 @@ async def check_web_pass(
 
 
 async def _end_remote_app_grants(user_id: str) -> None:
-    """A remote app's grant and a web pass end with the sign-out, on every device;
-    the sign-out itself never fails for them."""
+    """An app's grant (a remote or a bundled app's) and a web pass end with the
+    sign-out, on every device; the sign-out itself never fails for them."""
     try:
-        await links.arevoke_remote_app_links(user_id)
+        await links.arevoke_app_links(user_id)
     except Exception as exc:  # noqa: BLE001 - the session is ended anyway
-        logger.warning(f"Remote app grants of user {user_id} were not ended at logout: {exc}")
+        logger.warning(f"App grants of user {user_id} were not ended at logout: {exc}")
     try:
         await links.arevoke_web_passes(user_id)
     except Exception as exc:  # noqa: BLE001 - the session is ended anyway

@@ -51,6 +51,7 @@ from naas_abi.apps.nexus.apps.api.app.services.apps.projects.preview_token impor
 from naas_abi.apps.nexus.apps.api.app.services.apps.projects.service import (
     AppProjectsService,
 )
+from naas_abi.apps.nexus.apps.api.app.services.apps.scopes import app_scope
 from naas_abi.apps.nexus.apps.api.app.services.iam import authz, placements
 from naas_abi.apps.nexus.apps.api.app.services.iam.guards import declares, guard
 from naas_abi.apps.nexus.apps.api.app.services.view_as.runtime import audited_open
@@ -385,14 +386,24 @@ async def create_project(
     return _project(info)
 
 
-@router.post("/import", response_model=ProjectResponse, dependencies=[declares("CreateAppProject")])
+@router.post(
+    "/import",
+    response_model=ProjectResponse,
+    dependencies=[declares("CreateAppProject"), declares("module:OpenApp")],
+)
 async def import_module_app(
     body: ProjectImportRequest,
     current_user: User = Depends(get_current_user_required),
     service: AppProjectsService = Depends(get_app_projects_service),
 ) -> ProjectResponse:
-    """Duplicate a module app into a new project ("Edit" works like create)."""
+    """Duplicate a module app into a new project ("Edit" works like create): an
+    app the user may open in the workspace (``module:OpenApp``), its browser
+    files alone."""
     await authz.require("CreateAppProject", user=current_user, workspace=body.workspace_id, id="-")
+    scope = app_scope(body.app_id)
+    if scope is None:
+        raise HTTPException(status_code=404, detail=f"Unknown module app: {body.app_id}")
+    await authz.require_scope(scope, user=current_user, workspace=body.workspace_id)
     await placements.place(draft_placement(body.workspace_id))
     info = await _run(
         service.import_module_app,

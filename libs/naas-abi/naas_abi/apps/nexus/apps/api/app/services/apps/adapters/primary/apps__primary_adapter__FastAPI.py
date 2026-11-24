@@ -10,7 +10,8 @@ Routes
 * ``POST   /api/apps/access-token``            — scoped link for ``/app-html/``
 * ``POST   /api/apps/remote-grant``            — open a remote module's app
 * ``POST   /api/apps/remote-grant/revoke``     — end the caller's remote app grants
-* ``POST   /api/apps/sso-token``               — HMAC handshake for a Pages portal
+* ``POST   /api/apps/sso-token``               — ES256 token for a portal of the workspace's organization
+* ``GET    /api/apps/pages-sso/jwks.json``     — the public keys portals verify it with (public)
 
 Discovery mirrors the pattern used by the agents adapter
 (``agents__primary_adapter__FastAPI._get_agent_class_registry``): we walk
@@ -38,12 +39,19 @@ from naas_abi.apps.nexus.apps.api.app.api.endpoints.auth import (
 )
 from naas_abi.apps.nexus.apps.api.app.core import config as nexus_config
 from naas_abi.apps.nexus.apps.api.app.services.apps import links
+from naas_abi.apps.nexus.apps.api.app.services.apps.adapters.secondary.workspace_organization import (  # noqa: E501
+    workspace_organization,
+)
 from naas_abi.apps.nexus.apps.api.app.services.apps.app_html_access import (
     mint_app_html_access_token,
 )
+from naas_abi.apps.nexus.apps.api.app.services.apps.assets import BROWSER_ASSET_SUFFIXES
 from naas_abi.apps.nexus.apps.api.app.services.apps.links import LinkLimitReached
 from naas_abi.apps.nexus.apps.api.app.services.apps.pages_sso import (
     mint_pages_sso_token,
+    normalize_hostname,
+    portal_hostnames,
+    public_jwks,
 )
 from naas_abi.apps.nexus.apps.api.app.services.apps.port import (
     AppInfo,
@@ -68,6 +76,8 @@ from pydantic import BaseModel, Field
 _log = logging.getLogger(__name__)
 
 router = APIRouter(dependencies=[Depends(get_current_user_required)])
+# What anyone may read: the public keys Pages portals verify their tokens with.
+public_router = APIRouter()
 
 
 # ---------------------------------------------------------------------------
@@ -254,24 +264,6 @@ def _scan_apps_catalog() -> tuple[AppInfo, ...]:
     return tuple(catalog)
 
 
-_APP_ASSET_SUFFIXES = {
-    ".css",
-    ".gif",
-    ".html",
-    ".ico",
-    ".jpeg",
-    ".jpg",
-    ".js",
-    ".json",
-    ".mjs",
-    ".png",
-    ".svg",
-    ".webp",
-    ".woff",
-    ".woff2",
-}
-
-
 @lru_cache(maxsize=1)
 def _scan_apps_html_paths() -> dict[str, str]:
     """``_scan_apps_html_assets``: each asset's file."""
@@ -320,7 +312,10 @@ def _scan_apps_html_assets() -> dict[str, tuple[str, str]]:
             if not manifest_path.is_file():
                 continue
             for asset_file in app_dir.rglob("*"):
-                if not asset_file.is_file() or asset_file.suffix.lower() not in _APP_ASSET_SUFFIXES:
+                if (
+                    not asset_file.is_file()
+                    or asset_file.suffix.lower() not in BROWSER_ASSET_SUFFIXES
+                ):
                     continue
                 rel = asset_file.relative_to(app_dir).as_posix()
                 url_key = f"{module_path_url}/{app_dir.name}/{rel}"
@@ -684,22 +679,23 @@ async def create_remote_app_grant(
 async def revoke_remote_app_grants(
     current_user: User = Depends(get_current_user_required),
 ) -> Response:
-    """End every remote app grant of the current user, on every device (a logout
+    """End every app grant of the current user (remote and bundled apps), on every device (a logout
     does too). IAM checks ``iam:RevokeKey`` on each: every user holds it on their
     own keys."""
-    await links.arevoke_remote_app_links(current_user.id)
+    await links.arevoke_app_links(current_user.id)
     return Response(status_code=204)
 
 
 class PagesSsoTokenRequest(BaseModel):
-    """Mint a short-lived HMAC token for a Cloudflare Pages portal."""
+    """Mint a short-lived token for a Pages portal of the workspace's organization."""
 
     workspace_id: str = Field(..., min_length=1, max_length=100)
     audience: str = Field(
         ...,
         min_length=1,
         max_length=255,
-        description="Portal hostname, e.g. portal.example.com",
+        description="Portal hostname, e.g. portal.example.com: one the configuration "
+        "registers to the workspace's organization (pages_sso_portals)",
     )
 
 
@@ -708,6 +704,7 @@ class PagesSsoTokenResponse(BaseModel):
     token_type: str = "bearer"
     expires_in: int
     audience: str
+    organization_id: str
 
 
 @router.post(
@@ -719,21 +716,49 @@ async def create_pages_sso_token(
     body: PagesSsoTokenRequest,
     current_user: User = Depends(get_current_user_required),
 ) -> PagesSsoTokenResponse:
-    """Issue a handshake token so a Pages portal can skip a second login."""
+    """A token so a portal of the workspace's organization skips a second login:
+    for a hostname the configuration registers to that organization, naming it,
+    signed with ES256 (``pages_sso.py``)."""
     await authz.require("UseApp", user=current_user, workspace=body.workspace_id, id="-")
     live = _live_settings()
-    if not live.pages_sso_secret:
+    if not live.pages_sso_signing_key:
         raise HTTPException(status_code=503, detail="Pages SSO is not configured")
+    host = normalize_hostname(body.audience)
+    if host is None:
+        raise HTTPException(status_code=400, detail="audience must be a hostname")
+    organization = await workspace_organization(body.workspace_id)
+    if organization is None or host not in portal_hostnames(
+        live.pages_sso_portals, organization[0], organization[1]
+    ):
+        raise HTTPException(status_code=403, detail="Not a portal of this workspace's organization")
     try:
         token, expires_in = mint_pages_sso_token(
             email=str(current_user.email),
-            audience=body.audience,
-            secret=live.pages_sso_secret,
+            user_id=str(current_user.id),
+            organization_id=organization[0],
+            audience=host,
+            signing_key=live.pages_sso_signing_key,
             expires_seconds=live.pages_sso_expire_seconds,
         )
     except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-    return PagesSsoTokenResponse(token=token, expires_in=expires_in, audience=body.audience.lower())
+        _log.warning("Pages SSO: %s", exc)
+        raise HTTPException(status_code=503, detail="Pages SSO is not configured") from exc
+    return PagesSsoTokenResponse(
+        token=token, expires_in=expires_in, audience=host, organization_id=organization[0]
+    )
+
+
+@public_router.get("/pages-sso/jwks.json")
+async def pages_sso_jwks() -> dict:
+    """The public keys Pages portals verify tokens with: public, as a JWKS is."""
+    key = _live_settings().pages_sso_signing_key
+    if not key:
+        raise HTTPException(status_code=404, detail="Pages SSO is not configured")
+    try:
+        return public_jwks(key)
+    except ValueError as exc:
+        _log.warning("Pages SSO: %s", exc)
+        raise HTTPException(status_code=404, detail="Pages SSO is not configured") from exc
 
 
 @router.get(

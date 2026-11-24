@@ -778,7 +778,7 @@ def test_a_logout_ends_the_users_grants_on_every_device(monkeypatch, forwarded):
     other = f"/app-remote/{_grant(user_id='u-out')}/acme.research/console"
     assert client.get(f"{mine}/").status_code == 200
 
-    assert links.revoke_remote_app_links("u-out") == 2
+    assert links.revoke_app_links("u-out") == 2
 
     for response in (
         client.get(f"{mine}/"),
@@ -1228,7 +1228,7 @@ def test_an_expired_or_unlisted_nexus_credential_still_leaves_the_query(forwarde
     stale_grant = _grant(app="board", user_id="u-stale")
     from naas_abi.apps.nexus.apps.api.app.services.apps import links
 
-    links.revoke_remote_app_links("u-stale")  # it opens nothing now
+    links.revoke_app_links("u-stale")  # it opens nothing now
 
     response = _client().get(
         f"{ROOT}/x?token={expired}&token=abi_pk_aaaaaaaaaaaaaaaa_x"

@@ -27,6 +27,7 @@ from pydantic import BaseModel, ConfigDict, EmailStr, Field, model_validator
 from naas_abi.apps.nexus.access_config import NexusMigrationConfig, NexusModelsConfig
 from naas_abi.apps.nexus.graph_policy_config import WorkspaceGraphPolicyConfig
 from naas_abi.apps.nexus.maps_seed_config import WorkspaceMapsSeedConfig
+from naas_abi.apps.nexus.pages_sso_config import PagesSsoPortal
 from naas_abi.apps.nexus.user_seed_config import UserSeedConfig
 
 
@@ -449,6 +450,13 @@ class NexusConfig(BaseModel):
         for old, new in NEXUS_RENAMED_SETTINGS.items():
             if old in data:
                 data.setdefault(new, data.pop(old))
+        if data.pop("pages_sso_secret", None):
+            logger.warning(
+                "nexus_config: pages_sso_secret is ignored: Pages SSO tokens are signed "
+                "with ES256 now (pages_sso_signing_key, a P-256 private key in PEM), and "
+                "each organization registers its portals (pages_sso_portals). Portals "
+                "verify with /api/apps/pages-sso/jwks.json."
+            )
         dropped = sorted(k for k in NEXUS_REMOVED_LOGIN_SETTINGS if k in data)
         for key in dropped:
             data.pop(key)
@@ -482,7 +490,11 @@ class NexusConfig(BaseModel):
     # encrypted under ``secrets_encryption_key``.
     secrets_encryption_key: str = ""
     secret_key: str = ""
-    pages_sso_secret: str = ""
+    # Pages portals of an organization (services/apps/pages_sso.py): the ES256
+    # key that signs their tokens (PEM; or PAGES_SSO_SIGNING_KEY) and the
+    # hostnames each organization registers.
+    pages_sso_signing_key: str = ""
+    pages_sso_portals: list[PagesSsoPortal] = Field(default_factory=list)
     pages_sso_expire_seconds: int = 300
     email_app_name: str = "NEXUS"
     email_from_address: EmailStr = "no-reply@nexus.example.com"
@@ -570,9 +582,9 @@ def nexus_settings_kwargs(nexus_config: NexusConfig) -> dict[str, Any]:
     for field in _ENV_OVERRIDABLE_NEXUS_FIELDS:
         if field not in nexus_config.model_fields_set:
             settings_kwargs.pop(field, None)
-    # Empty yaml (``pages_sso_secret: ""``) would override ``PAGES_SSO_SECRET``.
-    if not str(settings_kwargs.get("pages_sso_secret") or "").strip():
-        settings_kwargs.pop("pages_sso_secret", None)
+    # Empty yaml (``pages_sso_signing_key: ""``) would override ``PAGES_SSO_SIGNING_KEY``.
+    if not str(settings_kwargs.get("pages_sso_signing_key") or "").strip():
+        settings_kwargs.pop("pages_sso_signing_key", None)
     return settings_kwargs
 
 

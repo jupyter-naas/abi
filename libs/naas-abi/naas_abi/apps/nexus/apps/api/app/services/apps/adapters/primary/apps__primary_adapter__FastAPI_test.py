@@ -176,7 +176,7 @@ def test_a_user_can_end_their_remote_app_grants(monkeypatch: pytest.MonkeyPatch)
         ended.append(user_id)
         return 1
 
-    monkeypatch.setattr(adapter.links, "arevoke_remote_app_links", revoke)
+    monkeypatch.setattr(adapter.links, "arevoke_app_links", revoke)
 
     answer = asyncio.run(adapter.revoke_remote_app_grants(SimpleNamespace(id="u-1")))
 

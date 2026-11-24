@@ -70,6 +70,9 @@ PUBLIC_ROUTES: dict[tuple[str, str], str] = {
         for method in ("GET", "HEAD")
     },
     ("GET", "/provider-logos/{provider_id}"): "static provider logos",
+    ("GET", "/api/apps/pages-sso/jwks.json"): (
+        "the public keys Pages portals verify their tokens with (a JWKS is public)"
+    ),
     **{
         (method, "/idp/{path:path}"): (
             "the built-in identity provider's pages and endpoints (a login has no user yet)"

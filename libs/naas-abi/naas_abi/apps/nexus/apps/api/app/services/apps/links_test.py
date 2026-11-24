@@ -129,3 +129,27 @@ def test_an_iam_refusal_is_a_403_not_a_server_error():
 
     status, _ = _resolve_exception_mapping(PermissionDeniedError("iam:CreateKey", "k"))
     assert status == 403
+
+
+def test_a_sign_out_ends_every_app_grant_of_its_user(ada, engine_iam):
+    """A bundled app's grant now calls its app's API as its user: like a remote
+    app's grant, it ends with the sign-out. The web pass and preview links are
+    the sign-out's and the editor's to end."""
+    from naas_abi.apps.nexus.apps.api.app.services.apps.app_html_access import (
+        mint_app_html_access_token,
+    )
+    from naas_abi.apps.nexus.apps.api.app.services.apps.remote.grant import (
+        mint_remote_app_grant,
+    )
+
+    bundled, _ = mint_app_html_access_token(user_id=ada.id, path_prefix="/app-html/acme/ops/b/")
+    remote = mint_remote_app_grant(user_id=ada.id, module_id="acme", app="console")
+    web_pass, _ = links.mint_link(
+        user_id=ada.id, audience=APP_AUDIENCE, resource=links.WEB_PASS, minutes=10
+    )
+
+    assert links.revoke_app_links(ada.id) == 2
+
+    assert links.open_link(bundled, APP_AUDIENCE) is None
+    assert links.open_link(remote, APP_AUDIENCE) is None
+    assert links.open_link(web_pass, APP_AUDIENCE) is not None

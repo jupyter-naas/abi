@@ -83,10 +83,13 @@ def test_web_pass_keeps_apart_from_app_links(ada):
     assert app_html_access.validate_app_html_jwt(value, page) is False
     assert read_remote_app_grant(value) is None
 
-    # Ending remote app grants leaves the pass, and ending passes leaves the app link.
-    assert links.revoke_remote_app_links(ada.id) == 0
+    # Ending passes leaves the app link, and ending app grants leaves the pass.
     assert links.revoke_web_passes(ada.id) == 1
     assert links.open_link(app_link, APP_AUDIENCE) is not None
+    value, _ = asyncio.run(mint_web_pass(ada.id))
+    assert links.revoke_app_links(ada.id) == 1
+    assert links.open_link(app_link, APP_AUDIENCE) is None
+    assert asyncio.run(read_web_pass(value)) is not None
 
 
 def test_web_pass_route_keeps_passes_for_signed_in_sessions_only(ada):
