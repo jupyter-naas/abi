@@ -61,7 +61,7 @@ def test_run_terminal_waits_for_the_users_confirmation(monkeypatch) -> None:
 
     sent: list[tuple[str, dict]] = []
     monkeypatch.setattr(
-        mod, "_call", lambda name, payload: sent.append((name, payload)) or {"ok": True}
+        mod, "_call", lambda name, payload: _record(sent, (name, payload))
     )
     store = PendingConfirmations()
     ctx = contextvars.copy_context()
@@ -86,9 +86,7 @@ def test_run_terminal_is_refused_where_nobody_can_confirm(monkeypatch) -> None:
     from naas_abi_core.services.agent.tools import workspace_tools as mod
 
     sent: list[str] = []
-    monkeypatch.setattr(
-        mod, "_call", lambda name, payload: sent.append(name) or {"ok": True}
-    )
+    monkeypatch.setattr(mod, "_call", lambda name, payload: _record(sent, name))
 
     out = contextvars.Context().run(_tools()["run_terminal"].invoke, {"command": "ls"})
 
@@ -104,7 +102,7 @@ def test_write_file_asks_only_outside_the_project(monkeypatch) -> None:
 
     sent: list[str] = []
     monkeypatch.setattr(
-        mod, "_call", lambda name, payload: sent.append(payload["path"]) or {"ok": True}
+        mod, "_call", lambda name, payload: _record(sent, payload["path"])
     )
     write = _tools()["write_file"]
 
@@ -117,3 +115,8 @@ def test_write_file_asks_only_outside_the_project(monkeypatch) -> None:
         assert out["needs_confirmation"] is True, path
     assert not outside_project_root("a/../b")
     assert sent == ["src/a.py"]
+
+
+def _record(sent: list, item: object) -> dict:
+    sent.append(item)
+    return {"ok": True}

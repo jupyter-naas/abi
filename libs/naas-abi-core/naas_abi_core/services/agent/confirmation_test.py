@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextvars
 import time
+from typing import Any
 
 import pytest
 from langchain_core.tools import tool
@@ -63,7 +64,9 @@ def test_a_guarded_tool_changes_nothing_until_confirmed() -> None:
     assert view["arguments"] == {"member": "bob", "role": "admin"}
     assert channel.drain() == []
 
-    result = run_confirmation(out["confirmation_id"], user_id="u1", approve=True, store=store)
+    result = run_confirmation(
+        out["confirmation_id"], user_id="u1", approve=True, store=store
+    )
 
     assert calls == [{"member": "bob", "role": "admin"}]
     assert result["status"] == "done"
@@ -79,7 +82,9 @@ def test_a_confirmed_call_runs_once() -> None:
 
     run_confirmation(out["confirmation_id"], user_id="u1", approve=True, store=store)
     with pytest.raises(ConfirmationNotFound):
-        run_confirmation(out["confirmation_id"], user_id="u1", approve=True, store=store)
+        run_confirmation(
+            out["confirmation_id"], user_id="u1", approve=True, store=store
+        )
     assert len(calls) == 1
 
 
@@ -90,12 +95,16 @@ def test_a_declined_call_never_runs() -> None:
     ctx, _ = _bound(store)
     out = ctx.run(set_role.invoke, {"member": "bob"})
 
-    result = run_confirmation(out["confirmation_id"], user_id="u1", approve=False, store=store)
+    result = run_confirmation(
+        out["confirmation_id"], user_id="u1", approve=False, store=store
+    )
 
     assert result["status"] == "declined"
     assert calls == []
     with pytest.raises(ConfirmationNotFound):
-        run_confirmation(out["confirmation_id"], user_id="u1", approve=True, store=store)
+        run_confirmation(
+            out["confirmation_id"], user_id="u1", approve=True, store=store
+        )
 
 
 def test_only_the_user_of_the_turn_confirms() -> None:
@@ -106,7 +115,9 @@ def test_only_the_user_of_the_turn_confirms() -> None:
     out = ctx.run(set_role.invoke, {"member": "bob"})
 
     with pytest.raises(ConfirmationNotFound):
-        run_confirmation(out["confirmation_id"], user_id="u2", approve=True, store=store)
+        run_confirmation(
+            out["confirmation_id"], user_id="u2", approve=True, store=store
+        )
     assert calls == []
     # Still pending for its own user.
     run_confirmation(out["confirmation_id"], user_id="u1", approve=True, store=store)
@@ -122,7 +133,9 @@ def test_an_expired_confirmation_is_gone() -> None:
     time.sleep(0.02)
 
     with pytest.raises(ConfirmationNotFound):
-        run_confirmation(out["confirmation_id"], user_id="u1", approve=True, store=store)
+        run_confirmation(
+            out["confirmation_id"], user_id="u1", approve=True, store=store
+        )
     assert calls == []
 
 
@@ -142,7 +155,11 @@ def test_the_confirmed_call_runs_as_the_turn_that_asked() -> None:
 
     # The approving request runs in a context of its own.
     contextvars.Context().run(
-        run_confirmation, out["confirmation_id"], user_id="u1", approve=True, store=store
+        run_confirmation,
+        out["confirmation_id"],
+        user_id="u1",
+        approve=True,
+        store=store,
     )
     assert seen == ["u1"]
 
@@ -162,7 +179,9 @@ def test_when_false_runs_without_asking() -> None:
     calls: list[str] = []
 
     @tool
-    @needs_confirmation(lambda path: f"Write {path}", when=lambda path: path.startswith("/"))
+    @needs_confirmation(
+        lambda path: f"Write {path}", when=lambda path: path.startswith("/")
+    )
     def write(path: str) -> str:
         """Write a file."""
         calls.append(path)
@@ -179,7 +198,7 @@ def test_confirmations_granted_runs_directly() -> None:
     calls: list[dict] = []
     set_role = _make_tool(calls)
 
-    def _run() -> object:
+    def _run() -> Any:
         with confirmations_granted():
             return set_role.invoke({"member": "bob"})
 
@@ -197,7 +216,9 @@ def test_the_next_turn_hears_what_the_user_decided() -> None:
     second = ctx.run(set_role.invoke, {"member": "eve", "role": "admin"})
 
     run_confirmation(first["confirmation_id"], user_id="u1", approve=True, store=store)
-    run_confirmation(second["confirmation_id"], user_id="u1", approve=False, store=store)
+    run_confirmation(
+        second["confirmation_id"], user_id="u1", approve=False, store=store
+    )
 
     assert store.take_resolutions("t1", user_id="u2") == []
     notes = store.take_resolutions("t1", user_id="u1")
@@ -219,7 +240,9 @@ def test_a_failing_confirmed_call_reports_a_failure() -> None:
     ctx, _ = _bound(store)
     out = ctx.run(explode.invoke, {})
 
-    result = run_confirmation(out["confirmation_id"], user_id="u1", approve=True, store=store)
+    result = run_confirmation(
+        out["confirmation_id"], user_id="u1", approve=True, store=store
+    )
     assert result["status"] == "failed"
     assert "postgres" not in str(result)
 
@@ -239,6 +262,7 @@ def test_turn_trust_is_read_from_the_turn() -> None:
     def _run() -> bool:
         agent_turn_trust.set(trust)
         trust.add(["https://a.example/"])
-        return agent_turn_trust.get().trusts("https://a.example/")
+        bound = agent_turn_trust.get()
+        return bound is not None and bound.trusts("https://a.example/")
 
     assert contextvars.Context().run(_run)
