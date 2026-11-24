@@ -81,7 +81,9 @@ def parts(monkeypatch):
     monkeypatch.setattr(EngineJobLoader, "start", found.start_jobs)
     monkeypatch.setattr(EngineJobLoader, "stop", found.stop_jobs)
     monkeypatch.setattr(EngineNATSLoader, "expose_services", found.expose)
-    monkeypatch.setattr(EngineNATSLoader, "expose_overflow", lambda self, primaries: [])
+    monkeypatch.setattr(
+        EngineNATSLoader, "expose_overflow", lambda self, primaries, services=None: []
+    )
     monkeypatch.setattr(
         "naas_abi_core.engine.nats_runtime.run_coro",
         lambda coro, *a, **k: __import__("asyncio").run(coro),

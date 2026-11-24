@@ -335,7 +335,7 @@ class Engine(IEngine):
             # The sessions they serve carry this engine's id, as its lease does.
             with owned_by(self.__instance_id):
                 primaries = nats_loader.expose_services(self.__services)
-                primaries += nats_loader.expose_overflow(primaries)
+                primaries += nats_loader.expose_overflow(primaries, self.__services)
                 primaries += nats_loader.expose_auth_callout(self.__services)
             self.__nats_primary_adapters = primaries
             self.__keep_engine_key()

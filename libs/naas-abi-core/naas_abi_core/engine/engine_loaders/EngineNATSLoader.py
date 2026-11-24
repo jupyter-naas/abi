@@ -150,12 +150,16 @@ class EngineNATSLoader:
                 self._verifier = nats_verifier(self.__configuration.nats.nats_url)
         return self._verifier
 
-    def expose_overflow(self, primaries: list[object]) -> list[object]:
+    def expose_overflow(
+        self, primaries: list[object], services: IEngine.Services | None = None
+    ) -> list[object]:
         """Start this process's RPC overflow host when it exposes primaries.
 
         Replies above the broker limit are parked there and uploaded requests
         read from there. Returns the
-        started host, stopped at shutdown with the primaries.
+        started host, stopped at shutdown with the primaries. ``services``:
+        their IAM names the engine's account, the one host whose host tokens
+        the overflow host takes.
         """
         nats_config = self.__configuration.nats
         if nats_config is None or not primaries or not nats_config.rpc_overflow.enabled:
@@ -163,7 +167,9 @@ class EngineNATSLoader:
         from naas_abi_core.engine import nats_overflow
 
         options = nats_config.rpc_overflow.model_dump(exclude={"enabled"})
-        host = nats_overflow.OverflowHost(self.verifier(), **options)
+        host = nats_overflow.OverflowHost(
+            self.verifier(), own_host=_engine_host(services), **options
+        )
         nc = nats_runtime.get_connection(nats_config.nats_url)
         try:
             nats_runtime.run_coro(host.start(nc))
@@ -502,3 +508,28 @@ class EngineNATSLoader:
             started.append(primary_models)
 
         return started
+
+
+def _engine_host(services: IEngine.Services | None):
+    """The subject token of the engine's account, read from IAM once."""
+    found: list[str] = []
+
+    def own_host() -> str | None:
+        if found:
+            return found[0]
+        if services is None or not services.iam_available():
+            return None
+        from naas_abi_core.engine.call_context import as_service_account
+        from naas_abi_core.services.iam.modules import subject_token
+
+        try:
+            with as_service_account("engine"):
+                account = services.iam.find_service_account("engine")
+        except Exception:  # noqa: BLE001 - IAM not ready: no host token yet
+            return None
+        if account is None:
+            return None
+        found.append(subject_token(account.id))
+        return found[0]
+
+    return own_host
