@@ -56,7 +56,8 @@ const DATA_ROOTS = new Set(['storage', 'node_modules']);
  * any signed-in user read other workspaces' images past IAM (#904, G7).
  */
 function isAssetPath(resolved: string, repoRoot: string): boolean {
-  const parts = path.relative(path.resolve(repoRoot), resolved).split(path.sep);
+  // Lower-cased: a case-insensitive file system (macOS) opens `Storage/` as `storage/`.
+  const parts = path.relative(path.resolve(repoRoot), resolved).toLowerCase().split(path.sep);
   const dirs = parts.slice(0, -1);
   if (!dirs.length || DATA_ROOTS.has(dirs[0])) return false;
   if (dirs.some(dir => dir.startsWith('.'))) return false;
@@ -93,8 +94,9 @@ export function resolveLocalImageFile(url: string, repoRoot = findRepoRoot()): s
   if (!IMAGE_EXT.has(path.extname(resolved).toLowerCase())) return null;
   if (!existsSync(resolved)) return null;
   // A link inside an asset folder must not lead out of one.
-  const real = realpathSync(resolved);
-  const realRoot = realpathSync(repoRoot);
+  // `.native` gives the case the file system stores, not the case asked for.
+  const real = realpathSync.native(resolved);
+  const realRoot = realpathSync.native(repoRoot);
   if (!underRoot(real, realRoot) || !isAssetPath(real, realRoot)) return null;
   return resolved;
 }

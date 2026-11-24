@@ -15,6 +15,9 @@ describe('resolveLocalImageFile', () => {
   for (const dir of [
     ['storage', 'datastore', 'ws1'],
     ['storage', 'datastore', 'assets'],
+    ['Storage', 'datastore', 'assets'],
+    ['STORAGE', 'datastore', 'assets'],
+    ['src', 'mod', '.Git', 'assets'],
     ['src', 'mod', 'data'],
     ['src', 'mod', 'public'],
   ]) {
@@ -35,6 +38,10 @@ describe('resolveLocalImageFile', () => {
     assert.equal(resolveLocalImageFile('storage/datastore/ws1/x.png', root), null);
     assert.equal(resolveLocalImageFile('storage/datastore/assets/x.png', root), null);
     assert.equal(resolveLocalImageFile('src/mod/data/x.png', root), null);
+    // A case-insensitive file system (macOS) opens Storage/ as storage/: no case gets past.
+    assert.equal(resolveLocalImageFile('Storage/datastore/assets/x.png', root), null);
+    assert.equal(resolveLocalImageFile('STORAGE/datastore/assets/x.png', root), null);
+    assert.equal(resolveLocalImageFile('src/mod/.Git/assets/x.png', root), null);
     assert.equal(
       resolveLocalImageFile(pathToFileURL(path.join(root, 'storage', 'datastore', 'ws1', 'x.png')).href, root),
       null,
