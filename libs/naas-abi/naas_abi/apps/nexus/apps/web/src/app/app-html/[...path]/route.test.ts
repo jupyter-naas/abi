@@ -186,3 +186,76 @@ describe('app-html proxy and streamed bodies', () => {
     expect(await res.text()).toBe('decoded');
   });
 });
+
+describe('app-html proxy reaches /app-html/ and nothing else (#904 G5)', () => {
+  it.each([
+    [['..%2Fapi%2Fauth%2Fme']],
+    [['../api/auth/me']],
+    [['..', 'api', 'auth', 'me']],
+    [['some', '.', 'index.html']],
+    [['some', 'a\\..\\b']],
+    [['some', '%2e%2e', 'x']],
+    [['some', '']],
+  ])('refuses %j without asking the upstream', async (path) => {
+    const fetchMock = stubFetch();
+    const request = new NextRequest('https://nexus.example/app-html/x', { method: 'POST', body: '{}' });
+
+    const res = await POST(request, { params: { path } });
+
+    expect(res.status).toBe(400);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('keeps the path of an ordinary file below /app-html/, segments encoded', async () => {
+    const fetchMock = stubFetch();
+    const request = new NextRequest('https://nexus.example/app-html/some/module/console/a%20b.html?q=1');
+
+    await GET(request, { params: { path: ['some', 'module', 'console', 'a b.html'] } });
+
+    expect(new URL(upstreamCall(fetchMock).url).pathname).toBe('/app-html/some/module/console/a%20b.html');
+  });
+
+  it('forwards the fetch metadata and never the cookies of the web origin', async () => {
+    const fetchMock = stubFetch();
+    const request = new NextRequest('https://nexus.example/app-html/some/module/console/index.html?token=jwt', {
+      headers: {
+        cookie: 'nexus_session=secret; abi_app_html_token=planted',
+        'sec-fetch-site': 'cross-site',
+        'sec-fetch-mode': 'navigate',
+        'sec-fetch-dest': 'document',
+      },
+    });
+
+    await GET(request, params);
+
+    const headers = new Headers(upstreamCall(fetchMock).init.headers);
+    expect(headers.has('cookie')).toBe(false);
+    expect(headers.get('sec-fetch-site')).toBe('cross-site');
+    expect(headers.get('sec-fetch-mode')).toBe('navigate');
+    expect(headers.get('sec-fetch-dest')).toBe('document');
+    expect(headers.get('authorization')).toBe('Bearer jwt');
+  });
+
+  it('takes no credential from a cookie', async () => {
+    const fetchMock = stubFetch();
+    const request = new NextRequest('https://nexus.example/app-html/some/module/console/index.html', {
+      headers: { cookie: 'abi_app_html_token=planted' },
+    });
+
+    await GET(request, params);
+
+    expect(new Headers(upstreamCall(fetchMock).init.headers).has('authorization')).toBe(false);
+  });
+
+  it('sends a bundled app link to its grant URL on the API origin', async () => {
+    vi.stubEnv('NEXUS_API_URL', 'https://api.nexus.example');
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response(null, { status: 307, headers: { location: '/app-module/g/some/module/console/index.html' } })),
+    );
+
+    const res = await GET(new NextRequest('https://nexus.example/app-html/some/module/console/index.html?token=jwt'), params);
+
+    expect(res.headers.get('location')).toBe('https://api.nexus.example/app-module/g/some/module/console/index.html');
+  });
+});

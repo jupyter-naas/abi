@@ -1,10 +1,13 @@
 /**
- * Bundled Nexus apps are served from /app-html/ on the API (proxied
- * same-origin via Caddy). Access requires a real credential — never the
- * shared ABI_API_KEY in the browser:
- *   - logged-in session: mint a scoped JWT via POST /apps/access-token
- *   - email share links: include ``?token=<scoped-jwt>``
- *   - follow-up requests: HttpOnly ``abi_app_html_token`` cookie
+ * Apps of modules never run on this origin. Each opens on the API origin,
+ * sandboxed (an opaque origin: no cookie, no storage, no authority of any
+ * origin), under a grant in its URL path:
+ *   - a bundled app (``/app-html/<module>/<app>/…`` in the catalog): the page
+ *     asks POST /apps/access-token and frames ``<apiBase>/app-module/<grant>/…``
+ *     with ``?workspace=<id>``; the app's page sends the grant to the API paths
+ *     its manifest declares;
+ *   - a remote module's app (``/app-html/remote/…``): POST /apps/remote-grant,
+ *     then ``<apiBase>/app-remote/<grant>/…``.
  */
 
 export function isBundledAppHtmlUrl(url: string): boolean {
@@ -85,25 +88,59 @@ export function withRemoteAppWorkspace(url: string, workspaceId: string): string
   return `${withoutHash}${join}workspace_id=${encodeURIComponent(workspaceId)}${hash}`;
 }
 
-/** Same flags as the API's CSP sandbox: no allow-same-origin for module code. */
-export const REMOTE_APP_SANDBOX = 'allow-scripts allow-forms allow-popups allow-downloads';
-const APP_HTML_SANDBOX =
+/**
+ * Same flags as the API's CSP sandbox: no allow-same-origin (the page would run
+ * with an origin's authority) and no allow-popups-to-escape-sandbox.
+ */
+export const MODULE_APP_SANDBOX = 'allow-scripts allow-forms allow-popups allow-downloads';
+export const REMOTE_APP_SANDBOX = MODULE_APP_SANDBOX;
+/** A site of its own (a portal): it keeps its own origin, its cookies and storage. */
+const EXTERNAL_APP_SANDBOX =
   'allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox allow-presentation allow-downloads';
 
-/** The iframe sandbox for an app: remote module apps never share this origin. */
-export function appIframeSandbox(url: string): string {
-  return remoteAppParts(url) ? REMOTE_APP_SANDBOX : APP_HTML_SANDBOX;
+function isOnOrigin(url: string, origin: string | null): boolean {
+  if (!url.startsWith('http://') && !url.startsWith('https://')) return true; // relative: this origin
+  if (!origin) return false;
+  try {
+    return new URL(url).origin === origin;
+  } catch {
+    return true;
+  }
 }
 
-/** Attach ``?token=`` (preserving existing query) for same-origin app HTML. */
-export function withAppHtmlAccessToken(url: string, token: string): string {
-  if (!url || !token) return url;
-  const path = toAppHtmlPath(url) ?? url;
-  const hashIndex = path.indexOf('#');
-  const withoutHash = hashIndex >= 0 ? path.slice(0, hashIndex) : path;
-  const hash = hashIndex >= 0 ? path.slice(hashIndex) : '';
-  const join = withoutHash.includes('?') ? '&' : '?';
-  return `${withoutHash}${join}token=${encodeURIComponent(token)}${hash}`;
+/**
+ * The iframe sandbox for an app: a module's app (bundled or remote), and
+ * anything on this origin, never gets allow-same-origin.
+ */
+export function appIframeSandbox(
+  url: string,
+  origin: string | null = typeof window !== 'undefined' ? window.location.origin : null,
+): string {
+  if (isBundledAppHtmlUrl(url) || isOnOrigin(url, origin)) return MODULE_APP_SANDBOX;
+  return EXTERNAL_APP_SANDBOX;
+}
+
+/**
+ * Where a bundled app opens: ``<apiBase><grantPath>`` (``/app-module/<grant>/…/``,
+ * from POST /apps/access-token) and the catalog URL's file below its folder
+ * (``pathPrefix``, ``/app-html/<module>/<app>/``), with ``?workspace=``.
+ */
+export function moduleAppGrantUrl(
+  apiBase: string,
+  grantPath: string,
+  pathPrefix: string,
+  url: string,
+  workspaceId: string,
+): string {
+  const path = toAppHtmlPath(url) ?? '';
+  const rest = path.startsWith(pathPrefix) ? path.slice(pathPrefix.length) : '';
+  const hashIndex = rest.indexOf('#');
+  const withoutHash = hashIndex >= 0 ? rest.slice(0, hashIndex) : rest;
+  const hash = hashIndex >= 0 ? rest.slice(hashIndex) : '';
+  const workspace = workspaceId
+    ? `${withoutHash.includes('?') ? '&' : '?'}workspace=${encodeURIComponent(workspaceId)}`
+    : '';
+  return `${apiBase.replace(/\/+$/, '')}${grantPath}${withoutHash.replace(/^\/+/, '')}${workspace}${hash}`;
 }
 
 /**

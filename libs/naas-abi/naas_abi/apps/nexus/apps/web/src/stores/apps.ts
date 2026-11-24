@@ -13,8 +13,6 @@ export interface AppItem {
   url?: string | null;
   avatar_url?: string | null;
   icon_emoji?: string | null;
-  demo_login?: string | null;
-  demo_password?: string | null;
   version?: string | null;
   author?: string | null;
   license?: string | null;

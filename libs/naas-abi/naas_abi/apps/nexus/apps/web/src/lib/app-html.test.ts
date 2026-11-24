@@ -2,11 +2,12 @@ import { describe, expect, it } from 'vitest';
 import {
   appIframeSandbox,
   isBundledAppHtmlUrl,
+  MODULE_APP_SANDBOX,
+  moduleAppGrantUrl,
   REMOTE_APP_SANDBOX,
   remoteAppGrantUrl,
   remoteAppParts,
   pagesSsoAudience,
-  withAppHtmlAccessToken,
   withPagesSsoToken,
   withRemoteAppWorkspace,
   remoteGrantRenewDelayMs,
@@ -21,18 +22,23 @@ describe('app-html helpers', () => {
     expect(isBundledAppHtmlUrl('/workspace/primary/apps')).toBe(false);
   });
 
-  it('appends token without dropping existing query params', () => {
+  it('opens a bundled app at its grant URL on the API origin, with its workspace', () => {
     expect(
-      withAppHtmlAccessToken(
-        '/app-html/report/counter_uas/map/?report_date=2026-07-26',
-        'abc.def',
+      moduleAppGrantUrl(
+        'https://api.example.com/',
+        '/app-module/g/acme/people/people/',
+        '/app-html/acme/people/people/',
+        '/app-html/acme/people/people/web/index.html?x=1#/search',
+        'ws 1',
       ),
-    ).toBe(
-      '/app-html/report/counter_uas/map/?report_date=2026-07-26&token=abc.def',
-    );
+    ).toBe('https://api.example.com/app-module/g/acme/people/people/web/index.html?x=1&workspace=ws%201#/search');
     expect(
-      withAppHtmlAccessToken('/app-html/report/counter_uas/dashboard/', 'tok'),
-    ).toBe('/app-html/report/counter_uas/dashboard/?token=tok');
+      moduleAppGrantUrl('https://api.example.com', '/app-module/g/a/b/', '/app-html/a/b/', '/app-html/a/b/', 'ws'),
+    ).toBe('https://api.example.com/app-module/g/a/b/?workspace=ws');
+    // A catalog URL outside the app's folder opens its root.
+    expect(
+      moduleAppGrantUrl('https://api.example.com', '/app-module/g/a/b/', '/app-html/a/b/', '/app-html/c/d/x.html', ''),
+    ).toBe('https://api.example.com/app-module/g/a/b/');
   });
 
   it('derives Pages SSO audience from an absolute portal URL', () => {
@@ -88,13 +94,26 @@ describe('app-html helpers', () => {
     );
   });
 
-  it('never frames a remote module app with allow-same-origin', () => {
+  it('never frames a module app, remote or bundled, with allow-same-origin', () => {
     const remote = appIframeSandbox('/app-html/remote/acme/console/index.html');
     expect(remote).toBe(REMOTE_APP_SANDBOX);
-    expect(remote).not.toContain('allow-same-origin');
-    expect(appIframeSandbox('/app-html/report/counter_uas/dashboard/')).toContain(
-      'allow-same-origin',
-    );
+    for (const url of [
+      '/app-html/m/a/',
+      '/app-html/report/counter_uas/dashboard/',
+      'https://nexus.example/app-html/m/a/index.html',
+    ]) {
+      const sandbox = appIframeSandbox(url);
+      expect(sandbox).toBe(MODULE_APP_SANDBOX);
+      expect(sandbox).not.toContain('allow-same-origin');
+      expect(sandbox).not.toContain('allow-popups-to-escape-sandbox');
+    }
+  });
+
+  it('frames no page of the Nexus origin with allow-same-origin either', () => {
+    expect(appIframeSandbox('/workspace/ws/settings', 'https://nexus.example')).toBe(MODULE_APP_SANDBOX);
+    expect(appIframeSandbox('https://nexus.example/x', 'https://nexus.example')).toBe(MODULE_APP_SANDBOX);
+    // A site of its own keeps its own origin (its cookies, its storage).
+    expect(appIframeSandbox('https://portal.example.com/', 'https://nexus.example')).toContain('allow-same-origin');
   });
 });
 

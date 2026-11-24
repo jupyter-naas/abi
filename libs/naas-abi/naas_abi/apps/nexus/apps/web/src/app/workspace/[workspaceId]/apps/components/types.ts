@@ -44,8 +44,6 @@ export interface AppInfo {
   url?: string | null;
   avatar_url?: string | null;
   icon_emoji?: string | null;
-  demo_login?: string | null;
-  demo_password?: string | null;
   version?: string | null;
   author?: string | null;
   license?: string | null;
@@ -92,8 +90,6 @@ export interface AppRecord {
   keywords: string[];
   avatarUrl: string | null;
   iconEmoji: string | null;
-  demoLogin: string | null;
-  demoPassword: string | null;
   /** Original payload, kept for the metadata panel. Null for external apps. */
   app: AppInfo | null;
 }
@@ -122,8 +118,6 @@ export function toRecord(app: AppInfo): AppRecord {
     keywords: app.keywords ?? [],
     avatarUrl: app.avatar_url ?? null,
     iconEmoji: app.icon_emoji ?? null,
-    demoLogin: app.demo_login ?? null,
-    demoPassword: app.demo_password ?? null,
     app,
   };
 }
@@ -146,8 +140,6 @@ export function toTenantRecord(app: TenantApp): AppRecord {
     keywords: [],
     avatarUrl: null,
     iconEmoji: app.icon_emoji ?? null,
-    demoLogin: null,
-    demoPassword: null,
     app: null,
   };
 }
@@ -163,8 +155,6 @@ export function recordToOpenModule(record: AppRecord): OpenAppModule {
     icon_emoji: record.iconEmoji,
     category: record.category,
     app_url: record.url,
-    demo_login: record.demoLogin,
-    demo_password: record.demoPassword,
     maintainer: record.maintainer,
     tier: record.tier,
     version: record.version,

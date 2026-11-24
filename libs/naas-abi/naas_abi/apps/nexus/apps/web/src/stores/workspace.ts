@@ -241,8 +241,6 @@ export interface OpenAppModule {
   icon_emoji?: string | null;
   category: string;
   app_url?: string | null;
-  demo_login?: string | null;
-  demo_password?: string | null;
   maintainer?: string | null;
   tier?: string | null;
   version?: string | null;

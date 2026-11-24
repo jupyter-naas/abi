@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState, type MouseEvent } from 'react';
 import { createPortal } from 'react-dom';
 import {
-  LayoutGrid, ArrowLeft, ExternalLink, Info, KeyRound, Copy, Check, Tag,
+  LayoutGrid, ArrowLeft, ExternalLink, Info, Tag,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { useWorkspaceStore, OpenAppModule } from '@/stores/workspace';
@@ -27,32 +27,6 @@ const CATEGORY_COLORS: Record<string, string> = {
   ai:          'bg-blue-500/10 text-blue-500',
   core:        'bg-workspace-accent/10 text-workspace-accent',
 };
-
-function CopyButton({ value, secret }: { value: string; secret?: boolean }) {
-  const [copied, setCopied] = useState(false);
-  const [revealed, setRevealed] = useState(false);
-  const handleCopy = () => {
-    void navigator.clipboard.writeText(value).then(() => {
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
-    });
-  };
-  return (
-    <div className="flex items-center gap-1 border bg-muted/20 px-2 py-1 rounded">
-      <span className={cn('flex-1 font-mono text-xs truncate', secret && !revealed && 'tracking-widest')}>
-        {secret && !revealed ? '••••••••' : value}
-      </span>
-      {secret && (
-        <button onClick={() => setRevealed(v => !v)} className="text-xs text-muted-foreground hover:text-foreground px-1">
-          {revealed ? 'hide' : 'show'}
-        </button>
-      )}
-      <button onClick={handleCopy} className="p-0.5 text-muted-foreground hover:text-foreground">
-        {copied ? <Check size={11} className="text-emerald-500" /> : <Copy size={11} />}
-      </button>
-    </div>
-  );
-}
 
 function MetaRow({ label, value }: { label: string; value: string }) {
   return (
@@ -97,27 +71,6 @@ function AppDetailView({ mod, onBack }: { mod: OpenAppModule; onBack: () => void
               <Info size={10} /> About
             </p>
             <p className="text-xs text-muted-foreground leading-relaxed">{mod.description}</p>
-          </div>
-        )}
-
-        {/* Demo credentials */}
-        {(mod.demo_login || mod.demo_password) && (
-          <div className="border border-workspace-accent/20 bg-workspace-accent/5 p-2.5 space-y-2 rounded">
-            <p className="flex items-center gap-1 text-xs font-semibold uppercase tracking-wide text-workspace-accent">
-              <KeyRound size={10} /> Demo access
-            </p>
-            {mod.demo_login && (
-              <div className="space-y-0.5">
-                <p className="text-xs text-muted-foreground">Login</p>
-                <CopyButton value={mod.demo_login} />
-              </div>
-            )}
-            {mod.demo_password && (
-              <div className="space-y-0.5">
-                <p className="text-xs text-muted-foreground">Password</p>
-                <CopyButton value={mod.demo_password} secret />
-              </div>
-            )}
           </div>
         )}
 
