@@ -37,9 +37,6 @@ from naas_abi.apps.nexus.apps.api.app.services.identity_events.middleware import
 )
 from naas_abi.apps.nexus.apps.api.app.services.oidc import runtime
 from naas_abi.apps.nexus.apps.api.app.services.oidc.adapters.primary.oidc__primary_adapter__FastAPI import (  # noqa: E501
-    BINDING_COOKIE,
-)
-from naas_abi.apps.nexus.apps.api.app.services.oidc.adapters.primary.oidc__primary_adapter__FastAPI import (  # noqa: E501
     router as oidc_router,
 )
 from naas_abi.apps.nexus.apps.api.app.services.oidc.adapters.secondary.engine import (
@@ -104,8 +101,13 @@ class NexusHarness:
     # The ``provisioning`` setting the provider is configured with.
     provisioning = "none"
 
+    @pytest.fixture
+    def extra_providers(self):
+        """Providers configured beside ``harness`` (none by default)."""
+        return []
+
     @pytest_asyncio.fixture
-    async def nexus(self, harness, tmp_path, monkeypatch):
+    async def nexus(self, harness, extra_providers, tmp_path, monkeypatch):
         engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'nexus.db'}")
         monkeypatch.setattr(database, "async_engine", engine)
         monkeypatch.setattr(database, "_is_sqlite", True)
@@ -119,7 +121,7 @@ class NexusHarness:
 
         iam = bootstrapped_iam()
         provider = replace(provider_of(harness), provisioning=self.provisioning)
-        identity = identity_service(harness, iam, providers=[provider])
+        identity = identity_service(harness, iam, providers=[provider, *extra_providers])
         test_runtime = runtime.OidcRuntime(lambda: identity, lambda: iam)
         test_runtime.principals._cache_seconds = 0
         previous = runtime.configure(test_runtime)
@@ -139,7 +141,9 @@ class NexusHarness:
             params["email"] = email
         started = await client.get("/api/auth/oidc/login", params=params)
         assert started.status_code == 302, started.text
-        assert BINDING_COOKIE in started.headers.get("set-cookie", "")
+        binding = started.headers.get("set-cookie", "")
+        assert binding.startswith(f"{runtime.binding_cookie_name()}=")
+        assert "path=/;" in binding.lower() or binding.lower().endswith("path=/")
         callback = harness.sign_in(started.headers["location"], user)
         assert callback.startswith(CALLBACK)
         return await client.get(callback)
@@ -160,9 +164,15 @@ class NexusSignInContract(NexusHarness):
         landed = await self._sign_in(client, harness, user)
         assert landed.status_code == 302
         assert landed.headers["location"] == f"{WEB}/auth/callback?next=%2Fworkspace%2Fw1"
-        cookie = landed.headers["set-cookie"]
-        for flag in ("HttpOnly", "Secure", "SameSite=lax"):
+        set_cookies = landed.headers.get_list("set-cookie")
+        # Host-only, and no sibling subdomain can plant one of this name (#904 A3).
+        (cookie,) = [c for c in set_cookies if c.startswith("__Host-nexus_session=")]
+        for flag in ("HttpOnly", "Secure", "SameSite=lax", "Path=/"):
             assert flag.lower() in cookie.lower()
+        assert "domain=" not in cookie.lower()
+        # The binding cookie is cleared with its attributes, or a browser keeps it.
+        (dropped,) = [c for c in set_cookies if c.startswith("__Host-nexus_oidc_binding=")]
+        assert "max-age=0" in dropped.lower() and "secure" in dropped.lower()
 
         me = (await client.get("/api/auth/me")).json()
         record = iam.store.find_user(harness.issuer, user.subject)
@@ -279,12 +289,61 @@ class NexusSignInContract(NexusHarness):
         await self._sign_in(client, harness, user)
         csrf = (await client.get("/api/auth/oidc/session")).json()["csrf_token"]
         assert (await client.post("/api/auth/oidc/logout")).status_code == 403
-        cookie = client.cookies.get(settings.oidc_session_cookie)
+        cookie = client.cookies.get(runtime.session_cookie_name())
         out = await client.post("/api/auth/oidc/logout", headers={"X-CSRF-Token": csrf})
         assert out.status_code == 200
         # The ended session stays ended, even with its cookie replayed.
-        client.cookies.set(settings.oidc_session_cookie, cookie or "", domain="testserver")
+        client.cookies.set(runtime.session_cookie_name(), cookie or "", domain="testserver")
         assert (await client.get("/api/auth/me")).status_code == 401
+
+    @pytest.mark.asyncio
+    async def test_a_form_posted_from_another_page_does_not_sign_the_user_out(self, nexus, harness):
+        """#904 A4: a top-level form POST (a navigation, no CSRF token) names no
+        session, and the sign-out refuses it instead of ending the cookie's."""
+        client, _, _ = nexus
+        user = harness.create_user(f"frm-{os.urandom(3).hex()}@example.com")
+        await self._sign_in(client, harness, user)
+        form = {
+            "Sec-Fetch-Dest": "document",
+            "Sec-Fetch-Mode": "navigate",
+            "Sec-Fetch-Site": "same-site",
+            "Content-Type": "application/x-www-form-urlencoded",
+        }
+        refused = await client.post("/api/auth/oidc/logout", headers=form)
+        assert refused.status_code == 403
+        assert "set-cookie" not in refused.headers
+        assert (await client.get("/api/auth/me")).status_code == 200
+
+    @pytest.mark.asyncio
+    async def test_the_csrf_token_is_never_cached(self, nexus, harness):
+        """#904 An1."""
+        client, _, _ = nexus
+        user = harness.create_user(f"nst-{os.urandom(3).hex()}@example.com")
+        await self._sign_in(client, harness, user)
+        session = await client.get("/api/auth/oidc/session")
+        assert session.status_code == 200
+        assert "no-store" in session.headers.get("cache-control", "")
+
+    @pytest.mark.asyncio
+    async def test_a_sign_in_in_flight_keeps_its_secrets_encrypted(self, nexus, harness):
+        """#904 An2: the nonce and the PKCE verifier are not stored as such."""
+        from naas_abi.apps.nexus.apps.api.app.models import OidcLoginRequestModel
+        from naas_abi.apps.nexus.apps.api.app.services.oidc.service import code_challenge
+
+        client, _, sessions = nexus
+        user = harness.create_user(f"pkc-{os.urandom(3).hex()}@example.com")
+        started = await client.get(
+            "/api/auth/oidc/login", params={"provider": harness.provider_name}
+        )
+        query = parse_qs(urlsplit(started.headers["location"]).query)
+        async with sessions() as db:
+            stored = (await db.execute(select(OidcLoginRequestModel))).scalars().one()
+        assert stored.nonce != query["nonce"][0]
+        assert query["nonce"][0] not in stored.nonce
+        assert code_challenge(stored.code_verifier) != query["code_challenge"][0]
+        # And the sign-in completes with them.
+        landed = await client.get(harness.sign_in(started.headers["location"], user))
+        assert landed.headers["location"].startswith(f"{WEB}/auth/callback")
 
     # -- the cookie never authenticates a page or a frame ----------------------------
 
@@ -987,6 +1046,115 @@ class TestInvitedPeopleSignIn(NexusHarness):
         client.cookies.clear()
         await self._sign_in(client, harness, user)  # once: the second changes nothing
         assert (await self._row(sessions, principal.id)).activated_at == row.activated_at
+
+
+class TestEmailsBoundToTheDomainsProvider(NexusHarness):
+    """#904 A1: under an organization's verified domain, an email is trusted from the
+    provider that domain routes to (``harness``) and from no other (``other``)."""
+
+    DOMAIN = "orga.com"
+
+    @pytest.fixture(scope="class")
+    def harness(self):
+        with FakeIdP(redirect_uri=CALLBACK) as idp:
+            yield idp
+
+    @pytest.fixture(scope="class")
+    def other(self):
+        with FakeIdP(redirect_uri=CALLBACK) as idp:
+            idp.provider_name = "other"
+            yield idp
+
+    @pytest.fixture
+    def extra_providers(self, other):
+        return [provider_of(other)]
+
+    @pytest_asyncio.fixture
+    async def routed(self, nexus, harness):
+        _, _, sessions = nexus
+        async with sessions() as db:
+            db.add(UserModel(id="owner-a", email="owner@example.com", name="O"))
+            db.add(OrganizationModel(id="org-a", name="Org A", slug="org-a", owner_id="owner-a"))
+            db.add(
+                OrganizationDomainModel(
+                    id="dom-a",
+                    organization_id="org-a",
+                    domain=self.DOMAIN,
+                    is_verified=True,
+                    provider=harness.provider_name,
+                )
+            )
+            await db.commit()
+        return nexus
+
+    @staticmethod
+    async def _email_of(sessions, user_id):
+        async with sessions() as db:
+            return (
+                await db.execute(select(UserModel.email).where(UserModel.id == user_id))
+            ).scalar_one()
+
+    @pytest.mark.asyncio
+    async def test_another_provider_cannot_assert_an_email_of_the_domain(
+        self, routed, harness, other
+    ):
+        client, _, sessions = routed
+        email = f"ceo-{os.urandom(3).hex()}@{self.DOMAIN}"
+        landed = await self._sign_in(client, other, other.create_user(email))
+        assert landed.headers["location"].startswith(f"{WEB}/auth/callback"), landed.headers
+        me = (await client.get("/api/auth/me")).json()
+        # Verified at ``other``, but ``other`` is not the domain's provider: the
+        # placeholder, so no invitation or lookup by this email finds the account.
+        assert me["email"] == f"{me['id']}@unverified.internal"
+        assert await self._email_of(sessions, me["id"]) == me["email"]
+
+        # The real owner of the address, through the domain's provider, is not
+        # refused, and gets it.
+        client.cookies.clear()
+        landed = await self._sign_in(client, harness, harness.create_user(email))
+        assert landed.headers["location"].startswith(f"{WEB}/auth/callback"), landed.headers
+        assert (await client.get("/api/auth/me")).json()["email"] == email
+
+    @pytest.mark.asyncio
+    async def test_a_later_sign_in_of_another_provider_does_not_take_the_email(self, routed, other):
+        client, _, sessions = routed
+        user = other.create_user(f"cfo-{os.urandom(3).hex()}@example.com")
+        await self._sign_in(client, other, user)
+        me = (await client.get("/api/auth/me")).json()
+        assert me["email"] == user.email
+        # The person edits their address at ``other`` to one of the domain.
+        other._users[user.subject].email = f"cfo-{os.urandom(3).hex()}@{self.DOMAIN}"
+        client.cookies.clear()
+        await self._sign_in(client, other, user)
+        assert await self._email_of(sessions, me["id"]) == user.email
+
+    @pytest.mark.asyncio
+    async def test_an_invited_row_of_the_domain_is_not_bound_by_another_provider(
+        self, routed, other
+    ):
+        client, _, sessions = routed
+        email = f"cto-{os.urandom(3).hex()}@{self.DOMAIN}"
+        async with sessions() as db:
+            db.add(
+                UserModel(
+                    id="user-inv-a", email=email, name="I", status="invited", idp_provider="other"
+                )
+            )
+            await db.commit()
+        await self._sign_in(client, other, other.create_user(email))
+        assert (await client.get("/api/auth/me")).json()["id"] != "user-inv-a"
+        async with sessions() as db:
+            row = (
+                await db.execute(select(UserModel).where(UserModel.id == "user-inv-a"))
+            ).scalar_one()
+        assert (row.status, row.principal_id) == ("invited", None)
+
+    @pytest.mark.asyncio
+    async def test_an_email_of_no_verified_domain_is_trusted_from_any_provider(self, routed, other):
+        client, _, _ = routed
+        email = f"dev-{os.urandom(3).hex()}@example.com"
+        await self._sign_in(client, other, other.create_user(email))
+        assert (await client.get("/api/auth/me")).json()["email"] == email
 
 
 class TestLinkingTheRows:

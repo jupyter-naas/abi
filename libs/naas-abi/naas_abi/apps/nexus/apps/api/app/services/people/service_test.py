@@ -19,6 +19,7 @@ from naas_abi.apps.nexus.apps.api.app.services.people.port import (
     AccessGateway,
     AlreadyActiveError,
     AlreadyMemberError,
+    EmailOfAnotherProviderError,
     EmailTakenError,
     Grant,
     GrantNotHeldError,
@@ -112,8 +113,9 @@ class Store(PeopleStorePort):
     async def forget_provisioned(self, provider, subject):
         self.provisioned.discard((provider, subject))
 
-    async def provider_for_domain(self, domain, organization_id):
-        return "corp" if domain == "corp.example" and organization_id else None
+    async def provider_for_domain(self, domain):
+        # Any organization's verified domain (#904 A1): the one the sign-in routes by.
+        return "corp" if domain == "corp.example" else None
 
     async def names(self, organization_id, workspace_id):
         return (
@@ -607,6 +609,52 @@ async def test_linking_with_no_grant_writes_no_profile(world):
 
 
 # -- provisioning: none, and a platform invitation without the right -----------------------
+
+
+# -- #904 A1: an email of a verified domain belongs to that domain's provider -----------
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", [UserStatus.ACTIVE, UserStatus.INVITED])
+@pytest.mark.parametrize("provider", [None, "corp"])
+async def test_an_account_of_another_provider_is_not_linked_to_an_email_of_the_domain(
+    world, status, provider
+):
+    """corp.example routes to ``corp``: the account ``builtin`` signs in, which holds the
+    address (stored before the domain was verified), gets no grant and no invitation."""
+    world.store.rows["usr_b"] = PlatformUser("usr_b", "x@corp.example", "X", status, "builtin")
+    with pytest.raises(EmailOfAnotherProviderError):
+        await _create(world, email="x@corp.example", provider=provider, organization_id="org-1")
+    assert "usr_b" not in world.access.seats and "usr_b" not in world.access.levels
+    assert world.store.invitations == {}
+    assert world.mailer.asked == world.mailer.notices == world.mailer.invitations == []
+    # A 409 like any address another account holds (an administrator links them).
+    assert isinstance(EmailOfAnotherProviderError("x"), EmailTakenError)
+
+
+@pytest.mark.asyncio
+async def test_the_domains_own_account_is_linked(world):
+    world.store.rows["usr_c"] = PlatformUser(
+        "usr_c", "y@corp.example", "Y", UserStatus.INVITED, "corp"
+    )
+    result = await _create(world, email="y@corp.example", organization_id="org-1")
+    assert result.user.id == "usr_c" and not result.created
+    assert world.access.seats["usr_c"] == {Seat(WS_SCOPE, MEMBERSHIP)}
+
+
+@pytest.mark.asyncio
+async def test_an_invitation_names_no_other_provider_for_an_email_of_the_domain(world):
+    with pytest.raises(NoProviderError):
+        await _create(world, email="z@corp.example", provider="builtin", organization_id="org-1")
+    assert world.store.rows == {} and world.idp.calls == []
+
+
+@pytest.mark.asyncio
+async def test_another_organizations_invitation_goes_through_the_domains_provider(world):
+    """The domain is any organization's: an invitation from elsewhere (here, the
+    platform's) makes the person at that domain's provider, where they sign in."""
+    result = await _create(world, email="w@corp.example", grant=None)
+    assert result.user.provider == "corp"
 
 
 @pytest.mark.asyncio

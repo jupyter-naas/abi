@@ -87,7 +87,7 @@ class _Rows(PeopleStorePort):
     async def forget_provisioned(self, provider, subject):
         return None
 
-    async def provider_for_domain(self, domain, organization_id):
+    async def provider_for_domain(self, domain):
         return None
 
     async def names(self, organization_id, workspace_id):
