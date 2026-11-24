@@ -7,12 +7,17 @@ export function isMaterialIconValue(value: string): boolean {
   return /^material-symbols-light:[a-z0-9]+(?:-[a-z0-9]+)*$/.test(value);
 }
 
+/** An image uploaded to a workspace's drive, served to that workspace (the API's `object_images`). */
+const ICON_IMAGE_URL = /^\/api\/ontology\/icons\/images\/[0-9a-f]{32}\.(?:png|jpg|gif|webp|avif|svg)\?workspace_id=[A-Za-z0-9_.~%-]{1,300}$/;
+
 export function isImageHref(value: string): boolean {
   const trimmed = value.trim();
   if (!trimmed || trimmed.length > 2048) return false;
+  // Uploaded before images moved to the workspace's drive.
   if (trimmed.startsWith('/uploads/') && !trimmed.includes('..') && !trimmed.includes('//', 1)) {
     return true;
   }
+  if (ICON_IMAGE_URL.test(trimmed)) return true;
   try {
     const url = new URL(trimmed);
     return (url.protocol === 'http:' || url.protocol === 'https:') && Boolean(url.hostname);

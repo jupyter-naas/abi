@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from naas_abi.apps.nexus.apps.api.app.api.endpoints.auth import get_current_user_required
+from naas_abi.apps.nexus.apps.api.app.services import usage_limits
 from naas_abi.apps.nexus.apps.api.app.services.iam import authz
 from naas_abi.apps.nexus.apps.api.app.services.iam.guards import declares
 from naas_abi.apps.nexus.apps.api.app.services.search.adapters.primary.search__primary_adapter__dependencies import (  # noqa: E501
@@ -87,8 +88,11 @@ async def search(
 @router.post("/web")
 async def web_search(
     request: WebSearchRequest,
+    current_user=Depends(get_current_user_required),
     search_service: SearchService = Depends(get_search_service),
 ) -> WebSearchResponse:
+    # Each search calls an external host: limited per user (#904, Bn11).
+    await usage_limits.web_search(current_user.id)
     try:
         response = await search_service.web_search(
             WebSearchRequestData(
@@ -144,6 +148,8 @@ async def private_search(
 async def get_suggestions(
     query: str = Query(..., min_length=1, max_length=200),
     limit: int = Query(default=5, ge=1, le=20),
+    current_user=Depends(get_current_user_required),
     search_service: SearchService = Depends(get_search_service),
 ) -> list[str]:
+    await usage_limits.search_suggestions(current_user.id)
     return await search_service.get_suggestions(query=query, limit=limit)

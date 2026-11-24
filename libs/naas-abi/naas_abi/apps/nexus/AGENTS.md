@@ -118,6 +118,53 @@ Where each part of the permission system lives (read the one you touch):
 | The built-in identity provider and its trusted `/idp` route | `libs/naas-abi-idp/AGENTS.md` |
 | The WebSocket: rooms, who may broadcast what, checks of connected sockets | `apps/api/app/services/websocket/AGENTS.md` |
 
+### Usage limits: what one caller may spend (#904, C10, B5, An6, Gn8, Bn11, Bn12, Cn8)
+
+The platform's model, speech and search keys, its disk and its CPU are shared by everyone who signs in.
+`nexus_config.usage_limits` (`naas_abi/apps/nexus/usage_limits_config.py`, documented field by field)
+bounds one caller's share; the defaults sit well above what a person does by hand.
+
+Decision:
+
+- **One meter, in the database.** `apps/api/app/services/usage_limits.py` counts what a user, a workspace
+  or a client address spent in a sliding window, in `rate_limit_events` (`units`, migration 0076): 1 a
+  request for a rate, the request's size for a budget. A request is refused with 429 and `Retry-After`
+  once what was spent reaches a limit (the request that crosses a budget runs); a refused request spends
+  nothing. Every API process shares the count. Events older than a day are deleted as it goes.
+- **Model turns**: the chat (`/api/chat/complete`, `/api/chat/stream`, once the turn is authorized) and the
+  OpenAI gateway (`/api/v1/chat/completions`) count against the same per-user and per-workspace rates and
+  daily character budgets. Nexus meters no provider's tokens: the budget is in characters a client asks a
+  model to read (the chat: message, history and system prompt; the gateway: the latest user message, the
+  only one its agent is sent).
+- **Speech and transcription** (`/api/speech`, `/api/transcribe`, on the platform's key): a rate and a
+  daily budget per user (characters spoken, audio bytes); audio is read within `transcribe_max_bytes`
+  (413). A caller may name only a speech model of the platform's defaults, of its secrets
+  (`OPENROUTER_TTS_MODEL`, ...) or of `usage_limits.speech_models`: any other is 400.
+- **Web search** (`/api/search/web`, `/api/search/suggestions`): a rate per user each.
+- **Public sign-in routes** (`/api/auth/oidc/login`, `/api/auth/oidc/route`): one rate per client address
+  (as uvicorn resolves it, `X-Forwarded-For` from trusted proxies only). `/login` past it sends the browser
+  back to the login page with `sso_error=too_many_attempts`.
+- **Disk**: icon images live in the workspace's drive within `icon_images_per_workspace`
+  (`apps/api/app/services/ontology/AGENTS.md`); Workspace Files stay within `workspace_storage_bytes`, and
+  a folder archive within `archive_max_bytes` (`apps/api/app/services/files/AGENTS.md`).
+- **The web app's fetch routes** (`/api/image-data` remote images, `/api/link-preview`): a rate per user in
+  the web process's memory (`apps/web/src/lib/user-rate-limit.ts`; `NEXUS_WEB_IMAGE_FETCHES_PER_MINUTE`,
+  `NEXUS_WEB_LINK_PREVIEWS_PER_MINUTE`, 0 turns one off). The web host has no database of its own.
+- **CPU**: the source tools' search runs a model-chosen pattern on the `regex` engine with a time budget
+  and a length cap (`naas_abi/tools/nexus_source_tools.py`).
+
+Consequences:
+
+- `rate_limit_enabled: false` turns every limit off, and 0 turns off one. A deployment that serves scripts
+  (a coding environment's agent, a batch job with a personal key) raises the rates it needs.
+- Two processes can both pass a check before either counts: a burst can exceed a limit by the requests in
+  flight. The web limits are per web process.
+- A 429 from the chat or the gateway is an error the client shows; nothing is queued or retried.
+- Tests: `services/usage_limits_test.py`; route tests next to each route (`speech_test.py`,
+  `transcribe_test.py`, `chat__primary_adapter__FastAPI_test.py`,
+  `openai_gateway__primary_adapter__FastAPI_test.py`, `search__primary_adapter__limits_test.py`,
+  `oidc__primary_adapter__limits_test.py`); `app/conftest.py` gives every API test a meter of its own.
+
 ### Sign-in through identity providers
 
 Nexus has **no login of its own**: no password, magic link, one-time code, reset, signup or refresh
@@ -197,7 +244,8 @@ seconds at most), so their first requests to these routes carry it. A URL a page
 loopback, private, link-local or Docker network address), the connection made to the address that was
 checked, three redirects, a size and a time cap. `/api/image-data` serves remote answers only as raster
 images, and every image with `nosniff` and a sandboxing CSP. A logo the API serves is read from the API
-with the session (`lib/logo-data-uri.ts`), never through these routes.
+with the session (`lib/logo-data-uri.ts`), never through these routes. Remote images and link previews are
+limited per user (`lib/user-rate-limit.ts`, "Usage limits" above).
 
 ### Security headers and active content (the web origin)
 

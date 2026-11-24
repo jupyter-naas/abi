@@ -141,3 +141,77 @@ def test_a_network_error_names_no_host(team: NexusIam, monkeypatch) -> None:
 
     assert response.status_code == 502
     assert "internal" not in response.text
+
+
+# ---- Usage limits (#904, C10) ----
+
+
+def _provider(monkeypatch: pytest.MonkeyPatch) -> list:
+    """The transcription provider, answering every call; returns the calls."""
+    import httpx
+
+    calls: list = []
+    real = httpx.AsyncClient
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(request)
+        return httpx.Response(200, json={"text": "hello"})
+
+    monkeypatch.setattr(
+        transcribe,
+        "resolve_transcription_backend",
+        lambda: ("https://openrouter.ai/api/v1/audio/transcriptions", "sk-or-test", "m"),
+    )
+    monkeypatch.setattr(
+        httpx, "AsyncClient", lambda **kw: real(transport=httpx.MockTransport(handler), **kw)
+    )
+    return calls
+
+
+def _limits(monkeypatch: pytest.MonkeyPatch, **values) -> None:
+    from naas_abi.apps.nexus.apps.api.app.core import config
+    from naas_abi.apps.nexus.usage_limits_config import UsageLimitsConfig
+
+    monkeypatch.setattr(config.settings, "usage_limits", UsageLimitsConfig(**values))
+
+
+def test_past_the_transcription_rate_the_route_returns_429(
+    team: NexusIam, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from naas_abi.apps.nexus.usage_limits_config import RequestRate
+
+    calls = _provider(monkeypatch)
+    _limits(monkeypatch, transcribe_per_user=RequestRate(requests=1, window_seconds=60))
+    client = _signed_in_client("member")
+
+    assert _post(client).status_code == 200
+    refused = _post(client)
+
+    assert refused.status_code == 429
+    assert len(calls) == 1
+
+
+def test_past_the_daily_transcription_budget_the_route_returns_429(
+    team: NexusIam, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls = _provider(monkeypatch)
+    _limits(monkeypatch, transcribe_bytes_per_user_per_day=4)
+    client = _signed_in_client("member")
+
+    assert _post(client).status_code == 200  # 5 bytes: crosses the budget
+    assert _post(client).status_code == 429
+    assert len(calls) == 1
+
+
+def test_audio_past_the_size_cap_is_refused_before_the_provider(
+    team: NexusIam, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls = _provider(monkeypatch)
+    _limits(monkeypatch, transcribe_max_bytes=1024)
+
+    response = _signed_in_client("member").post(
+        "/api/transcribe", files={"audio": ("clip.webm", b"a" * 4096, "audio/webm")}
+    )
+
+    assert response.status_code == 413
+    assert calls == []

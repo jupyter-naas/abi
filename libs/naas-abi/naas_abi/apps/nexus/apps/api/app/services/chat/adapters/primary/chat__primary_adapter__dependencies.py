@@ -158,9 +158,10 @@ async def authorize_agent_use(
 
 async def authorize_turn(
     chat_service: ChatService, request: ChatRequest, current_user: User
-) -> None:
+) -> str | None:
     """``SendMessage`` where the turn is stored, ``CreateConversation`` first when
-    it opens the conversation, and ``UseAgent`` on the agent it runs.
+    it opens the conversation, and ``UseAgent`` on the agent it runs. Returns the
+    workspace the turn is stored in.
 
     With no workspace and no conversation there is nothing to authorize: the
     service refuses the request itself (``workspace_id is required``).
@@ -191,6 +192,28 @@ async def authorize_turn(
                 action, user=current_user, workspace=request.workspace_id, id=target
             )
     await authorize_agent_use(chat_service, current_user, request.agent)
+    return conversation.workspace_id if conversation is not None else request.workspace_id
+
+
+def turn_chars(request: ChatRequest) -> int:
+    """What a turn asks a model to read: its message, the history and the system
+    prompt the client sends (the usage limits' measure, #904 C10)."""
+    return (
+        len(request.message)
+        + len(request.system_prompt or "")
+        + sum(len(message.content) for message in request.messages)
+    )
+
+
+async def authorize_and_meter_turn(
+    chat_service: ChatService, request: ChatRequest, current_user: User
+) -> None:
+    """``authorize_turn``, then the turn counted against the caller's and its
+    workspace's usage limits (429 past them): an unauthorized turn counts nothing."""
+    from naas_abi.apps.nexus.apps.api.app.services import usage_limits
+
+    workspace = await authorize_turn(chat_service, request, current_user)
+    await usage_limits.model_turn(current_user.id, workspace, chars=turn_chars(request))
 
 
 async def bind_turn_agents(registry: Any, request: ChatRequest, current_user: User) -> None:
@@ -218,10 +241,10 @@ async def bind_turn_agents(registry: Any, request: ChatRequest, current_user: Us
 
 
 async def authorize_turn_standalone(request: ChatRequest, current_user: User) -> None:
-    """``authorize_turn`` for a route that holds no database session itself."""
+    """``authorize_and_meter_turn`` for a route that holds no database session itself."""
     async with AsyncSessionLocal() as db:
         with bind_registry(db) as registry:
-            await authorize_turn(registry.chat, request, current_user)
+            await authorize_and_meter_turn(registry.chat, request, current_user)
 
 
 def get_chat_service(

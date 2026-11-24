@@ -143,3 +143,16 @@ class SharedIconsTests(unittest.IsolatedAsyncioTestCase):
                 async with client(app, user) as other:
                     self.assertEqual((await other.get(url)).status_code, 403, user)
                     self.assertEqual((await other.put(url, json=body)).status_code, 403, user)
+
+
+def test_an_uploaded_icon_image_url_is_a_valid_icon() -> None:
+    from naas_abi.apps.nexus.apps.api.app.services.ontology.ontology_icons import (
+        valid_icon_value,
+    )
+
+    name = "0123456789abcdef0123456789abcdef.png"
+    assert valid_icon_value(f"/api/ontology/icons/images/{name}?workspace_id=ws-1")
+    assert valid_icon_value("/uploads/object-images/ws-1-abc.png")  # saved before the move
+    assert not valid_icon_value(f"/api/ontology/icons/images/{name}?workspace_id=ws-1&x=1")
+    assert not valid_icon_value("/api/ontology/icons/images/../../secret?workspace_id=ws-1")
+    assert not valid_icon_value("/api/files/raw/x.png")

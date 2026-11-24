@@ -30,6 +30,7 @@ from naas_abi.apps.nexus.apps.api.app.api.endpoints.auth import (
     User,
     get_current_user_required,
 )
+from naas_abi.apps.nexus.apps.api.app.services import usage_limits
 from naas_abi.apps.nexus.apps.api.app.services.agents.scopes import (
     class_scope,
     usable_process_scopes,
@@ -80,6 +81,12 @@ def _coerce_role(role: str) -> str:
     if role == "developer":
         return "system"
     return "user"
+
+
+def _turn_chars(messages: list[ChatMessage]) -> int:
+    """What the agent is sent to read: the latest user message."""
+    latest = next((m for m in reversed(messages) if _coerce_role(m.role) == "user"), None)
+    return len(latest.content) if latest is not None else 0
 
 
 def _format_tool_event(chunk: dict) -> str:
@@ -465,6 +472,9 @@ async def chat_completions(
         )
     if where is None:
         raise AuthzDenied(403, detail="You may not use this agent")
+    # Counted with the chat's turns, per caller and per workspace (#904, C10). The
+    # agent reads the latest user message; the rest comes from its memory.
+    await usage_limits.model_turn(current_user.id, where, chars=_turn_chars(body.messages))
     allowed = await _usable_classes(current_user, where)
     processes = await usable_process_scopes(current_user, where)
     completion_id = f"chatcmpl-{uuid.uuid4().hex}"

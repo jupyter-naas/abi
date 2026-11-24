@@ -170,3 +170,106 @@ def test_a_network_error_names_no_host(team: NexusIam, monkeypatch) -> None:
 
     assert response.status_code == 502
     assert "internal" not in response.text
+
+
+# ---- Usage limits (#904, C10) ----
+
+_OPENROUTER = (
+    "https://openrouter.ai/api/v1/audio/speech",
+    "sk-or-test",
+    "hexgrad/kokoro-82m",
+    "af_heart",
+)
+
+
+def _provider(monkeypatch: pytest.MonkeyPatch) -> list:
+    """The speech provider, answering every call with audio; returns the calls."""
+    import httpx
+
+    calls: list = []
+    real = httpx.AsyncClient
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(request)
+        return httpx.Response(200, content=b"mp3", headers={"content-type": "audio/mpeg"})
+
+    monkeypatch.setattr(speech, "resolve_speech_backend", lambda: _OPENROUTER)
+    monkeypatch.setattr(speech, "_secret", lambda name: None)
+    monkeypatch.setattr(
+        httpx, "AsyncClient", lambda **kw: real(transport=httpx.MockTransport(handler), **kw)
+    )
+    return calls
+
+
+def _limits(monkeypatch: pytest.MonkeyPatch, **values) -> None:
+    from naas_abi.apps.nexus.apps.api.app.core import config
+    from naas_abi.apps.nexus.usage_limits_config import UsageLimitsConfig
+
+    monkeypatch.setattr(config.settings, "usage_limits", UsageLimitsConfig(**values))
+
+
+def test_past_the_speech_rate_the_route_returns_429(
+    team: NexusIam, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from naas_abi.apps.nexus.usage_limits_config import RequestRate
+
+    calls = _provider(monkeypatch)
+    _limits(monkeypatch, speech_per_user=RequestRate(requests=2, window_seconds=60))
+    client = _signed_in_client("member")
+
+    assert client.post("/api/speech", json={"text": "hello"}).status_code == 200
+    assert client.post("/api/speech", json={"text": "hello"}).status_code == 200
+    refused = client.post("/api/speech", json={"text": "hello"})
+
+    assert refused.status_code == 429
+    assert refused.headers["Retry-After"]
+    assert len(calls) == 2
+    # Another user has a rate of their own.
+    assert _signed_in_client("viewer").post("/api/speech", json={"text": "hi"}).status_code == 200
+
+
+def test_past_the_daily_speech_budget_the_route_returns_429(
+    team: NexusIam, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls = _provider(monkeypatch)
+    _limits(monkeypatch, speech_chars_per_user_per_day=10)
+    client = _signed_in_client("member")
+
+    assert client.post("/api/speech", json={"text": "hello there friend"}).status_code == 200
+    assert client.post("/api/speech", json={"text": "hello"}).status_code == 429
+    assert len(calls) == 1
+
+
+def test_an_unknown_speech_model_is_refused(
+    team: NexusIam, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls = _provider(monkeypatch)
+
+    response = _signed_in_client("member").post(
+        "/api/speech", json={"text": "hello", "model": "openai/gpt-5-pro"}
+    )
+
+    assert response.status_code == 400
+    assert calls == []
+
+
+def test_the_default_and_configured_speech_models_are_accepted(
+    team: NexusIam, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls = _provider(monkeypatch)
+    _limits(monkeypatch, speech_models=["openai/gpt-4o-mini-tts"])
+    client = _signed_in_client("member")
+
+    for model in ("hexgrad/kokoro-82m", "microsoft/mai-voice-2", "openai/gpt-4o-mini-tts"):
+        response = client.post("/api/speech", json={"text": "hello", "model": model})
+        assert response.status_code == 200, model
+    assert len(calls) == 3
+
+
+def test_speech_text_is_bounded(team: NexusIam, monkeypatch: pytest.MonkeyPatch) -> None:
+    calls = _provider(monkeypatch)
+
+    response = _signed_in_client("member").post("/api/speech", json={"text": "a" * 100_001})
+
+    assert response.status_code == 422
+    assert calls == []

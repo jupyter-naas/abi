@@ -19,6 +19,8 @@ from naas_abi.apps.nexus.apps.api.app.core.bounded_work import BoundedWork
 from naas_abi.apps.nexus.apps.api.app.core.content_disposition import content_disposition
 from naas_abi.apps.nexus.apps.api.app.core.request_body import read_upload
 from naas_abi.apps.nexus.apps.api.app.core.user_content import user_content_headers
+from naas_abi.apps.nexus.apps.api.app.services import usage_limits
+from naas_abi.apps.nexus.apps.api.app.services.files import storage_quota
 from naas_abi.apps.nexus.apps.api.app.services.files.adapters.primary.files__primary_adapter__dependencies import (  # noqa: E501
     get_files_service,
 )
@@ -206,6 +208,17 @@ async def _require_visible_and(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Part of this folder is not yours to change",
         )
+
+
+def _ensure_room(files_service: FilesService, target: _Target, adding: int) -> None:
+    """A workspace's files stay within ``usage_limits.workspace_storage_bytes``
+    (413 past it, #904 Bn12). Other views are decided at their organization or the
+    platform, and a person's own files are bounded by their upload cap."""
+    if target.scope != SCOPE_WORKSPACE:
+        return
+    storage_quota.ensure_room(
+        files_service, target.root, adding, usage_limits.limits().workspace_storage_bytes
+    )
 
 
 def _reject_drive_root(target: _Target) -> None:
@@ -750,7 +763,7 @@ async def create_file(
     files_service: FilesService = Depends(get_files_service),
 ):
     _reject_system_path(payload.path)
-    scoped_path = await _authorize_path(
+    target = await _authorize_target(
         current_user,
         payload.path,
         payload.workspace_id,
@@ -758,9 +771,10 @@ async def create_file(
         "write",
         files_service=files_service,
     )
+    _ensure_room(files_service, target, len(payload.content.encode("utf-8")))
     return _to_file_info_schema(
         files_service.create_file(
-            path=scoped_path,
+            path=target.path,
             content=payload.content,
             content_type=payload.content_type,
         )
@@ -855,6 +869,7 @@ async def upload_file(
     if target.is_root or PurePosixPath(target.path).name != filename:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid file name")
     content = await read_upload(file, files_service.max_upload_size)
+    _ensure_room(files_service, target, len(content))
     return _to_file_info_schema(
         files_service.upload_file(
             filename=filename,
@@ -906,7 +921,9 @@ async def download_folder_archive(
         else None  # the whole store (System Files): the platform admin's
     )
     filename, archive_iterator = files_service.stream_folder_archive(
-        path=target.path, files=readable
+        path=target.path,
+        files=readable,
+        max_bytes=usage_limits.limits().archive_max_bytes,
     )
     return StreamingResponse(
         archive_iterator,
@@ -924,11 +941,14 @@ async def extract_archive(
     files_service: FilesService = Depends(get_files_service),
 ):
     _reject_system_path(path)
-    scoped_path = await _authorize_path(
+    target = await _authorize_target(
         current_user, path, workspace_id, scope, "write", files_service=files_service
     )
+    # What it holds is not known before it is read: the archive's own size is
+    # the least it adds, and the extraction caps bound the rest.
+    _ensure_room(files_service, target, files_service.file_size(target.path))
     extracted = await _ARCHIVE_EXTRACT.run(
-        current_user.id, files_service.extract_archive, path=scoped_path
+        current_user.id, files_service.extract_archive, path=target.path
     )
     return _to_file_info_schema(extracted)
 
@@ -978,12 +998,13 @@ async def update_file(
 ):
     _reject_system_path(path)
     effective_workspace_id = workspace_id or payload.workspace_id
-    scoped_path = await _authorize_path(
+    target = await _authorize_target(
         current_user, path, effective_workspace_id, scope, "write", files_service=files_service
     )
+    _ensure_room(files_service, target, len(payload.content.encode("utf-8")))
     return _to_file_info_schema(
         files_service.update_file(
-            path=scoped_path,
+            path=target.path,
             content=payload.content,
             content_type=payload.content_type,
         )

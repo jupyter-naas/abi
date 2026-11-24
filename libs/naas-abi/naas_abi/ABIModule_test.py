@@ -292,6 +292,29 @@ def test_rate_limiting_stays_on_in_local_development() -> None:
     assert settings.rate_limit_enabled is True
 
 
+def test_usage_limits_set_in_nexus_config_reach_the_api_settings() -> None:
+    """``nexus_config.usage_limits`` (#904, C10): what a deployment sets is what the
+    API enforces, and a typo in a limit's name is refused, not ignored."""
+    from naas_abi import nexus_settings_kwargs
+    from naas_abi.apps.nexus.apps.api.app.core.config import Settings
+
+    config = NexusConfig.model_validate(
+        {
+            "usage_limits": {
+                "model_turns_per_user": {"requests": 5, "window_seconds": 60},
+                "speech_models": ["openai/gpt-4o-mini-tts"],
+            }
+        }
+    )
+    settings = Settings(**nexus_settings_kwargs(config))
+
+    assert settings.usage_limits.model_turns_per_user.requests == 5
+    assert settings.usage_limits.speech_models == ["openai/gpt-4o-mini-tts"]
+    assert settings.usage_limits.model_turns_per_workspace.requests == 600
+    with pytest.raises(ValueError):
+        NexusConfig.model_validate({"usage_limits": {"model_turn_per_user": {}}})
+
+
 def test_nexus_urls_follow_the_environment_unless_yaml_sets_them(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

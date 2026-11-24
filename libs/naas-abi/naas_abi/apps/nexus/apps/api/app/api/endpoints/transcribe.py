@@ -9,8 +9,11 @@ import httpx
 from fastapi import APIRouter, Depends, File, Form, UploadFile
 from fastapi.responses import JSONResponse
 from naas_abi.apps.nexus.apps.api.app.api.endpoints.auth import (
+    User,
     get_current_user_required,
 )
+from naas_abi.apps.nexus.apps.api.app.core.request_body import read_upload
+from naas_abi.apps.nexus.apps.api.app.services import usage_limits
 from naas_abi.apps.nexus.apps.api.app.services.iam.any_workspace import (
     allowed_in_any_workspace,
 )
@@ -68,14 +71,16 @@ def resolve_transcription_backend() -> tuple[str, str, str] | None:
 @router.post("/", include_in_schema=False)
 async def transcribe_audio(
     audio: UploadFile = File(...),
-    conversation_id: str | None = Form(default=None, alias="conversation_id"),
+    conversation_id: str | None = Form(default=None, alias="conversation_id", max_length=100),
+    current_user: User = Depends(get_current_user_required),
 ) -> JSONResponse:
     if not audio.filename:
         filename = "recording.webm"
     else:
         filename = audio.filename
 
-    content = await audio.read()
+    # Read in chunks, refused (413) past the cap: never held whole in memory.
+    content = await read_upload(audio, usage_limits.limits().transcribe_max_bytes)
     if not content:
         return JSONResponse({"error": "Missing audio file"}, status_code=400)
 
@@ -90,6 +95,9 @@ async def transcribe_audio(
             },
             status_code=500,
         )
+
+    # The platform's key pays: counted per user, refused past the limits (#904, C10).
+    await usage_limits.transcription(current_user.id, size=len(content))
 
     url, api_key, model = backend
     preserved_conversation_id = (conversation_id or "").strip() or None

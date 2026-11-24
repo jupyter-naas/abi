@@ -12,8 +12,14 @@ from naas_abi.apps.nexus.apps.api.app.api.endpoints.auth import (
     User,
     get_current_user_required,
 )
+from naas_abi.apps.nexus.apps.api.app.core.request_body import read_upload
+from naas_abi.apps.nexus.apps.api.app.services import usage_limits
+from naas_abi.apps.nexus.apps.api.app.services.files.adapters.primary.files__primary_adapter__dependencies import (  # noqa: E501
+    get_object_storage,
+)
 from naas_abi.apps.nexus.apps.api.app.services.iam import authz
 from naas_abi.apps.nexus.apps.api.app.services.iam.guards import declares, guard
+from naas_abi.apps.nexus.apps.api.app.services.ontology import object_images
 from naas_abi.apps.nexus.apps.api.app.services.ontology.adapters.primary.ontology__primary_adapter__dependencies import (  # noqa: E501
     get_ontology_service,
 )
@@ -51,6 +57,8 @@ from naas_abi.apps.nexus.apps.api.app.services.ontology.service import (
     remember_listing,
     remember_listings,
 )
+from naas_abi_core.engine.call_context import as_service_account
+from naas_abi_core.services.object_storage.ObjectStorageService import ObjectStorageService
 from pydantic import BaseModel, Field
 
 router = APIRouter(dependencies=[Depends(get_current_user_required)])
@@ -528,6 +536,8 @@ class OntologyIconUpdate(BaseModel):
     icon: str | None = Field(default=None, max_length=2048)
 
 
+# Where uploads were written before they moved to the workspace's drive: icons
+# saved then keep their ``/uploads/object-images/...`` URL. Nothing is written here.
 OBJECT_IMAGE_DIR = Path(__file__).resolve().parents[5] / "uploads" / "object-images"
 OBJECT_IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".avif"}
 MAX_OBJECT_IMAGE_BYTES = 5 * 1024 * 1024
@@ -582,10 +592,14 @@ async def save_ontology_icon(
 
 @router.post("/icons/upload", dependencies=[guard("UpdateIcons", literal="-")])
 async def upload_object_image(
-    workspace_id: str = Query(..., min_length=1),
+    workspace_id: str = Query(..., min_length=1, max_length=100),
     file: UploadFile = File(...),
     current_user: User = Depends(get_current_user_required),
+    object_storage: ObjectStorageService = Depends(get_object_storage),
 ) -> dict:
+    """An icon image, kept in the workspace's drive (``object_images``): read
+    within its cap (413 past it), recognised by its bytes, within the workspace's
+    quota (429 past it) (#904, B5)."""
     if not file.filename:
         raise HTTPException(status_code=400, detail="No filename provided")
     ext = os.path.splitext(file.filename)[1].lower()
@@ -593,11 +607,42 @@ async def upload_object_image(
         raise HTTPException(
             status_code=400, detail="Upload a PNG, JPG, GIF, WEBP, SVG, or AVIF image."
         )
-    content = await file.read()
-    if len(content) > MAX_OBJECT_IMAGE_BYTES:
-        raise HTTPException(status_code=400, detail="Image must be 5MB or smaller.")
-    OBJECT_IMAGE_DIR.mkdir(parents=True, exist_ok=True)
-    filename = f"{workspace_id}-{os.urandom(8).hex()}{ext}"
-    path = OBJECT_IMAGE_DIR / filename
-    path.write_bytes(content)
-    return {"url": f"/uploads/object-images/{filename}"}
+    content = await read_upload(file, MAX_OBJECT_IMAGE_BYTES)
+    if object_images.sniff_image(content) is None:
+        raise HTTPException(
+            status_code=400, detail="Upload a PNG, JPG, GIF, WEBP, SVG, or AVIF image."
+        )
+    quota = usage_limits.limits().icon_images_per_workspace
+    try:
+        # The caller may edit the workspace's icons: the store is the server's own
+        # (``.settings/icons``), written as the API.
+        with as_service_account("api"):
+            name = object_images.save_icon_image(object_storage, workspace_id, content, quota=quota)
+    except object_images.IconQuotaExceeded as exc:
+        raise HTTPException(status_code=429, detail=str(exc)) from exc
+    return {"url": object_images.icon_image_url(workspace_id, name)}
+
+
+@router.get("/icons/images/{name}", dependencies=[guard("ListIcons", literal="-")])
+async def read_object_image(
+    name: str,
+    workspace_id: str = Query(..., min_length=1, max_length=100),
+    object_storage: ObjectStorageService = Depends(get_object_storage),
+) -> Response:
+    """An icon image of the workspace, to whoever may list its icons. Never run as
+    this origin's content: ``nosniff`` and a sandboxing CSP, an SVG included."""
+    with as_service_account("api"):
+        stored = object_images.read_icon_image(object_storage, workspace_id, name)
+    if stored is None:
+        raise HTTPException(status_code=404, detail="Image not found")
+    content, extension = stored
+    return Response(
+        content=content,
+        media_type=object_images.MEDIA_TYPES[extension],
+        headers={
+            "Cache-Control": "private, max-age=86400, immutable",
+            "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; sandbox",
+            "X-Content-Type-Options": "nosniff",
+            "Content-Disposition": "inline",
+        },
+    )

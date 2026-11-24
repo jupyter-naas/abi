@@ -19,7 +19,7 @@ from naas_abi.apps.nexus.apps.api.app.core.datetime_compat import UTC
 from naas_abi.apps.nexus.apps.api.app.core.request_body import read_upload
 from naas_abi.apps.nexus.apps.api.app.services.chat import ChatService
 from naas_abi.apps.nexus.apps.api.app.services.chat.adapters.primary.chat__primary_adapter__dependencies import (
-    authorize_turn,
+    authorize_and_meter_turn,
     authorize_turn_standalone,
     bind_registry,
     bind_turn_agents,
@@ -359,7 +359,7 @@ async def complete_chat(
     from naas_abi_core.services.agent.confirmation import bind_turn
 
     with bind_registry(db) as registry:
-        await authorize_turn(registry.chat, request, current_user)
+        await authorize_and_meter_turn(registry.chat, request, current_user)
         await bind_turn_agents(registry, request, current_user)
         # No window to approve a tool call in; the URLs of the user's own message
         # are theirs, never those of the preamble the server adds (skills, context).

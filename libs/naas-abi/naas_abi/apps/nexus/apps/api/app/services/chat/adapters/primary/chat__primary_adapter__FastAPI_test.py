@@ -878,3 +878,72 @@ def test_a_complete_turn_trusts_the_users_message_not_the_preamble(world) -> Non
         "message_url": True,
         "preamble_url": False,
     }
+
+
+# -- usage limits (#904, C10) ----------------------------------------------------
+
+
+def _limits(monkeypatch: pytest.MonkeyPatch, **values) -> None:
+    from naas_abi.apps.nexus.apps.api.app.core import config
+    from naas_abi.apps.nexus.usage_limits_config import UsageLimitsConfig
+
+    monkeypatch.setattr(config.settings, "usage_limits", UsageLimitsConfig(**values))
+
+
+def test_past_the_turn_rate_complete_and_stream_return_429(world, monkeypatch) -> None:
+    from naas_abi.apps.nexus.usage_limits_config import RequestRate
+
+    _limits(monkeypatch, model_turns_per_user=RequestRate(requests=2, window_seconds=60))
+    world.chat.add("member", "conv-m")
+    turn = {"message": "hi", "conversation_id": "conv-m"}
+
+    first = call(world, "member", "POST", "/api/chat/complete", json=turn)
+    second = call(world, "member", "POST", "/api/chat/stream", json=turn)
+    third = call(world, "member", "POST", "/api/chat/complete", json=turn)
+    fourth = call(world, "member", "POST", "/api/chat/stream", json=turn)
+
+    assert [r.status_code for r in (first, second, third, fourth)] == [200, 200, 429, 429]
+    assert third.headers["Retry-After"]
+    assert world.chat.completed == [("member", "conv-m")]
+    assert world.streamed == ["member"]
+
+
+def test_the_workspace_rate_is_shared_by_its_members(world, monkeypatch) -> None:
+    from naas_abi.apps.nexus.usage_limits_config import RequestRate
+
+    _limits(monkeypatch, model_turns_per_workspace=RequestRate(requests=1, window_seconds=60))
+    turn = {"message": "hi", "workspace_id": "ws-1"}
+
+    assert call(world, "member", "POST", "/api/chat/complete", json=turn).status_code == 200
+    assert call(world, "admin", "POST", "/api/chat/complete", json=turn).status_code == 429
+
+
+def test_past_the_daily_character_budget_a_turn_returns_429(world, monkeypatch) -> None:
+    _limits(monkeypatch, model_chars_per_user_per_day=1_000)
+    history = [{"role": "user", "content": "x" * 600}, {"role": "assistant", "content": "ok"}]
+    turn = {"message": "hi", "workspace_id": "ws-1", "messages": history}
+
+    # The history counts: 600 + 2 + 2 characters, twice.
+    assert call(world, "member", "POST", "/api/chat/complete", json=turn).status_code == 200
+    assert call(world, "member", "POST", "/api/chat/complete", json=turn).status_code == 200
+    refused = call(world, "member", "POST", "/api/chat/stream", json=turn)
+
+    assert refused.status_code == 429
+    assert "budget" in refused.json()["detail"]
+
+
+def test_a_refused_turn_is_not_counted(world, monkeypatch) -> None:
+    from naas_abi.apps.nexus.usage_limits_config import RequestRate
+
+    _limits(monkeypatch, model_turns_per_user=RequestRate(requests=1, window_seconds=60))
+    # A viewer may not send: refused by IAM before anything is counted.
+    world.chat.add("viewer", "conv-v")
+    for _ in range(2):
+        refused = call(
+            world,
+            "viewer",
+            "POST",
+            "/api/chat/complete",
+            json={"message": "hi", "conversation_id": "conv-v"},
+        )
+        assert refused.status_code == 403

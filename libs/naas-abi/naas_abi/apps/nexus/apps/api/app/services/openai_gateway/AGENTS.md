@@ -25,6 +25,16 @@ key). A caller lists and runs only the agents it may use (`module:UseAgent`) in
 a workspace whose chat it holds: the one it names (`?workspace_id=`), else any
 of its own. A coding workspace's key names its sidecar; no other credential does.
 
+## Usage limits
+
+A turn counts with the chat's against the caller's and the workspace's usage limits
+(`services/usage_limits.py`, Nexus `AGENTS.md` "Usage limits"), once the agent is
+authorized: past them the route answers 429 and no agent runs. Its size is the latest
+user message, the only one the agent is sent. Tests:
+`test_past_the_turn_rate_the_gateway_returns_429`,
+`test_the_gateway_and_the_chat_share_the_workspace_rate`,
+`test_past_the_daily_character_budget_the_gateway_returns_429`.
+
 ## Conversation memory
 
 OpenAI requests carry no conversation id. The first reply ends with a hidden

@@ -1,8 +1,9 @@
 """``/api/auth/oidc``: sign-in through the engine's identity providers.
 
 * ``GET  /providers``  the providers a login page offers (public).
-* ``POST /route``      the provider an email goes to (public).
-* ``GET  /login``      start a sign-in: 302 to the provider, with a browser-binding cookie.
+* ``POST /route``      the provider an email goes to (public, limited per client address).
+* ``GET  /login``      start a sign-in: 302 to the provider, with a browser-binding cookie
+                       (public, limited per client address with ``/route``).
 * ``GET  /callback``   the provider's redirect: the session cookie, then 302 to the web app.
 * ``GET  /session``    the signed-in user, the session's CSRF token and its view (or null).
 * ``POST /logout``     end the session (CSRF-checked like every cookie request).
@@ -21,6 +22,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, s
 from fastapi.responses import JSONResponse, RedirectResponse
 from naas_abi.apps.nexus.apps.api.app.core.config import settings
 from naas_abi.apps.nexus.apps.api.app.core.database import get_db
+from naas_abi.apps.nexus.apps.api.app.services import usage_limits
 from naas_abi.apps.nexus.apps.api.app.services.apps import links
 from naas_abi.apps.nexus.apps.api.app.services.audit import log_login, log_logout
 from naas_abi.apps.nexus.apps.api.app.services.auth.adapters.primary.auth__primary_adapter__dependencies import (  # noqa: E501
@@ -95,7 +97,11 @@ async def list_providers() -> dict:
 
 
 @router.post("/route")
-async def route_email(payload: RouteRequest, db: AsyncSession = Depends(get_db)) -> dict:
+async def route_email(
+    payload: RouteRequest, request: Request, db: AsyncSession = Depends(get_db)
+) -> dict:
+    # Public: limited per client address, with /login (#904, An6).
+    await usage_limits.sign_in(usage_limits.client_address(request))
     try:
         provider = await runtime.RUNTIME.service(db).route(payload.email)
     except ProviderUnavailableError:
@@ -105,11 +111,24 @@ async def route_email(payload: RouteRequest, db: AsyncSession = Depends(get_db))
 
 @router.get("/login")
 async def login(
+    request: Request,
     provider: str | None = Query(default=None, max_length=32),
     email: str | None = Query(default=None, max_length=320),
     next: str | None = Query(default=None, max_length=2048),  # noqa: A002 - the web app's name
     db: AsyncSession = Depends(get_db),
 ) -> RedirectResponse:
+    # Public, and it writes a row and asks the engine: limited per client address
+    # (#904, An6). A browser is sent back to the login page, which says why.
+    try:
+        await usage_limits.sign_in(usage_limits.client_address(request))
+    except HTTPException as exc:
+        if exc.status_code != status.HTTP_429_TOO_MANY_REQUESTS:
+            raise
+        response = RedirectResponse(
+            _frontend("/auth/login", sso_error="too_many_attempts"), status_code=302
+        )
+        response.headers.update(exc.headers or {})
+        return response
     try:
         started = await runtime.RUNTIME.service(db).begin(
             provider=provider, email=email, next_path=next

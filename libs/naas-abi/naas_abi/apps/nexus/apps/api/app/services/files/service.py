@@ -62,6 +62,8 @@ class FilesService:
     folder_marker = ".nexus_folder"
     max_upload_size = 50 * 1024 * 1024
     max_archive_files = 10_000
+    # Bytes of files one archive may hold (``usage_limits.archive_max_bytes``).
+    max_archive_bytes = 2 * 1024 * 1024 * 1024
     # Every member of an archive counts: files, folders and anything else.
     max_extract_files = 10_000
     max_extract_uncompressed_bytes = 512 * 1024 * 1024
@@ -233,6 +235,24 @@ class FilesService:
             modified=modified,
             content_type=content_type,
         )
+
+    def _size_or_zero(self, path: str) -> int:
+        try:
+            return self._stat_file(path)[0] or 0
+        except Exception:
+            return 0  # a file that cannot be stat'ed is counted as it is read
+
+    def file_size(self, path: str) -> int:
+        """The size of the file ``path`` (0 when it cannot be read)."""
+        return self._size_or_zero(self.normalize_relative_path(path))
+
+    def total_bytes(self, path: str) -> int:
+        """Bytes of every file below the folder ``path`` (0 when there is none)."""
+        normalized = self.normalize_relative_path(path, allow_empty=True)
+        if not self._is_directory(normalized):
+            return 0
+        files, _dirs = self._collect_directory_tree(normalized)
+        return sum(self._size_or_zero(file_path) for file_path in files)
 
     def _stat_file(self, path: str) -> tuple[int, datetime | None]:
         prefix, key = self._split_file_path(path)
@@ -455,10 +475,18 @@ class FilesService:
         return FileTree(path=normalized_path, dirs=(), files=())
 
     def stream_folder_archive(
-        self, path: str, *, files: Collection[str] | None = None
+        self,
+        path: str,
+        *,
+        files: Collection[str] | None = None,
+        max_bytes: int | None = None,
     ) -> tuple[str, Iterator[bytes]]:
         """A zip of the folder ``path``: every file below it, or those of ``files``
-        (listed by ``tree`` and narrowed to what the caller may read) below it."""
+        (listed by ``tree`` and narrowed to what the caller may read) below it.
+
+        At most ``max_archive_files`` files and ``max_bytes`` (default
+        ``max_archive_bytes``; 0: no cap) bytes of them: their sizes are added up
+        before anything is read, and a file that grew meanwhile ends the archive."""
         normalized_path = self.normalize_relative_path(path, allow_empty=True)
         if not self._is_directory(normalized_path):
             raise NotFoundError("Folder not found")
@@ -470,11 +498,17 @@ class FilesService:
             listed = [file for file in files if file.startswith(root_prefix)]
         if len(listed) > self.max_archive_files:
             raise ArchiveTooLargeError(file_count=len(listed), max_files=self.max_archive_files)
+        byte_cap = self.max_archive_bytes if max_bytes is None else max_bytes
+        if byte_cap > 0:
+            total = sum(self._size_or_zero(file_path) for file_path in listed)
+            if total > byte_cap:
+                raise ArchiveTooLargeError(total_bytes=total, max_bytes=byte_cap)
 
         folder_name = normalized_path.rsplit("/", 1)[-1] if normalized_path else "files"
         archive_filename = f"{folder_name}.zip"
 
         def _iter_archive() -> Iterator[bytes]:
+            written = 0
             tmp = tempfile.NamedTemporaryFile(delete=False, suffix=".zip")
             tmp.close()
             tmp_path = Path(tmp.name)
@@ -489,7 +523,11 @@ class FilesService:
                             arcname = file_path
                         if not arcname:
                             continue
-                        zip_file.writestr(arcname, self._read_bytes(file_path))
+                        content = self._read_bytes(file_path)
+                        written += len(content)
+                        if byte_cap > 0 and written > byte_cap:
+                            raise ArchiveTooLargeError(total_bytes=written, max_bytes=byte_cap)
+                        zip_file.writestr(arcname, content)
                 with tmp_path.open("rb") as handle:
                     while chunk := handle.read(self.archive_chunk_size):
                         yield chunk

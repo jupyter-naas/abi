@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { readLocalImage } from '@/lib/local-image-file';
 import { fetchPublic, PublicFetchRefused } from '@/lib/public-fetch';
+import { IMAGE_FETCHES, tooManyRequests } from '@/lib/user-rate-limit';
 import { requireSignedIn } from '@/lib/web-pass-server';
 
 export const runtime = 'nodejs';
@@ -10,6 +11,7 @@ export const runtime = 'nodejs';
  * fetched from the public internet only (`lib/public-fetch.ts`). A remote
  * answer is served only as a raster image. Every image goes out with
  * `nosniff` and a sandboxing CSP, so nothing served here runs as this app.
+ * Remote fetches are limited per user (`lib/user-rate-limit.ts`).
  */
 
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
@@ -76,6 +78,9 @@ export async function GET(request: Request) {
   if (!/^https:\/\//i.test(url)) {
     return NextResponse.json({ error: 'Image not found' }, { status: 404 });
   }
+
+  const taken = IMAGE_FETCHES.take(gate.user.userId);
+  if (!taken.ok) return tooManyRequests(IMAGE_FETCHES, taken.retryAfter);
 
   try {
     const res = await fetchPublic(url, {

@@ -28,6 +28,7 @@ from naas_abi.apps.nexus.access_config import NexusMigrationConfig, NexusModelsC
 from naas_abi.apps.nexus.graph_policy_config import WorkspaceGraphPolicyConfig
 from naas_abi.apps.nexus.maps_seed_config import WorkspaceMapsSeedConfig
 from naas_abi.apps.nexus.pages_sso_config import PagesSsoPortal
+from naas_abi.apps.nexus.usage_limits_config import UsageLimitsConfig
 from naas_abi.apps.nexus.user_seed_config import UserSeedConfig
 
 
@@ -504,6 +505,8 @@ class NexusConfig(BaseModel):
     rate_limit_attempts: int = 5
     rate_limit_ip_attempts: int = 20
     rate_limit_window_seconds: int = 300
+    # Per user, workspace and client address (``UsageLimitsConfig``).
+    usage_limits: UsageLimitsConfig = Field(default_factory=UsageLimitsConfig)
 
     # Sign-in through the engine's identity providers (identity.providers).
     oidc_session_cookie: str = Field(

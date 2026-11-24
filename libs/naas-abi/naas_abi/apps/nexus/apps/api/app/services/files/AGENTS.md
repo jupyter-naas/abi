@@ -72,6 +72,30 @@ Consequences:
   holds, and the API logs a warning once. A deployment that needs more sets the wrapper.
 - A document's remote content is never rendered in a preview.
 
+## Decision: archives and Workspace Files are bounded in bytes (#904, Bn12)
+
+A folder archive was bounded in files only (`max_archive_files`), and nothing bounded what a workspace's files
+held: a member could fill the disk, or have the API zip gigabytes into a temporary file.
+
+Decision:
+
+- **Archive**: the sizes of the files it would hold are added up before anything is read; past
+  `usage_limits.archive_max_bytes` the route answers 413. A file that grew meanwhile ends the archive.
+- **Quota**: a write to Workspace Files (create, upload, update, extract) that would take the drive past
+  `usage_limits.workspace_storage_bytes` is refused (`StorageQuotaExceededError`, 413). What the drive holds is
+  walked (`FilesService.total_bytes`) at most once a minute per drive and process (`storage_quota.py`), and what
+  the process writes meanwhile is added. An update counts its whole new content; an extraction, the archive's
+  own size (the extraction caps bound the rest).
+- My Files, Organization Files and Platform Files have no quota here: their writers are the person (bounded by
+  the upload cap) or the organization's and platform's admins.
+
+Consequences:
+
+- The quota can be passed by what several processes, or one extraction, write within a window: it bounds disk
+  filling, it does not account storage. A drive past its quota still reads, renames and deletes.
+- Walking a large drive costs one listing and one stat a file, once a minute at most and only on writes.
+- Tests: `adapters/primary/files__primary_adapter__quota_test.py`.
+
 ## Tests
 
 ```bash

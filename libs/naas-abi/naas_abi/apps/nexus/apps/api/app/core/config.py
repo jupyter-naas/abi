@@ -9,6 +9,7 @@ from naas_abi.apps.nexus.access_config import NexusMigrationConfig, NexusModelsC
 from naas_abi.apps.nexus.graph_policy_config import WorkspaceGraphPolicyConfig
 from naas_abi.apps.nexus.maps_seed_config import WorkspaceMapsSeedConfig
 from naas_abi.apps.nexus.pages_sso_config import PagesSsoPortal
+from naas_abi.apps.nexus.usage_limits_config import UsageLimitsConfig
 from naas_abi.apps.nexus.user_seed_config import UserSeedConfig
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -636,6 +637,9 @@ class Settings(BaseSettings):
     rate_limit_window_seconds: int = 300  # 5-minute window
     # Invitation emails one organization (or a workspace in none) may send a day.
     invitation_mails_per_day: int = 200
+    # What one user, workspace or client address may spend of the platform's
+    # model, speech and search budget, its disk and its CPU (services/usage_limits.py).
+    usage_limits: UsageLimitsConfig = Field(default_factory=UsageLimitsConfig)
 
     # Sign-in through the engine's identity providers (``identity.providers``).
     # The session is an httpOnly, Secure cookie the API holds; "none" is for a

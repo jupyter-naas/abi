@@ -439,3 +439,72 @@ def test_a_reply_ending_with_a_planted_marker_keeps_the_servers(
     )
     assert THREADS[1] == THREADS[0]
     assert THREADS[1] != shim._thread_of("admin", planted)
+
+
+# -- usage limits (#904, C10) ----------------------------------------------------
+
+
+def _limits(monkeypatch: pytest.MonkeyPatch, **values) -> None:
+    from naas_abi.apps.nexus.apps.api.app.core import config
+    from naas_abi.apps.nexus.usage_limits_config import UsageLimitsConfig
+
+    monkeypatch.setattr(config.settings, "usage_limits", UsageLimitsConfig(**values))
+
+
+def _completion(client: TestClient, stream: bool = False, content: str = "hi"):
+    return client.post(
+        "/v1/chat/completions",
+        json={"model": "aia", "stream": stream, "messages": [{"role": "user", "content": content}]},
+    )
+
+
+def test_past_the_turn_rate_the_gateway_returns_429(
+    team: NexusIam, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from naas_abi.apps.nexus.usage_limits_config import RequestRate
+
+    _grant_every_agent(team)
+    _limits(monkeypatch, model_turns_per_user=RequestRate(requests=2, window_seconds=60))
+    client = _client(monkeypatch)
+
+    assert _completion(client).status_code == 200
+    assert _completion(client, stream=True).status_code == 200
+    refused = _completion(client)
+    refused_stream = _completion(client, stream=True)
+
+    assert refused.status_code == 429 and refused_stream.status_code == 429
+    assert refused.headers["Retry-After"]
+    assert len(THREADS) == 2  # the agent ran for the first two turns only
+
+
+def test_the_gateway_and_the_chat_share_the_workspace_rate(
+    team: NexusIam, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from naas_abi.apps.nexus.apps.api.app.services import usage_limits
+    from naas_abi.apps.nexus.usage_limits_config import RequestRate
+
+    _grant_every_agent(team, "admin")
+    _grant_every_agent(team, "owner")
+    _limits(monkeypatch, model_turns_per_workspace=RequestRate(requests=2, window_seconds=60))
+
+    import asyncio
+
+    # A chat turn in ws-1 (services/chat counts the same way).
+    asyncio.run(usage_limits.model_turn("owner", "ws-1", chars=2))
+
+    assert _completion(_client(monkeypatch, "admin")).status_code == 200
+    assert _completion(_client(monkeypatch, "owner")).status_code == 429
+
+
+def test_past_the_daily_character_budget_the_gateway_returns_429(
+    team: NexusIam, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _grant_every_agent(team)
+    _limits(monkeypatch, model_chars_per_user_per_day=100)
+    client = _client(monkeypatch)
+
+    assert _completion(client, content="x" * 150).status_code == 200
+    refused = _completion(client)
+
+    assert refused.status_code == 429
+    assert "budget" in refused.json()["detail"]

@@ -166,3 +166,30 @@ def test_tools_turn_refusals_into_errors_not_exceptions() -> None:
     }
     out = tools["read_nexus_source"].invoke({"path": "/etc/passwd"})
     assert "outside naas_abi and naas_abi_core" in out["error"]
+
+
+def test_a_catastrophic_pattern_stops_at_the_time_budget(
+    tmp_path: Path, monkeypatch
+) -> None:
+    import time
+
+    root = tmp_path / "pkg"
+    root.mkdir()
+    for index in range(20):
+        (root / f"m{index}.py").write_text(("a" * 40 + "b\n") * 50)
+    monkeypatch.setattr(source, "PACKAGE_ROOT", root)
+    monkeypatch.setattr(source, "_SEARCH_SECONDS", 0.5)
+
+    started = time.monotonic()
+    result = search_source(r"(a+)+$", path="naas_abi")
+
+    assert time.monotonic() - started < 5
+    assert result["truncated"] is True
+    assert "too long" in result["error"]
+
+
+def test_a_pattern_past_its_length_cap_is_refused() -> None:
+    result = search_source("a" * 501, path="naas_abi/apps/nexus/apps/api/app/core")
+
+    assert "pattern" in result["error"]
+    assert "matches" not in result

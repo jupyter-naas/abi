@@ -359,6 +359,8 @@ export function ssoErrorMessage(code: string | null): string | null {
       return 'The sign-in failed. Please try again.';
     case 'access_denied':
       return 'The sign-in was cancelled.';
+    case 'too_many_attempts':
+      return 'Too many sign-in attempts from this network. Please wait a few minutes and try again.';
     default:
       return 'The sign-in failed. Please try again.';
   }

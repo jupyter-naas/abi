@@ -29,7 +29,7 @@ vi.mock('@/lib/safe-storage', () => ({
 }));
 
 const { useAuthStore } = await import('@/stores/auth');
-const { default: LoginForm } = await import('./login-form');
+const { default: LoginForm, ssoErrorMessage } = await import('./login-form');
 
 function json(body: unknown): Response {
   return new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } });
@@ -204,5 +204,13 @@ describe('the login page', () => {
     await submit();
     expect(signInWithProvider).not.toHaveBeenCalled();
     expect(host.textContent).toContain('Enter a valid email address');
+  });
+});
+
+describe('ssoErrorMessage', () => {
+  it('says when the sign-in was refused for too many attempts (#904, An6)', () => {
+    expect(ssoErrorMessage('too_many_attempts')).toMatch(/too many sign-in attempts/i);
+    expect(ssoErrorMessage('anything-else')).toBe('The sign-in failed. Please try again.');
+    expect(ssoErrorMessage(null)).toBeNull();
   });
 });
