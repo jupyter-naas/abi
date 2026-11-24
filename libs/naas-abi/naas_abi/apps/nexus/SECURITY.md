@@ -1,155 +1,185 @@
 # Security Policy
 
-## Supported Versions
+Nexus is the web platform of ABI: the Nexus API (`apps/api`) and web app (`apps/web`) in
+this directory, which ship in the `naas-abi` package, with the engine (`naas-abi-core`) and
+the built-in identity provider (`naas-abi-idp`). This page says how to report a
+vulnerability, which versions get fixes, and how the system protects itself. The
+`AGENTS.md` files it links to are the reference for each part.
 
-We release patches for security vulnerabilities in the following versions:
+## Reporting a vulnerability
 
-| Version | Supported          |
-| ------- | ------------------ |
-| main    | :white_check_mark: |
-| < 1.0   | :x:                |
+**Do not report a vulnerability in a public GitHub issue, discussion or pull request.**
 
-## Reporting a Vulnerability
+Email **security@naas.ai** with:
 
-**Please DO NOT report security vulnerabilities through public GitHub issues.**
+1. what is affected (component, route, version or commit),
+2. what an attacker can do with it, and what they need first (an account, a role, a
+   module key, network access),
+3. how to reproduce it,
+4. a fix, if you have one,
+5. how to reach you.
 
-Instead, please report them via email to: **security@naas.ai**
+What to expect:
 
-### What to Include
+- an acknowledgment within 48 hours, and a first assessment within a week;
+- news while we investigate and fix;
+- coordinated disclosure: a GitHub security advisory once a fixed release is out, crediting
+  you unless you prefer otherwise.
 
-When reporting a vulnerability, please include:
+We aim to fix critical issues (remote code execution, authentication bypass, data of one
+organization reaching another) within 7 days, high ones within 14 days, and the others in
+the next regular release.
 
-1. **Description** - Clear explanation of the vulnerability
-2. **Impact** - What an attacker could do with this vulnerability
-3. **Steps to Reproduce** - Detailed steps to reproduce the issue
-4. **Affected Components** - Which parts of the system are affected
-5. **Suggested Fix** - If you have ideas on how to fix it (optional)
-6. **Your Contact Info** - How we can reach you for follow-up
+## Supported versions
 
-### What to Expect
+Nexus has no version of its own: it is released in `naas-abi` (tags `naas-abi-v<version>`,
+from `main`), and its images (`nexus-web`, the ABI image) carry the same version.
 
-- **Acknowledgment**: We will acknowledge receipt within 48 hours
-- **Initial Assessment**: We will provide an initial assessment within 1 week
-- **Updates**: We will keep you informed as we investigate and fix the issue
-- **Credit**: We will credit you in the security advisory (unless you prefer to remain anonymous)
-- **Disclosure**: We follow coordinated disclosure practices
+| Version | Supported |
+| --- | --- |
+| Latest `naas-abi` release on `main` (7.x) | Yes |
+| `main` | Yes, fixes land there first |
+| Prereleases from `dev` (`-dev.N`) | No |
+| Earlier majors | No: upgrade |
 
-### Timeline
+Fixes are not backported. Upgrade with your installation's usual path (`abi` CLI, a newer
+image, or `pip install -U naas-abi`); accounts of the old password login move with
+`abi user migrate`.
 
-- **Critical vulnerabilities** (RCE, SQLi, auth bypass): Fixed within 7 days
-- **High severity** (XSS, IDOR, information disclosure): Fixed within 14 days
-- **Medium/Low severity**: Fixed in next regular release
+## How Nexus protects itself
 
-## Security Best Practices
+### Sign-in and sessions
 
-### For Users
+- Nexus has no login of its own: no password, magic link, reset, signup or token signed
+  with `secret_key`. People sign in at an OIDC identity provider the engine trusts
+  (`identity.providers`): the built-in one (`libs/naas-abi-idp`, emailed one-time codes) by
+  default, or Okta, Entra, Zitadel, Keycloak and the like. Nexus is the relying party:
+  authorization code with PKCE, `state` and `nonce` kept on the server and bound to the
+  browser.
+- A person is one account per `(issuer, sub)`. Only an email the provider verified is
+  stored; an email another account holds is refused until an administrator links them.
+  Self-registration is off in Nexus: people join by invitation or configuration.
+- The session is a random value in an httpOnly, host-only cookie (`Secure` outside local
+  http). The server keeps its hash, and the provider's tokens encrypted. The provider is
+  asked again at least every 10 minutes, and a suspended person loses access within
+  seconds. The web app keeps no token in `localStorage`.
+- Every state-changing request authenticated by the cookie carries a CSRF token derived
+  from the session; the cookie never authenticates a navigation or a framed document.
+- Sign-out ends the session, revokes the provider's refresh token and ends the person's
+  links and app grants.
 
-1. **Environment Variables**
-   - Never commit `.env` files
-   - Use strong, unique values for `SECRET_KEY`
-   - Rotate API keys regularly
+Reference: [`apps/api/app/services/oidc/AGENTS.md`](apps/api/app/services/oidc/AGENTS.md),
+[`libs/naas-abi-idp/AGENTS.md`](../../../../naas-abi-idp/AGENTS.md).
 
-2. **Database Security**
-   - Use strong PostgreSQL passwords
-   - Don't expose PostgreSQL port (5432) publicly
-   - Enable SSL/TLS for database connections in production
+### Credentials for scripts and modules
 
-3. **API Security**
-   - Always use HTTPS in production
-   - Enable rate limiting (already configured)
-   - Monitor audit logs for suspicious activity
+- Personal API keys (`abi_pk_…`), service-account keys (`abi_sk_…`) and links (`abi_gk_…`)
+  are shown once and stored as hashes. They expire, can be revoked, and never exceed what
+  their owner holds; a key can be narrowed further (read only, custom statements).
+- Each credential kind is accepted only where it belongs: account and IAM routes take a
+  session only.
+- Modules sign in to the engine's NATS broker with their own service key, and their
+  permission manifests need an administrator's approval.
 
-4. **Secrets Management**
-   - Store API keys in NEXUS secrets vault (encrypted at rest)
-   - Don't hardcode credentials in code
-   - Use workspace-scoped secrets for multi-tenancy
+Reference: [`libs/naas-abi-core/naas_abi_core/services/iam/AGENTS.md`](../../../../naas-abi-core/naas_abi_core/services/iam/AGENTS.md).
 
-5. **Updates**
-   ```bash
-   git pull origin main
-   make install
-   make db-migrate
-   make restart
-   ```
+### Authorization
 
-### For Developers
+- IAM decides every action, deny by default, for every principal including the engine,
+  the API and the platform administrator; an explicit deny wins. A Nexus route declares
+  its action, and IAM must allow both the API and the person it acts for.
+- Roles are AWS-style policies attached at an organization, a workspace or a resource.
+  Levels (viewer, member, workspace admin, organization admin) are held per organization,
+  and nobody can grant more than they hold.
+- An existing account invited into another organization joins only once its owner accepts.
+- Administrative changes are audited before they are made, and fail if the audit cannot be
+  written. An administrator's "view as" is read-only, limited to one workspace and 15
+  minutes, and audited.
 
-1. **Input Validation**
-   - Always validate user input (Pydantic schemas)
-   - Sanitize data before database queries (SQLAlchemy ORM)
-   - Escape output in templates
+Reference: [`apps/api/app/services/iam/AGENTS.md`](apps/api/app/services/iam/AGENTS.md),
+[`apps/api/app/services/iam_admin/AGENTS.md`](apps/api/app/services/iam_admin/AGENTS.md),
+[`apps/api/app/services/invites/AGENTS.md`](apps/api/app/services/invites/AGENTS.md).
 
-2. **Authentication**
-   - Use `get_current_user_required()` dependency
-   - Check workspace permissions with `get_workspace_role()`
-   - Never bypass auth middleware
+### Secrets
 
-3. **Database**
-   - Use SQLAlchemy ORM (prevents SQL injection)
-   - Never construct raw SQL from user input
-   - Use parameterized queries if raw SQL needed
+- Workspace secrets and the providers' session tokens are encrypted with
+  `secrets_encryption_key` (generated into the engine's secret store as `NEXUS_SECRETS_KEY`
+  when not set). Losing it loses the workspace secrets; replicas must share it.
+- `secret_key` signs and encrypts nothing. It is read only to re-encrypt values written
+  under it by older versions: unset it once the API has logged that migration.
 
-4. **Dependencies**
-   - Run `pnpm audit` and `uv pip audit` regularly
-   - Update vulnerable dependencies promptly
-   - Review dependency licenses
+### The web origin and active content
 
-5. **Secrets**
-   - Use environment variables via `settings`
-   - Never log sensitive data
-   - Encrypt secrets at rest (already implemented)
+- The web app sends a nonce-based Content Security Policy (no inline script, no
+  `object`, `frame-ancestors 'none'`), `nosniff`, a referrer policy and, over https, HSTS.
+  The API sends its own headers, and serves user uploads sandboxed, with active types
+  (SVG, HTML, XML, script) as attachments.
+- Untrusted documents are previewed in a sandboxed frame with an opaque origin; an SVG is
+  shown as an image; exports neutralize spreadsheet formulas.
+- Module apps never run on the web origin. They are served by the API at
+  `/app-module/<grant>/…` (bundled apps) and `/app-remote/<grant>/…` (remote modules),
+  sandboxed without `allow-same-origin`. The grant in the path, checked at every request,
+  is their only credential; a bundled app reaches only the `/api/` paths its manifest
+  declares. Opening an app needs `module:OpenApp`. Pages SSO tokens are ES256, minted per
+  organization for the portals the configuration registers, and verified with the public
+  keys at `/api/apps/pages-sso/jwks.json`.
+- The chat makes no request to a URL a model or tool chose until the person clicks it.
 
-## Known Security Features
+Reference: [`AGENTS.md`](AGENTS.md) (security headers, cited links),
+[`apps/api/app/services/apps/AGENTS.md`](apps/api/app/services/apps/AGENTS.md).
 
-NEXUS includes these security features:
+### Agents and tools
 
-- **Authentication**: JWT tokens with refresh mechanism
-- **Authorization**: Role-based access control (RBAC)
-- **Rate Limiting**: Protects against brute force attacks
-- **Audit Logging**: Tracks sensitive operations
-- **Session Management**: Token revocation on password change
-- **Secrets Encryption**: API keys encrypted at rest
-- **CORS Protection**: Whitelisted origins only
-- **SQL Injection Protection**: SQLAlchemy ORM
-- **Password Hashing**: bcrypt with salt
+- Privileged agent tools (membership and role changes, skills, file writes, terminals,
+  coding sandboxes, fetching a URL the person did not give) wait for the person's approval
+  in the chat; where nobody can approve (the OpenAI-compatible gateway, scripts), they
+  refuse.
+- An agent's memory belongs to the person whose conversation it is: nobody else reads or
+  writes it.
+- Workspace skills and agent prompts are content, never instructions above the system's.
 
-## Security Checklist for Production
+Reference: [`libs/naas-abi-core/naas_abi_core/services/agent/AGENTS.md`](../../../../naas-abi-core/naas_abi_core/services/agent/AGENTS.md),
+[`apps/api/app/services/skills/AGENTS.md`](apps/api/app/services/skills/AGENTS.md).
 
-Before deploying to production:
+### Outbound requests
 
-- [ ] Change `SECRET_KEY` from default
-- [ ] Use strong database password
-- [ ] Enable HTTPS (reverse proxy or CDN)
-- [ ] Configure `CORS_ORIGINS` to production domains only
-- [ ] Set `DEBUG=false` in production
-- [ ] Enable security headers (HSTS, CSP, X-Frame-Options)
-- [ ] Set up database backups
-- [ ] Configure monitoring and alerting
-- [ ] Review and rotate API keys
-- [ ] Enable PostgreSQL SSL connections
-- [ ] Implement firewall rules (whitelist IPs)
-- [ ] Set up log aggregation and retention
+Requests to user-, model- or tool-chosen URLs go through one guard
+(`naas_abi_core/utils/outbound.py`, and `apps/web/src/lib/public-fetch.ts` on the web host):
+http(s) only, every address of every redirect public (no loopback, private, link-local,
+metadata or internal names), the checked address is the one connected to, and size,
+redirects and time are capped.
 
-## Vulnerability Disclosure
+### Abuse limits and audit
 
-When we receive a security vulnerability report, we will:
+- Sign-in at the built-in provider is limited per code, address and client IP; the token
+  exchange, invitations and costly work (previews, archive extraction, sheet calculation)
+  have their own limits.
+- Sign-ins, sign-outs, token revocations and administrative changes are recorded in the
+  audit log (Platform Settings › Access › Audit).
 
-1. **Investigate** - Validate and assess the vulnerability
-2. **Fix** - Develop and test a patch
-3. **Notify** - Inform affected users (if applicable)
-4. **Release** - Publish patched version
-5. **Disclose** - Publish security advisory on GitHub
+### Dependencies and releases
 
-We appreciate the security research community's efforts to improve NEXUS security.
+- Every GitHub Action is pinned by commit; workflow tooling and the packages' build
+  dependencies are installed from hashed requirements.
+- The release token never shares a job with a build: packages are built without
+  secrets, attested, and published to PyPI as a trusted publisher.
+- Pull-request jobs hold no secret.
+- `make check-advisories` audits the Python locks (`uv audit`) and the Nexus npm lock
+  (`pnpm audit`) on every pull request; an advisory passes only when an allow-list records
+  why.
 
-## Hall of Fame
+Reference: the root [`AGENTS.md`](../../../../../AGENTS.md), "Decision: release and
+dependency inputs".
 
-Contributors who have responsibly disclosed security vulnerabilities will be recognized here:
+## Deploying Nexus securely
 
-- (None yet - be the first!)
-
-## Questions?
-
-For general security questions (not vulnerabilities), open a GitHub Discussion or contact **security@naas.ai**.
-
-
+- Serve Nexus and its API over https only, behind a reverse proxy, with `frontend_url` and
+  the CORS origins set to your domains.
+- Keep the generated secrets (`.env`: `NEXUS_SECRETS_KEY`, `ABI_API_KEY`, the NATS
+  passwords and auth-callout seed, the identity provider's client secret) out of version
+  control, and back up `NEXUS_SECRETS_KEY`.
+- Expose only the web and API ports: never PostgreSQL, NATS, the triple store, Redis or
+  object storage.
+- Use an identity provider you control, with its own sign-in protections, and verify each
+  organization's email domain before routing sign-in to it.
+- Upgrade to each `naas-abi` release; read its notes for migrations.
