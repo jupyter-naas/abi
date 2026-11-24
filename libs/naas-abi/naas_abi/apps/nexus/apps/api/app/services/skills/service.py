@@ -199,6 +199,13 @@ class SkillService:
         self._ensure_can_modify(context, existing)
         if updates.scope is not None:
             self._validate_scope(updates.scope)
+            # A personal skill's text is applied in its creator's turns, and nobody
+            # else may have written it. A shared one may have been edited by an
+            # admin: it never becomes personal, whoever asks.
+            if updates.scope == "user" and existing.scope != "user":
+                raise SkillPermissionError(
+                    "A shared skill stays shared: make a personal skill of your own instead"
+                )
         if updates.prompt is not None:
             self._validate_prompt(updates.prompt)
         if ORGANIZATION in (existing.scope, updates.scope):

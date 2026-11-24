@@ -43,6 +43,13 @@ describe('skill permissions', () => {
     expect(skillScopesFor(orgAdmin)).toEqual(['user', 'workspace', 'organization']);
   });
 
+  it('never offers to narrow a shared skill to a personal one', () => {
+    expect(skillScopesFor(orgAdmin, 'workspace')).toEqual(['workspace', 'organization']);
+    expect(skillScopesFor(admin, 'organization')).toEqual(['workspace', 'organization']);
+    expect(skillScopesFor(member, 'workspace')).toEqual(['workspace']);
+    expect(skillScopesFor(member, 'user')).toEqual(['user']);
+  });
+
   it('lets a member change only their personal skills', () => {
     expect(canModifySkill(skill('user'), member)).toBe(true);
     expect(canModifySkill(skill('user', 'other'), member)).toBe(false);

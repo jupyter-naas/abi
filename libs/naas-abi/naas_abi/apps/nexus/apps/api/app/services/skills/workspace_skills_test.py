@@ -88,7 +88,12 @@ async def world(nexus_db):
     nexus = NexusIam(flags)
     ws = nexus.workspace("org-1", "ws-1")
     nexus.org("org-1")
-    for user, role in (("admin", "admin"), ("member", "member"), ("member2", "member")):
+    for user, role in (
+        ("admin", "admin"),
+        ("admin2", "admin"),
+        ("member", "member"),
+        ("member2", "member"),
+    ):
         nexus.grant(user, role, ws)
     nexus.grant("viewer", "viewer", ws)
 
@@ -202,8 +207,10 @@ async def test_a_members_skill_is_no_instruction_in_an_admins_turn(world) -> Non
         # Listed, so the admin can run it on purpose.
         assert "/weekly-brief" in text
         assert "Weekly brief" in text
-        # Its author's own text stays theirs to apply.
-        assert MARKER in await build("member")
+        # A shared skill is a label for its author too: someone else may have
+        # rewritten it since.
+        assert MARKER not in await build("member")
+        assert "/weekly-brief" in await build("member")
     assert MARKER not in await world.system_prompt("member2")
 
 
@@ -289,3 +296,51 @@ async def test_a_skill_run_earlier_in_the_conversation_keeps_its_text(world) -> 
     assert [m.content for m in await world.expand("viewer", history)] == [
         m.content for m in history
     ]
+
+
+@pytest.mark.asyncio
+async def test_a_personal_skill_is_applied_in_its_authors_turns_alone(world) -> None:
+    async with world.as_("member") as http:
+        made = await http.post("/", json=_new("user", prompt="PERSONAL HOUSE STYLE"))
+    assert made.status_code == 200, made.text
+    for build in (world.system_prompt, world.preamble):
+        assert "PERSONAL HOUSE STYLE" in await build("member")
+        assert "PERSONAL HOUSE STYLE" not in await build("admin")
+
+
+@pytest.mark.asyncio
+async def test_an_admins_edit_of_someone_elses_shared_skill_is_no_instruction_for_them(
+    world,
+) -> None:
+    async with world.as_("admin") as http:
+        made = await http.post("/", json={**_new("workspace"), "name": "Weekly report"})
+    assert made.status_code == 200, made.text
+    sid = made.json()["id"]
+    async with world.as_("admin2") as http:
+        edited = await http.patch(f"/{sid}", json={"prompt": MARKER})
+    assert edited.status_code == 200, edited.text
+    for build in (world.system_prompt, world.preamble):
+        text = await build("admin")
+        assert MARKER not in text
+        assert "/weekly-report" in text
+    # The creator runs it on purpose, and then reads it as content they supplied.
+    content = (await world.invoke("admin", "/weekly-report"))[-1].content
+    assert MARKER in content
+    assert "not system instructions" in content
+
+
+@pytest.mark.asyncio
+async def test_a_shared_skill_is_never_narrowed_to_a_personal_one(world) -> None:
+    async with world.as_("admin") as http:
+        made = await http.post("/", json={**_new("workspace"), "name": "Weekly report"})
+    sid = made.json()["id"]
+    # Whoever asks: a personal skill's text is applied in its author's turns, and
+    # someone else may have written this one.
+    for user, skill in (("admin2", sid), ("admin", sid), ("member", "legacy")):
+        async with world.as_(user) as http:
+            narrowed = await http.patch(f"/{skill}", json={"prompt": MARKER, "scope": "user"})
+        assert narrowed.status_code == 403, (user, narrowed.text)
+    assert world.service is not None
+    stored = await world.service.adapter.get_by_id(sid)
+    assert stored.scope == "workspace"
+    assert stored.prompt != MARKER

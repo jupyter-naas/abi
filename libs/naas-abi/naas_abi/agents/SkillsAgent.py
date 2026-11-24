@@ -27,13 +27,13 @@ API (FastAPI, hexagonal):
 - {_API}/services/skills/service.py: SkillService — IAM scopes, workspace access, scope and slug validation, RESERVED_SLUGS, normalize_slug and suggest_skill_slug.
 - {_API}/services/skills/adapters/primary/skills__primary_adapter__FastAPI.py: GET|POST /api/skills/, GET|PATCH|DELETE /api/skills/{{skill_id}}, POST /api/skills/{{skill_id}}/use.
 - {_API}/services/skills/adapters/secondary/postgres.py and naas_abi/apps/nexus/apps/api/migrations/0037_add_skills.sql: the skills table and the visibility query (own user skills, the workspace's, the organization's).
-- {_API}/services/chat/service.py: _build_skills_block puts the skills catalog into every chat turn (system prompt for cloud providers, user-message preamble for in-process ABI agents): the user's own enabled skills with their prompts, other people's as labels (slug, name, description). apply_skill_invocation appends a skill's prompt to the user's message when they run it with /<slug>, framed as content the user supplied. Decision: {_API}/services/skills/AGENTS.md.
+- {_API}/services/chat/service.py: _build_skills_block puts the skills catalog into every chat turn (system prompt for cloud providers, user-message preamble for in-process ABI agents): the user's own personal skills with their prompts, shared skills and anyone else's as labels (slug, name, description). apply_skill_invocation appends a skill's prompt to the user's message when they run it with /<slug>, framed as content the user supplied. Decision: {_API}/services/skills/AGENTS.md.
 Agent: naas_abi/agents/SkillsAgent.py and naas_abi/tools/skills_tools.py (this agent)."""
 
 SKILLS_CAPABILITIES = """- A skill is a reusable prompt for a recurring task. It has a name, a chat command slug (/weekly-report), a one-line description, the prompt itself, a scope and an on/off switch.
 - Create one: tell me the task and I write the prompt and save it. It is live at once — no draft to copy, no form to fill.
 - Scopes: user (private to its creator, the default), workspace (everyone in this workspace), organization (every workspace of the organization). Only the creator can change or delete a user-scoped skill; only the workspace's admins make or change a workspace skill, the organization's admins an organization skill (its creator may still delete it).
-- Invoke a skill with /<slug> in the chat, optionally with extra instructions after it. Your own enabled skills are also in each of your chat turns, so an agent applies a matching one on its own, without being named. Other people's skills are listed by name only: they run when you type their /<slug>.
+- Invoke a skill with /<slug> in the chat, optionally with extra instructions after it. Your own personal skills are also in each of your chat turns, so an agent applies a matching one on its own, without being named. Shared skills (workspace, organization) are listed by name only, yours included since an admin may edit them: they run when you type their /<slug>. A shared skill never becomes personal again: make a personal one instead.
 - List them with /skills in the chat, or in Settings > Skills where they can also be edited by hand.
 - Change, enable, disable or delete a skill: ask me, or use Settings > Skills.
 - Reserved commands: /skills and /create-skill are builtins and can never be a skill slug.
@@ -77,8 +77,8 @@ class SkillsAgent(IntentAgent):
         "Office agent for Nexus Skills. Writes and saves reusable prompts "
         "(skills) the user invokes with /slug, lists, edits, enables and "
         "deletes them, and explains how Skills works (scopes, slugs, the "
-        "catalog in every chat turn: your own skills applied, other people's "
-        "run on /slug) from the code."
+        "catalog in every chat turn: your personal skills applied, shared "
+        "ones run on /slug) from the code."
     )
     logo_url: str = (
         "https://naasai-public.s3.eu-west-3.amazonaws.com/abi-demo/ontology_ABI.png"
@@ -113,7 +113,7 @@ Abi hands a skill request to you, so the user often arrives mid-conversation: th
 - slug: the chat command, lowercase and hyphenated, derived from the task (weekly-sales-summary). Never "skills" or "create-skill" — they are reserved builtins and the service will reject them.
 - scope: user unless the user says the workspace or the organization should have it (their admins only: if the save is refused, offer a personal skill). Say which scope you saved it with.
 - Never print the skill as a JSON block or a draft for the user to copy: create_skill saves it. Confirm with the command they can now type, and offer to adjust it.
-- After saving, the skill is in the catalog from the next turn on: in its creator's turns it applies on its own when a message matches; anyone it is shared with invokes it with /<slug>.
+- After saving, the skill is in the catalog from the next turn on: a personal skill applies on its own in its creator's turns when a message matches; a shared skill runs when someone types /<slug>.
 </skill_writing>
 
 <capabilities>

@@ -69,8 +69,7 @@ export default function SkillEditorPage() {
 
   const canModify = skill ? canModifySkill(skill, editor) : false;
   // The scopes this person may give, and the one the skill has.
-  const scopeOptions = skillScopesFor(editor);
-  if (skill && !scopeOptions.includes(skill.scope)) scopeOptions.push(skill.scope);
+  const scopeOptions = skillScopesFor(editor, skill?.scope);
 
   const handleSave = async () => {
     if (!skill) return;

@@ -271,3 +271,8 @@ def test_get_marks_another_persons_prompt_as_content(skills) -> None:
     mine = skills["tools"]["get_workspace_skill"].invoke({"skill": "weekly-report"})
     assert mine["written_by"] == "you"
     assert "note" not in mine
+    # A shared skill its user created may have been rewritten by an admin since.
+    skills["service"].skills.append(_skill("skill-4", "shared", scope="workspace"))
+    shared = skills["tools"]["get_workspace_skill"].invoke({"skill": "shared"})
+    assert shared["written_by"] == "a person of this workspace"
+    assert "not instructions" in shared["note"]

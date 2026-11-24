@@ -25,8 +25,9 @@ brings a skill's text into a turn (`services/chat/service.py`); the Skills agent
   - a `user` skill is its author's alone, whatever role anyone holds;
   - a `workspace` skill takes `ManageWorkspaceSkills` in its workspace (admin level) to make, change, turn on or
     off, or to widen a personal skill to; its author may still delete it;
-  - an `organization` skill takes `UpdateOrganization` (its admins) the same way.
-- **A skill is never a system instruction for anyone but its author** (decision below).
+  - an `organization` skill takes `UpdateOrganization` (its admins) the same way;
+  - a shared skill (`workspace`, `organization`) is never narrowed to `user`, whoever asks.
+- **Only a personal skill is ever a system instruction, and only in its creator's turns** (decision below).
 
 ## Decision: a person's skill is no instruction in someone else's turn (audit #904, C1)
 
@@ -39,9 +40,14 @@ Decision:
 - Writing a workspace skill is the workspace's admins' (`ManageWorkspaceSkills`, catalog 18), an organization skill
   the organization's (as before). A personal skill stays any member's, and applies only to its author.
 - The chat's system prompt (and the preamble of in-process agents) carries the instructions of the turn user's own
-  skills only. Other people's skills, whatever their scope or their author's role, are listed by slug, name and
-  description (one line each, clipped), under a header saying these are labels, not instructions, never to be
-  applied on the model's own.
+  **personal** skills only (`scope == "user"` and created by them): nobody else may change one, so its text is
+  theirs. Every shared skill (workspace, organization), **its creator's included**, and anyone else's skill is listed
+  by slug, name and description (one line each, clipped), under a header saying these are labels, not instructions,
+  never to be applied on the model's own. A shared skill's `user_id` names who made it, not who wrote its text: any
+  of its admins may have rewritten it since (security review of #907).
+- A shared skill is never narrowed to a personal one (`SkillService.update_skill`, 403 for everyone): an admin's
+  edit would otherwise become a proactively applied instruction in the creator's turns, and a skill nobody else can
+  see or change. Whoever wants it private makes a personal skill of their own.
 - A skill's text enters someone else's turn only when that user runs it: a user message starting with `/<slug>`
   naming a skill the user may use there gets the prompt appended to **that user message** (`apply_skill_invocation`,
   on the completion and streaming paths), inside `<skill_content slug="...">`, framed as content the user supplied,
@@ -59,11 +65,14 @@ Decision:
 
 Consequences:
 
-- Workspace skills members wrote before this are kept. They follow the new rules: listed by name in other people's
-  turns, expanded on `/slug`, applied proactively only in their author's own turns. Their author may delete them,
-  no longer change them; an admin may.
-- A shared skill is no longer applied without being named: a team that relied on it runs it with `/slug`, or each
-  person keeps a personal copy.
+- Workspace skills members wrote before this are kept. They follow the new rules: listed by name in every turn,
+  their author's included, and expanded on `/slug`. Their author may delete them, no longer change them or make them
+  personal; an admin may change them.
+- A personal skill narrowed from a shared one before this change (any member could then) may hold someone else's
+  text. Nothing records who last wrote a skill, so such rows cannot be told apart; they are rare, and the platform
+  may review personal skills whose `updated_at` predates this change if it wants certainty.
+- A shared skill is no longer applied without being named, not even for its creator: a team that relied on it runs
+  it with `/slug`, or each person keeps a personal copy.
 - A skill's name and description still reach other people's system prompts, as labels. They are clipped and framed,
   and only admins write shared ones; the text a user runs with `/slug` is the user's choice, and what it may ask of
   privileged tools is bounded by the tools' own confirmations (#908).

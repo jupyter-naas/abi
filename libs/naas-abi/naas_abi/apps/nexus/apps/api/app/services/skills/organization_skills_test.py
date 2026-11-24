@@ -118,7 +118,9 @@ async def test_an_organization_skill_keeps_to_the_organizations_admins(world) ->
     block = await world.block("member2", "ws-2")
     assert LISTED in block
     assert PROMPT not in block
-    assert PROMPT in await world.block("orgadmin", "ws-2")
+    # A shared skill is a label for its author too (``workspace_skills_test.py``).
+    assert PROMPT not in await world.block("orgadmin", "ws-2")
+    assert LISTED in await world.block("orgadmin", "ws-2")
 
 
 @pytest.mark.asyncio

@@ -18,11 +18,20 @@ interface SkillOwnership {
   userId: string;
 }
 
-export function skillScopesFor(editor: SkillEditor): SkillScope[] {
-  const scopes: SkillScope[] = ['user'];
-  if (editor.workspaceAdmin) scopes.push('workspace');
-  if (editor.organizationAdmin) scopes.push('organization');
-  return scopes;
+const SCOPE_ORDER: SkillScope[] = ['user', 'workspace', 'organization'];
+
+/**
+ * The scopes to offer: what the editor may give, and the skill's own (``current``)
+ * when editing one. A shared skill is never narrowed to a personal one: an admin
+ * may have rewritten it, and a personal skill's text is applied in its creator's
+ * turns (the API refuses it).
+ */
+export function skillScopesFor(editor: SkillEditor, current?: SkillScope): SkillScope[] {
+  return SCOPE_ORDER.filter((scope) => {
+    if (scope === current) return true;
+    if (scope === 'user') return current === undefined;
+    return scope === 'workspace' ? editor.workspaceAdmin : editor.organizationAdmin;
+  });
 }
 
 export function canModifySkill(skill: SkillOwnership, editor: SkillEditor): boolean {

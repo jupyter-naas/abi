@@ -39,7 +39,10 @@ the workspace built is `nexus:UseAgent` and the roles. The rows hold each agent'
   still behind the `agents` feature: a workspace agent's prompt is the system prompt of everyone who chats with it,
   admins included, so a member who holds the feature lists and reads agents but writes none (audit #904, C1; the
   decision is in `../skills/AGENTS.md`). The settings pages show members a read-only view, and the chat
-  sidebar offers "Set as default" (`is_default`, an `UpdateAgent`) to admins only.
+  sidebar offers "Set as default" (`is_default`, an `UpdateAgent`) to admins only. A workspace agent whose prompt a
+  member edited before this change keeps it, and the web still sends it as the system prompt to whoever picks the
+  agent (custom cloud agents run without tools; class-backed in-process agents ignore it): an admin should review
+  the prompts of the workspace's own agents once.
 - **A remote agent is listed while its module is READY** (`_served`, from discovery; all rows when discovery cannot
   be read). Its row is kept while the module is away, never deleted.
 - **A remote agent runs in its own workspace.** The run is placed in its agent row's workspace, the one
