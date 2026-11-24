@@ -57,6 +57,12 @@ from naas_abi.apps.nexus.apps.api.app.services.apps.remote.port import (
     RemoteAppStreamFailed,
     RemoteAppUnavailable,
 )
+from naas_abi.apps.nexus.apps.api.app.services.apps.sandbox import (
+    SANDBOX,  # noqa: F401 - the remote routes' policy, as tests and callers name it
+    SECURITY_HEADERS,
+    planted_link,
+    reinterpreted,
+)
 from naas_abi.apps.nexus.apps.api.app.services.iam.authz import AUTHZ
 from naas_abi.apps.nexus.apps.api.app.services.iam.runtime import IAMUnavailableError
 from naas_abi.apps.nexus.apps.api.app.services.view_as.confinement import read_only_detail
@@ -84,21 +90,6 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 _log = logging.getLogger(__name__)
 
 METHODS = ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]
-# No allow-same-origin: the page cannot reach the Nexus origin's storage, and
-# the API takes nothing from it but the grant.
-SANDBOX = "sandbox allow-scripts allow-forms allow-popups allow-downloads"
-SECURITY_HEADERS = {
-    "Content-Security-Policy": SANDBOX,
-    # The page's URL holds the grant: no Referer carries it anywhere.
-    "Referrer-Policy": "no-referrer",
-    "X-Content-Type-Options": "nosniff",
-    # From the opaque origin, the app's fetch() calls are cross-origin. They
-    # carry no credential but the grant in their URL, and may read every
-    # header the browser gets (the returned ones below).
-    "Access-Control-Allow-Origin": "*",
-    "Access-Control-Expose-Headers": "*",
-}
-
 # Request headers the app may read: content negotiation, conditional and range
 # requests, and its own x- headers. Never credentials or proxy headers.
 _FORWARDED = frozenset({"content-type", "content-disposition", "range", "user-agent"})
@@ -270,11 +261,7 @@ def _within(path: str, root: str) -> bool:
     return path == root or path.startswith(root + "/")
 
 
-def _reinterpreted(path: str) -> bool:
-    """Browsers read "%2e" as "." and "\\" as "/" when they resolve a path:
-    a dot segment the check below cannot see. Such paths are refused."""
-    lowered = path.lower()
-    return "%2e" in lowered or "%5c" in lowered or "\\" in path
+_reinterpreted = reinterpreted
 
 
 def _same_app_location(value: str, root: str, path: str) -> str | None:
@@ -652,6 +639,8 @@ async def open_remote_app(module_id: str, app: str, request: Request, path: str 
     a browser: it is answered directly, with no user and no workspace."""
     if not is_segment(module_id, app):
         raise HTTPException(status_code=404, detail="Not Found")
+    if planted_link(request, extract_abi_api_token(request)):
+        raise HTTPException(status_code=403, detail="Open this app from Nexus")
     user_id, expires = await _presented_user(request)
     view = getattr(getattr(request, "state", None), "presented_view", None)
     _read_only_in_a_view(view, request)  # a 307 keeps the method: no write gets a grant

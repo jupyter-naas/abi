@@ -8,8 +8,11 @@ not act as the user. Eight hours at most, revocable, and never a session.
 
 from __future__ import annotations
 
+from datetime import datetime
+
 from naas_abi.apps.nexus.apps.api.app.core.config import settings
 from naas_abi.apps.nexus.apps.api.app.services.apps import links
+from naas_abi.apps.nexus.apps.api.app.services.view_as.port import LinkView
 from naas_abi_core.apps.api.abi_api_key_auth import (
     register_app_html_token_validator,
     routed_path,
@@ -48,10 +51,13 @@ def mint_app_html_access_token(
     user_id: str,
     expires_minutes: int | None = None,
     path_prefix: str | None = None,
+    not_after: datetime | None = None,
+    view: LinkView | None = None,
 ) -> tuple[str, int]:
     """Return ``(grant, expires_in_seconds)`` for ``/app-html/`` access: a link
     for ``user_id`` that opens ``path_prefix`` (default: every app), at most
-    eight hours."""
+    eight hours, and no longer than ``not_after`` (the link it is made from;
+    ``view``: the view that made that one)."""
     minutes = expires_minutes or settings.app_html_access_token_expire_minutes
     resource = links.APP_HTML_ROOT
     if path_prefix:
@@ -64,7 +70,9 @@ def mint_app_html_access_token(
         resource=resource,
         scope=(),
         minutes=minutes,
+        not_after=not_after,
         description=f"app-html link: {resource}"[:200],
+        view=view,
     )
 
 

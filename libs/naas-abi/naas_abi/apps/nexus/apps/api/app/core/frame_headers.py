@@ -1,15 +1,16 @@
 """Which responses Nexus pages may frame, and the CSP they get.
 
-``/app-html/`` (bundled module apps), ``/app-preview/`` (app projects in the
-editor) and ``/app-remote/`` (apps of remote modules) render inside Nexus
-iframes; everything else is ``DENY``.
+``/app-module/`` and ``/app-html/`` (engine modules' apps), ``/app-preview/``
+(app projects in the editor) and ``/app-remote/`` (apps of remote modules)
+render inside Nexus iframes, sandboxed by their own policy; everything else is
+``DENY``.
 """
 
 from __future__ import annotations
 
 from collections.abc import Iterable
 
-EMBEDDABLE_PREFIXES = ("/app-html/", "/app-preview/", "/app-remote/")
+EMBEDDABLE_PREFIXES = ("/app-html/", "/app-module/", "/app-preview/", "/app-remote/")
 
 
 def is_embeddable(path: str) -> bool:

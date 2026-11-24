@@ -1051,27 +1051,6 @@ def _configure_middleware(app: FastAPI) -> None:
     app.add_middleware(TracingMiddleware)
 
 
-async def serve_app_html(path: str) -> FileResponse:
-    """Serve a browser asset from any loaded module's apps directory.
-
-    Resolution uses the pre-built asset-path map from the apps catalog scan
-    so no module lookup is needed at request time.
-    """
-    from naas_abi.apps.nexus.apps.api.app.services.apps.adapters.primary.apps__primary_adapter__FastAPI import (
-        _scan_apps_html_paths,
-    )
-
-    html_map = _scan_apps_html_paths()
-    file_path = html_map.get(path)
-    if not file_path:
-        raise HTTPException(status_code=404, detail=f"App HTML not found: {path}")
-
-    if not Path(file_path).is_file():
-        raise HTTPException(status_code=404, detail="File not found on disk")
-
-    return FileResponse(file_path)
-
-
 async def serve_provider_logo(provider_id: str) -> FileResponse:
     """Serve a marketplace AI provider's logo from disk.
 
@@ -1186,12 +1165,12 @@ def _register_routes(app: FastAPI) -> None:
         methods=IDP_METHODS,
         include_in_schema=False,
     )
-    app.add_api_route(
-        "/app-html/{path:path}",
-        serve_app_html,
-        methods=["GET"],
-        dependencies=[Depends(require_abi_api_token)],
-    )
+    # Engine modules' apps: /app-module/<grant>/ serves them sandboxed, from this
+    # origin; /app-html/ answers the deployment's key and sends a user's link
+    # there (services/apps/module_app_routes.py).
+    from naas_abi.apps.nexus.apps.api.app.services.apps import module_app_routes
+
+    module_app_routes.add_routes(app, dependencies=[Depends(require_abi_api_token)])
     from naas_abi.apps.nexus.apps.api.app.services.apps.projects.adapters.primary.app_projects__primary_adapter__FastAPI import (
         redirect_app_preview_root,
         serve_app_preview,

@@ -29,7 +29,7 @@ API (FastAPI, hexagonal):
 - {_API}/services/apps/scopes.py: an app's module scope; IAM's module:OpenApp decides who opens it in a workspace.
 - {_API}/services/apps/adapters/primary/apps__primary_adapter__FastAPI.py: catalog discovery from <module>/apps/<name>/manifest.json (module_app_dir locates an app's folder), and routes GET /api/apps/, POST /api/apps/access-token, POST /api/apps/remote-grant, POST /api/apps/sso-token.
 - {_API}/services/apps/app_html_access.py and pages_sso.py (with *_test.py): short-lived tokens for bundled HTML and Cloudflare Pages SSO.
-- {_API}/main.py: serve_app_html mounts /app-html/{{path}} and its frame headers.
+- {_API}/services/apps/module_app_routes.py: /app-module/<grant>/ serves a bundled app sandboxed, /app-html/{{path}} sends a link there; main.py adds its frame headers.
 App builder (create and edit static apps, code | live preview | agent):
 - {_WEB}/app/workspace/[workspaceId]/apps/p/[slug]/page.tsx: the editor page (file tree, Monaco, live preview, Save, Submit).
 - {_WEB}/components/apps-builder/: app-preview-frame.tsx (sandboxed iframe on /app-preview/, error bridge), app-file-tree.tsx.

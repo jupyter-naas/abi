@@ -235,6 +235,20 @@ def test_the_catalog_url_redirects_to_a_fresh_grant(monkeypatch, forwarded, work
     assert claims["exp"] <= (datetime.now(UTC) + timedelta(hours=8)).timestamp() + 1
 
 
+def test_a_link_in_a_url_from_another_site_opens_no_app(monkeypatch, forwarded, workspaces):
+    """#904 Gn4: a crafted link carrying someone else's ``?token=``, followed
+    from another site, would open their app in the victim's browser."""
+    _presenting(monkeypatch, "u-7")
+    url = "/app-html/remote/acme.research/console/index.html?token=jwt"
+
+    crossed = _client().get(url, headers={"Sec-Fetch-Site": "cross-site"}, follow_redirects=False)
+    typed = _client().get(url, headers={"Sec-Fetch-Site": "none"}, follow_redirects=False)
+
+    assert crossed.status_code == 403 and "location" not in crossed.headers
+    assert workspaces == [("u-7", "remote/acme.research:console", None)]  # typed only
+    assert typed.status_code == 307
+
+
 def test_a_grant_never_outlives_the_credential_it_was_exchanged_for(monkeypatch, forwarded):
     _presenting(monkeypatch, "u-7", minutes_left=1)  # a share link opened at its last minute
 

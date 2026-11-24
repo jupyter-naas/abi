@@ -17,6 +17,7 @@ from naas_abi_core.apps.api.abi_api_key_auth import (
     routed_path,
 )
 from starlette.requests import Request
+from starlette.websockets import WebSocket, WebSocketDisconnect
 
 
 @pytest.fixture(autouse=True)
@@ -56,6 +57,14 @@ def test_extract_abi_api_token_from_header_and_query() -> None:
         "headers": [],
         "query_string": b"token=query-token",
     }
+    assert extract_abi_api_token(Request(header_scope)) == "header-token"
+    assert extract_abi_api_token(Request(query_scope)) == "query-token"
+
+
+def test_a_cookie_is_no_app_html_credential() -> None:
+    """Gn4: a link once planted the ``abi_app_html_token`` cookie from any
+    ``?token=``, so a crafted URL signed its victim into someone else's grant.
+    No cookie is a credential of ``/app-html/`` any more."""
     cookie_scope = {
         "type": "http",
         "method": "GET",
@@ -63,18 +72,18 @@ def test_extract_abi_api_token_from_header_and_query() -> None:
         "headers": [(b"cookie", b"abi_app_html_token=cookie-token")],
         "query_string": b"",
     }
-    assert extract_abi_api_token(Request(header_scope)) == "header-token"
-    assert extract_abi_api_token(Request(query_scope)) == "query-token"
-    assert extract_abi_api_token(Request(cookie_scope)) == "cookie-token"
+    assert extract_abi_api_token(Request(cookie_scope)) is None
 
 
-def test_app_html_middleware_stamps_cookie_for_scoped_jwt(
+def test_app_html_middleware_stamps_no_cookie_for_a_link(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """Gn4: a ``?token=`` link opens the request it comes with and nothing
+    after it: no cookie carries it to the next request."""
     monkeypatch.delenv("ABI_API_KEY", raising=False)
 
     def _accept_jwt(token: str, request: Request) -> bool:
-        return token == "jwt-ok" and request.url.path.startswith("/app-html/")
+        return token == "jwt-ok" and routed_path(request).startswith("/app-html/")
 
     register_app_html_token_validator(_accept_jwt)
 
@@ -88,11 +97,36 @@ def test_app_html_middleware_stamps_cookie_for_scoped_jwt(
     client = TestClient(app)
     first = client.get("/app-html/report/counter_uas/map/?token=jwt-ok")
     assert first.status_code == 200
-    assert "abi_app_html_token=jwt-ok" in first.headers.get("set-cookie", "")
+    assert "set-cookie" not in first.headers
 
-    # Follow-up asset request uses the cookie (no query token).
+    client.cookies.set("abi_app_html_token", "jwt-ok")
     second = client.get("/app-html/report/counter_uas/reports.json")
-    assert second.status_code == 200
+    assert second.status_code == 401
+
+
+def test_a_websocket_under_app_html_needs_a_credential(api_key: str) -> None:
+    """Fn2: the guard covers every ASGI scope under ``/app-html/``, a
+    WebSocket's included, not only HTTP requests."""
+
+    app = FastAPI()
+    app.add_middleware(AppHtmlAbiKeyMiddleware)
+
+    @app.websocket("/app-html/{path:path}")
+    async def _socket(websocket: WebSocket, path: str) -> None:
+        await websocket.accept()
+        await websocket.send_text(path)
+        await websocket.close()
+
+    with TestClient(app).websocket_connect(
+        "/app-html/axi/devops/live", headers={"Authorization": f"Bearer {api_key}"}
+    ) as socket:
+        assert socket.receive_text() == "axi/devops/live"
+    with (
+        pytest.raises(WebSocketDisconnect) as refused,
+        TestClient(app).websocket_connect("/app-html/axi/devops/live") as socket,
+    ):
+        socket.receive_text()
+    assert refused.value.code == 1008
 
 
 def test_app_html_middleware_does_not_stamp_cookie_for_api_key(api_key: str) -> None:
@@ -132,9 +166,7 @@ def test_app_html_middleware_requires_abi_api_key(api_key: str) -> None:
         ).status_code
         == 200
     )
-    assert (
-        client.get(f"/app-html/axi/devops/host/?token={api_key}").status_code == 200
-    )
+    assert client.get(f"/app-html/axi/devops/host/?token={api_key}").status_code == 200
     # Preflight must not require a token (CORS).
     assert client.options("/app-html/axi/devops/host/").status_code in {200, 405}
 
@@ -172,8 +204,7 @@ def test_a_link_is_checked_once_per_request_and_off_the_event_loop(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A validator asks IAM, synchronously: the middleware runs it in a thread
-    (not on the loop that serves everyone) and once, for the check and for the
-    cookie alike."""
+    (not on the loop that serves everyone) and once per request."""
     import asyncio
     import threading
 
@@ -200,7 +231,6 @@ def test_a_link_is_checked_once_per_request_and_off_the_event_loop(
     client = TestClient(app)
     response = client.get("/app-html/axi/devops/host/?token=link-ok")
     assert response.status_code == 200
-    assert "abi_app_html_token=link-ok" in response.headers["set-cookie"]
     assert len(calls) == 1
     assert calls[0][1] is False  # no running loop in the thread that validated
     assert client.get("/app-html/axi/?token=nope").status_code == 401
@@ -222,7 +252,9 @@ def test_app_html_access_keeps_the_routed_path_whatever_the_host(api_key: str) -
     """The check covers the path the router serves, whatever ``Host`` says."""
     client = TestClient(_app_html_app(), base_url="http://abi.local")
     for host in ("abi.local/elsewhere?q=", "abi.local/health#", "abi.local"):
-        response = client.get("/app-html/x/apps/x_proxy/index.html", headers={"host": host})
+        response = client.get(
+            "/app-html/x/apps/x_proxy/index.html", headers={"host": host}
+        )
         assert response.status_code in {400, 401}, host
         assert "path" not in response.text
 

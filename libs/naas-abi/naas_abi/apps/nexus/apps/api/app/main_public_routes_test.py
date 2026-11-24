@@ -63,6 +63,12 @@ PUBLIC_ROUTES: dict[tuple[str, str], str] = {
     ("GET", "/app-html/{path:path}"): (
         "capability URL (signed app-html access token, checked by its middleware)"
     ),
+    **{
+        (method, "/app-module/{grant}/{path:path}"): (
+            "capability URL (an app's grant, in its path: a bundled app, sandboxed)"
+        )
+        for method in ("GET", "HEAD")
+    },
     ("GET", "/provider-logos/{provider_id}"): "static provider logos",
     **{
         (method, "/idp/{path:path}"): (

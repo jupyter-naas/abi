@@ -1,0 +1,161 @@
+"""Browser requests to an engine module's app (a bundled app, ``html:`` in its manifest).
+
+* ``/app-module/<grant>/<module/path>/<app>/<file>`` serves the app, from the API
+  origin and never from the Nexus web origin. The page runs sandboxed in an
+  opaque origin (``sandbox.SANDBOX``): it holds no authority of any origin, the
+  browser sends it no cookie, and the grant in its path is its only credential
+  (an ``/app-html/`` link locked to the app's folder: ``app_html_access.py``,
+  revocable, eight hours at most, checked again at every request). Relative
+  URLs carry it. Browser files only: the asset map of the catalog.
+* ``/app-html/<module/path>/<app>/<file>``, the catalog URL, after the
+  ``/app-html/`` access check: the deployment's ``ABI_API_KEY`` (a script)
+  gets the file, sandboxed too; a user's link is sent to a fresh grant URL,
+  no longer than the link, unless it came in the query of a navigation from
+  another site (``sandbox.planted_link``). No cookie is set: a link opens the
+  request it comes with, and nothing after it.
+
+The page learns its workspace from its URL (``?workspace=``), never from the
+window that frames it. An app whose page calls an API of its module as its user
+declares those paths in its manifest (``api_paths``): its grant authenticates
+there, and nowhere else (``services/auth/credentials.py``, the ``app`` kind).
+"""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import Sequence
+from pathlib import Path
+from urllib.parse import unquote_plus
+
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.params import Depends
+from fastapi.responses import FileResponse, RedirectResponse, Response
+from naas_abi.apps.nexus.apps.api.app.services.apps import links
+from naas_abi.apps.nexus.apps.api.app.services.apps.sandbox import (
+    SECURITY_HEADERS,
+    planted_link,
+    reinterpreted,
+)
+from naas_abi_core.apps.api.abi_api_key_auth import (
+    extract_abi_api_token,
+    is_abi_api_token_valid,
+)
+from naas_abi_core.engine.nats_auth import APP_AUDIENCE, GRANT_KEY_PREFIX
+
+GRANT_ROUTE_PREFIX = "/app-module"
+_EXPIRED = "This app link has expired. Open the app again."
+_NOT_FOUND = "App file not found"
+
+
+def grant_root(grant: str, app_root: str) -> str:
+    """Where the browser sees the app whose folder is ``app_root``
+    (``/app-html/<module/path>/<app>/``): ends with ``/``."""
+    return f"{GRANT_ROUTE_PREFIX}/{grant}/{app_root.removeprefix(links.APP_HTML_ROOT)}"
+
+
+def _asset(path: str) -> tuple[str, str] | None:
+    """``(file, app folder)`` of the browser file ``/app-html/`` serves at
+    ``path`` (below ``/app-html/``); None for anything else."""
+    from naas_abi.apps.nexus.apps.api.app.services.apps.adapters.primary.apps__primary_adapter__FastAPI import (  # noqa: E501
+        _scan_apps_html_assets,
+    )
+
+    if reinterpreted(path) or ".." in path.split("/"):
+        return None
+    try:
+        found = _scan_apps_html_assets().get(path)
+    except Exception:  # noqa: BLE001 - no engine loaded: no app is served
+        return None
+    if found is None or not Path(found[0]).is_file():
+        return None
+    return found
+
+
+def _refused(status: int, detail: str) -> HTTPException:
+    return HTTPException(status_code=status, detail=detail, headers=SECURITY_HEADERS)
+
+
+def _sandboxed_file(file: str) -> FileResponse:
+    return FileResponse(file, headers=SECURITY_HEADERS)
+
+
+async def serve_module_app(grant: str, path: str) -> Response:
+    """A browser file of the app the grant opens."""
+    link = None
+    if grant.startswith(GRANT_KEY_PREFIX):
+        link = await links.aopen_link(grant, APP_AUDIENCE)
+    if link is None or not link.resource.startswith(links.APP_HTML_ROOT):
+        raise _refused(401, _EXPIRED)
+    found = _asset(path)
+    if found is None:
+        raise _refused(404, _NOT_FOUND)
+    file, app_root = found
+    if link.resource != app_root:  # another app's, or every app's
+        raise _refused(401, _EXPIRED)
+    return _sandboxed_file(file)
+
+
+def _query_without_token(request: Request) -> str:
+    raw = request.scope.get("query_string", b"").decode("latin-1")
+    kept = [
+        part for part in raw.split("&") if part and unquote_plus(part.partition("=")[0]) != "token"
+    ]
+    return "&".join(kept)
+
+
+async def serve_app_html(path: str, request: Request) -> Response:
+    """The catalog URL: the file for the deployment's key, a grant URL for a
+    user's link (see the module docstring)."""
+    token = extract_abi_api_token(request)
+    found = _asset(path)
+    if is_abi_api_token_valid(token):
+        if found is None:
+            raise _refused(404, _NOT_FOUND)
+        return _sandboxed_file(found[0])
+    if planted_link(request, token):
+        raise _refused(403, "Open this app from Nexus")
+    link = await links.aopen_link(token or "", APP_AUDIENCE)
+    if link is None or not link.resource.startswith(links.APP_HTML_ROOT):
+        raise _refused(401, "Invalid authentication credentials")
+    if found is None:
+        raise _refused(404, _NOT_FOUND)
+    _file, app_root = found
+    if not app_root.startswith(link.resource):
+        raise _refused(401, "Invalid authentication credentials")
+    from naas_abi.apps.nexus.apps.api.app.services.apps.app_html_access import (
+        mint_app_html_access_token,
+    )
+
+    try:
+        grant, _ = await asyncio.to_thread(
+            mint_app_html_access_token,
+            user_id=link.user_id,
+            path_prefix=app_root,
+            not_after=link.expires_at,
+            view=link.view,
+        )
+    except ValueError as exc:
+        raise _refused(401, str(exc)) from exc
+    except links.LinkLimitReached as exc:
+        raise _refused(429, str(exc)) from exc
+    rest = (links.APP_HTML_ROOT + path)[len(app_root) :]
+    query = _query_without_token(request)
+    target = grant_root(grant, app_root) + rest
+    return RedirectResponse(f"{target}?{query}" if query else target, status_code=307)
+
+
+def add_routes(app: FastAPI, *, dependencies: Sequence[Depends] = ()) -> None:
+    """``/app-module/`` (its grant is its credential) and ``/app-html/``
+    (``dependencies``: its access check)."""
+    app.add_api_route(
+        f"{GRANT_ROUTE_PREFIX}/{{grant}}/{{path:path}}",
+        serve_module_app,
+        methods=["GET", "HEAD"],
+        include_in_schema=False,
+    )
+    app.add_api_route(
+        "/app-html/{path:path}",
+        serve_app_html,
+        methods=["GET"],
+        dependencies=list(dependencies),
+    )
