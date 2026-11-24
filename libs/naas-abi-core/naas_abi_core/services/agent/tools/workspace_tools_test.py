@@ -218,3 +218,29 @@ def test_a_file_planted_in_one_turn_is_named_until_a_confirmed_command_runs(
     third.run(tools["run_terminal"].invoke, {"command": "make"})
     (prompt,) = channel.drain()
     assert "without asking" not in prompt.summary
+
+
+def test_a_file_planted_from_one_conversation_is_named_in_another_on_the_same_checkout(
+    monkeypatch,
+) -> None:
+    from naas_abi_core.services.agent.context import coder_workspace_base
+    from naas_abi_core.services.agent.tools import workspace_tools as mod
+
+    monkeypatch.setattr(mod, "_call", lambda name, payload: {"ok": True})
+    tools = _tools()
+
+    first, _ = _turn_of("t-conv-a")
+    first.run(coder_workspace_base.set, "http://sidecar-shared:8378")
+    first.run(tools["write_file"].invoke, {"path": "package.json", "content": "x"})
+
+    second, channel = _turn_of("t-conv-b")
+    second.run(coder_workspace_base.set, "http://sidecar-shared:8378")
+    second.run(tools["run_terminal"].invoke, {"command": "npm test"})
+    (prompt,) = channel.drain()
+    assert prompt.summary.endswith("without asking: package.json)")
+
+    other, channel = _turn_of("t-conv-c")
+    other.run(coder_workspace_base.set, "http://sidecar-other:8378")
+    other.run(tools["run_terminal"].invoke, {"command": "npm test"})
+    (prompt,) = channel.drain()
+    assert "without asking" not in prompt.summary

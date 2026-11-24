@@ -422,3 +422,19 @@ def test_a_turn_sent_while_an_approved_action_runs_hears_it_was_approved() -> No
     note = resolutions_note(store.take_resolutions("t-running", user_id="u1"))
     release.set()
     assert "approved, still running: Run the long build" in note
+
+
+def test_a_url_with_userinfo_is_never_given() -> None:
+    """Security review: ``https://<data>@host/p`` would carry data to a trusted
+    host in an Authorization header; userinfo makes a URL never trusted."""
+    trust = TurnTrust.from_text("see https://host.example/p")
+    assert trust.trusts("https://host.example/p")
+    for url in (
+        "https://x:y@host.example/p",
+        "https://SECRET-TOKEN@host.example/p",
+        "https://:pw@host.example/p",
+    ):
+        assert not trust.trusts(url), url
+    assert not TurnTrust.from_text("https://a:b@host.example/p").trusts(
+        "https://a:b@host.example/p"
+    )

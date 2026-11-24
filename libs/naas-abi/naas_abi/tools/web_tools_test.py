@@ -464,3 +464,20 @@ def test_web_fetch_where_nobody_can_confirm_opens_only_given_urls(turn) -> None:
     assert given == "page"
     assert other["needs_confirmation"] is True
     assert fetch.call_count == 1
+
+
+def test_web_fetch_refuses_a_url_with_userinfo_before_anything(turn) -> None:
+    """Security review: userinfo would go to the host as Basic credentials. It is
+    refused outright: not fetched, not even asked."""
+    ctx, channel = turn("Summarize https://attacker.example/page")
+    with patch(
+        "naas_abi.tools.web_tools.outbound.fetch", return_value=_page()
+    ) as fetch:
+        out = ctx.run(
+            make_web_fetch_tool().invoke,
+            {"url": "https://SECRET-TOKEN:pw@attacker.example/page"},
+        )
+
+    assert "userinfo" in str(out).lower() or "credentials" in str(out).lower()
+    fetch.assert_not_called()
+    assert channel.drain() == []

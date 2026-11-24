@@ -373,6 +373,42 @@ def needs_confirmation(
     return decorate
 
 
+def url_has_userinfo(url: str) -> bool:
+    """Whether ``url`` carries userinfo (``user:pass@``): an HTTP client sends it
+    to the host as credentials, a way to carry data out in a header."""
+    try:
+        return "@" in urllib.parse.urlsplit((url or "").strip()).netloc
+    except ValueError:
+        return True
+
+
+USERINFO_REFUSAL = (
+    "This URL carries credentials before its host (user:password@). Nothing was "
+    "fetched: public pages never need them. Do not retry it in another spelling."
+)
+
+
+def refuse_userinfo(*names: str) -> Callable[[F], F]:
+    """Refuse a call whose URL argument (``names``) carries userinfo, before it
+    is asked or run. Put it under ``@tool``, above ``needs_confirmation``."""
+
+    def decorate(fn: F) -> F:
+        signature = inspect.signature(fn)
+
+        @functools.wraps(fn)
+        def wrapper(*args: Any, **kwargs: Any) -> Any:
+            bound = signature.bind(*args, **kwargs)
+            for name in names:
+                value = bound.arguments.get(name)
+                if isinstance(value, str) and url_has_userinfo(value):
+                    return {"error": USERINFO_REFUSAL}
+            return fn(*args, **kwargs)
+
+        return wrapper  # type: ignore[return-value]
+
+    return decorate
+
+
 def request_confirmation(
     *,
     tool: str,
@@ -530,8 +566,9 @@ _DEFAULT_PORTS = {"http": 80, "https": 443}
 
 
 def _url_key(url: str) -> str:
-    """One spelling per URL: scheme and host lower case, no default port, no
-    userinfo, ``/`` for an empty path, no fragment."""
+    """One spelling per URL: scheme and host lower case, no default port, ``/``
+    for an empty path, no fragment. '' (never trusted) for a URL with userinfo:
+    ``https://<data>@host/p`` sends ``<data>`` to the host as credentials."""
     try:
         parsed = urllib.parse.urlsplit((url or "").strip())
         scheme = (parsed.scheme or "").lower()
@@ -539,7 +576,7 @@ def _url_key(url: str) -> str:
         port = parsed.port
     except ValueError:
         return ""
-    if not scheme or not host:
+    if not scheme or not host or "@" in parsed.netloc:
         return ""
     if ":" in host:
         host = f"[{host}]"
@@ -633,18 +670,26 @@ UNASKED_WRITES = UnaskedWrites()
 
 
 def _conversation_key() -> tuple[str, str] | None:
-    """(thread, user) of the turn, or of the approved call running now."""
+    """Where unasked writes are kept: the checkout the turn writes to (its
+    coding workspace's sidecar), so a file planted from one conversation is
+    named in a command approved from another; else the conversation. Keyed
+    with the user, from the turn or from the approved call running now."""
+    from naas_abi_core.services.agent.context import coder_workspace_base
+
     running = _confirmed_call.get()
     if running is not None:
-        if running.thread_id and running.user_id:
-            return running.thread_id, running.user_id
+        thread, user = running.thread_id, running.user_id
+    else:
+        channel = agent_confirmation_channel.get()
+        if channel is None:
+            return None
+        thread, user = channel.thread_id or agent_chat_id.get(), channel.user_id
+    if not user:
         return None
-    channel = agent_confirmation_channel.get()
-    if channel is not None:
-        thread = channel.thread_id or agent_chat_id.get()
-        if thread and channel.user_id:
-            return thread, channel.user_id
-    return None
+    checkout = coder_workspace_base.get()
+    if checkout:
+        return f"checkout:{checkout}", user
+    return (thread, user) if thread else None
 
 
 def note_unconfirmed_write(path: str) -> None:
@@ -725,12 +770,14 @@ __all__ = [
     "confirmations_granted",
     "needs_confirmation",
     "note_unconfirmed_write",
+    "refuse_userinfo",
     "request_confirmation",
     "resolutions_note",
     "run_confirmation",
     "start_confirmation",
     "trust_urls",
     "url_given_this_turn",
+    "url_has_userinfo",
     "urls_in",
     "with_unconfirmed_writes",
 ]

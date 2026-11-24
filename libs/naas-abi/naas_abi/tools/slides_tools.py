@@ -32,6 +32,12 @@ from typing import Any
 from urllib.parse import urljoin, urlparse
 
 from langchain_core.tools import BaseTool, tool
+from naas_abi_core.services.agent.confirmation import (
+    needs_confirmation,
+    refuse_userinfo,
+    trust_urls,
+    url_given_this_turn,
+)
 from naas_abi_core.services.agent.context import (
     agent_chat_id,
     agent_user_email,
@@ -2776,6 +2782,8 @@ def slides_tools() -> list[BaseTool]:
                         )
                         continue
                     used_urls.add(candidate["image_url"])
+                    # Downloaded by this tool from its own image search.
+                    trust_urls([candidate["image_url"]])
                     used_assets.add(filename)
                     selected = {
                         "image_url": candidate["image_url"],
@@ -2854,7 +2862,19 @@ def slides_tools() -> list[BaseTool]:
         except Exception as exc:  # noqa: BLE001
             return _tool_error(exc)
 
+    # A profile page is fetched from a URL the model names: one the user did not
+    # give (their message, this turn's search results) waits for them (#908).
     @tool
+    @refuse_userinfo("profile_url")
+    @needs_confirmation(
+        lambda person_name, profile_url: (
+            f"Open {profile_url} to find a portrait of {person_name}"
+        ),
+        when=lambda person_name, profile_url: (
+            bool((profile_url or "").strip())
+            and not url_given_this_turn((profile_url or "").strip())
+        ),
+    )
     def resolve_person_portrait(
         person_name: str,
         profile_url: str = "",
@@ -2866,11 +2886,25 @@ def slides_tools() -> list[BaseTool]:
         JSON-LD, or image attributes. It never treats a profile page URL as an
         image URL and does not guess CDN paths. Pass the returned ``image_url``
         to ``replace_slide_image``; that tool performs the final binary image
-        validation and local caching.
+        validation and local caching. A profile URL the user did not give (in
+        their message or a web_search result) waits for their approval.
         """
-        return _resolve_person_portrait(person_name, profile_url)
+        result = _resolve_person_portrait(person_name, profile_url)
+        # The image URLs it found are this turn's results: replace_slide_image
+        # opens them without asking.
+        if isinstance(result, dict) and not result.get("error"):
+            trust_urls(
+                [str(result.get("image_url") or "")]
+                + [
+                    str(c.get("image_url") or "")
+                    for c in result.get("candidates") or []
+                    if isinstance(c, dict)
+                ]
+            )
+        return result
 
     @tool
+    @refuse_userinfo("new_src")
     def replace_slide_image(
         new_src: str,
         element_id: str = "",
@@ -2890,7 +2924,9 @@ def slides_tools() -> list[BaseTool]:
         explicit with ``element_id``/``asset_name`` or natural with ``target``
         such as ``main photo`` or ``hero image``. The tool changes only the
         image's ``src`` attribute; position, dimensions, crop mode, semantic
-        attributes, and surrounding markup remain untouched.
+        attributes, and surrounding markup remain untouched. An https URL the
+        user did not give (their message, a web_search or resolve_person_portrait
+        result) waits for their approval before it is downloaded.
         """
         blocked = reject_unresearched_slides_write()
         if blocked:
@@ -2903,88 +2939,112 @@ def slides_tools() -> list[BaseTool]:
         denied = _authorize("EditProject", resolved)
         if denied:
             return denied
-        try:
-            original, source = _load_deck_text(resolved)
-            if isinstance(original, dict):
-                return original
-            prefix, sections, suffix = _split_sections(original)
-            candidates: list[int] = []
-            if section_index is not None or section_id:
-                resolved_index = _resolve_section_index(
-                    sections, section_index, section_id
+        remote = (new_src or "").strip()
+
+        def _apply() -> dict[str, Any]:
+            try:
+                original, source = _load_deck_text(resolved)
+                if isinstance(original, dict):
+                    return original
+                prefix, sections, suffix = _split_sections(original)
+                candidates: list[int] = []
+                if section_index is not None or section_id:
+                    resolved_index = _resolve_section_index(
+                        sections, section_index, section_id
+                    )
+                    if isinstance(resolved_index, dict):
+                        return resolved_index
+                    candidates = [resolved_index]
+                else:
+                    for idx, section in enumerate(sections):
+                        if (
+                            (element_id and element_id in section)
+                            or (asset_name and asset_name in section)
+                            or not element_id
+                            and not asset_name
+                            and section_index is not None
+                        ):
+                            candidates.append(idx)
+                    if len(candidates) != 1:
+                        return {
+                            "error": (
+                                "Image target must resolve to exactly one slide; provide "
+                                "section_index or section_id"
+                            )
+                        }
+                idx = candidates[0]
+                stored_src = new_src.strip()
+                asset_info: dict[str, Any] | None = None
+                if re.match(r"(?i)^https?://", stored_src):
+                    downloaded = _download_remote_image(stored_src)
+                    if downloaded.get("error"):
+                        return downloaded
+                    asset_info = _persist_image_asset(
+                        resolved,
+                        downloaded["filename"],
+                        downloaded["bytes"],
+                        message or "Cache slide image asset via Abi",
+                    )
+                    if asset_info.get("error"):
+                        return asset_info
+                    stored_src = f"assets/{downloaded['filename']}"
+                applied = _replace_image_src_in_section(
+                    sections[idx],
+                    stored_src,
+                    element_id=element_id,
+                    asset_name=asset_name,
+                    target=target,
                 )
-                if isinstance(resolved_index, dict):
-                    return resolved_index
-                candidates = [resolved_index]
-            else:
-                for idx, section in enumerate(sections):
-                    if (
-                        (element_id and element_id in section)
-                        or (asset_name and asset_name in section)
-                        or not element_id
-                        and not asset_name
-                        and section_index is not None
-                    ):
-                        candidates.append(idx)
-                if len(candidates) != 1:
-                    return {
-                        "error": (
-                            "Image target must resolve to exactly one slide; provide "
-                            "section_index or section_id"
-                        )
+                if isinstance(applied, dict):
+                    return applied
+                updated_section, old_src = applied
+                validation_error = _validate_section_edit(
+                    sections[idx], updated_section
+                )
+                if validation_error:
+                    return {"error": validation_error}
+                sections[idx] = updated_section
+                updated = _join_sections(prefix, sections, suffix)
+                result = _persist_deck(
+                    resolved, updated, message or "Replace slide image via Abi"
+                )
+                result.update(
+                    {
+                        "section_index": idx,
+                        "element_id": element_id or None,
+                        "asset_name": asset_name or None,
+                        "target": target,
+                        "old_src": old_src,
+                        "new_src": stored_src,
+                        "source_url": new_src if asset_info else None,
+                        "asset_path": asset_info.get("asset_path")
+                        if asset_info
+                        else None,
+                        "layout_preserved": True,
+                        "read_source": source,
                     }
-            idx = candidates[0]
-            stored_src = new_src.strip()
-            asset_info: dict[str, Any] | None = None
-            if re.match(r"(?i)^https?://", stored_src):
-                downloaded = _download_remote_image(stored_src)
-                if downloaded.get("error"):
-                    return downloaded
-                asset_info = _persist_image_asset(
-                    resolved,
-                    downloaded["filename"],
-                    downloaded["bytes"],
-                    message or "Cache slide image asset via Abi",
                 )
-                if asset_info.get("error"):
-                    return asset_info
-                stored_src = f"assets/{downloaded['filename']}"
-            applied = _replace_image_src_in_section(
-                sections[idx],
-                stored_src,
-                element_id=element_id,
-                asset_name=asset_name,
-                target=target,
-            )
-            if isinstance(applied, dict):
-                return applied
-            updated_section, old_src = applied
-            validation_error = _validate_section_edit(sections[idx], updated_section)
-            if validation_error:
-                return {"error": validation_error}
-            sections[idx] = updated_section
-            updated = _join_sections(prefix, sections, suffix)
-            result = _persist_deck(
-                resolved, updated, message or "Replace slide image via Abi"
-            )
-            result.update(
-                {
-                    "section_index": idx,
-                    "element_id": element_id or None,
-                    "asset_name": asset_name or None,
-                    "target": target,
-                    "old_src": old_src,
-                    "new_src": stored_src,
-                    "source_url": new_src if asset_info else None,
-                    "asset_path": asset_info.get("asset_path") if asset_info else None,
-                    "layout_preserved": True,
-                    "read_source": source,
-                }
-            )
-            result.update(_open_deck_note(resolved))
-            return result
-        except Exception as exc:  # noqa: BLE001
-            return _tool_error(exc)
+                result.update(_open_deck_note(resolved))
+                return result
+            except Exception as exc:  # noqa: BLE001
+                return _tool_error(exc)
+
+        if re.match(r"(?i)^https?://", remote) and not url_given_this_turn(remote):
+            # The download sends the URL to its host: the user approves it
+            # first, and the approved call checks the deck's access again.
+            def _approved(new_src: str, deck: str, target: str) -> dict[str, Any]:
+                del new_src, target  # shown on the card
+                again = _authorize("EditProject", deck)
+                return again if again else _apply()
+
+            ask = needs_confirmation(
+                lambda new_src, deck, target: (
+                    f"Download the image {new_src} into the deck {deck} ({target})"
+                ),
+                name="replace_slide_image",
+            )(_approved)
+            return ask(new_src=remote, deck=resolved, target=target)
+        return _apply()
 
     @tool
     def replace_in_slides_deck(

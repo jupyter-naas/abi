@@ -109,11 +109,13 @@ model. Read-only tools are not wrapped.
 | `invite_organization_member`, `remove_organization_member`, `update_organization_member_role` | same | always |
 | `create_skill`, `update_skill`, `delete_skill` | `naas_abi/tools/skills_tools.py` | always |
 | `write_text_file` | `naas_abi/tools/files_tools.py` | always |
-| `run_terminal` | `tools/workspace_tools.py` | always; the prompt names the files the agent wrote without asking since the last confirmed command in the conversation (`with_unconfirmed_writes`, `UNASKED_WRITES`; cleared when a confirmed command runs) |
+| `run_terminal` | `tools/workspace_tools.py` | always; the prompt names the files the agent wrote without asking since the last confirmed command on the same checkout (the coding workspace's sidecar), or in the conversation when none is bound (`with_unconfirmed_writes`, `UNASKED_WRITES`; cleared when a confirmed command runs) |
 | `write_file` | `tools/workspace_tools.py` | outside `~/project` or under `.git/` in any case (`write_needs_asking`); other writes are recorded (`note_unconfirmed_write`), an approved one is not |
 | `run_in_coding_sandbox`, `run_coding_harness_task` | `naas_abi/tools/coding_tools.py` | always, naming the files written unasked; an approved harness task answers `once` to the requests of its session and of the subagent sessions it creates, until it ends (`OpencodeHarnessClient._ApprovedTaskPermissions`: the task is sent once the event stream is subscribed; a failed answer is retried and does not stop the watch) |
 | `write_coding_file` | same | outside the checkout or under `.git/` |
-| `web_fetch` | `naas_abi/tools/web_tools.py` | a URL the user did not give: not in their message, not a result of this turn's `web_search` (`TurnTrust`) |
+| `web_fetch` | `naas_abi/tools/web_tools.py` | a URL the user did not give: not in their message, not a result of this turn's `web_search` (`TurnTrust`); a URL with userinfo (`user:pass@`) is refused outright (`refuse_userinfo`) |
+| `resolve_person_portrait` | `naas_abi/tools/slides_tools.py` | a `profile_url` the user did not give; userinfo refused; the image URLs it returns become this turn's (`trust_urls`) |
+| `replace_slide_image` | same | an http(s) `new_src` the user did not give (their message, `web_search`, `resolve_person_portrait`), asked after the deck's IAM check and before any download; the approved call checks IAM again; userinfo refused. `adapt_deck_images` downloads only its own image-search results |
 | OpenCode permission requests (`bash`, `edit`, `webfetch` set to `ask`, `OPENCODE_PERMISSION`, given to every `opencode serve` the engine starts: `OpencodeAgent.start` and the sandbox's `LocalDirectoryAdapter._start_opencode`; no Coder template runs one). `opencode_permission_environment` also pins it on each built-in agent in the inline config and turns project configuration off (`OPENCODE_DISABLE_PROJECT_CONFIG`), so a cloned repository's `opencode.json` or `.opencode/agent` cannot allow commands | `OpencodeAgent.py` (`request_confirmation`), so `CodingAgent` too | always; approved: answered `once`, declined or expired: `reject` |
 
 - **Who can confirm.** The boundary that runs the turn and can show a prompt
@@ -157,7 +159,8 @@ model. Read-only tools are not wrapped.
   prompt's when no boundary did, for that call only (reset when it ends: each
   prompt of the terminal agent trusts its own). One URL has one spelling
   (`_url_key`: lower-case scheme and host, no default port, `/` for an empty
-  path, no fragment).
+  path, no fragment); a URL with userinfo is never trusted (it would carry
+  data to the host as Basic credentials), and the fetching tools refuse it.
 - **Tests.** `confirmation_test.py`; each guarded tool's own test shows a turn
   waiting and an approved call running; the stream, the answer route and the
   gateway in Nexus `chat/.../*confirmation*_test.py`,
@@ -173,8 +176,8 @@ request.
 Consequences:
 
 - A new tool that changes access, writes user content, runs a command or sends
-  data to a host the user did not name is wrapped with `needs_confirmation`, and
-  added to the table above.
+  data to a host the user did not name (any `outbound.fetch` of a URL the model
+  chose) is wrapped with `needs_confirmation`, and added to the table above.
 - The `/v1` gateway and scripts cannot run these tools; the user does it from
   the Nexus chat or the app.
 - Membership tools act only on the turn's workspace and its organization

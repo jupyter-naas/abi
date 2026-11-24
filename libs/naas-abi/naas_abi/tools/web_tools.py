@@ -12,6 +12,7 @@ from contextvars import ContextVar
 from langchain_core.tools import tool
 from naas_abi_core.services.agent.confirmation import (
     needs_confirmation,
+    refuse_userinfo,
     trust_urls,
     url_given_this_turn,
 )
@@ -226,6 +227,7 @@ def make_web_fetch_tool(user_agent: str = _DEFAULT_USER_AGENT):
     # A fetch sends what its URL holds to whoever serves it. One the user did
     # not give (their message, this turn's search results) waits for them.
     @tool
+    @refuse_userinfo("url")
     @needs_confirmation(
         lambda url, max_length: f"Open {url}",
         when=lambda url, max_length: not url_given_this_turn(url),
