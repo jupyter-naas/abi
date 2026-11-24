@@ -45,7 +45,9 @@ class RenderedSecrets:
 
     def __init__(self) -> None:
         nonce = secrets.token_hex(12)
-        self._pattern = re.compile(rf"abi-secret-{nonce}-[0-9]+")
+        # Closed by "-end": a digit printed right after a token is not part of
+        # it ("{{ secret.A }}0" is never token 10).
+        self._pattern = re.compile(rf"abi-secret-{nonce}-[0-9]+-end")
         self._prefix = f"abi-secret-{nonce}-"
         self._values: dict[str, str] = {}
 
@@ -56,7 +58,7 @@ class RenderedSecrets:
         return value
 
     def token(self, value: str) -> str:
-        token = f"{self._prefix}{len(self._values)}"
+        token = f"{self._prefix}{len(self._values)}-end"
         self._values[token] = str.__str__(value)
         return token
 

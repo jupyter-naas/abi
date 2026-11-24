@@ -355,3 +355,35 @@ def test_a_secret_is_typed_as_the_scalar_holding_it(line, value, expected):
     (loaded,) = secrets.load(text).values()
     assert loaded == expected
     assert type(loaded) is type(expected)
+
+
+def _render_with_secrets(template: str, values: dict[str, str]):
+    from jinja2 import Environment
+    from naas_abi_core.engine.engine_configuration.rendered_secrets import (
+        RenderedSecrets,
+        finalize,
+    )
+
+    secrets = RenderedSecrets()
+    env = Environment(finalize=finalize, autoescape=False)  # nosec B701
+    text = env.from_string(template).render(
+        secret={name: secrets.value(value) for name, value in values.items()}
+    )
+    return secrets.load(text)
+
+
+def test_a_digit_after_a_secret_stays_a_digit():
+    loaded = _render_with_secrets("bucket: data-{{ secret.ENV }}1", {"ENV": "prod"})
+    assert loaded == {"bucket": "data-prod1"}
+
+
+def test_a_digit_after_a_secret_never_names_another_secret():
+    # Eleven secrets: the second one, followed by 0, must not read as the eleventh.
+    # S1 prints as token 1: followed by 0, it must not read as token 10 (S10).
+    names = [f"S{n}" for n in range(11)]
+    lines = [f"k{n}: '{{{{ secret.{name} }}}}'" for n, name in enumerate(names)]
+    lines[1] = "k1: '{{ secret.S1 }}0'"
+    values = {name: f"<{n}>" for n, name in enumerate(names)}
+    loaded = _render_with_secrets("\n".join(lines), values)
+    assert loaded["k1"] == "<1>0"
+    assert loaded["k10"] == "<10>"
