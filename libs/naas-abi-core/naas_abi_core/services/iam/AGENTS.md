@@ -93,7 +93,7 @@ model_registry, discovery, source_control, coding_environment) use
 | `tests/grant_contract.py` | Grant only what you hold: the refusals and what keeps working, in process and over NATS |
 | `tests/view_as_contract.py` | Viewing as a principal: the scenario's cast (Root, Acme, Alpha, Bravo, Olivia, Bob, Carol, Dave), what is allowed and refused, groups, the budget and what the roles give, in process |
 | `tests/sub_policy_contract.py` | Sub-policies: what they grant, live narrowing, inherited Denies, `explain`, the refusals, deriving, deleting, in process and over NATS |
-| `IAMService_membership_test.py` | Membership and level groups and `${my workspaces}`: equal to the role at W for every catalog action at viewer, member and admin level, freshness, the ceiling's Deny, no reach without a membership, `explain`, grant only what you hold and the level-group exception, markers, listing, `grantable` |
+| `IAMService_membership_test.py` | Membership and level groups and `${my workspaces}`: equal to the role at W for every catalog action at viewer, member and admin level, freshness, the ceiling's Deny, no reach without a membership, `explain`, grant only what you hold and the level-group exception (an organisation's level group changed only from within it, a platform one by no container's admin: #905), markers, listing, `grantable` |
 
 ## Ports
 
@@ -221,12 +221,16 @@ attachments `att_`). Ids never change and are never reused.
   add a user who belongs to nothing yet to a membership group, and that membership ties them
   to its top container; any other writer, and any other group, still takes only the users who
   belong there (#1585). Deleting a container clears the markers that name it.
-- **Level groups.** A group marked `level_group` ("Members", "Viewers") holds the generic
-  level policies at `${my workspaces}`. Who joins or leaves it is decided as for any group
-  (`iam:AddGroupMember` / `iam:RemoveGroupMember` on it), **or** by whoever holds that action
-  on the group as named in one of the person's containers within the group's owner
-  (`<container>/iam:group/<group>`: an admin of any of their workspaces, of their
-  organisation, the platform admin). Either way, its attachments at `${my workspaces}` are
+- **Level groups.** A group marked `level_group` (an organisation's "Members" and
+  "Viewers") holds the generic level policies at `${my workspaces}`. Who joins or leaves it
+  is decided as for any group (`iam:AddGroupMember` / `iam:RemoveGroupMember` on it),
+  **or**, for a level group owned by a container, by whoever holds that action on the group
+  as named in one of the person's containers within the group's owner
+  (`<container>/iam:group/<group>`: an admin of any of their workspaces of that
+  organisation, of the organisation, the platform admin). A level group of the platform
+  takes no such change: owned by the platform, it would reach every organisation, so only a
+  grant on its own name (the platform admin, `engine`, `api`) changes its members (#905,
+  "Levels per organisation"). Either way, its attachments at `${my workspaces}` are
   not checked against what the writer holds ("Grant only what you hold"), and the change is
   audited (`IAMService.add_audit_listener`, `AuditEvent`, and a log line). Marking or
   unmarking a level group is decided as `iam:UpdateGroup` on the group's platform name, which
@@ -1515,11 +1519,14 @@ Attaching what is attached already, inviting again, binding again or adding a me
 group holds grants nothing new and is not checked.
 
 **The one exception: a level group.** Joining or leaving a group marked `level_group`
-changes a person's level in every container they are a member of. It is allowed to whoever
-may add or remove members of the group itself, and to whoever may on the group as named in
-one of the person's containers (an admin of any of their workspaces, an org admin, the
-platform admin: "Principals", "Level groups"), even where the writer holds less than the
-group's `${my workspaces}` policies give; those are not checked, its other attachments are.
+changes a person's level in every container they are a member of within the group's owner.
+It is allowed to whoever may add or remove members of the group itself, and, for a level
+group owned by a container, to whoever may on the group as named in one of the person's
+containers within that owner (an admin of any of their workspaces of the organisation, an
+org admin, the platform admin: "Principals", "Level groups"), even where the writer holds
+less than the group's `${my workspaces}` policies give; those are not checked, its other
+attachments are. A platform level group, reaching every organisation, takes the change from
+its own name only (#905).
 Every such change is audited (`AuditEvent`: the action, the group, the person, the writer
 and the user it acts for, the containers that allowed it). Only the platform's grants mark
 a level group.
@@ -2815,8 +2822,8 @@ IAM resolves that scope when it decides, from the person's membership groups (on
 read, cached with the subject), within the owners of the policy and of its holder. The
 platform companion of a role reached so is derived, not stored. Attaching there is named at
 the platform; a level group is marked by the platform's grants, and joining or leaving one
-is allowed to the admins of any of the person's containers without the held check of its
-`${my workspaces}` policies, audited.
+is allowed to the admins of any of the person's containers within its owner without the held
+check of its `${my workspaces}` policies, audited (a platform level group: to none, #905).
 *Consequences.* One source of truth (the groups), and `explain` names both groups. A
 policy at `${my workspaces}` is checked where it reaches when it is attached and when a
 membership is made; a check that cannot know the containers holds it below every one.
@@ -2832,6 +2839,27 @@ a Member uses at W only what W offers, a Viewer only what the Viewer level and W
 allow. No stored field, no new scope: the rule reads `membership_of` and the attachment's
 scope. A grant to all of W's people (a shared graph) is attached to "<W> workspace" elsewhere
 than at W (unscoped). Nexus makes a person's first membership itself, after authorizing it.
+
+**Levels per organisation (#905).**
+*Decision.* A level group is owned by the container whose people it serves (Nexus: each
+organisation's "Members" and "Viewers", each workspace in no organisation's own), so its
+`${my workspaces}` reaches only the person's containers within that owner (`within_owner`).
+The level-group exception (a container's admin moves a person between levels without the
+held check) applies only to such a group, and only from the person's containers within its
+owner. A level group of the platform takes no such change: only a grant on its own name
+changes its members. This supersedes, for levels, the rule of ADR
+`20261120_access_levels_and_groups` item 1 "A person's level is one choice … applies in all
+their workspaces": a person has one level in each organisation.
+*Consequences.* An admin of one organisation (or of one of its workspaces) can no longer
+change what a person may do in another (finding B1 of the audit #904): moving someone into
+or out of another organisation's level group is refused as for any group they may not
+administer (`IAMNotFoundError` or `PermissionDeniedError`), whatever path the call takes
+(Nexus, the IAM admin routes, NATS). A person may be a Member in one organisation and a
+Viewer in another. A platform level group made before (Nexus's "Members" and "Viewers" of
+#1585) keeps working for its members until Nexus moves them (`org_levels_v1`, Nexus
+`services/iam/AGENTS.md`), but no container's admin can change it any more. Models are
+named at the platform, where no group of an organisation is attached: the models of a level
+stay on platform groups that the module keeps in step (Nexus's "Member models").
 
 ## Known limits and open questions
 

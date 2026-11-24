@@ -1980,13 +1980,20 @@ class IAMService(IIAMService, PolicySource):
         self, action: str, group_id: str, member_id: str
     ) -> tuple[PrincipalRecord, tuple[str, ...]]:
         """``action`` (``iam:AddGroupMember`` or ``iam:RemoveGroupMember``) on
-        the group, as its owner names it. For a level group, also allowed to
-        whoever holds it on the group named in one of the person's containers
-        (within the group's owner): an admin of any of their workspaces, of
-        their organisation, the platform admin. Returns the group and those
-        containers (empty when the group's own name allowed it)."""
+        the group, as its owner names it. For a level group owned by a
+        container, also allowed to whoever holds it on the group named in one of
+        the person's containers within that owner: an admin of any of their
+        workspaces of the organisation, of the organisation, the platform admin.
+        A level group of the platform takes no such change: it would reach every
+        organisation (#905). Returns the group and those containers (empty when
+        the group's own name allowed it)."""
         group = self._find_group(group_id)
-        if group is not None and group.level_group and group.status != "deleted":
+        if (
+            group is not None
+            and group.level_group
+            and group.status != "deleted"
+            and group.owner_scope != PLATFORM_SCOPE
+        ):
             if self.authorize(
                 action, group_resource(group_id, group.owner_scope)
             ).allowed:
