@@ -65,7 +65,9 @@ def test_the_web_host_serves_no_module_app_itself(tmp_path: Path) -> None:
     sends a link to the app's grant URL on the API host."""
     setup_local_deploy(str(tmp_path), base_domain="localhost", nats=True)
     caddyfile = next(tmp_path.rglob("Caddyfile")).read_text(encoding="utf-8")
-    web = caddyfile[caddyfile.index("{$PUBLIC_WEB_HOST") : caddyfile.index("{$PUBLIC_API_HOST")]
+    web = caddyfile[
+        caddyfile.index("{$PUBLIC_WEB_HOST") : caddyfile.index("{$PUBLIC_API_HOST")
+    ]
 
     assert "abi:9879" not in web
     assert "reverse_proxy nexus-web:3000" in web

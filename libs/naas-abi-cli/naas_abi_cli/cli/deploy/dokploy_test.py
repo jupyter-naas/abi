@@ -200,7 +200,9 @@ def test_traefik_routes_each_host_to_its_service(
     # #904 G2: a module's app runs on the API host, sandboxed. The web host
     # sends /app-html/ to nexus-web like everything else, never to the API.
     assert not any("app-html" in rule for _, rule in rules.values())
-    assert all(rule != web or service == "nexus-web" for service, rule in rules.values())
+    assert all(
+        rule != web or service == "nexus-web" for service, rule in rules.values()
+    )
     nexus = _labels(services["nexus-web"])
     for name in ("abi", "nexus-web"):
         assert "dokploy-network" in services[name]["networks"]
