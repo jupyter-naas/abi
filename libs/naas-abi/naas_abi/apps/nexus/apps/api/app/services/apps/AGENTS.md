@@ -43,15 +43,23 @@ any DOM XSS in any installed app ran with the web origin's authority (its sessio
   browser files only (`assets.py`). The grant in the path (an `/app-html/` link locked to the app's folder, minted by
   `POST /api/apps/access-token`, which returns the `path`) is its only credential, checked at every request. The web
   app frames that URL with the same sandbox and `?workspace=<id>`; the web host routes no path to the API.
-- **`/app-html/` is the catalog URL.** The deployment's `ABI_API_KEY` gets the file, sandboxed. A user's link is sent
-  (307) to a fresh grant URL no longer than the link, unless the link came in the query of a navigation from another
-  site (`Sec-Fetch-Site: cross-site`, 403): a crafted link would sign its victim into someone else's app. No cookie is
-  set or read (the `abi_app_html_token` cookie was planted from any `?token=`); the guard is ASGI and covers WebSockets.
+- **`/app-html/` is the catalog URL.** The deployment's `ABI_API_KEY` gets the file, sandboxed. A user's link to one
+  app is sent (307) to a fresh grant URL no longer than the link, unless the link came in the query of a request from
+  another site (`Sec-Fetch-Site: cross-site`, 403): a crafted link would sign its victim into someone else's app. The
+  query decides even when the same value is the bearer: the web host's proxy copies `?token=` into `Authorization`
+  and forwards both, with `Sec-Fetch-*` (`sandbox.planted_link`). A link to every app (resource `/app-html/`) is
+  refused there: re-minted, it would become a grant acting on an app's `api_paths` with no `module:OpenApp` asked.
+  No cookie is set or read (the `abi_app_html_token` cookie was planted from any `?token=`); the guard is ASGI and
+  covers WebSockets.
 - **An app's own API.** A sandboxed page holds no session. Its grant is the `app` credential kind
   (`../auth/credentials.py`): accepted as its user on the `/api/` paths its manifest declares in `api_paths`, which
-  may name no Nexus route (`valid_app_api_path`), read-only when a view made the link. `AppApiFromSandbox` answers the
-  page's `Origin: null` on those paths only, `*` and never credentials. A sign-out ends these links with the remote
-  apps' grants (`links.revoke_app_links`).
+  may name no Nexus route (`valid_app_api_path`), read-only when a view made the link. Which module mounts a declared
+  path is not checked: a manifest is a loaded module's code, trusted as that code is. The engine's guard of module
+  routes takes the grant there too, as a bearer (`app_html_access.validate_app_api_grant`), so a guarded module route
+  and one with its own caller check (`unguarded_api_paths` + `get_current_user_required`) both answer the page; the
+  request runs for the grant's user. `AppApiFromSandbox` answers the page's `Origin: null` on those paths only, `*` and
+  never credentials, an unhandled error included (a 500 the page can read). A sign-out ends these links with the
+  remote apps' grants (`links.revoke_app_links`).
 - **The page reads its own URL**: the workspace from `?workspace=`, the grant from its path; never `window.parent`.
 - **Import** (`POST /api/app-projects/import`) asks `module:OpenApp` on the app in the workspace and copies its
   browser files alone (#904 C7).
@@ -68,7 +76,14 @@ Consequences:
   that mounted routes under `/app-html/<module>/<app>/` for its page moves them under `/api/` and declares them.
 - A link sent in an email still opens when the user clicks it from Nexus or types it; from another site it is refused.
 - A Pages portal moves from the shared secret to the JWKS and checks `org` and `aud`; a deployment sets
-  `pages_sso_signing_key` (a P-256 private key in PEM) and its `pages_sso_portals`.
+  `pages_sso_signing_key` (a P-256 private key in PEM) and its `pages_sso_portals` (YAML, or `PAGES_SSO_PORTALS` as JSON).
+- **Accepted residual: a grant URL itself can be sent to someone.** `/app-module/<grant>/…` and `/app-remote/<grant>/…`
+  carry their grant in the path, so a link to one, mailed by its owner, opens the owner's app session (the page then
+  calls its `api_paths` as the owner). It is not refused by `Sec-Fetch-*`: every navigation inside the sandbox comes
+  from an opaque origin (`Sec-Fetch-Site: cross-site`), user-activated links in an app opened in a new tab included,
+  and the Nexus web and API hosts may be different sites. What bounds it: the grant opens one app, for one user,
+  eight hours at most, revocable; the page runs sandboxed and acts on nothing but that app's own paths; the victim is
+  in a session of the attacker's, not the reverse (no data of the victim's is reachable through it).
 
 ## In a view
 
