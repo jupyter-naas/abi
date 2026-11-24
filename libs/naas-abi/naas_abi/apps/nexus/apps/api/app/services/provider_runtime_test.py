@@ -338,3 +338,16 @@ def test_the_next_turn_hears_what_the_user_answered_to_its_confirmations() -> No
     note = contextvars.Context().run(_as, "u-note")
     assert "declined, not done: Make bob an admin" in note
     assert contextvars.Context().run(_as, "u-note") == ""
+
+
+def test_an_opencode_permission_request_makes_a_stream_frame() -> None:
+    """#908 (C3): OpenCode waits for the user's answer; the frame lets the chat
+    stream deliver the approve/deny prompt meanwhile."""
+    from naas_abi.apps.nexus.apps.api.app.services.provider_runtime import (
+        _extract_opencode_ui_event,
+    )
+
+    frame = _extract_opencode_ui_event(
+        {"type": "permission.updated", "properties": {"id": "per_1"}}
+    )
+    assert frame == {"event": "agent.permission", "status": "updated"}

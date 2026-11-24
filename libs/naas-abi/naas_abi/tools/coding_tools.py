@@ -9,6 +9,7 @@ from __future__ import annotations
 from typing import Any
 
 from langchain_core.tools import BaseTool, tool
+from naas_abi_core.services.agent.confirmation import needs_confirmation
 from naas_abi_core.services.agent.context import (
     coder_workspace_base,
     coding_active_branch,
@@ -17,6 +18,7 @@ from naas_abi_core.services.agent.context import (
 )
 from naas_abi_core.services.agent.tools.workspace_tools import (
     REQUIRES_WORKSPACE_KEY,
+    outside_project_root,
 )
 from naas_abi_core.services.agent.tools.workspace_tools import _call as _sidecar_call
 from naas_abi_core.services.coding_environment.adapters.secondary.OpencodeHarnessClient import (
@@ -69,6 +71,12 @@ def coding_tools() -> list[BaseTool]:
         return result
 
     @tool(return_direct=False)
+    @needs_confirmation(
+        lambda path, content: (
+            f"Write {len(content or '')} characters to {path}, outside the checkout"
+        ),
+        when=lambda path, content: outside_project_root(path),
+    )
     def write_coding_file(path: str, content: str) -> dict[str, Any]:
         """Create or overwrite a file in the open coding sandbox checkout."""
         result = _sidecar_call("write_file", {"path": path, "content": content})
@@ -83,8 +91,12 @@ def coding_tools() -> list[BaseTool]:
         return result
 
     @tool(return_direct=False)
+    @needs_confirmation(
+        lambda command, cwd: f"Run in the coding sandbox ({cwd}): {command}"
+    )
     def run_in_coding_sandbox(command: str, cwd: str = ".") -> dict[str, Any]:
-        """Run a shell command in the coding sandbox checkout."""
+        """Run a shell command in the coding sandbox checkout. The user approves
+        each command in the chat before it runs."""
         result = _sidecar_call(
             "run_terminal", {"command": command, "cwd": cwd, "timeout_s": 120}
         )
@@ -92,8 +104,15 @@ def coding_tools() -> list[BaseTool]:
         return result
 
     @tool(return_direct=False)
+    @needs_confirmation(
+        lambda message, session_id: (
+            f"Let the coding agent work in the sandbox: {message}"
+        )
+    )
     def run_coding_harness_task(message: str, session_id: str = "") -> dict[str, Any]:
-        """Delegate a multi-step coding task to the managed OpenCode harness."""
+        """Delegate a multi-step coding task to the managed OpenCode harness.
+        The user approves the task in the chat before it starts; approved, the
+        harness edits files and runs commands in the sandbox for it."""
         base = coding_harness_base.get()
         if not base:
             return {"error": _NO_HARNESS, "coding_context": _coding_context()}

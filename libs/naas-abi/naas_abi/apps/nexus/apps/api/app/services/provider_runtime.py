@@ -1661,6 +1661,12 @@ def _extract_opencode_ui_event(event: dict[str, Any]) -> dict[str, Any] | None:
             "options": cleaned_options,
         }
 
+    if event_type.startswith("permission."):
+        # OpenCode asks to run a command or edit a file: the turn put it to the
+        # user, and this frame lets the stream deliver that prompt while
+        # OpenCode waits (agent/confirmation.py).
+        return {"event": "agent.permission", "status": event_type.removeprefix("permission.")}
+
     if event_type != "message.part.updated":
         return None
 

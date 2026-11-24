@@ -98,6 +98,8 @@ class PendingToolCall:
     expires_at: float
     run: Callable[[], Any] = field(repr=False)
     context: contextvars.Context = field(repr=False)
+    # Run when the user declines (a waiting process told no); None: nothing to tell.
+    on_decline: Callable[[], Any] | None = field(default=None, repr=False)
 
     def view(self) -> dict[str, Any]:
         """What the prompt shows: the tool, a summary and the arguments."""
@@ -148,7 +150,9 @@ class PendingConfirmations:
             del self._pending[confirmation_id]
             return pending
 
-    def resolve(self, pending: PendingToolCall, *, approved: bool, outcome: str) -> None:
+    def resolve(
+        self, pending: PendingToolCall, *, approved: bool, outcome: str
+    ) -> None:
         if not pending.thread_id or not pending.user_id:
             return
         key = (pending.thread_id, pending.user_id)
@@ -270,6 +274,36 @@ def needs_confirmation(
     return decorate
 
 
+def request_confirmation(
+    *,
+    tool: str,
+    summary: str,
+    arguments: dict[str, Any],
+    run: Callable[[], Any],
+    on_decline: Callable[[], Any] | None = None,
+) -> PendingToolCall | None:
+    """Put an action to the turn's user outside a tool function (a process
+    waiting for an answer, as OpenCode's permission requests); None when the
+    turn cannot ask (then refuse)."""
+    channel = agent_confirmation_channel.get()
+    if channel is None:
+        return None
+    pending = PendingToolCall(
+        id=uuid4().hex,
+        tool=tool,
+        summary=summary,
+        arguments=arguments,
+        user_id=channel.user_id,
+        thread_id=channel.thread_id or agent_chat_id.get(),
+        expires_at=time.monotonic() + channel.store.ttl_s,
+        run=run,
+        context=contextvars.copy_context(),
+        on_decline=on_decline,
+    )
+    channel.ask(pending)
+    return pending
+
+
 def _outcome(result: Any) -> tuple[str, str]:
     """('done' | 'failed', a short line) for a tool's result."""
     if isinstance(result, dict) and result.get("error"):
@@ -291,6 +325,11 @@ def run_confirmation(
     store = store or PENDING
     pending = store.take(confirmation_id, user_id=user_id)
     if not approve:
+        if pending.on_decline is not None:
+            try:
+                pending.context.copy().run(pending.on_decline)
+            except Exception:
+                logger.exception("declining %s failed", pending.tool)
         store.resolve(pending, approved=False, outcome="declined")
         return {"status": "declined", "id": pending.id, "summary": pending.summary}
 
@@ -425,6 +464,7 @@ __all__ = [
     "bind_turn",
     "confirmations_granted",
     "needs_confirmation",
+    "request_confirmation",
     "resolutions_note",
     "run_confirmation",
     "trust_urls",
