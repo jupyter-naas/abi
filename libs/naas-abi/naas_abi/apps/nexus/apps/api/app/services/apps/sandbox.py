@@ -34,14 +34,16 @@ def reinterpreted(path: str) -> bool:
 
 
 def planted_link(request: HTTPConnection, token: str | None) -> bool:
-    """Whether ``token`` came in the query of a navigation from another site: a
+    """Whether ``token`` came in the query of a request from another site: a
     crafted link, carrying someone else's grant, would sign its victim into
     their app (#904 Gn4). Nexus opens an app with a grant URL it made itself; a
     link typed in the address bar (``none``) or sent by a script (no header) is
-    the user's own."""
+    the user's own.
+
+    The query decides, whatever else carries the same value: the web host's
+    ``/app-html/`` proxy copies ``?token=`` into ``Authorization`` and forwards
+    both, with ``Sec-Fetch-Site``. A bearer alone, which only a script sets, is
+    not a planted link."""
     if not token or request.query_params.get("token") != token:
-        return False
-    authorization = request.headers.get("authorization", "")
-    if authorization.lower().startswith("bearer ") and authorization[7:].strip() == token:
         return False
     return request.headers.get("sec-fetch-site", "").strip().lower() == "cross-site"

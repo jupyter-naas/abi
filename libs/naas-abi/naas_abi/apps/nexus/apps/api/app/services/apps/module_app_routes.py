@@ -9,10 +9,11 @@
   URLs carry it. Browser files only: the asset map of the catalog.
 * ``/app-html/<module/path>/<app>/<file>``, the catalog URL, after the
   ``/app-html/`` access check: the deployment's ``ABI_API_KEY`` (a script)
-  gets the file, sandboxed too; a user's link is sent to a fresh grant URL,
-  no longer than the link, unless it came in the query of a navigation from
-  another site (``sandbox.planted_link``). No cookie is set: a link opens the
-  request it comes with, and nothing after it.
+  gets the file, sandboxed too; a user's link to one app is sent to a fresh
+  grant URL, no longer than the link, unless it came in the query of a request
+  from another site, through the web host's proxy too (``sandbox.planted_link``).
+  A link to every app is refused. No cookie is set: a link opens the request it
+  comes with, and nothing after it.
 
 The page learns its workspace from its URL (``?workspace=``), never from the
 window that frames it. An app whose page calls an API of its module as its user
@@ -29,7 +30,7 @@ from urllib.parse import unquote_plus
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.params import Depends
-from fastapi.responses import FileResponse, RedirectResponse, Response
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
 from naas_abi.apps.nexus.apps.api.app.services.apps import links
 from naas_abi.apps.nexus.apps.api.app.services.apps.sandbox import (
     SECURITY_HEADERS,
@@ -41,6 +42,7 @@ from naas_abi_core.apps.api.abi_api_key_auth import (
     is_abi_api_token_valid,
 )
 from naas_abi_core.engine.nats_auth import APP_AUDIENCE, GRANT_KEY_PREFIX
+from naas_abi_core.services.iam.IAMPorts import PermissionDeniedError
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 GRANT_ROUTE_PREFIX = "/app-module"
@@ -116,20 +118,25 @@ async def serve_app_html(path: str, request: Request) -> Response:
     if planted_link(request, token):
         raise _refused(403, "Open this app from Nexus")
     link = await links.aopen_link(token or "", APP_AUDIENCE)
-    if link is None or not link.resource.startswith(links.APP_HTML_ROOT):
+    # A link to one app only: a link to every app (resource /app-html/) would
+    # become a grant that acts as its user on this app's api_paths, with no
+    # module:OpenApp asked on the app. Nexus makes no such link any more.
+    if (
+        link is None
+        or not link.resource.startswith(links.APP_HTML_ROOT)
+        or link.resource == links.APP_HTML_ROOT
+    ):
         raise _refused(401, "Invalid authentication credentials")
     if found is None:
         raise _refused(404, _NOT_FOUND)
     _file, app_root = found
-    if not app_root.startswith(link.resource):
+    if app_root != link.resource:
         raise _refused(401, "Invalid authentication credentials")
-    from naas_abi.apps.nexus.apps.api.app.services.apps.app_html_access import (
-        mint_app_html_access_token,
-    )
+    from naas_abi.apps.nexus.apps.api.app.services.apps import app_html_access
 
     try:
         grant, _ = await asyncio.to_thread(
-            mint_app_html_access_token,
+            app_html_access.mint_app_html_access_token,
             user_id=link.user_id,
             path_prefix=app_root,
             not_after=link.expires_at,
@@ -139,6 +146,10 @@ async def serve_app_html(path: str, request: Request) -> Response:
         raise _refused(401, str(exc)) from exc
     except links.LinkLimitReached as exc:
         raise _refused(429, str(exc)) from exc
+    except links.LinksUnavailable as exc:
+        raise _refused(503, str(exc)) from exc
+    except PermissionDeniedError as exc:
+        raise _refused(403, str(exc)) from exc
     rest = (links.APP_HTML_ROOT + path)[len(app_root) :]
     query = _query_without_token(request)
     target = grant_root(grant, app_root) + rest
@@ -222,8 +233,12 @@ class AppApiFromSandbox:
             await response(scope, receive, send)
             return
 
+        started = False
+
         async def send_with_cors(message: Message) -> None:
+            nonlocal started
             if message["type"] == "http.response.start":
+                started = True
                 kept = [
                     (k, v)
                     for k, v in message.get("headers", [])
@@ -234,4 +249,16 @@ class AppApiFromSandbox:
                 message = {**message, "headers": kept}
             await send(message)
 
-        await self.app(scope, receive, send_with_cors)
+        try:
+            await self.app(scope, receive, send_with_cors)
+        except Exception:
+            # Starlette's outermost middleware answers an unhandled error without
+            # this CORS: the page would read "Failed to fetch", not its API's 500.
+            # Answered here, and raised on so it is logged as before.
+            if not started:
+                await JSONResponse(
+                    {"detail": "Internal Server Error"},
+                    status_code=500,
+                    headers={"Access-Control-Allow-Origin": "*"},
+                )(scope, receive, send)
+            raise

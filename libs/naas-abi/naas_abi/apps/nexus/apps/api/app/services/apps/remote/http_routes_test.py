@@ -249,6 +249,22 @@ def test_a_link_in_a_url_from_another_site_opens_no_app(monkeypatch, forwarded, 
     assert typed.status_code == 307
 
 
+def test_a_link_from_another_site_opens_no_app_through_the_web_host(
+    monkeypatch, forwarded, workspaces
+):
+    """Review of #911: the web host's proxy forwards ?token= both in the query
+    and as the bearer, with Sec-Fetch-Site."""
+    _presenting(monkeypatch, "u-7")
+    response = _client().get(
+        "/app-html/remote/acme.research/console/index.html?token=jwt",
+        headers={"Authorization": "Bearer jwt", "Sec-Fetch-Site": "cross-site"},
+        follow_redirects=False,
+    )
+
+    assert response.status_code == 403 and "location" not in response.headers
+    assert workspaces == []
+
+
 def test_a_grant_never_outlives_the_credential_it_was_exchanged_for(monkeypatch, forwarded):
     _presenting(monkeypatch, "u-7", minutes_left=1)  # a share link opened at its last minute
 

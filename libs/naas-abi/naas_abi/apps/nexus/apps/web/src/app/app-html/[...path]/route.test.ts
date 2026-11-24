@@ -228,7 +228,11 @@ describe('app-html proxy reaches /app-html/ and nothing else (#904 G5)', () => {
 
     await GET(request, params);
 
-    const headers = new Headers(upstreamCall(fetchMock).init.headers);
+    const { url, init } = upstreamCall(fetchMock);
+    const headers = new Headers(init.headers);
+    // The link stays in the query the API reads: a ?token= from another site
+    // opens nothing there (sandbox.planted_link), whatever the bearer says.
+    expect(new URL(url).searchParams.get('token')).toBe('jwt');
     expect(headers.has('cookie')).toBe(false);
     expect(headers.get('sec-fetch-site')).toBe('cross-site');
     expect(headers.get('sec-fetch-mode')).toBe('navigate');

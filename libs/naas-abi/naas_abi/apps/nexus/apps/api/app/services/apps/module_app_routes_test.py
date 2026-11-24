@@ -277,3 +277,92 @@ def test_nexus_itself_still_gets_its_credentialed_cors():
     answer = _api_client().get("/api/people/search", headers={"Origin": "https://nexus.example"})
     assert answer.headers["access-control-allow-origin"] == "https://nexus.example"
     assert answer.headers["access-control-allow-credentials"] == "true"
+
+
+# What the web host's /app-html/ proxy forwards (W/src/app/app-html/[...path]/route.ts):
+# the query as sent, ?token= copied into Authorization, and the Sec-Fetch-* headers.
+def _through_the_web_proxy(link: str, site: str) -> dict[str, str]:
+    return {"Authorization": f"Bearer {link}", "Sec-Fetch-Site": site, "Sec-Fetch-Dest": "document"}
+
+
+def test_a_link_from_another_site_opens_nothing_through_the_web_host():
+    """Review of #911: the proxy copies ?token= into Authorization, which made
+    the link look like a header a script set."""
+    link = _link()
+    response = _client().get(
+        f"/app-html/acme/ops/board/index.html?token={link}",
+        headers=_through_the_web_proxy(link, "cross-site"),
+    )
+    assert response.status_code == 403
+    assert "location" not in response.headers
+
+
+def test_a_link_opened_from_nexus_through_the_web_host_still_opens():
+    link = _link()
+    for site in ("same-origin", "same-site", "none"):
+        response = _client().get(
+            f"/app-html/acme/ops/board/index.html?token={link}",
+            headers=_through_the_web_proxy(link, site),
+        )
+        assert response.status_code == 307, site
+
+
+def test_a_link_to_every_app_is_not_turned_into_one_apps_grant(iam):
+    """Review of #911: re-minting it would make a per-app grant, which acts as
+    its user on the app's api_paths, without module:OpenApp on that app."""
+    every, _ = app_html_access.mint_app_html_access_token(user_id="u-1")
+    keys = len(iam.store.list_keys("u-1"))
+
+    response = _client().get(
+        f"/app-html/acme/ops/board/index.html?token={every}", headers={"Sec-Fetch-Site": "none"}
+    )
+
+    assert response.status_code == 401
+    assert len(iam.store.list_keys("u-1")) == keys  # nothing minted
+
+
+@pytest.mark.parametrize(
+    "refusal, status",
+    [("unavailable", 503), ("denied", 403), ("limit", 429), ("expired", 401)],
+)
+def test_a_link_that_cannot_be_made_is_answered_with_its_reason(monkeypatch, refusal, status):
+    from naas_abi.apps.nexus.apps.api.app.services.apps import links
+    from naas_abi_core.services.iam.IAMPorts import PermissionDeniedError
+
+    errors = {
+        "unavailable": links.LinksUnavailable("no IAM"),
+        "denied": PermissionDeniedError(message="A credential with a limit cannot make a link"),
+        "limit": links.LinkLimitReached("too many"),
+        "expired": ValueError("expired"),
+    }
+    link = _link()
+
+    def refuse(**_fields):
+        raise errors[refusal]
+
+    monkeypatch.setattr(app_html_access, "mint_app_html_access_token", refuse)
+    response = _client().get(f"/app-html/acme/ops/board/index.html?token={link}")
+    assert response.status_code == status
+    _sandboxed(response)
+
+
+def test_a_sandboxed_page_reads_its_apis_server_error():
+    """An unhandled error is answered by Starlette's outermost middleware: the
+    page would see "Failed to fetch", not its API's 500."""
+    from fastapi.middleware.cors import CORSMiddleware
+
+    app = FastAPI()
+
+    @app.get("/api/people/config")
+    def broken() -> dict[str, str]:
+        raise RuntimeError("Cannot read config.yaml")
+
+    app.add_middleware(CORSMiddleware, allow_origins=["https://nexus.example"])
+    app.add_middleware(module_app_routes.AppApiFromSandbox, paths=lambda: ("/api/people",))
+    client = TestClient(app, raise_server_exceptions=False)
+
+    answer = client.get("/api/people/config", headers={"Origin": "null"})
+
+    assert answer.status_code == 500
+    assert answer.headers["access-control-allow-origin"] == "*"
+    assert "Cannot read" not in answer.text  # no detail of the error leaks
