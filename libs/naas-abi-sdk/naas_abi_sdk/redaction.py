@@ -41,6 +41,8 @@ _PATTERNS: list[tuple[re.Pattern[str], str]] = [
         re.compile(r"\beyJ[A-Za-z0-9_\-]{5,}\.eyJ[A-Za-z0-9_\-]{5,}\.[A-Za-z0-9_\-]*"),
         REDACTED,
     ),
+    # ABI's own keys: service, personal and grant (abi_<s|p|g>k_<key id>_<secret>).
+    (re.compile(r"\babi_[spg]k_[a-z2-7]{16}_[A-Za-z0-9_\-]+"), REDACTED),
     # Provider key shapes.
     (
         re.compile(r"\bsk-[A-Za-z0-9_\-]{16,}"),

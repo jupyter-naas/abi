@@ -84,3 +84,19 @@ def test_the_rest_of_a_message_stays_readable():
 )
 def test_ordinary_text_is_left_alone(text):
     assert scrub_secrets(text) == text
+
+
+@pytest.mark.parametrize(
+    "key",
+    [
+        # Service, personal and grant keys: abi_<s|p|g>k_<key id>_<secret>.
+        "abi_sk_aaaaaaaaaaaaaaaa_dGVzdC1vbmx5LXNlcnZpY2Uta2V5",
+        "abi_pk_ma5ozebxtqvrnp2i_Zm9vYmFyYmF6cXV4LXF1dXgtY29yZ2UtZ3JhdWx0",
+        "abi_gk_2222222222222222_c2VjcmV0X3dpdGgtZGFzaGVzX2FuZF91bmRlcnNjb3Jlcw",
+    ],
+)
+def test_abi_keys_are_redacted_wherever_they_appear(key):
+    for text in (f"key {key}", f"ABI_SERVICE_KEY={key}", f"got {key}, retrying"):
+        scrubbed = scrub_secrets(text)
+        assert key not in scrubbed
+        assert key.split("_")[3][:8] not in scrubbed  # nor the start of its secret
