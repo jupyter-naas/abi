@@ -8,6 +8,9 @@ describe('neutralizeFormula (#904, G6)', () => {
     expect(neutralizeFormula('=1+1')).toBe("'=1+1");
     expect(neutralizeFormula('+cmd')).toBe("'+cmd");
     expect(neutralizeFormula('-2+3')).toBe("'-2+3");
+    expect(neutralizeFormula('-1,2+3')).toBe("'-1,2+3");
+    expect(neutralizeFormula('-$5+A1')).toBe("'-$5+A1");
+    expect(neutralizeFormula('-5%*A1')).toBe("'-5%*A1");
     expect(neutralizeFormula('@SUM(A1)')).toBe("'@SUM(A1)");
     expect(neutralizeFormula('\t=1')).toBe("'\t=1");
     expect(neutralizeFormula('\r=1')).toBe("'\r=1");
@@ -19,6 +22,12 @@ describe('neutralizeFormula (#904, G6)', () => {
     expect(neutralizeFormula('-12,5')).toBe('-12,5');
     expect(neutralizeFormula('+3')).toBe('+3');
     expect(neutralizeFormula('1e-3')).toBe('1e-3');
+    expect(neutralizeFormula('-12.5%')).toBe('-12.5%');
+    expect(neutralizeFormula('-1,234.56')).toBe('-1,234.56');
+    expect(neutralizeFormula('-1 234,56')).toBe('-1 234,56');
+    expect(neutralizeFormula('-$5')).toBe('-$5');
+    expect(neutralizeFormula('+€1,200.00')).toBe('+€1,200.00');
+    expect(neutralizeFormula('-5 €')).toBe('-5 €');
     expect(neutralizeFormula('')).toBe('');
   });
 });

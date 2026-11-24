@@ -13,6 +13,11 @@ _EXTERNAL_FUNCTION = re.compile(
     re.IGNORECASE,
 )
 _STRING_LITERAL = re.compile(r'"(?:[^"]|"")*"')
+# A quoted sheet name: 'P&L'!A1, with '' for a quote inside it.
+_QUOTED_SHEET = re.compile(r"'(?:[^']|'')*'")
+# Characters an Excel sheet name cannot hold: inside a quoted name they make it a path
+# or a URL (``'\\host\share\[book.xlsx]S'!A1``, ``'https://host/[book.xlsx]S'!A1``).
+_PATH_IN_SHEET_NAME = re.compile(r"[\\/:\[\]]")
 
 _PCT_HEADER = re.compile(r"%|percent|margin|ratio|variance\s*%", re.IGNORECASE)
 _MONEY_HEADER = re.compile(
@@ -35,15 +40,22 @@ def _header_format(header: str) -> str | None:
 def is_external_formula(value: object) -> bool:
     """Whether ``value`` is a formula that reaches outside the workbook.
 
-    A call to a function of ``_EXTERNAL_FUNCTION``, or a DDE link (``=cmd|' /C calc'!A0``:
-    a ``|`` outside a string literal). A workbook is edited by its workspace's members
-    and by agents reading untrusted content, so such a formula would run on the machine
-    of whoever opens the export (#904, G6).
+    A call to a function of ``_EXTERNAL_FUNCTION``; a DDE link (``=cmd|' /C calc'!A0``:
+    a ``|`` outside a string literal); or an external reference, which Excel resolves
+    when the file opens (a UNC path sends the opener's NTLM credentials to its host):
+    a ``[`` outside a string literal (``[book.xlsx]S!A1``, ``[1]S!A1``; a structured
+    table reference ``Table1[Col]`` is written as text too), or a quoted sheet name
+    holding a path or URL (``'\\\\host\\share\\S'!A1``, ``'https://host/S'!A1``).
+    A workbook is edited by its workspace's members and by agents reading untrusted
+    content, so such a formula would run on the machine of whoever opens the export
+    (#904, G6).
     """
     if not isinstance(value, str) or not value.strip().startswith("="):
         return False
     code = _STRING_LITERAL.sub('""', value)
-    return "|" in code or bool(_EXTERNAL_FUNCTION.search(code))
+    if "|" in code or "[" in code or _EXTERNAL_FUNCTION.search(code):
+        return True
+    return any(_PATH_IN_SHEET_NAME.search(name) for name in _QUOTED_SHEET.findall(code))
 
 
 def workbook_to_xlsx_bytes(workbook: SheetWorkbook) -> bytes:
