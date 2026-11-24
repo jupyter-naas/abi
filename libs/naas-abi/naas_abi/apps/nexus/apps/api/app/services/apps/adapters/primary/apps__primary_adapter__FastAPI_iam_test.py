@@ -284,3 +284,36 @@ async def test_an_admin_or_owner_with_no_policy_lists_and_opens_no_app(world) ->
             assert (await http.get("/api/apps/?workspace_id=ws-1")).json()["apps"] == [], role
             assert (await http.post("/api/apps/access-token", json=link)).status_code == 403
             assert (await http.post("/api/apps/remote-grant", json=remote)).status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_a_link_names_the_grant_url_the_app_opens_at(world) -> None:
+    """#904 G2: the web app frames ``/app-module/<grant>/…`` on the API origin,
+    sandboxed, never ``/app-html/`` on its own origin."""
+    world.iam.allow_scope("member", ModuleScope("app", "acme.ops", "map"), world.scope)
+    async with world.as_("member") as http:
+        answer = await http.post(
+            "/api/apps/access-token", json={"workspace_id": "ws-1", "app_id": APP}
+        )
+    body = answer.json()
+    assert answer.status_code == 200
+    assert body["path"] == f"/app-module/{body['access_token']}/acme/ops/map/"
+    assert body["path_prefix"] == "/app-html/acme/ops/map/"
+
+
+@pytest.mark.asyncio
+async def test_the_listing_hands_out_no_demo_credentials(world, monkeypatch) -> None:
+    """#904 Cn2: a manifest's or a module configuration's demo login and
+    password reached every user who may open the app."""
+    app = adapter._build_app_info(
+        "acme.ops",
+        Path("/modules/map"),
+        {"name": "Map", "demo_login": "demo@acme", "demo_password": "demo1234"},
+    ).model_copy(update={"installed": True})
+    monkeypatch.setattr(adapter, "_scan_apps_catalog", lambda: (app,))
+    world.iam.allow_scope("member", ModuleScope("app", "acme.ops", "map"), world.scope)
+    async with world.as_("member") as http:
+        listed = await http.get("/api/apps/?workspace_id=ws-1")
+    assert listed.status_code == 200
+    assert "demo1234" not in listed.text and "demo@acme" not in listed.text
+    assert all("demo_password" not in a and "demo_login" not in a for a in listed.json()["apps"])

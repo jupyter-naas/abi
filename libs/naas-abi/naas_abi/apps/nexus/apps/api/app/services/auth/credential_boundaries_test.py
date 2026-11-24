@@ -377,3 +377,104 @@ def test_a_link_opens_its_own_route_and_no_other(iam, ada):
     assert links.open_link(made["remote_app_grant"], APP_AUDIENCE) is not None
     assert links.open_link(made["api_key"], APP_AUDIENCE) is None  # a key is no link
     assert links.open_link(made["coding_key"], APP_AUDIENCE) is None
+
+
+# -- a bundled app's grant on the API paths its app declares (#904 G2) ---------------------------
+
+BOARD = "/app-html/acme/ops/board/"
+APP_API = {"search": "/api/people/search", "people": "/api/people"}
+
+
+@pytest.fixture
+def app_client(client, iam, ada):
+    """The ``api`` routes, and the People routes the board app declares in its
+    manifest (``api_paths``)."""
+    app = client.app
+
+    async def handler(user=Depends(get_current_user_required)) -> dict:
+        client.seen["/api/people/search"] = current_call_context()
+        return {"id": user.id}
+
+    app.add_api_route(APP_API["search"], handler, methods=["GET", "POST"])
+    app.add_api_route("/api/peoplex", handler, methods=["GET"])
+    previous = credentials.configure_app_api_paths(
+        lambda root: (APP_API["people"],) if root == BOARD else ()
+    )
+    yield client
+    credentials.configure_app_api_paths(previous)
+
+
+def _app_grant(ada, root: str = BOARD, **fields) -> str:
+    with _acting_for(ada):
+        token, _ = mint_app_html_access_token(user_id=ada.id, path_prefix=root, **fields)
+    return token
+
+
+def _as(client, method: str, path: str, token: str):
+    return client.request(method, path, headers={"Authorization": f"Bearer {token}"})
+
+
+def test_an_app_grant_acts_for_its_user_on_its_apps_own_api_paths(app_client, iam, ada):
+    grant = _app_grant(ada)
+
+    assert _authenticated(_as(app_client, "GET", APP_API["search"], grant))
+    assert _authenticated(_as(app_client, "POST", APP_API["search"], grant))
+    context = app_client.seen[APP_API["search"]]
+    assert context.on_behalf_of is not None and context.on_behalf_of.id == ada.id
+    assert context.scope is None
+
+
+def test_an_app_grant_reaches_nothing_else(app_client, iam, ada):
+    grant = _app_grant(ada)
+    for path in (*ROUTES.values(), "/api/peoplex"):
+        response = _as(app_client, "GET", path, grant)
+        assert response.status_code == 403, path
+        assert "app" in response.json()["detail"]
+
+
+def test_another_apps_grant_or_an_every_app_link_reaches_no_app_api(app_client, iam, ada):
+    other = _app_grant(ada, "/app-html/acme/ops/chart/")
+    with _acting_for(ada):
+        every, _ = mint_app_html_access_token(user_id=ada.id)
+    remote = credentials_of(iam, ada)["remote_app_grant"]
+    assert _as(app_client, "GET", APP_API["search"], other).status_code == 403
+    for token in (every, remote):
+        assert _as(app_client, "GET", APP_API["search"], token).status_code == 401
+
+
+def test_an_app_grant_made_in_a_view_only_reads(app_client, iam, ada):
+    from naas_abi.apps.nexus.apps.api.app.services.view_as.port import LinkView
+
+    grant = _app_grant(ada, view=LinkView(mark="v-1", person="Ada"))
+    assert _authenticated(_as(app_client, "GET", APP_API["search"], grant))
+    assert _as(app_client, "POST", APP_API["search"], grant).status_code == 403
+
+
+def test_an_app_grant_is_no_session_on_the_websocket(iam, ada, socket):
+    assert connect(_app_grant(ada)) is False
+    assert socket == []
+
+
+@pytest.mark.parametrize(
+    "path, valid",
+    [
+        ("/api/people", True),
+        ("/api/people-fmz/v2", True),
+        ("/api/workspaces", False),  # a Nexus route
+        ("/api/auth/x", False),
+        ("/api/iam", False),
+        ("/api/v1", False),
+        ("/api", False),
+        ("/api/", False),
+        ("/api/../auth", False),
+        ("/api/people/%2e%2e", False),
+        ("/app-html/x", False),
+        ("api/people", False),
+    ],
+)
+def test_an_app_declares_api_paths_of_its_module_only(path, valid):
+    from naas_abi.apps.nexus.apps.api.app.services.apps.adapters.primary.apps__primary_adapter__FastAPI import (  # noqa: E501
+        valid_app_api_path,
+    )
+
+    assert valid_app_api_path(path, nexus_segments=frozenset({"workspaces", "apps"})) is valid

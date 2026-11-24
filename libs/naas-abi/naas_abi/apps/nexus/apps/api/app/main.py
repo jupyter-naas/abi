@@ -1041,6 +1041,13 @@ def _configure_middleware(app: FastAPI) -> None:
     )
 
     app.add_middleware(RemoteAppPreflight)
+    # A bundled app's page (sandboxed, Origin: null) calls the API paths its app
+    # declares with its grant: answered outside the CORS middleware too.
+    from naas_abi.apps.nexus.apps.api.app.services.apps.module_app_routes import (
+        AppApiFromSandbox,
+    )
+
+    app.add_middleware(AppApiFromSandbox)
     # A remote app's path holds its grant: never print it in the access log.
     redact_grants_in_access_log()
 

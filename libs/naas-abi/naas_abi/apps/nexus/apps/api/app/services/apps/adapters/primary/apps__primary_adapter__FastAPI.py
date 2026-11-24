@@ -25,6 +25,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 from collections.abc import Iterator
 from functools import lru_cache
 from pathlib import Path
@@ -163,8 +164,6 @@ def _build_app_info(
         url=url,
         avatar_url=_resolve_avatar_url(manifest.get("avatar_url"), module_path),
         icon_emoji=manifest.get("icon_emoji"),
-        demo_login=manifest.get("demo_login"),
-        demo_password=manifest.get("demo_password"),
         version=manifest.get("version"),
         author=manifest.get("author"),
         license=manifest.get("license"),
@@ -333,6 +332,93 @@ def _scan_apps_html_assets() -> dict[str, tuple[str, str]]:
     return html_map
 
 
+# A path an app declares: ``/api/`` and segments of URL-safe characters.
+_APP_API_PATH = re.compile(r"^/api(/[A-Za-z0-9_-][A-Za-z0-9._-]{0,63}){1,8}/?$")
+
+
+@lru_cache(maxsize=1)
+def _nexus_api_segments() -> frozenset[str]:
+    """The first segment of every Nexus route under ``/api/``: no app may
+    declare a path there."""
+    from naas_abi.apps.nexus.apps.api.app.api.router import api_router
+
+    found = {"ollama"}  # added by main.py, beside the router
+    for route in api_router.routes:
+        segment = str(getattr(route, "path", "")).lstrip("/").split("/", 1)[0]
+        if segment and not segment.startswith("{"):
+            found.add(segment)
+    return frozenset(found)
+
+
+def valid_app_api_path(path: object, *, nexus_segments: frozenset[str] | None = None) -> bool:
+    """Whether an app may declare ``path`` (its manifest's ``api_paths``): an
+    ``/api/`` path of its module's, never one of Nexus's own routes (the
+    account, IAM, the gateway, any route of the Nexus API)."""
+    if not isinstance(path, str) or not _APP_API_PATH.fullmatch(path):
+        return False
+    segments = path.strip("/").split("/")
+    if any(segment in {".", ".."} for segment in segments):
+        return False
+    if nexus_segments is None:
+        nexus_segments = _nexus_api_segments()
+    return segments[1] not in nexus_segments and segments[1] not in {"auth", "iam", "v1"}
+
+
+@lru_cache(maxsize=1)
+def _scan_app_api_paths() -> dict[str, tuple[str, ...]]:
+    """Each engine app's folder (``/app-html/<module/path>/<app>/``) and the
+    API paths its manifest declares (``api_paths``): where its grant acts for
+    its user (``services/auth/credentials.py``)."""
+    found: dict[str, tuple[str, ...]] = {}
+    for module in _iter_loaded_modules():
+        module_root = getattr(module, "module_root_path", None)
+        if not module_root:
+            continue
+        module_path = module.__class__.__module__
+        apps_dir = Path(module_root) / "apps"
+        if not apps_dir.is_dir() or _shadowed_by_remote_apps(module_path):
+            continue
+        for app_dir in apps_dir.iterdir():
+            manifest_path = app_dir / "manifest.json"
+            if not app_dir.is_dir() or app_dir.name.startswith("_") or not manifest_path.is_file():
+                continue
+            manifest = _read_manifest(manifest_path) or {}
+            declared = manifest.get("api_paths") or []
+            if not isinstance(declared, list):
+                declared = []
+            kept = tuple(path for path in declared if valid_app_api_path(path))
+            if len(kept) != len(declared):
+                _log.warning(
+                    "App %s:%s: api_paths %s refused (an /api/ path of its module's, "
+                    "never a Nexus route)",
+                    module_path,
+                    app_dir.name,
+                    [path for path in declared if path not in kept],
+                )
+            if kept:
+                root = f"{links.APP_HTML_ROOT}{module_path.replace('.', '/')}/{app_dir.name}/"
+                found[root] = tuple(path.rstrip("/") for path in kept)
+    return found
+
+
+def app_api_paths(app_root: str) -> tuple[str, ...]:
+    """The API paths the app whose folder is ``app_root`` declares; none for
+    any other folder."""
+    try:
+        return _scan_app_api_paths().get(app_root, ())
+    except Exception:  # noqa: BLE001 - no engine loaded: no app declares any
+        _log.debug("No app API paths to read for %s", app_root, exc_info=True)
+        return ()
+
+
+def all_app_api_paths() -> tuple[str, ...]:
+    """Every API path an app declares (their pages call them from an opaque origin)."""
+    try:
+        return tuple(sorted({p for paths in _scan_app_api_paths().values() for p in paths}))
+    except Exception:  # noqa: BLE001 - no engine loaded
+        return ()
+
+
 def _remote_avatar_url(avatar_url: str) -> str | None:
     """A remote app's tile image: an https URL as is, a ``/modules/<mod>/...``
     asset on the public API host, as an in-engine manifest's avatar is."""
@@ -444,6 +530,9 @@ class AppHtmlAccessTokenResponse(BaseModel):
     token_type: str = "bearer"
     expires_in: int
     path_prefix: str | None = None
+    # Where the app opens: ``/app-module/<grant>/<module/path>/<app>/`` on the API
+    # origin, sandboxed (``module_app_routes.py``). Its files are below it.
+    path: str | None = None
 
 
 def _app_html_root(app: AppInfo) -> str:
@@ -489,9 +578,10 @@ async def create_app_html_access_token(
     body: AppHtmlAccessTokenRequest,
     current_user: User = Depends(get_current_user_required),
 ) -> AppHtmlAccessTokenResponse:
-    """Issue a time-limited link accepted by ``/app-html/`` (alongside ABI_API_KEY):
-    a revocable IAM grant for this user, never a session. It is locked to one
-    app (``path_prefix``), which the user may open in the workspace."""
+    """Issue a time-limited link to one app, which the user may open in the
+    workspace: a revocable IAM grant for this user, never a session, locked to
+    the app's folder (``path_prefix``). ``path`` is where the app opens with it,
+    sandboxed on the API origin."""
     app_id, path_prefix = _link_target(body)
     scope = app_scope(app_id)
     if scope is None:
@@ -511,10 +601,13 @@ async def create_app_html_access_token(
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except LinkLimitReached as exc:
         raise HTTPException(status_code=429, detail=str(exc)) from exc
+    from naas_abi.apps.nexus.apps.api.app.services.apps.module_app_routes import grant_root
+
     return AppHtmlAccessTokenResponse(
         access_token=token,
         expires_in=expires_in,
         path_prefix=path_prefix,
+        path=grant_root(token, path_prefix),
     )
 
 
@@ -655,13 +748,6 @@ async def list_apps(
     """The apps of the loaded modules and of READY remote modules that the caller
     may open in the workspace (``module:OpenApp``): IAM's decision alone, no
     per-workspace switch."""
-    try:
-        from naas_abi import ABIModule
-
-        loaded_modules = ABIModule.get_instance().engine.modules
-    except Exception:
-        loaded_modules = {}
-
     found = (*_scan_apps_catalog(), *await _remote_apps_catalog())
     catalog = await authz.filter_scopes(
         found,
@@ -670,26 +756,6 @@ async def list_apps(
         scope_of=lambda app: app_scope(app.app_id),
     )
 
-    results: list[AppInfo] = []
-    for app in catalog:
-        update: dict = {}
-
-        # Manifest values take precedence; only fall back to runtime config
-        # when the manifest omits the credential.
-        loaded_module = loaded_modules.get(app.module_path)
-        if loaded_module is not None:
-            cfg = getattr(loaded_module, "configuration", None)
-            if not app.demo_login:
-                update["demo_login"] = getattr(cfg, "demo_login", None) or None
-            if not app.demo_password:
-                update["demo_password"] = getattr(cfg, "demo_password", None) or None
-
-        # Bundled HTML apps are proxied by the Nexus web app (/app-html/ rewrite)
-        # so iframes load same-origin. Keep API-relative paths here.
-        if app.url and app.url.startswith("/app-html/"):
-            update["url"] = app.url
-
-        results.append(app.model_copy(update=update))
-
+    results: list[AppInfo] = list(catalog)
     results.sort(key=lambda a: (a.category, a.name.lower()))
     return AppsResponse(apps=results)

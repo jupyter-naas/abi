@@ -35,9 +35,7 @@ class AppInfo(BaseModel):
     avatar_url: str | None = None  # image URL for the app icon
     icon_emoji: str | None = None  # emoji fallback when no avatar_url is set
 
-    # Demo credentials (declared in manifest for shared demo accounts)
-    demo_login: str | None = None
-    demo_password: str | None = None
+    # No demo login or password: the apps API hands out no credential (#904 Cn2).
 
     # Optional manifest metadata
     version: str | None = None

@@ -191,8 +191,6 @@ modules:
       opensky_client_secret: ""
       tfl_app_key: ""
       openwebcamdb_api_key: ""
-      demo_login: "demo@naas.ai"
-      demo_password: "demo1234"
 
   # Q: How do I make documents searchable by meaning, not just keywords?
   # A: Pick an embedding model -- the pipeline converts text to vectors automatically.

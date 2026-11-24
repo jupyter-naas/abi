@@ -10,11 +10,16 @@ only where it belongs:
 | api-key   | a personal API key (``abi_pk_``) or the ``abi:delegated:api-key`` | ``/api/*`` but the session-only routes       |
 |           | token it is exchanged for                                         |                                              |
 | coding    | a coding environment's key or its ``abi:delegated:coding`` token  | the OpenAI gateway, ``/api/v1/*``            |
+| app       | a bundled app's grant: an ``/app-html/`` link locked to one app   | the ``/api/*`` paths that app's manifest     |
+|           | (``apps/module_app_routes.py``), as its page sends it             | declares (``api_paths``), never a Nexus one  |
 
-Everything else is refused here: an app-html link, a preview link, a remote app
-grant (they open their own routes, ``apps/links.py``), an agent delegation (it
-is for the kernel and the module hosts). None of them is a session: the browser
-or an app's JavaScript can read them, a coding agent runs in a container.
+Everything else is refused here: a link to every app, a preview link, a remote
+app grant (they open their own routes, ``apps/links.py``), an agent delegation
+(it is for the kernel and the module hosts). None of them is a session: the
+browser or an app's JavaScript can read them, a coding agent runs in a
+container. An app's grant is not one either: its page runs sandboxed and calls
+its own module's API as its user with it, and only that API (a link made in a
+view only reads there).
 Nexus signs no token itself: it has no login, and ``secret_key`` signs
 nothing.
 
@@ -36,7 +41,9 @@ from naas_abi_core import logger
 from naas_abi_core.engine.call_context import as_service_account, current_call_context
 from naas_abi_core.engine.nats_auth import (
     API_KEY_AUDIENCE,
+    APP_AUDIENCE,
     CODING_AUDIENCE,
+    GRANT_KEY_PREFIX,
     PERSONAL_KEY_PREFIX,
     SESSION_AUDIENCE,
     InvalidServiceTokenError,
@@ -50,10 +57,11 @@ from naas_abi_core.services.iam.IAMPorts import (
     TokenExchange,
 )
 
-CredentialKind = Literal["session", "api-key", "coding"]
+CredentialKind = Literal["session", "api-key", "coding", "app"]
 SESSION: CredentialKind = "session"
 API_KEY: CredentialKind = "api-key"
 CODING: CredentialKind = "coding"
+APP: CredentialKind = "app"
 
 _KIND_OF_AUDIENCE: dict[str, CredentialKind] = {
     SESSION_AUDIENCE: SESSION,
@@ -68,7 +76,8 @@ API_PREFIX = "/api/"
 
 
 def accepted_kinds(path: str) -> frozenset[CredentialKind]:
-    """The kinds of credential the route at ``path`` accepts."""
+    """The kinds of credential the route at ``path`` accepts (an ``app``
+    credential is accepted on its own app's paths: ``accepts``)."""
     if path.startswith(GATEWAY_PREFIX):
         return frozenset({SESSION, API_KEY, CODING})
     if path.startswith(SESSION_ONLY_PREFIXES):
@@ -76,6 +85,57 @@ def accepted_kinds(path: str) -> frozenset[CredentialKind]:
     if path.startswith(API_PREFIX):
         return frozenset({SESSION, API_KEY})
     return frozenset({SESSION})
+
+
+def _default_app_api_paths(app_root: str) -> tuple[str, ...]:
+    from naas_abi.apps.nexus.apps.api.app.services.apps.adapters.primary.apps__primary_adapter__FastAPI import (  # noqa: E501
+        app_api_paths,
+    )
+
+    return app_api_paths(app_root)
+
+
+# The API paths the bundled app whose folder is the argument declares (its
+# manifest's ``api_paths``, checked by the catalog).
+APP_API_PATHS: Callable[[str], tuple[str, ...]] = _default_app_api_paths
+
+
+def configure_app_api_paths(
+    provider: Callable[[str], tuple[str, ...]],
+) -> Callable[[str], tuple[str, ...]]:
+    """Replace where an app's API paths come from (tests); returns the previous."""
+    global APP_API_PATHS
+    previous, APP_API_PATHS = APP_API_PATHS, provider
+    return previous
+
+
+def _under(path: str, prefix: str) -> bool:
+    base = prefix.rstrip("/")
+    return bool(base) and (path == base or path.startswith(base + "/"))
+
+
+_READS = frozenset({"GET", "HEAD", "OPTIONS"})
+
+
+def accepts(credential: Credential, path: str, method: str = "GET") -> bool:
+    """Whether the route at ``path`` takes ``credential`` for a ``method`` request."""
+    if credential.kind != APP:
+        return credential.kind in accepted_kinds(path)
+    if credential.read_only and method.upper() not in _READS:
+        return False
+    if (
+        not path.startswith(API_PREFIX)
+        or path.startswith(SESSION_ONLY_PREFIXES)
+        or path.startswith(GATEWAY_PREFIX)
+        or not credential.resource
+    ):
+        return False
+    try:
+        declared = APP_API_PATHS(credential.resource)
+    except Exception as exc:  # noqa: BLE001 - fail closed
+        logger.warning(f"The API paths of app {credential.resource} could not be read: {exc}")
+        return False
+    return any(_under(path, prefix) for prefix in declared)
 
 
 @dataclass(frozen=True)
@@ -93,6 +153,8 @@ class Credential:
     token_id: str | None = None
     # When the token it came from expires (epoch seconds); None for a cookie.
     expires_at: int | None = None
+    # A link made in a view (an ``app`` credential): it reads, never writes.
+    read_only: bool = False
     # The engine's ``Credential`` of a cookie session, for the CSRF rule.
     session: Any = field(default=None, compare=False, repr=False)
 
@@ -167,6 +229,8 @@ async def bearer_credential(
     try:
         if token.startswith(PERSONAL_KEY_PREFIX):
             return await asyncio.to_thread(_key_credential, token)
+        if token.startswith(GRANT_KEY_PREFIX):
+            return await asyncio.to_thread(_app_credential, token)
         if _is_engine_token(token):
             return await asyncio.to_thread(_engine_credential, token)
         return None
@@ -209,6 +273,28 @@ def _engine_credential(token: str) -> Credential | None:
     if credential is None or not _active(iam, credential.user_id):
         return None
     return credential
+
+
+def _app_credential(value: str) -> Credential | None:
+    """A bundled app's grant: an ``/app-html/`` link locked to one app's folder.
+    A link to every app, or any other grant (a remote app's, a preview's, the
+    web pass), is none."""
+    from naas_abi.apps.nexus.apps.api.app.services.apps import links
+
+    link = links.open_link(value, APP_AUDIENCE)
+    if (
+        link is None
+        or not link.resource.startswith(links.APP_HTML_ROOT)
+        or link.resource == links.APP_HTML_ROOT
+    ):
+        return None
+    return Credential(
+        kind=APP,
+        user_id=link.user_id,
+        resource=link.resource,
+        expires_at=int(link.expires_at.timestamp()) if link.expires_at else None,
+        read_only=link.view is not None,
+    )
 
 
 def _key_credential(value: str) -> Credential | None:

@@ -60,7 +60,7 @@ from urllib.parse import parse_qs
 from naas_abi.apps.nexus.apps.api.app.services.auth.credentials import (
     Credential,
     CredentialKind,
-    accepted_kinds,
+    accepts,
     bearer_credential,
 )
 from naas_abi.apps.nexus.apps.api.app.services.view_as.active import use_view
@@ -90,7 +90,7 @@ def _bearer(headers: Headers) -> str | None:
 
 
 async def verified_credential(
-    headers: Headers, path: str
+    headers: Headers, path: str, method: str = "GET"
 ) -> tuple[Credential | None, CredentialKind | None]:
     """The credential of a request's bearer token, checked as IAM checks a key
     or an engine token: ``(credential, None)``; or
@@ -102,7 +102,7 @@ async def verified_credential(
     credential = await bearer_credential(token)
     if credential is None:
         return None, None
-    if credential.kind not in accepted_kinds(path):
+    if not accepts(credential, path, method):
         return None, credential.kind
     return credential, None
 
@@ -161,7 +161,9 @@ async def request_call_context(scope: Scope) -> CallContext:
     request's workspace and trigger)."""
     headers = Headers(scope=scope)
     state = scope.setdefault("state", {})
-    credential, refused = await verified_credential(headers, scope.get("path", ""))
+    credential, refused = await verified_credential(
+        headers, scope.get("path", ""), scope.get("method", "GET")
+    )
     if credential is not None:
         state["nexus_credential"] = credential
     elif refused is not None:

@@ -216,3 +216,64 @@ def test_a_link_as_a_bearer_is_not_refused_from_another_site():
         headers={"Authorization": f"Bearer {_link()}", "Sec-Fetch-Site": "cross-site"},
     )
     assert response.status_code == 307
+
+
+# -- a sandboxed page calls the API paths its app declares ------------------------
+
+
+def _api_client() -> TestClient:
+    from fastapi.middleware.cors import CORSMiddleware
+
+    app = FastAPI()
+
+    @app.get("/api/people/search")
+    def search() -> dict[str, str]:
+        return {"ok": "1"}
+
+    @app.get("/api/workspaces")
+    def workspaces() -> dict[str, str]:
+        return {"ok": "1"}
+
+    app.add_middleware(
+        CORSMiddleware, allow_origins=["https://nexus.example"], allow_credentials=True
+    )
+    app.add_middleware(module_app_routes.AppApiFromSandbox, paths=lambda: ("/api/people",))
+    return TestClient(app)
+
+
+def test_a_sandboxed_page_may_call_its_apps_api():
+    client = _api_client()
+    preflight = client.options(
+        "/api/people/search",
+        headers={
+            "Origin": "null",
+            "Access-Control-Request-Method": "POST",
+            "Access-Control-Request-Headers": "authorization, content-type, x-evil",
+        },
+    )
+    answer = client.get("/api/people/search", headers={"Origin": "null"})
+
+    assert preflight.status_code == 204
+    assert preflight.headers["access-control-allow-origin"] == "*"
+    assert preflight.headers["access-control-allow-headers"] == "authorization, content-type"
+    assert "access-control-allow-credentials" not in preflight.headers
+    assert answer.status_code == 200
+    assert answer.headers["access-control-allow-origin"] == "*"
+    assert "access-control-allow-credentials" not in answer.headers
+
+
+def test_no_other_api_path_answers_a_sandboxed_page():
+    client = _api_client()
+    preflight = client.options(
+        "/api/workspaces",
+        headers={"Origin": "null", "Access-Control-Request-Method": "GET"},
+    )
+    answer = client.get("/api/workspaces", headers={"Origin": "null"})
+    assert "access-control-allow-origin" not in preflight.headers
+    assert "access-control-allow-origin" not in answer.headers
+
+
+def test_nexus_itself_still_gets_its_credentialed_cors():
+    answer = _api_client().get("/api/people/search", headers={"Origin": "https://nexus.example"})
+    assert answer.headers["access-control-allow-origin"] == "https://nexus.example"
+    assert answer.headers["access-control-allow-credentials"] == "true"

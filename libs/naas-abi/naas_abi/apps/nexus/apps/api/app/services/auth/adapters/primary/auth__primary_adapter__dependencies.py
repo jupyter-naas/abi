@@ -16,7 +16,7 @@ from naas_abi.apps.nexus.apps.api.app.services.auth.adapters.secondary.postgres 
 )
 from naas_abi.apps.nexus.apps.api.app.services.auth.credentials import (
     Credential,
-    accepted_kinds,
+    accepts,
     bearer_credential,
 )
 from naas_abi.apps.nexus.apps.api.app.services.auth.port import AuthUserRecord
@@ -76,7 +76,7 @@ async def request_credential(request: Request, token: str | None) -> Credential 
         return None
     if token:
         found = await bearer_credential(token)
-        if found is not None and found.kind in accepted_kinds(routed_path(request)):
+        if found is not None and accepts(found, routed_path(request), request.method):
             return found
         if found is not None:
             state.nexus_credential_refused = found.kind

@@ -23,7 +23,7 @@ there, and nowhere else (``services/auth/credentials.py``, the ``app`` kind).
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from urllib.parse import unquote_plus
 
@@ -41,6 +41,7 @@ from naas_abi_core.apps.api.abi_api_key_auth import (
     is_abi_api_token_valid,
 )
 from naas_abi_core.engine.nats_auth import APP_AUDIENCE, GRANT_KEY_PREFIX
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 GRANT_ROUTE_PREFIX = "/app-module"
 _EXPIRED = "This app link has expired. Open the app again."
@@ -159,3 +160,78 @@ def add_routes(app: FastAPI, *, dependencies: Sequence[Depends] = ()) -> None:
         methods=["GET"],
         dependencies=list(dependencies),
     )
+
+
+# Request headers a sandboxed page may send its app's API: its grant and a body.
+_PAGE_HEADERS = ("authorization", "content-type", "accept", "accept-language", "range")
+_PAGE_METHODS = "GET, HEAD, POST, PUT, PATCH, DELETE"
+
+
+class AppApiFromSandbox:
+    """CORS for a bundled app's page (``Origin: null``, an opaque origin) on the
+    API paths an app declares, and nowhere else. Outside the API's own CORS
+    middleware, which allows the Nexus origins only. ``*`` and never
+    credentials: such a request carries no cookie, only the app's grant, which
+    reaches those paths alone (``credentials.accepts``)."""
+
+    def __init__(self, app: ASGIApp, paths: Callable[[], tuple[str, ...]] | None = None) -> None:
+        self.app = app
+        self._paths = paths
+
+    def _declared(self) -> tuple[str, ...]:
+        if self._paths is not None:
+            return self._paths()
+        from naas_abi.apps.nexus.apps.api.app.services.apps.adapters.primary.apps__primary_adapter__FastAPI import (  # noqa: E501
+            all_app_api_paths,
+        )
+
+        return all_app_api_paths()
+
+    def _applies(self, scope: Scope) -> dict[str, str] | None:
+        if scope["type"] != "http":
+            return None
+        headers = {k.decode("latin-1").lower(): v.decode("latin-1") for k, v in scope["headers"]}
+        if headers.get("origin", "").strip() != "null":
+            return None
+        path = str(scope.get("path") or "")
+        for prefix in self._declared():
+            if path == prefix or path.startswith(prefix.rstrip("/") + "/"):
+                return headers
+        return None
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        headers = self._applies(scope)
+        if headers is None:
+            await self.app(scope, receive, send)
+            return
+        if scope["method"] == "OPTIONS" and "access-control-request-method" in headers:
+            asked = [
+                h.strip().lower()
+                for h in headers.get("access-control-request-headers", "").split(",")
+            ]
+            allowed = ", ".join(h for h in asked if h in _PAGE_HEADERS)
+            response = Response(
+                status_code=204,
+                headers={
+                    "Access-Control-Allow-Origin": "*",
+                    "Access-Control-Allow-Methods": _PAGE_METHODS,
+                    "Access-Control-Allow-Headers": allowed,
+                    "Access-Control-Max-Age": "600",
+                },
+            )
+            await response(scope, receive, send)
+            return
+
+        async def send_with_cors(message: Message) -> None:
+            if message["type"] == "http.response.start":
+                kept = [
+                    (k, v)
+                    for k, v in message.get("headers", [])
+                    if not k.lower().startswith(b"access-control-allow-")
+                ]
+                kept.append((b"access-control-allow-origin", b"*"))
+                kept.append((b"access-control-expose-headers", b"*"))
+                message = {**message, "headers": kept}
+            await send(message)
+
+        await self.app(scope, receive, send_with_cors)
