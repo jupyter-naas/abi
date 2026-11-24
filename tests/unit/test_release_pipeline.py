@@ -7,9 +7,14 @@ reason for every advisory the check lets through."""
 
 from __future__ import annotations
 
+import os
 import re
+import shutil
+import subprocess
+import sys
 import tomllib
 from pathlib import Path
+from textwrap import dedent
 
 import pytest
 import yaml
@@ -103,10 +108,15 @@ def test_release_keeps_its_token_apart_from_building_and_publishing() -> None:
         assert "uv build" not in command, package
         assert "pip install" not in command, package
         assert re.search(r"\buv lock --no-build\b", command), package
+        # semantic-release runs build_command with a filtered environment: the
+        # step's UV_NO_BUILD reaches uv only through build_command_env.
+        semantic_release = pyproject["tool"]["semantic_release"]
+        assert "UV_NO_BUILD" in semantic_release["build_command_env"], package
     # The one that can mint them holds nothing else.
     publish = jobs["publish"]
     assert publish["permissions"] == {"id-token": "write"}
-    assert set(publish["needs"]) == {"release", "build"}
+    # PyPI gets the files only once they are attested and on the GitHub release.
+    assert set(publish["needs"]) == {"release", "build", "attest"}
     assert "secrets." not in yaml.safe_dump(publish)
     uploads = [
         step for step in publish["steps"] if "pypi-publish" in step.get("uses", "")
@@ -161,6 +171,27 @@ def test_release_builds_without_secrets_on_hashed_build_dependencies() -> None:
     assert not any("uv " in str(step.get("run") or "") for step in attest["steps"])
     assert any(
         "attest-build-provenance" in step.get("uses", "") for step in attest["steps"]
+    )
+
+
+def test_pull_requests_build_with_the_release_build_constraints() -> None:
+    # A build the release would fail (a backend build.txt does not pin, a hash,
+    # a metadata error) fails the pull request first: once release has tagged,
+    # a failed build leaves a version that is never published.
+    same = re.compile(
+        r'uv build .*--build-constraints "\$\w+/\.github/requirements/build\.txt"'
+        r" --require-hashes"
+    )
+    release = _load(REPO / ".github/workflows/release.yml")
+    script = "\n".join(
+        str(step.get("run") or "") for step in release["jobs"]["build"]["steps"]
+    )
+    assert same.search(script)
+    assert same.search((REPO / "scripts/check_package_size.sh").read_text())
+    pull_request = _load(REPO / ".github/workflows/pull_request.yml")
+    assert any(
+        step.get("run") == "make check-package-size"
+        for step in pull_request["jobs"]["package-size"]["steps"]
     )
 
 
@@ -241,6 +272,81 @@ def test_advisories_job_audits_npm_like_the_uv_locks() -> None:
     assert re.search(
         r"^check-advisories:\n\t@ scripts/check_advisories.sh$", makefile, re.MULTILINE
     )
+
+
+def test_advisory_check_finds_a_stale_line_whose_id_prefixes_a_reported_one(
+    tmp_path: Path,
+) -> None:
+    # A stale PYSEC-2026-1325 must not pass on a lock reporting PYSEC-2026-13250.
+    (tmp_path / "scripts").mkdir()
+    shutil.copy(REPO / "scripts/check_advisories.sh", tmp_path / "scripts")
+    (tmp_path / ".github").mkdir()
+    (tmp_path / ".github/advisories-allowlist.txt").write_text(
+        "PYSEC-2026-1325 ignore  # pkg 1.0: a line the locks no longer need\n"
+    )
+    (tmp_path / ".github/npm-advisories-allowlist.txt").write_text("")
+    (tmp_path / "libs/naas-abi/naas_abi/apps/nexus/apps/api").mkdir(parents=True)
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    # uv: clean with the allow-list applied, PYSEC-2026-13250 without it.
+    (bin_dir / "uv").write_text(
+        dedent("""\
+            #!/bin/sh
+            case "$*" in *--ignore*) echo "Found no known vulnerabilities"; exit 0 ;; esac
+            echo "- pkg 1.0 has PYSEC-2026-13250"; exit 1
+            """)
+    )
+    (bin_dir / "pnpm").write_text("#!/bin/sh\necho '{\"advisories\": {}}'\n")
+    for tool in ("uv", "pnpm"):
+        (bin_dir / tool).chmod(0o755)
+    result = subprocess.run(
+        ["bash", str(tmp_path / "scripts/check_advisories.sh")],
+        capture_output=True,
+        text=True,
+        env={**os.environ, "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}"},
+        check=False,
+    )
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "PYSEC-2026-1325 matches no lock any more" in result.stderr
+
+
+def _changed_apps_script() -> str:
+    workflow = _load(REPO / ".github/workflows/marketplace_modules.yml")
+    (step,) = [s for s in workflow["jobs"]["changed"]["steps"] if s.get("id") == "out"]
+    return re.search(r"<< 'PY'\n(.*)\nPY", step["run"], re.DOTALL)[1]
+
+
+def test_marketplace_apps_fail_on_a_requirements_file_they_cannot_name(
+    tmp_path: Path,
+) -> None:
+    # A file the app-name pattern refuses fails the job, naming the file: it is
+    # not left out of the build silently.
+    requirements = tmp_path / "libs/naas-abi-marketplace-modules/requirements"
+    requirements.mkdir(parents=True)
+    (requirements / "github.txt").write_text("")
+    (requirements / "Google-Sheets.txt").write_text("")
+    output = tmp_path / "out"
+    run = subprocess.run(
+        [sys.executable, "-c", dedent(_changed_apps_script())],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        env={**os.environ, "EVENT": "workflow_dispatch", "GITHUB_OUTPUT": str(output)},
+        check=False,
+    )
+    assert run.returncode != 0
+    assert "Google-Sheets.txt" in run.stdout + run.stderr
+    (requirements / "Google-Sheets.txt").unlink()
+    run = subprocess.run(
+        [sys.executable, "-c", dedent(_changed_apps_script())],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        env={**os.environ, "EVENT": "workflow_dispatch", "GITHUB_OUTPUT": str(output)},
+        check=False,
+    )
+    assert run.returncode == 0, run.stderr
+    assert 'apps=["github"]' in output.read_text()
 
 
 def test_deploys_run_no_public_demo() -> None:
