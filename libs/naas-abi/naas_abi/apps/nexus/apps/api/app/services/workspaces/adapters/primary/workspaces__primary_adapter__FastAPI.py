@@ -273,8 +273,9 @@ class WorkspaceMemberAdd(WorkspaceAccessInput):
 
 
 class WorkspaceMemberChange(BaseModel):
-    """A member's level (it applies in every workspace they work in) and whether
-    they administer this workspace; ``role``, the body of before."""
+    """A member's level (in the workspace's organization, #905: it applies in each of
+    their workspaces there) and whether they administer this workspace; ``role``, the
+    body of before."""
 
     level: str | None = Field(default=None, pattern=r"^(viewer|member)$")
     admin: bool | None = None
@@ -893,6 +894,14 @@ async def add_workspace_member(
     grant = _grant_of(workspace.organization_id if workspace else None, workspace_id, body)
     with people_errors(_member_denied):
         user = await people.add_existing(user_id=body.user_id, grant=grant, by=current_user)
+    if user.pending is not None:
+        # Not of the organization yet (#905): they join once they accept.
+        return {
+            "status": "pending",
+            "member": None,
+            "invitation": {"id": user.pending.id, "status": user.pending.status.value},
+            "sign_in_email_sent": user.sign_in_email_sent,
+        }
     member = await _added_member(
         service, workspace_id=workspace_id, user=user, role=_role_shown(grant)
     )
@@ -941,6 +950,10 @@ async def invite_workspace_member(
             profile=_profile_of(invite.profile),
             organization_id=workspace.organization_id,
         )
+    if result.pending is not None:
+        # They signed in before and are not of the organization (#905): nothing is
+        # given until they accept, so there is no member to show yet.
+        return added_result(result, None)
     member = await _added_member(
         service, workspace_id=workspace_id, user=result.user, role=_role_shown(grant)
     )
@@ -1026,9 +1039,10 @@ async def update_workspace_member(
     service: WorkspaceService = Depends(get_workspace_service),
     people: PeopleServicePort = Depends(get_people_service),
 ) -> dict[str, object]:
-    """Change a member's level (#1589: one choice, applying in every workspace they
-    work in; this workspace's admins may change it, audited) and whether they
-    administer this workspace. ``{role}``, the body of before, is still read."""
+    """Change a member's level (#1589: one choice in the workspace's organization,
+    applying in each of their workspaces there and nowhere else, #905; this
+    workspace's admins may change it, audited) and whether they administer this
+    workspace. ``{role}``, the body of before, is still read."""
     if body.level is not None or body.admin is not None:
         if user_id == current_user.id:
             raise HTTPException(status_code=400, detail="Cannot change your own access")
@@ -1049,11 +1063,14 @@ async def update_workspace_member(
                     user_id=user_id, workspace_id=workspace_id, admin=False, by=current_user
                 )
             if body.level is not None:
+                if not container:
+                    raise HTTPException(status_code=404, detail="Member not found")
                 await people.set_level(
                     user_id=user_id,
                     level=body.level,
                     by=current_user,
-                    where=[container] if container else [],
+                    container=container,
+                    where=[container],
                 )
             if body.admin:
                 await people.set_workspace_admin(

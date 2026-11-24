@@ -283,6 +283,39 @@ describe('a create (or link) answer', () => {
   });
 });
 
+describe('an existing account asked to join (#905)', () => {
+  const PENDING = {
+    ...ADDED,
+    status: 'pending',
+    user: { ...ADDED.user, status: 'active' },
+    member: null,
+    invitation: { id: 'minv_1', status: 'pending' },
+  };
+
+  it('is read as pending, with no member', () => {
+    const created = readCreatedPerson(PENDING)!;
+    expect(created.pending).toBe(true);
+    expect(created.member).toBeNull();
+    expect(readCreatedPerson(ADDED)!.pending).toBe(false);
+  });
+
+  it('says they join once they accept, never that they were added', () => {
+    const message = createdMessage(readCreatedPerson(PENDING)!, 'Research');
+    expect(message).toBe(
+      'bob@example.com was asked to join Research: they join once they accept. They were emailed about it.'
+    );
+    expect(message).not.toMatch(/was added/);
+  });
+
+  it('goes back to Members saying so', () => {
+    const href = membersAddedHref('/workspace/ws-1/settings/users', readCreatedPerson(PENDING)!);
+    expect(href).toBe('/workspace/ws-1/settings/users?added=bob%40example.com&mailed=1&asked=1');
+    expect(addedNotice(new URL(href, 'https://x.test').searchParams)).toBe(
+      'bob@example.com was asked to join this workspace: they join once they accept. They were emailed about it.'
+    );
+  });
+});
+
 describe('the people API', () => {
   const answer = (status: number, body: unknown) => new Response(JSON.stringify(body), { status });
 
@@ -315,6 +348,7 @@ describe('the people API', () => {
     expect(await api.addMember('ws-1', { userId: 'usr_flo', level: 'member', admin: false })).toEqual({
       member: { id: 'm' },
       emailSent: true,
+      pending: false,
     });
     await api.createInWorkspace('ws-1', { email: 'bob@example.com', level: 'member', admin: true });
     await api.createInOrganization('org-1', {

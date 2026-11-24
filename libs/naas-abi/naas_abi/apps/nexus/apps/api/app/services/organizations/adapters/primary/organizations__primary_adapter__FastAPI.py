@@ -1191,8 +1191,10 @@ async def invite_org_member(
     put them in the organization (#1589): their level, org admin, each workspace
     named (with whether they administer it) and capability groups; with no
     workspace and no org admin, among the organization's people. The answer is the
-    same either way. IAM decided who may invite (the guard) and decides what each
-    group may be given by the caller (``by``)."""
+    same either way, but for someone who signed in before and is not of the
+    organization: they are asked first (#905, ``status: pending``), and nothing is
+    given or written in their drive until they accept. IAM decided who may invite (the
+    guard) and decides what each group may be given by the caller (``by``)."""
     try:
         grant = invite.grant(org_id)
     except ValueError as exc:
@@ -1223,6 +1225,10 @@ async def invite_org_member(
             profile=_invite_profile(invite),
             organization_id=org_id,
         )
+    if result.pending is not None:
+        # They signed in before and are not of the organization (#905): nothing is
+        # given, and nothing written in their drive, until they accept.
+        return added_result(result, None)
     member = await service.get_organization_member(org_id=org_id, user_id=result.user.id)
     await _sync_member_drive(db, object_storage, result.user.id)
     return added_result(result, OrganizationMember(**member.__dict__) if member else None)

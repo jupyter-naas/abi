@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { mount, type Mounted } from '@/lib/testing/mount';
-import type { CapabilityGroup } from '@/lib/people';
+import { LEVEL_EVERYWHERE_NOTE, type CapabilityGroup } from '@/lib/people';
 import { MemberAccessEditor } from './member-access-editor';
 import type { AccessDraft } from './member-details';
 
@@ -54,7 +54,7 @@ describe('MemberAccessEditor', () => {
     const { loadCapabilities } = await editor();
     expect((q('[data-field="org-admin"] input') as HTMLInputElement).checked).toBe(false);
     expect((q('[data-field="level"]') as HTMLSelectElement).value).toBe('viewer');
-    expect(q('[data-level-note]')?.textContent).toBe("A level applies in all of this person's workspaces.");
+    expect(q('[data-level-note]')?.textContent).toBe(LEVEL_EVERYWHERE_NOTE);
     expect([...mounted!.host.querySelectorAll('[data-workspace]')].map((r) => r.getAttribute('data-workspace'))).toEqual([
       'ws-audit',
       'ws-sales',

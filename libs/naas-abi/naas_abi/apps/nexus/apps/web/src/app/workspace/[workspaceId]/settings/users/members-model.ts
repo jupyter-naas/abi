@@ -1,5 +1,5 @@
 // Workspace settings › Users: the pure part of the members table. A member is a level (Member or
-// Viewer, in all their workspaces) and whether they administer this workspace (#1589).
+// Viewer, in all their workspaces of the organization: #905) and whether they administer this workspace (#1589).
 
 import { LEVEL_LABELS, memberStatus, readLevel, type Level, type MemberStatus } from '@/lib/people';
 

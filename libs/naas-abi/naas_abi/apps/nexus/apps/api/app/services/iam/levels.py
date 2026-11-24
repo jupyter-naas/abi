@@ -1,14 +1,26 @@
-"""Levels as groups (#1585; ADR ``docs/adr/20261120_access_levels_and_groups.md``).
+"""Levels as groups (#1585; ADR ``docs/adr/20261120_access_levels_and_groups.md``),
+decided per organization (#905: ``services/iam/AGENTS.md``, "Levels per organization").
 
 **Where** someone works is a membership group ("<W> workspace", ``container_defaults``);
-**what** they do there is a level, written once and owned by the platform:
+**what** they do there is a level, chosen **in each organization**:
 
-| Group | Holds |
-|---|---|
-| "Viewers" (level) | ``builtin.viewer`` and "Viewer access" at ``${my workspaces}``; the viewer model sets, unscoped |
-| "Members" (level) | ``builtin.member`` and "Member access" at ``${my workspaces}``; the member model sets, unscoped |
-| "Workspace admins" | the admin model sets (every model), unscoped: whoever is in a "<W> admins" or "<O> admins" |
-| "Platform admins" | ``builtin.platform_admin``, unscoped (``users.is_superadmin``) |
+| Group | Owner | Holds |
+|---|---|---|
+| "Viewers" (level) | each organization (a workspace in none: the workspace) | ``builtin.viewer`` and "Viewer access" at ``${my workspaces}`` |
+| "Members" (level) | each organization (a workspace in none: the workspace) | ``builtin.member`` and "Member access" at ``${my workspaces}`` |
+| "Viewer models" | the platform | the viewer model sets, unscoped: whoever is a Viewer somewhere and a Member nowhere |
+| "Member models" | the platform | the member model sets, unscoped: whoever is a Member somewhere |
+| "Workspace admins" | the platform | the admin model sets (every model), unscoped: whoever is in a "<W> admins" or "<O> admins" |
+| "Platform admins" | the platform | ``builtin.platform_admin``, unscoped (``users.is_superadmin``) |
+
+A level group owned by an organization reaches, through ``${my workspaces}``, only the
+person's containers within that organization (core ``names.within_owner``), and only
+the admins of the organization and of its workspaces may move someone in or out of it
+(core IAM's level-group rule, confined to the group's owner). So an admin of one
+organization never changes what a person may do in another. The models are the
+platform's (a model is named at the platform, where no group of an organization is
+attached): Nexus keeps "Member models" and "Viewer models" in step with the levels
+(``Memberships._sync_admin_models``), as it keeps "Workspace admins".
 
 A level is a pair. The built-in role is the level's actions: IAM generates it from the
 catalogs by level (``list``/``read``, ``write``, ``admin``), keeps it in step with every
@@ -22,10 +34,14 @@ agents, apps, workflows and pipelines) is held by "<W> admins" at ``${my workspa
 with ``builtin.admin`` (``container_defaults``), bounded the same way. Neither is
 copied per workspace.
 
-Everything here is the platform's and written as ``api`` for no user: made on first
-need (``LEVELS.get``) and at start (``bootstrap``), found again by owner, name and
-description, and the level policies' documents kept as this module writes them (a
-feature added to the deployment's catalog reaches the admins at the next start).
+Everything here is written as ``api`` for no user: made on first need (``LEVELS.get``,
+``LEVELS.of``) and at start (``bootstrap``, ``org_levels``), found again by owner,
+marker, name and what it holds, and the level policies' documents kept as this module
+writes them (a feature added to the deployment's catalog reaches the admins at the
+next start). Before #905 the platform's "Members" and "Viewers" were the level groups
+of every organization at once; the move ``org_levels_v1`` (``org_levels.py``) puts each
+of their members in the level groups of their organizations, then keeps the platform's
+two for the models only ("Member models", "Viewer models").
 """
 
 from __future__ import annotations
@@ -38,7 +54,13 @@ from typing import Any
 from naas_abi.apps.nexus.apps.api.app.core.feature_flags import KNOWN_FEATURE_KEYS
 from naas_abi_core.engine.call_context import as_service_account
 from naas_abi_core.services.iam import module_scopes, roles
-from naas_abi_core.services.iam.names import MY_CONTAINERS_SCOPE, PLATFORM
+from naas_abi_core.services.iam.names import (
+    MY_CONTAINERS_SCOPE,
+    PLATFORM,
+    UNRESOLVED,
+    as_container,
+    top_container,
+)
 from naas_abi_core.services.iam.policy import POLICY_VERSION, PolicyDocument
 
 VIEWER = "viewer"
@@ -62,8 +84,13 @@ VIEWER_ACCESS = "Viewer access"
 MEMBER_ACCESS = "Member access"
 WORKSPACE_ADMIN_ACCESS = "Workspace admin access"
 
+# The level groups of an organization (of a workspace in none), owned by it (#905).
 VIEWERS = "Viewers"
 MEMBERS = "Members"
+# The platform's groups of the models of each level: "Viewers" and "Members" before
+# #905, when they were the level groups of every organization at once.
+VIEWER_MODELS = "Viewer models"
+MEMBER_MODELS = "Member models"
 PLATFORM_ADMINS = "Platform admins"
 
 # The built-in role each level holds beside its policy.
@@ -131,8 +158,16 @@ def description(name: str) -> str:
 
 
 GROUP_DESCRIPTIONS: dict[str, str] = {
-    VIEWERS: "The Viewer level: builtin.viewer and Viewer access in each of one's workspaces.",
-    MEMBERS: "The Member level: builtin.member and Member access in each of one's workspaces.",
+    VIEWERS: (
+        "The Viewer level in this organization: builtin.viewer and Viewer access in each of "
+        "one's workspaces of it."
+    ),
+    MEMBERS: (
+        "The Member level in this organization: builtin.member and Member access in each of "
+        "one's workspaces of it."
+    ),
+    VIEWER_MODELS: "The models of a Viewer: whoever is a Viewer somewhere and a Member nowhere.",
+    MEMBER_MODELS: "The models of a Member: whoever is a Member in some organization.",
     PLATFORM_ADMINS: "The platform admins (users.is_superadmin): builtin.platform_admin.",
     WORKSPACE_ADMINS: (
         "Everyone in a workspace's or an organization's admins group: every model. Nexus "
@@ -192,7 +227,11 @@ def level_document(name: str) -> PolicyDocument:
 
 @dataclass(frozen=True)
 class Levels:
-    """The platform's level groups and generic level policies, by id."""
+    """The platform's groups and generic level policies, by id. ``viewers`` and
+    ``members`` are the platform's groups of before #905: the level groups of every
+    organization at once until the move ``org_levels_v1``, then the models of each
+    level ("Viewer models", "Member models"). A level is an organization's
+    (``TopLevels``, ``LEVELS.of``)."""
 
     viewers: str
     members: str
@@ -211,6 +250,36 @@ class Levels:
     @property
     def level_groups(self) -> tuple[str, str]:
         return (self.members, self.viewers)
+
+
+@dataclass(frozen=True)
+class TopLevels:
+    """The level groups of one top container (an organization, or a workspace in no
+    organization), owned by it: "Viewers" and "Members"."""
+
+    top: str
+    viewers: str
+    members: str
+
+    def group_of(self, level: str) -> str:
+        return {VIEWER: self.viewers, MEMBER: self.members}[level]
+
+    def level_of_group(self, group_id: str) -> str | None:
+        return {self.viewers: VIEWER, self.members: MEMBER}.get(group_id)
+
+    @property
+    def level_groups(self) -> tuple[str, str]:
+        return (self.members, self.viewers)
+
+
+def top_of(container: str | None) -> str | None:
+    """The container whose levels apply in ``container``: its organization (an
+    organization itself), or a workspace in no organization itself. None for the
+    platform or a name that is not a container's."""
+    found = as_container(container)
+    if found in (PLATFORM, UNRESOLVED):
+        return None
+    return top_container(found)
 
 
 def _pages(listing: Any, **kwargs: Any) -> list[Any]:
@@ -261,13 +330,45 @@ def _group(iam: Any, name: str, *, level: bool, make: bool = True) -> str | None
     return str(iam.create_group(name, level=level).id) if make else None
 
 
+# The platform's groups of each level's models, by their name since #905 and before.
+_MODEL_GROUP_NAMES: dict[str, tuple[str, str]] = {
+    VIEWER: (VIEWER_MODELS, VIEWERS),
+    MEMBER: (MEMBER_MODELS, MEMBERS),
+}
+
+
+def _model_group(iam: Any, level: str, *, make: bool = True) -> Any | None:
+    """The platform's group of ``level``'s models: "Member models" (or "Viewer
+    models"), else the platform's "Members" (or "Viewers") of before #905, marked or
+    not; the oldest when several. Made when none (``make``) as before #905, a level
+    group with its level held at ``${my workspaces}`` (``ensure_levels``): the access
+    move of an older install (``access_model_v1``) puts people there, and the move
+    ``org_levels_v1`` turns it into the models' group at the same start."""
+    names = _MODEL_GROUP_NAMES[level]
+    found = sorted(
+        (
+            g
+            for g in _pages(iam.list_groups)
+            if g.owner_scope == PLATFORM and g.name in names and g.status != "deleted"
+        ),
+        key=lambda g: (names.index(g.name), str(g.id)),
+    )
+    if found:
+        return found[0]
+    if not make:
+        return None
+    return iam.create_group(names[1], level=True)
+
+
 def find_levels(iam: Any) -> Levels | None:
     """The levels as they are, made by no one: None until a start (or a change of
     memberships) made them. What a read uses, which writes nothing. As ``api``."""
     with as_service_account("api"):
+        viewers = _model_group(iam, VIEWER, make=False)
+        members = _model_group(iam, MEMBER, make=False)
         found = (
-            _group(iam, VIEWERS, level=True, make=False),
-            _group(iam, MEMBERS, level=True, make=False),
+            str(viewers.id) if viewers is not None else None,
+            str(members.id) if members is not None else None,
             _group(iam, PLATFORM_ADMINS, level=False, make=False),
             _group(iam, WORKSPACE_ADMINS, level=False, make=False),
             _policy(iam, VIEWER_ACCESS, make=False),
@@ -288,18 +389,23 @@ def _hold(iam: Any, policy_id: str, group_id: str, scope: str | None) -> None:
 
 
 def ensure_levels(iam: Any) -> Levels:
-    """Find or make the level groups, "Workspace admins", "Platform admins" and the
-    level policies, and what they hold (the model sets of ``model_sets``, unscoped:
-    their names are the platform's). Idempotent. As ``api`` for no user (IAM's
+    """Find or make the platform's groups ("Member models", "Viewer models",
+    "Workspace admins", "Platform admins") and the level policies, and what they hold
+    (the model sets of ``model_sets``, unscoped: their names are the platform's).
+    A platform "Members" or "Viewers" still marked as a level group (before the move
+    ``org_levels_v1``) keeps its level at ``${my workspaces}``, as before #905; once
+    moved it holds the models only. Idempotent. As ``api`` for no user (IAM's
     thread)."""
     from naas_abi.apps.nexus.apps.api.app.services.iam.model_sets import (
         level_model_policy_ids,
     )
 
     with as_service_account("api"):
+        viewers = _model_group(iam, VIEWER)
+        members = _model_group(iam, MEMBER)
         levels = Levels(
-            viewers=str(_group(iam, VIEWERS, level=True)),
-            members=str(_group(iam, MEMBERS, level=True)),
+            viewers=str(viewers.id),
+            members=str(members.id),
             platform_admins=str(_group(iam, PLATFORM_ADMINS, level=False)),
             workspace_admins=str(_group(iam, WORKSPACE_ADMINS, level=False)),
             viewer_access=str(_policy(iam, VIEWER_ACCESS)),
@@ -307,38 +413,235 @@ def ensure_levels(iam: Any) -> Levels:
             workspace_admin_access=str(_policy(iam, WORKSPACE_ADMIN_ACCESS)),
         )
         for group, role, policy in (
-            (levels.viewers, roles.VIEWER, levels.viewer_access),
-            (levels.members, roles.MEMBER, levels.member_access),
+            (viewers, roles.VIEWER, levels.viewer_access),
+            (members, roles.MEMBER, levels.member_access),
         ):
-            _hold(iam, role, group, MY_CONTAINERS_SCOPE)
-            _hold(iam, policy, group, MY_CONTAINERS_SCOPE)
-        for group, level in (
+            if getattr(group, "level_group", False):  # not moved yet (``org_levels``)
+                _hold(iam, role, str(group.id), MY_CONTAINERS_SCOPE)
+                _hold(iam, policy, str(group.id), MY_CONTAINERS_SCOPE)
+        for group_id, level in (
             (levels.viewers, "viewer"),
             (levels.members, "member"),
             (levels.workspace_admins, "admin"),
         ):
             for model_policy in level_model_policy_ids(iam, level):  # type: ignore[arg-type]
-                _hold(iam, model_policy, group, None)
+                _hold(iam, model_policy, group_id, None)
         _hold(iam, roles.PLATFORM_ADMIN, levels.platform_admins, None)
+        if not models_moved(iam, levels) and _unused(iam, levels):
+            # Nobody relies on them as levels yet (a new install, a test's world):
+            # the models' groups at once, moving no one (#905).
+            convert_platform_groups(iam, levels)
     return levels
+
+
+_ROLES_OF_BEFORE = (roles.OWNER, roles.ADMIN, roles.MEMBER, roles.VIEWER)
+
+
+def _unused(iam: Any, levels: Levels) -> bool:
+    """Whether the platform's level groups of before #905 hold nobody, and nobody
+    holds a role of before attached to them (whom the access move of an older
+    install, ``access_model_v1``, would put there). As ``api``."""
+    with as_service_account("api"):
+        if iam.list_group_members(levels.viewers) or iam.list_group_members(levels.members):
+            return False
+        return not any(
+            a.principal_id.startswith("usr_") and a.scope and a.scope != MY_CONTAINERS_SCOPE
+            for role in _ROLES_OF_BEFORE
+            for a in iam.list_attachments(policy_id=role)
+        )
+
+
+@dataclass
+class Conversion:
+    """What ``convert_platform_groups`` did: ``(principal, top container, level)``
+    joined, the people of the platform's groups who belong to no organization (their
+    level of before reached nothing), and the groups made the models'."""
+
+    joined: list[tuple[str, str, str]]
+    nowhere: list[str]
+    converted: list[str]
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "joined": [list(j) for j in self.joined],
+            "nowhere": list(self.nowhere),
+            "converted": list(self.converted),
+        }
+
+
+def convert_platform_groups(iam: Any, levels: Levels) -> Conversion:
+    """The move of #905 (``org_levels_v1``), in IAM's thread: each person of the
+    platform's "Members" (or "Viewers") still marked as a level group joins the
+    "Members" (or "Viewers") of each organization they belong to (of each workspace
+    in no organization they are a member of), unless they have a level there already
+    (one given since, which stays); a Member of before is not a Viewer anywhere. Then
+    the platform's two hold the models only: their level at ``${my workspaces}``
+    detached, the level marker cleared, renamed "Member models" and "Viewer models".
+    Nobody's decisions change: the level reached their membership containers, each
+    within one organization, and still does, through that organization's group; the
+    models are held as before. A group already moved is left. Idempotent. As ``api``
+    for no user."""
+    done = Conversion([], [], [])
+    with as_service_account("api"):
+        marked = {
+            level: group_id
+            for level, group_id in ((MEMBER, levels.members), (VIEWER, levels.viewers))
+            if getattr(iam.get_group(group_id), "level_group", False)
+        }
+        members_of = {level: list(iam.list_group_members(g)) for level, g in marked.items()}
+        members = set(members_of.get(MEMBER, ()))
+        tops: dict[str, TopLevels] = {}
+        for level in (MEMBER, VIEWER):
+            for principal_id in members_of.get(level, ()):
+                if not principal_id.startswith("usr_"):
+                    continue
+                if level == VIEWER and principal_id in members:
+                    continue  # the higher wins, as it did
+                where = sorted(
+                    {
+                        top
+                        for m in iam.list_memberships(principal_id)
+                        if (top := top_of(m.container)) is not None
+                    }
+                )
+                if not where:
+                    done.nowhere.append(principal_id)
+                    continue
+                mine = {str(g.id) for g in iam.list_principal_groups(principal_id)}
+                for top in where:
+                    if top not in tops:
+                        tops[top] = ensure_top_levels(iam, top, levels)
+                    groups = tops[top]
+                    if groups.members in mine or groups.viewers in mine:
+                        continue  # a level given in the organization since
+                    iam.add_group_member(groups.group_of(level), principal_id)
+                    done.joined.append((principal_id, top, level))
+        for level, group_id in marked.items():
+            role = roles.MEMBER if level == MEMBER else roles.VIEWER
+            policy = levels.member_access if level == MEMBER else levels.viewer_access
+            for held in (role, policy):
+                if any(
+                    (a.policy_id, a.scope) == (held, MY_CONTAINERS_SCOPE)
+                    for a in iam.list_attachments(principal_id=group_id)
+                ):
+                    iam.detach_policy(held, group_id, MY_CONTAINERS_SCOPE)
+            iam.mark_group(group_id, level=False)
+            iam.update_group(group_id, name=_MODEL_GROUP_NAMES[level][0])
+            done.converted.append(group_id)
+    return done
+
+
+def models_moved(iam: Any, levels: Levels) -> bool:
+    """Whether the platform's groups of before #905 hold the models only (the move
+    ``org_levels_v1`` made): no longer level groups. As ``api``."""
+    with as_service_account("api"):
+        return not any(
+            getattr(iam.get_group(group_id), "level_group", False)
+            for group_id in (levels.viewers, levels.members)
+        )
+
+
+_LEVEL_OF_ROLE = {roles.VIEWER: VIEWER, roles.MEMBER: MEMBER}
+
+
+def level_group_level(iam: Any, group: Any) -> str | None:
+    """The level a group of an organization (or of a workspace in none) gives: a
+    level group it owns holding ``builtin.member`` (or ``builtin.viewer``) at
+    ``${my workspaces}``. None for any other group. As ``api``."""
+    if (
+        not getattr(group, "level_group", False)
+        or group.owner_scope == PLATFORM
+        or group.status == "deleted"
+        or top_of(group.owner_scope) != group.owner_scope
+    ):
+        return None
+    with as_service_account("api"):
+        held = iam.list_attachments(principal_id=group.id)
+    found = {
+        _LEVEL_OF_ROLE[a.policy_id]
+        for a in held
+        if a.policy_id in _LEVEL_OF_ROLE and a.scope == MY_CONTAINERS_SCOPE
+    }
+    return MEMBER if MEMBER in found else (VIEWER if found else None)
+
+
+def _top_level_groups(iam: Any, top: str) -> dict[str, list[str]]:
+    """The level groups ``top`` owns, by the level each gives, oldest first."""
+    found: dict[str, list[str]] = {VIEWER: [], MEMBER: []}
+    with as_service_account("api"):
+        groups = _pages(iam.list_groups, scope=top)
+    for group in sorted(groups, key=lambda g: str(g.id)):
+        if group.owner_scope != top:
+            continue
+        level = level_group_level(iam, group)
+        if level is not None:
+            found[level].append(str(group.id))
+    return found
+
+
+def find_top_levels(iam: Any, top: str) -> TopLevels | None:
+    """The level groups of ``top`` as they are, made by no one: None until made. The
+    oldest of each when several (two processes made them at once)."""
+    found = _top_level_groups(iam, top)
+    if not found[VIEWER] or not found[MEMBER]:
+        return None
+    return TopLevels(top, viewers=found[VIEWER][0], members=found[MEMBER][0])
+
+
+def ensure_top_levels(iam: Any, top: str, levels: Levels) -> TopLevels:
+    """Find or make the level groups of ``top`` (an organization, or a workspace in
+    none: ``top_of``), owned by it and marked as level groups, each holding its
+    built-in role and its level policy at ``${my workspaces}``. Idempotent; a group
+    another process made meanwhile wins when older (this call's is deleted). As
+    ``api`` for no user (IAM's thread)."""
+    if top_of(top) != top:
+        raise ValueError(f"{top} is not an organization or a workspace in none")
+    with as_service_account("api"):
+        found = _top_level_groups(iam, top)
+        made: list[str] = []
+        for level, name, role, policy in (
+            (VIEWER, VIEWERS, roles.VIEWER, levels.viewer_access),
+            (MEMBER, MEMBERS, roles.MEMBER, levels.member_access),
+        ):
+            if found[level]:
+                continue
+            group = iam.create_group(name, scope=top, level=True)
+            made.append(str(group.id))
+            iam.attach_policy(role, group.id, MY_CONTAINERS_SCOPE)
+            iam.attach_policy(policy, group.id, MY_CONTAINERS_SCOPE)
+        if made:
+            found = _top_level_groups(iam, top)
+            for level in (VIEWER, MEMBER):
+                for extra in found[level][1:]:
+                    if extra in made:  # another process's, older, is the one
+                        iam.delete_group(extra)
+    return TopLevels(top, viewers=found[VIEWER][0], members=found[MEMBER][0])
 
 
 class LevelRegistry:
     """The levels of this process's IAM, made once (``ensure_levels``) and remembered
-    for the IAM service that made them (a test installs another)."""
+    for the IAM service that made them (a test installs another); and the level groups
+    of each organization (``of``), made on first need."""
 
     def __init__(self) -> None:
-        self._lock = threading.Lock()
+        self._lock = threading.RLock()
         self._levels: Levels | None = None
+        self._tops: dict[str, TopLevels] = {}
         self._of: int | None = None
+
+    def _same(self, iam: Any) -> None:
+        if self._of is not None and self._of != id(iam):
+            from naas_abi.apps.nexus.apps.api.app.services.iam import model_sets
+
+            model_sets.forget()  # another IAM (a test's): its own policies
+            self._levels = None
+            self._tops.clear()
+            self._of = None
 
     def get(self, iam: Any) -> Levels:
         with self._lock:
-            if self._levels is None or self._of != id(iam):
-                if self._of is not None and self._of != id(iam):
-                    from naas_abi.apps.nexus.apps.api.app.services.iam import model_sets
-
-                    model_sets.forget()  # another IAM (a test's): its own policies
+            self._same(iam)
+            if self._levels is None:
                 self._levels = ensure_levels(iam)
                 self._of = id(iam)
             return self._levels
@@ -351,9 +654,38 @@ class LevelRegistry:
                 return self._levels
         return find_levels(iam)
 
+    def of(self, iam: Any, top: str) -> TopLevels:
+        """The level groups of ``top`` (``top_of``), made on first need."""
+        with self._lock:
+            levels = self.get(iam)
+            found = self._tops.get(top)
+            if found is None:
+                found = ensure_top_levels(iam, top, levels)
+                self._tops[top] = found
+            return found
+
+    def peek_of(self, iam: Any, top: str) -> TopLevels | None:
+        """The level groups of ``top`` when made, never making them."""
+        with self._lock:
+            if self._of == id(iam) and top in self._tops:
+                return self._tops[top]
+        found = find_top_levels(iam, top)
+        if found is not None:
+            with self._lock:
+                if self._of in (None, id(iam)):
+                    self._of = id(iam)
+                    self._tops[top] = found
+        return found
+
+    def forget_top(self, top: str) -> None:
+        """``top`` was deleted, with the groups it owned."""
+        with self._lock:
+            self._tops.pop(top, None)
+
     def forget(self) -> None:
         with self._lock:
             self._levels = None
+            self._tops.clear()
             self._of = None
 
 
@@ -362,6 +694,16 @@ LEVELS = LevelRegistry()
 __all__ = [
     "ADMIN_FEATURES",
     "LEVELS",
+    "MEMBER_MODELS",
+    "VIEWER_MODELS",
+    "Conversion",
+    "TopLevels",
+    "convert_platform_groups",
+    "ensure_top_levels",
+    "find_top_levels",
+    "level_group_level",
+    "models_moved",
+    "top_of",
     "LEVEL_ROLE",
     "MEMBER",
     "MEMBERS",

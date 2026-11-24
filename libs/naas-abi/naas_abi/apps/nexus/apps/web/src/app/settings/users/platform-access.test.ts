@@ -8,10 +8,12 @@ const ACCESS = {
   principal_id: 'prn_alice',
   level: 'member',
   platform_admin: false,
-  organizations: [{ id: 'acme', name: 'Acme', org_admin: true }],
+  organizations: [{ id: 'acme', name: 'Acme', org_admin: true, level: 'member' }],
   workspaces: [
-    { id: 'ws-sales', name: 'Sales', organization_id: 'acme', admin: true },
-    { id: 'ws-audit', name: 'Audit', organization_id: 'acme', admin: false },
+    { id: 'ws-sales', name: 'Sales', organization_id: 'acme', admin: true, level: 'member' },
+    { id: 'ws-audit', name: 'Audit', organization_id: 'acme', admin: false, level: 'member' },
+    { id: 'ws-b', name: 'Beta', organization_id: 'globex', admin: false, level: 'viewer' },
+    { id: 'ws-solo', name: 'Solo', organization_id: null, admin: false, level: 'viewer' },
   ],
   capabilities: [{ id: 'grp_runners', name: 'Workflow runners', owner_scope: 'abi:nexus:organization/acme' }],
 };
@@ -45,9 +47,11 @@ describe('PlatformAccess', () => {
     expect(urls).toEqual(['/api/admin/users/prn_alice/access']);
     expect(mounted.host.querySelector('h3')?.textContent).toBe('Platform access (automatic)');
     expect(value('platform-admin')).toBe('No');
-    expect(value('level')).toBe('Member');
+    // A level is an organization's (#905): one per organization, named by it (by the
+    // workspace for one in no organization, and for an organization not listed).
+    expect(value('level')).toBe('Acme: Member, Beta: Viewer, Solo: Viewer');
     expect(value('organizations')).toBe('Acme (admin)');
-    expect(value('workspaces')).toBe('Sales (admin), Audit');
+    expect(value('workspaces')).toBe('Sales (admin), Audit, Beta, Solo');
     expect(value('capabilities')).toBe('Workflow runners');
   });
 

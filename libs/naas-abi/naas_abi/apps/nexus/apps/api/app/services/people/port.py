@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from collections.abc import Collection, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from enum import StrEnum
 from typing import Literal, Protocol
@@ -42,6 +42,9 @@ __all__ = [
     "EmailTakenError",
     "Grant",
     "GrantNotHeldError",
+    "InvitationStatus",
+    "PendingInvitation",
+    "UnknownInvitationError",
     "IdentityGateway",
     "InvalidPolicyError",
     "LastOrgAdminError",
@@ -65,7 +68,7 @@ __all__ = [
     "status_of_row",
 ]
 
-# A person's level (#1583): one choice, everywhere they work.
+# A person's level (#1583): one choice in each organization they work in (#905).
 Level = Literal["viewer", "member"]
 LEVELS: tuple[Level, ...] = ("member", "viewer")
 # What an organization admin may set about a person in their organization.
@@ -93,8 +96,9 @@ class Grant:
     """Where a person works and what they do there (#1589; ADR
     ``20261120_access_levels_and_groups.md``), in one organization:
 
-    - ``level``: their level, one choice applying in every workspace they work in
-      (None: keep theirs; someone with none who joins a workspace is a Member);
+    - ``level``: their level in this organization (#905), one choice applying in each
+      of its workspaces they work in (None: keep theirs there; someone with none there
+      who joins a workspace is a Member);
     - ``org_admin``: they administer the organization ("<O> admins");
     - ``workspaces``: the workspaces they join ("<W> workspace"), each with whether
       they administer it ("<W> admins"; a workspace admin is a Member);
@@ -109,6 +113,32 @@ class Grant:
     org_admin: bool = False
     workspaces: tuple[WorkspaceAccess, ...] = ()
     capabilities: tuple[str, ...] = ()
+
+
+class InvitationStatus(StrEnum):
+    PENDING = "pending"
+    ACCEPTED = "accepted"
+    DECLINED = "declined"
+    # Another invitation to the same organization came after it.
+    REPLACED = "replaced"
+
+
+@dataclass(frozen=True)
+class PendingInvitation:
+    """An existing account invited to an organization it does not belong to yet
+    (#905): the grant waits for the person's consent. ``top`` is the container whose
+    people they would join (the organization, or a workspace in none). Nothing is
+    given, in IAM or in their drive, until they accept; the grant is then applied as
+    the inviting person (``invited_by``), who must still be allowed to give it."""
+
+    id: str
+    user_id: str
+    top: str
+    grant: Grant
+    invited_by: str | None
+    status: InvitationStatus
+    created_at: datetime
+    profile: Mapping[str, str] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -132,6 +162,9 @@ class AddedUser(PlatformUser):
     someone who never signed in) was sent."""
 
     sign_in_email_sent: bool = False
+    # They signed in before and do not belong to the organization: the grant waits for
+    # their consent (#905), nothing was given.
+    pending: PendingInvitation | None = None
 
 
 @dataclass(frozen=True)
@@ -149,6 +182,9 @@ class CreateOrLinkResult:
     # The provider the person signs in with (the one chosen, or the one their row
     # names when linked); None when it is not configured any more.
     provider: ProviderInfo | None = None
+    # The person had an account and does not belong to the organization yet: the
+    # grant waits for their consent (#905). Nothing was given.
+    pending: PendingInvitation | None = None
 
 
 class Actor(Protocol):
@@ -188,6 +224,10 @@ class AlreadyActiveError(AlreadyMemberError):
         Exception.__init__(self, f"{user_id} has signed in already")
         self.user_id = user_id
         self.scope = ""
+
+
+class UnknownInvitationError(LookupError):
+    """No pending invitation of this id for the person asking: 404."""
 
 
 class RetiredIdentityError(ValueError):
@@ -297,6 +337,22 @@ class PeopleStorePort(ABC):
         """``(organization name, workspace name)`` for the mail."""
 
     @abstractmethod
+    async def offer(self, invitation: PendingInvitation, *, now: datetime) -> PendingInvitation:
+        """Keep ``invitation`` pending; one pending for the same person and ``top``
+        before it is ``replaced``."""
+
+    @abstractmethod
+    async def invitation(self, invitation_id: str) -> PendingInvitation | None: ...
+
+    @abstractmethod
+    async def invitations_of(self, user_id: str) -> list[PendingInvitation]:
+        """The person's pending invitations, the newest first."""
+
+    @abstractmethod
+    async def decide(self, invitation_id: str, status: InvitationStatus, *, now: datetime) -> bool:
+        """A pending invitation becomes ``status``, once. True when this call did."""
+
+    @abstractmethod
     async def commit(self) -> None: ...
 
     @abstractmethod
@@ -362,7 +418,13 @@ class AccessGateway(ABC):
         """Which of ``seats`` the person holds now."""
 
     @abstractmethod
-    async def level_of(self, user_id: str) -> Level | None: ...
+    async def level_of(self, user_id: str, container: str) -> Level | None:
+        """The person's level in ``container``'s organization (#905)."""
+
+    @abstractmethod
+    async def belongs(self, user_id: str, container: str) -> bool:
+        """Whether the person already belongs to ``container``'s organization (a
+        workspace in none: that workspace): someone who does not is asked first."""
 
     @abstractmethod
     async def join(self, user_id: str, seat: Seat, *, by: str | None, level: Level | None) -> bool:
@@ -383,16 +445,24 @@ class AccessGateway(ABC):
 
     @abstractmethod
     async def set_level(
-        self, user_id: str, level: Level, *, by: str | None, where: Sequence[str] = ()
+        self,
+        user_id: str,
+        level: Level,
+        *,
+        container: str,
+        by: str | None,
+        where: Sequence[str] = (),
     ) -> Level | None:
-        """Make ``level`` the person's everywhere. Checked as ``by`` (None: Nexus) by
-        IAM's level-group rule: the platform admin, an org admin, or an admin of any
-        of the person's containers (or of ``where``). Audited. Returns the level
-        they had."""
+        """Make ``level`` the person's in ``container``'s organization, and nowhere
+        else (#905). Checked as ``by`` (None: Nexus) by IAM's level-group rule,
+        confined to that organization: the platform admin, its org admin, or an admin
+        of any of the person's containers in it (or of ``where``). Audited. Returns the
+        level they had there."""
 
     @abstractmethod
-    async def clear_level(self, user_id: str) -> None:
-        """Leave every level group, as Nexus (the take-back for someone who had none)."""
+    async def clear_level(self, user_id: str, container: str) -> None:
+        """Leave the level groups of ``container``'s organization, as Nexus (the
+        take-back for someone who had none there)."""
 
     @abstractmethod
     async def capability_groups(self, organization_id: str | None) -> list[tuple[str, str]]:
@@ -441,6 +511,13 @@ class PeopleMailer(ABC):
     @abstractmethod
     async def added(self, *, to_email: str, inviter_name: str | None, placement: Placement) -> bool:
         """The notice to someone active that they were added somewhere."""
+
+    @abstractmethod
+    async def asked_to_join(
+        self, *, to_email: str, inviter_name: str | None, placement: Placement
+    ) -> bool:
+        """The notice to someone active that they are invited to an organization they
+        do not belong to: they accept or decline it in Nexus (#905)."""
 
 
 # =============================================================================

@@ -194,7 +194,10 @@ def access_options(command: Any) -> Any:
                 "--level",
                 default=None,
                 type=click.Choice(["viewer", "member"], case_sensitive=False),
-                help="Their level, in all their workspaces (default: theirs; Member if new).",
+                help=(
+                    "Their level in the organization, in all their workspaces of it "
+                    "(default: theirs there; Member if new)."
+                ),
             ),
             click.option("--org-admin", is_flag=True, default=False, help="Org admin."),
             click.option(

@@ -230,6 +230,9 @@ async def test_what_the_inviter_may_not_give_is_refused_before_the_provider_is_a
 
 @pytest.mark.asyncio
 async def test_a_workspace_admin_adds_someone_who_exists_and_a_member_is_already_one(people):
+    """Someone with an account who is not of the organization is linked, never
+    duplicated, and asked first (#905): IAM holds nothing for them until they
+    accept, then the grant is theirs as the inviting person gave it."""
     service = await people.open()
     ws1 = people.nexus.ws1
     linked = await service.create_or_link(
@@ -240,7 +243,12 @@ async def test_a_workspace_admin_adds_someone_who_exists_and_a_member_is_already
         by=_by("wadmin"),
     )
     assert linked.user.id == "stranger" and not linked.created
+    assert linked.pending is not None
     assert people.idp.asked == []
+    assert await MEMBERSHIPS.roles_of("stranger") == {}
+    principal = await MEMBERSHIPS.principal_id("stranger")
+    assert _groups_of(people.nexus, principal) == set()
+    await service.accept(invitation_id=linked.pending.id, by=_by("stranger"))
     assert await MEMBERSHIPS.roles_of("stranger") == {ws1.container: "viewer"}
     with pytest.raises(AlreadyMemberError):
         await service.add_existing(
@@ -251,26 +259,29 @@ async def test_a_workspace_admin_adds_someone_who_exists_and_a_member_is_already
 
 
 @pytest.mark.asyncio
-async def test_a_workspace_admin_changes_a_level_everywhere_audited_and_a_member_may_not(people):
+async def test_a_workspace_admin_changes_a_level_in_the_organization_audited(people):
     service = await people.open()
     nexus = people.nexus
+    ws1 = nexus.ws1.container
     await MEMBERSHIPS.grant("viewer", "viewer", nexus.ws2.container)
     people.audit.clear()
 
-    before = await service.set_level(user_id="viewer", level="member", by=_by("wadmin"))
+    before = await service.set_level(
+        user_id="viewer", level="member", by=_by("wadmin"), container=ws1
+    )
 
     assert before == "viewer"
-    assert await MEMBERSHIPS.level_of("viewer") == "member"
-    # One level, everywhere: Sales too, where wadmin administers nothing.
+    assert await MEMBERSHIPS.level_of("viewer", ws1) == "member"
+    # One level in the organization: Sales too, where wadmin administers nothing.
     assert await MEMBERSHIPS.role_at("viewer", nexus.ws2.container) == "member"
-    levels = LEVELS.get(nexus.iam)
+    levels = LEVELS.of(nexus.iam, ORG1)
     assert {(c.action, c.group_id, c.by) for c in people.audit} == {
         ("iam:AddGroupMember", levels.members, "wadmin"),
         ("iam:RemoveGroupMember", levels.viewers, "wadmin"),
     }
     with pytest.raises(GrantNotHeldError):
-        await service.set_level(user_id="viewer", level="viewer", by=_by("member"))
-    assert await MEMBERSHIPS.level_of("viewer") == "member"
+        await service.set_level(user_id="viewer", level="viewer", by=_by("member"), container=ws1)
+    assert await MEMBERSHIPS.level_of("viewer", ws1) == "member"
 
 
 @pytest.mark.asyncio

@@ -72,6 +72,14 @@ IdP group bindings are the same idea for a whole group of a provider: the member
   (400 not a customer policy, 403 not held, 404 not one they may see) leaves no membership behind, and a
   refused membership takes back what was attached (`detach_policies`); with no provider configured an invite of
   someone with no account answers 400: Nexus has no login of its own to fall back to.
+- `GET /api/invitations/received`, `POST /api/invitations/received/{id}/accept`, `POST .../decline` (#905): the
+  signed-in person's invitations waiting for their consent (an existing account invited to an organization it does
+  not belong to: `services/people`, "Consent"), each with the organization, workspaces, level, org admin and who
+  asked. Accepting applies the grant as the inviting person (403 when they may no longer give it), then writes the
+  membership's files in the person's drive; declining gives nothing; 404 for none of theirs. About the caller's own
+  invitations only, so the route matrix lists them among the account routes. These are `membership_invitations`
+  rows, not the `invitations` table of before: no IAM pending grant is made, since a pending grant is claimed at the
+  next sign-in, which is no consent.
 - `GET /api/invitations/providers` → `{enabled, default_provider, providers:[{name,
   display_name, provisioning, managed_in_provider}]}`; `managed_in_provider` is
   `provisioning: none`, which the UI explains.

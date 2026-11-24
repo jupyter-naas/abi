@@ -60,7 +60,7 @@ const NO_MEMBERS: ReadonlySet<string> = new Set();
 /**
  * Add people (Workspace settings › Members): a search box over the workspace's organization.
  * It asks from two characters on, once the typing stops; a suggestion shows avatar, name and
- * email. Picking one asks for their level (in all their workspaces), whether they administer
+ * email. Picking one asks for their level (in all their workspaces of the organization), whether they administer
  * this workspace and the capability groups they are put in, then adds them at once. With no
  * match, "Create user '<text>'" opens the create page prefilled. The listbox follows the
  * WAI-ARIA combobox pattern: arrows, Home and End move, Enter picks, Escape closes.

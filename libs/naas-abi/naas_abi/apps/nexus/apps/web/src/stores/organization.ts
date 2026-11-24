@@ -94,7 +94,7 @@ export interface OrganizationMember {
   role: 'admin' | 'member' | 'viewer' | null;
   /** An admin of the organization ("<O> admins"): reaches every workspace of it. */
   orgAdmin: boolean;
-  /** Their level, in all their workspaces; null for a role of before held directly. */
+  /** Their level in this organization, in all their workspaces of it; null for a role of before held directly. */
   level: Level | null;
   /** Where they are linked to the organization from: the organization itself, or a workspace only. */
   source: 'organization' | 'workspace';
@@ -241,7 +241,7 @@ interface OrganizationState {
 
 export interface OrganizationInvite {
   email: string;
-  /** Their level, in all their workspaces; none keeps an existing person's. */
+  /** Their level in the organization, in all their workspaces of it; none keeps an existing person's there. */
   level?: Level | null;
   /** An admin of the organization. */
   orgAdmin?: boolean;

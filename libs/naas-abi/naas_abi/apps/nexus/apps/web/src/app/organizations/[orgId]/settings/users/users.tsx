@@ -114,7 +114,7 @@ function roleBadge(user: Pick<OrganizationMember, 'role' | 'source' | 'orgAdmin'
     <span
       className="org-settings-users-badge org-settings-users-badge-member"
       data-role={label.toLowerCase()}
-      title="Their level, in all their workspaces"
+      title="Their level in this organization, in all their workspaces of it"
     >
       <UserCircle size={12} />
       {label}

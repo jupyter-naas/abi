@@ -1,0 +1,57 @@
+/* components/invitations — the invitations waiting for the signed-in person's consent */
+
+.received-invitations {
+  position: relative;
+  z-index: 1500;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  background-color: var(--border, #e5e7eb);
+  font-size: var(--font-size-sm, 0.875rem);
+}
+
+.received-invitation {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2, 0.5rem);
+  padding: var(--space-2, 0.5rem) var(--space-3, 0.75rem);
+  background-color: var(--accent, #eef2ff);
+  color: var(--foreground, #111827);
+}
+
+.received-invitation-text {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+}
+
+.received-invitation-accept,
+.received-invitation-decline {
+  flex: none;
+  padding: 0.125rem var(--space-3, 0.75rem);
+  border: 1px solid currentColor;
+  border-radius: var(--org-border-radius, 0px);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.received-invitation-accept {
+  background-color: var(--primary, #4f46e5);
+  border-color: var(--primary, #4f46e5);
+  color: var(--primary-foreground, #ffffff);
+}
+
+.received-invitation-accept:disabled,
+.received-invitation-decline:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.received-invitation-error {
+  margin: 0;
+  padding: var(--space-1, 0.25rem) var(--space-3, 0.75rem);
+  background-color: var(--accent, #eef2ff);
+  color: var(--destructive, #b91c1c);
+}

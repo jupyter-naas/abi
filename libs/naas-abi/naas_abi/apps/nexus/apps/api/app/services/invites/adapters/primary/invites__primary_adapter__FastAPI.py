@@ -9,6 +9,12 @@
 * ``GET    /workspaces/{workspace_id}``      pending invitations of a workspace.
 * ``POST   /{invitation_id}/resend``         mail it again.
 * ``DELETE /{invitation_id}``                withdraw it, and what it granted.
+* ``GET    /received``                       the caller's invitations waiting for
+  their consent (#905: an existing account invited to an organization it does not
+  belong to yet, ``services/people``).
+* ``POST   /received/{id}/accept``           accept one: its grant is applied as the
+  inviting person, then the drive files of the membership are written.
+* ``POST   /received/{id}/decline``          decline one: nothing is given.
 
 ``/api/idp-groups``
 
@@ -23,6 +29,7 @@ binding are Nexus's own calls to the engine, made once the route knows who asks.
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -31,6 +38,11 @@ from naas_abi.apps.nexus.apps.api.app.api.endpoints.auth import (
     get_current_user_required,
 )
 from naas_abi.apps.nexus.apps.api.app.core.database import get_db
+from naas_abi.apps.nexus.apps.api.app.models import OrganizationModel, UserModel, WorkspaceModel
+from naas_abi.apps.nexus.apps.api.app.services.auth import user_drive_profile
+from naas_abi.apps.nexus.apps.api.app.services.auth.adapters.primary.auth__primary_adapter__FastAPI import (  # noqa: E501
+    _get_object_storage,
+)
 from naas_abi.apps.nexus.apps.api.app.services.iam import authz
 from naas_abi.apps.nexus.apps.api.app.services.iam.guards import declares
 from naas_abi.apps.nexus.apps.api.app.services.invites import runtime
@@ -65,9 +77,15 @@ from naas_abi.apps.nexus.apps.api.app.services.rate_limit import (
 from naas_abi.apps.nexus.apps.api.app.services.workspaces.adapters.secondary.postgres import (
     WorkspaceSecondaryAdapterPostgres,
 )
+from naas_abi.apps.nexus.apps.api.app.services.workspaces.people_port import (
+    PeopleServicePort,
+    get_people_service,
+    people_errors,
+)
 from naas_abi.apps.nexus.apps.api.app.services.workspaces.service import WorkspaceService
 from naas_abi_core.services.iam.IAMPorts import IAMNotFoundError, PermissionDeniedError
 from naas_abi_core.services.identity.IdentityPorts import ProviderUnavailableError
+from naas_abi_core.services.object_storage.ObjectStorageService import ObjectStorageService
 from sqlalchemy.ext.asyncio import AsyncSession
 
 invitations_router = APIRouter()
@@ -163,6 +181,86 @@ async def provider_views(invites: InvitationService) -> ProvidersView:
             for p in known.providers
         ],
     )
+
+
+# -- invitations waiting for the caller's consent (#905) ---------------------------------
+
+
+def _refused_invitation(detail: str) -> HTTPException:
+    return HTTPException(status_code=403, detail=detail)
+
+
+async def _received_view(db: AsyncSession, invitation: Any) -> dict[str, Any]:
+    """One invitation as its invitee reads it: where, at which level, who asked."""
+    grant = invitation.grant
+    org = await db.get(OrganizationModel, grant.organization_id) if grant.organization_id else None
+    inviter = await db.get(UserModel, invitation.invited_by) if invitation.invited_by else None
+    workspaces = []
+    for access in grant.workspaces:
+        row = await db.get(WorkspaceModel, access.id)
+        workspaces.append(
+            {"id": access.id, "name": row.name if row is not None else None, "admin": access.admin}
+        )
+    return {
+        "id": invitation.id,
+        "organization": (
+            {"id": grant.organization_id, "name": org.name if org is not None else None}
+            if grant.organization_id
+            else None
+        ),
+        "workspaces": workspaces,
+        "level": grant.level,
+        "org_admin": grant.org_admin,
+        "invited_by": (
+            {"id": invitation.invited_by, "name": inviter.name if inviter is not None else None}
+            if invitation.invited_by
+            else None
+        ),
+        "created_at": invitation.created_at.isoformat() if invitation.created_at else None,
+    }
+
+
+@invitations_router.get("/received")
+async def list_received_invitations(
+    current_user: User = Depends(get_current_user_required),
+    people: PeopleServicePort = Depends(get_people_service),
+    db: AsyncSession = Depends(get_db),
+) -> dict[str, Any]:
+    """The caller's own invitations waiting for their consent, the newest first."""
+    found = await people.invitations(by=current_user)
+    return {"items": [await _received_view(db, invitation) for invitation in found]}
+
+
+@invitations_router.post("/received/{invitation_id}/accept")
+async def accept_received_invitation(
+    invitation_id: str,
+    current_user: User = Depends(get_current_user_required),
+    people: PeopleServicePort = Depends(get_people_service),
+    db: AsyncSession = Depends(get_db),
+    object_storage: ObjectStorageService = Depends(_get_object_storage),
+) -> dict[str, Any]:
+    """Accept an invitation of the caller's: they join the organization as it named
+    (checked again as the inviting person, 403 when they may no longer give it), and
+    the membership's files are written in their drive. 404 for none of theirs."""
+    with people_errors(_refused_invitation):
+        invitation = await people.accept(invitation_id=invitation_id, by=current_user)
+    await db.flush()
+    await user_drive_profile.sync_user_drive_profile_safely(
+        db, object_storage, current_user.id, datetime.now(UTC)
+    )
+    return {"status": "accepted", "invitation": await _received_view(db, invitation)}
+
+
+@invitations_router.post("/received/{invitation_id}/decline")
+async def decline_received_invitation(
+    invitation_id: str,
+    current_user: User = Depends(get_current_user_required),
+    people: PeopleServicePort = Depends(get_people_service),
+) -> dict[str, str]:
+    """Decline an invitation of the caller's: nothing is given. 404 for none of theirs."""
+    with people_errors(_refused_invitation):
+        await people.decline(invitation_id=invitation_id, by=current_user)
+    return {"status": "declined"}
 
 
 # -- invitations -------------------------------------------------------------------------

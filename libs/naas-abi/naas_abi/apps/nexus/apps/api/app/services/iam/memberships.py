@@ -4,8 +4,10 @@ In an organization or a workspace whose defaults are groups (``container_default
 ``grouped``), a person holds nothing directly:
 
 - **where**: "<W> workspace" (a membership group of W), "<O> people" (of O);
-- **what**: their level, one choice applying everywhere: "Members" or "Viewers"
-  (``levels``); and "<W> admins" / "<O> admins" for who administers W or O.
+- **what**: their level in that organization (#905), one choice for its workspaces:
+  its "Members" or "Viewers" (``levels``, owned by the organization; a workspace in
+  no organization has its own); and "<W> admins" / "<O> admins" for who administers
+  W or O.
 
 The role-based API (``grant``, ``revoke``, ``roles_of``…) is kept for its callers
 (the people service's ``AccessGateway``, the routes) and is mapped onto the groups
@@ -46,7 +48,15 @@ from naas_abi.apps.nexus.apps.api.app.services.iam.container_defaults import (
     CONTAINER_DEFAULTS,
     DefaultsRecord,
 )
-from naas_abi.apps.nexus.apps.api.app.services.iam.levels import LEVELS, MEMBER, VIEWER, Levels
+from naas_abi.apps.nexus.apps.api.app.services.iam.levels import (
+    LEVELS,
+    MEMBER,
+    VIEWER,
+    Levels,
+    level_group_level,
+    models_moved,
+    top_of,
+)
 from naas_abi.apps.nexus.apps.api.app.services.iam.names import (
     ORGANIZATION,
     PLATFORM,
@@ -73,7 +83,7 @@ from naas_abi_core.services.iam.IAMService import (
     attachment_resource,
     group_resource,
 )
-from naas_abi_core.services.iam.names import is_membership_scope, within_owner
+from naas_abi_core.services.iam.names import is_membership_scope, within, within_owner
 from starlette.concurrency import run_in_threadpool
 
 _T = TypeVar("_T")
@@ -122,8 +132,8 @@ class Member:
     role: str
     principal_id: str
     since: datetime | None = None
-    # Their level ("member", "viewer"), one choice for every container; None when
-    # they are in no level group (a role of before, held directly).
+    # Their level ("member", "viewer") in the container's organization (#905); None
+    # when they are in no level group there (a role of before, held directly).
     level: str | None = None
 
 
@@ -145,7 +155,7 @@ class DirectoryEntry:
     workspace_ids: tuple[str, ...] = ()
     org_wide: bool = False
     since: datetime | None = None
-    # Their level ("member", "viewer"; #1585), one choice for every workspace.
+    # Their level ("member", "viewer"; #1585) in this organization (#905).
     level: str | None = None
 
 
@@ -302,10 +312,12 @@ AuditSink = Callable[[GroupChange], Awaitable[None]]
 
 @dataclass(frozen=True)
 class AccessSummary:
-    """Where a person works and what they do (#1589): their level, the organizations
-    they administer or belong to, their workspaces (with the ones they administer),
-    their capability groups and whether they are a platform admin. From their
-    groups; a container recorded before #1585 is read from its roles."""
+    """Where a person works and what they do (#1589): their level in each
+    organization (``levels``: ``(top container, level)``, #905; ``level``, the highest
+    of them), the organizations they administer or belong to, their workspaces (with
+    the ones they administer), their capability groups and whether they are a
+    platform admin. From their groups; a container recorded before #1585 is read
+    from its roles."""
 
     user_id: str
     principal_id: str
@@ -314,6 +326,7 @@ class AccessSummary:
     organizations: tuple[tuple[str, bool], ...]  # (org id, org admin)
     workspaces: tuple[tuple[str | None, str, bool], ...]  # (org id, workspace id, admin)
     capabilities: tuple[tuple[str, str, str], ...]  # (group id, name, owner scope)
+    levels: tuple[tuple[str, str], ...] = ()  # (top container, level), #905
 
 
 @dataclass(frozen=True)
@@ -343,6 +356,8 @@ class _Reading:
         self._members: dict[str, list[str]] = {}
         self._containers: dict[str, list[str]] = {}
         self._levels: Levels | None = None
+        self._tops: dict[str, dict[str, str]] = {}
+        self._legacy: dict[str, str] | None = None
 
     def group(self, group_id: str) -> Any:
         if group_id not in self._groups:
@@ -421,17 +436,42 @@ class _Reading:
                         held.setdefault(container, []).append(role)
         return held
 
-    def levels_of(self, principals: Any) -> dict[str, str]:
-        """``{principal: level}`` of those in a level group, the higher first."""
-        levels = self.levels()
-        if levels is None:
-            return {}
-        found: dict[str, str] = {}
-        for level, group_id in ((VIEWER, levels.viewers), (MEMBER, levels.members)):
-            for member in self.members(group_id):
-                found[member] = level
-        wanted = set(principals)
-        return {p: level for p, level in found.items() if p in wanted}
+    def legacy_levels(self) -> dict[str, str]:
+        """``{principal: level}`` of the platform's level groups of before #905, while
+        the move ``org_levels_v1`` has not made them the models' groups: their level
+        is then still every organization's."""
+        if self._legacy is None:
+            self._legacy = {}
+            levels = self.levels()
+            if levels is not None and not models_moved(self.iam, levels):
+                for level, group_id in ((VIEWER, levels.viewers), (MEMBER, levels.members)):
+                    for member in self.members(group_id):
+                        self._legacy[member] = level
+        return self._legacy
+
+    def levels_in(self, top: str | None) -> dict[str, str]:
+        """``{principal: level}`` of those in a level group of ``top`` (an
+        organization, or a workspace in none: ``levels.top_of``), the higher first;
+        the platform's of before #905 for whoever is in none of them."""
+        key = top or ""
+        if key not in self._tops:
+            found = dict(self.legacy_levels())
+            groups = LEVELS.peek_of(self.iam, top) if top else None
+            if groups is not None:
+                for level, group_id in ((VIEWER, groups.viewers), (MEMBER, groups.members)):
+                    for member in self.members(group_id):
+                        found[member] = level
+            self._tops[key] = found
+        return self._tops[key]
+
+    def level_at(self, container: str | None, principal_id: str) -> str | None:
+        """The level ``principal_id`` has in ``container``'s organization."""
+        return self.levels_in(top_of(container)).get(principal_id)
+
+    def levels_of(self, principals: Any, container: str | None) -> dict[str, str]:
+        """``{principal: level}`` in ``container``'s organization, of ``principals``."""
+        found = self.levels_in(top_of(container))
+        return {p: found[p] for p in principals if p in found}
 
 
 class Memberships:
@@ -649,7 +689,7 @@ class Memberships:
             people = (
                 set(reading.members(record.members_group_id)) if record.members_group_id else set()
             )
-            known = reading.levels_of(people | admins)
+            known = reading.levels_of(people | admins, container)
             wide = wide_scope(container)
             for principal in sorted(people | admins):
                 add(
@@ -660,7 +700,6 @@ class Memberships:
                 )
                 if wide is not None and principal in admins:
                     add(wide, principal, "admin", None)
-        levels = reading.levels_of(principal for _where, principal in held)
         users: dict[str, str | None] = {}
         found: dict[str, list[Member]] = {}
         for (where, principal_id), names in held.items():
@@ -678,7 +717,7 @@ class Memberships:
                     best(names) or "viewer",
                     principal_id,
                     since.get((where, principal_id)),
-                    levels.get(principal_id),
+                    reading.level_at(where, principal_id),
                 )
             )
         return {
@@ -893,7 +932,7 @@ class Memberships:
         """What giving ``role`` at ``scope`` (None: taking every role there) changes
         in the groups of ``record``'s container (``grant``'s table), and the roles
         of before held there that the groups replace. As ``api``: the whole truth."""
-        levels = LEVELS.get(iam)
+        top = top_of(scope)
         role = "admin" if role == "owner" else role  # Owner is no longer assigned
         membership, admins = str(record.members_group_id), str(record.admins_group_id)
         with as_service_account("api"):
@@ -906,10 +945,12 @@ class Memberships:
         target: str | None = None
         if role in ("member", "viewer") or (role == "admin" and is_workspace_container(scope)):
             # A workspace admin is a Member with "<W> admins"; an org admin keeps
-            # their level (none, or the one they have).
+            # their level (none, or the one they have). The level is the
+            # organization's (#905).
             target = MEMBER if role in ("admin", "member") else VIEWER
         level_join = level_leave = None
-        if target is not None:
+        if target is not None and top is not None:
+            levels = LEVELS.of(iam, top)
             if levels.group_of(target) not in mine:
                 level_join = levels.group_of(target)
             other = levels.group_of(VIEWER if target == MEMBER else MEMBER)
@@ -1025,20 +1066,34 @@ class Memberships:
     @staticmethod
     def _sync_admin_models(iam: Any, principal_id: str) -> None:
         """Keep the person in "Workspace admins" (every model) while they are in a
-        group holding ``builtin.admin`` ("<W> admins", "<O> admins"). As ``api``."""
+        group holding ``builtin.admin`` ("<W> admins", "<O> admins"), and in the
+        models' group of their highest level of any organization ("Member models",
+        else "Viewer models"; #905), once the platform's groups of before hold the
+        models only (``org_levels``). As ``api``."""
         levels = LEVELS.get(iam)
         groups = iam.list_principal_groups(principal_id)
+        model_groups = {levels.workspace_admins, levels.members, levels.viewers}
         admin = any(
             a.policy_id == roles.ADMIN
             for g in groups
-            if str(g.id) != levels.workspace_admins
+            if str(g.id) not in model_groups
             for a in iam.list_attachments(principal_id=g.id)
         )
-        member = any(str(g.id) == levels.workspace_admins for g in groups)
+        ids = {str(g.id) for g in groups}
+        member = levels.workspace_admins in ids
         if admin and not member:
             iam.add_group_member(levels.workspace_admins, principal_id)
         elif member and not admin:
             iam.remove_group_member(levels.workspace_admins, principal_id)
+        if not models_moved(iam, levels):
+            return  # still the level groups of every organization: ``org_levels`` moves them
+        held = {level_group_level(iam, g) for g in groups if str(g.id) not in model_groups}
+        best_level = MEMBER if MEMBER in held else (VIEWER if VIEWER in held else None)
+        for group_id, level in ((levels.members, MEMBER), (levels.viewers, VIEWER)):
+            if best_level == level and group_id not in ids:
+                iam.add_group_member(group_id, principal_id)
+            elif best_level != level and group_id in ids:
+                iam.remove_group_member(group_id, principal_id)
 
     @staticmethod
     def _follow_platform_files(iam: Any, principal_id: str) -> None:
@@ -1052,15 +1107,37 @@ class Memberships:
         except Exception:  # noqa: BLE001 - the membership change stands
             logger.exception(f"Platform Files could not follow {principal_id}")
 
-    async def level_of(self, user_id: str) -> str | None:
-        """The person's level ("member", "viewer"), or None."""
+    async def level_of(self, user_id: str, container: str | None) -> str | None:
+        """The person's level ("member", "viewer") in ``container``'s organization
+        (#905), or None."""
         vouched = await self._vouched(user_id)
 
         def work(iam: Any) -> str | None:
             principal_id = self._find_principal(iam, user_id, vouched=vouched)
             if principal_id is None:
                 return None
-            return _Reading(iam).levels_of([principal_id]).get(principal_id)
+            return _Reading(iam).level_at(container, principal_id)
+
+        return await self._run(work)
+
+    async def belongs_to(self, user_id: str, container: str) -> bool:
+        """Whether the person already belongs to ``container``'s organization (a
+        workspace in none: that workspace): a membership group of it or of one of its
+        containers, or a role held there (#905: who has not joined it is asked
+        first). An unknown person belongs nowhere."""
+        top = top_of(container)
+        if top is None:
+            return False
+        vouched = await self._vouched(user_id)
+
+        def work(iam: Any) -> bool:
+            principal_id = self._find_principal(iam, user_id, vouched=vouched)
+            if principal_id is None:
+                return False
+            reading = _Reading(iam)
+            if any(within(c, top) for c in reading.containers(principal_id)):
+                return True
+            return any(top_of(scope) == top for scope in reading.roles_of(principal_id))
 
         return await self._run(work)
 
@@ -1166,17 +1243,18 @@ class Memberships:
         principal_id: str | None,
         level: str,
         where: Sequence[str],
+        top: str,
     ) -> None:
-        """In the caller's context: they may move the person to ``level`` (the level
-        group on its platform name, or as named in one of ``where`` and the person's
-        containers: IAM's level-group rule, S1). ``PermissionDeniedError``.
+        """In the caller's context: they may move the person to ``level`` in ``top``
+        (the organization's level group on its own name, or as named in one of
+        ``where`` and the person's containers within ``top``: IAM's level-group rule,
+        confined to the group's organization, #905). ``PermissionDeniedError``.
 
         ``where`` are the containers whose people are groups the person is being put
-        in. With none of them and no membership of the person's, the level reaches
-        nowhere yet (``${my workspaces}`` resolves to membership containers): where
-        the person works is recorded before #1585, and there the level is the role
-        attached, whose attachment the caller is checked for (``check_seats``)."""
-        levels = LEVELS.get(iam)
+        in. With none of them and no membership of the person's in ``top``, the level
+        reaches nowhere yet (``${my workspaces}`` resolves to membership containers):
+        where the person works is recorded before #1585, and there the level is the
+        role attached, whose attachment the caller is checked for (``check_seats``)."""
         with as_service_account("api"):
             mine = (
                 {str(g.id) for g in iam.list_principal_groups(principal_id)}
@@ -1184,10 +1262,17 @@ class Memberships:
                 else set()
             )
             containers = (
-                [m.container for m in iam.list_memberships(principal_id)] if principal_id else []
+                [
+                    m.container
+                    for m in iam.list_memberships(principal_id)
+                    if within(m.container, top)
+                ]
+                if principal_id
+                else []
             )
         if not where and not containers:
             return
+        levels = LEVELS.of(iam, top)
         target = levels.group_of(level)
         other = levels.group_of(VIEWER if level == MEMBER else MEMBER)
         named = list(dict.fromkeys([*where, *containers]))
@@ -1195,10 +1280,10 @@ class Memberships:
             if (group == target) == (group in mine):
                 continue  # joined already, or not in it to leave
             if not (
-                iam.authorize(action, group_resource(group)).allowed
+                iam.authorize(action, group_resource(group, top)).allowed
                 or any(iam.authorize(action, group_resource(group, c)).allowed for c in named)
             ):
-                raise PermissionDeniedError(action, group_resource(group))
+                raise PermissionDeniedError(action, group_resource(group, top))
 
     async def check_seats(
         self,
@@ -1211,10 +1296,15 @@ class Memberships:
     ) -> None:
         """``MembershipDenied`` unless ``by`` may put the person (``None``: someone not
         made yet) in ``seats`` and at ``level``, changing nothing: each group's member
-        change as its container names it, the level as IAM's level-group rule
-        decides it, each capability group on the group itself. ``ValueError`` for a
-        capability that is not one of ``org_id``'s (``capability_groups``)."""
+        change as its container names it, the level (the organization's of the seats,
+        else ``org_id``'s: #905) as IAM's level-group rule decides it, each capability
+        group on the group itself. ``ValueError`` for a capability that is not one of
+        ``org_id``'s (``capability_groups``)."""
         records = await self._seat_records(seats)
+        top = next(
+            (top_of(s.container) for s in seats if s.kind != CAPABILITY),
+            org_container(org_id) if org_id else None,
+        )
         vouched = await self._vouched(user_id) if user_id else False
         wanted = [s.group_id for s in seats if s.kind == CAPABILITY]
         allowed = {str(g.id) for g in await self.capability_groups(org_id)} if wanted else set()
@@ -1259,7 +1349,9 @@ class Memberships:
                         for s in seats
                         if s.kind != CAPABILITY and records.get(s.container) is not None
                     ]
-                    self._require_level(iam, principal_id, level, where)
+                    if top is None:
+                        raise ValueError("A level is given in an organization or a workspace")
+                    self._require_level(iam, principal_id, level, where, top)
             except (PermissionDeniedError, ResourceNotFoundError, IAMNotFoundError) as exc:
                 raise MembershipDenied(str(exc)) from exc
 
@@ -1336,7 +1428,7 @@ class Memberships:
                 return await self.revoke(user_id, seat.container, by=by)
             if await self.role_at(user_id, seat.container) not in INHERITING_ROLES:
                 return False
-            level = await self.level_of(user_id)
+            level = await self.level_of(user_id, seat.container)
             await self.grant(
                 user_id,
                 self._legacy_role(Seat(seat.container, MEMBERSHIP), level),
@@ -1419,28 +1511,32 @@ class Memberships:
         await self._run(work, as_api=by is None, user=by)
 
     async def set_level(
-        self, user_id: str, level: str, *, by: Any, where: Sequence[str] = ()
+        self, user_id: str, level: str, *, top: str, by: Any, where: Sequence[str] = ()
     ) -> str | None:
-        """Make ``level`` the person's, everywhere (one choice: they leave the other
-        level group). Checked as ``by`` by IAM's level-group rule (S1): the platform
-        admin, an org admin, or an admin of any of the person's containers (or of
-        ``where``, those they are being put in); made as ``api``; audited with who
+        """Make ``level`` the person's in the organization ``top`` (a workspace in no
+        organization: that workspace; ``levels.top_of``), in each of their workspaces
+        there and nowhere else (#905: they leave its other level group). Checked as
+        ``by`` by IAM's level-group rule, confined to the organization: the platform
+        admin, its org admins, or an admin of any of the person's containers in it (or
+        of ``where``, those they are being put in); made as ``api``; audited with who
         asked. ``None`` for ``by``: the system (seeding, a take-back). Returns the
-        level they had."""
+        level they had there."""
         if level not in (MEMBER, VIEWER):
             raise ValueError(f"Unknown level {level!r}")
+        if top_of(top) != top:
+            raise ValueError(f"{top} is not an organization or a workspace in none")
         if not await self._vouched(user_id):
             raise UnknownUserError(user_id)
         changes: list[GroupChange] = []
         asked = _asker(by)
-        grouped_where = list(await self._grouped_of(where))
+        grouped_where = [w for w in await self._grouped_of(where) if within(w, top)]
 
         def work(iam: Any) -> str | None:
             principal_id = self._principal_id(iam, user_id)
-            levels = LEVELS.get(iam)
+            levels = LEVELS.of(iam, top)
             if by is not None:
                 try:
-                    self._require_level(iam, principal_id, level, grouped_where)
+                    self._require_level(iam, principal_id, level, grouped_where, top)
                 except (PermissionDeniedError, ResourceNotFoundError) as exc:
                     raise MembershipDenied(str(exc)) from exc
             with as_service_account("api"):
@@ -1452,29 +1548,30 @@ class Memberships:
                 if target not in mine:
                     iam.add_group_member(target, principal_id)
                     changes.append(
-                        GroupChange(ADD_MEMBER, target, principal_id, None, asked, _now())
+                        GroupChange(ADD_MEMBER, target, principal_id, top, asked, _now())
                     )
                 for other in levels.level_groups:
                     if other != target and other in mine:
                         iam.remove_group_member(other, principal_id)
                         changes.append(
-                            GroupChange(REMOVE_MEMBER, other, principal_id, None, asked, _now())
+                            GroupChange(REMOVE_MEMBER, other, principal_id, top, asked, _now())
                         )
+                self._sync_admin_models(iam, principal_id)
             return before
 
         before = await self._run(work, as_api=by is None, user=by)
         await self._audit(changes)
         return before
 
-    async def clear_level(self, user_id: str) -> None:
-        """Leave both level groups, as Nexus (the take-back of a person who had
-        none)."""
+    async def clear_level(self, user_id: str, top: str) -> None:
+        """Leave both level groups of ``top``, as Nexus (the take-back of a person who
+        had none there)."""
         vouched = await self._vouched(user_id)
         changes: list[GroupChange] = []
 
         def work(iam: Any) -> None:
             principal_id = self._find_principal(iam, user_id, vouched=vouched)
-            levels = LEVELS.peek(iam)
+            levels = LEVELS.peek_of(iam, top)
             if principal_id is None or levels is None:
                 return
             mine = {str(g.id) for g in iam.list_principal_groups(principal_id)}
@@ -1482,8 +1579,9 @@ class Memberships:
                 if group in mine:
                     iam.remove_group_member(group, principal_id)
                     changes.append(
-                        GroupChange(REMOVE_MEMBER, group, principal_id, None, None, _now())
+                        GroupChange(REMOVE_MEMBER, group, principal_id, top, None, _now())
                     )
+            self._sync_admin_models(iam, principal_id)
 
         await self._run(work)
         await self._audit(changes)
@@ -1524,10 +1622,22 @@ class Memberships:
                 for g in sorted(groups, key=lambda g: g.name)
                 if self._is_capability(iam, g, model_groups)
             )
+            tops = sorted(
+                {top_of(org_container(o)) for o, _admin in organizations if o}
+                | {top_of(c) for c in reading.containers(principal_id)}
+                | {top_of(workspace_container(o, w)) for o, w, _admin in workspaces if w} - {None}
+            )
+            levels_held = tuple(
+                (str(top), level)
+                for top in tops
+                if (level := reading.level_at(top, principal_id)) is not None
+            )
+            highest = {level for _top, level in levels_held}
             return AccessSummary(
                 user_id=self._user_id(iam, principal_id),
                 principal_id=principal_id,
-                level=reading.levels_of([principal_id]).get(principal_id),
+                level=MEMBER if MEMBER in highest else (VIEWER if highest else None),
+                levels=levels_held,
                 platform_admin=direct_admin
                 or (levels is not None and levels.platform_admins in ids),
                 organizations=organizations,
@@ -1581,17 +1691,18 @@ class Memberships:
 
         | role at a workspace W | groups |
         |---|---|
-        | viewer | "Viewers" (level), "<W> workspace"; not "<W> admins" |
-        | member | "Members" (level), "<W> workspace"; not "<W> admins" |
-        | admin, owner | "Members" (level), "<W> workspace", "<W> admins" |
+        | viewer | its organization's "Viewers" (level), "<W> workspace"; not "<W> admins" |
+        | member | its organization's "Members" (level), "<W> workspace"; not "<W> admins" |
+        | admin, owner | its organization's "Members" (level), "<W> workspace", "<W> admins" |
 
         | role at an organization O | groups |
         |---|---|
         | viewer, member | "<O> people", and that level; not "<O> admins" |
         | admin, owner | "<O> people", "<O> admins"; the level unchanged |
 
-        A level is one choice: giving viewer or member somewhere changes it
-        everywhere. The roles of before held at the scope are detached. Owner is no
+        A level is one choice in an organization (#905): giving viewer or member
+        somewhere changes it in each of the person's workspaces of that organization,
+        and nowhere else. The roles of before held at the scope are detached. Owner is no
         longer assigned (an admin is made). Elsewhere, ``builtin.<role>`` attached at
         the scope, as before.
 
@@ -1805,11 +1916,13 @@ class Memberships:
             await self._run(lambda iam: iam.delete_container(SERVICE, WORKSPACE, workspace_id))
             await self._run(lambda iam: self._forget_platform_files(iam, workspace_id))
             self._authz.forget_workspace(workspace_id)
+            LEVELS.forget_top(scope)
             await self._notify(scope, dropped=True)
             return
         if org_id:
             await self._run(lambda iam: iam.delete_container(SERVICE, ORGANIZATION, org_id))
             self._authz.forget_workspaces()  # its workspaces went with it
+            LEVELS.forget_top(org_container(org_id))
 
 
 MEMBERSHIPS = Memberships()

@@ -17,7 +17,8 @@ memberships. Sign-in and credentials are in [`../oidc/AGENTS.md`](../oidc/AGENTS
 | `authz.py` | `AUTHZ.require / allowed / decide / filter / name`: builds the resource name in its container (`where`, `container_of`: a workspace's container as IAM registered it, cached), checks `UseFeature` first, maps a refusal to `AuthzDenied` (an `HTTPException`: 403, or 404 for another user's personal resource). `ModuleScope` and `require_scope / allowed_scope / decide_scope / filter_scopes / scope_allowed_in_any` decide module scopes; `upgrading()` refuses every module scope and feature until the sets are policies |
 | `guards.py` | `guard(action, ...)`, a route dependency that decides before the body is read; `declares(action)` for routes that authorize inline. The matrix test reads both |
 | `memberships.py` | `MEMBERSHIPS`: who works where and at which level ("Levels as groups"). In a grouped container the role-based API (`grant`, `revoke`, `check`, `seed`, `roles_of`, `members`, `org_directory`) reads and changes the groups ("<W> workspace", "<W> admins", "<O> people", "<O> admins", the level groups); in one recorded before #1585, `builtin.<role>` attachments as before. `level_of`, `LastOrgAdminError` (409); registers and deletes the containers (`register_org`, `register_workspace`, `drop_scope`); reads as `api`, changes checked as the caller then written as `api` |
-| `levels.py` | The level groups ("Viewers", "Members"), "Workspace admins" (every model), "Platform admins" and the generic level policies ("Viewer access", "Member access", "Workspace admin access"): `LEVELS.get` (made on first need and at start), `LEVELS.peek` (reads, never made), `level_document` |
+| `levels.py` | Each organization's level groups ("Viewers", "Members", owned by it; a workspace in no organization has its own: `top_of`, `TopLevels`, `LEVELS.of` / `peek_of`), the platform's "Member models", "Viewer models", "Workspace admins" (every model), "Platform admins" and the generic level policies ("Viewer access", "Member access", "Workspace admin access"): `LEVELS.get` (made on first need and at start), `LEVELS.peek` (reads, never made), `level_document`, `convert_platform_groups` (#905) |
+| `org_levels.py` | Startup, after `access_model_v1`: the platform's level groups of before #905 become the models' groups, their people moved into each organization's (`migrate`, `iam_migrations` `org_levels_v1`) |
 | `names.py` | Every name Nexus builds, through core's `names`: `org_container`, `workspace_container`, `org_below`, `nexus_resource(type, container=, id=)`, and their readers `org_of`, `workspace_of` |
 | `legacy_names.py` | The old grammar's `NO_ORG`, `org_scope`, `workspace_scope`: only for the start-up moves that predate container paths |
 | `placements.py` | Which workspace (or organization: `Placement.organization`) owns the kernel resources Nexus keeps (`placement_source`, `place`, `place_existing`) |
@@ -320,12 +321,13 @@ move (#1587, "The access move") converts it.
 ## Levels as groups (#1585)
 
 ADR `docs/adr/20261120_access_levels_and_groups.md`. **Where** someone works is a membership group, **what** they do
-there is a level. Nothing is attached to a person.
+there is a level, **chosen in each organization** (#905, "Levels per organization" below). Nothing is attached to a
+person.
 
 | Level | Groups | What they hold |
 |---|---|---|
-| Viewer | "Viewers" (level, platform) + "<W> workspace" | `builtin.viewer` and "Viewer access" (features apps, datasets; `module:OpenApp`) at `${my workspaces}`; "Models · embeddings" |
-| Member | "Members" (level, platform) + "<W> workspace" | `builtin.member` and "Member access" (features apps, chat, files, datasets, graph, maps, ontology, search; `UseAgent`, `OpenApp`) at `${my workspaces}`; "Models · member", "Models · embeddings" |
+| Viewer | "Viewers" (level, owned by O) + "<W> workspace" | `builtin.viewer` and "Viewer access" (features apps, datasets; `module:OpenApp`) at `${my workspaces}`, O's containers only; "Viewer models" (platform, kept in step): "Models · embeddings" |
+| Member | "Members" (level, owned by O) + "<W> workspace" | `builtin.member` and "Member access" (features apps, chat, files, datasets, graph, maps, ontology, search; `UseAgent`, `OpenApp`) at `${my workspaces}`, O's containers only; "Member models" (platform, kept in step): "Models · member", "Models · embeddings" |
 | Workspace admin | Member + "<W> admins" | `builtin.admin` and "Workspace admin access" (every feature; agents, apps, workflows, pipelines) at `${my workspaces}`, W alone; "Workspace admins" (platform): "Models · all" |
 | Org admin | "<O> admins" (+ "<O> people") | "<O> access" below O, `builtin.admin` at O and below it; "Workspace admins" |
 | Platform admin | "Platform admins" (platform) | `builtin.platform_admin`; `set_platform_admin` (`users.is_superadmin`) |
@@ -343,9 +345,10 @@ there is a level. Nothing is attached to a person.
   and apps, a workspace admin its workflows and pipelines too, each only the features both their level and W's offer
   name. An org admin uses "<O> access" in every workspace of O (the organization's offer, not W's).
 - **The role-based API is mapped** (`Memberships.grant`; S6 #1589 rewrites the people contract): viewer or member at
-  W → the level group plus "<W> workspace", not "<W> admins"; admin or owner (no longer assigned) → "Members" plus
-  "<W> workspace" plus "<W> admins"; at O: viewer or member → "<O> people" and the level, admin or owner → "<O>
-  people" and "<O> admins" (level unchanged). A level is one choice: giving one anywhere changes it everywhere. The
+  W → the level group of W's organization plus "<W> workspace", not "<W> admins"; admin or owner (no longer
+  assigned) → its "Members" plus "<W> workspace" plus "<W> admins"; at O: viewer or member → "<O> people" and the
+  level, admin or owner → "<O> people" and "<O> admins" (level unchanged). A level is one choice in an organization
+  (#905): giving one in a workspace of O changes it in the person's other workspaces of O, and nowhere else. The
   roles of before held at the scope (and their mirror below O) are detached; nothing else of before is converted
   (#1587). `revoke` leaves the container's groups and keeps the level.
 - **Seats** (#1589, the people contract): `Seat(container, kind, group_id)` names one group, `MEMBERSHIP` ("<W>
@@ -356,7 +359,8 @@ there is a level. Nothing is attached to a person.
   #1585 a seat is the role it stands for. Every join and leave made for someone is a `GroupChange` handed to
   `audit_sinks` (the app logs it). `seed_capabilities` joins the configuration's (`core/users_import`).
 - **Who may.** Checked as the caller first (`_require_plan`: `iam:AddGroupMember` / `iam:RemoveGroupMember` on each
-  group as its container names it; a level group on its platform name or as named in the container, IAM's level rule;
+  group as its container names it; a level group on its own name or as named in the container, IAM's level rule,
+  confined to the group's organization;
   `iam:DetachPolicy` on each role of before), then written as `api` for no user: the membership group first (the
   person's first tie to an organization is Nexus's to make: core "The first tie"), then the level, then what is left.
   A level change is logged with who asked. The last Org Admin stays: `LastOrgAdminError` (409).
@@ -653,8 +657,58 @@ chain from an old-grammar world (`testing.LegacyNexusIam`) through their move an
   without an IAM every feature is shown off, and when IAM fails to answer too (logged). The features a workspace
   offers (`features` of `/configuration` and of the org's workspace list) are the deployment's enabled ones.
 
+## Levels per organization and consent (#905)
+
+Finding B1 of the security audit #904: the platform's "Members" and "Viewers" were the level groups of every
+organization at once, and IAM let the admin of any of a person's containers move them between the two, so an admin
+of one customer's workspace changed what a person did in another customer's (or invited them with a level, or
+demoted every Member of another organization). Bn1: an invitation linked any existing account by email and gave
+the grant at once, and the organization's admin then wrote into that person's drive.
+
+- **Each organization owns its level groups** (`levels.py`): "Members" and "Viewers", owned by O, marked as level
+  groups, each holding its built-in role and its level policy at `${my workspaces}`. Owned by O, they reach only the
+  person's containers within O (core `within_owner`), and core IAM lets only whoever administers O, or one of the
+  person's containers in O, move someone between them (core "Levels per organisation"). A workspace in no
+  organization has its own (`top_of`: the container whose people they are). Made on first need (`LEVELS.of`), found
+  by owner, marker and the role they hold (the oldest when two processes made them at once).
+- **A level is read and changed in an organization.** `Memberships.level_of(user, container)`, `set_level(user,
+  level, top=)`, `clear_level(user, top)`; `Member.level` and `DirectoryEntry.level` are the level in that
+  container's organization; `AccessSummary.levels` lists `(top, level)` (`level` is the highest, for what showed one).
+- **Models stay the platform's.** A model is named at the platform, where no group of an organization is attached:
+  "Member models" (a Member somewhere) and "Viewer models" (a Viewer somewhere, a Member nowhere) hold the model
+  sets, unscoped, and `Memberships._sync_admin_models` keeps their members in step with the levels, as "Workspace
+  admins" with the admins groups. Being a Member in one organization gives the member models everywhere, as before.
+- **The move (`org_levels_v1`, `org_levels.py`).** At start, after the access move, each person of the platform's
+  "Members" (or "Viewers") still marked as a level group joins the "Members" (or "Viewers") of each organization they
+  belong to (of each workspace in no organization they work in), unless they have a level there already; then the
+  platform's two lose their level at `${my workspaces}` and their marker, and are renamed "Member models" and
+  "Viewer models". Nobody's decisions change (`org_levels_test.py`). It runs at every start (it only converts groups
+  still marked) and records `org_levels_v1` once. `ensure_levels` makes the conversion at once on a new install and
+  in a test's world, when nobody relies on the platform's groups as levels yet (empty, and no role of before attached
+  to a user that the access move would put there).
+- **Consent before an existing account joins an organization** (`services/people`, "Consent"): an invitation or an
+  add of someone who signed in already (`active`) and does not belong to the organization yet
+  (`Memberships.belongs_to`) is checked as the inviting person, then kept as a pending invitation
+  (`membership_invitations`, migration `0075`): IAM holds nothing for it and nothing is written in their drive. They
+  accept or decline it in Nexus (`/api/invitations/received`, the web's `ReceivedInvitations` banner); accepting
+  applies the grant as the inviting person, who must still be allowed to give it, then the drive files of the
+  membership are written. Someone who never signed in keeps the flow of before.
+
 ## Decisions
 
+- **Levels per organization; consent before an existing account joins one (#905).** Decision: each organization
+  owns its "Members" and "Viewers" level groups, so a level is chosen per organization and only that organization's
+  admins (or the admins of the person's workspaces in it, or the platform admin) change it; the platform's level
+  groups of before become the models' groups (`org_levels_v1`). An existing account invited to an organization it
+  does not belong to is asked first: the grant is kept pending (`membership_invitations`) and applied, as the
+  inviting person, only once the person accepts. Supersedes the rule "A person's level is one choice … applies in all
+  their workspaces" of ADR `20261120_access_levels_and_groups` item 1. Consequences: an admin of one organization has
+  no effect on what a person does in another (B1, `people/adapters/secondary/cross_organization_test.py`); a person
+  may be a Member in one organization and a Viewer in another, and the UI names the level of the organization it is
+  in; an invite answers `status: pending` (no member) for an active account outside the organization, which tells
+  the inviting admin that the address has an account (the members lists told it before, by status); an admin's
+  invitation no longer writes into the drive of someone who has not accepted (Bn1). Invitations do not expire: a
+  stale one is checked again as the inviting person when it is accepted.
 - **naas_abi lists its own, IAM filters.** Decision: naas_abi registers listers with the engine's IAM at
   start (`listers.py`) for `organization`, `workspace`, `member`, `feature` and the `module` catalog's four types;
   each returns candidates from Nexus's database (or the modules' listing) and IAM keeps what the caller may list

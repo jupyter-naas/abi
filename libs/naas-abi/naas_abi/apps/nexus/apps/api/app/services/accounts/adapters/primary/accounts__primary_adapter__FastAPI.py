@@ -46,6 +46,7 @@ from naas_abi.apps.nexus.apps.api.app.services.iam.memberships import (
     AccessSummary,
     is_user_principal_id,
 )
+from naas_abi.apps.nexus.apps.api.app.services.iam.names import org_container, workspace_container
 from naas_abi.apps.nexus.apps.api.app.services.invites.port import (
     InvalidPolicyError,
     NoProviderError,
@@ -109,6 +110,8 @@ class AccessOrganization(BaseModel):
     id: str
     name: str
     org_admin: bool
+    # Their level in this organization (#905), None when they have none there.
+    level: str | None = None
 
 
 class AccessWorkspace(BaseModel):
@@ -116,6 +119,8 @@ class AccessWorkspace(BaseModel):
     name: str
     organization_id: str | None
     admin: bool
+    # Their level in the workspace's organization (in the workspace, for one in none).
+    level: str | None = None
 
 
 class AccessCapability(BaseModel):
@@ -130,6 +135,8 @@ class AdminUserAccess(BaseModel):
 
     user_id: str
     principal_id: str
+    # The highest of their levels (#905: a level is an organization's; each is named on
+    # its organization and workspaces below).
     level: str | None
     platform_admin: bool
     organizations: list[AccessOrganization]
@@ -393,17 +400,26 @@ async def user_access(account_id: str, db: AsyncSession = Depends(get_db)) -> Ad
             await db.execute(select(WorkspaceModel).where(WorkspaceModel.id.in_(ws_ids)))
         ).scalars()
     }
+    level_in = dict(summary.levels)
     return AdminUserAccess(
         user_id=summary.user_id,
         principal_id=summary.principal_id,
         level=summary.level,
         platform_admin=summary.platform_admin,
         organizations=[
-            AccessOrganization(id=o, name=orgs.get(o, o), org_admin=admin)
+            AccessOrganization(
+                id=o, name=orgs.get(o, o), org_admin=admin, level=level_in.get(org_container(o))
+            )
             for o, admin in summary.organizations
         ],
         workspaces=[
-            AccessWorkspace(id=w, name=workspaces.get(w, w), organization_id=o, admin=admin)
+            AccessWorkspace(
+                id=w,
+                name=workspaces.get(w, w),
+                organization_id=o,
+                admin=admin,
+                level=level_in.get(org_container(o) if o else workspace_container(None, w)),
+            )
             for o, w, admin in summary.workspaces
         ],
         capabilities=[

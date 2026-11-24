@@ -57,6 +57,16 @@ ACCOUNT_ROUTES: dict[tuple[str, str], str] = {
         "GET",
         "/api/invitations/providers",
     ): "the identity providers an invitation can go through: no tenant data",
+    ("GET", "/api/invitations/received"): (
+        "the caller's own invitations waiting for their consent (#905)"
+    ),
+    ("POST", "/api/invitations/received/{invitation_id}/accept"): (
+        "the caller consents to their own invitation; its grant is checked as the inviting "
+        "person, who must still be allowed to give it (#905)"
+    ),
+    ("POST", "/api/invitations/received/{invitation_id}/decline"): (
+        "the caller declines their own invitation: nothing is given (#905)"
+    ),
     ("GET", "/api/platform/cli"): "the abi-platform CLI script, the same text for everyone",
     ("POST", "/api/analytics/events"): (
         "the caller's own usage events: identity from the token, a workspace kept only "

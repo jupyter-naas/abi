@@ -51,12 +51,29 @@ export function PlatformAccess({ personId, nonce = 0, fetcher }: { personId: str
   );
 }
 
+/**
+ * Their level in each organization (#905: a level is an organization's, never the
+ * platform's): the organization's name, else, for an organization not listed or a
+ * workspace in none, the first workspace's.
+ */
+export function levelsByOrganization(access: UserAccess): string {
+  const seen = new Map<string, string>();
+  for (const org of access.organizations) {
+    if (org.level) seen.set(`org:${org.id}`, `${org.name}: ${LEVEL_LABELS[org.level]}`);
+  }
+  for (const ws of access.workspaces) {
+    const key = ws.organization_id ? `org:${ws.organization_id}` : `ws:${ws.id}`;
+    if (ws.level && !seen.has(key)) seen.set(key, `${ws.name}: ${LEVEL_LABELS[ws.level]}`);
+  }
+  return seen.size ? [...seen.values()].join(', ') : 'None';
+}
+
 function AccessSummary({ access }: { access: UserAccess }) {
   const names = (items: { name: string; admin?: boolean }[]) =>
     items.length ? items.map((i) => (i.admin ? `${i.name} (admin)` : i.name)).join(', ') : 'None';
   const rows: [string, string, string][] = [
     ['platform-admin', 'Platform admin', access.platform_admin ? 'Yes' : 'No'],
-    ['level', 'Level', access.level ? LEVEL_LABELS[access.level] : 'None'],
+    ['level', 'Level in each organization', levelsByOrganization(access)],
     ['organizations', 'Organizations', names(access.organizations.map((o) => ({ name: o.name, admin: o.org_admin })))],
     ['workspaces', 'Workspaces', names(access.workspaces)],
     ['capabilities', 'Capabilities', names(access.capabilities)],

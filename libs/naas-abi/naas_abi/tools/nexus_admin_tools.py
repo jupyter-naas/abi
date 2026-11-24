@@ -281,8 +281,11 @@ async def _create_or_link(
             raise
         return {"error": str(answer.detail), "email": kwargs.get("email")}
     user = result.user
+    # Someone with an account outside the organization is asked first (#905): they
+    # join once they accept, and nothing is given until then.
+    pending = getattr(result, "pending", None) is not None
     return {
-        "status": "added",
+        "status": "pending" if pending else "added",
         "user": {
             "id": user.id,
             "email": user.email,
@@ -800,11 +803,13 @@ def nexus_admin_tools() -> list[BaseTool]:
 
         The user is asked to approve it in the chat before it happens.
         Requires workspace owner/admin. level: member or viewer (empty: keep
-        theirs; someone new is a member); it applies in all their workspaces.
-        admin: they administer this workspace. role (admin, member, viewer) is the
-        older form of both. Nothing is given at the organization. The person is
-        mailed: a sign-in link when new, a notice when they already had an account.
-        Only the workspace this chat is in.
+        theirs; someone new is a member); it applies in all their workspaces of
+        the organization. admin: they administer this workspace. role (admin,
+        member, viewer) is the older form of both. Nothing is given at the
+        organization. The person is mailed: a sign-in link when new, a notice when
+        they already had an account. Someone who has an account and is not of the
+        organization yet is asked first (status "pending"): they join once they
+        accept. Only the workspace this chat is in.
         """
         user_id = _require_user_id()
         if isinstance(user_id, dict):
@@ -952,7 +957,9 @@ def nexus_admin_tools() -> list[BaseTool]:
 
         The user is asked to approve it in the chat before it happens.
         Requires org owner/admin. level: member or viewer (empty: keep theirs),
-        applying in all their workspaces. org_admin: they administer the
+        applying in all their workspaces of the organization. Someone who has an
+        account and is not of the organization yet is asked first (status
+        "pending"): they join once they accept. org_admin: they administer the
         organization. workspace_id: one of its workspaces they join
         (workspace_admin: they administer it); with none and no org_admin they
         join the organization's people. role (admin, member) and workspace_role

@@ -4,8 +4,8 @@
 // (`/api/workspaces/{ws}/members/*`, `/api/organizations/{org}/members/*`).
 //
 // Access is a level and groups (#1589, ADR `20261120_access_levels_and_groups`): a person has
-// one level (Member or Viewer) in all their workspaces, works in the workspaces whose group
-// they are in (each with "admin" or not), may be an org admin, and may be in capability groups
+// one level (Member or Viewer) in each organization, applying in all their workspaces of it and
+// nowhere else (#905), works in the workspaces whose group they are in (each with "admin" or not), may be an org admin, and may be in capability groups
 // that add one thing to their level. No role and no policy is given to a person, and no Owner.
 
 import type { InviteProvider } from '@/lib/invitations';
@@ -21,12 +21,13 @@ export type MemberStatus = 'active' | 'invited';
 export type WorkspaceRole = 'admin' | 'member' | 'viewer';
 export type OrganizationRole = 'admin' | 'member' | 'viewer';
 
-/** A person's level: one choice, in all their workspaces. */
+/** A person's level in an organization: one choice, in all their workspaces of it (#905). */
 export type Level = Exclude<AccessLevel, 'admin'>;
 export const LEVELS: Level[] = ['member', 'viewer'];
 export const LEVEL_LABELS: Record<Level, string> = { member: 'Member', viewer: 'Viewer' };
-/** Said beside every level field: a level is the person's, not the workspace's. */
-export const LEVEL_EVERYWHERE_NOTE = "A level applies in all of this person's workspaces.";
+/** Said beside every level field: a level is the person's in the organization, not the workspace's (#905). */
+export const LEVEL_EVERYWHERE_NOTE =
+  "A level applies in all of this person's workspaces of this organization, and in no other organization.";
 
 /** A level from an answer; anything else is none. */
 export function readLevel(raw: unknown): Level | null {
@@ -102,6 +103,11 @@ export type CreatedPerson = {
   provider: InviteProvider | null;
   emailSent: boolean;
   warning: string | null;
+  /**
+   * They signed in before and are not of the organization (#905): asked to join, given
+   * nothing until they accept (`status: pending`, no member).
+   */
+  pending: boolean;
 };
 
 /** The search asks the API from this many characters on (the API answers [] below). */
@@ -269,6 +275,7 @@ export function readCreatedPerson(data: unknown): CreatedPerson | null {
     provider: provider && typeof provider === 'object' ? (provider as InviteProvider) : null,
     emailSent: answer.sign_in_email_sent === true,
     warning: typeof answer.warning === 'string' && answer.warning ? answer.warning : null,
+    pending: answer.status === 'pending',
   };
 }
 
@@ -278,6 +285,7 @@ export function readCreatedPerson(data: unknown): CreatedPerson | null {
  */
 export function createdMessage(created: CreatedPerson, where: string): string {
   const who = created.user.email || created.user.name || 'They';
+  if (created.pending) return askedMessage(who, where, created.emailSent);
   const via = created.provider?.display_name ? ` with ${created.provider.display_name}` : '';
   const mail = created.emailSent
     ? ` They were emailed a link to sign in${via}.`
@@ -286,20 +294,29 @@ export function createdMessage(created: CreatedPerson, where: string): string {
   return `${who} was added to ${where}.${mail}${warning}`;
 }
 
+/** Someone with an account outside the organization, asked to join it (#905). */
+function askedMessage(who: string, where: string, mailed: boolean): string {
+  const mail = mailed ? ' They were emailed about it.' : ' No email could be sent: tell them to sign in and accept.';
+  return `${who} was asked to join ${where}: they join once they accept.${mail}`;
+}
+
 /**
- * Members, back from the create page: who was added and whether they were emailed, which
- * the page words itself (`addedNotice`); never a text taken from the URL as is.
+ * Members, back from the create page: who was added (or asked to join: `asked`) and whether
+ * they were emailed, which the page words itself (`addedNotice`); never a text taken from
+ * the URL as is.
  */
 export function membersAddedHref(membersPath: string, created: CreatedPerson): string {
   const query = new URLSearchParams({ added: created.user.email, mailed: created.emailSent ? '1' : '0' });
+  if (created.pending) query.set('asked', '1');
   return `${membersPath}?${query}`;
 }
 
-/** The notice Members shows for `?added=<email>&mailed=1|0`; null without one. */
+/** The notice Members shows for `?added=<email>&mailed=1|0[&asked=1]`; null without one. */
 export function addedNotice(params: { get(name: string): string | null }): string | null {
   const email = params.get('added')?.trim();
   if (!email || !looksLikeEmail(email)) return null;
   const mailed = params.get('mailed') === '1';
+  if (params.get('asked') === '1') return askedMessage(email, 'this workspace', mailed);
   return mailed
     ? `${email} was added to this workspace. They were emailed a link to sign in.`
     : `${email} was added to this workspace. No email could be sent: tell them to sign in using this email.`;
@@ -329,7 +346,10 @@ const post = (body?: unknown): RequestInit =>
 
 export type PeopleApi = {
   candidates: (workspaceId: string, q: string, signal?: AbortSignal) => Promise<MemberCandidate[]>;
-  addMember: (workspaceId: string, add: WorkspaceAdd) => Promise<{ member: Record<string, unknown>; emailSent: boolean }>;
+  addMember: (
+    workspaceId: string,
+    add: WorkspaceAdd
+  ) => Promise<{ member: Record<string, unknown> | null; emailSent: boolean; pending: boolean }>;
   createInWorkspace: (workspaceId: string, create: WorkspaceCreate) => Promise<CreatedPerson>;
   createInOrganization: (organizationId: string, create: OrganizationCreate) => Promise<CreatedPerson>;
   resendWorkspace: (workspaceId: string, userId: string) => Promise<boolean>;
@@ -382,11 +402,11 @@ export function createPeopleApi(fetcher: Fetcher = defaultFetcher): PeopleApi {
       return Array.isArray(data.items) ? data.items.map((c) => ({ ...c, status: memberStatus(c.status) })) : [];
     },
     async addMember(workspaceId, add) {
-      const data = await json<{ member: Record<string, unknown>; sign_in_email_sent?: boolean }>(
+      const data = await json<{ member: Record<string, unknown> | null; sign_in_email_sent?: boolean; status?: string }>(
         await fetcher(ws(workspaceId), post(addMemberBody(add))),
         'Failed to add the member'
       );
-      return { member: data.member, emailSent: data.sign_in_email_sent === true };
+      return { member: data.member, emailSent: data.sign_in_email_sent === true, pending: data.status === 'pending' };
     },
     async createInWorkspace(workspaceId, create) {
       const data = await json<unknown>(

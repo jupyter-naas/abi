@@ -12,7 +12,7 @@ import { createUserPrefill, createdMessage, membersAddedHref } from '@/lib/peopl
 /**
  * Create user (Workspace settings › Members › New): the form Organization settings › Users ›
  * New uses, with the workspace's organization shown read-only and this workspace joined: their
- * level (in all their workspaces), the workspace admin toggle and capability groups (#1589). A
+ * level (in all their workspaces of the organization), the workspace admin toggle and capability groups (#1589). A
  * workspace admin makes nobody an org admin. Opened from Add people's "Create user '<text>'",
  * prefilled from `?email=` or `?name=`.
  */

@@ -444,6 +444,19 @@ async def _prepare_iam() -> None:
                 except Exception:  # noqa: BLE001 - retried at the next start
                     await db.rollback()
                     log.exception("The access move did not run: the next start retries it")
+                # Then each organization's levels (#905): the platform's level groups
+                # of before become the models' groups, their people moved into the
+                # level groups of their organizations.
+                try:
+                    from naas_abi.apps.nexus.apps.api.app.services.iam import org_levels
+
+                    await org_levels.migrate(db)
+                except Exception:  # noqa: BLE001 - retried at the next start
+                    await db.rollback()
+                    log.exception(
+                        "The levels were not moved into each organization: the next start "
+                        "retries it"
+                    )
                 # The agents a workspace had turned off, of modules loaded since.
                 try:
                     await policy_tree.deny_deferred_agents(db)

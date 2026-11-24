@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import Collection, Mapping
 from datetime import datetime
 
 from naas_abi.apps.nexus.apps.api.app.models import (
+    MembershipInvitationModel,
     OrganizationDomainModel,
     OrganizationModel,
     ProvisionedIdentityModel,
@@ -17,10 +19,14 @@ from naas_abi.apps.nexus.apps.api.app.services.organizations.adapters.secondary.
 )
 from naas_abi.apps.nexus.apps.api.app.services.people.port import (
     EmailTakenError,
+    Grant,
+    InvitationStatus,
     NewUser,
+    PendingInvitation,
     PeopleStorePort,
     PlatformUser,
     UserStatus,
+    WorkspaceAccess,
 )
 from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
@@ -36,6 +42,55 @@ def _user(row: UserModel) -> PlatformUser:
         # A value no release writes reads as the default (``active``).
         status=UserStatus(status) if status in UserStatus._value2member_map_ else UserStatus.ACTIVE,
         provider=str(row.idp_provider) if row.idp_provider is not None else None,
+    )
+
+
+def grant_to_json(grant: Grant) -> str:
+    return json.dumps(
+        {
+            "organization_id": grant.organization_id,
+            "level": grant.level,
+            "org_admin": grant.org_admin,
+            "workspaces": [{"id": w.id, "admin": w.admin} for w in grant.workspaces],
+            "capabilities": list(grant.capabilities),
+        },
+        sort_keys=True,
+    )
+
+
+def grant_from_json(raw: str) -> Grant:
+    data = json.loads(raw or "{}")
+    level = data.get("level")
+    return Grant(
+        organization_id=data.get("organization_id"),
+        level=level if level in ("viewer", "member") else None,
+        org_admin=bool(data.get("org_admin")),
+        workspaces=tuple(
+            WorkspaceAccess(str(w["id"]), bool(w.get("admin"))) for w in data.get("workspaces", [])
+        ),
+        capabilities=tuple(str(c) for c in data.get("capabilities", [])),
+    )
+
+
+def _invitation(row: MembershipInvitationModel) -> PendingInvitation:
+    status = str(row.status or "")
+    try:
+        profile = json.loads(row.profile) if row.profile else {}
+    except ValueError:
+        profile = {}
+    return PendingInvitation(
+        id=str(row.id),
+        user_id=str(row.user_id),
+        top=str(row.top),
+        grant=grant_from_json(str(row.grant_json)),
+        invited_by=str(row.invited_by) if row.invited_by else None,
+        status=(
+            InvitationStatus(status)
+            if status in InvitationStatus._value2member_map_
+            else InvitationStatus.DECLINED
+        ),
+        created_at=row.created_at,
+        profile={str(k): str(v) for k, v in profile.items() if v is not None},
     )
 
 
@@ -203,6 +258,62 @@ class PeopleSecondaryAdapterPostgres(PeopleStorePort):
             else None
         )
         return org_name, ws_name
+
+    async def offer(self, invitation: PendingInvitation, *, now: datetime) -> PendingInvitation:
+        await self.db.execute(
+            update(MembershipInvitationModel)
+            .where(
+                MembershipInvitationModel.user_id == invitation.user_id,
+                MembershipInvitationModel.top == invitation.top,
+                MembershipInvitationModel.status == InvitationStatus.PENDING.value,
+            )
+            .values(status=InvitationStatus.REPLACED.value, decided_at=now, updated_at=now)
+            .execution_options(synchronize_session=False)
+        )
+        grant = invitation.grant
+        model = MembershipInvitationModel(
+            id=invitation.id,
+            user_id=invitation.user_id,
+            top=invitation.top,
+            organization_id=grant.organization_id,
+            workspace_id=grant.workspaces[0].id if grant.workspaces else None,
+            grant_json=grant_to_json(grant),
+            profile=json.dumps(dict(invitation.profile)) if invitation.profile else None,
+            invited_by=invitation.invited_by,
+            status=InvitationStatus.PENDING.value,
+            created_at=now,
+            updated_at=now,
+        )
+        self.db.add(model)
+        await self.db.flush()
+        return _invitation(model)
+
+    async def invitation(self, invitation_id: str) -> PendingInvitation | None:
+        row = await self.db.get(MembershipInvitationModel, invitation_id)
+        return _invitation(row) if row is not None else None
+
+    async def invitations_of(self, user_id: str) -> list[PendingInvitation]:
+        rows = await self.db.execute(
+            select(MembershipInvitationModel)
+            .where(
+                MembershipInvitationModel.user_id == user_id,
+                MembershipInvitationModel.status == InvitationStatus.PENDING.value,
+            )
+            .order_by(MembershipInvitationModel.created_at.desc(), MembershipInvitationModel.id)
+        )
+        return [_invitation(row) for row in rows.scalars()]
+
+    async def decide(self, invitation_id: str, status: InvitationStatus, *, now: datetime) -> bool:
+        result = await self.db.execute(
+            update(MembershipInvitationModel)
+            .where(
+                MembershipInvitationModel.id == invitation_id,
+                MembershipInvitationModel.status == InvitationStatus.PENDING.value,
+            )
+            .values(status=status.value, decided_at=now, updated_at=now)
+            .execution_options(synchronize_session=False)
+        )
+        return bool(result.rowcount)  # type: ignore[attr-defined]
 
     async def commit(self) -> None:
         await self.db.commit()

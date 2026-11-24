@@ -41,11 +41,13 @@ from naas_abi.apps.nexus.apps.api.app.services.people.port import (
     LastOrgAdminError,
     Level,
     NoProviderError,
+    PendingInvitation,
     PlatformUser,
     ProviderInfo,
     ProvisioningFailedError,
     ProvisioningRefused,
     RetiredIdentityError,
+    UnknownInvitationError,
     UnknownUserError,
     UserStatus,
     WorkspaceAccess,
@@ -106,7 +108,13 @@ class PeopleServicePort(Protocol):
     async def add_existing(self, *, user_id: str, grant: Grant, by: Any) -> AddedUser: ...
 
     async def set_level(
-        self, *, user_id: str, level: str, by: Any, where: Sequence[str] = ()
+        self,
+        *,
+        user_id: str,
+        level: str,
+        by: Any,
+        container: str,
+        where: Sequence[str] = (),
     ) -> Level | None: ...
 
     async def set_workspace_admin(
@@ -138,6 +146,12 @@ class PeopleServicePort(Protocol):
 
     async def activate(self, user_id: str) -> None: ...
 
+    async def invitations(self, *, by: Any) -> list[PendingInvitation]: ...
+
+    async def accept(self, *, invitation_id: str, by: Any) -> PendingInvitation: ...
+
+    async def decline(self, *, invitation_id: str, by: Any) -> PendingInvitation: ...
+
 
 def build_people_service(db: AsyncSession) -> PeopleServicePort:
     """The people service over ``db`` (the runtime installed: ``configure``)."""
@@ -155,6 +169,7 @@ _HTTP_STATUS_OF: tuple[tuple[type[BaseException], int], ...] = (
     (RetiredIdentityError, 409),
     (EmailTakenError, 409),
     (UnknownUserError, 404),
+    (UnknownInvitationError, 404),
     (InvalidPolicyError, 400),
     (NoProviderError, 422),
     (ProvisioningFailedError, 502),
@@ -292,8 +307,26 @@ def provider_view(provider: ProviderInfo | None) -> dict[str, object] | None:
 
 def added_result(result: CreateOrLinkResult, member: BaseModel | None) -> dict[str, object]:
     """What the invite routes answer, the same whether the account was created or
-    linked: nothing tells one from the other (``created`` stays internal)."""
+    linked: nothing tells one from the other (``created`` stays internal). Someone who
+    signed in before and does not belong to the organization is asked first (#905):
+    ``status`` is ``pending``, no member yet, and ``invitation`` names the invitation
+    waiting for their consent."""
     user = result.user
+    if result.pending is not None:
+        return {
+            "status": "pending",
+            "user": {
+                "id": user.id,
+                "email": user.email,
+                "name": user.name,
+                "status": people_status(user.status),
+            },
+            "member": None,
+            "invitation": {"id": result.pending.id, "status": result.pending.status.value},
+            "provider": provider_view(result.provider),
+            "sign_in_email_sent": result.sign_in_email_sent,
+            "warning": None,
+        }
     return {
         "status": "added",
         "user": {

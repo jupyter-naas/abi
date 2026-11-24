@@ -1,6 +1,6 @@
 // Add people (Workspace settings › Members): the pure part of the search box. What the
 // listbox offers for a text, which option the keyboard moves to, and what a pick gives: the
-// person joins the workspace, at a level (in all their workspaces), admin of it or not, and in
+// person joins the workspace, at a level (in all their workspaces of the organization), admin of it or not, and in
 // the capability groups picked (#1589).
 
 import {

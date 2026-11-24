@@ -23,9 +23,11 @@ from naas_abi.apps.nexus.apps.api.app.services.people.port import (
     Grant,
     GrantNotHeldError,
     IdentityGateway,
+    InvitationStatus,
     LastOrgAdminError,
     NewUser,
     NoProviderError,
+    PendingInvitation,
     PeopleMailer,
     PeopleStorePort,
     Placement,
@@ -35,6 +37,7 @@ from naas_abi.apps.nexus.apps.api.app.services.people.port import (
     ProvisioningFailedError,
     ProvisioningRefused,
     Seat,
+    UnknownInvitationError,
     UnknownUserError,
     UserStatus,
     WorkspaceAccess,
@@ -61,6 +64,7 @@ class Store(PeopleStorePort):
         self.profiles: dict[tuple[str, str], dict[str, str]] = {}
         self.taken_on_add: str | None = None
         self.log: list[str] = []
+        self.invitations: dict[str, PendingInvitation] = {}
 
     async def get(self, user_id):
         return self.rows.get(user_id)
@@ -116,6 +120,34 @@ class Store(PeopleStorePort):
             {"org-1": "Acme"}.get(organization_id or ""),
             {"ws-1": "Research", "ws-2": "Sales"}.get(workspace_id or ""),
         )
+
+    async def offer(self, invitation, *, now):
+        for found in list(self.invitations.values()):
+            if (found.user_id, found.top, found.status) == (
+                invitation.user_id,
+                invitation.top,
+                InvitationStatus.PENDING,
+            ):
+                self.invitations[found.id] = replace(found, status=InvitationStatus.REPLACED)
+        self.invitations[invitation.id] = invitation
+        return invitation
+
+    async def invitation(self, invitation_id):
+        return self.invitations.get(invitation_id)
+
+    async def invitations_of(self, user_id):
+        return [
+            i
+            for i in reversed(self.invitations.values())
+            if i.user_id == user_id and i.status == InvitationStatus.PENDING
+        ]
+
+    async def decide(self, invitation_id, status, *, now):
+        found = self.invitations.get(invitation_id)
+        if found is None or found.status != InvitationStatus.PENDING:
+            return False
+        self.invitations[invitation_id] = replace(found, status=status)
+        return True
 
     async def commit(self):
         self.rows.update(self.uncommitted)
@@ -209,8 +241,11 @@ class Access(AccessGateway):
     async def held(self, user_id, seats):
         return {s for s in seats if s in self.seats.get(user_id, set())}
 
-    async def level_of(self, user_id):
+    async def level_of(self, user_id, container):
         return self.levels.get(user_id)
+
+    async def belongs(self, user_id, container):
+        return bool(self.seats.get(user_id)) or user_id in self.levels
 
     async def join(self, user_id, seat, *, by, level):
         if self.fail_join is not None and seat.kind != MEMBERSHIP:
@@ -240,7 +275,7 @@ class Access(AccessGateway):
                 if not any(seat in s for u, s in self.seats.items() if u != user_id):
                     raise LastOrgAdminError(seat.container)
 
-    async def set_level(self, user_id, level, *, by, where=()):
+    async def set_level(self, user_id, level, *, container, by, where=()):
         if by is not None and by not in self.level_changers:
             raise GrantNotHeldError(f"{by} may not change a level")
         before = self.levels.get(user_id)
@@ -248,7 +283,7 @@ class Access(AccessGateway):
         self.audit.append(("level", user_id, level, by))
         return before
 
-    async def clear_level(self, user_id):
+    async def clear_level(self, user_id, container):
         self.levels.pop(user_id, None)
 
     async def capability_groups(self, organization_id):
@@ -276,6 +311,7 @@ class Mailer(PeopleMailer):
     def __init__(self) -> None:
         self.invitations: list[tuple[str, str, Placement, bool]] = []
         self.notices: list[tuple[str, Placement]] = []
+        self.asked: list[tuple[str, Placement]] = []
 
     async def invitation(self, *, to_email, provider, inviter_name, placement, account_made):
         self.invitations.append((to_email, provider.name, placement, account_made))
@@ -283,6 +319,10 @@ class Mailer(PeopleMailer):
 
     async def added(self, *, to_email, inviter_name, placement):
         self.notices.append((to_email, placement))
+        return True
+
+    async def asked_to_join(self, *, to_email, inviter_name, placement):
+        self.asked.append((to_email, placement))
         return True
 
 
@@ -499,10 +539,12 @@ async def test_a_workspace_already_joined_is_already_member(world):
 
 @pytest.mark.asyncio
 async def test_a_row_made_meanwhile_is_linked(world):
+    """A sign-in made the row meanwhile: that person is linked, never duplicated; they
+    signed in and are not of the organization, so they are asked first (#905)."""
     world.store.taken_on_add = "raced"
     result = await _create(world)
     assert result.user.id == "raced" and not result.created
-    assert world.access.seats["raced"] == {Seat(WS_SCOPE, MEMBERSHIP)}
+    assert result.pending is not None and "raced" not in world.access.seats
     assert world.idp.deleted == []  # the provider's account is that person's
     # ABI made it, whoever's row it is bound to: recorded as ABI's.
     assert world.store.provisioned == {("builtin", "sub-bob")}
@@ -521,7 +563,8 @@ async def test_someone_who_signed_in_under_another_email_is_linked_not_duplicate
 
     assert result.user.id == "usr_sub-bob" and not result.created
     assert list(world.store.rows) == ["usr_sub-bob"]
-    assert world.access.seats["usr_sub-bob"] == {Seat(WS_SCOPE, MEMBERSHIP)}
+    # Signed in, not of the organization: asked first (#905), given nothing yet.
+    assert result.pending is not None and "usr_sub-bob" not in world.access.seats
     assert world.idp.deleted == []
     # A workspace grant alone never rewrites an existing person's organization profile.
     assert world.store.profiles == {}
@@ -543,6 +586,7 @@ async def test_a_workspace_admin_linking_someone_leaves_their_org_profile_alone(
 @pytest.mark.asyncio
 async def test_an_org_grant_on_a_link_writes_the_profile(world):
     _active(world, "alice")
+    world.access.seats["alice"] = {Seat(WS2_SCOPE, MEMBERSHIP)}  # of the organization
     await _create(
         world,
         email="alice@example.com",
@@ -598,8 +642,12 @@ async def test_a_platform_invitation_is_made_on_the_inviters_own_right(world):
 @pytest.mark.asyncio
 async def test_add_existing_joins_and_tells_them(world):
     _active(world, "carl")
+    world.access.seats["carl"] = {Seat(WS2_SCOPE, MEMBERSHIP)}  # of the organization
     user = await world.service.add_existing(user_id="carl", grant=WS, by=ADMIN)
-    assert user.id == "carl" and world.access.seats["carl"] == {Seat(WS_SCOPE, MEMBERSHIP)}
+    assert user.id == "carl" and world.access.seats["carl"] == {
+        Seat(WS2_SCOPE, MEMBERSHIP),
+        Seat(WS_SCOPE, MEMBERSHIP),
+    }
     assert len(world.mailer.notices) == 1
     assert isinstance(user, PlatformUser) and user.sign_in_email_sent is True
 
@@ -619,7 +667,9 @@ async def test_a_workspace_admin_of_one_of_their_workspaces_changes_a_level_audi
     world.access.levels["carl"] = "viewer"
     wsadmin = SimpleNamespace(id="wsadmin", name="W")
 
-    before = await world.service.set_level(user_id="carl", level="member", by=wsadmin)
+    before = await world.service.set_level(
+        user_id="carl", level="member", by=wsadmin, container=WS_SCOPE
+    )
 
     assert before == "viewer" and world.access.levels["carl"] == "member"
     assert world.access.audit[-1] == ("level", "carl", "member", "wsadmin")
@@ -631,13 +681,16 @@ async def test_a_plain_member_may_not_change_a_level(world):
     world.access.levels["carl"] = "viewer"
     with pytest.raises(GrantNotHeldError):
         await world.service.set_level(
-            user_id="carl", level="member", by=SimpleNamespace(id="member", name="M")
+            user_id="carl",
+            level="member",
+            by=SimpleNamespace(id="member", name="M"),
+            container=WS_SCOPE,
         )
     assert world.access.levels["carl"] == "viewer"
     with pytest.raises(ValueError):
-        await world.service.set_level(user_id="carl", level="owner", by=ADMIN)
+        await world.service.set_level(user_id="carl", level="owner", by=ADMIN, container=WS_SCOPE)
     with pytest.raises(UnknownUserError):
-        await world.service.set_level(user_id="ghost", level="member", by=ADMIN)
+        await world.service.set_level(user_id="ghost", level="member", by=ADMIN, container=WS_SCOPE)
 
 
 @pytest.mark.asyncio
@@ -798,6 +851,7 @@ async def test_add_existing_says_when_the_notice_could_not_be_sent(world):
 
     world.mailer.added = down
     _active(world, "carl")
+    world.access.levels["carl"] = "member"  # of the organization already
     user = await world.service.add_existing(user_id="carl", grant=WS, by=ADMIN)
     assert world.access.seats["carl"] == {Seat(WS_SCOPE, MEMBERSHIP)}
     assert user.sign_in_email_sent is False
@@ -825,7 +879,8 @@ async def test_creating_and_linking_both_name_the_provider_they_sign_in_with(wor
         "erin", "erin@example.com", "Erin", UserStatus.ACTIVE, "gone"
     )
     gone = await _create(world, email="erin@example.com")
-    assert gone.provider is None and Seat(WS_SCOPE, MEMBERSHIP) in world.access.seats["erin"]
+    # Asked first (#905): the answer names no provider it cannot name either way.
+    assert gone.provider is None and gone.pending is not None
 
 
 @pytest.mark.asyncio
@@ -841,3 +896,115 @@ async def test_an_unknown_provider_is_refused_whether_the_email_has_an_account_o
         with pytest.raises(NoProviderError):
             await _create(world, email=email, provider="nope")
     assert world.access.seats.get("carl") is None
+
+
+# -- consent before an existing account joins an organization (#905) ---------------------
+
+
+async def _asked(world, user_id="carl", grant=None, **kwargs):
+    _active(world, user_id)
+    return await _create(
+        world,
+        email=f"{user_id}@example.com",
+        grant=grant or Grant("org-1", level="member", workspaces=(WorkspaceAccess("ws-1"),)),
+        **kwargs,
+    )
+
+
+@pytest.mark.asyncio
+async def test_an_existing_account_outside_the_organization_is_asked_and_given_nothing(world):
+    """Carl signed in before and works in no workspace of org-1: the invitation is
+    checked as the inviting person, then waits for him. No seat, no level, no profile;
+    the mail asks him to answer it, it does not say he was added."""
+    result = await _asked(world, organization_id="org-1", profile={"job_title": "Spy"})
+
+    assert result.user.id == "carl" and not result.created
+    assert result.pending is not None and result.pending.status == InvitationStatus.PENDING
+    assert result.pending.top == ORG_SCOPE and result.pending.invited_by == "admin"
+    assert "carl" not in world.access.seats and "carl" not in world.access.levels
+    assert world.access.audit == [] and world.store.profiles == {}
+    assert [to for to, _ in world.mailer.asked] == ["carl@example.com"]
+    assert world.mailer.notices == [] and world.mailer.invitations == []
+    assert [i.id for i in await world.service.invitations(by=SimpleNamespace(id="carl"))] == [
+        result.pending.id
+    ]
+
+
+@pytest.mark.asyncio
+async def test_an_invitation_the_inviting_person_may_not_give_is_refused_before_it_waits(world):
+    with pytest.raises(GrantNotHeldError):
+        await _asked(world, grant=ORG, by=SimpleNamespace(id="wsadmin", name="W"))
+    assert world.store.invitations == {} and world.mailer.asked == []
+
+
+@pytest.mark.asyncio
+async def test_accepting_applies_the_grant_as_the_inviting_person(world):
+    result = await _asked(world, grant=ORG, organization_id="org-1", profile={"job_title": "CFO"})
+    carl = SimpleNamespace(id="carl", name="Carl")
+
+    accepted = await world.service.accept(invitation_id=result.pending.id, by=carl)
+
+    assert accepted.id == result.pending.id
+    assert world.access.seats["carl"] == {Seat(ORG_SCOPE, MEMBERSHIP), Seat(ORG_SCOPE, ADMINS)}
+    assert {(kind, by) for kind, user, _what, by in world.access.audit} == {("join", "admin")}
+    assert world.store.profiles == {("org-1", "carl"): {"job_title": "CFO"}}
+    assert world.store.invitations[accepted.id].status == InvitationStatus.ACCEPTED
+    assert await world.service.invitations(by=carl) == []
+    with pytest.raises(UnknownInvitationError):  # answered once
+        await world.service.accept(invitation_id=accepted.id, by=carl)
+
+
+@pytest.mark.asyncio
+async def test_only_the_invited_person_answers_and_a_decline_gives_nothing(world):
+    result = await _asked(world)
+    for stranger in ("admin", "dan"):
+        with pytest.raises(UnknownInvitationError):
+            await world.service.accept(
+                invitation_id=result.pending.id, by=SimpleNamespace(id=stranger, name="S")
+            )
+    await world.service.decline(invitation_id=result.pending.id, by=SimpleNamespace(id="carl"))
+    assert world.store.invitations[result.pending.id].status == InvitationStatus.DECLINED
+    assert "carl" not in world.access.seats and "carl" not in world.access.levels
+    with pytest.raises(UnknownInvitationError):
+        await world.service.accept(
+            invitation_id=result.pending.id, by=SimpleNamespace(id="carl", name="Carl")
+        )
+
+
+@pytest.mark.asyncio
+async def test_an_inviting_person_who_lost_the_right_cannot_be_accepted_through(world):
+    result = await _asked(world)
+    world.access.may["admin"] = set()
+    world.access.level_changers.discard("admin")
+    with pytest.raises(GrantNotHeldError):
+        await world.service.accept(
+            invitation_id=result.pending.id, by=SimpleNamespace(id="carl", name="Carl")
+        )
+    assert "carl" not in world.access.seats
+    assert world.store.invitations[result.pending.id].status == InvitationStatus.PENDING
+
+
+@pytest.mark.asyncio
+async def test_inviting_again_replaces_the_pending_invitation(world):
+    first = await _asked(world)
+    second = await _asked(world, grant=ORG)
+    assert world.store.invitations[first.pending.id].status == InvitationStatus.REPLACED
+    pending = await world.service.invitations(by=SimpleNamespace(id="carl"))
+    assert [i.id for i in pending] == [second.pending.id]
+
+
+@pytest.mark.asyncio
+async def test_add_existing_asks_someone_not_of_the_organization_too(world):
+    _active(world, "carl")
+    user = await world.service.add_existing(user_id="carl", grant=WS, by=ADMIN)
+    assert user.pending is not None and "carl" not in world.access.seats
+    assert world.mailer.notices == [] and len(world.mailer.asked) == 1
+
+
+@pytest.mark.asyncio
+async def test_someone_who_never_signed_in_is_given_the_grant_as_before(world):
+    world.store.rows["dan"] = PlatformUser(
+        "dan", "dan@example.com", "Dan", UserStatus.INVITED, "builtin"
+    )
+    result = await _create(world, email="dan@example.com")
+    assert result.pending is None and world.access.seats["dan"] == {Seat(WS_SCOPE, MEMBERSHIP)}

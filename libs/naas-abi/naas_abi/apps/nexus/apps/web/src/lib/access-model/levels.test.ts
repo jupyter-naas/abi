@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   CAPABILITY_GROUPS,
   LEVEL_POLICIES,
+  GROUP_KIND_LABELS,
   groupKind,
   groupRank,
   levelPolicyOf,
@@ -67,11 +68,22 @@ describe('what a group is', () => {
     expect(groupKind(group('Members', { owner_scope: W }))).toBe('custom');
   });
 
+  it("reads an organization's own level groups and the platform's models groups (#905)", () => {
+    // A level is an organization's: its "Members" and "Viewers" are owned by it.
+    expect(groupKind(group('Members', { owner_scope: O }))).toBe('level');
+    expect(groupKind(group('Viewers', { owner_scope: O }))).toBe('level');
+    // The platform's groups of before hold the models of each level only.
+    expect(groupKind(group('Member models'))).toBe('models');
+    expect(groupKind(group('Viewer models'))).toBe('models');
+    expect(GROUP_KIND_LABELS.models).toBe('Level models');
+  });
+
   it('ranks the model groups before custom ones: platform admins, levels, admins, workspaces, people, capabilities', () => {
-    const kinds = ['custom', 'capability', 'people', 'workspace', 'workspace-admins', 'org-admins', 'level', 'platform-admins'] as const;
+    const kinds = ['custom', 'capability', 'people', 'workspace', 'workspace-admins', 'org-admins', 'models', 'level', 'platform-admins'] as const;
     expect([...kinds].sort((a, b) => groupRank(a) - groupRank(b))).toEqual([
       'platform-admins',
       'level',
+      'models',
       'org-admins',
       'workspace-admins',
       'workspace',

@@ -153,7 +153,7 @@ function Members() {
     }
   };
 
-  // A level is the person's, in all their workspaces; the admin toggle is this workspace's
+  // A level is the person's in the organization, in all their workspaces of it; the admin toggle is this workspace's
   // ("<W> admins"). IAM decides: a workspace's admins may change the level of its people.
   const handleChange = async (member: Member, change: { level?: Level; admin?: boolean }) => {
     if (!canManage) return;
