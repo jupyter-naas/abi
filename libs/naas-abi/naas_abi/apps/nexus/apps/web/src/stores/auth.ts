@@ -71,6 +71,7 @@ const CSRF_HEADER = 'X-CSRF-Token';
 const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 
 import { getApiUrl } from '@/lib/config';
+import { isApiUrl } from '@/lib/api-origin';
 import {
   SETTINGS_CACHE_HEADER,
   fetchWithSettingsCacheFallback,
@@ -388,6 +389,14 @@ export interface AuthFetchPolicy {
  * On a 401 the session is re-read once before giving up and signing out.
  */
 export async function authFetch(url: string, options: RequestInit = {}, policy: AuthFetchPolicy = {}): Promise<Response> {
+  // The session and its CSRF token go to the API alone: any other URL gets a
+  // plain request, whose answer never re-reads or ends the session.
+  const target = url.startsWith('http') ? url : `${getApiUrl()}${url}`;
+  if (!isApiUrl(target, getApiUrl())) {
+    const headers = new Headers(options.headers);
+    headers.delete(CSRF_HEADER);
+    return fetch(target, { ...options, headers, credentials: 'omit' });
+  }
   if (typeof window !== 'undefined') {
     identifyPermissions();
     const apiBase = getApiUrl();
