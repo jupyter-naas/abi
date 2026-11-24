@@ -92,9 +92,11 @@ from naas_abi_core.services.agent.thread_owner_stores import (
     PostgresThreadOwners,
 )
 from naas_abi_core.services.agent.thread_owners import (
+    CLAIM_RACE_MESSAGE,
     FOREIGN_THREAD_MESSAGE,
     NO_CALLER_MESSAGE,
     NoMemoryCaller,
+    ThreadClaimRace,
     ThreadNotOwned,
     memory_config,
 )
@@ -183,6 +185,8 @@ def _friendly_model_invoke_error(exc: BaseException) -> str:
     """One-line human error. Never dump raw provider JSON into the chat bubble."""
     if isinstance(exc, NoMemoryCaller):
         return NO_CALLER_MESSAGE
+    if isinstance(exc, ThreadClaimRace):
+        return CLAIM_RACE_MESSAGE
     if isinstance(exc, ThreadNotOwned):
         return str(exc) or THREAD_NOT_OWNED_MESSAGE
     text = str(exc or "").strip()
@@ -553,18 +557,32 @@ def create_checkpointer() -> BaseCheckpointSaver:
                     )
                 logger.error("Falling back to in-memory checkpointer")
 
-        # Fallback to in-memory checkpointer
-        return _in_memory_checkpointer()
+        # Fallback to in-memory checkpointer. POSTGRES_URL names memory every
+        # caller of this process shares: none for a call for nobody here either.
+        return _in_memory_checkpointer(anonymous=False)
     else:
         # logger.debug(
         #     "Using in-memory checkpointer (set POSTGRES_URL for persistent memory)"
         # )
-        return _in_memory_checkpointer()
+        return _in_memory_checkpointer(anonymous=True)
 
 
-def _in_memory_checkpointer() -> BaseCheckpointSaver:
-    """This process's own memory, each thread bound to its owner."""
-    return OwnerBoundSaver(MemorySaver(), InMemoryThreadOwners(), anonymous=True)
+def _in_memory_checkpointer(*, anonymous: bool) -> BaseCheckpointSaver:
+    """This process's own memory, each thread bound to its owner. ``anonymous``:
+    keep memory for a call for nobody (a standalone script's)."""
+    return OwnerBoundSaver(MemorySaver(), InMemoryThreadOwners(), anonymous=anonymous)
+
+
+def shared_postgres_checkpointer() -> BaseCheckpointSaver | None:
+    """The agents' shared ``POSTGRES_URL`` memory, if it was built: never
+    connects (``create_checkpointer`` does). None when ``POSTGRES_URL`` is unset,
+    changed, or was unreachable when it was asked for."""
+    with _shared_checkpointer_lock:
+        if _shared_checkpointer is not None and _shared_checkpointer_url == os.getenv(
+            "POSTGRES_URL"
+        ):
+            return _shared_checkpointer
+    return None
 
 
 class AgentSharedState:
@@ -3296,6 +3314,11 @@ Reformat the input into clean, readable Markdown. Preserve all meaning and detai
 
                 # Another principal's thread: refused, not a server error.
                 raise HTTPException(status_code=403, detail=str(exc)) from exc
+            except ThreadClaimRace as exc:
+                from fastapi import HTTPException
+
+                # Released while claiming: a retry settles it.
+                raise HTTPException(status_code=409, detail=str(exc)) from exc
 
         @router.post(
             f"/{route_name}/stream-completion" if route_name else "/stream-completion",

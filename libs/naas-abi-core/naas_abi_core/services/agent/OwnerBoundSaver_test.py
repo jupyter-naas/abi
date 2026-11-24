@@ -321,8 +321,8 @@ def test_adopting_a_new_thread_claims_it(memory):
         put(saver, "new", "first")
 
 
-def test_adopting_outside_an_engine_uses_the_standalone_memory(monkeypatch):
-    # Without POSTGRES_URL, a process's own in-memory memory: nothing to adopt.
+def test_adopting_without_shared_memory_does_nothing(monkeypatch):
+    # No engine, no POSTGRES_URL: a process's own in-memory memory, nothing to adopt.
     monkeypatch.delenv("POSTGRES_URL", raising=False)
     with with_agent_checkpointer_override(None):
         adopt_agent_thread("anything", datetime.now(UTC))
@@ -489,5 +489,24 @@ def test_writes_alone_never_open_an_old_checkpoint(memory):
         saver.put_writes({"configurable": configurable}, [("messages", "x")], "task")
         assert memory.owners.get("1") is not None
         assert saver.get_tuple({"configurable": configurable}) is None
+        assert saver.get_tuple({"configurable": memory_config("1")}) is None
+        assert list(saver.list({"configurable": memory_config("1")})) == []
+
+
+def test_a_small_unstored_checkpoint_id_never_becomes_the_floor(memory):
+    """Not stored does not mean new: a floor below what is stored would show it.
+    No entry point passes a client checkpoint id today; the rule holds anyway."""
+    before_owners(memory, "1", "the shared default's secret")
+    saver = memory.bound()
+    with acting_for("mallory"):
+        small = "00000000-0000-6000-8000-000000000000"
+        configurable = {
+            **memory_config("1"),
+            "checkpoint_ns": "",
+            "checkpoint_id": small,
+        }
+        saver.put_writes({"configurable": configurable}, [("messages", "x")], "task")
+        record = memory.owners.get("1")
+        assert record is not None and record.floor is not None and record.floor > small
         assert saver.get_tuple({"configurable": memory_config("1")}) is None
         assert list(saver.list({"configurable": memory_config("1")})) == []

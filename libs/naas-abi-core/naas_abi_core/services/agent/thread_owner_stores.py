@@ -17,7 +17,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from naas_abi_core.services.agent.thread_owners import (
-    ThreadNotOwned,
+    ThreadClaimRace,
     ThreadOwner,
     ThreadOwnersPort,
     as_utc,
@@ -35,7 +35,6 @@ THREAD_OWNERS = "agent_thread_owners"
 # The document of the scope's start, in the owners collection: thread keys are
 # SHA-256 digests, so this key is never a thread's.
 _SINCE_KEY = "owners-since"
-_CHANGED = "The owner of this conversation's memory changed while claiming it: retry"
 
 
 class InMemoryThreadOwners(ThreadOwnersPort):
@@ -119,7 +118,7 @@ class DocumentThreadOwners(ThreadOwnersPort):
                     return held
                 continue
             return owner
-        raise ThreadNotOwned(_CHANGED)
+        raise ThreadClaimRace()
 
     def release(self, thread_id: str) -> None:
         try:
@@ -242,7 +241,7 @@ class PostgresThreadOwners(ThreadOwnersPort):
             held = self.get(thread_id)
             if held is not None:
                 return held
-        raise ThreadNotOwned(_CHANGED)
+        raise ThreadClaimRace()
 
     def release(self, thread_id: str) -> None:
         self._execute(
@@ -261,6 +260,9 @@ class PostgresThreadOwners(ThreadOwnersPort):
         return as_utc(datetime.fromisoformat(str(value)))
 
     def since(self) -> datetime:
+        recorded = self.recorded_since()
+        if recorded is not None:
+            return recorded
         self._execute(
             "INSERT INTO abi_agent_memory_settings (name, value) "
             "VALUES ('owners_since', %s) ON CONFLICT (name) DO NOTHING",

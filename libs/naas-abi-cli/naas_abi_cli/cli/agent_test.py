@@ -244,3 +244,26 @@ def test_prune_memory_on_an_empty_store_reports_nothing(documents):
 
     assert result.exit_code == 0, result.output
     assert json.loads(result.output)["threads"] == 0
+
+
+def test_migrate_memory_dry_run_reports_the_owners_it_would_carry(
+    postgres, documents, monkeypatch
+):
+    """As the job's dry run: the owners of PostgreSQL threads are counted
+    against the documents' (#909), and nothing is written."""
+    from naas_abi_core.services.agent import CheckpointMigration
+    from naas_abi_core.services.agent.thread_owner_stores import InMemoryThreadOwners
+    from naas_abi_core.services.agent.thread_owners import ThreadOwner
+
+    owners = InMemoryThreadOwners()
+    owners.claim("conversation", ThreadOwner("alice"))
+    monkeypatch.setattr(CheckpointMigration, "postgres_owners", lambda source: owners)
+
+    result = invoke()
+    assert result.exit_code == 0, (result.output, repr(result.exception))
+    summary = json.loads(result.output)
+
+    assert summary["mode"] == "dry-run"
+    assert (summary["owners"], summary["owner_conflicts"]) == (1, [])
+    # Nothing written: not even a collection.
+    assert list(documents[0].for_namespace(ENGINE_MEMORY_NAMESPACE).collections()) == []

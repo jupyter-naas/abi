@@ -30,6 +30,7 @@ from langgraph.checkpoint.base import (
     BaseCheckpointSaver,
     CheckpointTuple,
 )
+from naas_abi_core.services.agent.thread_owners import ThreadOwner
 
 if TYPE_CHECKING:
     from naas_abi_core.services.agent.DocumentCheckpointSaver import (
@@ -114,7 +115,11 @@ def migrate_checkpoints(
     (agent memory bound to its owner, services/agent/AGENTS.md): the target's
     start of owners moves back to the source's when that is earlier, and each
     copied thread keeps its owner and floor, before its checkpoints arrive, so
-    no conversation adopts what its owner, or a floor, kept out of reach.
+    no conversation adopts what its owner, or a floor, kept out of reach. A
+    record new on the target starts above what the target already holds under
+    that id (it was nobody's there). A thread the target holds for another
+    owner, or for the same owner with a lower floor, is not copied at all
+    (``owner_conflicts``): its checkpoints would show to who must not see them.
     """
     carry_owners = source_owners is not None and target_owners is not None
     if carry_owners and apply:
@@ -134,14 +139,15 @@ def migrate_checkpoints(
         summary.threads += 1
         summary.checkpoints += len(history)
         summary.writes += sum(len(item.pending_writes or ()) for item in history)
-        if carry_owners:
-            _carry_owner(
-                source_owners,  # type: ignore[arg-type]
-                target_owners,  # type: ignore[arg-type]
-                thread_id,
-                summary,
-                apply=apply,
-            )
+        if carry_owners and not _carry_owner(
+            source_owners,  # type: ignore[arg-type]
+            target_owners,  # type: ignore[arg-type]
+            target,
+            thread_id,
+            summary,
+            apply=apply,
+        ):
+            continue
         if target is not None:
             _copy_thread(target, thread_id, history, summary, apply=apply)
     return summary
@@ -150,19 +156,30 @@ def migrate_checkpoints(
 def _carry_owner(
     source: ThreadOwnersPort,
     target: ThreadOwnersPort,
+    target_saver: DocumentCheckpointSaver | None,
     thread_id: str,
     summary: MigrationSummary,
     *,
     apply: bool,
-) -> None:
+) -> bool:
+    """Carry the thread's owner over; whether its checkpoints may follow."""
     owner = source.get(thread_id)
     if owner is None:
-        return
-    held = target.claim(thread_id, owner) if apply else target.get(thread_id)
-    if held is not None and held != owner:
-        summary.owner_conflicts.append(thread_id)
-        return
-    summary.owners += 1
+        return True  # nobody's on the source: copied as nobody's
+    held = target.get(thread_id)
+    if held is None:
+        wanted = owner
+        newest = target_saver.newest_checkpoint_id(thread_id) if target_saver else None
+        if newest is not None:
+            # Already on the target, nobody's (older documents, schema 1): kept
+            # out of the carried owner's view. "~" sorts after an id's characters.
+            wanted = ThreadOwner(owner.owner, max(owner.floor or "", newest + "~"))
+        held = target.claim(thread_id, wanted) if apply else wanted
+    if held.owner == owner.owner and (held.floor or "") >= (owner.floor or ""):
+        summary.owners += 1
+        return True
+    summary.owner_conflicts.append(thread_id)
+    return False
 
 
 def _diverged(

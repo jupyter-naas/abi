@@ -114,14 +114,21 @@ class OwnerBoundSaver(BaseCheckpointSaver):
             for key in [key for key in self._known if key[1] == thread_id]:
                 del self._known[key]
 
-    def _stored(self, thread_id: str, checkpoint_id: str | None = None) -> bool:
-        """Whether ``inner`` holds any checkpoint of the thread (or that one)."""
-        configurable: dict[str, Any] = {"thread_id": thread_id}
-        if checkpoint_id is not None:
-            configurable["checkpoint_id"] = checkpoint_id
-        history = iter(self.inner.list({"configurable": configurable}, limit=1))
+    def _newest(self, thread_id: str) -> str | None:
+        """The greatest checkpoint id ``inner`` holds for the thread, None when
+        it holds none. A saver that can tell it in one read does
+        (``DocumentCheckpointSaver.newest_checkpoint_id``); any other is read
+        through: once per thread, at its first claim."""
+        newest = getattr(self.inner, "newest_checkpoint_id", None)
+        if callable(newest):
+            found = newest(thread_id)
+            return None if found is None else str(found)
+        history = iter(self.inner.list({"configurable": {"thread_id": thread_id}}))
         try:
-            return next(history, None) is not None
+            return max(
+                (str(item.config["configurable"]["checkpoint_id"]) for item in history),
+                default=None,
+            )
         finally:
             # A PostgresSaver holds its connection's lock while a listing is open.
             close = getattr(history, "close", None)
@@ -141,20 +148,22 @@ class OwnerBoundSaver(BaseCheckpointSaver):
 
         A thread with memory stored before owners is claimed fresh unless
         ``adopt``: from ``writing``, the checkpoint a write stores or attaches
-        to, when it is not stored yet (this run's: its id is newer than anything
-        stored), else from now. Never from a checkpoint already stored: its
-        history would show.
+        to, when its id is greater than every stored one (this run's, just
+        generated), else from now and above everything stored. Never at or
+        below a stored checkpoint: its history would show.
         """
         if principal is None:
             raise NoMemoryCaller()
         record = self._owner(thread_id, run)
         if record is None:
             fresh = None
-            if not adopt and self._stored(thread_id):
-                if writing is None or self._stored(thread_id, writing):
-                    fresh = str(uuid6())
-                else:
+            newest = None if adopt else self._newest(thread_id)
+            if newest is not None:
+                if writing is not None and writing > newest:
                     fresh = writing
+                else:
+                    # "~" sorts after every character of a checkpoint id.
+                    fresh = max(str(uuid6()), newest + "~")
             record = self.owners.claim(thread_id, ThreadOwner(principal, fresh))
             self._remember(thread_id, run, record)
         if record.owner != principal:
@@ -248,9 +257,8 @@ class OwnerBoundSaver(BaseCheckpointSaver):
     ) -> None:
         # LangGraph saves a run's first checkpoint and its first writes on
         # worker threads, in either order: writes that claim first start from
-        # their checkpoint when it is this run's (not stored yet, so newer than
-        # anything stored), and from now when it is one already stored (memory
-        # from before owners: every bound put claims before it stores).
+        # their checkpoint when it is newer than everything stored (this run's,
+        # just generated), else from now, above everything stored.
         self._claim(
             config["configurable"]["thread_id"],
             self._principal(memory_owner(config)),
@@ -265,7 +273,7 @@ class OwnerBoundSaver(BaseCheckpointSaver):
         principal = self._principal(call_subject())
         record = self._owner(thread_id, None)
         if record is None:
-            if self._stored(thread_id):
+            if self._newest(thread_id) is not None:
                 raise ThreadNotOwned(
                     "This conversation's memory predates owners: delete it as maintenance"
                 )

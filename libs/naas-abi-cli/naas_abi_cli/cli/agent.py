@@ -140,20 +140,25 @@ def migrate_memory(
     with _source(origin, source_url, namespace, agent_id) as (source, thread_ids):
         target = None
         target_owners = None
-        if apply:
+        # Who owns each thread goes with it (core services/agent/AGENTS.md); a
+        # dry run reads the target's owners to report what it would carry, and
+        # opens the document service only when there are owners to carry.
+        source_owners = postgres_owners(source)
+        if apply or source_owners is not None:
             documents = _documents(namespace)
-            target = DocumentCheckpointSaver(
-                documents, agent_id=agent_id, legacy_reads=False
-            )
-            target.setup()
-            # Who owns each thread goes with it (core services/agent/AGENTS.md).
             target_owners = DocumentThreadOwners(documents, agent_id=agent_id)
-            target_owners.setup()
+            if apply:
+                target = DocumentCheckpointSaver(
+                    documents, agent_id=agent_id, legacy_reads=False
+                )
+                target.setup()
+                target_owners.setup()
         summary = migrate_checkpoints(
             source,
             target,
             threads=threads or thread_ids,
-            source_owners=postgres_owners(source),
+            apply=apply,
+            source_owners=source_owners,
             target_owners=target_owners,
         )
     report = {

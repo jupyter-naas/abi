@@ -15,6 +15,7 @@ starts, in the caller's context.
 
 from __future__ import annotations
 
+import os
 import uuid
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
@@ -39,6 +40,12 @@ FOREIGN_THREAD_MESSAGE = (
 NO_CALLER_MESSAGE = (
     "Agent memory is kept only for a known caller: this turn runs for nobody."
 )
+CLAIM_RACE_MESSAGE = (
+    "This conversation's memory changed hands while it was being opened: try again."
+)
+NOT_SHARED_MESSAGE = (
+    "This conversation's memory could not be loaded: the agent memory is unavailable."
+)
 
 
 class ThreadNotOwned(PermissionError):
@@ -52,6 +59,22 @@ class NoMemoryCaller(ThreadNotOwned):
     """The call names no principal, and this memory keeps none for nobody."""
 
     def __init__(self, message: str = NO_CALLER_MESSAGE) -> None:
+        super().__init__(message)
+
+
+class ThreadClaimRace(RuntimeError):
+    """The thread was released while being claimed: a retry settles it. Not a
+    refusal: nobody else is known to own it."""
+
+    def __init__(self, message: str = CLAIM_RACE_MESSAGE) -> None:
+        super().__init__(message)
+
+
+class AgentMemoryNotShared(RuntimeError):
+    """``POSTGRES_URL`` names the agents' memory, but no saver for it is shared
+    (it was unreachable when the agents were built): nothing can be adopted."""
+
+    def __init__(self, message: str = NOT_SHARED_MESSAGE) -> None:
         super().__init__(message)
 
 
@@ -82,7 +105,7 @@ class ThreadOwnersPort(ABC):
     @abstractmethod
     def claim(self, thread_id: str, owner: ThreadOwner) -> ThreadOwner:
         """Record ``owner`` unless the thread has one: the record that holds.
-        ``ThreadNotOwned`` when the thread changes hands while claiming."""
+        ``ThreadClaimRace`` when the thread is released while claiming."""
 
     @abstractmethod
     def release(self, thread_id: str) -> None:
@@ -138,23 +161,31 @@ def memory_run(config: Any) -> str | None:
 
 
 def adopt_agent_thread(thread_id: str, existed_at: datetime | None = None) -> None:
-    """Bind ``thread_id`` to the caller in the agent memory agents get.
+    """Bind ``thread_id`` to the caller in the agent memory agents share.
 
     For a front end that has itself authorized the conversation as the
     caller's (Nexus, for a conversation the user owns), before an agent turn
-    runs on it: the engine's memory, or without one the standalone memory of
-    ``create_checkpointer`` (``POSTGRES_URL``). ``existed_at``: when the
-    conversation was created. Memory stored under the thread before owners is
-    adopted only when the conversation is older than owners
-    (``ThreadOwnersPort.since``); otherwise the thread is claimed fresh, and that
-    memory stays out of reach. ``ThreadNotOwned`` when another principal owns
-    it; any other error means it was not adopted: do not run the turn then.
+    runs on it: the engine's memory, else the shared memory of ``POSTGRES_URL``.
+    ``existed_at``: when the conversation was created. Memory stored under the
+    thread before owners is adopted only when the conversation is older than
+    owners (``ThreadOwnersPort.since``); otherwise the thread is claimed fresh,
+    and that memory stays out of reach. Without either memory (a process's own
+    in-memory memory) there is nothing to adopt.
+
+    ``ThreadNotOwned`` when another principal owns it. Any other error, among
+    them ``AgentMemoryNotShared`` (``POSTGRES_URL`` set, but its memory was
+    unreachable when the agents were built; no reconnection is tried here),
+    means it was not adopted: do not run the turn then.
     """
     saver = get_default_agent_checkpointer()
     if saver is None:
-        from naas_abi_core.services.agent.Agent import create_checkpointer
+        if not os.getenv("POSTGRES_URL"):
+            return
+        from naas_abi_core.services.agent.Agent import shared_postgres_checkpointer
 
-        saver = create_checkpointer()
+        saver = shared_postgres_checkpointer()
+        if saver is None:
+            raise AgentMemoryNotShared()
     adopt = getattr(saver, "adopt", None)
     if callable(adopt):
         adopt(thread_id, existed_at)

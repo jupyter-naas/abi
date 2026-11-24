@@ -17,7 +17,7 @@ from naas_abi_core.services.agent.thread_owner_stores import (
     PostgresThreadOwners,
 )
 from naas_abi_core.services.agent.thread_owners import (
-    ThreadNotOwned,
+    ThreadClaimRace,
     ThreadOwner,
     ThreadOwnersPort,
 )
@@ -164,10 +164,9 @@ def test_a_postgres_database_that_never_bound_owners_reads_as_empty():
         assert source.get("t-1") is None
 
 
-def test_a_claim_racing_a_release_is_refused_not_a_server_error(tmp_path):
+def test_a_claim_racing_a_release_asks_for_a_retry(tmp_path):
     """The record exists when the create-only write runs, and is gone when it
-    is read back: the claim is refused (``ThreadNotOwned``), never a raw
-    storage error."""
+    is read back: ``ThreadClaimRace``, never a raw storage error."""
     root = DocumentService._for_engine(
         DocumentFactory.DocumentAdapterSQLite(str(tmp_path / "documents.sqlite"))
     )
@@ -185,6 +184,8 @@ def test_a_claim_racing_a_release_is_refused_not_a_server_error(tmp_path):
             raise DocumentNotFound("released")
 
     owners.documents = Racing()  # type: ignore[assignment]
-    with pytest.raises(ThreadNotOwned):
+    with pytest.raises(ThreadClaimRace) as raced:
         owners.claim("t-1", ThreadOwner("alice"))
+    # A retry settles it: not a refusal (403), not a PermissionError.
+    assert not isinstance(raced.value, PermissionError)
     root.adapter.close()

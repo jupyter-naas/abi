@@ -430,6 +430,59 @@ def test_an_owner_the_target_already_has_is_kept_and_reported(tmp_path):
 
     assert summary.owner_conflicts == ["pending"]
     assert target_owners.get("pending") == ThreadOwner("carol")
+    # None of Alice's checkpoints land in Carol's thread.
+    assert target.newest_checkpoint_id("pending") is None
+    assert summary.copied == sum(
+        1 for _ in target.list({"configurable": {"thread_id": "nested"}})
+    )
+    root.adapter.close()
+
+
+def test_the_same_owner_with_a_lower_floor_on_the_target_gets_no_copy(tmp_path):
+    """The source's floor hid checkpoints from its owner: a target record that
+    hides less would show them."""
+    source, source_owners = _legacy_source()
+    root, target, target_owners = _owned_target(tmp_path)
+    target_owners.claim("nested", ThreadOwner("bob"))  # no floor
+
+    summary = migrate_checkpoints(
+        source, target, source_owners=source_owners, target_owners=target_owners
+    )
+
+    assert summary.owner_conflicts == ["nested"]
+    assert target.newest_checkpoint_id("nested") is None
+    root.adapter.close()
+
+
+def test_a_carried_owner_does_not_see_what_the_target_held_before_owners(tmp_path):
+    """The target already holds "pending" from before owners (schema 2 and
+    schema 1, which agents read too): the carried owner sees only what was
+    copied."""
+    root, target, target_owners = _owned_target(tmp_path)
+    reader = DocumentCheckpointSaver(target.documents, agent_id=target.agent_id)
+    old_v1 = v1_saver(target.documents, target.agent_id)
+    approval_graph().compile(checkpointer=old_v1).invoke(
+        {"log": ["schema 1, someone else"]}, thread("pending")
+    )
+    approval_graph().compile(checkpointer=reader).invoke(
+        {"log": ["schema 2, someone else"]}, thread("pending")
+    )
+    source, source_owners = _legacy_source()  # written now: newer than those
+
+    summary = migrate_checkpoints(
+        source, target, source_owners=source_owners, target_owners=target_owners
+    )
+
+    assert summary.owners == 2 and summary.copied > 0
+    memory = OwnerBoundSaver(reader, target_owners)
+    with acting_for("alice"):
+        seen = list(memory.list({"configurable": memory_config("pending")}))
+        assert seen
+        assert all(
+            "someone else" not in str(item.checkpoint["channel_values"]) for item in seen
+        )
+        head = memory.get_tuple({"configurable": memory_config("pending")})
+        assert head is not None and head.checkpoint["channel_values"]["log"] == ["start"]
     root.adapter.close()
 
 

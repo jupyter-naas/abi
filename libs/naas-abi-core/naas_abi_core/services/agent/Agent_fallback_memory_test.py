@@ -9,7 +9,7 @@ one cached agent: its memory binds each thread to its owner like the engine's
 from __future__ import annotations
 
 from collections.abc import Iterator
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from langchain_core.messages import AIMessage
@@ -31,7 +31,9 @@ from naas_abi_core.services.agent.thread_owner_stores import (
     PostgresThreadOwners,
 )
 from naas_abi_core.services.agent.thread_owners import (
+    AgentMemoryNotShared,
     NoMemoryCaller,
+    ThreadClaimRace,
     ThreadNotOwned,
     adopt_agent_thread,
 )
@@ -188,3 +190,63 @@ def test_a_stream_on_another_principals_thread_ends_with_a_clear_message(monkeyp
     text = " ".join(str(event.get("data", "")) for event in events)
     assert THREAD_NOT_OWNED_MESSAGE in text
     assert "Traceback" not in text and "90k" not in text
+
+
+# --- POSTGRES_URL unreachable --------------------------------------------------------------
+
+
+def test_with_postgres_unreachable_nothing_is_adopted_and_the_turn_stops(monkeypatch):
+    """The agents fell back to in-memory memory when POSTGRES_URL was
+    unreachable: adoption reports it at once (no reconnection, no sleep per
+    turn), and that fallback keeps nothing for a call for nobody."""
+    import time
+
+    import psycopg
+
+    connects: list[str] = []
+
+    def unreachable(*_args, **_kwargs):
+        connects.append("connect")
+        raise psycopg.OperationalError("connection refused")
+
+    monkeypatch.setenv("POSTGRES_URL", "postgresql://db.invalid/abi")
+    monkeypatch.setattr(psycopg.Connection, "connect", unreachable)
+    monkeypatch.setattr(time, "sleep", lambda _seconds: None)
+    agent_module.close_shared_checkpointer()
+    with with_agent_checkpointer_override(None):
+        fallback = create_checkpointer()  # as the agents were built
+        assert isinstance(fallback, OwnerBoundSaver)
+        assert fallback.anonymous is False
+        tried = len(connects)
+
+        def no_sleep(_seconds):
+            raise AssertionError("a turn must not wait for PostgreSQL")
+
+        monkeypatch.setattr(time, "sleep", no_sleep)
+        with acting_for("alice"), pytest.raises(AgentMemoryNotShared):
+            adopt_agent_thread("conv-a", datetime.now(UTC))
+        assert len(connects) == tried  # no reconnection per turn
+    agent_module.close_shared_checkpointer()
+
+
+def test_a_claim_race_answers_409_at_the_core_api(monkeypatch):
+    from fastapi import APIRouter, FastAPI
+    from fastapi.testclient import TestClient
+
+    monkeypatch.delenv("POSTGRES_URL", raising=False)
+    with with_agent_checkpointer_override(None):
+        shared = template(Scripted(replies=[AIMessage("noted")]))
+
+        def raced(*_args, **_kwargs):
+            raise ThreadClaimRace()
+
+        monkeypatch.setattr(shared._checkpointer.owners, "claim", raced)
+        router = APIRouter()
+        shared.as_api(router)
+        app = FastAPI()
+        app.include_router(router)
+        with acting_for("alice"):
+            resp = TestClient(app).post(
+                "/Memo/completion", json={"prompt": "hi", "thread_id": "conv-a"}
+            )
+    assert resp.status_code == 409
