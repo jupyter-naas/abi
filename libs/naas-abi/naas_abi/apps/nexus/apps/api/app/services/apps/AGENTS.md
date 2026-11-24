@@ -15,6 +15,10 @@ on/off state of its own for an app.
 | `adapters/primary/apps__primary_adapter__FastAPI.py` | The catalog discovery and the routes (its docstring lists them) |
 | `scopes.py` | `app_scope(app_id)`: `<module path>:<app>` or `remote/<module id>:<app>` to `app/<module>/<name>` |
 | `links.py`, `app_html_access.py`, `remote/` | Links to `/app-html/`, remote apps' grants and the workspace they open in |
+| `module_app_routes.py` | `/app-module/<grant>/…` (a bundled app, sandboxed), `/app-html/…` (the catalog URL), `AppApiFromSandbox` (CORS of its page on its `api_paths`) |
+| `sandbox.py` | The sandbox CSP and headers of `/app-module/` and `/app-remote/`; `planted_link` (a `?token=` from another site) |
+| `assets.py` | The browser files of an app: what `/app-html/` serves and an import copies |
+| `pages_sso.py`, `adapters/secondary/workspace_organization.py` | ES256 tokens for the Pages portals of an organization; the organization of a workspace |
 
 ## Rules
 
@@ -28,6 +32,43 @@ on/off state of its own for an app.
   /api/apps/{ws}/{app_id}`) and `AppsService` are gone; `app_configs` is read by nothing here (the upgrade reads it
   once and drops it). The `nexus` actions they asked (`GetApp`, `InstallApp`, `UpdateApp`, `UninstallApp`) stay
   declared, deprecated (`../iam/catalog/apps.py`).
+
+## Decision: a module's app never runs on the Nexus web origin (#904 G2, Gn4, C7, C13)
+
+Bundled apps (`html:` in a manifest) were served at `/app-html/` on the web host too, framed with `allow-same-origin`:
+any DOM XSS in any installed app ran with the web origin's authority (its session cookie, its CSRF token).
+
+- **Served like remote apps.** `/app-module/<grant>/<module/path>/<app>/<file>` on the API origin, under a `sandbox`
+  CSP without `allow-same-origin` or `allow-popups-to-escape-sandbox` (`sandbox.py`), `Referrer-Policy: no-referrer`,
+  browser files only (`assets.py`). The grant in the path (an `/app-html/` link locked to the app's folder, minted by
+  `POST /api/apps/access-token`, which returns the `path`) is its only credential, checked at every request. The web
+  app frames that URL with the same sandbox and `?workspace=<id>`; the web host routes no path to the API.
+- **`/app-html/` is the catalog URL.** The deployment's `ABI_API_KEY` gets the file, sandboxed. A user's link is sent
+  (307) to a fresh grant URL no longer than the link, unless the link came in the query of a navigation from another
+  site (`Sec-Fetch-Site: cross-site`, 403): a crafted link would sign its victim into someone else's app. No cookie is
+  set or read (the `abi_app_html_token` cookie was planted from any `?token=`); the guard is ASGI and covers WebSockets.
+- **An app's own API.** A sandboxed page holds no session. Its grant is the `app` credential kind
+  (`../auth/credentials.py`): accepted as its user on the `/api/` paths its manifest declares in `api_paths`, which
+  may name no Nexus route (`valid_app_api_path`), read-only when a view made the link. `AppApiFromSandbox` answers the
+  page's `Origin: null` on those paths only, `*` and never credentials. A sign-out ends these links with the remote
+  apps' grants (`links.revoke_app_links`).
+- **The page reads its own URL**: the workspace from `?workspace=`, the grant from its path; never `window.parent`.
+- **Import** (`POST /api/app-projects/import`) asks `module:OpenApp` on the app in the workspace and copies its
+  browser files alone (#904 C7).
+- **Pages SSO** (`pages_sso.py`, #904 C13): a token is minted only for a hostname the configuration registers to the
+  organization of the workspace (`pages_sso_portals`), names that organization (`org`) and hostname (`aud`), and is
+  signed with ES256 by `pages_sso_signing_key`; portals verify with `GET /api/apps/pages-sso/jwks.json` (public) and
+  hold no secret. The HMAC `pages_sso_secret` is retired (ignored, with a warning).
+- **No credentials in a listing**: the apps and modules APIs return no `demo_login` / `demo_password` (#904 Cn2).
+
+Consequences:
+
+- An app that reached `window.parent` (its location, its storage) no longer can: it reads `?workspace=` and sends its
+  grant (People, Personnel Cockpit: `web/lib/nexus.js`). An app that calls an API declares it in `api_paths`; one
+  that mounted routes under `/app-html/<module>/<app>/` for its page moves them under `/api/` and declares them.
+- A link sent in an email still opens when the user clicks it from Nexus or types it; from another site it is refused.
+- A Pages portal moves from the shared secret to the JWKS and checks `org` and `aud`; a deployment sets
+  `pages_sso_signing_key` (a P-256 private key in PEM) and its `pages_sso_portals`.
 
 ## In a view
 
@@ -48,4 +89,7 @@ uv run --frozen pytest libs/naas-abi/naas_abi/apps/nexus/apps/api/app/services/a
 ```
 
 `adapters/primary/apps__primary_adapter__FastAPI_iam_test.py`: who lists, opens and links apps, the listing exactly
-what IAM allows (a Deny removes an app), an admin or owner with no policy listing and opening none.
+what IAM allows (a Deny removes an app), an admin or owner with no policy listing and opening none, the grant `path`, no
+demo credentials, Pages SSO per organization. `module_app_routes_test.py`: the sandbox of `/app-module/` and
+`/app-html/`, the redirect and the cross-site refusal, the CORS of an app's API. `pages_sso_test.py`: ES256, `org` and
+`aud`. `../auth/credential_boundaries_test.py`: the `app` credential's reach.

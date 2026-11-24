@@ -34,7 +34,7 @@ The only required file. Read verbatim into the catalog by the apps adapter. Reco
 | `version`, `author`, `license`, `maintainer`, `tier` | no | Metadata. |
 | `keywords` | no | List of search terms. |
 | `pricing` | no | `{ "type": "free", "price": 0 }`. |
-| `demo_login` / `demo_password` | no | Pre-filled demo credentials. |
+| `api_paths` | no | The `/api/…` paths of its module the page calls as its user (e.g. `["/api/people"]`): its grant works there and nowhere else. Never a Nexus route. |
 
 ## How an app gets served
 
@@ -44,6 +44,12 @@ Set `url` to **`html:<filename>`** (e.g. `html:index.html`). The Nexus apps adap
 2. `url: "html:index.html"` is rewritten to `/app-html/<module/path/url>/<app>/index.html`
    (the module's dotted path becomes slash-separated).
 3. `GET /api/apps/?workspace_id=…` turns that into a fully-qualified URL the frontend iframe loads.
+4. Nexus opens the page **sandboxed, on the API's origin**, at `/app-module/<grant>/<module/path>/<app>/<file>?workspace=<id>`:
+   an opaque origin with no cookie, no storage and no access to the Nexus window that frames it. Relative URLs keep the
+   grant, so the folder's own files load. The page reads its workspace from `?workspace=` and, to call its module's API
+   as its user, sends the grant (the path segment after `/app-module/`) as `Authorization: Bearer` to the paths its
+   manifest lists in `api_paths`. Only browser files of the folder are served (`.html`, `.js`, `.css`, images, fonts,
+   `.json`): never `.py`, `.yaml` or `.toml`.
 
 Point `url` at any file in the app folder (`html:dashboard.html`, `html:build/index.html`, …) — it only has to exist. To embed an externally hosted app instead, set `url` to a full `https://…` URL and skip the bundled HTML.
 

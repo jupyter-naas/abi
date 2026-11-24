@@ -161,10 +161,12 @@ belongs (`auth/credentials.py`, `accepted_kinds(path)`):
   refused with a 403 that names it (`nexus_credential_refused`), never read as a session.
   Never decode a bearer token by hand: `bearer_credential` verifies it against the engine's
   IAM (keys, and `abi:session` tokens), and a token signed by Nexus does not exist.
-- **Everything else is not a session**: an app-html link, a preview link, a remote-app
+- **Everything else is not a session**: a link to every app, a preview link, a remote-app
   grant (they open their own routes) and an agent delegation (it is for the kernel and the
   module hosts) are refused here. A delegation names an actor (`act`) and is never a user's
-  own credential.
+  own credential. A bundled app's grant (an `/app-html/` link locked to one app) is the `app`
+  kind: accepted as its user on the `/api/` paths its manifest declares (`api_paths`) and
+  nowhere else, read-only when a view made it (`credentials.accepts`, `apps/AGENTS.md`).
 - A key's own limit (`abi_scope`) travels in the call's `CallContext`, so it bounds every
   Nexus decision as it bounds every kernel one: a key narrowed to reading files reads like its
   user and writes nothing. A credential made here has a reach of its own, so a request that

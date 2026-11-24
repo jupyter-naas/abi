@@ -302,8 +302,9 @@ replaces the local Caddy edge.
 
 **What it does:**
 - Writes `docker-compose.dokploy.yml`: no Caddy and no host ports; Traefik
-  labels on the external `dokploy-network` route `nexus.<domain>` to Nexus,
-  `/app-html/*` on it and `api.<domain>` to the API, and with `--coding`
+  labels on the external `dokploy-network` route `nexus.<domain>` to Nexus
+  (every path: a module's app runs on the API host, sandboxed) and
+  `api.<domain>` to the API, and with `--coding`
   `coder.`, `*.coder.` and `git.` to Coder and Forgejo. `abi` is built from the
   project `Dockerfile` on each deploy, with no source mount
 - Writes `config.dokploy.yaml` (from `config.local.yaml`, read with

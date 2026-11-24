@@ -237,9 +237,10 @@ links of `apps/links.py`). The link is the person's, within these limits:
   (403 "The view has ended", the audit record `failed`). The end is committed before it revokes, so a link made before
   that check is seen by one revocation or the other. The fresh grant of the catalog URL (`/app-html/remote/…`) is not
   audited and not re-checked: it ends at the time of the link it came from, the view's end at the latest.
-- **Only `/app-remote` enforces GET/HEAD.** `/app-html` access links and `/app-preview` links made in a view carry the
-  mark (`OpenedLink.view`), but those routes are GET-only today: a route that takes another method there must check
-  `OpenedLink.view`.
+- **Only `/app-remote` and the `app` credential enforce GET/HEAD.** `/app-html` access links and `/app-preview` links
+  made in a view carry the mark (`OpenedLink.view`); `/app-html`, `/app-module` and `/app-preview` are GET-only, and a
+  bundled app's grant made in a view reads its app's API and writes nothing there (`Credential.read_only`). A route that
+  takes another method must check `OpenedLink.view`.
 - **Read-only at the proxy**: `apps/remote/http_routes.py` forwards only GET and HEAD for a link a view made, and
   answers anything else "Read-only: you are viewing as <name>" (403), at the grant (`/app-remote/…`) and at the catalog
   URL (`/app-html/remote/…`, whose 307 would keep the method and whose fresh grant stays the view's).

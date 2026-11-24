@@ -29,7 +29,7 @@ The manifest is the only required file. It is read verbatim into the catalog. Re
 | `keywords` | no | List of search terms. |
 | `tier` | no | `community` / `marketplace` / … |
 | `pricing` | no | `{ "type": "free", "price": 0 }`. |
-| `demo_login` / `demo_password` | no | Pre-filled demo credentials. |
+| `api_paths` | no | The `/api/…` paths of its module the page calls as its user (e.g. `["/api/people"]`): its grant works there and nowhere else. Never a Nexus route. |
 
 ## Serving the HTML page
 
@@ -38,6 +38,12 @@ Set `url` to **`html:index.html`** (or any filename in this folder). The Nexus A
 1. Discovery walks every loaded module's `apps/<app>/manifest.json`.
 2. A `url` of `html:index.html` is rewritten to `/app-html/<module/path/url>/{{ app_name_snake }}/index.html`.
 3. The `list_apps` endpoint turns that into a fully-qualified URL the frontend iframe loads.
+4. Nexus opens the page **sandboxed, on the API's origin**, at `/app-module/<grant>/<module/path>/<app>/<file>?workspace=<id>`:
+   an opaque origin with no cookie, no storage and no access to the Nexus window that frames it. Relative URLs keep the
+   grant, so the folder's own files load. The page reads its workspace from `?workspace=` and, to call its module's API
+   as its user, sends the grant (the path segment after `/app-module/`) as `Authorization: Bearer` to the paths its
+   manifest lists in `api_paths`. Only browser files of the folder are served (`.html`, `.js`, `.css`, images, fonts,
+   `.json`): never `.py`, `.yaml` or `.toml`.
 
 You can point at any file (`html:dashboard.html`, `html:build/index.html`, …) — it just has to exist in this folder. To embed an externally hosted app instead, set `url` to a full `https://…` URL and drop `index.html`.
 
