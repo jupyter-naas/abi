@@ -155,6 +155,18 @@ async def _stream_agent_text(
         agent_workspace_enabled_class_names.set(allowed)
     if processes is not None:
         agent_usable_module_scopes.set(processes)
+    # No window here to approve a tool call in: a tool that needs the user's
+    # confirmation (a membership change, a shell command, a skill or file write,
+    # a fetch of a URL the user did not give) refuses (core agent/confirmation.py).
+    from naas_abi_core.services.agent.confirmation import bind_turn
+
+    latest = next((m for m in reversed(messages) if _coerce_role(m.role) == "user"), None)
+    bind_turn(
+        user_id=None,
+        thread_id=thread_id,
+        user_message=str(latest.content) if latest is not None else "",
+        channel=False,
+    )
 
     pr_messages = [Message(role=_coerce_role(m.role), content=m.content) for m in messages]
     config = ProviderConfig(id="abi", name="abi", type="abi", enabled=True, model=model)

@@ -1255,7 +1255,11 @@ _CONV_UC4E9GN3ZN_OSS = (
 
 def test_conv_uc4e9gn3zn_rejects_second_fetch_insert_and_read(monkeypatch):
     """Replay that turn: after the document exists, the second fetch/insert/read dies."""
+    from naas_abi_core.services.agent.confirmation import TurnTrust, agent_turn_trust
+
     reset_web_tool_turn()
+    # The turn's trust: the search results it fetches open without a confirmation.
+    trust_token = agent_turn_trust.set(TurnTrust())
     _seed_in_memory_document(
         _bind_in_memory_git(monkeypatch),
         _SAMPLE,
@@ -1326,6 +1330,7 @@ def test_conv_uc4e9gn3zn_rejects_second_fetch_insert_and_read(monkeypatch):
     finally:
         reset_web_tool_turn()
         _reset_tokens(tokens)
+        agent_turn_trust.reset(trust_token)
 
 
 def test_insert_heading_then_insert_paragraph_is_once_per_turn(monkeypatch):

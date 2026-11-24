@@ -63,6 +63,7 @@ from naas_abi_core.engine.context import (
     get_default_agent_checkpointer,
     get_default_event_service,
 )
+from naas_abi_core.services.agent.confirmation import TurnTrust, agent_turn_trust
 from naas_abi_core.services.agent.context import (
     DOCUMENTS_RECURSION_LIMIT,
     SLIDES_RECURSION_LIMIT,
@@ -1768,8 +1769,7 @@ Reformat the input into clean, readable Markdown. Preserve all meaning and detai
         if not extracted or cleaned.strip():
             return message
         if not all(
-            str(call.get("name") or "").startswith("transfer_to_")
-            for call in extracted
+            str(call.get("name") or "").startswith("transfer_to_") for call in extracted
         ):
             return message
 
@@ -2854,6 +2854,10 @@ Reformat the input into clean, readable Markdown. Preserve all meaning and detai
             str: The model's response text
         """
         prompt_str = self._stringify_content(prompt)
+        # A turn no boundary bound (a script, the CLI) trusts the URLs of its own
+        # prompt; the Nexus chat binds the user's message alone (confirmation.py).
+        if agent_turn_trust.get() is None:
+            agent_turn_trust.set(TurnTrust.from_text(prompt_str or ""))
         self._publish_agent_event(
             AgentUserMessageReceived(
                 agent_name=self._name,

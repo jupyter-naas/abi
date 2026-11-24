@@ -18,6 +18,7 @@ from __future__ import annotations
 from typing import Any
 
 from langchain_core.tools import BaseTool, tool
+from naas_abi_core.services.agent.confirmation import needs_confirmation
 
 from naas_abi.agents.feature.context import active_feature_resource_id
 from naas_abi.agents.feature.runtime import (
@@ -183,9 +184,16 @@ def files_tools() -> list[BaseTool]:
         return guarded(_FEATURE, _run)
 
     @tool
+    @needs_confirmation(
+        lambda path, content, overwrite: (
+            f"{'Write' if overwrite else 'Create'} the file {path} "
+            f"({len(content or '')} characters)"
+        )
+    )
     def write_text_file(path: str, content: str, overwrite: bool = False) -> Any:
         """Create a text file in Workspace Files (prefix the path with
         my_drive: for My Files). Set overwrite=True to replace an existing file.
+        The user approves the write in the chat first.
 
         A bare name lands in the folder open in the Files browser.
         """

@@ -10,6 +10,11 @@ import urllib.parse
 from contextvars import ContextVar
 
 from langchain_core.tools import tool
+from naas_abi_core.services.agent.confirmation import (
+    needs_confirmation,
+    trust_urls,
+    url_given_this_turn,
+)
 from naas_abi_core.utils import outbound
 
 _DEFAULT_USER_AGENT = (
@@ -218,11 +223,19 @@ def _refused_message(url: str, reason: str) -> str:
 def make_web_fetch_tool(user_agent: str = _DEFAULT_USER_AGENT):
     """Return a tool that fetches a URL and returns readable text."""
 
+    # A fetch sends what its URL holds to whoever serves it. One the user did
+    # not give (their message, this turn's search results) waits for them.
     @tool
+    @needs_confirmation(
+        lambda url, max_length: f"Open {url}",
+        when=lambda url, max_length: not url_given_this_turn(url),
+    )
     def web_fetch(url: str, max_length: int = 5000) -> str:
         """Fetch a URL and return its content as plain text.
 
         Strips HTML tags. Use after web_search when you need the page body.
+        URLs from the user's message or from web_search results open at once;
+        any other URL waits for the user to approve it in the chat.
 
         Args:
             url: Full http or https URL.
@@ -299,6 +312,10 @@ def make_web_search_tool(user_agent: str = _DEFAULT_USER_AGENT):
                 "Try rephrasing or using web_fetch on a known URL."
             )
 
+        trust_urls(
+            str(row.get("href") or row.get("url") or row.get("u") or "")
+            for row in results
+        )
         lines = [f'Search results for: "{query}"\n']
         shown = 0
         for row in results:

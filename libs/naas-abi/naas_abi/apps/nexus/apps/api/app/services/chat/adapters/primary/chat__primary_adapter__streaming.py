@@ -343,6 +343,7 @@ async def stream_chat_response(
 
     now = datetime.now(UTC).replace(tzinfo=None)
     client_ctx = request.context if isinstance(request.context, dict) else {}
+    confirmation_channel = None
 
     async with AsyncSessionLocal() as db:
         try:
@@ -385,6 +386,17 @@ async def stream_chat_response(
                 if email:
                     agent_user_email.set(str(email))
                 agent_chat_id.set(str(conversation_id))
+                # The turn can ask its user to confirm a tool call (an approve/deny
+                # prompt in this stream, answered at POST /confirmations/{id}); the
+                # URLs of the user's own message open without one.
+                from naas_abi_core.services.agent.confirmation import bind_turn
+
+                confirmation_channel = bind_turn(
+                    user_id=str(current_user.id),
+                    thread_id=str(conversation_id),
+                    user_message=request.message or "",
+                    channel=True,
+                )
                 # The agents this turn may run and reach as sub-agents: those
                 # the caller may use where the turn is stored, whatever the
                 # request names (the in-process runtime refuses any other).
@@ -773,7 +785,26 @@ async def stream_chat_response(
 
                 yield_data = f"data: {json.dumps(payload, ensure_ascii=False)}\n\n"
                 yield yield_data
+                for frame in confirmation_frames():
+                    yield frame
                 await maybe_flush_incremental()
+
+        def confirmation_frames() -> list[str]:
+            """The tool calls the turn asked its user to confirm since the last
+            frame, each an approve/deny prompt for the web."""
+            if confirmation_channel is None:
+                return []
+            frames = []
+            for pending in confirmation_channel.drain():
+                frames.append(
+                    "data: "
+                    + json.dumps(
+                        {"event": "confirmation", "confirmation": pending.view()},
+                        ensure_ascii=False,
+                    )
+                    + "\n\n"
+                )
+            return frames
 
         async def persist_final_metadata() -> None:
             if not assistant_msg_id:

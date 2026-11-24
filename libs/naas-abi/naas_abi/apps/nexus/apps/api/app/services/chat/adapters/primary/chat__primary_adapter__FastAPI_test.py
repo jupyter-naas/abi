@@ -749,3 +749,81 @@ def test_the_runtime_status_is_read_by_every_role_but_only_the_platform_picks_th
         == 200
     )
     assert probed == [None, "http://ollama:11434"]
+
+
+# -- answering a tool call the turn asked its user to confirm (#908: C3) -------
+
+
+def _ask(user: str, calls: list[str]) -> str:
+    """A turn of ``user`` calls a guarded tool: the id of the pending call."""
+    import contextvars
+
+    from naas_abi_core.services.agent.confirmation import (
+        ConfirmationChannel,
+        agent_confirmation_channel,
+        needs_confirmation,
+    )
+
+    @needs_confirmation(lambda member: f"Make {member} an admin")
+    def promote(member: str) -> dict:
+        calls.append(member)
+        return {"status": "updated", "member": member}
+
+    ctx = contextvars.copy_context()
+    ctx.run(
+        agent_confirmation_channel.set,
+        ConfirmationChannel(user_id=user, thread_id="conv-m"),
+    )
+    return ctx.run(promote, "bob")["confirmation_id"]
+
+
+def test_the_turns_user_approves_a_pending_tool_call_once(world) -> None:
+    calls: list[str] = []
+    pending = _ask("member", calls)
+    path = f"/api/chat/confirmations/{pending}"
+
+    stranger = call(world, "admin", "POST", path, json={"approve": True})
+    assert stranger.status_code == 404
+    assert calls == []
+
+    approved = call(world, "member", "POST", path, json={"approve": True})
+    assert approved.status_code == 200, approved.text
+    assert approved.json()["status"] == "done"
+    assert approved.json()["result"] == {"status": "updated", "member": "bob"}
+    assert calls == ["bob"]
+
+    again = call(world, "member", "POST", path, json={"approve": True})
+    assert again.status_code == 404
+    assert calls == ["bob"]
+
+
+def test_a_declined_tool_call_never_runs(world) -> None:
+    calls: list[str] = []
+    pending = _ask("member", calls)
+
+    declined = call(
+        world, "member", "POST", f"/api/chat/confirmations/{pending}", json={"approve": False}
+    )
+
+    assert declined.status_code == 200
+    assert declined.json()["status"] == "declined"
+    assert calls == []
+
+
+def test_a_credential_with_a_limit_answers_no_confirmation(world, monkeypatch) -> None:
+    """A coding agent's key (in the coding workspace, where the code the agent
+    runs holds it) cannot approve what its own turn asked."""
+    from dataclasses import replace
+
+    from naas_abi.apps.nexus.apps.api.app.services.auth import credentials
+    from naas_abi_core.engine.call_context import current_call_context
+    from naas_abi_core.services.iam.IAMPorts import PermissionDeniedError
+
+    calls: list[str] = []
+    pending = _ask("member", calls)
+    scoped = replace(current_call_context(), scope=({"effect": "Allow"},))
+    monkeypatch.setattr(credentials, "current_call_context", lambda: scoped)
+
+    with pytest.raises(PermissionDeniedError):
+        call(world, "member", "POST", f"/api/chat/confirmations/{pending}", json={"approve": True})
+    assert calls == []

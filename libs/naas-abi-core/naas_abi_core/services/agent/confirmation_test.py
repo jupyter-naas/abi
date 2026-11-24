@@ -1,0 +1,244 @@
+"""Human confirmation of agent tool calls (``confirmation.py``)."""
+
+from __future__ import annotations
+
+import contextvars
+import time
+
+import pytest
+from langchain_core.tools import tool
+from naas_abi_core.services.agent.confirmation import (
+    AWAITING_CONFIRMATION,
+    ConfirmationChannel,
+    ConfirmationNotFound,
+    PendingConfirmations,
+    TurnTrust,
+    agent_confirmation_channel,
+    agent_turn_trust,
+    confirmations_granted,
+    needs_confirmation,
+    run_confirmation,
+)
+from naas_abi_core.services.agent.context import agent_user_id
+
+
+def _make_tool(calls: list[dict]):
+    @tool
+    @needs_confirmation(lambda role, member: f"Make {member} {role}")
+    def set_role(member: str, role: str = "member") -> dict:
+        """Change a member's role."""
+        calls.append({"member": member, "role": role})
+        return {"status": "updated", "member": member, "role": role}
+
+    return set_role
+
+
+def _bound(store: PendingConfirmations, user: str = "u1", thread: str = "t1"):
+    ctx = contextvars.copy_context()
+    channel = ConfirmationChannel(user_id=user, thread_id=thread, store=store)
+
+    def _bind() -> None:
+        agent_user_id.set(user)
+        agent_confirmation_channel.set(channel)
+
+    ctx.run(_bind)
+    return ctx, channel
+
+
+def test_a_guarded_tool_changes_nothing_until_confirmed() -> None:
+    calls: list[dict] = []
+    set_role = _make_tool(calls)
+    store = PendingConfirmations()
+    ctx, channel = _bound(store)
+
+    out = ctx.run(set_role.invoke, {"member": "bob", "role": "admin"})
+
+    assert calls == []
+    assert out["status"] == AWAITING_CONFIRMATION
+    asked = channel.drain()
+    assert [p.id for p in asked] == [out["confirmation_id"]]
+    view = asked[0].view()
+    assert view["tool"] == "set_role"
+    assert view["summary"] == "Make bob admin"
+    assert view["arguments"] == {"member": "bob", "role": "admin"}
+    assert channel.drain() == []
+
+    result = run_confirmation(out["confirmation_id"], user_id="u1", approve=True, store=store)
+
+    assert calls == [{"member": "bob", "role": "admin"}]
+    assert result["status"] == "done"
+    assert result["result"]["status"] == "updated"
+
+
+def test_a_confirmed_call_runs_once() -> None:
+    calls: list[dict] = []
+    set_role = _make_tool(calls)
+    store = PendingConfirmations()
+    ctx, _ = _bound(store)
+    out = ctx.run(set_role.invoke, {"member": "bob"})
+
+    run_confirmation(out["confirmation_id"], user_id="u1", approve=True, store=store)
+    with pytest.raises(ConfirmationNotFound):
+        run_confirmation(out["confirmation_id"], user_id="u1", approve=True, store=store)
+    assert len(calls) == 1
+
+
+def test_a_declined_call_never_runs() -> None:
+    calls: list[dict] = []
+    set_role = _make_tool(calls)
+    store = PendingConfirmations()
+    ctx, _ = _bound(store)
+    out = ctx.run(set_role.invoke, {"member": "bob"})
+
+    result = run_confirmation(out["confirmation_id"], user_id="u1", approve=False, store=store)
+
+    assert result["status"] == "declined"
+    assert calls == []
+    with pytest.raises(ConfirmationNotFound):
+        run_confirmation(out["confirmation_id"], user_id="u1", approve=True, store=store)
+
+
+def test_only_the_user_of_the_turn_confirms() -> None:
+    calls: list[dict] = []
+    set_role = _make_tool(calls)
+    store = PendingConfirmations()
+    ctx, _ = _bound(store, user="u1")
+    out = ctx.run(set_role.invoke, {"member": "bob"})
+
+    with pytest.raises(ConfirmationNotFound):
+        run_confirmation(out["confirmation_id"], user_id="u2", approve=True, store=store)
+    assert calls == []
+    # Still pending for its own user.
+    run_confirmation(out["confirmation_id"], user_id="u1", approve=True, store=store)
+    assert len(calls) == 1
+
+
+def test_an_expired_confirmation_is_gone() -> None:
+    calls: list[dict] = []
+    set_role = _make_tool(calls)
+    store = PendingConfirmations(ttl_s=0.01)
+    ctx, _ = _bound(store)
+    out = ctx.run(set_role.invoke, {"member": "bob"})
+    time.sleep(0.02)
+
+    with pytest.raises(ConfirmationNotFound):
+        run_confirmation(out["confirmation_id"], user_id="u1", approve=True, store=store)
+    assert calls == []
+
+
+def test_the_confirmed_call_runs_as_the_turn_that_asked() -> None:
+    seen: list[str | None] = []
+
+    @tool
+    @needs_confirmation(lambda: "Who am I")
+    def whoami() -> str:
+        """Report the acting user."""
+        seen.append(agent_user_id.get())
+        return "ok"
+
+    store = PendingConfirmations()
+    ctx, _ = _bound(store, user="u1")
+    out = ctx.run(whoami.invoke, {})
+
+    # The approving request runs in a context of its own.
+    contextvars.Context().run(
+        run_confirmation, out["confirmation_id"], user_id="u1", approve=True, store=store
+    )
+    assert seen == ["u1"]
+
+
+def test_without_a_channel_the_tool_refuses() -> None:
+    calls: list[dict] = []
+    set_role = _make_tool(calls)
+
+    out = contextvars.Context().run(set_role.invoke, {"member": "bob"})
+
+    assert calls == []
+    assert "error" in out
+    assert out["needs_confirmation"] is True
+
+
+def test_when_false_runs_without_asking() -> None:
+    calls: list[str] = []
+
+    @tool
+    @needs_confirmation(lambda path: f"Write {path}", when=lambda path: path.startswith("/"))
+    def write(path: str) -> str:
+        """Write a file."""
+        calls.append(path)
+        return "written"
+
+    out = contextvars.Context().run(write.invoke, {"path": "src/a.py"})
+    assert out == "written"
+    refused = contextvars.Context().run(write.invoke, {"path": "/etc/passwd"})
+    assert refused["needs_confirmation"] is True
+    assert calls == ["src/a.py"]
+
+
+def test_confirmations_granted_runs_directly() -> None:
+    calls: list[dict] = []
+    set_role = _make_tool(calls)
+
+    def _run() -> object:
+        with confirmations_granted():
+            return set_role.invoke({"member": "bob"})
+
+    out = contextvars.Context().run(_run)
+    assert out["status"] == "updated"
+    assert len(calls) == 1
+
+
+def test_the_next_turn_hears_what_the_user_decided() -> None:
+    calls: list[dict] = []
+    set_role = _make_tool(calls)
+    store = PendingConfirmations()
+    ctx, _ = _bound(store, thread="t1")
+    first = ctx.run(set_role.invoke, {"member": "bob", "role": "admin"})
+    second = ctx.run(set_role.invoke, {"member": "eve", "role": "admin"})
+
+    run_confirmation(first["confirmation_id"], user_id="u1", approve=True, store=store)
+    run_confirmation(second["confirmation_id"], user_id="u1", approve=False, store=store)
+
+    assert store.take_resolutions("t1", user_id="u2") == []
+    notes = store.take_resolutions("t1", user_id="u1")
+    assert [(n.summary, n.approved) for n in notes] == [
+        ("Make bob admin", True),
+        ("Make eve admin", False),
+    ]
+    assert store.take_resolutions("t1", user_id="u1") == []
+
+
+def test_a_failing_confirmed_call_reports_a_failure() -> None:
+    @tool
+    @needs_confirmation(lambda: "Explode")
+    def explode() -> str:
+        """Fail."""
+        raise RuntimeError("secret dsn postgres://x")
+
+    store = PendingConfirmations()
+    ctx, _ = _bound(store)
+    out = ctx.run(explode.invoke, {})
+
+    result = run_confirmation(out["confirmation_id"], user_id="u1", approve=True, store=store)
+    assert result["status"] == "failed"
+    assert "postgres" not in str(result)
+
+
+def test_turn_trust_holds_urls_of_the_user_message_and_added_results() -> None:
+    trust = TurnTrust.from_text("Summarize https://example.com/a?b=1 please.")
+    assert trust.trusts("https://example.com/a?b=1")
+    assert trust.trusts("HTTPS://EXAMPLE.COM/a?b=1#frag")
+    assert not trust.trusts("https://example.com/a?b=2")
+    trust.add(["https://news.example.org/x"])
+    assert trust.trusts("https://news.example.org/x")
+
+
+def test_turn_trust_is_read_from_the_turn() -> None:
+    trust = TurnTrust.from_text("")
+
+    def _run() -> bool:
+        agent_turn_trust.set(trust)
+        trust.add(["https://a.example/"])
+        return agent_turn_trust.get().trusts("https://a.example/")
+
+    assert contextvars.Context().run(_run)

@@ -22,6 +22,7 @@ import urllib.request
 from typing import Any
 
 from langchain_core.tools import BaseTool, Tool, tool
+from naas_abi_core.services.agent.confirmation import needs_confirmation
 from naas_abi_core.services.agent.context import (
     coder_workspace_base,
     coder_workspace_secret,
@@ -121,8 +122,31 @@ def _call(tool_name: str, payload: dict[str, Any]) -> dict[str, Any]:
         return {"error": f"workspace tool '{tool_name}' failed: {exc}"}
 
 
+def outside_project_root(path: str) -> bool:
+    """Whether ``path`` names a place outside ~/project (absolute, home-relative
+    or climbing out with ``..``). The sidecar refuses those too; asking first
+    keeps a runtime with another sidecar from writing there unasked."""
+    text = (path or "").strip().replace("\\", "/")
+    if text.startswith(("/", "~")) or re.match(r"^[A-Za-z]:", text):
+        return True
+    depth = 0
+    for part in text.split("/"):
+        if part in ("", "."):
+            continue
+        depth += -1 if part == ".." else 1
+        if depth < 0:
+            return True
+    return False
+
+
 def workspace_tools() -> list[Tool | BaseTool]:
     @tool(return_direct=False)
+    @needs_confirmation(
+        lambda path, content: (
+            f"Write {len(content or '')} characters to {path}, outside the project"
+        ),
+        when=lambda path, content: outside_project_root(path),
+    )
     def write_file(path: str, content: str) -> dict:
         """Create or overwrite a file in the user's coding workspace at ~/project.
 
@@ -149,9 +173,17 @@ def workspace_tools() -> list[Tool | BaseTool]:
         return _call("list_dir", {"path": path})
 
     @tool(return_direct=False)
+    @needs_confirmation(
+        lambda command, timeout_s, cwd: (
+            f"Run in the coding workspace ({cwd}): {command}"
+        )
+    )
     def run_terminal(command: str, timeout_s: int = 120, cwd: str = ".") -> dict:
         """Run a shell command in the user's coding workspace and return its
         exit_code, stdout and stderr.
+
+        The user is asked to approve each command in the chat before it runs;
+        where nobody can approve it (the API), it is refused.
 
         Use this to run anything in the workspace: tests, build/lint, git,
         package installs, scripts, etc. ``cwd`` is relative to the project root

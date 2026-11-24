@@ -189,6 +189,13 @@ async def test_complete_chat_carries_the_injection_preamble_into_the_abi_agent(
         "naas_abi.apps.nexus.apps.api.app.services.provider_runtime._resolve_inprocess_abi_agent",
         lambda _model: agent,
     )
+    from naas_abi.apps.nexus.apps.api.app.services.provider_runtime import (
+        _inprocess_agent_class_name,
+    )
+    from naas_abi_core.services.agent.context import agent_workspace_enabled_class_names
+
+    # The route's binding: the agents the caller may use.
+    agent_workspace_enabled_class_names.set(frozenset({_inprocess_agent_class_name(agent)}))
 
     answer = await complete_chat(
         [Message(role="user", content="brief me on the strait of hormuz")],
@@ -291,5 +298,43 @@ def test_a_turn_runs_only_the_agents_its_caller_may_use() -> None:
         assert _turn_copy(lead, "t-1") is None
     finally:
         agent_workspace_enabled_class_names.reset(token)
-    # A caller outside Nexus's routes: nothing is narrowed.
-    assert [a.name for a in _turn_copy(lead, "t-1")._agents] == ["Helper", "Hidden"]
+    # No roster bound (a caller that skipped the route's binding): no agent runs.
+    assert _turn_copy(lead, "t-1") is None
+
+
+def test_the_next_turn_hears_what_the_user_answered_to_its_confirmations() -> None:
+    """#908 (C3): the approve/deny answer reaches the agent on the next turn of
+    the conversation, once, and only the user's own."""
+    import contextvars
+
+    from naas_abi.apps.nexus.apps.api.app.services.provider_runtime import (
+        _confirmations_decided,
+    )
+    from naas_abi_core.services.agent.confirmation import (
+        ConfirmationChannel,
+        agent_confirmation_channel,
+        needs_confirmation,
+        run_confirmation,
+    )
+    from naas_abi_core.services.agent.context import agent_user_id
+
+    @needs_confirmation(lambda member: f"Make {member} an admin")
+    def promote(member: str) -> str:
+        return "ok"
+
+    ctx = contextvars.copy_context()
+    ctx.run(
+        agent_confirmation_channel.set,
+        ConfirmationChannel(user_id="u-note", thread_id="conv-note"),
+    )
+    pending = ctx.run(promote, "bob")["confirmation_id"]
+    run_confirmation(pending, user_id="u-note", approve=False)
+
+    def _as(user: str) -> str:
+        agent_user_id.set(user)
+        return _confirmations_decided("conv-note")
+
+    assert contextvars.Context().run(_as, "someone-else") == ""
+    note = contextvars.Context().run(_as, "u-note")
+    assert "declined, not done: Make bob an admin" in note
+    assert contextvars.Context().run(_as, "u-note") == ""

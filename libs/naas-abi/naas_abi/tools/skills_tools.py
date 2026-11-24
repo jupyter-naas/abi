@@ -14,6 +14,7 @@ from __future__ import annotations
 from typing import Any
 
 from langchain_core.tools import BaseTool, tool
+from naas_abi_core.services.agent.confirmation import needs_confirmation
 
 from naas_abi.agents.feature.context import active_feature_resource_id
 from naas_abi.agents.feature.runtime import (
@@ -156,6 +157,11 @@ def skills_tools() -> list[BaseTool]:
         return guarded(_FEATURE, lambda: run_db(_run))
 
     @tool
+    @needs_confirmation(
+        lambda name, prompt, slug, description, scope: (
+            f"Save a {scope or 'user'} skill /{slug or name}: {name}"
+        )
+    )
     def create_skill(
         name: str,
         prompt: str,
@@ -163,11 +169,11 @@ def skills_tools() -> list[BaseTool]:
         description: str = "",
         scope: str = "user",
     ) -> Any:
-        """Save a new skill in this workspace. It is live right away: the user
-        invokes it with /<slug>. A personal skill's instructions also reach the
-        user's own chat turns; every turn, its creator's included, lists a shared
-        skill by name and runs it only on /<slug>. A shared skill never becomes
-        personal again.
+        """Save a new skill in this workspace (the user approves it in the chat
+        first). It is live right away: the user invokes it with /<slug>. A
+        personal skill's instructions also reach the user's own chat turns;
+        every turn, its creator's included, lists a shared skill by name and
+        runs it only on /<slug>. A shared skill never becomes personal again.
 
         name: short title. prompt: the full instructions the skill runs (goal,
         constraints, output format), written to stand on its own. slug: the
@@ -221,6 +227,11 @@ def skills_tools() -> list[BaseTool]:
         return guarded(_FEATURE, lambda: run_db(_run))
 
     @tool
+    @needs_confirmation(
+        lambda skill, name, slug, description, prompt, scope, enabled: (
+            f"Change the skill {skill or '(the open one)'}"
+        )
+    )
     def update_skill(
         skill: str = "",
         name: str = "",
@@ -230,7 +241,8 @@ def skills_tools() -> list[BaseTool]:
         scope: str = "",
         enabled: bool | None = None,
     ) -> Any:
-        """Change a saved skill. Omit skill to use the one open in Settings >
+        """Change a saved skill (the user approves it in the chat first). Omit
+        skill to use the one open in Settings >
         Skills. Only the fields you pass change; pass enabled to turn the
         skill on or off. A user-scoped skill can only be changed by its
         creator, a workspace or organization skill only by its admins.
@@ -266,7 +278,9 @@ def skills_tools() -> list[BaseTool]:
                 return {
                     "error": f"No visible skill {wanted}. See list_workspace_skills."
                 }
-            denied = await require_action(user_id, workspace_id, "UpdateSkill", id=found.id)
+            denied = await require_action(
+                user_id, workspace_id, "UpdateSkill", id=found.id
+            )
             if denied is not None:
                 return denied
             try:
@@ -290,8 +304,10 @@ def skills_tools() -> list[BaseTool]:
         return guarded(_FEATURE, lambda: run_db(_run))
 
     @tool
+    @needs_confirmation(lambda skill: f"Delete the skill {skill or '(the open one)'}")
     def delete_skill(skill: str = "") -> Any:
-        """Delete a saved skill for good. Only call it when the user asked for
+        """Delete a saved skill for good (the user approves it in the chat
+        first). Only call it when the user asked for
         that skill to be deleted. Omit skill to use the one open in Settings >
         Skills. A user-scoped skill can only be deleted by its creator, a
         workspace or organization skill by its admins (or its creator).
@@ -313,7 +329,9 @@ def skills_tools() -> list[BaseTool]:
                 return {
                     "error": f"No visible skill {wanted}. See list_workspace_skills."
                 }
-            denied = await require_action(user_id, workspace_id, "DeleteSkill", id=found.id)
+            denied = await require_action(
+                user_id, workspace_id, "DeleteSkill", id=found.id
+            )
             if denied is not None:
                 return denied
             try:

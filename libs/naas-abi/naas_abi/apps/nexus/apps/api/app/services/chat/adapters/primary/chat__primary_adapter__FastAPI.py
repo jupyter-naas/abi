@@ -67,6 +67,7 @@ from naas_abi.apps.nexus.apps.api.app.services.iam.guards import declares, guard
 from naas_abi.apps.nexus.apps.api.app.services.provider_runtime import check_ollama_status
 from naas_abi.apps.nexus.apps.api.app.services.view_as.active import viewing
 from naas_abi_core.services.object_storage.ObjectStorageService import ObjectStorageService
+from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
@@ -391,6 +392,47 @@ async def stream_chat(
 ):
     await authorize_turn_standalone(request, current_user)
     return await stream_chat_response(request=request, current_user=current_user)
+
+
+class ConfirmationAnswer(BaseModel):
+    approve: bool
+
+
+@router.post(
+    "/confirmations/{confirmation_id}",
+    dependencies=[declares("SendMessage")],
+)
+async def answer_confirmation(
+    confirmation_id: str,
+    answer: ConfirmationAnswer,
+    current_user: User = Depends(get_current_user_required),
+) -> dict:
+    """The user's answer to a tool call their chat turn asked them to confirm
+    (core services/agent/confirmation.py): approved, the call runs as the
+    turn that asked; declined, it is dropped. Only the turn's user answers, once.
+    A credential with a limit (a coding agent's key) answers nothing."""
+    from naas_abi.apps.nexus.apps.api.app.services.auth.credentials import (
+        refuse_a_limited_credential,
+    )
+    from naas_abi_core.services.agent.confirmation import (
+        ConfirmationNotFound,
+        run_confirmation,
+    )
+    from starlette.concurrency import run_in_threadpool
+
+    refuse_a_limited_credential("answer a confirmation")
+    try:
+        return await run_in_threadpool(
+            run_confirmation,
+            confirmation_id,
+            user_id=str(current_user.id),
+            approve=answer.approve,
+        )
+    except ConfirmationNotFound as exc:
+        raise HTTPException(
+            status_code=404,
+            detail="This confirmation is no longer pending. Ask again in the chat.",
+        ) from exc
 
 
 @router.patch("/conversations/{conversation_id}", dependencies=[declares("UpdateConversation")])
