@@ -44,7 +44,8 @@ done
 
 # An allow-listed advisory that no audited lock reports is stale.
 for id in "${ids[@]}"; do
-  if ! grep -qF -- "$id" "${reports[@]}"; then
+  # Whole ids: PYSEC-2026-1325 is not PYSEC-2026-13250.
+  if ! grep -qwF -- "$id" "${reports[@]}"; then
     echo "$allowlist: $id matches no lock any more: remove its line" >&2
     status=1
   fi
