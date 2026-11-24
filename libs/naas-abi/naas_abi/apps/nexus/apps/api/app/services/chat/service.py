@@ -48,7 +48,10 @@ from naas_abi.apps.nexus.apps.api.app.services.provider_runtime import (
 )
 from naas_abi.apps.nexus.apps.api.app.services.secrets_crypto import decrypt_secret_value
 from naas_abi.apps.nexus.apps.api.app.services.skills.service import SkillService
-from naas_abi_core.services.agent.thread_owners import adopt_agent_thread
+from naas_abi_core.services.agent.thread_owners import (
+    AgentMemoryNotShared,
+    adopt_agent_thread,
+)
 
 
 class ProviderNotConfiguredError(ValueError):
@@ -1042,7 +1045,11 @@ class ChatService:
             logger.warning("The agent memory of conversation %s: %s", conversation_id, exc)
         except Exception as exc:
             logger.exception("The agent memory of conversation %s was not adopted", conversation_id)
-            raise AgentMemoryUnavailable(AGENT_MEMORY_UNAVAILABLE) from exc
+            # Unreachable memory says so and when to retry; anything else is generic.
+            message = (
+                str(exc) if isinstance(exc, AgentMemoryNotShared) else AGENT_MEMORY_UNAVAILABLE
+            )
+            raise AgentMemoryUnavailable(message) from exc
 
     async def get_conversation_for_user(
         self,

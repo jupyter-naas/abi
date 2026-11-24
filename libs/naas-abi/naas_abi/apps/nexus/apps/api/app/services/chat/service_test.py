@@ -1838,3 +1838,23 @@ async def test_by_default_the_engine_memory_adopts_as_the_requests_user(monkeypa
 
     # In a worker thread, as the request's user.
     assert seen == [("conv-1", created, "user-1")]
+
+
+@pytest.mark.asyncio
+async def test_an_unreachable_memory_says_so_and_when_to_retry() -> None:
+    from naas_abi_core.services.agent.thread_owners import (
+        NOT_SHARED_MESSAGE,
+        AgentMemoryNotShared,
+    )
+
+    def unreachable(*_args) -> None:
+        raise AgentMemoryNotShared()
+
+    adapter = SimpleNamespace(
+        get_conversation_by_id_for_user=AsyncMock(return_value=_own_conversation(datetime.now()))
+    )
+    with pytest.raises(AgentMemoryUnavailable) as stopped:
+        await ChatService(adapter=adapter, agent_memory=unreachable).adopt_agent_memory(
+            "user-1", "conv-1"
+        )
+    assert str(stopped.value) == NOT_SHARED_MESSAGE
