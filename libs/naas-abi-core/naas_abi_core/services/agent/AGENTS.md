@@ -24,6 +24,7 @@ Orchestration layer binding a chat model to tools and sub-agents. Handles:
 | `DocumentCheckpointSaver` | `DocumentCheckpointSaver.py` | Engine agent memory in the Document Service (sync + async LangGraph API); `LegacyDocumentCheckpointReader` reads schema 1 |
 | `migrate_checkpoints` | `CheckpointMigration.py` | One-shot copy of LangGraph threads into document schema 2 (from PostgresSaver or schema 1) |
 | `AgentMemoryJobs` | `AgentMemoryJobs.py` | Kernel jobs `agent_memory_migrate` (Run now) and `agent_memory_prune` (daily) |
+| `needs_confirmation`, `run_confirmation` | `confirmation.py` | Tools that wait for the user's approval (see "Tools that ask the user first") |
 
 ## `Agent` Constructor
 
@@ -92,6 +93,72 @@ is a handoff (`transfer_to_*`). Markup inside prose, as a summary of a page or a
 quoted tool result repeats it, stays text. The SDK runtime
 (`naas_abi_sdk.agents._messages`) keeps the same rule; `tests/agent_parity`
 holds both to it.
+
+## Tools that ask the user first (`confirmation.py`)
+
+A turn that has read untrusted content (a document, a web page, a tool result)
+must not change access, write, run a shell or send data out by itself. A tool
+that does is wrapped with `needs_confirmation(summary, when=...)` (under
+`@tool`): called in a turn it changes nothing, stores the call
+(`PendingToolCall`, in `PENDING`) and answers `awaiting_confirmation` to the
+model. Read-only tools are not wrapped.
+
+| Tool | Where | Asks |
+|---|---|---|
+| `invite_workspace_member`, `remove_workspace_member`, `update_workspace_member_role` | `naas_abi/tools/nexus_admin_tools.py` | always |
+| `invite_organization_member`, `remove_organization_member`, `update_organization_member_role` | same | always |
+| `create_skill`, `update_skill`, `delete_skill` | `naas_abi/tools/skills_tools.py` | always |
+| `write_text_file` | `naas_abi/tools/files_tools.py` | always |
+| `run_terminal` | `tools/workspace_tools.py` | always |
+| `write_file` | `tools/workspace_tools.py` | outside `~/project` (`outside_project_root`) |
+| `run_in_coding_sandbox`, `run_coding_harness_task` | `naas_abi/tools/coding_tools.py` | always (an approved harness task edits and runs commands in the sandbox for that task) |
+| `write_coding_file` | same | outside the checkout |
+| `web_fetch` | `naas_abi/tools/web_tools.py` | a URL the user did not give: not in their message, not a result of this turn's `web_search` (`TurnTrust`) |
+| OpenCode permission requests (`bash`, `edit`, `webfetch` set to `ask`, `OPENCODE_PERMISSION`) | `OpencodeAgent.py` (`request_confirmation`) | always; approved: answered `once`, declined: `reject` |
+
+- **Who can confirm.** The boundary that runs the turn and can show a prompt
+  binds it (`bind_turn(..., channel=True)`): the Nexus chat stream
+  (`chat__primary_adapter__streaming.py`), which streams each asked call as a
+  `{"event": "confirmation", "confirmation": {...}}` frame (the web shows
+  Approve / Decline) and takes the answer at `POST /api/chat/confirmations/{id}`
+  (`run_confirmation`). Where nothing can confirm (the OpenAI-compatible `/v1`
+  gateway binds `channel=False`, a script, the CLI) a wrapped tool refuses
+  (`needs_confirmation: true`).
+- **What runs.** The stored call, in a copy of the context it was called in
+  (the turn's user, workspace, coding workspace), never the approving
+  request's. Only the turn's user answers it, once, within 15 minutes; a
+  credential with a limit (a coding agent's key) answers nothing. Pending calls
+  live in the API process: an answer after a restart finds nothing (404) and the
+  user asks again.
+- **What the model hears.** The next turn of the conversation starts with the
+  answers given since (`take_resolutions`, `resolutions_note`, prepended by
+  `provider_runtime.stream_with_abi_inprocess`).
+- **Trusted URLs.** `TurnTrust` holds the URLs of the user's own message (bound
+  by the chat and the gateway; `Agent.stream` binds the prompt's when no
+  boundary did) and those `web_search` returned (`trust_urls`).
+- **Tests.** `confirmation_test.py`; each guarded tool's own test shows a turn
+  waiting and an approved call running; the stream, the answer route and the
+  gateway in Nexus `chat/.../*confirmation*_test.py`,
+  `chat__primary_adapter__FastAPI_test.py`, `openai_gateway__..._test.py`.
+
+### Decision: privileged agent tools wait for the user (#908)
+
+The agent service had no interrupt mechanism to reuse, and LangGraph interrupts
+would need the graph resumed on the same thread by an agent Nexus rebuilds per
+request. The confirmation is a stored call instead, run by the user's own
+request.
+
+Consequences:
+
+- A new tool that changes access, writes user content, runs a command or sends
+  data to a host the user did not name is wrapped with `needs_confirmation`, and
+  added to the table above.
+- The `/v1` gateway and scripts cannot run these tools; the user does it from
+  the Nexus chat or the app.
+- Membership tools act only on the turn's workspace and its organization
+  (`turn_workspace_id()`); naming another is refused before anyone is asked.
+- `confirmations_granted()` runs wrapped tools directly: for tests, never for a
+  turn.
 
 ## Subdirectories
 
@@ -231,6 +298,7 @@ uv run pytest libs/naas-abi-core/naas_abi_core/services/agent/DocumentCheckpoint
 uv run pytest libs/naas-abi-core/naas_abi_core/services/agent/Agent_document_memory_test.py
 uv run pytest libs/naas-abi-core/naas_abi_core/services/agent/CheckpointMigration_test.py
 uv run pytest libs/naas-abi-core/naas_abi_core/services/agent/AgentMemoryJobs_test.py
+uv run pytest libs/naas-abi-core/naas_abi_core/services/agent/confirmation_test.py
 ```
 
 `tests/checkpoint_saver__generic_test.py` is the saver contract, held to LangGraph's

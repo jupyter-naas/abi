@@ -50,3 +50,23 @@ Consequences:
   action and resource id asked (a recording `AUTHZ.require`) and a refusal with a
   real IAM (`iam/testing.py` `NexusIam`).
 - When a route's check changes, the tool mirroring it changes with it.
+
+## Decision: admin tools act on the turn's workspace only (#908)
+
+`nexus_admin_tools.py` (membership, roles, invitations) is reachable from any
+turn, and a document read in workspace A could name organization B.
+
+Decision:
+
+- Every membership tool acts on `turn_workspace_id()` and that workspace's
+  organization only; an argument naming another is refused before the user is
+  asked. A turn with no workspace manages nobody.
+- Every change waits for the user's approval (core `agent/confirmation.py`).
+- A credential with a limit (a coding agent's key on `/v1`) lists no
+  organization, workspace or organization members and changes no membership
+  (`refuse_a_limited_credential`).
+
+Consequences:
+
+- Managing another workspace's people is done from a chat opened in it.
+- Tests: `naas_abi/tools/nexus_admin_tools_test.py`.

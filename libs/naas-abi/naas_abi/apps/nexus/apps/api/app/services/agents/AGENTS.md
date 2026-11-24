@@ -32,6 +32,8 @@ the workspace built is `nexus:UseAgent` and the roles. The rows hold each agent'
   (`pick_workspace_chat_agent_id`, `pick_workspace_*_agent_id`) pick among the agents the caller may use. Chat
   (`authorize_agent_use`), `/v1` and the in-process turn (`bind_usable_agents`, `caller_usable_class_names`) ask IAM
   alone.
+- **No roster, no agent.** The in-process turn (`provider_runtime._turn_copy`) runs an agent only when its route
+  bound the agents the caller may use (`agent_workspace_enabled_class_names`); unset, it runs none (fails closed).
 - **A `model_id` is a name.** `POST /` and `PATCH /{id}` refuse one that is not letters, digits and `. _ : @ + / -`
   with no empty, `.` or `..` part (`model_id_refusal`, 422): it names a model or an agent on a workspace's ABI
   server, and chat places it in that server's URL as one encoded path segment, with the server's token in a header.
