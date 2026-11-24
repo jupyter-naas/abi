@@ -8,6 +8,7 @@ import { cn } from '@/lib/utils';
 import { useAuthStore } from '@/stores/auth';
 import { useTenant } from '@/contexts/tenant-context';
 import { getApiUrl } from '@/lib/config';
+import { safeFontStylesheetUrl } from '@/lib/branding-values';
 
 function isLightColor(hex: string): boolean {
   const c = hex.replace('#', '');
@@ -140,8 +141,8 @@ export default function LoginForm() {
         fontFamily: tenant.font_family || undefined,
       }}
     >
-      {tenant.font_url && (
-        <link rel="stylesheet" href={tenant.font_url} />
+      {safeFontStylesheetUrl(tenant.font_url) && (
+        <link rel="stylesheet" href={safeFontStylesheetUrl(tenant.font_url)} />
       )}
       <div
         className="w-full"

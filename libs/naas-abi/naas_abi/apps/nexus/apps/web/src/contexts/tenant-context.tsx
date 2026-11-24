@@ -3,6 +3,7 @@
 import { usePathname } from 'next/navigation';
 import { createContext, useContext, useEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react';
 import { getApiUrl } from '@/lib/config';
+import { safeBranding } from '@/lib/branding-values';
 import { applyTenantShellBranding } from '@/lib/tenant-shell';
 
 interface TenantConfig {
@@ -178,7 +179,8 @@ export function TenantProvider({ children }: { children: React.ReactNode }) {
         if (!data) return;
         setTenant({
           ...DEFAULT_TENANT,
-          ...data,
+          // A colour, font or image that fails its check keeps the default (#904, G8).
+          ...safeBranding(data),
           apps: Array.isArray(data.apps) ? data.apps : [],
         });
       })

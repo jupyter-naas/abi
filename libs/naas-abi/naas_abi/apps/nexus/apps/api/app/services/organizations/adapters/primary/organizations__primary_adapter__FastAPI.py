@@ -8,6 +8,7 @@ from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
 from naas_abi.apps.nexus.apps.api.app.api.endpoints.auth import User, get_current_user_required
+from naas_abi.apps.nexus.apps.api.app.core.branding_values import BrandingValidators
 from naas_abi.apps.nexus.apps.api.app.core.config import settings
 from naas_abi.apps.nexus.apps.api.app.core.database import get_db
 from naas_abi.apps.nexus.apps.api.app.core.datetime_compat import UTC
@@ -231,7 +232,7 @@ class OrganizationIdentityFields(BaseModel):
         return value.lower()
 
 
-class OrganizationCreate(OrganizationIdentityFields):
+class OrganizationCreate(BrandingValidators, OrganizationIdentityFields):
     name: str = Field(..., min_length=1, max_length=200)
     slug: str = Field(..., min_length=1, max_length=100, pattern=r"^[a-z0-9][a-z0-9\-]*[a-z0-9]$")
     logo_url: str | None = None
@@ -257,7 +258,7 @@ class OrganizationCreate(OrganizationIdentityFields):
     default_theme: str | None = None
 
 
-class OrganizationUpdate(OrganizationIdentityFields):
+class OrganizationUpdate(BrandingValidators, OrganizationIdentityFields):
     name: str | None = Field(default=None, min_length=1, max_length=200)
     slug: str | None = Field(
         default=None, min_length=1, max_length=100, pattern=r"^[a-z0-9][a-z0-9\-]*[a-z0-9]$"

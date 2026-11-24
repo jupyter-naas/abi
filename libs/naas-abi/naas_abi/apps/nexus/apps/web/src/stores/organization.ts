@@ -6,6 +6,7 @@
 import { create } from 'zustand';
 import { getApiUrl } from '@/lib/config';
 import { invalidateOrgBranding } from '@/lib/org-branding';
+import { safeBranding } from '@/lib/branding-values';
 import { authFetch } from './auth';
 import { classifyInviteAnswer, type InviteAnswer } from '@/lib/invitations';
 import {
@@ -284,7 +285,8 @@ export const useOrganizationStore = create<OrganizationState>()((set, get) => ({
         throw new Error('Failed to fetch branding');
       }
 
-      const data = await response.json();
+      // Shown on the shared login page: no value that fails its check (#904, G8).
+      const data = safeBranding(await response.json());
 
       const branding: OrganizationBranding = {
         id: data.id,
@@ -342,7 +344,7 @@ export const useOrganizationStore = create<OrganizationState>()((set, get) => ({
       }
       const data = await response.json();
 
-      const organizations: Organization[] = data.map((org: any) => ({
+      const organizations: Organization[] = data.map(safeBranding).map((org: any) => ({
         id: org.id,
         name: org.name,
         slug: org.slug,
@@ -410,7 +412,7 @@ export const useOrganizationStore = create<OrganizationState>()((set, get) => ({
         console.error('Failed to update organization:', response.status);
         return null;
       }
-      const org = await response.json();
+      const org = safeBranding(await response.json());
       const updated: Organization = {
         id: org.id, name: org.name, slug: org.slug, ownerId: org.owner_id,
         logoUrl: normalize(org.logo_url), logoRectangleUrl: normalize(org.logo_rectangle_url),

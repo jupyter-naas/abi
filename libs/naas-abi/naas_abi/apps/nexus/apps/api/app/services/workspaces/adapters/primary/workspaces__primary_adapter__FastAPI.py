@@ -21,6 +21,7 @@ from naas_abi.apps.nexus.apps.api.app.api.endpoints.auth import (
     get_current_user_required,
 )
 from naas_abi.apps.nexus.apps.api.app.api.endpoints.secrets import deprecated_encrypt
+from naas_abi.apps.nexus.apps.api.app.core.branding_values import BrandingValidators
 from naas_abi.apps.nexus.apps.api.app.core.config import settings
 from naas_abi.apps.nexus.apps.api.app.core.database import get_db
 from naas_abi.apps.nexus.apps.api.app.core.datetime_compat import UTC
@@ -175,7 +176,7 @@ class WorkspaceCatalogSeedInput(BaseModel):
     maps: dict[str, Any] | None = None
 
 
-class WorkspaceCreate(BaseModel):
+class WorkspaceCreate(BrandingValidators, BaseModel):
     name: str = Field(..., min_length=1, max_length=200)
     slug: str = Field(..., min_length=1, max_length=100, pattern=r"^[a-z0-9][a-z0-9\-]*[a-z0-9]$")
     organization_id: str | None = None
@@ -198,7 +199,7 @@ class WorkspaceCreate(BaseModel):
     workspace_group: str | None = Field(default=None, max_length=100)
 
 
-class WorkspaceUpdate(BaseModel):
+class WorkspaceUpdate(BrandingValidators, BaseModel):
     owner_id: str | None = None
     name: str | None = None
     logo_url: str | None = None
