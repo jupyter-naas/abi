@@ -121,7 +121,7 @@ def test_authenticated_request_is_recorded_under_user_actor(app_with_middleware)
     app, service = app_with_middleware
     client = TestClient(app)
 
-    async def verified(headers, path):
+    async def verified(headers, path, method="GET"):
         from naas_abi.apps.nexus.apps.api.app.services.auth.credentials import Credential
 
         return Credential(kind="session", user_id="user-123"), None
@@ -146,7 +146,7 @@ def test_invalid_bearer_token_falls_back_to_anonymous(app_with_middleware):
     app, service = app_with_middleware
     client = TestClient(app)
 
-    async def unverified(headers, path):
+    async def unverified(headers, path, method="GET"):
         return None, None
 
     with patch(
