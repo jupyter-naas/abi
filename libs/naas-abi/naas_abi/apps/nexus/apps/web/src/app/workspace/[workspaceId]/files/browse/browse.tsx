@@ -54,6 +54,7 @@ import { listOnSourceChange, startNavigation, type PendingNavigation } from '../
 import { createFilesUrlSync, expectFilesUrl, filesUrlWrite, takeFilesUrl } from '../lib/files-url-sync';
 import { routerNavigationPending } from '@/lib/router-navigation';
 import { isSystemPath, withoutSystemFiles } from '@/lib/system-files';
+import { loadImagePreviewUrl, pdfObjectUrl, releaseImageUrl } from '@/lib/image-object-url';
 import { FilesMobileRow } from '../components/files-mobile-row';
 import { FilesMobileToolbar } from '../components/files-mobile-toolbar';
 import '../components/files-components.css';
@@ -82,6 +83,7 @@ import {
 import { usePublishFeatureResource } from '@/stores/feature-pane';
 import { PrivateToPerson, usePrivateTo } from '@/components/view-as/private-to-person';
 import './browse.css';
+import { withScriptNonce } from '@/lib/csp-nonce';
 
 type FileWithRelativeDir = { file: File; relativeDir?: string };
 
@@ -295,7 +297,7 @@ function FilesBrowser() {
     setImageViewerError(null);
     setImageViewerLoading(false);
     setImageViewerUrl((url) => {
-      if (url) URL.revokeObjectURL(url);
+      releaseImageUrl(url);
       return null;
     });
   };
@@ -338,9 +340,7 @@ function FilesBrowser() {
 
   useEffect(() => {
     return () => {
-      if (imageViewerUrl) {
-        URL.revokeObjectURL(imageViewerUrl);
-      }
+      releaseImageUrl(imageViewerUrl);
     };
   }, [imageViewerUrl]);
 
@@ -868,7 +868,7 @@ function FilesBrowser() {
       setImageViewerError(null);
       setImageViewerLoading(false);
       setImageViewerUrl((url) => {
-        if (url) URL.revokeObjectURL(url);
+        releaseImageUrl(url);
         return null;
       });
       setTextViewerFileName(null);
@@ -1138,9 +1138,7 @@ function FilesBrowser() {
         throw new Error('Failed to load PDF preview');
       }
       const blob = await response.blob();
-      const blobUrl = URL.createObjectURL(
-        blob.type ? blob : new Blob([blob], { type: 'application/pdf' })
-      );
+      const blobUrl = pdfObjectUrl(blob);
       setPdfViewerUrl(blobUrl);
     } catch (error) {
       setPdfViewerError(error instanceof Error ? error.message : 'Failed to load PDF preview');
@@ -1176,9 +1174,7 @@ function FilesBrowser() {
         throw new Error(`${officeKindLabel(file)} preview unavailable right now`);
       }
       const blob = await response.blob();
-      const blobUrl = URL.createObjectURL(
-        blob.type ? blob : new Blob([blob], { type: 'application/pdf' })
-      );
+      const blobUrl = pdfObjectUrl(blob);
       setPdfViewerUrl(blobUrl);
     } catch (error) {
       setPdfViewerFileName(null);
@@ -1201,21 +1197,15 @@ function FilesBrowser() {
     setImageViewerFileName(file.name);
 
     if (imageViewerUrl) {
-      URL.revokeObjectURL(imageViewerUrl);
+      releaseImageUrl(imageViewerUrl);
       setImageViewerUrl(null);
     }
 
     try {
       const encodedPath = file.path.split('/').map(encodeURIComponent).join('/');
-      const response = await authFetch(
-        `/api/files/raw/${encodedPath}?${fileQueryParams}`
-      );
-      if (!response.ok) {
-        throw new Error('Failed to load image preview');
-      }
-      const blob = await response.blob();
-      const blobUrl = URL.createObjectURL(blob);
-      setImageViewerUrl(blobUrl);
+      // A raster image as an object URL; an SVG (or anything else) as a data: URI,
+      // never an object URL of this origin that a new tab would run (#904, G3).
+      setImageViewerUrl(await loadImagePreviewUrl(`/api/files/raw/${encodedPath}?${fileQueryParams}`));
     } catch (error) {
       setImageViewerError(error instanceof Error ? error.message : 'Failed to load image preview');
     } finally {
@@ -1960,7 +1950,7 @@ function FilesBrowser() {
                     {!textViewerLoading && !textViewerError && textViewerIsHtml && htmlPreview && (
                       <iframe
                         title={textViewerFileName ?? 'HTML preview'}
-                        srcDoc={textViewerContent}
+                        srcDoc={withScriptNonce(textViewerContent)}
                         sandbox="allow-scripts allow-popups allow-forms allow-modals"
                         className="files-browse-preview-html"
                       />

@@ -4,6 +4,14 @@ import { isPlatformSettingsPath, platformSettingsRedirect } from './app/settings
 import { orgSettingsRedirect } from './app/organizations/[orgId]/settings/lib/redirects';
 import { VIEW_FLAG_COOKIE, parseViewFlag } from './lib/view-flag';
 import { WEB_PASS_COOKIE } from './lib/web-pass';
+import {
+  apiOriginFor,
+  contentSecurityPolicy,
+  isPagePath,
+  newNonce,
+  originsFrom,
+  strictTransportSecurity,
+} from './lib/security-headers';
 
 /**
  * Route protection, legacy redirects, and org-scoped routing.
@@ -21,6 +29,10 @@ import { WEB_PASS_COOKIE } from './lib/web-pass';
  *   /auth/login                       -> public
  *   /workspace/[id]/...               -> authed
  *   /api/image-data, /api/link-preview, /api/maps/* -> a web pass (lib/web-pass.ts), in every mode
+ *
+ * Every page answers with a nonce Content-Security-Policy and, over https, HSTS
+ * (lib/security-headers.ts, #904 G4): the nonce reaches the root layout as `x-nonce`,
+ * and Next reads the request's policy to put it on its own scripts.
  *
  * Workspace redirect priority:
  *   1. nexus-last-workspace cookie
@@ -41,9 +53,12 @@ function resolveDefaultWorkspace(request: NextRequest): string {
   return request.cookies.get('nexus-last-workspace')?.value || CONFIGURED_DEFAULT;
 }
 
+/** What a page's request carries on to the page: its nonce and policy (see `middleware`). */
+type Forward = { request?: { headers: Headers } };
+
 /** Remember the last workspace, except during a view: that cookie would outlive it. */
-function rememberWorkspace(request: NextRequest, workspaceId: string): NextResponse {
-  const res = NextResponse.next();
+function rememberWorkspace(request: NextRequest, workspaceId: string, forward: Forward): NextResponse {
+  const res = NextResponse.next(forward);
   if (!viewOf(request)) {
     res.cookies.set('nexus-last-workspace', workspaceId, { path: '/', maxAge: 60 * 60 * 24 * 30, sameSite: 'lax' });
   }
@@ -79,7 +94,44 @@ function needsWebPass(pathname: string): boolean {
   );
 }
 
+/** The origin the browser sees: a TLS proxy in front of Next says the scheme it served. */
+function pageOriginOf(request: NextRequest): string {
+  const forwarded = request.headers.get('x-forwarded-proto')?.split(',')[0]?.trim();
+  const protocol = forwarded === 'https' || forwarded === 'http' ? `${forwarded}:` : request.nextUrl.protocol;
+  return `${protocol}//${request.nextUrl.host}`;
+}
+
 export function middleware(request: NextRequest) {
+  const { pathname } = request.nextUrl;
+  if (!isPagePath(pathname)) return routeRequest(request, {});
+
+  const pageOrigin = pageOriginOf(request);
+  const development = process.env.NODE_ENV === 'development';
+  const nonce = newNonce();
+  const policy = contentSecurityPolicy({
+    nonce,
+    apiOrigin: apiOriginFor(pageOrigin, process.env.NEXUS_API_URL || process.env.NEXT_PUBLIC_API_URL),
+    development,
+    https: pageOrigin.startsWith('https:'),
+    pageOrigin,
+    extraConnect: [
+      ...originsFrom(process.env.NEXUS_OLLAMA_URL || process.env.NEXT_PUBLIC_OLLAMA_URL),
+      ...(development ? ['http://localhost:11434'] : []),
+      ...originsFrom(process.env.NEXUS_CSP_CONNECT_SRC),
+    ],
+  });
+  const headers = new Headers(request.headers);
+  headers.set('x-nonce', nonce);
+  headers.set('Content-Security-Policy', policy);
+
+  const response = routeRequest(request, { request: { headers } });
+  response.headers.set('Content-Security-Policy', policy);
+  const hsts = strictTransportSecurity(pageOrigin);
+  if (hsts) response.headers.set('Strict-Transport-Security', hsts);
+  return response;
+}
+
+function routeRequest(request: NextRequest, forward: Forward): NextResponse {
   const { pathname } = request.nextUrl;
 
   // Before the org rewrite: /org/<slug>/workspace/<id>/admin/system moved too.
@@ -97,7 +149,7 @@ export function middleware(request: NextRequest) {
   }
 
   if (pathname.match(orgAuthRegex)) {
-    return NextResponse.next();
+    return NextResponse.next(forward);
   }
 
   // Rewrite /org/[slug]/workspace/[id]/... -> /workspace/[id]/...
@@ -107,11 +159,11 @@ export function middleware(request: NextRequest) {
     const [, , workspaceId, rest] = orgWsMatch;
     const rewriteUrl = new URL(`/workspace/${workspaceId}${rest || ''}`, request.url);
     rewriteUrl.search = request.nextUrl.search;
-    return NextResponse.rewrite(rewriteUrl);
+    return NextResponse.rewrite(rewriteUrl, forward);
   }
 
   if (/^\/org\/[^/]+\/workspace\/?$/.test(pathname)) {
-    return NextResponse.next();
+    return NextResponse.next(forward);
   }
 
   if (/^\/org\/[^/]+\/?$/.test(pathname)) {
@@ -178,8 +230,8 @@ export function middleware(request: NextRequest) {
   // production redirects work correctly after switching NODE_ENV.
   if (process.env.NODE_ENV === 'development') {
     const wsMatch = pathname.match(/^\/workspace\/([^/]+)/);
-    if (wsMatch) return rememberWorkspace(request, wsMatch[1]);
-    return NextResponse.next();
+    if (wsMatch) return rememberWorkspace(request, wsMatch[1], forward);
+    return NextResponse.next(forward);
   }
 
   if (isProtectedRoute && !hasAuthCookie) {
@@ -193,9 +245,9 @@ export function middleware(request: NextRequest) {
   }
 
   const wsMatch = pathname.match(/^\/workspace\/([^/]+)/);
-  if (wsMatch) return rememberWorkspace(request, wsMatch[1]);
+  if (wsMatch) return rememberWorkspace(request, wsMatch[1], forward);
 
-  return NextResponse.next();
+  return NextResponse.next(forward);
 }
 
 export const config = {

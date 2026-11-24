@@ -10,6 +10,7 @@ import {
 import { Loader2 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { resolveSheetsPreviewAssets } from './sheets-assets';
+import { withScriptNonce } from '@/lib/csp-nonce';
 import {
   computeSheetsPreviewScale,
   countSlideSections,
@@ -216,7 +217,7 @@ export function SheetsPreviewFrame({
             ref={iframeRef}
             title={title}
             sandbox="allow-scripts allow-downloads"
-            srcDoc={previewHtml}
+            srcDoc={withScriptNonce(previewHtml)}
             className={cn(
               'block border-0 transition-opacity duration-150',
               imagesReady ? 'opacity-100' : 'opacity-0',

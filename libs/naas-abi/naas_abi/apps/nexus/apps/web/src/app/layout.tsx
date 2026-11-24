@@ -1,4 +1,5 @@
 import type { Metadata } from 'next';
+import { headers } from 'next/headers';
 import localFont from 'next/font/local';
 import Script from 'next/script';
 import { AnalyticsPageTracker } from '@/components/analytics-page-tracker';
@@ -113,11 +114,15 @@ function getServerRuntimeConfig() {
   };
 }
 
-export default function RootLayout({
+export default async function RootLayout({
   children,
 }: Readonly<{
   children: React.ReactNode;
 }>) {
+  // The page's CSP nonce (middleware.ts, lib/security-headers.ts): our inline scripts
+  // and next-themes' carry it; Next puts it on its own. Reading it renders every page
+  // per request, as a nonce must be new on each.
+  const nonce = (await headers()).get('x-nonce') ?? undefined;
   // Inline first so client modules never race an external /runtime-config.js
   // load (App Router can schedule async chunks before beforeInteractive src).
   const runtimeConfig = getServerRuntimeConfig();
@@ -129,21 +134,24 @@ export default function RootLayout({
         <Script
           id="nexus-view-storage-guard"
           strategy="beforeInteractive"
+          nonce={nonce}
           dangerouslySetInnerHTML={{ __html: VIEW_STORAGE_GUARD }}
         />
         <Script
           id="nexus-runtime-config-inline"
           strategy="beforeInteractive"
+          nonce={nonce}
           dangerouslySetInnerHTML={{
             __html: `window.__NEXUS_RUNTIME_CONFIG__=${JSON.stringify(runtimeConfig)};`,
           }}
         />
-        <Script src="/runtime-config.js" strategy="beforeInteractive" />
+        <Script src="/runtime-config.js" strategy="beforeInteractive" nonce={nonce} />
         <ThemeProvider
           attribute="class"
           defaultTheme="dark"
           enableSystem
           disableTransitionOnChange
+          nonce={nonce}
         >
           <TenantProvider>
             <AuthSessionManager />
