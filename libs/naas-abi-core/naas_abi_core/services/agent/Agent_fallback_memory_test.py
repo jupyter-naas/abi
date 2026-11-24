@@ -9,6 +9,7 @@ one cached agent: its memory binds each thread to its owner like the engine's
 from __future__ import annotations
 
 from collections.abc import Iterator
+from datetime import timedelta
 
 import pytest
 from langchain_core.messages import AIMessage
@@ -29,7 +30,11 @@ from naas_abi_core.services.agent.thread_owner_stores import (
     InMemoryThreadOwners,
     PostgresThreadOwners,
 )
-from naas_abi_core.services.agent.thread_owners import ThreadNotOwned
+from naas_abi_core.services.agent.thread_owners import (
+    NoMemoryCaller,
+    ThreadNotOwned,
+    adopt_agent_thread,
+)
 
 
 @pytest.fixture(params=["in-memory", "postgres"])
@@ -93,12 +98,56 @@ def test_another_user_naming_the_thread_gets_none_of_its_memory(fallback):
     assert "my salary is 90k" in model.received[-1]
 
 
-def test_a_standalone_script_still_remembers(fallback):
+def test_a_call_for_nobody_remembers_only_in_the_process_memory(fallback):
+    """The in-memory fallback serves this process alone: a script with no
+    caller still remembers. The shared PostgreSQL memory serves every caller of
+    a legacy engine: a call for nobody keeps nothing there."""
     model = Scripted(replies=[AIMessage("noted"), AIMessage("Bob")])
     alone = template(model)
-    turn(alone, "my name is Bob", "t-1")  # no caller at all: a script
+    if fallback == "postgres":
+        with pytest.raises(NoMemoryCaller):
+            turn(alone, "my name is Bob", "t-1")  # no caller at all
+        return
+    turn(alone, "my name is Bob", "t-1")
     turn(alone, "what is my name?", "t-1")
     assert model.received[1] == ["my name is Bob", "noted", "what is my name?"]
+
+
+def test_a_conversation_older_than_owners_keeps_its_memory_on_postgres(monkeypatch):
+    """Without NATS, agents keep memory in POSTGRES_URL: the front end adopts
+    through the same saver they get, so a conversation from before owners
+    keeps its history there."""
+    from langgraph.checkpoint.postgres import PostgresSaver
+    from naas_abi_core.services.agent.tests.langgraph_postgres import (
+        langgraph_postgres,
+    )
+
+    with langgraph_postgres() as url:
+        # Memory written before owners: the raw saver, no owner tables yet.
+        with PostgresSaver.from_conn_string(url) as before:
+            model = Scripted(replies=[AIMessage("noted")])
+            legacy = Agent(
+                name="Memo",
+                description="Memo agent.",
+                chat_model=model,
+                memory=before,
+                configuration=AgentConfiguration(system_prompt="You are Memo."),
+            )
+            with acting_for("alice"):
+                turn(legacy, "my name is Alice", "conv-a")
+        monkeypatch.setenv("POSTGRES_URL", url)
+        agent_module.close_shared_checkpointer()
+        try:
+            with with_agent_checkpointer_override(None):
+                shared = template(Scripted(replies=[AIMessage("Alice")]))
+                owners = create_checkpointer().owners  # type: ignore[attr-defined]
+                created = owners.since() - timedelta(days=30)
+                with acting_for("alice"):
+                    adopt_agent_thread("conv-a", created)
+                    turn(shared, "who am I?", "conv-a")
+                assert "my name is Alice" in shared._chat_model.received[-1]  # type: ignore[attr-defined]
+        finally:
+            agent_module.close_shared_checkpointer()
 
 
 # --- how a refusal reaches the caller ------------------------------------------------------

@@ -29,12 +29,14 @@ from naas_abi_core.module.jobs import Cron, JobContext, JobsMixin, job
 from naas_abi_core.services.agent.CheckpointMigration import (
     MigrationSummary,
     migrate_checkpoints,
+    postgres_owners,
     postgres_source,
 )
 from naas_abi_core.services.agent.DocumentCheckpointSaver import (
     DocumentCheckpointSaver,
     LegacyDocumentCheckpointReader,
 )
+from naas_abi_core.services.agent.thread_owner_stores import DocumentThreadOwners
 from naas_abi_core.services.document.DocumentPort import CollectionNotFound
 
 AGENT_MEMORY_JOBS_OWNER = "naas_abi_core.agent_memory"
@@ -115,6 +117,7 @@ class AgentMemoryJobs(JobsMixin):
             **summary.as_dict(),
         }
         _cut(report, "diverged")
+        _cut(report, "owner_conflicts")
         ctx.log(
             f"{report['mode']} from {origin}: {summary.threads} threads, "
             f"{summary.checkpoints} checkpoints; {summary.present} already stored, "
@@ -125,7 +128,20 @@ class AgentMemoryJobs(JobsMixin):
                 f"{len(summary.diverged)} threads diverged: continued on documents "
                 "before this copy, their newer head hides the copied history"
             )
+        if summary.owner_conflicts:
+            ctx.log(
+                f"{len(summary.owner_conflicts)} threads already have another owner "
+                "on documents: kept as they are"
+            )
         return report
+
+    def _target_owners(self, apply: bool) -> DocumentThreadOwners:
+        owners = DocumentThreadOwners(
+            self.memory.documents, agent_id=self.memory.agent_id
+        )
+        if apply:
+            owners.setup()
+        return owners
 
     def _migrate(
         self,
@@ -159,11 +175,14 @@ class AgentMemoryJobs(JobsMixin):
 
         try:
             with self.open_postgres(url) as (source, available):
+                # Who owns each thread goes with it (services/agent/AGENTS.md).
                 return migrate_checkpoints(
                     source,
                     target,
                     threads=_until_cancelled(ctx, threads or available),
                     apply=apply,
+                    source_owners=postgres_owners(source),
+                    target_owners=self._target_owners(apply),
                 )
         except UndefinedTable:
             ctx.log(

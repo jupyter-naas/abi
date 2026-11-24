@@ -321,6 +321,38 @@ def test_migrates_from_a_real_postgres_database(memory):
     assert resumed["log"] == ["start", "approved:yes"]
 
 
+def test_the_migration_carries_the_owners_of_a_real_postgres_database(memory):
+    """Who owns each PostgreSQL thread, and from which checkpoint, goes with it:
+    copied threads are not nobody's again (#909)."""
+    import psycopg
+    from langgraph.checkpoint.postgres import PostgresSaver
+    from naas_abi_core.services.agent.thread_owner_stores import (
+        DocumentThreadOwners,
+        PostgresThreadOwners,
+    )
+    from naas_abi_core.services.agent.thread_owners import ThreadOwner
+    from psycopg.rows import dict_row
+
+    with langgraph_postgres() as url:
+        with PostgresSaver.from_conn_string(url) as saver:
+            approval_graph().compile(checkpointer=saver).invoke(
+                {"log": ["start"]}, thread("pending")
+            )
+        with psycopg.connect(url, autocommit=True, row_factory=dict_row) as conn:
+            source_owners = PostgresThreadOwners(conn)
+            source_owners.setup()
+            source_owners.claim("pending", ThreadOwner("bob", floor="0-floor"))
+            started = source_owners.since()
+        owner = AgentMemoryJobs(memory, postgres_url=lambda: url)
+
+        report = owner.migrate(ctx({"apply": True}))
+
+    owners = DocumentThreadOwners(memory.documents, agent_id=memory.agent_id)
+    assert report["owners"] == 1 and report["owner_conflicts"] == []
+    assert owners.get("pending") == ThreadOwner("bob", floor="0-floor")
+    assert owners.since() <= started
+
+
 # --- agent_memory_prune ------------------------------------------------------------------
 
 

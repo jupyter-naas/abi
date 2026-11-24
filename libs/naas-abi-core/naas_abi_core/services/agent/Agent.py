@@ -91,7 +91,13 @@ from naas_abi_core.services.agent.thread_owner_stores import (
     InMemoryThreadOwners,
     PostgresThreadOwners,
 )
-from naas_abi_core.services.agent.thread_owners import ThreadNotOwned, memory_config
+from naas_abi_core.services.agent.thread_owners import (
+    FOREIGN_THREAD_MESSAGE,
+    NO_CALLER_MESSAGE,
+    NoMemoryCaller,
+    ThreadNotOwned,
+    memory_config,
+)
 from naas_abi_core.services.cache.CacheFactory import CacheFactory
 from naas_abi_core.services.cache.CachePort import DataType
 from sse_starlette.sse import EventSourceResponse
@@ -170,15 +176,15 @@ def _surface_refusal(response: AIMessage) -> AIMessage:
     )
 
 
-THREAD_NOT_OWNED_MESSAGE = (
-    "This conversation's memory belongs to someone else. Start a new conversation."
-)
+THREAD_NOT_OWNED_MESSAGE = FOREIGN_THREAD_MESSAGE
 
 
 def _friendly_model_invoke_error(exc: BaseException) -> str:
     """One-line human error. Never dump raw provider JSON into the chat bubble."""
+    if isinstance(exc, NoMemoryCaller):
+        return NO_CALLER_MESSAGE
     if isinstance(exc, ThreadNotOwned):
-        return THREAD_NOT_OWNED_MESSAGE
+        return str(exc) or THREAD_NOT_OWNED_MESSAGE
     text = str(exc or "").strip()
     lowered = text.lower()
     if "recursion limit" in lowered:
@@ -442,8 +448,9 @@ def create_checkpointer() -> BaseCheckpointSaver:
     Document Service, shared by every agent). Outside one, returns a
     PostgreSQL-backed checkpointer if POSTGRES_URL is set, otherwise an
     in-memory checkpointer. Each binds every thread to its owner
-    (``OwnerBoundSaver``); outside an engine, a call for nobody keeps memory
-    as one more principal, so a standalone script still remembers.
+    (``OwnerBoundSaver``). Only the in-memory one, which serves this process
+    alone, keeps memory for a call for nobody, so a script still remembers; a
+    script on ``POSTGRES_URL`` runs as a principal (``use_call_context``).
     """
     engine_checkpointer = get_default_agent_checkpointer()
     if engine_checkpointer is not None:
@@ -505,7 +512,9 @@ def create_checkpointer() -> BaseCheckpointSaver:
                             conn, lock=getattr(postgres, "lock", None)
                         )
                         owners.setup()
-                        checkpointer = OwnerBoundSaver(postgres, owners, anonymous=True)
+                        # Shared by every caller of this process (a legacy engine
+                        # without NATS too): no memory for a call for nobody.
+                        checkpointer = OwnerBoundSaver(postgres, owners)
 
                         _shared_checkpointer = checkpointer
                         _shared_checkpointer_url = postgres_url
@@ -3286,9 +3295,7 @@ Reformat the input into clean, readable Markdown. Preserve all meaning and detai
                 from fastapi import HTTPException
 
                 # Another principal's thread: refused, not a server error.
-                raise HTTPException(
-                    status_code=403, detail=THREAD_NOT_OWNED_MESSAGE
-                ) from exc
+                raise HTTPException(status_code=403, detail=str(exc)) from exc
 
         @router.post(
             f"/{route_name}/stream-completion" if route_name else "/stream-completion",

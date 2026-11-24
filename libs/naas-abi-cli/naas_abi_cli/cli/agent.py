@@ -124,23 +124,38 @@ def migrate_memory(
     to copy what is missing. Stop the engines (API, Dagster) first, then start
     them on the new version.
     """
-    from naas_abi_core.services.agent.CheckpointMigration import migrate_checkpoints
+    from naas_abi_core.services.agent.CheckpointMigration import (
+        migrate_checkpoints,
+        postgres_owners,
+    )
     from naas_abi_core.services.agent.DocumentCheckpointSaver import (
         ENGINE_MEMORY_ID,
         ENGINE_MEMORY_NAMESPACE,
         DocumentCheckpointSaver,
     )
+    from naas_abi_core.services.agent.thread_owner_stores import DocumentThreadOwners
 
     namespace = namespace or ENGINE_MEMORY_NAMESPACE
     agent_id = agent_id or ENGINE_MEMORY_ID
     with _source(origin, source_url, namespace, agent_id) as (source, thread_ids):
         target = None
+        target_owners = None
         if apply:
+            documents = _documents(namespace)
             target = DocumentCheckpointSaver(
-                _documents(namespace), agent_id=agent_id, legacy_reads=False
+                documents, agent_id=agent_id, legacy_reads=False
             )
             target.setup()
-        summary = migrate_checkpoints(source, target, threads=threads or thread_ids)
+            # Who owns each thread goes with it (core services/agent/AGENTS.md).
+            target_owners = DocumentThreadOwners(documents, agent_id=agent_id)
+            target_owners.setup()
+        summary = migrate_checkpoints(
+            source,
+            target,
+            threads=threads or thread_ids,
+            source_owners=postgres_owners(source),
+            target_owners=target_owners,
+        )
     report = {
         "mode": "applied" if apply else "dry-run",
         "source": origin,

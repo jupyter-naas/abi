@@ -6,12 +6,14 @@ scope's saver and keeps each thread to its owner (``thread_owners``):
 
 * the first principal to write a thread owns it; anyone else naming it reads
   nothing and may not write to it (``ThreadNotOwned``);
-* a thread stored before owners existed is nobody's: the first principal to
-  use it claims it *fresh* (its owner sees only checkpoints from then on), and
-  only ``adopt`` hands that stored memory over, to a conversation older than
-  owners (``ThreadOwnersPort.since``);
-* a call for nobody has no stored memory, unless the saver keeps memory for
-  the anonymous caller (a standalone process's own in-memory fallback).
+* a thread stored before owners existed is nobody's, and reading it claims
+  nothing: it reads as empty. ``adopt`` hands that memory to the conversation
+  it belongs to, when the conversation is older than owners
+  (``ThreadOwnersPort.since``); otherwise the first write claims the thread
+  *fresh*, and its owner sees only checkpoints from that write on;
+* a call for nobody has no stored memory (``NoMemoryCaller``), unless the saver
+  keeps memory for the anonymous caller (a standalone process's in-memory
+  fallback).
 """
 
 from __future__ import annotations
@@ -35,16 +37,18 @@ from langgraph.checkpoint.base.id import uuid6
 from naas_abi_core.engine.call_context import call_subject
 from naas_abi_core.services.agent.thread_owners import (
     ANONYMOUS_OWNER,
+    NoMemoryCaller,
     ThreadNotOwned,
     ThreadOwner,
     ThreadOwnersPort,
     as_utc,
     memory_owner,
+    memory_run,
 )
 
-_FOREIGN = "This conversation's memory belongs to someone else"
-# Verified owners kept per saver: a record never changes until released.
-_KNOWN_OWNERS = 10_000
+# Owners verified per run (``memory_config`` names the run): a run reads a
+# thread's owner once, and a new run always asks the store again.
+_KNOWN_RUNS = 10_000
 
 
 class OwnerBoundSaver(BaseCheckpointSaver):
@@ -67,7 +71,7 @@ class OwnerBoundSaver(BaseCheckpointSaver):
         self.inner = inner
         self.owners = owners
         self.anonymous = anonymous
-        self._known: OrderedDict[str, ThreadOwner] = OrderedDict()
+        self._known: OrderedDict[tuple[str, str], ThreadOwner] = OrderedDict()
         self._known_lock = threading.Lock()
 
     @property
@@ -84,32 +88,38 @@ class OwnerBoundSaver(BaseCheckpointSaver):
             return ANONYMOUS_OWNER
         return subject
 
-    def _owner(self, thread_id: str) -> ThreadOwner | None:
-        with self._known_lock:
-            known = self._known.get(thread_id)
-        if known is not None:
-            return known
+    def _owner(self, thread_id: str, run: str | None) -> ThreadOwner | None:
+        """The thread's owner: from the store, once per run."""
+        if run is not None:
+            with self._known_lock:
+                known = self._known.get((run, thread_id))
+            if known is not None:
+                return known
         record = self.owners.get(thread_id)
         if record is not None:
-            self._remember(thread_id, record)
+            self._remember(thread_id, run, record)
         return record
 
-    def _remember(self, thread_id: str, record: ThreadOwner) -> None:
+    def _remember(self, thread_id: str, run: str | None, record: ThreadOwner) -> None:
+        if run is None:
+            return
         with self._known_lock:
-            self._known[thread_id] = record
-            self._known.move_to_end(thread_id)
-            while len(self._known) > _KNOWN_OWNERS:
+            self._known[(run, thread_id)] = record
+            self._known.move_to_end((run, thread_id))
+            while len(self._known) > _KNOWN_RUNS:
                 self._known.popitem(last=False)
 
     def _forget(self, thread_id: str) -> None:
         with self._known_lock:
-            self._known.pop(thread_id, None)
+            for key in [key for key in self._known if key[1] == thread_id]:
+                del self._known[key]
 
-    def _stored(self, thread_id: str) -> bool:
-        """Whether ``inner`` holds any checkpoint of the thread."""
-        history = iter(
-            self.inner.list({"configurable": {"thread_id": thread_id}}, limit=1)
-        )
+    def _stored(self, thread_id: str, checkpoint_id: str | None = None) -> bool:
+        """Whether ``inner`` holds any checkpoint of the thread (or that one)."""
+        configurable: dict[str, Any] = {"thread_id": thread_id}
+        if checkpoint_id is not None:
+            configurable["checkpoint_id"] = checkpoint_id
+        history = iter(self.inner.list({"configurable": configurable}, limit=1))
         try:
             return next(history, None) is not None
         finally:
@@ -123,44 +133,42 @@ class OwnerBoundSaver(BaseCheckpointSaver):
         thread_id: str,
         principal: str | None,
         *,
-        floor: str | None = None,
+        run: str | None = None,
+        writing: str | None = None,
         adopt: bool = False,
     ) -> ThreadOwner:
         """The caller's record of the thread, claiming it if nobody holds it.
 
-        A thread with memory stored before owners is claimed fresh, from
-        ``floor`` (default: now), unless ``adopt``.
+        A thread with memory stored before owners is claimed fresh unless
+        ``adopt``: from ``writing``, the checkpoint a write stores or attaches
+        to, when it is not stored yet (this run's: its id is newer than anything
+        stored), else from now. Never from a checkpoint already stored: its
+        history would show.
         """
         if principal is None:
-            raise ThreadNotOwned("Agent memory is kept only for a known caller")
-        record = self._owner(thread_id)
+            raise NoMemoryCaller()
+        record = self._owner(thread_id, run)
         if record is None:
             fresh = None
             if not adopt and self._stored(thread_id):
-                fresh = floor or str(uuid6())
+                if writing is None or self._stored(thread_id, writing):
+                    fresh = str(uuid6())
+                else:
+                    fresh = writing
             record = self.owners.claim(thread_id, ThreadOwner(principal, fresh))
-            self._remember(thread_id, record)
+            self._remember(thread_id, run, record)
         if record.owner != principal:
-            raise ThreadNotOwned(_FOREIGN)
+            raise ThreadNotOwned()
         return record
 
     def _visible(self, config: RunnableConfig) -> ThreadOwner | None:
         """The caller's record of the thread ``config`` names, if it may read it.
-
-        Reading a thread stored before owners claims it fresh (from now: the
-        run's next checkpoints are newer), so it starts empty and stays the
-        caller's; a thread nobody stored is claimed by its first write.
-        """
+        Reading claims nothing: a thread nobody holds reads as empty."""
         principal = self._principal(memory_owner(config))
         if principal is None:
             return None
-        thread_id = config["configurable"]["thread_id"]
-        record = self._owner(thread_id)
-        if record is None:
-            if not self._stored(thread_id):
-                return None
-            record = self._claim(thread_id, principal)
-        return record if record.owner == principal else None
+        record = self._owner(config["configurable"]["thread_id"], memory_run(config))
+        return record if record is not None and record.owner == principal else None
 
     def adopt(self, thread_id: str, existed_at: datetime | None = None) -> None:
         """Bind ``thread_id`` to the caller before a turn runs on it.
@@ -226,7 +234,8 @@ class OwnerBoundSaver(BaseCheckpointSaver):
         self._claim(
             config["configurable"]["thread_id"],
             self._principal(memory_owner(config)),
-            floor=checkpoint["id"],
+            run=memory_run(config),
+            writing=checkpoint["id"],
         )
         return self.inner.put(config, checkpoint, metadata, new_versions)
 
@@ -237,11 +246,16 @@ class OwnerBoundSaver(BaseCheckpointSaver):
         task_id: str,
         task_path: str = "",
     ) -> None:
-        configurable = config["configurable"]
+        # LangGraph saves a run's first checkpoint and its first writes on
+        # worker threads, in either order: writes that claim first start from
+        # their checkpoint when it is this run's (not stored yet, so newer than
+        # anything stored), and from now when it is one already stored (memory
+        # from before owners: every bound put claims before it stores).
         self._claim(
-            configurable["thread_id"],
+            config["configurable"]["thread_id"],
             self._principal(memory_owner(config)),
-            floor=configurable.get("checkpoint_id"),
+            run=memory_run(config),
+            writing=config["configurable"].get("checkpoint_id"),
         )
         self.inner.put_writes(config, writes, task_id, task_path)
 
@@ -249,15 +263,17 @@ class OwnerBoundSaver(BaseCheckpointSaver):
         """Its owner deletes a thread. One stored before owners, never claimed,
         is deleted through ``inner`` (maintenance); one never stored is a no-op."""
         principal = self._principal(call_subject())
-        record = self._owner(thread_id)
+        record = self._owner(thread_id, None)
         if record is None:
             if self._stored(thread_id):
                 raise ThreadNotOwned(
                     "This conversation's memory predates owners: delete it as maintenance"
                 )
             return
-        if principal is None or record.owner != principal:
-            raise ThreadNotOwned(_FOREIGN)
+        if principal is None:
+            raise NoMemoryCaller()
+        if record.owner != principal:
+            raise ThreadNotOwned()
         self.inner.delete_thread(thread_id)
         # The owner goes last: until then the thread stays its owner's.
         self.owners.release(thread_id)

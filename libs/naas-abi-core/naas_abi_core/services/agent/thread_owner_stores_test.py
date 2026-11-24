@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import threading
 from collections.abc import Iterator
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from naas_abi_core.services.agent.thread_owner_stores import (
@@ -16,8 +16,16 @@ from naas_abi_core.services.agent.thread_owner_stores import (
     InMemoryThreadOwners,
     PostgresThreadOwners,
 )
-from naas_abi_core.services.agent.thread_owners import ThreadOwner, ThreadOwnersPort
+from naas_abi_core.services.agent.thread_owners import (
+    ThreadNotOwned,
+    ThreadOwner,
+    ThreadOwnersPort,
+)
 from naas_abi_core.services.document.DocumentFactory import DocumentFactory
+from naas_abi_core.services.document.DocumentPort import (
+    DocumentNotFound,
+    VersionConflict,
+)
 from naas_abi_core.services.document.DocumentService import DocumentService
 
 
@@ -116,4 +124,67 @@ def test_a_document_scope_records_its_start_once_across_restarts(tmp_path):
     again = DocumentThreadOwners(root.for_namespace("memory"), agent_id="engine.v1")
     again.setup()
     assert again.since() == first.since()
+    root.adapter.close()
+
+
+def test_the_start_moves_back_only(store):
+    first = store.since()
+    later = first + timedelta(days=1)
+    earlier = first - timedelta(days=1)
+    store.start_no_later_than(later)
+    assert store.since() == first
+    store.start_no_later_than(earlier)
+    assert store.since() == earlier
+    assert store.recorded_since() == earlier
+
+
+def test_a_document_scope_that_never_bound_owners_has_no_start(tmp_path):
+    root = DocumentService._for_engine(
+        DocumentFactory.DocumentAdapterSQLite(str(tmp_path / "documents.sqlite"))
+    )
+    owners = DocumentThreadOwners(root.for_namespace("memory"), agent_id="engine.v1")
+    assert owners.recorded_since() is None
+    assert owners.get("t-1") is None
+    root.adapter.close()
+
+
+def test_a_postgres_database_that_never_bound_owners_reads_as_empty():
+    import psycopg
+    from naas_abi_core.services.agent.tests.langgraph_postgres import (
+        langgraph_postgres,
+    )
+    from psycopg.rows import dict_row
+
+    with (
+        langgraph_postgres() as url,
+        psycopg.connect(url, autocommit=True, row_factory=dict_row) as conn,
+    ):
+        source = PostgresThreadOwners(conn)  # a migration source: no setup
+        assert source.recorded_since() is None
+        assert source.get("t-1") is None
+
+
+def test_a_claim_racing_a_release_is_refused_not_a_server_error(tmp_path):
+    """The record exists when the create-only write runs, and is gone when it
+    is read back: the claim is refused (``ThreadNotOwned``), never a raw
+    storage error."""
+    root = DocumentService._for_engine(
+        DocumentFactory.DocumentAdapterSQLite(str(tmp_path / "documents.sqlite"))
+    )
+    owners = DocumentThreadOwners(root.for_namespace("memory"), agent_id="engine.v1")
+    owners.setup()
+
+    class Racing:
+        def __getattr__(self, name):
+            return getattr(owners.documents, name)
+
+        def put(self, *args, **kwargs):
+            raise VersionConflict("held")
+
+        def get(self, *args, **kwargs):
+            raise DocumentNotFound("released")
+
+    owners.documents = Racing()  # type: ignore[assignment]
+    with pytest.raises(ThreadNotOwned):
+        owners.claim("t-1", ThreadOwner("alice"))
     root.adapter.close()

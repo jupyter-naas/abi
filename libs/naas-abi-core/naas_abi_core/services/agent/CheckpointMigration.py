@@ -35,6 +35,7 @@ if TYPE_CHECKING:
     from naas_abi_core.services.agent.DocumentCheckpointSaver import (
         DocumentCheckpointSaver,
     )
+    from naas_abi_core.services.agent.thread_owners import ThreadOwnersPort
 
 
 @dataclass
@@ -49,6 +50,10 @@ class MigrationSummary:
     missing: int = 0
     # Threads whose schema 2 history does not continue the source's.
     diverged: list[str] = field(default_factory=list)
+    # Owner records carried over (or, in a dry run, to carry), and the threads
+    # the target already gave another owner (kept as they are).
+    owners: int = 0
+    owner_conflicts: list[str] = field(default_factory=list)
 
     def as_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -81,17 +86,41 @@ def postgres_source(url: str) -> Iterator[tuple[BaseCheckpointSaver, list[str]]]
         yield PostgresSaver(connection), postgres_thread_ids(connection)
 
 
+def postgres_owners(source: BaseCheckpointSaver) -> ThreadOwnersPort | None:
+    """The thread owners kept beside a ``PostgresSaver`` (``PostgresThreadOwners``),
+    read from its connection; None for another saver."""
+    connection = getattr(source, "conn", None)
+    if connection is None:
+        return None
+    from naas_abi_core.services.agent.thread_owner_stores import PostgresThreadOwners
+
+    return PostgresThreadOwners(connection)
+
+
 def migrate_checkpoints(
     source: BaseCheckpointSaver,
     target: DocumentCheckpointSaver | None = None,
     *,
     threads: Iterable[str] | None = None,
     apply: bool = True,
+    source_owners: ThreadOwnersPort | None = None,
+    target_owners: ThreadOwnersPort | None = None,
 ) -> MigrationSummary:
     """Copy ``threads`` (default: every thread ``source.list(None)`` finds).
 
     With ``apply=False`` nothing is written: the target is only read.
+
+    With ``source_owners`` and ``target_owners``, who owns each thread goes too
+    (agent memory bound to its owner, services/agent/AGENTS.md): the target's
+    start of owners moves back to the source's when that is earlier, and each
+    copied thread keeps its owner and floor, before its checkpoints arrive, so
+    no conversation adopts what its owner, or a floor, kept out of reach.
     """
+    carry_owners = source_owners is not None and target_owners is not None
+    if carry_owners and apply:
+        started = source_owners.recorded_since()  # type: ignore[union-attr]
+        if started is not None:
+            target_owners.start_no_later_than(started)  # type: ignore[union-attr]
     if threads is None:
         threads = sorted(
             {item.config["configurable"]["thread_id"] for item in source.list(None)}
@@ -105,9 +134,35 @@ def migrate_checkpoints(
         summary.threads += 1
         summary.checkpoints += len(history)
         summary.writes += sum(len(item.pending_writes or ()) for item in history)
+        if carry_owners:
+            _carry_owner(
+                source_owners,  # type: ignore[arg-type]
+                target_owners,  # type: ignore[arg-type]
+                thread_id,
+                summary,
+                apply=apply,
+            )
         if target is not None:
             _copy_thread(target, thread_id, history, summary, apply=apply)
     return summary
+
+
+def _carry_owner(
+    source: ThreadOwnersPort,
+    target: ThreadOwnersPort,
+    thread_id: str,
+    summary: MigrationSummary,
+    *,
+    apply: bool,
+) -> None:
+    owner = source.get(thread_id)
+    if owner is None:
+        return
+    held = target.claim(thread_id, owner) if apply else target.get(thread_id)
+    if held is not None and held != owner:
+        summary.owner_conflicts.append(thread_id)
+        return
+    summary.owners += 1
 
 
 def _diverged(

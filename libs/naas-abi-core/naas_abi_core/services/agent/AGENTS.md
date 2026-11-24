@@ -302,54 +302,76 @@ Decision:
   backend: the engine's documents (`DocumentThreadOwners`, NATS mode), the
   shared `PostgresSaver` of `POSTGRES_URL` without NATS (`PostgresThreadOwners`,
   tables `abi_agent_thread_owners` and `abi_agent_memory_settings` beside the
-  saver's), or the process's `MemorySaver` (`InMemoryThreadOwners`). One set of
-  rules, owners kept behind `ThreadOwnersPort`.
-- A thread's owner is recorded on its first write, once (create-only; the first
-  claim wins a race). The owner is the run's principal: `memory_owner`, the
-  caller its config names (`MEMORY_OWNER`, set by `memory_config` when
-  `Agent.stream` starts, in the caller's context), else `call_subject()`. The
-  config carries it because LangGraph saves a step's writes from a worker
-  thread's done-callback, outside the caller's context.
+  saver's, on its connection and lock), or the process's `MemorySaver`
+  (`InMemoryThreadOwners`). One set of rules, owners kept behind
+  `ThreadOwnersPort`.
+- A thread's owner is recorded once, create-only (the first claim wins a race;
+  a claim that races a release is retried once, then refused, never a storage
+  error). The owner is the run's principal: `memory_owner`, the caller its
+  config names (`MEMORY_OWNER`, set by `memory_config` when `Agent.stream`
+  starts, in the caller's context), else `call_subject()`. The config carries it
+  because LangGraph saves a step's writes from a worker thread's done-callback,
+  outside the caller's context.
 - Anyone else naming the thread reads nothing (`get_tuple` is `None`, `list` is
   empty) and may not write (`ThreadNotOwned`, a `PermissionError`). The core API
-  answers it 403; a streamed turn ends with `THREAD_NOT_OWNED_MESSAGE`, never a
+  answers it 403; a streamed turn ends with `FOREIGN_THREAD_MESSAGE`, never a
   trace. A bound saver lists one thread at a time (`list(None)` is refused).
-- A call for nobody has no memory in the engine's documents. The standalone
-  fallbacks (`create_checkpointer` outside an engine) keep memory for it as one
-  more principal (`anonymous=True`), so a script still remembers; a server's
-  routes always carry their caller.
-- Memory stored before owners (checkpoints, no owner record) is nobody's. The
-  first principal to use the thread claims it fresh: the record keeps a floor
-  (a time-ordered checkpoint id: now when claimed by a read, the first written
-  checkpoint when claimed by a write), and its owner sees only checkpoints from
-  the floor on. The thread works and never shows what was stored before.
+- A call for nobody reads nothing and may not write (`NoMemoryCaller`, its own
+  message, `NO_CALLER_MESSAGE`): the turn fails clearly instead of running
+  without memory. Only the in-memory fallback, which serves its process alone,
+  keeps memory for it as one more principal (`anonymous=True`), so a script
+  still remembers. The shared PostgreSQL saver does not: it serves every caller
+  of a legacy engine. A script on `POSTGRES_URL` runs as a principal
+  (`use_call_context`).
+- Reading claims nothing. Memory stored before owners (checkpoints, no owner
+  record) is nobody's and reads as empty. Only a write or an adoption creates a
+  record:
+  - `put` claims from the checkpoint it stores (new, so newer than anything
+    stored); `put_writes` from its checkpoint when that is not stored yet (this
+    run's: LangGraph saves a run's first checkpoint and first writes on worker
+    threads in either order), else from now. A floor is never an existing
+    checkpoint's: every bound `put` claims before it stores, so a stored
+    checkpoint without an owner is memory from before owners;
+  - its owner sees only checkpoints from the floor on: the thread works and never
+    shows what was stored before.
 - Only adoption hands stored memory over: `adopt(thread_id, existed_at)` (core
-  `adopt_agent_thread`), called by a front end that authorized the conversation
-  as the caller's, before an engine turn. It adopts only when the conversation
-  was created before the scope started binding owners (`ThreadOwnersPort.since`,
-  recorded once); otherwise it claims fresh. Nexus calls it with the
-  conversation's `created_at` on in-process engine turns only, and never fails
-  the turn for it (`ChatService.adopt_agent_memory`). A conversation created
-  since, even under a client-chosen id (`"1"`, `"0"`, an old `openai-<chat id>`),
-  adopts nothing, on any turn.
+  `adopt_agent_thread`, on the memory agents get: the engine's, else
+  `create_checkpointer()`'s, so `POSTGRES_URL` too), called by a front end that
+  authorized the conversation as the caller's, before an engine turn. It adopts
+  only when the conversation was created before the scope started binding owners
+  (`ThreadOwnersPort.since`, recorded once, read from the store each time);
+  otherwise it claims fresh. Nexus calls it with the conversation's `created_at`
+  on in-process engine turns only (`ChatService.adopt_agent_memory`): a refusal
+  is logged and the turn's writes are refused; any other failure stops the turn
+  (`AgentMemoryUnavailable`: 503 on the stream, an error answer on `/complete`),
+  so its first write never claims a thread a retry could still adopt. A
+  conversation created since, even under a client-chosen id (`"1"`, `"0"`, an
+  old `openai-<chat id>`), adopts nothing, on any turn.
+- Migration carries owners: `migrate_checkpoints(..., source_owners,
+  target_owners)` (the `agent_memory_migrate` job and `abi agent
+  migrate-memory`, from `POSTGRES_URL`) moves the documents' `since` back to
+  PostgreSQL's when that is earlier, and copies each thread's owner and floor
+  before its checkpoints. Copied owners win over adoption; a thread the
+  documents already gave another owner keeps it (`owner_conflicts`).
 - `delete_thread` is its owner's; a thread never stored is a no-op that records
   no owner; one stored before owners and never claimed is maintenance, deleted
   through `inner`.
 - Maintenance does not check owners: `thread_ids`, `prune`, migration, the jobs
   and the CLI use the plain saver (`Engine` keeps it for `AgentMemoryJobs`).
-- A saver remembers the owners it verified (records never change until
-  released), so a turn reads the owner once. A thread its owner deletes in
-  another process stays known here until this saver is rebuilt: nothing in
-  Nexus deletes agent memory threads, so none is claimed again meanwhile.
+- A saver reads a thread's owner once per run (`MEMORY_RUN`, set by
+  `memory_config`), and every run asks the store again: a thread deleted and
+  claimed again through another process is never served from what a run
+  verified before. A config naming no run reads the store each time.
 
 Consequences:
 
 - A client-chosen thread id selects only the caller's own thread, or a fresh
-  one: no path reads another principal's memory.
-- After the upgrade, memory that is not a Nexus conversation older than owners
-  (old gateway chats, core API threads, the `"1"`/`"0"` defaults, a Nexus
-  remote `abi` provider's engine) is out of reach: those threads start fresh.
-  A conversation created before the upgrade under a shared id (a client-chosen
+  one: no path reads another principal's memory, and reading never takes a
+  thread from the conversation it belongs to.
+- After the upgrade, memory that is not a conversation older than owners (old
+  gateway chats, core API threads, the `"1"`/`"0"` defaults, a Nexus remote
+  `abi` provider's engine) is out of reach: those threads start fresh. A
+  conversation created before the upgrade under a shared id (a client-chosen
   `"1"`) adopts what was stored there, as it already shared it then.
 - A graph run on agent memory without `memory_config` relies on the call
   context, which LangGraph does not carry into every write: such a write is
@@ -358,8 +380,9 @@ Consequences:
 - Tests: `OwnerBoundSaver_test.py` (engine documents and in-memory),
   `thread_owner_stores_test.py` (the port's contract; PostgreSQL with
   `DOCUMENT_TEST_POSTGRES_DSN`), `Agent_fallback_memory_test.py` (fallbacks,
-  403 and stream message), `Agent_thread_test.py`; `tests/callers.py`
-  (`acting_for`) runs a test as a user.
+  adoption on `POSTGRES_URL`, 403 and stream message), `CheckpointMigration_test.py`
+  and `AgentMemoryJobs_test.py` (owners carried), `Agent_thread_test.py`;
+  `tests/callers.py` (`acting_for`) runs a test as a user.
 
 ## Request Context (`context.py`)
 

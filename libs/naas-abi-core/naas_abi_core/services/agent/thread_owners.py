@@ -15,6 +15,7 @@ starts, in the caller's context.
 
 from __future__ import annotations
 
+import uuid
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -26,12 +27,32 @@ from naas_abi_core.engine.context import get_default_agent_checkpointer
 # The configurable key naming the run's caller. LangGraph copies configurable
 # keys into checkpoint metadata, except those starting with "__".
 MEMORY_OWNER = "__abi_memory_owner"
+# The configurable key naming the run itself: a saver verifies a thread's owner
+# once per run.
+MEMORY_RUN = "__abi_memory_run"
 # The principal of a call for nobody, where a saver keeps memory for it.
 ANONYMOUS_OWNER = "anonymous"
 
+FOREIGN_THREAD_MESSAGE = (
+    "This conversation's memory belongs to someone else. Start a new conversation."
+)
+NO_CALLER_MESSAGE = (
+    "Agent memory is kept only for a known caller: this turn runs for nobody."
+)
+
 
 class ThreadNotOwned(PermissionError):
-    """The thread's memory belongs to another principal, or the call has none."""
+    """The thread's memory belongs to another principal."""
+
+    def __init__(self, message: str = FOREIGN_THREAD_MESSAGE) -> None:
+        super().__init__(message)
+
+
+class NoMemoryCaller(ThreadNotOwned):
+    """The call names no principal, and this memory keeps none for nobody."""
+
+    def __init__(self, message: str = NO_CALLER_MESSAGE) -> None:
+        super().__init__(message)
 
 
 @dataclass(frozen=True)
@@ -60,7 +81,8 @@ class ThreadOwnersPort(ABC):
 
     @abstractmethod
     def claim(self, thread_id: str, owner: ThreadOwner) -> ThreadOwner:
-        """Record ``owner`` unless the thread has one: the record that holds."""
+        """Record ``owner`` unless the thread has one: the record that holds.
+        ``ThreadNotOwned`` when the thread changes hands while claiming."""
 
     @abstractmethod
     def release(self, thread_id: str) -> None:
@@ -68,8 +90,18 @@ class ThreadOwnersPort(ABC):
 
     @abstractmethod
     def since(self) -> datetime:
-        """When this scope started binding owners (UTC): memory stored before
-        then may be adopted by the conversation it belongs to."""
+        """When this scope started binding owners (UTC), recorded on first use:
+        memory stored before then may be adopted by the conversation it
+        belongs to. Read from the store each time (a migration may move it)."""
+
+    @abstractmethod
+    def recorded_since(self) -> datetime | None:
+        """``since`` if this scope ever bound owners, without recording it."""
+
+    @abstractmethod
+    def start_no_later_than(self, moment: datetime) -> None:
+        """Move ``since`` back to ``moment`` if that is earlier: a scope copied
+        from one that bound owners earlier inherits that start."""
 
 
 def as_utc(moment: datetime) -> datetime:
@@ -81,7 +113,11 @@ def as_utc(moment: datetime) -> datetime:
 
 def memory_config(thread_id: str) -> dict[str, Any]:
     """The ``configurable`` of a graph run on ``thread_id`` for the caller."""
-    return {"thread_id": thread_id, MEMORY_OWNER: call_subject()}
+    return {
+        "thread_id": thread_id,
+        MEMORY_OWNER: call_subject(),
+        MEMORY_RUN: uuid.uuid4().hex,
+    }
 
 
 def memory_owner(config: Any) -> str | None:
@@ -94,18 +130,31 @@ def memory_owner(config: Any) -> str | None:
     return call_subject()
 
 
+def memory_run(config: Any) -> str | None:
+    """The run a config belongs to (``memory_config``), if it names one."""
+    configurable = (config or {}).get("configurable") or {}
+    run = configurable.get(MEMORY_RUN)
+    return str(run) if run else None
+
+
 def adopt_agent_thread(thread_id: str, existed_at: datetime | None = None) -> None:
-    """Bind ``thread_id`` to the caller in the engine's agent memory.
+    """Bind ``thread_id`` to the caller in the agent memory agents get.
 
     For a front end that has itself authorized the conversation as the
     caller's (Nexus, for a conversation the user owns), before an agent turn
-    runs on it. ``existed_at``: when the conversation was created. Memory
-    stored under the thread before owners existed is adopted only when the
-    conversation is older than owners (``ThreadOwnersPort.since``); otherwise
-    the thread is claimed fresh, and that memory stays out of reach. Does
-    nothing outside an engine. ``ThreadNotOwned`` when another principal owns it.
+    runs on it: the engine's memory, or without one the standalone memory of
+    ``create_checkpointer`` (``POSTGRES_URL``). ``existed_at``: when the
+    conversation was created. Memory stored under the thread before owners is
+    adopted only when the conversation is older than owners
+    (``ThreadOwnersPort.since``); otherwise the thread is claimed fresh, and that
+    memory stays out of reach. ``ThreadNotOwned`` when another principal owns
+    it; any other error means it was not adopted: do not run the turn then.
     """
     saver = get_default_agent_checkpointer()
+    if saver is None:
+        from naas_abi_core.services.agent.Agent import create_checkpointer
+
+        saver = create_checkpointer()
     adopt = getattr(saver, "adopt", None)
     if callable(adopt):
         adopt(thread_id, existed_at)

@@ -39,7 +39,10 @@ from naas_abi_core.services.agent.thread_owner_stores import (
     InMemoryThreadOwners,
 )
 from naas_abi_core.services.agent.thread_owners import (
+    FOREIGN_THREAD_MESSAGE,
     MEMORY_OWNER,
+    NO_CALLER_MESSAGE,
+    NoMemoryCaller,
     ThreadNotOwned,
     ThreadOwner,
     ThreadOwnersPort,
@@ -201,8 +204,10 @@ def test_the_engine_memory_keeps_nothing_for_a_call_for_nobody(memory):
         turn(saver, "t-1", "secret")
     # No call context: the anonymous caller.
     assert saver.get_tuple(thread("t-1")) is None
-    with pytest.raises(ThreadNotOwned):
+    with pytest.raises(NoMemoryCaller) as refused:
         put(saver, "t-2", "anything")
+    # Not "someone else's": nobody is named.
+    assert str(refused.value) == NO_CALLER_MESSAGE != FOREIGN_THREAD_MESSAGE
 
 
 def test_a_standalone_fallback_remembers_for_nobody_and_for_nobody_else(memory):
@@ -257,6 +262,7 @@ def test_a_thread_stored_before_owners_starts_fresh_for_whoever_uses_it(memory):
     saver = memory.bound()
     with acting_for("bob"):
         assert saver.get_tuple({"configurable": memory_config("1")}) is None
+        assert memory.owners.get("1") is None  # reading claims nothing
         assert turn(saver, "1", "hello") == "hello"
         assert turn(saver, "1", "again") == "hello | again"
         history = list(saver.list({"configurable": memory_config("1")}))
@@ -315,7 +321,9 @@ def test_adopting_a_new_thread_claims_it(memory):
         put(saver, "new", "first")
 
 
-def test_adopting_outside_an_engine_does_nothing():
+def test_adopting_outside_an_engine_uses_the_standalone_memory(monkeypatch):
+    # Without POSTGRES_URL, a process's own in-memory memory: nothing to adopt.
+    monkeypatch.delenv("POSTGRES_URL", raising=False)
     with with_agent_checkpointer_override(None):
         adopt_agent_thread("anything", datetime.now(UTC))
 
@@ -368,11 +376,118 @@ class CountingOwners(InMemoryThreadOwners):
         return super().get(thread_id)
 
 
-def test_a_verified_owner_is_read_once_per_saver():
+def test_a_run_reads_the_owner_once_and_every_run_asks_again():
     owners = CountingOwners()
     saver = OwnerBoundSaver(InMemorySaver(), owners)
     with acting_for("alice"):
         turn(saver, "t-1", "one")
-        reads = owners.reads
+        before = owners.reads
         turn(saver, "t-1", "two")
-    assert owners.reads == reads
+        assert owners.reads == before + 1  # one read for the whole run
+        turn(saver, "t-1", "three")
+        assert owners.reads == before + 2
+
+
+def test_a_thread_deleted_by_another_process_is_not_its_old_owners_anymore():
+    """Two workers over one store: what one deletes and another claims is
+    never served from what the first verified before."""
+    owners, inner = InMemoryThreadOwners(), InMemorySaver()
+    worker_1 = OwnerBoundSaver(inner, owners)
+    worker_2 = OwnerBoundSaver(inner, owners)
+    with acting_for("alice"):
+        turn(worker_1, "t-1", "alice's")
+        worker_2.delete_thread("t-1")
+    with acting_for("bob"):
+        turn(worker_2, "t-1", "bob's")
+    with acting_for("alice"):
+        assert worker_1.get_tuple({"configurable": memory_config("t-1")}) is None
+        with pytest.raises(ThreadNotOwned):
+            turn(worker_1, "t-1", "mine again?")
+
+
+# --- reading claims nothing; adoption is not lost ----------------------------------------
+
+
+class FlakyOwners(ThreadOwnersPort):
+    """A store whose first ``since`` fails, as an unreachable service would."""
+
+    def __init__(self, store: ThreadOwnersPort) -> None:
+        self.store = store
+        self.failures = 1
+
+    def get(self, thread_id):
+        return self.store.get(thread_id)
+
+    def claim(self, thread_id, owner):
+        return self.store.claim(thread_id, owner)
+
+    def release(self, thread_id):
+        self.store.release(thread_id)
+
+    def since(self):
+        if self.failures:
+            self.failures -= 1
+            raise TimeoutError("document service: timeout")
+        return self.store.since()
+
+    def recorded_since(self):
+        return self.store.recorded_since()
+
+    def start_no_later_than(self, moment):
+        self.store.start_no_later_than(moment)
+
+
+def test_a_failed_adoption_leaves_the_old_memory_adoptable(memory):
+    """(a) The adoption fails once; whatever reads the thread meanwhile claims
+    nothing, and the retry still hands the user their history."""
+    before_owners(memory, "conv-1", "my name is Alice")
+    saver = OwnerBoundSaver(memory.inner, FlakyOwners(memory.owners))
+    created = memory.owners.since() - timedelta(days=30)
+    with acting_for("alice"):
+        with pytest.raises(TimeoutError):
+            saver.adopt("conv-1", created)
+        assert saver.get_tuple({"configurable": memory_config("conv-1")}) is None
+        assert list(saver.list({"configurable": memory_config("conv-1")})) == []
+        assert memory.owners.get("conv-1") is None
+        saver.adopt("conv-1", created)  # the retry
+        assert turn(saver, "conv-1", "who am I?") == "my name is Alice | who am I?"
+
+
+def test_whoever_reads_an_old_thread_first_does_not_lock_its_owner_out(memory):
+    """(b) X names U's old thread before U comes back: X reads nothing and
+    owns nothing; U adopts it; X stays out."""
+    before_owners(memory, "conv-u", "U's history")
+    saver = memory.bound()
+    created = memory.owners.since() - timedelta(days=30)
+    with use_call_context(CallContext(principal=service_account("api"))):
+        assert saver.get_tuple({"configurable": memory_config("conv-u")}) is None
+        assert list(saver.list({"configurable": memory_config("conv-u")})) == []
+    assert memory.owners.get("conv-u") is None
+    with acting_for("u"):
+        saver.adopt("conv-u", created)
+        assert turn(saver, "conv-u", "and?") == "U's history | and?"
+    with use_call_context(CallContext(principal=service_account("api"))):
+        assert saver.get_tuple({"configurable": memory_config("conv-u")}) is None
+        with pytest.raises(ThreadNotOwned):
+            turn(saver, "conv-u", "mine?")
+
+
+def test_writes_alone_never_open_an_old_checkpoint(memory):
+    """Pending writes attach to a checkpoint already stored: claiming the
+    thread through them starts from now, never from that checkpoint."""
+    before_owners(memory, "1", "the shared default's secret")
+    old = memory.inner.get_tuple({"configurable": {"thread_id": "1"}})
+    assert old is not None
+    old_id = old.config["configurable"]["checkpoint_id"]
+    saver = memory.bound()
+    with acting_for("mallory"):
+        configurable = {
+            **memory_config("1"),
+            "checkpoint_ns": "",
+            "checkpoint_id": old_id,
+        }
+        saver.put_writes({"configurable": configurable}, [("messages", "x")], "task")
+        assert memory.owners.get("1") is not None
+        assert saver.get_tuple({"configurable": configurable}) is None
+        assert saver.get_tuple({"configurable": memory_config("1")}) is None
+        assert list(saver.list({"configurable": memory_config("1")})) == []

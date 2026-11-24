@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import operator
+from datetime import UTC, datetime
 from typing import Annotated, TypedDict
 from unittest.mock import MagicMock
 
@@ -12,6 +13,7 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.types import Command
 from naas_abi_core.services.agent.CheckpointMigration import (
     migrate_checkpoints,
+    postgres_owners,
     postgres_source,
     postgres_thread_ids,
 )
@@ -21,13 +23,25 @@ from naas_abi_core.services.agent.DocumentCheckpointSaver import (
     DocumentCheckpointSaver,
     LegacyDocumentCheckpointReader,
 )
+from naas_abi_core.services.agent.OwnerBoundSaver import OwnerBoundSaver
 from naas_abi_core.services.agent.SqliteCheckpointSaver import SqliteCheckpointSaver
+from naas_abi_core.services.agent.tests.callers import acting_for
 from naas_abi_core.services.agent.tests.checkpoint_saver__generic_test import (
     approval_graph,
     thread,
 )
 from naas_abi_core.services.agent.tests.langgraph_postgres import langgraph_postgres
 from naas_abi_core.services.agent.tests.legacy_checkpoints import v1_saver
+from naas_abi_core.services.agent.thread_owner_stores import (
+    DocumentThreadOwners,
+    InMemoryThreadOwners,
+    PostgresThreadOwners,
+)
+from naas_abi_core.services.agent.thread_owners import (
+    ThreadNotOwned,
+    ThreadOwner,
+    memory_config,
+)
 from naas_abi_core.services.document.DocumentFactory import DocumentFactory
 from naas_abi_core.services.document.DocumentService import DocumentService
 
@@ -326,3 +340,148 @@ def test_a_schema_1_thread_already_continued_in_schema_2_is_not_diverged(
     summary = migrate_checkpoints(source, target, threads=source.thread_ids())
     assert summary.diverged == []
     assert summary.copied > 0
+
+
+# --- owners go with their threads (agent memory bound to its owner, #909) -----------------
+
+
+def _owned_target(tmp_path):
+    root = DocumentService._for_engine(
+        DocumentFactory.DocumentAdapterSQLite(str(tmp_path / "target.sqlite"))
+    )
+    target = DocumentCheckpointSaver.for_engine(root)
+    owners = DocumentThreadOwners(target.documents, agent_id=target.agent_id)
+    owners.setup()  # the first NATS boot: its own start, later than the source's
+    return root, target, owners
+
+
+def _legacy_source():
+    """PostgreSQL memory with owners: "pending" Alice's, "nested" claimed fresh
+    by Bob over memory from before owners (his floor hides it)."""
+    source = InMemorySaver()
+    approval_graph().compile(checkpointer=source).invoke(
+        {"log": ["start"]}, thread("pending")
+    )
+    nested_graph().compile(checkpointer=source).invoke(
+        {"log": ["start"]}, thread("nested")
+    )
+    owners = InMemoryThreadOwners()
+    owners.start_no_later_than(datetime(2026, 1, 1, tzinfo=UTC))
+    owners.claim("pending", ThreadOwner("alice"))
+    owners.claim("nested", ThreadOwner("bob", floor="ffffffff-floor"))
+    return source, owners
+
+
+def test_owners_and_their_floors_arrive_before_the_checkpoints(tmp_path):
+    source, source_owners = _legacy_source()
+    root, target, target_owners = _owned_target(tmp_path)
+
+    summary = migrate_checkpoints(
+        source, target, source_owners=source_owners, target_owners=target_owners
+    )
+
+    assert summary.owners == 2 and summary.owner_conflicts == []
+    assert target_owners.get("pending") == ThreadOwner("alice")
+    assert target_owners.get("nested") == ThreadOwner("bob", floor="ffffffff-floor")
+    # The documents' start moved back to PostgreSQL's: a conversation created
+    # in between adopts nothing.
+    assert target_owners.since() == datetime(2026, 1, 1, tzinfo=UTC)
+    memory = OwnerBoundSaver(target, target_owners)
+    between = datetime(2026, 6, 1)
+    with acting_for("mallory"):
+        for thread_id in ("pending", "nested"):
+            with pytest.raises(ThreadNotOwned):
+                memory.adopt(thread_id, between)
+    with acting_for("bob"):
+        # His floor still hides what was stored before he claimed the thread.
+        assert memory.get_tuple({"configurable": memory_config("nested")}) is None
+    with acting_for("alice"):
+        assert memory.get_tuple({"configurable": memory_config("pending")}) is not None
+    root.adapter.close()
+
+
+def test_a_dry_run_counts_owners_and_writes_none(tmp_path):
+    source, source_owners = _legacy_source()
+    root, target, target_owners = _owned_target(tmp_path)
+    started = target_owners.since()
+
+    summary = migrate_checkpoints(
+        source,
+        target,
+        apply=False,
+        source_owners=source_owners,
+        target_owners=target_owners,
+    )
+
+    assert summary.owners == 2
+    assert target_owners.get("pending") is None
+    assert target_owners.since() == started
+    root.adapter.close()
+
+
+def test_an_owner_the_target_already_has_is_kept_and_reported(tmp_path):
+    source, source_owners = _legacy_source()
+    root, target, target_owners = _owned_target(tmp_path)
+    target_owners.claim("pending", ThreadOwner("carol"))
+
+    summary = migrate_checkpoints(
+        source, target, source_owners=source_owners, target_owners=target_owners
+    )
+
+    assert summary.owner_conflicts == ["pending"]
+    assert target_owners.get("pending") == ThreadOwner("carol")
+    root.adapter.close()
+
+
+def test_a_postgres_source_carries_its_owner_tables(tmp_path):
+    """The job's path: owners read from the PostgresSaver's own connection."""
+    import psycopg
+    from langgraph.checkpoint.postgres import PostgresSaver
+    from psycopg.rows import dict_row
+
+    with langgraph_postgres() as url:
+        with PostgresSaver.from_conn_string(url) as saver:
+            approval_graph().compile(checkpointer=saver).invoke(
+                {"log": ["start"]}, thread("pending")
+            )
+        with psycopg.connect(url, autocommit=True, row_factory=dict_row) as conn:
+            owners = PostgresThreadOwners(conn)
+            owners.setup()
+            owners.claim("pending", ThreadOwner("alice", floor="0-floor"))
+            started = owners.since()
+        root, target, target_owners = _owned_target(tmp_path)
+        with postgres_source(url) as (source, available):
+            summary = migrate_checkpoints(
+                source,
+                target,
+                threads=available,
+                source_owners=postgres_owners(source),
+                target_owners=target_owners,
+            )
+        assert summary.owners == 1
+        assert target_owners.get("pending") == ThreadOwner("alice", floor="0-floor")
+        assert target_owners.since() == started
+        root.adapter.close()
+
+
+def test_a_postgres_source_without_owner_tables_carries_nothing(tmp_path):
+    with langgraph_postgres() as url:
+        from langgraph.checkpoint.postgres import PostgresSaver
+
+        with PostgresSaver.from_conn_string(url) as saver:
+            approval_graph().compile(checkpointer=saver).invoke(
+                {"log": ["start"]}, thread("pending")
+            )
+        root, target, target_owners = _owned_target(tmp_path)
+        started = target_owners.since()
+        with postgres_source(url) as (source, available):
+            summary = migrate_checkpoints(
+                source,
+                target,
+                threads=available,
+                source_owners=postgres_owners(source),
+                target_owners=target_owners,
+            )
+        assert summary.threads == 1 and summary.owners == 0
+        assert target_owners.since() == started
+        root.adapter.close()
