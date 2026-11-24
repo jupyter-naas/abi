@@ -53,7 +53,7 @@ def chat_graph(saver: DocumentCheckpointSaver):
     """A model stand-in that answers with everything it remembers."""
 
     def answer(state: MessagesState) -> dict:
-        heard = [m.content for m in state["messages"] if isinstance(m, HumanMessage)]
+        heard = [m.text() for m in state["messages"] if isinstance(m, HumanMessage)]
         return {"messages": [AIMessage(content=" | ".join(heard))]}
 
     builder = StateGraph(MessagesState)

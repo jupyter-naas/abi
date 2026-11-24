@@ -27,13 +27,13 @@ def _environment(request, monkeypatch):
 
 
 def build(name: str = "Agent", state: AgentSharedState | None = None) -> Agent:
-    kwargs = {} if state is None else {"state": state}
+    # ``state=None`` is the constructor's default: an agent built without one.
     return Agent(
         name=name,
         description="d",
         chat_model=scripted("ok"),
+        state=state,
         configuration=AgentConfiguration(system_prompt="s"),
-        **kwargs,
     )
 
 
