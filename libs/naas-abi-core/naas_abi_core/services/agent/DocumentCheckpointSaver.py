@@ -24,8 +24,6 @@ from langgraph.checkpoint.base import (
     CheckpointTuple,
 )
 from langgraph.checkpoint.serde.base import SerializerProtocol
-from naas_abi_core.engine.call_context import call_subject
-from naas_abi_core.services.agent.thread_owners import ThreadNotOwned, memory_owner
 from naas_abi_core.services.document.DocumentPort import (
     CollectionNotFound,
     CollectionSpec,
@@ -70,9 +68,6 @@ from naas_abi_sdk.langgraph_documents import (
 # namespace and agent_id (naas_abi_sdk.agents.hosting.agent_memory_id).
 ENGINE_MEMORY_NAMESPACE = "naas_abi_core.services.agent"
 ENGINE_MEMORY_ID = "engine.v1"
-# Who each thread of a bound saver belongs to: one document per thread, created
-# on its first write (or adoption) and never changed; ``delete_thread`` frees it.
-THREAD_OWNERS = "agent_thread_owners"
 # Documents of one thread deleted per query; any one may hold PART_SIZE bytes.
 DELETE_PAGE = WRITE_PAGE
 
@@ -87,13 +82,6 @@ class DocumentCheckpointSaver(BaseCheckpointSaver):
     loop that serves it. Concurrent turns on one thread fork from the same parent
     and the newest checkpoint becomes the head, as with LangGraph's own savers;
     a checkpoint document is never overwritten with different state.
-
-    With ``bind_owners`` (the engine's saver), a thread belongs to the principal
-    that wrote it first (``thread_owners.memory_owner``: the caller the run's
-    config names, else the call's subject): anyone else naming it reads nothing
-    and may not write to it, and a call for nobody has no stored memory. A
-    thread stored before owners existed is nobody's until ``adopt`` binds it.
-    Maintenance (``thread_ids``, ``prune``, migration) does not check owners.
     """
 
     def __init__(
@@ -103,7 +91,6 @@ class DocumentCheckpointSaver(BaseCheckpointSaver):
         agent_id: str,
         serde: SerializerProtocol | None = None,
         legacy_reads: bool = True,
-        bind_owners: bool = False,
     ) -> None:
         # Stored values decode as data unless the caller brings its own serde.
         super().__init__(serde=serde or checkpoint_serde())
@@ -111,19 +98,17 @@ class DocumentCheckpointSaver(BaseCheckpointSaver):
         self.documents = documents
         self.agent_id = agent_id
         self.legacy_reads = legacy_reads
-        self.bind_owners = bind_owners
 
     @classmethod
     def for_engine(cls, root: DocumentService) -> DocumentCheckpointSaver:
         """The saver every engine-hosted agent shares, its collections ensured.
 
         The engine's memory namespace, used as the engine: an agent's caller
-        is authorized on the agent, and each thread on its owner.
+        is authorized on the agent, not on its checkpoints.
         """
         saver = cls(
             own_storage(root.for_namespace(ENGINE_MEMORY_NAMESPACE)),
             agent_id=ENGINE_MEMORY_ID,
-            bind_owners=True,
         )
         saver.setup()
         return saver
@@ -135,16 +120,6 @@ class DocumentCheckpointSaver(BaseCheckpointSaver):
             )
             self.documents.ensure_collection(
                 CollectionSpec(name=collection, fields=fields)
-            )
-        if self.bind_owners:
-            self.documents.ensure_collection(
-                CollectionSpec(
-                    name=THREAD_OWNERS,
-                    fields=tuple(
-                        FieldSpec(name=n, type="string", indexed=True)
-                        for n in ("agent_id", "thread_id", "owner")
-                    ),
-                )
             )
 
     def get_next_version(self, current: Any, channel: None) -> Any:
@@ -245,87 +220,9 @@ class DocumentCheckpointSaver(BaseCheckpointSaver):
         except (DocumentNotFound, CollectionNotFound):
             return None
 
-    # --- owners ---------------------------------------------------------------------
-
-    def _owner_of(self, thread_id: str) -> str | None:
-        data = self._get(THREAD_OWNERS, self.schema.key("owner", thread_id))
-        return None if data is None else str(data["owner"])
-
-    def _stored(self, thread_id: str) -> bool:
-        scope = self.schema.thread_scope(thread_id)
-        return any(
-            True
-            for _ in itertools.chain(
-                self._scan(CHECKPOINTS, scope, page=1), self._legacy_scan(scope)
-            )
-        )
-
-    def _readable(self, config: RunnableConfig) -> bool:
-        """Whether the run ``config`` describes may read its thread: unbound,
-        or its owner."""
-        if not self.bind_owners:
-            return True
-        subject = memory_owner(config)
-        thread_id = config["configurable"]["thread_id"]
-        return subject is not None and self._owner_of(thread_id) == subject
-
-    def _claim(
-        self, thread_id: str, subject: str | None, *, adopt: bool = False
-    ) -> None:
-        """Make sure ``subject`` owns the thread before it writes, binding a new
-        thread (or, with ``adopt``, one stored before owners) to it."""
-        if not self.bind_owners:
-            return
-        if subject is None:
-            raise ThreadNotOwned("Agent memory is kept only for a known caller")
-        owner = self._owner_of(thread_id)
-        if owner == subject:
-            return
-        if owner is not None:
-            raise ThreadNotOwned("This conversation's memory belongs to someone else")
-        if not adopt and self._stored(thread_id):
-            raise ThreadNotOwned(
-                "This conversation's memory predates owners: it must be adopted"
-            )
-        try:
-            self.documents.put(
-                THREAD_OWNERS,
-                self.schema.key("owner", thread_id),
-                {"agent_id": self.agent_id, "thread_id": thread_id, "owner": subject},
-                if_version=0,
-            )
-        except VersionConflict:
-            if self._owner_of(thread_id) != subject:
-                raise ThreadNotOwned(
-                    "This conversation's memory belongs to someone else"
-                ) from None
-
-    def adopt(self, thread_id: str) -> None:
-        """Bind ``thread_id`` to the caller, even one stored before owners.
-
-        Only for a front end that has authorized the conversation as the
-        caller's itself (``thread_owners.adopt_agent_thread``). Raises
-        ``ThreadNotOwned`` when another principal owns it.
-        """
-        self._claim(thread_id, call_subject(), adopt=True)
-
-    def unbound(self) -> DocumentCheckpointSaver:
-        """The same memory without owner checks, for maintenance that copies
-        threads (migration): never hand it to an agent."""
-        if not self.bind_owners:
-            return self
-        return DocumentCheckpointSaver(
-            self.documents,
-            agent_id=self.agent_id,
-            serde=self.serde,
-            legacy_reads=self.legacy_reads,
-        )
-
     # --- LangGraph ------------------------------------------------------------------
 
     def get_tuple(self, config: RunnableConfig) -> CheckpointTuple | None:
-        if not self._readable(config):
-            return None
         key = self.schema.checkpoint_key(config)
         if key is not None:
             data = self._get(CHECKPOINTS, key)
@@ -348,7 +245,6 @@ class DocumentCheckpointSaver(BaseCheckpointSaver):
         metadata: CheckpointMetadata,
         new_versions: ChannelVersions,
     ) -> RunnableConfig:
-        self._claim(config["configurable"]["thread_id"], memory_owner(config))
         plan = self.schema.checkpoint_plan(config, checkpoint, metadata)
         for put in plan.puts:
             self._put(put)
@@ -362,16 +258,12 @@ class DocumentCheckpointSaver(BaseCheckpointSaver):
         task_id: str,
         task_path: str = "",
     ) -> None:
-        self._claim(config["configurable"]["thread_id"], memory_owner(config))
         for put in self.schema.write_plan(config, writes, task_id, task_path):
             self._put(put)
 
     def delete_thread(self, thread_id: str) -> None:
         # Checkpoints first: a failure part-way leaves unreferenced documents
         # (invisible, removed by a retry), never a checkpoint missing its values.
-        # The owner goes last: until then the thread stays its owner's.
-        if self.bind_owners:
-            self._claim(thread_id, call_subject())
         self.schema.known.forget(thread_id)
         scope = self.schema.thread_scope(thread_id)
         for collection in (
@@ -384,12 +276,6 @@ class DocumentCheckpointSaver(BaseCheckpointSaver):
                 self.documents.delete(
                     collection, document.id, if_version=document.version
                 )
-        try:
-            self.documents.delete(
-                THREAD_OWNERS, self.schema.key("owner", thread_id), if_version=None
-            )
-        except (DocumentNotFound, CollectionNotFound):
-            pass
 
     def list(
         self,
@@ -401,13 +287,6 @@ class DocumentCheckpointSaver(BaseCheckpointSaver):
     ) -> Iterator[CheckpointTuple]:
         if limit is not None and limit <= 0:
             return
-        if self.bind_owners:
-            if config is None:
-                raise ValueError(
-                    "Agent memory bound to owners is listed one thread at a time"
-                )
-            if not self._readable(config):
-                return
         before_id = before["configurable"].get("checkpoint_id") if before else None
         scope = self.schema.history_scope(config)
         # Schema 2 then schema 1: a continued thread's newer steps come first.

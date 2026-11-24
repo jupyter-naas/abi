@@ -415,7 +415,7 @@ def test_a_client_engine_opens_no_local_backend(broker, engine_dir, tmp_path):
             ):
                 assert isinstance(service.adapter, NatsRPCClient)
             assert isinstance(
-                get_default_agent_checkpointer().documents.adapter, NatsRPCClient
+                get_default_agent_checkpointer().inner.documents.adapter, NatsRPCClient
             )
 
             async def lease_bucket():

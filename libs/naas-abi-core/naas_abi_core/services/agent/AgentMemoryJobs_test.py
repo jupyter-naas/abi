@@ -23,7 +23,6 @@ from naas_abi_core.services.agent.DocumentCheckpointSaver import (
     ENGINE_MEMORY_NAMESPACE,
     DocumentCheckpointSaver,
 )
-from naas_abi_core.services.agent.tests.callers import acting_for
 from naas_abi_core.services.agent.tests.checkpoint_saver__generic_test import (
     approval_graph,
     thread,
@@ -46,13 +45,6 @@ def counting_graph() -> StateGraph:
     builder.add_edge(START, "step")
     builder.add_edge("step", END)
     return builder
-
-
-@pytest.fixture(autouse=True)
-def _a_user_chats():
-    """Threads are written for a user; the engine's memory binds each to its owner."""
-    with acting_for("alice"):
-        yield
 
 
 @pytest.fixture
@@ -105,9 +97,6 @@ def ctx(payload=None, job="agent_memory_migrate"):
 
 
 def stored(saver) -> int:
-    """Every checkpoint, whoever's thread it is: as maintenance counts them."""
-    if isinstance(saver, DocumentCheckpointSaver):
-        saver = saver.unbound()
     return len(list(saver.list(None)))
 
 
@@ -159,9 +148,6 @@ def test_applying_copies_the_threads_and_they_resume(memory, legacy):
 
     assert report["mode"] == "applied"
     assert report["copied"] == report["checkpoints"] == stored(legacy)
-    # A copied thread is nobody's until the front end that owns the
-    # conversation adopts it for its user (Nexus, on the user's next turn).
-    memory.adopt("pending")
     resumed = (
         approval_graph()
         .compile(checkpointer=memory)
@@ -178,9 +164,9 @@ def test_only_the_selected_threads_are_copied(memory, legacy):
     report = owner.migrate(ctx({"threads": ["finished"], "apply": True}))
 
     assert report["threads"] == 1
-    assert {
-        i.config["configurable"]["thread_id"] for i in memory.unbound().list(None)
-    } == {"finished"}
+    assert {i.config["configurable"]["thread_id"] for i in memory.list(None)} == {
+        "finished"
+    }
 
 
 def test_the_dry_run_lists_threads_continued_before_the_migration(memory, legacy):
@@ -207,7 +193,6 @@ def test_schema_1_documents_copy_into_schema_2(memory):
     assert opener.urls == []  # PostgreSQL is not read
     assert report["source"] == "documents-v1"
     assert report["threads"] == 1 and report["copied"] > 0
-    memory.adopt("v1")
     resumed = (
         approval_graph()
         .compile(checkpointer=memory)

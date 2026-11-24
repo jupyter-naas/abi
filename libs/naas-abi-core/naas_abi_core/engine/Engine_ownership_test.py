@@ -92,6 +92,10 @@ def parts(monkeypatch):
         "naas_abi_core.services.agent.DocumentCheckpointSaver.DocumentCheckpointSaver.setup",
         lambda self: None,
     )
+    monkeypatch.setattr(
+        "naas_abi_core.services.agent.thread_owner_stores.DocumentThreadOwners.setup",
+        lambda self: None,
+    )
     return found
 
 
@@ -180,7 +184,7 @@ def test_a_client_engine_reaches_every_service_through_nats_and_loads_none(
     assert isinstance(services.model_registry, ModelRegistryNATSClient)
     # Agents keep their memory in the serving engine's document service.
     memory = get_default_agent_checkpointer()
-    assert isinstance(memory.documents.adapter, NatsRPCClient)
+    assert isinstance(memory.inner.documents.adapter, NatsRPCClient)
     parts.expose.assert_not_called()
     engine.shutdown()
 

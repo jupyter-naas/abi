@@ -70,8 +70,7 @@ def target(tmp_path):
     root = DocumentService._for_engine(
         DocumentFactory.DocumentAdapterSQLite(str(tmp_path / "documents.sqlite"))
     )
-    # As maintenance sees it: the copy, and what it copied, are nobody's yet.
-    yield DocumentCheckpointSaver.for_engine(root).unbound()
+    yield DocumentCheckpointSaver.for_engine(root)
     root.adapter.close()
 
 

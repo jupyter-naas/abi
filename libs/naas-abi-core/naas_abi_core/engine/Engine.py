@@ -66,6 +66,8 @@ class Engine(IEngine):
     __job_loader_lock: threading.Lock
     # Memory of agents built with memory=None, bound by load() (see context.py).
     __agent_checkpointer: BaseCheckpointSaver | None = None
+    # What agents use: the same memory, each thread bound to its owner.
+    __agent_memory: BaseCheckpointSaver | None = None
     # NATS mode: the engine's own tokens (see __engine_credentials).
     __credentials: Any = None
     # A client-role engine's IAM facade: it calls with the engine's key alone.
@@ -638,6 +640,7 @@ class Engine(IEngine):
         effect of loading the document service.
         """
         self.__agent_checkpointer = None
+        self.__agent_memory = None
         if self.__configuration.nats is None and os.getenv("POSTGRES_URL"):
             logger.debug("Agent memory stays in POSTGRES_URL (not in NATS mode)")
         elif self.__services.document_available():
@@ -653,10 +656,21 @@ class Engine(IEngine):
                     "naas-abi-sdk (naas-abi-core[nats])"
                 )
             else:
-                self.__agent_checkpointer = DocumentCheckpointSaver.for_engine(
-                    self.__services.document
+                from naas_abi_core.services.agent.OwnerBoundSaver import (
+                    OwnerBoundSaver,
                 )
-        set_default_agent_checkpointer(self.__agent_checkpointer)
+                from naas_abi_core.services.agent.thread_owner_stores import (
+                    DocumentThreadOwners,
+                )
+
+                saver = DocumentCheckpointSaver.for_engine(self.__services.document)
+                owners = DocumentThreadOwners(saver.documents, agent_id=saver.agent_id)
+                owners.setup()
+                # Jobs maintain the whole scope; agents reach a thread only as
+                # its owner (services/agent/AGENTS.md, agent memory owners).
+                self.__agent_checkpointer = saver
+                self.__agent_memory = OwnerBoundSaver(saver, owners)
+        set_default_agent_checkpointer(self.__agent_memory)
 
     @property
     def hosts_jobs(self) -> bool:
@@ -765,7 +779,8 @@ class Engine(IEngine):
         if job_loader is not None:
             job_loader.stop()
         # Agents built from now on must not reach storage this engine releases.
-        memory, self.__agent_checkpointer = self.__agent_checkpointer, None
+        self.__agent_checkpointer = None
+        memory, self.__agent_memory = self.__agent_memory, None
         if memory is not None and get_default_agent_checkpointer() is memory:
             set_default_agent_checkpointer(None)
         # Free the lease before draining: a standby takes over while this engine

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
+
 import pytest
 from naas_abi_core.engine.context import (
     get_default_agent_checkpointer,
@@ -16,6 +18,8 @@ from naas_abi_core.services.agent.DocumentCheckpointSaver import (
     ENGINE_MEMORY_NAMESPACE,
     DocumentCheckpointSaver,
 )
+from naas_abi_core.services.agent.OwnerBoundSaver import OwnerBoundSaver
+from naas_abi_core.services.agent.thread_owner_stores import DocumentThreadOwners
 from naas_abi_core.services.document.DocumentService import DocumentService
 
 
@@ -54,9 +58,13 @@ def test_agents_built_in_a_loaded_engine_checkpoint_into_documents(
     loaded = engine(tmp_path, monkeypatch, [DocumentService])
     loaded.load()
     memory = get_default_agent_checkpointer()
-    assert isinstance(memory, DocumentCheckpointSaver)
-    assert memory.documents.namespace == ENGINE_MEMORY_NAMESPACE
-    assert memory.agent_id == ENGINE_MEMORY_ID
+    # Each thread bound to its owner, over the engine's document memory.
+    assert isinstance(memory, OwnerBoundSaver)
+    assert isinstance(memory.owners, DocumentThreadOwners)
+    assert memory.owners.since() <= datetime.now(UTC)
+    assert isinstance(memory.inner, DocumentCheckpointSaver)
+    assert memory.inner.documents.namespace == ENGINE_MEMORY_NAMESPACE
+    assert memory.inner.agent_id == ENGINE_MEMORY_ID
     assert create_checkpointer() is memory
 
     loaded.shutdown()

@@ -21,8 +21,10 @@ Orchestration layer binding a chat model to tools and sub-agents. Handles:
 | `OpencodeAgent` | `OpencodeAgent.py` | External AI-IDE session orchestrator (subprocess + SSE streaming) |
 | `OpencodeSessionService` | `OpencodeSessionService.py` | Session/message/file-event persistence (SQLAlchemy async or in-memory) |
 | `SqliteCheckpointSaver` | `SqliteCheckpointSaver.py` | SQLite-backed LangGraph checkpointer (survives restarts) |
-| `DocumentCheckpointSaver` | `DocumentCheckpointSaver.py` | Engine agent memory in the Document Service (sync + async LangGraph API), each thread bound to its owner; `LegacyDocumentCheckpointReader` reads schema 1 |
-| `ThreadNotOwned`, `memory_config`, `adopt_agent_thread` | `thread_owners.py` | Who a thread of the engine memory belongs to, the run config naming the caller, adoption by the front end |
+| `DocumentCheckpointSaver` | `DocumentCheckpointSaver.py` | Engine agent memory in the Document Service (sync + async LangGraph API); `LegacyDocumentCheckpointReader` reads schema 1 |
+| `OwnerBoundSaver` | `OwnerBoundSaver.py` | Any checkpointer with each thread bound to its owner: what agents get (`create_checkpointer`) |
+| `ThreadOwnersPort`, `ThreadNotOwned`, `memory_config`, `adopt_agent_thread` | `thread_owners.py` | Who a thread belongs to (the port), the run config naming the caller, adoption by the front end |
+| `DocumentThreadOwners`, `PostgresThreadOwners`, `InMemoryThreadOwners` | `thread_owner_stores.py` | Where owners are kept: beside the engine's documents, a `PostgresSaver`'s tables, or in the process |
 | `migrate_checkpoints` | `CheckpointMigration.py` | One-shot copy of LangGraph threads into document schema 2 (from PostgresSaver or schema 1) |
 | `AgentMemoryJobs` | `AgentMemoryJobs.py` | Kernel jobs `agent_memory_migrate` (Run now) and `agent_memory_prune` (daily) |
 | `needs_confirmation`, `run_confirmation` | `confirmation.py` | Tools that wait for the user's approval (see "Tools that ask the user first") |
@@ -199,11 +201,12 @@ Consequences:
 
 `memory=None` (every module factory) calls `create_checkpointer()`, which returns,
 in order: the engine's agent checkpointer when an engine is loaded, else a shared
-`PostgresSaver` when `POSTGRES_URL` is set, else a new `MemorySaver`. An explicit
-`memory=` always wins.
+`PostgresSaver` when `POSTGRES_URL` is set, else a new `MemorySaver`, each behind
+an `OwnerBoundSaver` (below). An explicit `memory=` always wins, as given.
 
-- `Engine.load()` binds `DocumentCheckpointSaver.for_engine(services.document)`
-  through `engine.context.set_default_agent_checkpointer` before modules load;
+- `Engine.load()` binds `OwnerBoundSaver(DocumentCheckpointSaver.for_engine(...),
+  DocumentThreadOwners(...))` through `engine.context.set_default_agent_checkpointer`
+  before modules load (the jobs get the plain saver);
   `shutdown()` unbinds it. It uses the engine's own document root, never the NATS
   client view (snapshots must not hit the broker payload limit). No document
   service, or no naas-abi-sdk (core `[nats]`), keeps the fallback above.
@@ -216,8 +219,8 @@ in order: the engine's agent checkpointer when an engine is loaded, else a share
   supervisor's thread. Do not split the scope per agent or module without
   replacing that. SDK agents keep their own module namespace.
 - Owners: in that one scope a thread id alone would name anyone's conversation,
-  so the engine saver (`for_engine`, `bind_owners=True`) binds each thread to
-  its owner. See "Decision: agent memory bound to its owner" below.
+  so agents reach it through `OwnerBoundSaver`, which binds each thread to its
+  owner. See "Decision: agent memory bound to its owner" below.
 - Restored routing is checked against the running graph: `current_active_agent`
   and `supervisor_agent` from the thread are adopted only when they name this
   agent or one of its sub-agents, at any depth (a deeper one is reached through
@@ -281,49 +284,82 @@ in order: the engine's agent checkpointer when an engine is loaded, else a share
 - Conversation state keyed by `thread_id` on `AgentSharedState`. No thread given
   (`AgentSharedState()`, an agent built or duplicated without a state): a fresh
   `uuid4`, in every environment. There is no shared default thread, and an
-  agent built without a state gets its own (no shared default instance).
+  agent built without a state gets its own (no shared default instance). Never
+  name a fixed thread in a factory (`AgentSharedState(thread_id="0")`): a turn
+  names its conversation through `duplicate`. `Agent_thread_test.py` scans every
+  package for one.
 
 ### Decision: agent memory bound to its owner
 
-Context: every engine agent shares one checkpoint scope, and a thread id came
-from the client (the OpenAI gateway's chat marker, the core API's `thread_id`,
-a Nexus conversation id). Naming another person's thread read its history,
-tool output included, or wrote into it (#909, F1).
+Context: agents share one checkpoint scope, and a thread id came from the client
+(the OpenAI gateway's chat marker, the core API's `thread_id`, a Nexus
+conversation id the client may choose). Naming another person's thread read its
+history, tool output included, or wrote into it (#909, F1).
 
 Decision:
 
-- `DocumentCheckpointSaver(bind_owners=True)` (the saver `for_engine` returns)
-  records a thread's owner on its first write, in `agent_thread_owners` (one
-  create-only document per thread, never changed; `delete_thread` removes it
-  last). The owner is the principal of the run: `thread_owners.memory_owner`,
-  the caller its config names (`MEMORY_OWNER`, set by `memory_config` when
-  `Agent.stream` starts, in the caller's context), else `call_subject()`.
-  The config carries it because LangGraph saves a step's writes from a worker
+- Agents reach memory through `OwnerBoundSaver(inner, owners)`, whatever the
+  backend: the engine's documents (`DocumentThreadOwners`, NATS mode), the
+  shared `PostgresSaver` of `POSTGRES_URL` without NATS (`PostgresThreadOwners`,
+  tables `abi_agent_thread_owners` and `abi_agent_memory_settings` beside the
+  saver's), or the process's `MemorySaver` (`InMemoryThreadOwners`). One set of
+  rules, owners kept behind `ThreadOwnersPort`.
+- A thread's owner is recorded on its first write, once (create-only; the first
+  claim wins a race). The owner is the run's principal: `memory_owner`, the
+  caller its config names (`MEMORY_OWNER`, set by `memory_config` when
+  `Agent.stream` starts, in the caller's context), else `call_subject()`. The
+  config carries it because LangGraph saves a step's writes from a worker
   thread's done-callback, outside the caller's context.
-- Anyone else naming the thread reads nothing (`get_tuple` is `None`, `list`
-  is empty) and may not write (`ThreadNotOwned`, a `PermissionError`). A run
-  for nobody (anonymous) has no stored memory. A bound saver lists one thread
-  at a time (`list(None)` is refused).
-- A thread stored before owners existed (no owner document, checkpoints
-  present) is nobody's: no one reads it and no write claims it, until
-  `adopt(thread_id)` binds it to the caller. Only a front end that authorized
-  the conversation as the caller's itself adopts (`adopt_agent_thread`): Nexus,
-  for a conversation the user already owned. OpenAI-gateway threads are named
-  per user now (`openai-<digest of user and chat>`), so the old ones start fresh.
-- Maintenance does not check owners: `thread_ids`, `prune`, the jobs and the
-  CLI. Migration copies through `unbound()` and claims nothing: a copied thread
-  is nobody's until adopted.
+- Anyone else naming the thread reads nothing (`get_tuple` is `None`, `list` is
+  empty) and may not write (`ThreadNotOwned`, a `PermissionError`). The core API
+  answers it 403; a streamed turn ends with `THREAD_NOT_OWNED_MESSAGE`, never a
+  trace. A bound saver lists one thread at a time (`list(None)` is refused).
+- A call for nobody has no memory in the engine's documents. The standalone
+  fallbacks (`create_checkpointer` outside an engine) keep memory for it as one
+  more principal (`anonymous=True`), so a script still remembers; a server's
+  routes always carry their caller.
+- Memory stored before owners (checkpoints, no owner record) is nobody's. The
+  first principal to use the thread claims it fresh: the record keeps a floor
+  (a time-ordered checkpoint id: now when claimed by a read, the first written
+  checkpoint when claimed by a write), and its owner sees only checkpoints from
+  the floor on. The thread works and never shows what was stored before.
+- Only adoption hands stored memory over: `adopt(thread_id, existed_at)` (core
+  `adopt_agent_thread`), called by a front end that authorized the conversation
+  as the caller's, before an engine turn. It adopts only when the conversation
+  was created before the scope started binding owners (`ThreadOwnersPort.since`,
+  recorded once); otherwise it claims fresh. Nexus calls it with the
+  conversation's `created_at` on in-process engine turns only, and never fails
+  the turn for it (`ChatService.adopt_agent_memory`). A conversation created
+  since, even under a client-chosen id (`"1"`, `"0"`, an old `openai-<chat id>`),
+  adopts nothing, on any turn.
+- `delete_thread` is its owner's; a thread never stored is a no-op that records
+  no owner; one stored before owners and never claimed is maintenance, deleted
+  through `inner`.
+- Maintenance does not check owners: `thread_ids`, `prune`, migration, the jobs
+  and the CLI use the plain saver (`Engine` keeps it for `AgentMemoryJobs`).
+- A saver remembers the owners it verified (records never change until
+  released), so a turn reads the owner once. A thread its owner deletes in
+  another process stays known here until this saver is rebuilt: nothing in
+  Nexus deletes agent memory threads, so none is claimed again meanwhile.
 
 Consequences:
 
-- A graph run on the engine memory without `memory_config` relies on the call
-  context, which LangGraph does not carry into every write: use
-  `memory_config(thread_id)` as its `configurable`.
-- A client-chosen thread id selects only the caller's own thread, or nothing.
-- After the upgrade, a thread that is not a Nexus conversation (old gateway
-  chats, core API threads) starts fresh for everyone.
-- Tests: `DocumentCheckpointSaver_owner_test.py`, `Agent_thread_test.py`;
-  `tests/callers.py` (`acting_for`) runs a test as a user.
+- A client-chosen thread id selects only the caller's own thread, or a fresh
+  one: no path reads another principal's memory.
+- After the upgrade, memory that is not a Nexus conversation older than owners
+  (old gateway chats, core API threads, the `"1"`/`"0"` defaults, a Nexus
+  remote `abi` provider's engine) is out of reach: those threads start fresh.
+  A conversation created before the upgrade under a shared id (a client-chosen
+  `"1"`) adopts what was stored there, as it already shared it then.
+- A graph run on agent memory without `memory_config` relies on the call
+  context, which LangGraph does not carry into every write: such a write is
+  refused, never attributed to someone else. Use `memory_config(thread_id)`.
+- An explicit `memory=` (a test's `MemorySaver`) is used as given, unbound.
+- Tests: `OwnerBoundSaver_test.py` (engine documents and in-memory),
+  `thread_owner_stores_test.py` (the port's contract; PostgreSQL with
+  `DOCUMENT_TEST_POSTGRES_DSN`), `Agent_fallback_memory_test.py` (fallbacks,
+  403 and stream message), `Agent_thread_test.py`; `tests/callers.py`
+  (`acting_for`) runs a test as a user.
 
 ## Request Context (`context.py`)
 
@@ -369,7 +405,9 @@ uv run pytest libs/naas-abi-core/naas_abi_core/services/agent/OpencodeSessionSer
 uv run pytest libs/naas-abi-core/naas_abi_core/services/agent/AgentMemory_test.py
 uv run pytest libs/naas-abi-core/naas_abi_core/services/agent/test_agent_memory.py
 uv run pytest libs/naas-abi-core/naas_abi_core/services/agent/DocumentCheckpointSaver_test.py
-uv run pytest libs/naas-abi-core/naas_abi_core/services/agent/DocumentCheckpointSaver_owner_test.py
+uv run pytest libs/naas-abi-core/naas_abi_core/services/agent/OwnerBoundSaver_test.py
+uv run pytest libs/naas-abi-core/naas_abi_core/services/agent/thread_owner_stores_test.py
+uv run pytest libs/naas-abi-core/naas_abi_core/services/agent/Agent_fallback_memory_test.py
 uv run pytest libs/naas-abi-core/naas_abi_core/services/agent/Agent_thread_test.py
 uv run pytest libs/naas-abi-core/naas_abi_core/services/agent/Agent_document_memory_test.py
 uv run pytest libs/naas-abi-core/naas_abi_core/services/agent/CheckpointMigration_test.py

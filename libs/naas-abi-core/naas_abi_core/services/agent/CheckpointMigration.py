@@ -97,9 +97,6 @@ def migrate_checkpoints(
             {item.config["configurable"]["thread_id"] for item in source.list(None)}
         )
     summary = MigrationSummary()
-    if target is not None:
-        # A copy claims no thread: each stays nobody's until its owner adopts it.
-        target = target.unbound()
     for thread_id in threads:
         # Every checkpoint namespace of the thread (subgraphs included), newest first.
         history = list(source.list({"configurable": {"thread_id": thread_id}}))

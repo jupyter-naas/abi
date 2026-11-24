@@ -86,7 +86,12 @@ from naas_abi_core.services.agent.ontologies.modules.AgentEventOntology import (
     AgentToolResponded,
     AgentUserMessageReceived,
 )
-from naas_abi_core.services.agent.thread_owners import memory_config
+from naas_abi_core.services.agent.OwnerBoundSaver import OwnerBoundSaver
+from naas_abi_core.services.agent.thread_owner_stores import (
+    InMemoryThreadOwners,
+    PostgresThreadOwners,
+)
+from naas_abi_core.services.agent.thread_owners import ThreadNotOwned, memory_config
 from naas_abi_core.services.cache.CacheFactory import CacheFactory
 from naas_abi_core.services.cache.CachePort import DataType
 from sse_starlette.sse import EventSourceResponse
@@ -165,8 +170,15 @@ def _surface_refusal(response: AIMessage) -> AIMessage:
     )
 
 
+THREAD_NOT_OWNED_MESSAGE = (
+    "This conversation's memory belongs to someone else. Start a new conversation."
+)
+
+
 def _friendly_model_invoke_error(exc: BaseException) -> str:
     """One-line human error. Never dump raw provider JSON into the chat bubble."""
+    if isinstance(exc, ThreadNotOwned):
+        return THREAD_NOT_OWNED_MESSAGE
     text = str(exc or "").strip()
     lowered = text.lower()
     if "recursion limit" in lowered:
@@ -429,7 +441,9 @@ def create_checkpointer() -> BaseCheckpointSaver:
     Inside a loaded engine, returns the engine's agent checkpointer (the
     Document Service, shared by every agent). Outside one, returns a
     PostgreSQL-backed checkpointer if POSTGRES_URL is set, otherwise an
-    in-memory checkpointer.
+    in-memory checkpointer. Each binds every thread to its owner
+    (``OwnerBoundSaver``); outside an engine, a call for nobody keeps memory
+    as one more principal, so a standalone script still remembers.
     """
     engine_checkpointer = get_default_agent_checkpointer()
     if engine_checkpointer is not None:
@@ -482,11 +496,16 @@ def create_checkpointer() -> BaseCheckpointSaver:
                             prepare_threshold=0,
                             row_factory=dict_row,
                         )
-                        checkpointer = PostgresSaver(conn)
+                        postgres = PostgresSaver(conn)
 
                         # Setup tables if they don't exist
-                        checkpointer.setup()
+                        postgres.setup()
                         # logger.debug("PostgreSQL checkpointer tables initialized")
+                        owners = PostgresThreadOwners(
+                            conn, lock=getattr(postgres, "lock", None)
+                        )
+                        owners.setup()
+                        checkpointer = OwnerBoundSaver(postgres, owners, anonymous=True)
 
                         _shared_checkpointer = checkpointer
                         _shared_checkpointer_url = postgres_url
@@ -526,12 +545,17 @@ def create_checkpointer() -> BaseCheckpointSaver:
                 logger.error("Falling back to in-memory checkpointer")
 
         # Fallback to in-memory checkpointer
-        return MemorySaver()
+        return _in_memory_checkpointer()
     else:
         # logger.debug(
         #     "Using in-memory checkpointer (set POSTGRES_URL for persistent memory)"
         # )
-        return MemorySaver()
+        return _in_memory_checkpointer()
+
+
+def _in_memory_checkpointer() -> BaseCheckpointSaver:
+    """This process's own memory, each thread bound to its owner."""
+    return OwnerBoundSaver(MemorySaver(), InMemoryThreadOwners(), anonymous=True)
 
 
 class AgentSharedState:
@@ -3256,7 +3280,15 @@ Reformat the input into clean, readable Markdown. Preserve all meaning and detai
 
             fresh_state = AgentSharedState(thread_id=query.thread_id)
             new_agent = self.duplicate(agent_shared_state=fresh_state)
-            return new_agent.invoke(query.prompt)
+            try:
+                return new_agent.invoke(query.prompt)
+            except ThreadNotOwned as exc:
+                from fastapi import HTTPException
+
+                # Another principal's thread: refused, not a server error.
+                raise HTTPException(
+                    status_code=403, detail=THREAD_NOT_OWNED_MESSAGE
+                ) from exc
 
         @router.post(
             f"/{route_name}/stream-completion" if route_name else "/stream-completion",
