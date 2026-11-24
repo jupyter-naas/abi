@@ -300,6 +300,12 @@ function askedMessage(who: string, where: string, mailed: boolean): string {
   return `${who} was asked to join ${where}: they join once they accept.${mail}`;
 }
 
+/** What Members says once Add picked someone: added, or asked to join (#905). */
+export function workspaceAddedMessage(who: string, emailSent: boolean, pending: boolean): string {
+  if (pending) return askedMessage(who, 'this workspace', emailSent);
+  return `${who} was added to this workspace.${emailSent ? ' They were emailed that they have access.' : ''}`;
+}
+
 /**
  * Members, back from the create page: who was added (or asked to join: `asked`) and whether
  * they were emailed, which the page words itself (`addedNotice`); never a text taken from

@@ -17,6 +17,7 @@ import {
   createUserHref,
   createUserPrefill,
   createdMessage,
+  workspaceAddedMessage,
   filledProfile,
   memberStatus,
   membersAddedHref,
@@ -312,6 +313,18 @@ describe('an existing account asked to join (#905)', () => {
     expect(href).toBe('/workspace/ws-1/settings/users?added=bob%40example.com&mailed=1&asked=1');
     expect(addedNotice(new URL(href, 'https://x.test').searchParams)).toBe(
       'bob@example.com was asked to join this workspace: they join once they accept. They were emailed about it.'
+    );
+  });
+});
+
+describe('what Members says after Add (#905)', () => {
+  it('says added, or asked to join when they are asked first', () => {
+    expect(workspaceAddedMessage('Flo', true, false)).toBe(
+      'Flo was added to this workspace. They were emailed that they have access.'
+    );
+    expect(workspaceAddedMessage('Flo', false, false)).toBe('Flo was added to this workspace.');
+    expect(workspaceAddedMessage('Flo', true, true)).toBe(
+      'Flo was asked to join this workspace: they join once they accept. They were emailed about it.'
     );
   });
 });

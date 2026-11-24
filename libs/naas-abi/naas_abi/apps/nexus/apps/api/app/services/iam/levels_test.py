@@ -385,3 +385,22 @@ async def test_a_member_chats_with_the_member_set_and_a_viewer_does_not(world):
     assert not _can(world, "viewer", "model_registry:Chat", chosen)
     assert _can(world, "viewer", "model_registry:Embed", other)
     assert _can(world, "wadmin", "model_registry:Chat", other)
+
+
+@pytest.mark.asyncio
+async def test_access_of_names_a_level_per_organization_whatever_the_containers(world, monkeypatch):
+    """A membership container with no organization to name (the platform, a name of the
+    old grammar) is left out of the levels: never a failure (#905, review)."""
+    from naas_abi.apps.nexus.apps.api.app.services.iam import memberships
+    from naas_abi_core.services.iam.names import PLATFORM, UNRESOLVED
+
+    await _team(world)
+    containers = memberships._Reading.containers
+
+    def with_unnamed(self, principal_id):
+        return [*containers(self, principal_id), PLATFORM, UNRESOLVED]
+
+    monkeypatch.setattr(memberships._Reading, "containers", with_unnamed)
+    summary = await MEMBERSHIPS.access_of("member")
+    assert summary is not None
+    assert summary.levels == ((ORG, "member"),) and summary.level == "member"

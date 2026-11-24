@@ -266,3 +266,28 @@ async def test_a_declined_invitation_gives_nothing(people):
     await service.decline(invitation_id=result.pending.id, by=_by("dan"))
     assert _held(world, "dan") == before
     assert await service.invitations(by=_by("dan")) == []
+
+
+@pytest.mark.asyncio
+async def test_an_invitation_to_an_organization_does_not_go_with_one_of_its_workspaces(
+    people, nexus_db
+):
+    """The row names a workspace only when the invitation is to a workspace in no
+    organization: deleting one workspace of an organization's invitation (its rows
+    cascade) never deletes an invitation that is also for the organization and its
+    other workspaces (#905, review)."""
+    from naas_abi.apps.nexus.apps.api.app.models import MembershipInvitationModel
+
+    service = await people.open()
+    result = await service.add_existing(
+        user_id="dan",
+        grant=Grant(
+            "org-a", level="member", workspaces=(WorkspaceAccess("ws-a"), WorkspaceAccess("ws-a2"))
+        ),
+        by=_by("mallory"),
+    )
+    assert result.pending is not None
+    async with nexus_db() as db:
+        row = await db.get(MembershipInvitationModel, result.pending.id)
+        assert row is not None
+        assert (row.organization_id, row.workspace_id, row.top) == ("org-a", None, ORG_A)

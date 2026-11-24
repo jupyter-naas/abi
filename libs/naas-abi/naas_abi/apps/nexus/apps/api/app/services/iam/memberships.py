@@ -1622,11 +1622,13 @@ class Memberships:
                 for g in sorted(groups, key=lambda g: g.name)
                 if self._is_capability(iam, g, model_groups)
             )
-            tops = sorted(
-                {top_of(org_container(o)) for o, _admin in organizations if o}
-                | {top_of(c) for c in reading.containers(principal_id)}
-                | {top_of(workspace_container(o, w)) for o, w, _admin in workspaces if w} - {None}
-            )
+            named = [
+                *(org_container(o) for o, _admin in organizations if o),
+                *reading.containers(principal_id),
+                *(workspace_container(o, w) for o, w, _admin in workspaces if w),
+            ]
+            # A container no organization names (the platform, the old grammar) has none.
+            tops = sorted({top for c in named if (top := top_of(c)) is not None})
             levels_held = tuple(
                 (str(top), level)
                 for top in tops

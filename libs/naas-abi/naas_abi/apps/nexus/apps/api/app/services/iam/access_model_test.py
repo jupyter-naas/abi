@@ -433,6 +433,65 @@ async def test_once_and_again_changes_nothing(nexus_db):
 
 
 @pytest.mark.asyncio
+async def test_a_forced_move_after_the_levels_are_each_organizations_changes_nothing(nexus_db):
+    """After ``org_levels_v1`` the platform's groups hold the models only: a forced
+    access move puts nobody there as a level, and every decision stays (#905)."""
+    from naas_abi.apps.nexus.apps.api.app.services.iam.levels import (
+        convert_platform_groups,
+        models_moved,
+    )
+
+    nexus = previous._world()
+    with nexus.installed():
+        subjects = previous._subjects(nexus)
+        await _policy_tree_world_installed(nexus, nexus_db)
+        assert await _move(nexus_db, nexus) is not None
+        convert_platform_groups(nexus.iam, LEVELS.get(nexus.iam))
+        nexus.iam.invalidate()
+        assert models_moved(nexus.iam, LEVELS.get(nexus.iam))
+        before, held = _matrix(nexus, subjects), _snapshot(nexus)
+        again = await _move(nexus_db, nexus, force=True)
+        assert again is not None and again.memberships == [] and again.detached == 0
+        assert _matrix(nexus, subjects) == before
+        assert _snapshot(nexus) == held
+
+
+@pytest.mark.asyncio
+async def test_a_move_after_the_platform_groups_hold_models_gives_the_same_access(
+    nexus_db, tmp_path
+):
+    """The platform's groups made the models' before the access move ran (a new
+    install's start, or a copy of IAM): the move gives each person their level in each
+    organization they work in, and every decision is the move's of before (#905)."""
+    from naas_abi.apps.nexus.apps.api.app.services.iam.levels import convert_platform_groups
+
+    reference = previous._world()
+    with reference.installed():
+        subjects = previous._subjects(reference)
+        await _policy_tree_world_installed(reference, nexus_db)
+        assert await _move(nexus_db, reference) is not None
+        wanted = _matrix(reference, subjects)
+    from naas_abi.apps.nexus.apps.api.app.core.database import Base
+    from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'second.sqlite'}")
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+    second_db = async_sessionmaker(engine, expire_on_commit=False)
+    nexus = previous._world()
+    with nexus.installed():
+        await _policy_tree_world_installed(nexus, second_db)
+        convert_platform_groups(nexus.iam, LEVELS.get(nexus.iam))
+        assert await _move(second_db, nexus) is not None
+        levels = LEVELS.get(nexus.iam)
+        with as_service_account("api"):
+            assert not nexus.iam.get_group(levels.members).level_group
+        # Each world names its own service account (one label in the matrix).
+        assert _matrix(nexus, previous._subjects(nexus)) == wanted
+    await engine.dispose()
+
+
+@pytest.mark.asyncio
 async def test_an_interrupted_move_ends_as_an_uninterrupted_one(nexus_db, tmp_path, monkeypatch):
     from naas_abi.apps.nexus.apps.api.app.core.database import Base
     from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine

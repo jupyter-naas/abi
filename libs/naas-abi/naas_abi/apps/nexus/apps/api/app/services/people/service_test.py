@@ -142,9 +142,9 @@ class Store(PeopleStorePort):
             if i.user_id == user_id and i.status == InvitationStatus.PENDING
         ]
 
-    async def decide(self, invitation_id, status, *, now):
+    async def decide(self, invitation_id, status, *, now, expected=InvitationStatus.PENDING):
         found = self.invitations.get(invitation_id)
-        if found is None or found.status != InvitationStatus.PENDING:
+        if found is None or found.status != expected:
             return False
         self.invitations[invitation_id] = replace(found, status=status)
         return True
@@ -1008,3 +1008,50 @@ async def test_someone_who_never_signed_in_is_given_the_grant_as_before(world):
     )
     result = await _create(world, email="dan@example.com")
     assert result.pending is None and world.access.seats["dan"] == {Seat(WS_SCOPE, MEMBERSHIP)}
+
+
+@pytest.mark.asyncio
+async def test_accepting_gives_what_is_not_held_yet_when_a_seat_was_given_meanwhile(world):
+    """Carl was added to one workspace of the invitation meanwhile: accepting gives the
+    rest (the other workspace, its admin seat, the level), never stops at the first
+    seat he holds (#905, review)."""
+    grant = Grant(
+        "org-1",
+        level="member",
+        workspaces=(WorkspaceAccess("ws-1"), WorkspaceAccess("ws-2", admin=True)),
+    )
+    result = await _asked(world, grant=grant)
+    world.access.seats["carl"] = {Seat(WS_SCOPE, MEMBERSHIP)}
+
+    await world.service.accept(
+        invitation_id=result.pending.id, by=SimpleNamespace(id="carl", name="Carl")
+    )
+
+    assert world.access.seats["carl"] == {
+        Seat(WS_SCOPE, MEMBERSHIP),
+        Seat(WS2_SCOPE, MEMBERSHIP),
+        Seat(WS2_SCOPE, ADMINS),
+    }
+    assert world.access.levels["carl"] == "member"
+    assert world.store.invitations[result.pending.id].status == InvitationStatus.ACCEPTED
+
+
+@pytest.mark.asyncio
+async def test_an_accept_racing_a_decline_is_claimed_first_and_gives_nothing(world):
+    """Carl declines in one tab while he accepts in another: the accept that finds the
+    invitation answered already gives nothing and says so (#905, review)."""
+    result = await _asked(world)
+    store, read = world.store, world.store.invitation
+
+    async def read_then_declined_elsewhere(invitation_id):
+        found = await read(invitation_id)
+        await store.decide(invitation_id, InvitationStatus.DECLINED, now=NOW)
+        return found
+
+    store.invitation = read_then_declined_elsewhere
+    with pytest.raises(UnknownInvitationError):
+        await world.service.accept(
+            invitation_id=result.pending.id, by=SimpleNamespace(id="carl", name="Carl")
+        )
+    assert "carl" not in world.access.seats and "carl" not in world.access.levels
+    assert store.invitations[result.pending.id].status == InvitationStatus.DECLINED

@@ -16,6 +16,7 @@ import { AddPeople } from '@/components/people/add-people';
 import { InvitedBadge, ResendButton } from '@/components/people/member-status';
 import {
   addedNotice,
+  workspaceAddedMessage,
   candidateLabel,
   createPeopleApi,
   createUserHref,
@@ -224,13 +225,9 @@ function Members() {
             workspaceId={workspaceId}
             memberIds={memberIds}
             navigate={(href) => router.push(href)}
-            onAdded={async (candidate, emailSent) => {
+            onAdded={async (candidate, emailSent, pending) => {
               setActionError('');
-              setInviteNotice(
-                `${candidateLabel(candidate)} was added to this workspace.${
-                  emailSent ? ' They were emailed that they have access.' : ''
-                }`
-              );
+              setInviteNotice(workspaceAddedMessage(candidateLabel(candidate), emailSent, pending));
               await refreshMembers().catch((error: unknown) =>
                 setActionError(error instanceof Error ? error.message : 'Failed to load members')
               );

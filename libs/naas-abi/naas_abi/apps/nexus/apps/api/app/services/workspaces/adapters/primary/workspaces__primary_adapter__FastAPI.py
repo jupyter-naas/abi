@@ -48,6 +48,7 @@ from naas_abi.apps.nexus.apps.api.app.services.iam import authz, placements, use
 from naas_abi.apps.nexus.apps.api.app.services.iam import runtime as iam_runtime
 from naas_abi.apps.nexus.apps.api.app.services.iam.guards import declares, guard
 from naas_abi.apps.nexus.apps.api.app.services.iam.memberships import (
+    MEMBERSHIPS,
     ROLE_NAMES,
     MembershipDenied,
     UnknownUserError,
@@ -609,6 +610,15 @@ async def update_workspace(
                 raise HTTPException(
                     status_code=400,
                     detail="Workspace owner must be a member of the organization",
+                )
+        elif changes["owner_id"] != existing.owner_id:
+            # A workspace in no organization is its own (#905): someone who does not
+            # work in it is never made its admin without being asked.
+            container = await authz.AUTHZ.container_of(workspace_id)
+            if not container or not await MEMBERSHIPS.belongs_to(changes["owner_id"], container):
+                raise HTTPException(
+                    status_code=400,
+                    detail="Workspace owner must already be a member of the workspace",
                 )
 
     try:

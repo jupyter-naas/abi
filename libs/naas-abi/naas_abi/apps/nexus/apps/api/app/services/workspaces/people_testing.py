@@ -116,9 +116,9 @@ class _Rows(PeopleStorePort):
             if i.user_id == user_id and i.status == InvitationStatus.PENDING
         ]
 
-    async def decide(self, invitation_id, status, *, now):
+    async def decide(self, invitation_id, status, *, now, expected=InvitationStatus.PENDING):
         found = self.fake.pending_invitations.get(invitation_id)
-        if found is None or found.status != InvitationStatus.PENDING:
+        if found is None or found.status != expected:
             return False
         self.fake.pending_invitations[invitation_id] = replace(found, status=status)
         return True

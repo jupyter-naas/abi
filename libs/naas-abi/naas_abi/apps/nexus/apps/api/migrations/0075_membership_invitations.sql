@@ -3,7 +3,8 @@
 -- level, org admin, workspaces, capability groups) is kept here, then applied as the
 -- inviting person at acceptance; until then IAM holds nothing for it and nothing is
 -- written in the person's drive. ``top`` is the IAM container whose people they would
--- join: the organization, or a workspace in no organization.
+-- join: the organization, or a workspace in no organization. ``workspace_id`` is set only
+-- for the latter (its row goes with it); an organization's goes with the organization.
 CREATE TABLE IF NOT EXISTS membership_invitations (
     id VARCHAR(255) PRIMARY KEY,
     user_id VARCHAR(255) NOT NULL REFERENCES users(id) ON DELETE CASCADE,

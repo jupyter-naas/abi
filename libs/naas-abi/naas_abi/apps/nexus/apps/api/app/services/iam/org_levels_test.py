@@ -222,3 +222,101 @@ def test_a_new_install_has_the_models_groups_at_once():
         levels = LEVELS.get(nexus.iam)
         assert models_moved(nexus.iam, levels)
         assert _group_names(nexus, levels) == (MEMBER_MODELS, VIEWER_MODELS)
+
+
+def _level_groups_of(world, top: str) -> list:
+    with as_service_account("api"):
+        return [
+            g
+            for g in world.iam.list_groups(scope=top, limit=500).items
+            if g.owner_scope == top and g.level_group and g.status != "deleted"
+        ]
+
+
+def test_two_workers_making_an_organizations_levels_agree_on_one_group_each():
+    """Worker A made "Members" a moment ago and has not attached its role yet: worker B
+    adopts it (by owner, marker and name), never a second one. Both then hold the same
+    groups, and the role and level policy are attached once (#905, review)."""
+    from naas_abi.apps.nexus.apps.api.app.services.iam.levels import ensure_top_levels
+
+    nexus = NexusIam(features_with_roles=False)
+    with nexus.installed():
+        nexus.grouped_org("org-a", "Org A")
+        top = org_container("org-a")
+        levels = LEVELS.get(nexus.iam)
+        with as_service_account("api"):
+            half_made = nexus.iam.create_group(MEMBERS, scope=top, level=True)
+        found = ensure_top_levels(nexus.iam, top, levels)
+        again = ensure_top_levels(nexus.iam, top, levels)
+        assert found == again and found.members == str(half_made.id)
+        assert sorted(g.name for g in _level_groups_of(nexus, top)) == [MEMBERS, VIEWERS]
+        with as_service_account("api"):
+            held = [
+                (a.policy_id, a.scope)
+                for a in nexus.iam.list_attachments(principal_id=found.members)
+            ]
+        assert sorted(held) == sorted(
+            [(roles.MEMBER, MY_CONTAINERS_SCOPE), (levels.member_access, MY_CONTAINERS_SCOPE)]
+        )
+
+
+@pytest.mark.asyncio
+async def test_a_duplicate_level_group_is_merged_into_the_oldest():
+    """Two "Members" of one organization (a race of before): the newer one's people join
+    the oldest, which is the one read and changed, and the newer one goes."""
+    from naas_abi.apps.nexus.apps.api.app.services.iam.levels import ensure_top_levels
+
+    nexus = NexusIam(features_with_roles=False)
+    with nexus.installed():
+        nexus.grouped_org("org-a", "Org A")
+        record = nexus.grouped_workspace("org-a", "ws-a", "Alpha")
+        nexus.user("bob")
+        top = org_container("org-a")
+        levels = LEVELS.get(nexus.iam)
+        canonical = ensure_top_levels(nexus.iam, top, levels)
+        principal = nexus.principal("bob")
+        with as_service_account("api"):
+            nexus.iam.add_group_member(str(record.members_group_id), principal)
+            duplicate = nexus.iam.create_group(MEMBERS, scope=top, level=True)
+            nexus.iam.attach_policy(roles.MEMBER, duplicate.id, MY_CONTAINERS_SCOPE)
+            nexus.iam.add_group_member(duplicate.id, principal)
+        LEVELS.forget_top(top)
+        merged = ensure_top_levels(nexus.iam, top, levels)
+        assert merged == canonical
+        with as_service_account("api"):
+            assert principal in nexus.iam.list_group_members(canonical.members)
+        assert [g.id for g in _level_groups_of(nexus, top) if g.name == MEMBERS] == [
+            canonical.members
+        ]
+        assert await MEMBERSHIPS.level_of("bob", top) == MEMBER
+        await MEMBERSHIPS.set_level("bob", VIEWER, top=top, by=None)
+        file = nexus_resource("file", container=record.container, id=["notes.md"])
+        with use_call_context(NexusIam.context("bob")):
+            assert not nexus.iam.authorize("nexus:PutFile", file).allowed
+
+
+def test_a_service_account_of_a_platform_level_group_keeps_its_level(world):
+    """A service account in the platform's "Members" (a platform group made it a member
+    of ws-a): it cannot join an organization's group, so its level is attached to it
+    where it applied, ``${my workspaces}``; its decisions stay, and the move lists it
+    (#905, review)."""
+    from naas_abi_core.engine.call_context import CallContext, Principal
+
+    levels = LEVELS.get(world.iam)
+    with as_service_account("engine"):
+        bot = world.iam.create_service_account("ci/levels-bot")
+    with as_service_account("api"):
+        place = world.iam.create_group("bot place", membership_of=world.wa.container)
+        world.iam.add_group_member(place.id, bot.id)
+        world.iam.add_group_member(levels.members, bot.id)
+    file = nexus_resource("file", container=world.wa.container, id=["notes.md"])
+
+    def writes() -> bool:
+        with use_call_context(CallContext(principal=Principal(id=bot.id, kind="service_account"))):
+            return world.iam.authorize("nexus:PutFile", file).allowed
+
+    assert writes()
+    done = convert_platform_groups(world.iam, levels)
+    world.iam.invalidate()
+    assert writes()
+    assert done.accounts == [(bot.id, MEMBER)]

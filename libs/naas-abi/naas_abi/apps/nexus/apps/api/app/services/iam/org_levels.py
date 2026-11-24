@@ -63,6 +63,8 @@ async def migrate(db: AsyncSession, *, iam: Any = None) -> Conversion | None:
     if done is not None:
         for principal_id, top, level in done.joined:
             _log.info("Level of %s in %s: %s (moved from the platform's)", principal_id, top, level)
+        for account, level in done.accounts:
+            _log.info("Level of the service account %s: %s, attached to it", account, level)
         if done.nowhere:
             _log.info(
                 "%d person(s) of the platform's level groups belong to no organization: "

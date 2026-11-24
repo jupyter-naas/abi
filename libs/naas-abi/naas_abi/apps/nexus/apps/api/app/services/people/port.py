@@ -349,8 +349,16 @@ class PeopleStorePort(ABC):
         """The person's pending invitations, the newest first."""
 
     @abstractmethod
-    async def decide(self, invitation_id: str, status: InvitationStatus, *, now: datetime) -> bool:
-        """A pending invitation becomes ``status``, once. True when this call did."""
+    async def decide(
+        self,
+        invitation_id: str,
+        status: InvitationStatus,
+        *,
+        now: datetime,
+        expected: InvitationStatus = InvitationStatus.PENDING,
+    ) -> bool:
+        """An invitation that is ``expected`` (pending) becomes ``status``, in one
+        write: True when this call did, False when another answered it first."""
 
     @abstractmethod
     async def commit(self) -> None: ...

@@ -48,12 +48,17 @@ from __future__ import annotations
 
 import threading
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from naas_abi.apps.nexus.apps.api.app.core.feature_flags import KNOWN_FEATURE_KEYS
 from naas_abi_core.engine.call_context import as_service_account
 from naas_abi_core.services.iam import module_scopes, roles
+from naas_abi_core.services.iam.IAMPorts import (
+    IAMConflictError,
+    IAMNotFoundError,
+    ResourceNotFoundError,
+)
 from naas_abi_core.services.iam.names import (
     MY_CONTAINERS_SCOPE,
     PLATFORM,
@@ -455,17 +460,21 @@ def _unused(iam: Any, levels: Levels) -> bool:
 class Conversion:
     """What ``convert_platform_groups`` did: ``(principal, top container, level)``
     joined, the people of the platform's groups who belong to no organization (their
-    level of before reached nothing), and the groups made the models'."""
+    level of before reached nothing), the groups made the models', and ``accounts``:
+    ``(service account, level)`` whose level is now attached to them (a service account
+    joins no organization's group)."""
 
     joined: list[tuple[str, str, str]]
     nowhere: list[str]
     converted: list[str]
+    accounts: list[tuple[str, str]] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
         return {
             "joined": [list(j) for j in self.joined],
             "nowhere": list(self.nowhere),
             "converted": list(self.converted),
+            "accounts": [list(a) for a in self.accounts],
         }
 
 
@@ -474,7 +483,9 @@ def convert_platform_groups(iam: Any, levels: Levels) -> Conversion:
     platform's "Members" (or "Viewers") still marked as a level group joins the
     "Members" (or "Viewers") of each organization they belong to (of each workspace
     in no organization they are a member of), unless they have a level there already
-    (one given since, which stays); a Member of before is not a Viewer anywhere. Then
+    (one given since, which stays); a Member of before is not a Viewer anywhere. A
+    service account, which joins no organization's group, holds its level's role and
+    policy at ``${my workspaces}`` itself, as it held them through the group. Then
     the platform's two hold the models only: their level at ``${my workspaces}``
     detached, the level marker cleared, renamed "Member models" and "Viewer models".
     Nobody's decisions change: the level reached their membership containers, each
@@ -493,10 +504,16 @@ def convert_platform_groups(iam: Any, levels: Levels) -> Conversion:
         tops: dict[str, TopLevels] = {}
         for level in (MEMBER, VIEWER):
             for principal_id in members_of.get(level, ()):
-                if not principal_id.startswith("usr_"):
-                    continue
                 if level == VIEWER and principal_id in members:
                     continue  # the higher wins, as it did
+                if not principal_id.startswith("usr_"):
+                    # A service account: what the group gave it, attached to it.
+                    role = roles.MEMBER if level == MEMBER else roles.VIEWER
+                    policy = levels.member_access if level == MEMBER else levels.viewer_access
+                    for held in (role, policy):
+                        _hold(iam, held, principal_id, MY_CONTAINERS_SCOPE)
+                    done.accounts.append((principal_id, level))
+                    continue
                 where = sorted(
                     {
                         top
@@ -565,15 +582,25 @@ def level_group_level(iam: Any, group: Any) -> str | None:
     return MEMBER if MEMBER in found else (VIEWER if found else None)
 
 
+_NAMED_LEVEL = {MEMBERS: MEMBER, VIEWERS: VIEWER}
+
+
 def _top_level_groups(iam: Any, top: str) -> dict[str, list[str]]:
-    """The level groups ``top`` owns, by the level each gives, oldest first."""
+    """The level groups ``top`` owns, by the level each gives, oldest first (ids are
+    ULIDs: every process sorts them alike). A level group is told by the role it holds
+    at ``${my workspaces}``, else, before that is attached (another process made it a
+    moment ago), by its name ("Members", "Viewers")."""
     found: dict[str, list[str]] = {VIEWER: [], MEMBER: []}
     with as_service_account("api"):
         groups = _pages(iam.list_groups, scope=top)
     for group in sorted(groups, key=lambda g: str(g.id)):
-        if group.owner_scope != top:
+        if (
+            group.owner_scope != top
+            or group.status == "deleted"
+            or not getattr(group, "level_group", False)
+        ):
             continue
-        level = level_group_level(iam, group)
+        level = level_group_level(iam, group) or _NAMED_LEVEL.get(str(group.name))
         if level is not None:
             found[level].append(str(group.id))
     return found
@@ -581,40 +608,68 @@ def _top_level_groups(iam: Any, top: str) -> dict[str, list[str]]:
 
 def find_top_levels(iam: Any, top: str) -> TopLevels | None:
     """The level groups of ``top`` as they are, made by no one: None until made. The
-    oldest of each when several (two processes made them at once)."""
+    oldest of each when several (``ensure_top_levels`` merges the others into it)."""
     found = _top_level_groups(iam, top)
     if not found[VIEWER] or not found[MEMBER]:
         return None
     return TopLevels(top, viewers=found[VIEWER][0], members=found[MEMBER][0])
 
 
+def _hold_once(iam: Any, policy_id: str, group_id: str) -> None:
+    """``policy_id`` attached to the group at ``${my workspaces}``, once: another
+    process attaching it at the same time is no failure."""
+    try:
+        _hold(iam, policy_id, group_id, MY_CONTAINERS_SCOPE)
+    except IAMConflictError:
+        pass
+
+
+def _merge_into(iam: Any, keep: str, extra: str) -> None:
+    """The people of a duplicate level group join the oldest, and the duplicate goes
+    (a process that made it a moment ago finds the oldest and uses it). A duplicate
+    already gone is no failure."""
+    try:
+        members = list(iam.list_group_members(extra))
+    except (IAMNotFoundError, ResourceNotFoundError):
+        return
+    held = set(iam.list_group_members(keep))
+    for member in members:
+        if member not in held:
+            iam.add_group_member(keep, member)
+    try:
+        iam.delete_group(extra)
+    except (IAMNotFoundError, ResourceNotFoundError):
+        pass
+
+
 def ensure_top_levels(iam: Any, top: str, levels: Levels) -> TopLevels:
     """Find or make the level groups of ``top`` (an organization, or a workspace in
     none: ``top_of``), owned by it and marked as level groups, each holding its
-    built-in role and its level policy at ``${my workspaces}``. Idempotent; a group
-    another process made meanwhile wins when older (this call's is deleted). As
-    ``api`` for no user (IAM's thread)."""
+    built-in role and its level policy at ``${my workspaces}``. The oldest group of a
+    level is the one: a group this call made is dropped when an older one shows up
+    (two processes made them at once), and a duplicate of before is merged into the
+    oldest, its people with it. Its attachments are made when missing (another process
+    may not have made them yet). Idempotent. As ``api`` for no user (IAM's thread)."""
     if top_of(top) != top:
         raise ValueError(f"{top} is not an organization or a workspace in none")
     with as_service_account("api"):
         found = _top_level_groups(iam, top)
-        made: list[str] = []
-        for level, name, role, policy in (
-            (VIEWER, VIEWERS, roles.VIEWER, levels.viewer_access),
-            (MEMBER, MEMBERS, roles.MEMBER, levels.member_access),
-        ):
-            if found[level]:
-                continue
-            group = iam.create_group(name, scope=top, level=True)
-            made.append(str(group.id))
-            iam.attach_policy(role, group.id, MY_CONTAINERS_SCOPE)
-            iam.attach_policy(policy, group.id, MY_CONTAINERS_SCOPE)
+        made = False
+        for level, name in ((VIEWER, VIEWERS), (MEMBER, MEMBERS)):
+            if not found[level]:
+                iam.create_group(name, scope=top, level=True)
+                made = True
         if made:
             found = _top_level_groups(iam, top)
-            for level in (VIEWER, MEMBER):
-                for extra in found[level][1:]:
-                    if extra in made:  # another process's, older, is the one
-                        iam.delete_group(extra)
+        for level, role, policy in (
+            (VIEWER, roles.VIEWER, levels.viewer_access),
+            (MEMBER, roles.MEMBER, levels.member_access),
+        ):
+            keep, *extras = found[level]
+            for extra in extras:
+                _merge_into(iam, keep, extra)
+            _hold_once(iam, role, keep)
+            _hold_once(iam, policy, keep)
     return TopLevels(top, viewers=found[VIEWER][0], members=found[MEMBER][0])
 
 

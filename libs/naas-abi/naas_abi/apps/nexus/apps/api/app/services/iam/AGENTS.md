@@ -670,7 +670,9 @@ the grant at once, and the organization's admin then wrote into that person's dr
   person's containers within O (core `within_owner`), and core IAM lets only whoever administers O, or one of the
   person's containers in O, move someone between them (core "Levels per organisation"). A workspace in no
   organization has its own (`top_of`: the container whose people they are). Made on first need (`LEVELS.of`), found
-  by owner, marker and the role they hold (the oldest when two processes made them at once).
+  by owner and marker, then by the role they hold or, while another process has not attached it yet, by name; the
+  oldest of a level is the one, a duplicate (two processes made them at once) merged into it with its people
+  (`ensure_top_levels`), its attachments made when missing.
 - **A level is read and changed in an organization.** `Memberships.level_of(user, container)`, `set_level(user,
   level, top=)`, `clear_level(user, top)`; `Member.level` and `DirectoryEntry.level` are the level in that
   container's organization; `AccessSummary.levels` lists `(top, level)` (`level` is the highest, for what showed one).
@@ -682,7 +684,10 @@ the grant at once, and the organization's admin then wrote into that person's dr
   "Members" (or "Viewers") still marked as a level group joins the "Members" (or "Viewers") of each organization they
   belong to (of each workspace in no organization they work in), unless they have a level there already; then the
   platform's two lose their level at `${my workspaces}` and their marker, and are renamed "Member models" and
-  "Viewer models". Nobody's decisions change (`org_levels_test.py`). It runs at every start (it only converts groups
+  "Viewer models". A service account of those groups (it joins no organization's group) holds its level's role and
+  policy at `${my workspaces}` itself, listed in the report (`Conversion.accounts`). The access move
+  (`access_model_v1`) run after that (forced, from the CLI, or on an IAM whose platform groups were made the models'
+  at once) reads and gives each person's level in each organization's groups, never the platform's. Nobody's decisions change (`org_levels_test.py`). It runs at every start (it only converts groups
   still marked) and records `org_levels_v1` once. `ensure_levels` makes the conversion at once on a new install and
   in a test's world, when nobody relies on the platform's groups as levels yet (empty, and no role of before attached
   to a user that the access move would put there).
@@ -691,8 +696,11 @@ the grant at once, and the organization's admin then wrote into that person's dr
   (`Memberships.belongs_to`) is checked as the inviting person, then kept as a pending invitation
   (`membership_invitations`, migration `0075`): IAM holds nothing for it and nothing is written in their drive. They
   accept or decline it in Nexus (`/api/invitations/received`, the web's `ReceivedInvitations` banner); accepting
-  applies the grant as the inviting person, who must still be allowed to give it, then the drive files of the
-  membership are written. Someone who never signed in keeps the flow of before.
+  claims it first (pending to accepted in one write: a decline or another accept that answered it meanwhile wins),
+  then applies the grant as the inviting person, who must still be allowed to give it (else it is pending again),
+  keeping what the person holds already and giving the rest, then the drive files of the membership are written.
+  Someone who never signed in keeps the flow of before. A workspace in no organization is its own: its owner
+  (`PATCH /workspaces/{id}` `owner_id`) must already work in it, as an organization's must be of the organization.
 
 ## Decisions
 

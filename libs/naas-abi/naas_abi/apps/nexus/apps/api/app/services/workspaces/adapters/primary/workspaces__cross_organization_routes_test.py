@@ -55,6 +55,7 @@ def world():
         nexus.wa = nexus.grouped_workspace("org-a", "ws-a", "Alpha")  # type: ignore[attr-defined]
         nexus.wa2 = nexus.grouped_workspace("org-a", "ws-a2", "Alpha 2")  # type: ignore[attr-defined]
         nexus.wb = nexus.grouped_workspace("org-b", "ws-b", "Beta")  # type: ignore[attr-defined]
+        nexus.solo = nexus.grouped_workspace(None, "ws-solo", "Solo")  # type: ignore[attr-defined]
         for user in USERS:
             nexus.user(user)
         yield nexus
@@ -78,7 +79,12 @@ async def api(world, nexus_db, monkeypatch):
         for org in ("org-a", "org-b"):
             db.add(OrganizationModel(id=org, name=org.upper(), slug=org, owner_id="aadmin"))
         await db.flush()
-        for ws, org in (("ws-a", "org-a"), ("ws-a2", "org-a"), ("ws-b", "org-b")):
+        for ws, org in (
+            ("ws-a", "org-a"),
+            ("ws-a2", "org-a"),
+            ("ws-b", "org-b"),
+            ("ws-solo", None),
+        ):
             db.add(
                 WorkspaceModel(
                     id=ws,
@@ -100,6 +106,8 @@ async def api(world, nexus_db, monkeypatch):
     await MEMBERSHIPS.grant("carol", "member", world.wa.container)
     await MEMBERSHIPS.grant("carol", "member", world.wb.container)
     await MEMBERSHIPS.grant("dan", "viewer", world.wb.container)
+    await MEMBERSHIPS.grant("mallory", "admin", world.solo.container)
+    await MEMBERSHIPS.grant("carol", "member", world.solo.container)
 
     async def nothing(*_args, **_kwargs) -> None:
         return None
@@ -264,3 +272,19 @@ async def test_a_declined_invitation_gives_nothing(api) -> None:
         r = await http.post(f"/api/invitations/received/{invitation}/accept")
         assert r.status_code == 404
     assert _held(world, "dan") == before and api.drives == []
+
+
+@pytest.mark.asyncio
+async def test_a_workspace_in_no_organization_is_given_only_to_one_of_its_people(api) -> None:
+    """A workspace in no organization is its own (#905): its admin cannot make Dan, who
+    does not work there, its owner (an admin of it) without asking him; Carol, who
+    works there, may be made one."""
+    world = api.nexus
+    before = _held(world, "dan")
+    async with api.as_("mallory") as http:
+        refused = await http.patch("/api/workspaces/ws-solo", json={"owner_id": "dan"})
+        assert refused.status_code == 400, refused.text
+        made = await http.patch("/api/workspaces/ws-solo", json={"owner_id": "carol"})
+        assert made.status_code == 200, made.text
+    assert _held(world, "dan") == before
+    assert await MEMBERSHIPS.role_at("carol", world.solo.container) == "admin"

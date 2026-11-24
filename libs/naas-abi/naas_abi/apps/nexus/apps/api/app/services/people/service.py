@@ -764,15 +764,28 @@ class PeopleService:
         return _Access(grant, tuple(seats), tuple(places), grant.organization_id, given_in)
 
     async def _apply(
-        self, user_id: str, access: _Access, by: Actor, *, done: list[_Done] | None = None
+        self,
+        user_id: str,
+        access: _Access,
+        by: Actor,
+        *,
+        done: list[_Done] | None = None,
+        held_ok: bool = False,
     ) -> None:
         """Put the person in the seats and at the level, on behalf of ``by``: all
         checked first, then the membership groups (their tie), the level, the admins
         groups and the capability groups. All or nothing: what this call did is
-        taken back on a failure (by the caller when it passes ``done``)."""
+        taken back on a failure (by the caller when it passes ``done``). A membership
+        seat they hold already is ``AlreadyMemberError``, unless ``held_ok`` (an
+        accepted invitation): then only what they do not hold is given."""
         held = await self.access.held(user_id, access.seats)
         for seat in access.seats:
-            if seat.kind == MEMBERSHIP and seat.container in access.places and seat in held:
+            if (
+                not held_ok
+                and seat.kind == MEMBERSHIP
+                and seat.container in access.places
+                and seat in held
+            ):
                 raise AlreadyMemberError(user_id, seat.container)
         current = await self.access.level_of(user_id, access.top)
         level = access.level_after(current)
@@ -832,10 +845,13 @@ class PeopleService:
         return invitation
 
     async def accept(self, *, invitation_id: str, by: Actor) -> PendingInvitation:
-        """``by`` accepts an invitation of theirs: its grant is applied now, as the
-        inviting person (who must still be allowed to give it: ``GrantNotHeldError``
-        otherwise, and it stays pending), with the profile it set in the
-        organization. ``UnknownInvitationError`` for none of theirs pending."""
+        """``by`` accepts an invitation of theirs: claimed first (pending to accepted in
+        one write, so a decline or another accept answering it meanwhile wins and this
+        one gives nothing: ``UnknownInvitationError``), then its grant is applied, as
+        the inviting person, who must still be allowed to give it
+        (``GrantNotHeldError``: it is pending again), with the profile it set in the
+        organization. What the person holds already (a seat given meanwhile) is kept,
+        the rest given. ``UnknownInvitationError`` for none of theirs pending."""
         invitation = await self._pending_of(invitation_id, by)
         try:
             access = await self._plan(invitation.grant)
@@ -849,19 +865,29 @@ class PeopleService:
             invitation.invited_by,
             (inviter_row.name if inviter_row else None) or invitation.invited_by,
         )
-        try:
-            await self._apply(by.id, access, inviter)
-        except AlreadyMemberError:
-            pass  # added meanwhile: the invitation is answered all the same
-        organization_id = access.organization
-        org_granted = organization_id is not None and (
-            access.grant.org_admin or not access.grant.workspaces
-        )
-        kept = _profile(invitation.profile)
-        if organization_id and kept and org_granted:
-            await self.store.write_profile(organization_id, by.id, kept)
-        await self.store.decide(invitation.id, InvitationStatus.ACCEPTED, now=self._clock())
+        if not await self.store.decide(invitation.id, InvitationStatus.ACCEPTED, now=self._clock()):
+            raise UnknownInvitationError(invitation_id)  # answered meanwhile
         await self.store.commit()
+        try:
+            await self._apply(by.id, access, inviter, held_ok=True)
+            organization_id = access.organization
+            org_granted = organization_id is not None and (
+                access.grant.org_admin or not access.grant.workspaces
+            )
+            kept = _profile(invitation.profile)
+            if organization_id and kept and org_granted:
+                await self.store.write_profile(organization_id, by.id, kept)
+                await self.store.commit()
+        except Exception:
+            await self.store.rollback()
+            await self.store.decide(
+                invitation.id,
+                InvitationStatus.PENDING,
+                now=self._clock(),
+                expected=InvitationStatus.ACCEPTED,
+            )
+            await self.store.commit()
+            raise
         logger.info(f"{by.id} accepted {invitation.id} to {invitation.top}")
         return invitation
 

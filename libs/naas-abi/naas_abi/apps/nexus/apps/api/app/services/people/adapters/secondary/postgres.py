@@ -276,7 +276,14 @@ class PeopleSecondaryAdapterPostgres(PeopleStorePort):
             user_id=invitation.user_id,
             top=invitation.top,
             organization_id=grant.organization_id,
-            workspace_id=grant.workspaces[0].id if grant.workspaces else None,
+            # A workspace only when the invitation is to a workspace in no organization:
+            # the row goes with it (ON DELETE CASCADE), never with one workspace of an
+            # organization's invitation.
+            workspace_id=(
+                grant.workspaces[0].id
+                if grant.organization_id is None and grant.workspaces
+                else None
+            ),
             grant_json=grant_to_json(grant),
             profile=json.dumps(dict(invitation.profile)) if invitation.profile else None,
             invited_by=invitation.invited_by,
@@ -303,12 +310,19 @@ class PeopleSecondaryAdapterPostgres(PeopleStorePort):
         )
         return [_invitation(row) for row in rows.scalars()]
 
-    async def decide(self, invitation_id: str, status: InvitationStatus, *, now: datetime) -> bool:
+    async def decide(
+        self,
+        invitation_id: str,
+        status: InvitationStatus,
+        *,
+        now: datetime,
+        expected: InvitationStatus = InvitationStatus.PENDING,
+    ) -> bool:
         result = await self.db.execute(
             update(MembershipInvitationModel)
             .where(
                 MembershipInvitationModel.id == invitation_id,
-                MembershipInvitationModel.status == InvitationStatus.PENDING.value,
+                MembershipInvitationModel.status == expected.value,
             )
             .values(status=status.value, decided_at=now, updated_at=now)
             .execution_options(synchronize_session=False)

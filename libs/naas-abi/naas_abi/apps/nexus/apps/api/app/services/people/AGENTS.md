@@ -46,9 +46,12 @@ workspace routes code against).
   there by `create_or_link` (a link) nor `add_existing`: the grant is checked as the inviting person (as for a person
   not made yet), then kept as a `PendingInvitation` (one per person and organization: a newer one `replaced` it), and
   they get the "you are invited to join" notice. Nothing is given, in IAM or in their drive, until they `accept` it
-  (only the invited person; `UnknownInvitationError`, 404, for anyone else or once answered): the grant is applied
-  then, as the inviting person, who must still be allowed to give it (`GrantNotHeldError`, 403, and it stays
-  pending), with the profile it set (under the link's rule); `decline` gives nothing. The answer says so
+  (only the invited person; `UnknownInvitationError`, 404, for anyone else or once answered). Accepting claims it
+  first (`PeopleStorePort.decide` from pending, one write: an accept or a decline that answered it meanwhile wins and
+  this one gives nothing), then the grant is applied as the inviting person, who must still be allowed to give it
+  (`GrantNotHeldError`, 403, and it is pending again), what the person holds already kept and the rest given, with
+  the profile it set (under the link's rule); `decline` gives nothing. The row names a workspace only for an
+  invitation to a workspace in no organization (it goes with it). The answer says so
   (`CreateOrLinkResult.pending`, `AddedUser.pending`; the routes answer `status: pending`, no member). Someone who
   already belongs to the organization, and someone who never signed in, are given the grant at once, as before.
 - **No duplicate.** An email that has a row is linked: the grant is applied to it (or kept for their consent, above),
