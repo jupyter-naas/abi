@@ -84,6 +84,27 @@ class TestContract:
         )
         assert '"\\") } DROP ALL #"' in rendered
 
+    def test_search_text_cannot_escape_a_single_quoted_literal(self) -> None:
+        # Finding Bn10 of #904: escaped by where the placeholder stands.
+        rendered = render(
+            "SELECT ?uri ?title WHERE { ?uri ?p ?title FILTER(CONTAINS(?title, '{{ q }}')) }",
+            "results",
+            {"q": "') } DROP ALL #", "limit": 1, "offset": 0},
+        )
+        assert "'\\') } DROP ALL #'" in rendered
+
+    @pytest.mark.parametrize(
+        "template",
+        [
+            "SELECT ?uri ?title WHERE { ?uri ?p ?title FILTER(?title = {{ q }}) }",
+            "SELECT ?uri ?title WHERE { ?uri ?p ?title . <{{ q }}> ?p ?title }",
+        ],
+    )
+    def test_search_text_stands_inside_a_literal_only(self, template: str) -> None:
+        assert any("{{ q }}" in e for e in validate_query(template, "results"))
+        with pytest.raises(GraphQuerySpecError):
+            render(template, "results", {"q": "x", "limit": 1, "offset": 0})
+
     def test_uri_is_validated(self) -> None:
         with pytest.raises(GraphQuerySpecError):
             render("SELECT ?title WHERE { {{ uri }} ?p ?title }", "header", {"uri": "x> } ; <y"})
