@@ -4742,7 +4742,7 @@ class IAMService(IIAMService, PolicySource):
 
         * A service account's key is ``service``: at most five active;
           ``ci/*`` keys expire in 90 days unless told otherwise, module keys
-          never do.
+          (``module/...``) in a year, and at most then.
         * A user's key is ``personal`` (default): an API key for
           ``abi:delegated:api-key``, or a coding environment's with
           ``audience=abi:delegated:coding`` and the environment as ``resource``.
@@ -5852,6 +5852,7 @@ def _platform_companion(
 # user's API keys, coding keys (one per environment), grants (one per open link).
 _KEY_LIMITS = {"service": 5, "api-key": 5, "coding": 50, "grant": 1000}
 _PERSONAL_YEAR = timedelta(days=365)
+_MODULE_KEY_YEAR = timedelta(days=365)
 _GRANT_LIFE = timedelta(hours=8)
 _GRANT_RETENTION = timedelta(days=1)
 
@@ -5883,6 +5884,14 @@ class _KeySpec:
         if requested is not None and requested <= now:
             raise ValueError("A key cannot expire in the past")
         if self.kind == "service":
+            if modules.parse_account(name) is not None:
+                # A module's key: a year by default and at most, rotated with
+                # overlap (five active keys); abi dev up makes one per start.
+                if requested is None:
+                    return now + _MODULE_KEY_YEAR
+                if requested > now + _MODULE_KEY_YEAR + timedelta(days=1):
+                    raise ValueError("A module key lasts one year at most")
+                return requested
             if requested is None and (name or "").startswith("ci/"):
                 return now + timedelta(days=90)
             return requested
