@@ -89,6 +89,12 @@ _ENTRIES: list[PlatformTableEntry] = [
             "Invitations",
             "Invitations to an organization or a workspace, pending, accepted or revoked.",
         ),
+        (
+            "membership_invitations",
+            "Invitations waiting for consent",
+            "Existing accounts invited to an organization they do not belong to yet: the "
+            "grant waits for the person to accept or decline it.",
+        ),
     ),
     *_section(
         "Sign-in & security",

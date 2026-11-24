@@ -592,9 +592,10 @@ async def test_an_unknown_provider_is_refused_and_nothing_is_made(nexus, idp, al
 
 @pytest.mark.asyncio
 async def test_someone_who_already_has_an_account_is_linked_never_duplicated(nexus, idp, alice):
+    """A row that never signed in (``invited``) is linked and given the grant at once."""
     _, _, sessions = nexus
     async with sessions() as db:
-        db.add(UserModel(id="u-old", email="bob@example.com", name="Bob"))
+        db.add(UserModel(id="u-old", email="bob@example.com", name="Bob", status="invited"))
         await db.commit()
     result = await invite_bob(alice)
     assert result.status_code == 200, result.text
@@ -611,6 +612,30 @@ async def test_someone_who_already_has_an_account_is_linked_never_duplicated(nex
         )
     assert [r.id for r in rows] == ["u-old"]
     assert await MEMBERSHIPS.roles_of("u-old") == {workspace_container(ORG, WS): "member"}
+
+
+@pytest.mark.asyncio
+async def test_someone_who_signed_in_is_asked_before_joining_never_duplicated(nexus, idp, alice):
+    """A row that signed in (``active``) and is not of the organization is linked, never
+    duplicated, and asked first (#905): nothing is given until they accept."""
+    _, _, sessions = nexus
+    async with sessions() as db:
+        db.add(UserModel(id="u-old", email="bob@example.com", name="Bob", status="active"))
+        await db.commit()
+    result = await invite_bob(alice)
+    assert result.status_code == 200, result.text
+    answer = result.json()
+    assert answer["status"] == "pending" and answer["user"]["id"] == "u-old"
+    assert answer["member"] is None and answer["invitation"]["status"] == "pending"
+    assert idp.service.find_user("bob@example.com") is None
+    async with sessions() as db:
+        rows = (
+            (await db.execute(select(UserModel).where(UserModel.email == "bob@example.com")))
+            .scalars()
+            .all()
+        )
+    assert [r.id for r in rows] == ["u-old"]
+    assert await MEMBERSHIPS.roles_of("u-old") == {}
 
 
 @pytest.mark.asyncio

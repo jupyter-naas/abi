@@ -245,9 +245,13 @@ async def test_the_role_based_api_maps_onto_the_groups(world):
     people"."""
     await _team(world)
     levels = LEVELS.get(world.iam)
+    org_levels = LEVELS.of(world.iam, ORG)
     record = world.record
     assert _members(world, record.members_group_id) == {"viewer", "member", "wadmin"}
     assert _members(world, record.admins_group_id) == {"wadmin"}
+    # The organization's level groups (#905), and the platform's models groups in step.
+    assert _members(world, org_levels.members) == {"member", "wadmin"}
+    assert _members(world, org_levels.viewers) == {"viewer"}
     assert _members(world, levels.members) == {"member", "wadmin"}
     assert _members(world, levels.viewers) == {"viewer"}
     assert _members(world, levels.workspace_admins) == {"wadmin", "oadmin"}
@@ -263,19 +267,20 @@ async def test_the_role_based_api_maps_onto_the_groups(world):
     # Leaving the workspace keeps the level, which reaches nothing there any more.
     assert await MEMBERSHIPS.revoke("member", world.W)
     assert await MEMBERSHIPS.role_at("member", world.W) is None
-    assert await MEMBERSHIPS.level_of("member") == "member"
+    assert await MEMBERSHIPS.level_of("member", ORG) == "member"
 
 
 @pytest.mark.asyncio
-async def test_a_level_is_one_choice_for_every_workspace(world):
+async def test_a_level_is_one_choice_for_every_workspace_of_the_organization(world):
     await _team(world)
     beta = org_container("org-1") + "/nexus:workspace/ws-2"
     await MEMBERSHIPS.grant("member", "member", beta)
     assert await MEMBERSHIPS.role_at("member", beta) == "member"
-    # Made a viewer in W, by W's admin: a viewer in Beta too.
+    # Made a viewer in W, by W's admin: a viewer in Beta too, in the same organization
+    # (#905: and in no other).
     await MEMBERSHIPS.grant("member", "viewer", world.W, by=SimpleUser("wadmin"))
     assert await MEMBERSHIPS.role_at("member", beta) == "viewer"
-    assert await MEMBERSHIPS.level_of("member") == "viewer"
+    assert await MEMBERSHIPS.level_of("member", beta) == "viewer"
 
 
 @pytest.mark.asyncio
@@ -337,8 +342,8 @@ async def test_the_people_gateway_joins_and_leaves_the_groups(world):
     await gateway.check("bob", seats, level="member", by="oadmin", organization_id="org-1")
     for seat in seats:
         assert await gateway.join("bob", seat, by="oadmin", level="member")
-    await gateway.set_level("bob", "member", by="oadmin")
-    record, levels = world.record, LEVELS.get(world.iam)
+    await gateway.set_level("bob", "member", container=world.W, by="oadmin")
+    record, levels = world.record, LEVELS.of(world.iam, ORG)
     assert "bob" in _members(world, record.admins_group_id)
     assert "bob" in _members(world, record.members_group_id)
     assert "bob" in _members(world, levels.members)

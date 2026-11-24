@@ -398,9 +398,15 @@ async def test_a_persons_access_is_read_from_their_groups(api, team):
     assert access.status_code == 200, access.text
     body = access.json()
     assert body["user_id"] == "member" and body["platform_admin"] is False
-    assert {"id": "ws-1", "name": "Research", "organization_id": "org-1", "admin": False} in (
-        body["workspaces"]
-    )
+    # Each workspace names the level of its organization (#905): none in a container
+    # recorded before #1585, whose role is an attachment.
+    assert {
+        "id": "ws-1",
+        "name": "Research",
+        "organization_id": "org-1",
+        "admin": False,
+        "level": None,
+    } in body["workspaces"]
     assert root.json()["platform_admin"] is True
     assert unknown.status_code == 404
     assert refused.status_code == 403

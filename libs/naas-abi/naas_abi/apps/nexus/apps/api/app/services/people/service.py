@@ -438,9 +438,11 @@ class PeopleService:
     ) -> tuple[PendingInvitation, bool]:
         """Keep ``access`` pending for ``user``'s consent, checked first as ``by``
         (who may give it there, as for a person not made yet), and tell them. Nothing
-        is given. Returns the invitation and whether the mail went."""
+        is given. Returns the invitation and whether the mail went. They are not of the
+        organization: checked as for someone not made yet, so IAM also proves the
+        inviting person holds what each seat gives there (``Memberships._probe_held``)."""
         await self.access.check(
-            user.id,
+            None,
             access.seats,
             level=access.level_after(None),
             by=by.id,

@@ -103,6 +103,10 @@ async def api(team, nexus_db, monkeypatch):
         monkeypatch.setattr(module, "check_invitation_mail_quota", nothing)
 
     people = team_people(USERS)
+    # The outsider (of org-2) never signed in: an invitation to org-1 gives them its
+    # grant at once. Someone who signed in and is not of the organization is asked
+    # first (#905): ``workspaces__cross_organization_routes_test``.
+    people.invited("outsider")
     app = FastAPI()
     register_service_exception_handlers(app)
     app.include_router(workspaces_module.router, prefix="/api/workspaces")
