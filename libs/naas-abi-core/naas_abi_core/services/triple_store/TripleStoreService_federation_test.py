@@ -104,6 +104,19 @@ def _requests(url: str) -> list[str]:
         # \\u where the spec takes 4; JavaCC (Jena) reads \\uu as \\u.
         f"PREFIX beef: <{url}> SELECT * WHERE {{ SERVICE \\u000abeef:x {{ ?s ?p ?o }} }}",
         f"SELECT * WHERE {{ \\uu0053ERVICE <{url}> {{ ?s ?p ?o }} }}",
+        # Oxigraph needs no space after a boolean: trueSERVICE is true, SERVICE
+        # (#921 review round 3).
+        f"SELECT * WHERE {{ GRAPH ?g {{ ?s ?p trueSERVICE <{url}> {{ ?a ?b ?c }} }} }}",
+        f"SELECT * WHERE {{ GRAPH ?g {{ ?s ?p FALSESERVICE <{url}> {{ ?a ?b ?c }} }} }}",
+        f"SELECT * WHERE {{ GRAPH ?g {{ ?s ?p falseSERVICE <{url}> {{ ?a ?b ?c }} }} }}",
+        (
+            f"PREFIX x: <{url}> "
+            "SELECT * WHERE { GRAPH ?g { ?s ?p trueSERVICE x: { ?a ?b ?c } } }"
+        ),
+        (
+            f"PREFIX x: <{url}> "
+            "SELECT * WHERE { GRAPH ?g { ?s ?p falseService x:y { ?a ?b ?c } } }"
+        ),
     ]
 
 
@@ -129,6 +142,10 @@ def _store(tmp_path, *, wired: bool) -> TripleStoreService:
         store.set_services(IEngine.Services(iam=iam, bus=_Bus()))  # type: ignore[arg-type]
     graph = Graph()
     graph.add((URIRef("http://s/x"), URIRef("http://p"), Literal("x")))
+    # Objects true and false: a pattern ending in them is joined with what
+    # follows, so a glued SERVICE is really called.
+    graph.add((URIRef("http://s/t"), URIRef("http://p"), Literal(True)))
+    graph.add((URIRef("http://s/f"), URIRef("http://p"), Literal(False)))
     with internal_call():
         store.insert(graph, GRAPH)
     return store
@@ -167,7 +184,7 @@ def test_the_word_service_in_a_literal_is_no_service(tmp_path):
                 'FILTER(?o != "SERVICE <http://x> LOAD") }}'
             )
         )
-    assert len(rows) == 1
+    assert len(rows) == 3
 
 
 @pytest.mark.parametrize(
@@ -216,4 +233,4 @@ def test_a_query_with_plain_escapes_still_runs(tmp_path, wired):
     )
     with use_call_context(caller("broad")) if wired else internal_call():
         rows = list(store.query(query))
-    assert [str(row[0]) for row in rows] == ["x"]
+    assert sorted(str(row[0]) for row in rows) == ["false", "true", "x"]

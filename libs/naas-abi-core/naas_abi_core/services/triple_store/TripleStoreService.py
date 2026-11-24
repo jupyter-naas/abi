@@ -120,15 +120,17 @@ ASK WHERE {{
 
 
 # What a SPARQL Update may need, besides reading (sparql_access).
-# SERVICE or LOAD where a keyword stands: not part of a prefixed name
-# (schema:Service), a variable (?load) or an IRI, and followed (after spaces
-# and comments) by what each takes: an IRI, a prefixed name, or for SERVICE a
-# variable. Matched after SPARQL's \u and \U escapes are expanded, as every
-# parser does first. A match is parsed to tell (a literal may say it too).
+# SERVICE or LOAD followed (after spaces and comments) by what each takes: an
+# IRI, a prefixed name, or for SERVICE a variable. A letter before it proves
+# nothing: a parser may need no space there (Oxigraph reads trueSERVICE as
+# true, SERVICE), so a name that ends in "service" before an IRI is parsed
+# too. Right after "?", "$" or ":" it is always part of a variable or a
+# prefixed name (?load, ex:load). A request with \u or \U is always parsed
+# (_may_reach_out). A match is parsed to tell (a literal may say it too).
 _SPACE = r"(?:\s|#[^\r\n]*)*"  # a comment ends at CR or LF
 _TARGET = r"(?:<|[^\W\d][\w.-]*:|:)"
 _MAY_REACH_OUT = re.compile(
-    rf"(?i)(?<![A-Za-z_:?$])"
+    r"(?i)(?<![:?$])"
     rf"(?:SERVICE{_SPACE}(?:SILENT{_SPACE})?(?:{_TARGET}|[?$])"
     rf"|LOAD{_SPACE}(?:SILENT{_SPACE})?{_TARGET})"
 )
