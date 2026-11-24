@@ -245,17 +245,18 @@ def test_publisher_exception_does_not_break_secret_ops() -> None:
 @pytest.mark.parametrize(
     "name", ["PYTHONPATH", "LD_PRELOAD", "HTTPS_PROXY", "ABI_API_KEY"]
 )
-def test_set_and_remove_refuse_loader_proxy_and_platform_names(
+def test_set_refuses_loader_proxy_and_platform_names_and_remove_clears_them(
     TestSecretAdapter, name
 ) -> None:
     from naas_abi_core.services.secret.SecretPorts import ReservedSecretKey
 
-    adapter = TestSecretAdapter({})
+    # A store written before #921 may hold one: it can still be removed.
+    adapter = TestSecretAdapter({name: "/uploads/x"})
     secret = Secret([adapter])
     with pytest.raises(ReservedSecretKey):
-        secret.set(name, "/uploads/x")
-    with pytest.raises(ReservedSecretKey):
-        secret.remove(name)
+        secret.set(name, "/uploads/y")
+    assert adapter.secrets == {name: "/uploads/x"}
+    secret.remove(name)
     assert adapter.secrets == {}
 
 

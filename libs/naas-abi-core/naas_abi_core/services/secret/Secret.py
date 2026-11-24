@@ -31,6 +31,7 @@ from naas_abi_core.services.secret.ontologies.modules.SecretEventOntology import
 from naas_abi_core.services.secret.SecretPorts import (
     ISecretAdapter,
     ISecretService,
+    checked_key,
     checked_writable_key,
     is_secret_key,
 )
@@ -162,7 +163,9 @@ class Secret(ServiceBase, ISecretService):
             >>> secret_service = Secret([EnvVarSecretAdapter(), FileSecretAdapter()])
             >>> secret_service.remove("OLD_API_KEY")
         """
-        checked_writable_key(key)
+        # Any key, a reserved name too: a file written before they were
+        # refused may hold one.
+        checked_key(key)
         self._guard.require("Remove", SECRET, key)
         try:
             for adapter in self.__adapters:

@@ -11,6 +11,7 @@ from dotenv import dotenv_values, find_dotenv, set_key, unset_key
 from dotenv.parser import parse_stream
 from naas_abi_core.services.secret.SecretPorts import (
     ISecretAdapter,
+    checked_key,
     checked_writable_key,
     is_reserved_name,
 )
@@ -191,8 +192,8 @@ class DotenvSecretSecondaryAdaptor(ISecretAdapter):
 
     Writes never change ``os.environ``, which every child process inherits;
     a value saved in this process wins over the environment for its key until
-    the process restarts. Reserved names are neither set nor removed
-    (``ReservedSecretKey``).
+    the process restarts. Reserved names are not set (``ReservedSecretKey``);
+    one a file written earlier holds can be removed.
     """
 
     def __init__(
@@ -261,7 +262,7 @@ class DotenvSecretSecondaryAdaptor(ISecretAdapter):
             self._saved.add(key)
 
     def remove(self, key: str):
-        checked_writable_key(key)
+        checked_key(key)  # a reserved name an older file holds too
         if self.read_only:
             self._skip_write("remove", key)
             return

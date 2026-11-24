@@ -140,9 +140,11 @@ Decision:
   `LD_*`, `DYLD_*`, `PYTHON*`, `GIT_*`, `NATS_*`, `*_PROXY`, `PATH`, `HOME`,
   `SHELL`, `IFS`, `BASH_ENV`, `NODE_OPTIONS`, `JAVA_TOOL_OPTIONS`, `PERL5LIB`,
   the certificate-authority variables, `ABI_API_KEY`, `ABI_CONFIG_OVERLAY`) are
-  never read from the environment, and `Secret.set` / `remove` refuse them with
+  never read from the environment, and `Secret.set` refuses them with
   `ReservedSecretKey` (an `InvalidSecretKey`: `INVALID_ARGUMENT` over NATS,
-  `InvalidResource` in Nexus sysadmin). A value already in a file is still read.
+  `InvalidResource` in Nexus sysadmin). A value already in a file is still read,
+  and `remove` takes it out: a file written before the refusal may hold one
+  (`GIT_TOKEN`, `http_proxy`).
 
 Consequences:
 
@@ -154,7 +156,8 @@ Consequences:
   reads `NEXUS_WEB_PORT` and the admin email from the environment first
   (`_get_secret`), and agent memory jobs read `POSTGRES_URL` the same way.
 - A reserved name is set in the deployment (`.env` by hand, the compose file,
-  the platform's environment), never through the store. The config loader's
+  the platform's environment), never through the store; the store can still
+  remove one. The config loader's
   prompt for a missing reserved secret uses the value for that boot without
   saving it.
 

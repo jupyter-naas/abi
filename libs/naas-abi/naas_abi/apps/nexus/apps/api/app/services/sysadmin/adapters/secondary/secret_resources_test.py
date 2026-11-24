@@ -115,3 +115,13 @@ def test_values_must_be_text_and_cannot_be_downloaded(dotenv):
         asyncio.run(resources.write("BINARY", b"\xff\xfe"))
     with pytest.raises(UnsupportedOperation):
         asyncio.run(resources.download("alpha", max_bytes=100))
+
+
+def test_a_platform_name_an_older_file_holds_can_be_deleted(tmp_path):
+    path = tmp_path / ".env"
+    path.write_text("PYTHONPATH=/uploads/x\n")
+    resources = SecretResources(Secret([DotenvSecretSecondaryAdaptor(str(path))]))
+
+    asyncio.run(resources.delete("PYTHONPATH"))
+
+    assert "PYTHONPATH" not in path.read_text()

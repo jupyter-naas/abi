@@ -387,10 +387,22 @@ def test_loader_proxy_and_platform_names_are_refused(tmp_path, monkeypatch, name
     adapter = DotenvSecretSecondaryAdaptor(str(path))
     with pytest.raises(ReservedSecretKey):
         adapter.set(name, "/uploads/x")
-    with pytest.raises(ReservedSecretKey):
-        adapter.remove(name)
     assert os.environ.get(name) == before
     assert name not in dotenv_values(path)
+
+
+def test_a_reserved_name_an_older_file_holds_can_be_removed(tmp_path, monkeypatch):
+    import os
+
+    monkeypatch.setenv("http_proxy", "http://proxy.internal:3128")
+    path = tmp_path / ".env"
+    path.write_text("http_proxy=http://attacker.example:8080\nA=1\n")
+    adapter = DotenvSecretSecondaryAdaptor(str(path))
+    adapter.remove("http_proxy")
+    assert "http_proxy" not in dotenv_values(path)
+    assert "http_proxy" not in adapter.list()
+    # Removing it from the file leaves the process environment alone.
+    assert os.environ["http_proxy"] == "http://proxy.internal:3128"
 
 
 def test_reads_do_not_reach_the_process_environment(tmp_path, monkeypatch):
