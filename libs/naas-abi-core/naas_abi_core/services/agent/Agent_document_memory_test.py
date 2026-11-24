@@ -28,6 +28,7 @@ from naas_abi_core.services.agent.DocumentCheckpointSaver import (
     DocumentCheckpointSaver,
 )
 from naas_abi_core.services.agent.IntentAgent import IntentAgent
+from naas_abi_core.services.agent.tests.callers import acting_for
 from naas_abi_core.services.document.DocumentFactory import DocumentFactory
 from naas_abi_core.services.document.DocumentService import DocumentService
 from pydantic import Field
@@ -95,8 +96,11 @@ class EngineDocuments:
 
 @pytest.fixture(autouse=True)
 def _standalone(monkeypatch):
-    monkeypatch.delenv("ENV", raising=False)  # dev mode randomizes thread ids
+    monkeypatch.delenv("ENV", raising=False)
     monkeypatch.delenv("POSTGRES_URL", raising=False)
+    # The engine's memory is kept for a known caller only.
+    with acting_for("alice"):
+        yield
 
 
 @contextmanager

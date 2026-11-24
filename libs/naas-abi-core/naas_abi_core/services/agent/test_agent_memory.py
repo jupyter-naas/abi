@@ -308,7 +308,7 @@ class TestAgentPostgresIntegration:
             state=state,
         )
 
-        # Default thread_id should be "1"
+        # The thread given is kept
         assert agent._state.thread_id == "1"
 
         # Test increment

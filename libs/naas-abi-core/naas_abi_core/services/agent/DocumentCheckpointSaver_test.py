@@ -21,8 +21,10 @@ from naas_abi_core.engine.nats_test_tokens import TEST_TOKENS
 from naas_abi_core.services.agent.DocumentCheckpointSaver import (
     ENGINE_MEMORY_ID,
     ENGINE_MEMORY_NAMESPACE,
+    THREAD_OWNERS,
     DocumentCheckpointSaver,
 )
+from naas_abi_core.services.agent.tests.callers import acting_for
 from naas_abi_core.services.agent.tests.checkpoint_saver__generic_test import (
     AsyncSaver,
     CheckpointSaverContract,
@@ -237,7 +239,7 @@ def test_engine_scope_is_one_shared_namespace_and_agent_id(root):
     saver = DocumentCheckpointSaver.for_engine(root)
     assert saver.documents.namespace == ENGINE_MEMORY_NAMESPACE
     assert saver.agent_id == ENGINE_MEMORY_ID
-    assert set(saver.documents.collections()) == set(COLLECTIONS)
+    assert set(saver.documents.collections()) == {*COLLECTIONS, THREAD_OWNERS}
     DocumentCheckpointSaver.for_engine(root)  # setup is idempotent
 
 
@@ -257,7 +259,8 @@ def test_engine_memory_keeps_stored_values_as_data(root):
     NAMED_CALLS.clear()
     saver = DocumentCheckpointSaver.for_engine(root)
     config = {"configurable": {"thread_id": "t-1", "checkpoint_ns": ""}}
-    saver.put(config, empty_checkpoint(), {"source": "input", "step": 0}, {})
+    with acting_for("alice"):
+        saver.put(config, empty_checkpoint(), {"source": "input", "step": 0}, {})
     stored = ormsgpack.packb(
         ormsgpack.Ext(
             EXT_CONSTRUCTOR_SINGLE_ARG,
@@ -270,7 +273,8 @@ def test_engine_memory_keeps_stored_values_as_data(root):
         data["metadata"] = {**data["metadata"], "kind": "msgpack", "payload": stored}
         memory.put(CHECKPOINTS, doc.id, data)
 
-    loaded = saver.get_tuple(config)
+    with acting_for("alice"):
+        loaded = saver.get_tuple(config)
 
     assert loaded is not None
     assert NAMED_CALLS == []

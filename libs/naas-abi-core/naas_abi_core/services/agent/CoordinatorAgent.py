@@ -97,7 +97,7 @@ class CoordinatorAgent(IntentAgent):
         agents: list["Agent"] | None = None,
         intents: list[Intent] | None = None,
         memory: BaseCheckpointSaver | None = None,
-        state: AgentSharedState = AgentSharedState(),
+        state: AgentSharedState | None = None,
         configuration: AgentConfiguration = AgentConfiguration(),
         event_queue: Queue | None = None,
         threshold: float = 0.85,

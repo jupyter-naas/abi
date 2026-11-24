@@ -86,6 +86,7 @@ from naas_abi_core.services.agent.ontologies.modules.AgentEventOntology import (
     AgentToolResponded,
     AgentUserMessageReceived,
 )
+from naas_abi_core.services.agent.thread_owners import memory_config
 from naas_abi_core.services.cache.CacheFactory import CacheFactory
 from naas_abi_core.services.cache.CachePort import DataType
 from sse_starlette.sse import EventSourceResponse
@@ -542,10 +543,14 @@ class AgentSharedState:
 
     def __init__(
         self,
-        thread_id: str = "1",
+        thread_id: str | None = None,
         current_active_agent: str | None = None,
         supervisor_agent: str | None = None,
     ):
+        # No thread given: a fresh one, never a shared default, whose memory
+        # another caller without a thread would read.
+        if thread_id is None:
+            thread_id = str(uuid.uuid4())
         assert isinstance(thread_id, str)
 
         self._thread_id = thread_id
@@ -848,7 +853,7 @@ class Agent(Expose):
         tools: list[Tool | BaseTool | Agent] | None = None,
         agents: list[Agent] | None = None,
         memory: BaseCheckpointSaver | None = None,
-        state: AgentSharedState = AgentSharedState(),
+        state: AgentSharedState | None = None,
         configuration: AgentConfiguration = AgentConfiguration(),
         event_queue: Queue | None = None,
         native_tools: list[dict] | None = None,
@@ -875,7 +880,8 @@ class Agent(Expose):
         logger.debug(f"'{self._name}' is being initialized")
         self._description = description
         self._markdown_pretty_display = markdown_pretty_display
-        self._state = state
+        # A state of its own unless given one (a default instance would be shared).
+        self._state = state if state is not None else AgentSharedState()
         self._original_tools = tools
         self._original_agents = agents
 
@@ -990,10 +996,6 @@ class Agent(Expose):
             self._checkpointer = create_checkpointer()
         else:
             self._checkpointer = memory
-
-        # Randomize the thread_id to prevent the same thread_id to be used by multiple agents.
-        if os.getenv("ENV") == "dev":
-            self._state.set_thread_id(str(uuid.uuid4()))
 
         # We set the configuration.
         self._configuration = configuration
@@ -2890,7 +2892,9 @@ Reformat the input into clean, readable Markdown. Preserve all meaning and detai
         notified = {}
 
         stream_config: RunnableConfig = {
-            "configurable": {"thread_id": self._state.thread_id}
+            # The caller travels with the run: the engine's memory binds each
+            # thread to it, and LangGraph saves writes outside this context.
+            "configurable": memory_config(self._state.thread_id)
         }
         # Default LangGraph limit is 25. A slides or documents turn (search,
         # then one batched write) needs more. 160 is the office-agent budget.
