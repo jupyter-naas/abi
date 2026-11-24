@@ -433,8 +433,10 @@ class _OpenIDMixin:
             "aud": [request.client.get_client_id()],
             "iat": now,
             "exp": now + service.configuration.id_token_seconds,
-            "auth_time": _auth_time(code, refreshed, now),
         }
+        auth_time = _auth_time(code, refreshed, now)
+        if auth_time is not None:
+            payload["auth_time"] = auth_time
         if code is not None:
             if code.get_nonce():
                 payload["nonce"] = code.get_nonce()
@@ -478,16 +480,16 @@ class _Revocation(RevocationEndpoint):
         self.server.service.revoke_refresh_token(token)
 
 
-def _auth_time(code: Any, refreshed: Any, now: int) -> int:
+def _auth_time(code: Any, refreshed: Any, now: int) -> int | None:
     """When the user signed in: the code's sign-in, or for a refresh the sign-in
-    its family began with (never the refresh itself, which proves nobody)."""
+    its family began with (never the refresh itself, which proves nobody). A
+    refresh token of an older release did not keep it: None, and the ID token
+    says nothing rather than claim a recent sign-in (a ``max_age`` check then
+    fails, as it should)."""
     if code is not None:
         return int(code.get_auth_time())
     if refreshed is not None:
-        if refreshed.auth_time is not None:
-            return int(refreshed.auth_time)
-        began = refreshed.family_created_at or refreshed.created_at
-        return int(began)
+        return int(refreshed.auth_time) if refreshed.auth_time is not None else None
     return now
 
 

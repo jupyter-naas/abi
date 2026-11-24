@@ -52,6 +52,7 @@ class AdminAPI:
             Route("/users/{user_id}", self.user, methods=["GET", "PATCH", "DELETE"]),
             Route("/users/{user_id}/disable", self.disable, methods=["POST"]),
             Route("/users/{user_id}/enable", self.enable, methods=["POST"]),
+            Route("/users/{user_id}/unlock", self.unlock, methods=["POST"]),
             Route(
                 "/users/{user_id}/sessions",
                 self.sessions,
@@ -151,6 +152,14 @@ class AdminAPI:
             lambda: self.service.set_disabled(
                 request.path_params["user_id"], False
             ).public(),
+        )
+
+    async def unlock(self, request: Request) -> Response:
+        """Lift the limits of the user's address (a flood of it refuses every
+        browser it does not know); per-client limits stay."""
+        return await self._run(
+            request,
+            lambda: self.service.lift_limits(request.path_params["user_id"]).public(),
         )
 
     async def sessions(self, request: Request) -> Response:

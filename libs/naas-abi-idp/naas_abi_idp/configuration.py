@@ -9,6 +9,7 @@ the provider hashes when it seeds the client and never stores in clear.
 from __future__ import annotations
 
 import json
+import logging
 import os
 import re
 from collections.abc import Mapping
@@ -17,6 +18,8 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from naas_abi_sdk.module import ModuleConfiguration
+
+log = logging.getLogger(__name__)
 
 # The access and ID tokens of a provider live ten minutes at most.
 MAX_TOKEN_SECONDS = 600
@@ -86,6 +89,14 @@ class Branding:
                 raise ValueError(f"branding.{name} is a hex color such as #22c55e")
         if not 0 <= int(self.border_radius) <= 48:
             raise ValueError("branding.border_radius is 0 to 48")
+        if self.logo_url is not None and urlsplit(self.logo_url).scheme == "http":
+            # Accepted by older releases: dropped, not fatal, so the provider
+            # still starts. The mail has no CSP to block an http image.
+            log.warning(
+                "branding.logo_url %s is http: the logo is left out (https or a path)",
+                self.logo_url,
+            )
+            self.logo_url = None
         if self.logo_url is not None:
             _image_url(self.logo_url, "logo_url")
         if self.favicon_url is not None:
@@ -180,9 +191,12 @@ class IdPConfiguration(ModuleConfiguration):
     # Code requests per client IP: loose, since a proxy's address is every
     # user's when it is not trusted to forward the real one.
     rate_limit_ip_sends: int = 100
-    # Sign-ins started per client (``/authorize`` saving a request) per window.
-    rate_limit_authorize: int = 30
+    # Sign-ins started per client (``/authorize`` saving a request) per window:
+    # as loose as ``rate_limit_ip_sends``, for the same shared-proxy reason.
+    rate_limit_authorize: int = 100
     # Failed client authentications (``/token``, ``/revoke``) per client per window.
+    # Tight on purpose: only failures count, and the clients are servers with a
+    # secret, which a shared proxy's users do not fail in numbers.
     rate_limit_client_auth_failures: int = 20
     # How long a browser stays known to the addresses it signed in as.
     device_days: int = 90

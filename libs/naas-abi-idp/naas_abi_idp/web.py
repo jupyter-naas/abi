@@ -156,6 +156,13 @@ class IdPWeb:
         session = self.service.get_session(ctx.cookies.get(SESSION_COOKIE))
         prompt = params.get("prompt", "").split()
         hint = _login_hint(params)
+        device: str | None = None
+        if session is not None:
+            # A live session proves the browser signed in as its user: it is
+            # known to that address, even if it is not used for this request
+            # (a browser signed in before abi_idp_device existed, for one).
+            device = self._remember(ctx.device, session[1].email)
+            ctx.device = device or ctx.device
         if session is not None:
             max_age = params.get("max_age", "")
             now = self.service.clock()
@@ -207,13 +214,31 @@ class IdPWeb:
             self._set_cookie(
                 response, LOGIN_COOKIE, rid, self.config.authorization_request_seconds
             )
+            self._keep_device(response, device)
             return response
         assert user is not None
         oauth.auth_time, oauth.amr = session[0].auth_time, list(session[0].amr)
         result = self.server.create_authorization_response(
             request=oauth, grant_user=user, grant=grant
         )
-        return self._result(result)
+        response = self._result(result)
+        self._keep_device(response, device)
+        return response
+
+    def _remember(self, device: str | None, email: str) -> str | None:
+        """``remember_device``, or None when it fails: a known browser is a
+        convenience, never a reason to fail a sign-in."""
+        try:
+            return self.service.remember_device(device, email)
+        except Exception:
+            log.debug("Could not remember the browser", exc_info=True)
+            return None
+
+    def _keep_device(self, response: Response, device: str | None) -> None:
+        if device:
+            self._set_cookie(
+                response, DEVICE_COOKIE, device, self.config.device_days * 86400
+            )
 
     # -- the login pages ---------------------------------------------------------------
 
@@ -434,13 +459,7 @@ class IdPWeb:
             response, SESSION_COOKIE, cookie, self.config.session_hours * 3600
         )
         self._clear_cookie(response, LOGIN_COOKIE)
-        try:
-            device = self.service.remember_device(ctx.device, user.email)
-            self._set_cookie(
-                response, DEVICE_COOKIE, device, self.config.device_days * 86400
-            )
-        except Exception:  # a known browser is a convenience, not the sign-in
-            log.debug("Could not remember the browser", exc_info=True)
+        self._keep_device(response, self._remember(ctx.device, user.email))
         return response
 
     def _pending(

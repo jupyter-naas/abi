@@ -182,7 +182,11 @@ def test_logout_redirects_only_to_a_registered_uri(client, mailer, alice):
     _id_token(client, mailer)
     registered = client.get(
         f"{ROOT}/logout",
-        params={"id_token_hint": id_token, "post_logout_redirect_uri": AFTER, "state": "s"},
+        params={
+            "id_token_hint": id_token,
+            "post_logout_redirect_uri": AFTER,
+            "state": "s",
+        },
     )
     assert registered.status_code == 302
     assert registered.headers["location"] == f"{AFTER}?state=s"

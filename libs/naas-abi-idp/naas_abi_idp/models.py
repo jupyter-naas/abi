@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import logging
 from collections.abc import Callable
 from dataclasses import asdict, dataclass, field, fields
 from typing import Any
@@ -11,6 +12,8 @@ from authlib.oauth2.rfc6749 import ClientMixin, TokenMixin
 from authlib.oidc.core import AuthorizationCodeMixin
 
 from naas_abi_idp.ports import CollectionSpec
+
+log = logging.getLogger(__name__)
 
 USERS = "users"
 GROUPS = "groups"
@@ -143,7 +146,14 @@ class Client(ClientMixin):
             and not self.disabled
         )
         if ok and is_legacy_client_hash(self.secret_hash) and self.on_legacy_secret:
-            self.on_legacy_secret(client_secret)
+            try:
+                self.on_legacy_secret(client_secret)
+            except Exception:  # the rehash is an upgrade, not the authentication
+                log.warning(
+                    "Could not rehash the secret of client %s",
+                    self.client_id,
+                    exc_info=True,
+                )
         return ok
 
     def check_endpoint_auth_method(self, method: str, endpoint: str) -> bool:

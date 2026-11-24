@@ -181,15 +181,18 @@ class KeyRing:
                     self._secrets.remove(SIGNING_KEY_PREFIX + doc.id)
                     removed += self._store.delete(KEYS, doc.id, version=doc.version)
                     self._keys.pop(doc.id, None)
+            # A replaced code key stays a code's life, and the time another
+            # replica takes to see its successor (it signs with it until then).
+            keep = self._code_ttl + REFRESH_SECONDS
             codes = sorted(self._all(CODE_KEYS), key=lambda d: d.data["created_at"])
             for older, newer in itertools.pairwise(codes):
-                if now - newer.data["created_at"] >= self._code_ttl:
+                if now - newer.data["created_at"] >= keep:
                     self._secrets.remove(CODE_KEY_PREFIX + older.id)
                     removed += self._store.delete(
                         CODE_KEYS, older.id, version=older.version
                     )
                     self._code_keys.pop(older.id, None)
-            if codes and now - codes[-1].data["created_at"] >= self._code_ttl:
+            if codes and now - codes[-1].data["created_at"] >= keep:
                 if self._secrets.get(CODE_KEY) is not None:
                     self._secrets.remove(CODE_KEY)
                     removed += 1

@@ -239,6 +239,53 @@ class IdPService:
         page = self.store.find(USERS, {"email": email}, limit=1)
         return User.from_doc(page.items[0].data) if page.items else None
 
+    def migrate_emails(self) -> tuple[int, int]:
+        """Rewrite stored addresses to the form ``normalize_email`` gives now,
+        so a user an older release stored (``bob@exämple.com``) is found as
+        ``bob@xn--exmple-cua.com``. A stored address the rules refuse, or whose
+        new form another user holds, is left as it is and logged (the user's id
+        and a tag of the address, never the address) for an admin to fix.
+        Returns ``(rewritten, left)``. Run at start; idempotent."""
+        rewritten = left = 0
+        after = None
+        while True:
+            page = self.store.find(USERS, limit=200, after=after)
+            for doc in page.items:
+                stored = doc.data.get("email", "")
+                try:
+                    wanted = normalize_email(stored)
+                except InvalidArgument:
+                    left += 1
+                    log.warning(
+                        "User %s: stored address %s is not a valid address any "
+                        "more; it cannot sign in until an admin changes it",
+                        doc.id,
+                        _address_tag(str(stored)),
+                    )
+                    continue
+                if wanted == stored:
+                    continue
+                try:
+                    self._update_user(
+                        doc.id, lambda u, email=wanted: _set(u, "email", email)
+                    )
+                    rewritten += 1
+                except Conflict:
+                    left += 1
+                    log.warning(
+                        "User %s: stored address %s has the form %s, which another "
+                        "user holds; left as it is for an admin to merge",
+                        doc.id,
+                        _address_tag(str(stored)),
+                        _address_tag(wanted),
+                    )
+            after = page.cursor
+            if after is None:
+                break
+        if rewritten:
+            log.info("Rewrote %d stored addresses to their current form", rewritten)
+        return rewritten, left
+
     def list_users(
         self, *, limit: int = 100, after: str | None = None
     ) -> tuple[list[User], str | None]:
@@ -526,6 +573,15 @@ class IdPService:
             )
         except RateLimited:
             pass
+
+    def lift_limits(self, user_id: str) -> User:
+        """An admin's remedy for a flooded address: its own budgets (mails to
+        it, password guesses, the slow-down) start again. Per-client budgets
+        stay, so whoever flooded it is still bounded."""
+        user = self.get_user(user_id)
+        for key in ("send", "send-day", "failures", "verify"):
+            self.limits.reset(f"{key}:{user.email}")
+        return user
 
     # =========================================================================
     # Known browsers
@@ -1199,7 +1255,8 @@ class IdPService:
                     token=token,
                     family=old.family,
                     code_id=old.code_id,
-                    # An older release's record has no family start: its own.
+                    # An older release's record has no family start: the cap runs
+                    # from its own creation (its last rotation), never later.
                     family_created_at=(
                         old.family_created_at
                         if old.family_created_at is not None

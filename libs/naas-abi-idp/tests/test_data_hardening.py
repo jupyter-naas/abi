@@ -6,7 +6,12 @@ from __future__ import annotations
 import pytest
 
 from naas_abi_idp.configuration import Branding, ClientConfiguration, IdPConfiguration
-from naas_abi_idp.keys import CODE_KEY, RETIRED_KEPT_SECONDS, SIGNING_KEY_PREFIX
+from naas_abi_idp.keys import (
+    CODE_KEY,
+    REFRESH_SECONDS,
+    RETIRED_KEPT_SECONDS,
+    SIGNING_KEY_PREFIX,
+)
 from naas_abi_idp.models import CHALLENGES
 from naas_abi_idp.ports import InvalidArgument, InvalidCode
 from naas_abi_idp.secrets_hash import code_digest
@@ -153,7 +158,7 @@ def test_the_code_key_rotates_and_a_code_of_the_old_key_still_opens(
     )
     service.request_code("alice@example.com", "192.0.2.2", requester="late")
     late = mailer.last_code("alice@example.com")
-    clock.advance(config.code_ttl_seconds + 1)
+    clock.advance(config.code_ttl_seconds + REFRESH_SECONDS + 1)
     service.purge_expired()
     assert service.keys.code_key_by_id(first) is None
     assert service.keys.code_key_by_id(second) is not None
@@ -187,7 +192,7 @@ def test_a_code_under_the_key_of_an_older_release_still_opens(service, clock):
         service.verify_code(email, "12345679", "192.0.2.1", requester="r")
     assert service.verify_code(email, "12345678", "192.0.2.1", requester="r")
     service.keys.code_key()  # a release that rotates makes its own key
-    clock.advance(service.configuration.code_ttl_seconds + 1)
+    clock.advance(service.configuration.code_ttl_seconds + REFRESH_SECONDS + 1)
     service.purge_expired()
     assert secrets_.get(CODE_KEY) is None
 
@@ -196,8 +201,10 @@ def test_a_code_under_the_key_of_an_older_release_still_opens(service, clock):
 
 
 def test_the_logo_is_https_or_a_path():
+    # http: dropped with a warning (test_review_round_1.py), not fatal.
+    assert Branding(logo_url="http://cdn.example/logo.png").logo_url is None
     with pytest.raises(ValueError):
-        Branding(logo_url="http://cdn.example/logo.png")
+        Branding(logo_url="//cdn.example/logo.png")
     with pytest.raises(ValueError):
         Branding(logo_url="javascript:alert(1)")
     Branding(logo_url="https://cdn.example/logo.png")

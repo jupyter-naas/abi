@@ -12,7 +12,9 @@ Nexus's side, the relying party, is
 [`libs/naas-abi/.../services/oidc/AGENTS.md`](../naas-abi/naas_abi/apps/nexus/apps/api/app/services/oidc/AGENTS.md).
 
 It is an **SDK module** (`naas_abi_sdk.BaseModule`), `module_id = "idp"`, and
-**core-free**: it depends on `naas-abi-sdk`, `naas-abi-proto`, `authlib`,
+**core-free**: it depends on `naas-abi-sdk`, `naas-abi-proto`, `authlib`
+(1.8 or later: its own loopback rule is what lets an http issuer on
+localhost, 127.0.0.1 or [::1] work, with or without a port),
 `cryptography` and `starlette`, never on `naas_abi_core` or Nexus (its Docker
 image fails to build if core sneaks in). Out of scope: SAML, brokering other
 IdPs, MFA policies.
@@ -92,6 +94,14 @@ A sign-in challenge, a refresh token, a counter: one document each, changed with
   The user is made when the code mailed to the address is verified, never by a
   GET or a code request. Otherwise a user exists because the admin API created
   them.
+- **Stored addresses follow the rules of this release.** At start the module
+  rewrites each user's stored email to the form `normalize_email` gives now
+  (`migrate_emails`: `bob@exämple.com` becomes `bob@xn--exmple-cua.com`, so
+  the user is still found). An address the rules refuse (a non-ASCII local
+  part, `_` in a domain label, comments, brackets), or whose new form another
+  user holds, is left as it is and logged as a warning with the user's id and a
+  tag of the address: that user cannot sign in until an admin changes the
+  address (`PATCH /users/{id}`).
 - Password sign-in is optional (`password_login_enabled`, off): scrypt hashes.
   A password has no code to void, so its guesses are also bounded for the
   address as a whole: `max_attempts` (5) per `rate_limit_window_seconds` from
@@ -100,8 +110,11 @@ A sign-in challenge, a refresh token, a counter: one document each, changed with
   to the user's current address opens the account, and cleared when the
   address changes; `email_verified` (ID token, userinfo) says whether it is
   set. A password sign-in or an admin's change proves nothing, so an account
-  that never signed in with a code carries `email_verified: false` (Nexus links
-  an account of the old login only on `true`).
+  that never signed in with a code carries `email_verified: false`. Nexus
+  links an account of the old login only on `true`, and an invitation's
+  pending grants attach only on `true` (`invites/runtime.py`): a person who
+  signs in by password waits for one code sign-in before either happens. That
+  is the intent (D7 of audit #904).
 
 ### Throttling model
 
@@ -123,10 +136,12 @@ an attacker can choose for free.
   requests, 100 per window (`rate_limit_ip_sends`, loose: a proxy's address is
   every user's when it is not trusted); wrong guesses, 20 per window
   (`rate_limit_ip_attempts`); sign-ins started (`/authorize` saving a request),
-  30 per window (`rate_limit_authorize`: past it, 429 and nothing is written);
-  failed client authentications at `/token` and `/revoke`, 20 per window
+  100 per window (`rate_limit_authorize`, as loose as the request budget for
+  the same shared-proxy reason: past it, 429 and nothing is written); failed
+  client authentications at `/token` and `/revoke`, 20 per window
   (`rate_limit_client_auth_failures`: past it, 429 before any secret is
-  checked).
+  checked; tight on purpose, since only failures count and clients are
+  servers holding a secret).
 - **Per address**, every browser the address does not know together: code
   mails, 10 per window and 50 a day (`rate_limit_email_sends_per_address`,
   `..._per_address_per_day`), which bound what a mailbox can be sent; password
@@ -137,8 +152,17 @@ an attacker can choose for free.
   slow it down, and a flood of other sign-ins never evicts its live code (past
   `_MAX_LIVE_CODES` the codes of unknown browsers go first): whoever hammers an
   address cannot lock its owner out of a browser they used before, from any
-  network. A new browser of the owner during such a flood is refused until the
-  window passes; that is the price of bounding the mail.
+  network. A browser holding a live provider session is made known at its next
+  `/authorize` (a browser signed in before this cookie existed, for one).
+- **What a flood still does, plainly.** The day cap is spent by about 50 code
+  requests for the address from 10 clients (5 each): from then on **every
+  browser the address does not know is refused for up to 24 hours** (until the
+  oldest of the 50 leaves `failure_window_seconds`). Right after the upgrade
+  that brought `abi_idp_device`, no browser is known but those with a live
+  provider session (8 h), so for a while this covers every account. Before,
+  the same lockout needed about 30 requests every 5 minutes, all day, and the
+  mailbox got them all. The remedy is an admin's: `POST /users/{id}/unlock`
+  (admin API) starts the address's own budgets again; per-client budgets stay.
 - **The same budget, registered or not.** A request for an unregistered,
   disabled or registered address spends the same counters, keeps a code (one
   read, one write) and answers the same 303 or the same 429; a guess judges the
@@ -170,18 +194,24 @@ an attacker can choose for free.
   it used; a used token that comes back revokes its family. A token lives
   `refresh_token_days` (30) and a family never outlives `refresh_token_max_days`
   (90) after its sign-in (`family_created_at`), however often it rotates. A
-  refreshed ID token keeps the sign-in's `auth_time` and `amr`.
+  refreshed ID token keeps the sign-in's `auth_time` and `amr`. A refresh
+  token stored by an older release kept neither: its refreshed ID tokens carry
+  no `auth_time` (a relying party's `max_age` check fails, as it should, rather
+  than pass on the time of a refresh), and its family's cap runs from that
+  token's own creation.
 - Client credentials, for service accounts (confidential clients created by the
   admin API; the secret is shown once). Client secrets are random, so they are
   kept as SHA-256 (`sha256$`), checked in microseconds before anyone is
   authenticated; an older release's scrypt hash is still read and replaced
-  once its secret is shown. Passwords stay scrypt.
+  once its secret is shown (a failure to store the new hash is logged, never a
+  failed request). Passwords stay scrypt.
 - Discovery (`/.well-known/openid-configuration`), JWKS (`/jwks.json`, the
   active key and the retired ones kept 24 h; after that the retired key's
   private half and document are deleted). The code HMAC key rotates every
   `code_key_rotation_days` (30): each code names its key, the old key opens its
-  codes until they expire, then it is deleted (`KeyRing.purge`, from the
-  module's maintenance). **No introspection.**
+  codes until they expire and every replica has seen its successor
+  (`code_ttl_seconds` + `REFRESH_SECONDS`), then it is deleted (`KeyRing.purge`,
+  from the module's maintenance). **No introspection.**
 - The provider's own session (`abi_idp_session`, 8 h; at most
   `max_sessions_per_user`, 10, the oldest ends first; listed and ended through
   the admin API) signs a user in again without a code; `prompt=login` and
@@ -208,7 +238,9 @@ an attacker can choose for free.
   it, **exactly** (`post_logout_redirect_uris`, `ABI_IDP_POST_LOGOUT_REDIRECT_URIS`).
   Without a valid hint the GET ends nothing: the page asks, and its form POSTs
   a token bound to the session cookie (an HMAC of it), which another site
-  cannot make.
+  cannot make. That confirmation ends on the "Signed out" page: with no
+  verified hint there is no client whose registered URI could be checked, so
+  `post_logout_redirect_uri` and `state` are not followed.
 
 ### The two apps
 
@@ -224,7 +256,8 @@ tokens are revoked first; the address is free again), `POST /users/{id}/disable|
 `DELETE /groups/{id}`, `PUT/DELETE /groups/{group}/members/{user_id}`,
 `GET/DELETE /users/{id}/sessions` (the user's provider sessions: id, sign-in
 time, methods, expiry; `DELETE` ends them all),
-`DELETE /users/{id}/sessions/{session_id}`,
+`DELETE /users/{id}/sessions/{session_id}`, `POST /users/{id}/unlock` (lift the
+limits of the user's address after a flood; per-client limits stay),
 `GET/POST /clients` (with `post_logout_redirect_uris`),
 `POST /clients/{id}/disable|enable`, `POST /keys/rotate`.
 Errors are `{"error": <code>, "message": ...}` (400, 404, 409). `OpenApp` is a
@@ -315,10 +348,12 @@ identity service (`ProvisioningBuiltinIdP`).
   (`abi_idp_device`) is never refused, slowed down or evicted by them. Clients
   are IPv6 /64s, the address comes only from Nexus's route, and registered and
   unregistered addresses spend the same budgets.
-  *Consequences:* a person on a new browser during a flood of their address
-  waits for the window; the mail one address can be sent by strangers is 50 a
-  day; `abi_idp_device` is a long-lived cookie (90 days) that says nothing but
-  "this browser signed in as these address tags".
+  *Consequences:* about 50 requests for an address (10 clients, 5 each) refuse
+  every browser it does not know for up to 24 hours, which right after the
+  upgrade means every account but those with a live provider session; an admin
+  lifts it (`POST /users/{id}/unlock`). The mail strangers can have one address
+  sent is 50 a day. `abi_idp_device` is a long-lived cookie (90 days) that
+  says nothing but "this browser signed in as these address tags".
 - **Revocation.** Access tokens live 10 minutes at most (`configuration.MAX_TOKEN_SECONDS`), and an IAM
   suspension takes effect at once. There is no SCIM and no token introspection.
 - **No external IdP is bundled.** Okta, Entra, Zitadel and Keycloak are documented at https://docs.naas.ai.
@@ -348,7 +383,9 @@ IAM suspension.
 Branding (`branding`, and `domain_branding` by email domain) in the JSON file:
 colors (`primary_color`, `accent_color` on hover, `background_color`,
 `card_color`, `input_color`, `text_color`), `border_radius`, logo URL (an
-https URL or a path: the mail has no CSP to block an http one),
+https URL or a path: the mail has no CSP to block an http one; an http logo,
+which older releases accepted, is left out with a warning and the provider
+still starts),
 `favicon_url` (the tab icon: an https URL or a path), footer, tab title; the page
 loads no script and no font, only the logo and the tab icon. The defaults
 and the layout are those of the Nexus login page (square corners, borderless

@@ -4,6 +4,7 @@ new browser, the Authlib floor, legacy refresh tokens, a failing rehash, the
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import re
 from pathlib import Path
@@ -28,6 +29,7 @@ from tests_helpers import verify_jwt
 from naas_abi_idp.configuration import Branding, IdPConfiguration
 from naas_abi_idp.keys import REFRESH_SECONDS
 from naas_abi_idp.models import CLIENTS, REFRESH_TOKENS, USERS, User
+from naas_abi_idp.ports import RateLimited
 from naas_abi_idp.secrets_hash import hash_secret, token_id
 
 ABI = ("abi", "abi-secret-abi-secret")
@@ -87,10 +89,8 @@ def test_the_module_rewrites_stored_emails_at_start():
 def _flood(service):
     config = service.configuration
     for n in range(config.rate_limit_email_sends_per_address_per_day):
-        try:
+        with contextlib.suppress(RateLimited):  # past a limit: what a flood gets
             service.request_code(VICTIM, f"203.0.113.{n % 250}")
-        except Exception:  # noqa: BLE001 - past a limit: what a flood gets
-            pass
 
 
 def test_a_browser_with_a_live_session_is_known_to_its_address(service, mailer):
