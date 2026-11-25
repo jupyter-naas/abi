@@ -233,6 +233,8 @@ def test_coder_keeps_its_docker_access_narrow(local: dict, stack: str) -> None:
         else "${ABI_STACK_NAME}-coding"
     )
     assert guard.get("DOCKER_GUARD_EXEC", "0") == "0"
+    # No workspace joins another's network namespace (its loopback).
+    assert guard.get("DOCKER_GUARD_SHARED_NETNS", "0") == "0"
     assert {"coder", "forgejo", "abi"} <= set(
         guard["DOCKER_GUARD_RESERVED_NAMES"].split(",")
     )
@@ -310,6 +312,7 @@ def test_ci_jobs_reach_docker_only_through_their_guard(local: dict, stack: str) 
             else "forgejo,act-runner,${ABI_STACK_NAME}-forgejo"
         ),
         "DOCKER_GUARD_VOLUME_SCOPE": "^GITEA-ACTIONS-TASK-[A-Za-z0-9]+-",
+        "DOCKER_GUARD_SHARED_NETNS": "1",
     }
 
 

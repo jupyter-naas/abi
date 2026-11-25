@@ -19,7 +19,7 @@ import tempfile
 import threading
 from pathlib import Path
 from typing import Any
-from urllib.parse import unquote
+from urllib.parse import parse_qsl, unquote
 
 import pytest
 
@@ -59,6 +59,11 @@ class FakeDaemon:
         # Image name -> its labels; any other image exists, unlabelled.
         self.image_labels: dict[str, dict[str, str]] = {}
         self.missing_images: set[str] = set()
+        # Labels the image the daemon resolves at create carries, beyond what
+        # the guard inspected (a tag moved, another platform's variant).
+        self.labels_at_create: dict[str, str] = {}
+        self.created: list[dict[str, Any]] = []
+        self.removed: list[str] = []
         # Volume name -> labels of a volume another guard makes between this
         # guard's inspect and its create (Docker answers 201 with it).
         self.volume_race: dict[str, dict[str, str]] = {}
@@ -82,9 +87,29 @@ class FakeDaemon:
         return full
 
     def call(self, method: str, path: str, body: Any = None) -> tuple[int, Any]:
+        path, _, query = path.partition("?")
+        path = re.sub(r"^/v[0-9]+\.[0-9]+/", "/", path)
         parts = [unquote(p) for p in path.strip("/").split("/")]
         if parts == ["_ping"]:
             return 200, "OK"
+        if parts == ["containers", "create"] and method == "POST":
+            # The daemon merges the image's labels into the container's.
+            name = dict(parse_qsl(query)).get("name", f"anon{len(self.created)}")
+            self.created.append(body)
+            image_labels = self.image_labels.get(body.get("Image"), {}) or {}
+            image_labels = {**image_labels, **self.labels_at_create}
+            full = self.add_container(name, owner=None)
+            self.containers[name]["Config"]["Labels"] = {
+                **image_labels,
+                **(body.get("Labels") or {}),
+            }
+            return 201, {"Id": full, "Warnings": []}
+        if parts[0] == "containers" and method == "DELETE":
+            self.removed.append(parts[1])
+            found = self.containers.get(parts[1])
+            for key in [k for k, v in self.containers.items() if v is found]:
+                del self.containers[key]
+            return 204, None
         if parts[0] == "containers" and method == "GET":
             found = self.containers.get(parts[1])
             return (200, found) if found else (404, {"message": "no such container"})
@@ -129,6 +154,7 @@ def ci_policy():
         scratch_volumes=frozenset({"act-toolcache"}),
         reserved_names=frozenset({"forgejo", "act-runner"}),
         volume_scope=re.compile(r"^GITEA-ACTIONS-TASK-[A-Za-z0-9]+-"),
+        shared_netns=True,
     )
 
 
@@ -251,7 +277,8 @@ def test_a_job_container_is_created_labelled_on_its_network() -> None:
         ci_policy(), daemon, "POST", f"/v1.47/containers/create?name={JOB}", _create()
     )
 
-    assert decision.target == f"/v1.47/containers/create?name={JOB}"
+    # The guard made it under the name asked, and answers with it.
+    assert decision.reply == (201, {"Id": daemon.containers[JOB]["Id"], "Warnings": []})
     sent = json.loads(decision.body)
     assert sent["Labels"] == {LABEL: "ci", "traefik.enable": "false"}
     # The image as named (Terraform reads it back): its labels are checked
@@ -877,10 +904,12 @@ class FakeDockerSocket:
             status, payload = (
                 self.daemon.call(
                     method,
-                    target.split("?")[0],
+                    target,
                     json.loads(body) if body.strip().startswith(b"{") else None,
                 )
-                if method == "GET" or target.startswith("/volumes/create")
+                if method == "GET"
+                or "/volumes/create" in target
+                or "/containers/create" in target
                 else (200, {"ok": True, "target": target})
             )
             text = json.dumps(payload).encode()
@@ -972,7 +1001,7 @@ def test_a_refused_request_never_reaches_the_daemon(proxy) -> None:
 
 
 def test_an_allowed_request_is_forwarded_as_checked(proxy) -> None:
-    port, docker, _ = proxy
+    port, docker, daemon = proxy
     body = json.dumps(_create(_zero_host_config(Mounts=None))).encode()
     answer = _exchange(
         port,
@@ -980,10 +1009,15 @@ def test_an_allowed_request_is_forwarded_as_checked(proxy) -> None:
         + f"Content-Length: {len(body)}\r\n\r\n".encode()
         + body,
     )
-    assert answer.startswith(b"HTTP/1.1 200")
+    # The guard makes the container itself, checks it, and answers.
+    assert answer.startswith(b"HTTP/1.1 201")
+    assert (
+        json.loads(answer.partition(b"\r\n\r\n")[2])["Id"]
+        == (daemon.containers["j"]["Id"])
+    )
     [sent] = _forwarded(docker, b"/containers/create")
     head, _, sent_body = sent.partition(b"\r\n\r\n")
-    assert b"Connection: close" in head and b"keep-alive" not in head
+    assert b"keep-alive" not in head
     assert json.loads(sent_body)["Labels"] == {LABEL: "ci", "traefik.enable": "false"}
 
 
@@ -1448,3 +1482,153 @@ def test_a_docker_action_shares_its_own_jobs_network_only() -> None:
     daemon.containers[JOB]["NetworkSettings"]["Networks"]["acme_abi-network"] = {}
     with pytest.raises(guard.Denied):
         _decide(ci_policy(), daemon, "POST", f"/containers/{STEP}/start")
+
+
+# -- Review round 2 ---------------------------------------------------------------
+
+
+def test_coder_shares_no_workspaces_network_namespace() -> None:
+    """A container in another workspace's network namespace reaches its
+    loopback, where code-server listens without a sign-in."""
+    daemon = FakeDaemon()
+    ws = daemon.add_container("coder-bob-ws", owner="coder", networks=("acme_coding",))
+    for mode in (f"container:{ws}", "container:coder-bob-ws"):
+        with pytest.raises(guard.Denied, match="network"):
+            _decide(
+                coder_policy(),
+                daemon,
+                "POST",
+                "/containers/create?name=spy",
+                {"Image": "alpine", "HostConfig": {"NetworkMode": mode}},
+            )
+    daemon.add_container("spy", owner="coder", networks=(), mode=f"container:{ws}")
+    with pytest.raises(guard.Denied, match="network"):
+        _decide(coder_policy(), daemon, "POST", "/containers/spy/start")
+    assert (
+        guard.Policy.from_env(
+            {"DOCKER_GUARD_NAME": "c", "DOCKER_GUARD_NETWORKS": "n"}
+        ).shared_netns
+        is False
+    )
+    assert (
+        guard.Policy.from_env(
+            {
+                "DOCKER_GUARD_NAME": "c",
+                "DOCKER_GUARD_NETWORKS": "n",
+                "DOCKER_GUARD_SHARED_NETNS": "1",
+            }
+        ).shared_netns
+        is True
+    )
+
+
+@pytest.mark.parametrize(
+    # traefik.enable from the image is overridden by the guard's "false".
+    "label",
+    ["com.docker.compose.service", "traefik.http.routers.x.rule", LABEL + ".x"],
+)
+def test_a_container_made_with_a_label_the_host_acts_on_is_removed(label: str) -> None:
+    """The daemon resolves the image again at create (a moved tag, another
+    platform's variant): the container it made is checked, and removed when
+    its labels carry what Compose or Traefik act on. Compose would adopt and
+    start a stopped one."""
+    daemon = FakeDaemon()
+    daemon.labels_at_create = {label: "coder"}
+    with pytest.raises(guard.Denied, match="label"):
+        _decide(
+            ci_policy(),
+            daemon,
+            "POST",
+            f"/containers/create?name={JOB}&platform=linux/arm64",
+            _create(),
+        )
+    assert daemon.removed and JOB not in daemon.containers
+
+
+def test_a_created_container_is_answered_as_the_daemon_made_it() -> None:
+    daemon = FakeDaemon()
+    decision = _decide(
+        ci_policy(), daemon, "POST", f"/v1.47/containers/create?name={JOB}", _create()
+    )
+    assert decision.reply == (201, {"Id": daemon.containers[JOB]["Id"], "Warnings": []})
+    assert daemon.removed == []
+
+
+@pytest.mark.parametrize("version", ["/v1.24", "/v1.27", "/v1.40", "/v0.9"])
+def test_an_old_api_version_is_refused(version: str) -> None:
+    """Before 1.41 the daemon's answers differ: GET /v1.27/networks lists every
+    network with its containers."""
+    with pytest.raises(guard.Denied, match="API version"):
+        _decide(ci_policy(), FakeDaemon(), "GET", f"{version}/networks")
+    _decide(ci_policy(), FakeDaemon(), "GET", "/v1.41/networks")
+    _decide(ci_policy(), FakeDaemon(), "GET", "/v1.51/networks")
+    _decide(ci_policy(), FakeDaemon(), "GET", "/networks")
+
+
+def test_a_container_gets_its_own_cgroup_namespace() -> None:
+    """Empty, the daemon's default is the host's on cgroup v1 hosts."""
+    _decide(
+        ci_policy(),
+        daemon := FakeDaemon(),
+        "POST",
+        f"/containers/create?name={JOB}",
+        _create(),
+    )
+    assert daemon.created[-1]["HostConfig"]["CgroupnsMode"] == "private"
+
+
+def test_no_volume_takes_a_label_the_guard_acts_on() -> None:
+    """A job's --mount ...,volume-label=org.naas.abi.docker-guard=coder would
+    make a volume the Coder guard takes for its own."""
+    mounts = [
+        {
+            "Type": "volume",
+            "Target": "/x",
+            "VolumeOptions": {"Labels": {LABEL: "coder"}},
+        }
+    ]
+    with pytest.raises(guard.Denied, match="label"):
+        _decide(
+            ci_policy(),
+            FakeDaemon(),
+            "POST",
+            f"/containers/create?name={JOB}",
+            _create(_zero_host_config(Mounts=mounts)),
+        )
+    for labels in ({LABEL: "coder"}, {"com.docker.compose.project": "acme"}):
+        with pytest.raises(guard.Denied, match="label"):
+            _decide(
+                ci_policy(),
+                FakeDaemon(),
+                "POST",
+                "/volumes/create",
+                {"Name": f"{JOB}-x", "Labels": labels},
+            )
+
+
+def test_a_refused_create_leaves_no_volume_behind() -> None:
+    daemon = FakeDaemon()
+    for top in (
+        {"Labels": {"traefik.enable": "true"}},
+        {"NetworkingConfig": {"EndpointsConfig": {CI_NET: {"Aliases": ["forgejo"]}}}},
+    ):
+        with pytest.raises(guard.Denied):
+            _decide(
+                ci_policy(),
+                daemon,
+                "POST",
+                f"/containers/create?name={JOB}",
+                _create(**top),
+            )
+    assert daemon.created_volumes == []
+
+
+def test_deeply_nested_json_is_refused() -> None:
+    with pytest.raises(guard.Denied):
+        _decide(
+            ci_policy(),
+            FakeDaemon(),
+            "POST",
+            f"/containers/create?name={JOB}",
+            b"[" * 200_000 + b"]" * 200_000,
+        )

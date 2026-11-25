@@ -203,6 +203,7 @@ def stack() -> Iterator[dict[str, str]]:
         "-e", "DOCKER_GUARD_SCRATCH_VOLUMES=act-toolcache",
         "-e", "DOCKER_GUARD_RESERVED_NAMES=forgejo,act-runner",
         "-e", "DOCKER_GUARD_VOLUME_SCOPE=^GITEA-ACTIONS-TASK-[A-Za-z0-9]+-",
+        "-e", "DOCKER_GUARD_SHARED_NETNS=1",
         GUARD_IMAGE, "python", "/guard.py",
     )  # fmt: skip
     time.sleep(2)
