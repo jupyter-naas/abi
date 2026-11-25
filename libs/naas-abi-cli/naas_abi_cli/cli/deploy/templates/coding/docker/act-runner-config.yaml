@@ -5,7 +5,10 @@ log:
   level: info
 
 runner:
-  capacity: 2
+  # One job at a time: act names a Docker action's image after the action's
+  # path only, so a concurrent job of another repository could re-tag it
+  # between a job's build and its run.
+  capacity: 1
   timeout: 1h
   # Map runs-on labels to multi-arch images (node:* carry node + npm + git + bash
   # — enough for checkout/npm, and they run natively on Apple Silicon).

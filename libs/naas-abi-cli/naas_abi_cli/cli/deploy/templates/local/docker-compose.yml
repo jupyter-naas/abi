@@ -795,7 +795,9 @@ services:
     restart: unless-stopped
     command: ["python", "/guard.py"]
     environment:
-      DOCKER_GUARD_NAME: "coder"
+      # Its stack's own name: a guard acts on what carries its name only, so
+      # another stack's guard on this Docker host never reaches these.
+      DOCKER_GUARD_NAME: "{{ COMPOSE_PROJECT }}-coder"
       DOCKER_GUARD_NETWORKS: "${CODING_WORKSPACE_DOCKER_NETWORK:?run abi deploy local --coding}"
       # No workspace answers for the services the others call by name.
       DOCKER_GUARD_RESERVED_NAMES: "coder,forgejo,abi"
@@ -880,7 +882,7 @@ services:
     restart: unless-stopped
     command: ["python", "/guard.py"]
     environment:
-      DOCKER_GUARD_NAME: "ci"
+      DOCKER_GUARD_NAME: "{{ COMPOSE_PROJECT }}-ci"
       DOCKER_GUARD_NETWORKS: "{{ CODING_CI_DOCKER_NETWORK }}"
       DOCKER_GUARD_EXEC: "1"
       DOCKER_GUARD_BUILD_TAG_PREFIX: "act-"

@@ -736,13 +736,52 @@ class Policy:
             decision.reply = (status, made if made is not None else {"message": ""})
             return decision
         ident = str(made["Id"])
-        _, data = upstream.call("GET", f"/containers/{quote(ident, safe='')}/json")
-        denied = _denied_label(data) if isinstance(data, dict) else "(not inspected)"
-        if denied:
-            upstream.call("DELETE", f"/containers/{quote(ident, safe='')}?force=1&v=1")
-            raise Denied(f"the container's image carries the label {denied}")
+        try:
+            self._check_made(upstream, ident, str(body.get("Image") or ""))
+        except Denied:
+            # Fail closed: a container made but refused, or not checked, is
+            # not left behind.
+            removed, _ = upstream.call(
+                "DELETE", f"/containers/{quote(ident, safe='')}?force=1&v=1"
+            )
+            if removed not in (200, 204, 404):
+                print(
+                    f"docker-guard: could not remove refused container {ident}",
+                    file=sys.stderr,
+                    flush=True,
+                )
+            raise
         decision.reply = (201, made)
         return decision
+
+    def _check_made(self, upstream: Upstream, ident: str, image: str) -> None:
+        """What the daemon made: its labels (its image's included), and, for an
+        image this guard builds (act-*), the very image it runs, by id."""
+        status, data = upstream.call("GET", f"/containers/{quote(ident, safe='')}/json")
+        if status != 200 or not isinstance(data, dict) or data.get("Id") != ident:
+            raise Denied(f"container {ident} could not be inspected")
+        denied = _denied_label(data)
+        if denied:
+            raise Denied(f"the container's image carries the label {denied}")
+        if self._built_here(image):
+            self._check_built_image(upstream, str(data.get("Image") or ""), image)
+
+    def _built_here(self, image: str) -> bool:
+        """An image name this guard builds (act-*): one tag for every repository
+        and stack on the host, so only the image this guard built runs."""
+        return bool(self.build_tag_prefix) and self._tag_allowed(
+            image if ":" in image else image + ":latest"
+        )
+
+    def _check_built_image(self, upstream: Upstream, ref: str, image: str) -> None:
+        status, data = upstream.call("GET", f"/images/{quote(ref, safe='')}/json")
+        labels = (
+            ((data.get("Config") or {}).get("Labels") or {})
+            if status == 200 and isinstance(data, dict)
+            else {}
+        )
+        if labels.get(LABEL) != self.name:
+            raise Denied(f"image {image} was not built by this guard")
 
     def _check_image(self, upstream: Upstream, image: str) -> None:
         """An image's labels carry over to its container (a Compose service
@@ -756,9 +795,15 @@ class Policy:
             raise NotFound(f"No such image: {image}")
         if status != 200 or not isinstance(data, dict) or not data.get("Id"):
             raise Denied(f"image {image} could not be inspected")
-        for key in (data.get("Config") or {}).get("Labels") or {}:
+        labels = (data.get("Config") or {}).get("Labels") or {}
+        for key, value in labels.items():
+            # This guard's own label: an image it built.
+            if key == LABEL and value == self.name:
+                continue
             if str(key).lower().startswith(LABEL_PREFIXES_DENIED):
                 raise Denied(f"image {image} carries the label {key}")
+        if self._built_here(image) and labels.get(LABEL) != self.name:
+            raise Denied(f"image {image} was not built by this guard")
 
     def _check_name(self, name: str) -> None:
         """A container name or network alias is a DNS name on the network: none
@@ -1034,7 +1079,17 @@ class Policy:
             raise Denied("a build runs on the default network")
         if any(v not in ("", "1") for v in request.query_values("version")):
             raise Denied("only the classic builder is allowed")
-        return self._forward(request)
+        # The image carries this guard's name: only it runs as an act-* image
+        # here, whoever (another stack's runner) re-tags the name.
+        labels: Any = None
+        for raw in request.query_values("labels"):
+            labels = _load_json(raw.encode())
+        if labels is None:
+            labels = {}
+        _check_labels(labels, "build label")
+        query = [(k, v) for k, v in request.query if k != "labels"]
+        query.append(("labels", json.dumps({**labels, LABEL: self.name})))
+        return Decision(path=request.version + request.path, query=query)
 
     def _connect(self, request: Request, upstream: Upstream, id: str) -> Decision:
         network = self._network(upstream, id)

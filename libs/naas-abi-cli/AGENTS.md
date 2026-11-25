@@ -372,9 +372,16 @@ Decision:
 - `coding-init` finds Coder and Forgejo by their Compose service label within its
   own Compose project (`stack_container` in `bootstrap-coding.sh`), and on Dokploy its
   stack network too, before it hands them the admin tokens.
-- The guard labels what it creates and acts only on that: other containers, volumes and
-  exec sessions answer as missing (404), so the stack's containers cannot be read,
-  exec'd into or removed, and its volumes not mounted. Lists are filtered to its label.
+- The guard labels what it creates (`org.naas.abi.docker-guard=<its name>`) and acts
+  only on that: other containers, volumes and exec sessions answer as missing (404), so
+  the stack's containers cannot be read, exec'd into or removed, and its volumes not
+  mounted. Lists are filtered to its label. Each guard's name is its stack's
+  (`DOCKER_GUARD_NAME`: `<compose project>-coder` / `-ci` from `abi deploy local`,
+  `${ABI_STACK_NAME}-coder` / `-ci` on Dokploy): with one name for every stack, one
+  stack's Coder would read the agent token of, write files into and remove another
+  stack's workspaces on the same Docker host.
+- The guard makes a container itself and inspects what the daemon made; anything it
+  cannot check (a failed inspect) is removed and refused, as is a container it refuses.
 - A named volume the guard makes is checked as Docker made it: a create of a name
   that exists answers with that volume, so a volume another guard made meanwhile is
   refused. CI (`DOCKER_GUARD_VOLUME_SCOPE`, `^GITEA-ACTIONS-TASK-<id>-`): a container
@@ -382,7 +389,9 @@ Decision:
   and volumes after the task.
 - Sharing a container's network namespace (`container:<id>`, how act runs a Docker
   action's step) only with `DOCKER_GUARD_SHARED_NETNS=1`, which `ci-docker` alone
-  sets, and only with a container of the same task, checked at create and at start.
+  sets, and only with a container of the same task, checked at create (the mode is
+  then pinned to that container's full id); at start, that container must be on the
+  guard's networks only.
   `coder-docker` refuses it: a container in a workspace's namespace would reach its
   loopback, where code-server listens without a sign-in.
 - `GET /networks/<id>` answers for the guard's networks only; start and restart take
@@ -392,8 +401,14 @@ Decision:
   cgroup parent, security option, isolation, session or outputs (the empty values
   act_runner's Docker client v25 sends on every build pass), so no build replaces an
   image the stack runs; the shared `act-toolcache` volume becomes each job
-  container's own; `force_rebuild: true`, so no job reuses a Docker
-  action image another repository built. act_runner is pinned (0.6.1 by digest), whose
+  container's own. act names a Docker action's image after the action's path only
+  (`./hello` → `act-hello-dockeraction:latest`), the same tag in every repository and
+  every stack on the host. So: the guard labels each image it builds with its name,
+  and runs an `act-*` image only when that image (checked by the id of the container
+  the daemon made) carries its name, so another stack's runner re-tagging the name
+  gets nothing run here; `force_rebuild: true` rebuilds it for each job; and the
+  runner takes one job at a time (`capacity: 1`), so no concurrent job of the stack
+  re-tags it between a job's build and its run. act_runner is pinned (0.6.1 by digest), whose
   `actions/cache` server scopes entries to their repository. The runner is registered
   for the coding organization only, never instance-wide.
 - coderd gets no exec and no builds.
@@ -421,7 +436,19 @@ Consequences:
   exploit: jobs still share the host's kernel. Untrusted CI at scale belongs on a
   separate VM or daemon (`DOCKER_HOST` of `ci-docker` can point there).
 - A project generated before this refuses `abi deploy local` until `--regenerate`
-  (`outdated_stack`: "CI jobs reach the host's Docker without the guard").
+  (`outdated_stack`: "CI jobs reach the host's Docker without the guard", or "the Docker
+  guards share their names with other stacks").
+- Containers and volumes made before the upgrade, without the guard or under another
+  guard name (the bare `coder` / `ci` of an earlier build), are foreign to the new
+  guards on purpose: accepting the old names would keep one stack's guard able to act
+  on another's. Coder can neither start, stop nor remove such a workspace through the
+  guard, which answers "no such container" for it. After the upgrade, the
+  operator removes them once (`docker ps -a --filter network=<project>_coding`, then
+  `docker rm -f`) and people rebuild their workspaces; the workspace template keeps
+  nothing in a volume. Old CI containers and volumes are a job's, gone with it.
+- CI runs one job at a time (`capacity: 1`): slower with many repositories, the price
+  of Docker actions sharing one tag per action path. More throughput means more
+  runners on separate Docker daemons, not a higher capacity.
 - `Copier` skips `__pycache__` and `.pyc`: pip byte-compiles `guard.py` where it
   installs the templates.
 - Tests: `deploy/docker_guard_test.py` (the policy, and the proxy against a fake daemon

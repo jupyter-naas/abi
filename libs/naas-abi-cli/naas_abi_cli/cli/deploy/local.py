@@ -676,6 +676,8 @@ def outdated_stack(compose_text: str) -> list[str]:
         missing.append("coding workspaces and CI jobs have no networks of their own")
     if "\n  act-runner:\n" in compose_text and "ci-docker" not in compose_text:
         missing.append("CI jobs reach the host's Docker without the guard")
+    if re.search(r'DOCKER_GUARD_NAME: "(coder|ci)"', compose_text):
+        missing.append("the Docker guards share their names with other stacks")
     if "\n  headscale:\n" in compose_text and "acl.hujson" not in compose_text:
         missing.append("headscale has no ACL policy mounted")
     return missing
@@ -807,6 +809,8 @@ def setup_local_deploy(
         "DISCOVERY_PROJECT": _discovery_project(project_path),
         "CODING_WORKSPACE_DOCKER_NETWORK": coding_network,
         "CODING_CI_DOCKER_NETWORK": ci_network,
+        # Names the stack's Docker guards (<project>-coder, <project>-ci).
+        "COMPOSE_PROJECT": compose_project_name(project_path),
         "NEXUS_USER_ADMIN_EMAIL": admin_email or _configured_admin(project_path),
         "POSTGRES_PASSWORD": str(uuid4()),
         "MINIO_ROOT_PASSWORD": str(uuid4()),
