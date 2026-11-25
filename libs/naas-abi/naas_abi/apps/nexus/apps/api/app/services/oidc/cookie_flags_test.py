@@ -89,3 +89,36 @@ def test_the_binding_cookie_of_before_is_cleared_over_local_http(monkeypatch) ->
     ]
     assert any(f"Path={settings.api_prefix}/auth/oidc" in c for c in cleared)
     assert any("Path=/;" in c or c.endswith("Path=/") for c in cleared)
+
+
+# -- #906 security review: a look-alike name is not the cookie ---------------------------
+
+
+def _raw(cookie: bytes) -> Headers:
+    """As Starlette hands the header over: decoded as Latin-1."""
+    return Headers(raw=[(b"cookie", cookie)])
+
+
+@pytest.mark.parametrize("byte", [b"\xa0", b"\x85", b"\x0b", b"\x1f", b"\x7f", b"\xff"])
+def test_a_name_with_a_byte_outside_a_token_is_not_the_cookie(monkeypatch, byte) -> None:
+    """Chrome keeps ``\\xa0__Host-nexus_session`` as an ordinary cookie (it trims only
+    space and tab, and the ``__Host-`` rules apply to a name starting with it), so a
+    sibling subdomain may set it with ``Domain=<parent>``; ``str.strip()`` removed the
+    byte and read it as the session cookie."""
+    monkeypatch.setattr(settings, "frontend_url", "https://abi.example.com")
+    name = runtime.session_cookie_name().encode()
+    binding = runtime.binding_cookie_name()
+    # Alone: the planted cookie names no session, and is no binding.
+    assert runtime.session_secret(_raw(byte + name + b"=ATTACKER")) is None
+    planted = (byte + binding.encode() + b"=ATTACKER").decode("latin-1")
+    assert runtime.cookie_values(planted, binding) == []
+    # Beside the browser's own: the real one is read, the planted one ignored.
+    both = name + b"=VICTIM; " + byte + name + b"=ATTACKER"
+    assert runtime.session_secret(_raw(both)) == "VICTIM"
+
+
+def test_only_space_and_tab_are_trimmed_around_a_cookie(monkeypatch) -> None:
+    monkeypatch.setattr(settings, "frontend_url", "https://abi.example.com")
+    name = runtime.session_cookie_name().encode()
+    assert runtime.session_secret(_raw(b"a=1;\t" + name + b"=s3cret \t")) == "s3cret"
+    assert runtime.session_secret(_raw(name + b"\xa0=s3cret")) is None
