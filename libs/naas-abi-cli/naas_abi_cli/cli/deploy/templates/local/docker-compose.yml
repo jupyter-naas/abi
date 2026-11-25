@@ -890,6 +890,8 @@ services:
       # A job mounts the named volumes of its own task only (act_runner names
       # them after the task's containers).
       DOCKER_GUARD_VOLUME_SCOPE: "^GITEA-ACTIONS-TASK-[A-Za-z0-9]+-"
+      # A Docker action's step runs in its job's network namespace (CI only).
+      DOCKER_GUARD_SHARED_NETNS: "1"
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - ./.deploy/docker/docker-guard/guard.py:/guard.py:ro

@@ -355,10 +355,20 @@ Decision:
   workspace as `coder`, `forgejo` or `abi`. Containers drop `NET_RAW` and take no
   chosen MAC or IP address, so none ARP-spoofs a neighbour on the shared bridge.
 - Labels: a container gets no `traefik.*`, `com.docker.compose.*` or guard label,
-  from the request or from its image, and `traefik.enable=false` is forced. Its
-  effective labels (the image's included) are checked again before it starts or
-  restarts, so a tag moved after the check changes nothing. The image keeps its name:
-  Terraform reads it back and would replace the workspace at every build.
+  from the request or from its image, and `traefik.enable=false` is forced. The guard
+  makes the container itself and inspects what the daemon made (it resolves the
+  image again: a tag moved after the check, another platform's variant): one whose
+  effective labels carry such a label is removed and refused, since Compose would
+  adopt and start a stopped container of its project. They are checked again before
+  it starts or restarts. The image keeps its name: Terraform reads it back and would
+  replace the workspace at every build. Volumes take no such label either (a job's
+  `volume-label=org.naas.abi.docker-guard=coder` would make a volume the Coder guard
+  takes for its own).
+- API versions below 1.41 are refused (older versions answer otherwise:
+  `GET /v1.27/networks` lists every network with its containers). A container gets
+  its own cgroup namespace (`CgroupnsMode: private`, the host's being the default on
+  cgroup v1 hosts). The named volumes a create mounts are made only once every other
+  check of it passed.
 - `coding-init` finds Coder and Forgejo by their Compose service label within its
   own Compose project (`stack_container` in `bootstrap-coding.sh`), and on Dokploy its
   stack network too, before it hands them the admin tokens.
@@ -368,9 +378,13 @@ Decision:
 - A named volume the guard makes is checked as Docker made it: a create of a name
   that exists answers with that volume, so a volume another guard made meanwhile is
   refused. CI (`DOCKER_GUARD_VOLUME_SCOPE`, `^GITEA-ACTIONS-TASK-<id>-`): a container
-  mounts the named volumes of its own task only, and shares the network namespace
-  (`container:<id>`, how act runs a Docker action's step) of its own task's
-  containers only. act_runner names a job's containers and volumes after the task.
+  mounts the named volumes of its own task only. act_runner names a job's containers
+  and volumes after the task.
+- Sharing a container's network namespace (`container:<id>`, how act runs a Docker
+  action's step) only with `DOCKER_GUARD_SHARED_NETNS=1`, which `ci-docker` alone
+  sets, and only with a container of the same task, checked at create and at start.
+  `coder-docker` refuses it: a container in a workspace's namespace would reach its
+  loopback, where code-server listens without a sign-in.
 - `GET /networks/<id>` answers for the guard's networks only; start and restart take
   `detachKeys`, `t` and `signal` and no checkpoint.
 - CI only: exec into its own containers (act runs steps that way, never privileged),
@@ -394,7 +408,15 @@ Consequences:
   ["CAP_NET_RAW"] }`, spelled as Docker reports it, so Terraform plans no change.
   A workspace named `coder`, `forgejo` or `abi` is refused.
 - The CI task scope relies on act_runner's container names (`GITEA-ACTIONS-TASK-<id>`
-  prefix); a runner that names them otherwise mounts no named volume.
+  prefix); a runner that names them otherwise mounts no named volume. The name is the
+  client's choice: the scope keeps act's tasks apart (a workflow does not choose its
+  containers' names), but it is no boundary against a raw client of `ci-docker`,
+  which only the runner is.
+- A Docker action's image is built with the classic builder: its `RUN` steps run on
+  the daemon's default bridge with Docker's default capabilities (`NET_RAW`
+  included), not on the `ci` network. Builds keep the network, since action
+  Dockerfiles install packages; the build container gets no host access the guard
+  refuses elsewhere (no host network, cgroup parent or security option).
 - The guard does not make an unprivileged container a sandbox against a kernel
   exploit: jobs still share the host's kernel. Untrusted CI at scale belongs on a
   separate VM or daemon (`DOCKER_HOST` of `ci-docker` can point there).
