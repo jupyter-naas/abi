@@ -1,7 +1,10 @@
 """What the coding stack keeps apart: workspaces and CI jobs run on networks of
-their own, with no data service on them, CI jobs get no Docker socket, Coder has
-an owner before anything reaches it, and the workspace template keeps the
-editor on the container's loopback and the system's trust store as it is."""
+their own, with no data service on them, coderd and the CI runner reach Docker
+only through their guard (no stack hands the host's Docker socket to them or to
+anything users drive), Coder has an owner before anything reaches it, and the
+workspace template keeps the editor on the container's loopback and the
+system's trust store as it is. The repository's own stack runs no coding
+service and keeps its edge on this machine."""
 
 from __future__ import annotations
 
@@ -14,7 +17,8 @@ import jinja2
 import pytest
 import yaml
 
-from naas_abi_cli.cli.deploy.local import setup_local_deploy
+from naas_abi_cli.cli.deploy.dokploy import _CODING_FILES
+from naas_abi_cli.cli.deploy.local import outdated_stack, setup_local_deploy
 
 REPO = Path(__file__).resolve().parents[5]
 TEMPLATES = Path(__file__).resolve().parent / "templates"
@@ -33,6 +37,32 @@ DATA_SERVICES = {
     "rabbitmq",
     "dagster",
 }
+
+
+HOST_SOCKET = "/var/run/docker.sock"
+GUARDS = {"coder-docker", "ci-docker"}
+# The one-shot that execs Forgejo's CLI at deploy time: a fixed script.
+SOCKET_HOLDERS = GUARDS | {"coding-init"}
+GUARD_SOURCE = TEMPLATES / "coding/docker/docker-guard/guard.py"
+
+
+def _socket_holders(services: dict) -> set[str]:
+    return {
+        name
+        for name, service in services.items()
+        if any(HOST_SOCKET in str(volume) for volume in service.get("volumes") or [])
+    }
+
+
+def _environment(service: dict) -> dict[str, str]:
+    env = service.get("environment") or {}
+    if isinstance(env, list):
+        return dict(str(item).split("=", 1) for item in env)
+    return {key: str(value) for key, value in env.items()}
+
+
+def _caddy_upstreams(caddyfile: str) -> set[str]:
+    return set(re.findall(r"reverse_proxy\s+([A-Za-z0-9_.-]+):\d+", caddyfile))
 
 
 def _members(services: dict, network: str) -> set[str]:
@@ -67,14 +97,14 @@ def local(tmp_path: Path) -> dict:
     }
 
 
-def _dokploy() -> dict:
+def _dokploy(coding: bool = True) -> dict:
     text = (TEMPLATES / "dokploy/docker-compose.dokploy.yml").read_text(
         encoding="utf-8"
     )
     return yaml.safe_load(
         jinja2.Template(text).render(
             NATS=True,
-            INCLUDE_CODING=True,
+            INCLUDE_CODING=coding,
             CODER_WILDCARD_CERT=False,
             DISCOVERY_PROJECT="p",
             SECRETS_DIR="/s",
@@ -193,12 +223,184 @@ def test_coder_keeps_its_docker_access_narrow(local: dict, stack: str) -> None:
     )
     env = coder["environment"]
     assert env["DOCKER_HOST"] == "tcp://coder-docker:2375"
-    proxy = services["coder-docker"]
-    assert proxy["environment"]["EXEC"] == "0"
-    assert proxy["volumes"] == ["/var/run/docker.sock:/var/run/docker.sock:ro"]
-    assert "@sha256:" in proxy["image"]
+    # The guard creates workspaces on the coding network only, never
+    # privileged or with a host path, and execs into nothing.
+    guard = _environment(services["coder-docker"])
+    assert guard["DOCKER_GUARD_NAME"] == "coder"
+    assert guard["DOCKER_GUARD_NETWORKS"] == (
+        "${CODING_WORKSPACE_DOCKER_NETWORK:?run abi deploy local --coding}"
+        if stack == "local"
+        else "${ABI_STACK_NAME}-coding"
+    )
+    assert guard.get("DOCKER_GUARD_EXEC", "0") == "0"
+    assert {"coder", "forgejo", "abi"} <= set(
+        guard["DOCKER_GUARD_RESERVED_NAMES"].split(",")
+    )
+    assert "DOCKER_GUARD_BUILD_TAG_PREFIX" not in guard
     assert _members(services, "coder-docker") == {"coder", "coder-docker"}
-    assert not proxy.get("ports")
+
+
+STACKS = ["root", "local", "local:no-coding", "dokploy", "dokploy:no-coding"]
+
+
+@pytest.fixture
+def stacks(local: dict, tmp_path: Path) -> dict[str, dict]:
+    plain = tmp_path / "plain"
+    plain.mkdir()
+    setup_local_deploy(
+        str(plain), base_domain="localhost", include_coding=False, nats=True
+    )
+    return {
+        "root": yaml.safe_load((REPO / "docker-compose.yml").read_text()),
+        "local": yaml.safe_load((local["project"] / "docker-compose.yml").read_text()),
+        "local:no-coding": yaml.safe_load((plain / "docker-compose.yml").read_text()),
+        "dokploy": _dokploy(),
+        "dokploy:no-coding": _dokploy(coding=False),
+    }
+
+
+@pytest.mark.parametrize("stack", STACKS)
+def test_only_the_docker_guards_hold_the_host_socket(stacks: dict, stack: str) -> None:
+    services = stacks[stack]["services"]
+    holders = _socket_holders(services)
+    assert holders <= SOCKET_HOLDERS
+    if stack == "root" or stack.endswith("no-coding"):
+        assert holders == set()
+        return
+    for name in GUARDS:
+        guard = services[name]
+        assert guard["command"] == ["python", "/guard.py"]
+        assert guard["image"].startswith("python:3.13-alpine@sha256:")
+        assert any(str(v).endswith(":/guard.py:ro") for v in guard["volumes"])
+        assert guard["read_only"] is True
+        assert guard["cap_drop"] == ["ALL"]
+        assert guard["security_opt"] == ["no-new-privileges:true"]
+        # On its own internal network, with its one client.
+        assert list(guard["networks"]) == [name]
+        assert stacks[stack]["networks"][name]["internal"] is True
+        assert not guard.get("ports")
+
+
+@pytest.mark.parametrize("stack", ["local", "dokploy"])
+def test_ci_jobs_reach_docker_only_through_their_guard(local: dict, stack: str) -> None:
+    doc = (
+        yaml.safe_load((local["project"] / "docker-compose.yml").read_text())
+        if stack == "local"
+        else _dokploy()
+    )
+    services = doc["services"]
+    runner = services["act-runner"]
+    assert not any(HOST_SOCKET in str(v) for v in runner.get("volumes") or [])
+    assert _environment(runner)["DOCKER_HOST"] == "tcp://ci-docker:2375"
+    assert runner["image"].startswith("gitea/act_runner:0.6.1@sha256:")
+    assert set(runner["networks"]) == {"ci", "ci-docker"}
+    assert _members(services, "ci-docker") == {"act-runner", "ci-docker"}
+    guard = _environment(services["ci-docker"])
+    assert guard == {
+        "DOCKER_GUARD_NAME": "ci",
+        "DOCKER_GUARD_NETWORKS": "acme_ci"
+        if stack == "local"
+        else "${ABI_STACK_NAME}-ci",
+        "DOCKER_GUARD_EXEC": "1",
+        "DOCKER_GUARD_BUILD_TAG_PREFIX": "act-",
+        "DOCKER_GUARD_SCRATCH_VOLUMES": "act-toolcache",
+        "DOCKER_GUARD_RESERVED_NAMES": (
+            "forgejo,act-runner"
+            if stack == "local"
+            else "forgejo,act-runner,${ABI_STACK_NAME}-forgejo"
+        ),
+    }
+
+
+def test_ci_jobs_rebuild_their_docker_actions(local: dict) -> None:
+    # An action image another repository built is never reused.
+    assert local["runner"]["container"]["force_rebuild"] is True
+    runner = yaml.safe_load(_dokploy()["configs"]["act_runner_config"]["content"])
+    assert runner["container"]["force_rebuild"] is True
+
+
+def test_the_runner_takes_jobs_of_the_coding_organization_only(local: dict) -> None:
+    bootstrap = (local["project"] / ".deploy/docker/bootstrap-coding.sh").read_text(
+        encoding="utf-8"
+    )
+    registrations = re.findall(r"actions register[^\n]*", bootstrap)
+    assert registrations
+    assert all('--scope "$FORGEJO_ORG"' in line for line in registrations)
+
+
+def test_both_stacks_ship_the_guard_they_mount(local: dict) -> None:
+    source = GUARD_SOURCE.read_text(encoding="utf-8")
+    rendered = local["project"] / ".deploy/docker/docker-guard/guard.py"
+    assert rendered.read_text(encoding="utf-8") == source
+    # Dokploy renders the same file, with Jinja's strict undefined values.
+    assert "docker/docker-guard/guard.py" in _CODING_FILES
+    strict = jinja2.Template(
+        source, undefined=jinja2.StrictUndefined, keep_trailing_newline=True
+    )
+    assert strict.render() == source
+
+
+def test_an_older_coding_stack_regenerates_before_ci_runs_behind_the_guard() -> None:
+    older = "services:\n  coder:\n    image: x\n  coder-owner:\n    image: x\n  act-runner:\n    volumes:\n      - /var/run/docker.sock:/var/run/docker.sock\n"
+    assert any("Docker" in line for line in outdated_stack(older))
+
+
+@pytest.mark.parametrize("stack", STACKS)
+def test_coder_never_starts_without_its_owner(stacks: dict, stack: str) -> None:
+    services = stacks[stack]["services"]
+    if "coder" in services:
+        assert services["coder"]["depends_on"]["coder-owner"] == {
+            "condition": "service_completed_successfully"
+        }
+
+
+def test_the_repository_stack_runs_no_coding_service() -> None:
+    services = yaml.safe_load((REPO / "docker-compose.yml").read_text())["services"]
+    assert not {"coder", "coder-owner", "forgejo", "act-runner"} & set(services)
+
+
+def test_the_repository_stack_keeps_its_edge_on_this_machine() -> None:
+    """Its Nexus is the development server (next dev) and its engine mounts the
+    checkout: Caddy answers on this machine only."""
+    services = yaml.safe_load((REPO / "docker-compose.yml").read_text())["services"]
+    assert services["caddy"]["ports"] == ["127.0.0.1:80:80", "127.0.0.1:443:443"]
+
+
+def test_the_repository_caddy_routes_only_to_services_started_by_default() -> None:
+    services = yaml.safe_load((REPO / "docker-compose.yml").read_text())["services"]
+    caddyfile = (REPO / ".deploy/docker/Caddyfile").read_text(encoding="utf-8")
+    upstreams = _caddy_upstreams(caddyfile)
+    assert upstreams == {"nexus-web", "abi"}
+    assert all(not services[name].get("profiles") for name in upstreams)
+
+
+@pytest.mark.parametrize("coding", [True, False])
+def test_the_local_caddy_routes_only_to_services_of_its_stack(
+    tmp_path: Path, coding: bool
+) -> None:
+    project = tmp_path / "acme"
+    project.mkdir()
+    setup_local_deploy(
+        str(project), base_domain="localhost", include_coding=coding, nats=True
+    )
+    services = yaml.safe_load((project / "docker-compose.yml").read_text())["services"]
+    upstreams = _caddy_upstreams(
+        (project / ".deploy/docker/Caddyfile").read_text(encoding="utf-8")
+    )
+    assert upstreams <= {name for name, s in services.items() if not s.get("profiles")}
+    assert ({"coder", "forgejo"} <= upstreams) is coding
+
+
+def test_no_dead_template_listens_on_every_interface() -> None:
+    cli = Path(__file__).resolve().parents[1]
+    assert not (cli / "setup/headscale/templates").exists()
+    assert not (TEMPLATES / "local/docker/oxigraph-proxy").exists()
+    assert not (REPO / ".deploy/docker/oxigraph-proxy").exists()
+    # The Coder prototype's stack (root, the socket, 0.0.0.0) is gone; the
+    # workspace templates bootstrap-coding.sh pushes stay.
+    prototype = REPO / ".deploy/docker/coder_prototype"
+    assert not (prototype / "docker-compose.yml").exists()
+    assert all(path.exists() for path in CODER_TEMPLATES)
 
 
 def test_dokploy_coding_stack_keeps_its_own_networks() -> None:
