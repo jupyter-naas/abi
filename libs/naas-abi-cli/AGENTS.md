@@ -20,6 +20,7 @@ deploys it (`abi deploy dokploy|naas`) and administers a running Nexus (`abi use
 | `naas_abi_cli/cli/dev.py`, `dev_modules.py`, `dev_supervisor.py` | `abi dev up/down/status/logs/ports`: native processes, per-project port offsets, state in `<project>/.abi/dev/` |
 | `naas_abi_cli/cli/stack*.py` | `abi stack ...`: the Docker Compose stack |
 | `naas_abi_cli/cli/deploy/` | `abi deploy local/dokploy/naas`; templates in `deploy/templates/` |
+| `naas_abi_cli/cli/deploy/templates/coding/docker/docker-guard/guard.py` | The coding stack's Docker API guard (`coder-docker`, `ci-docker`): standard library only, mounted into a stock Python image |
 | `naas_abi_cli/cli/iam.py` | `abi iam ...`: service accounts, keys, module manifests, invitations, IdP group bindings; also `provision_dev_modules` for `abi dev up` |
 | `naas_abi_cli/cli/user.py`, `org.py`, `workspace.py`, `nexus_client.py` | `abi user/org/workspace ...`: HTTP admin client of a running Nexus; `abi user migrate` |
 | `naas_abi_cli/cli/dev_mail.py` | `abi dev code`: reads the newest sign-in code from `storage/email` |
@@ -250,11 +251,16 @@ ABI_SMOKE_DIR=~/abi-smoke ABI_SMOKE_KEEP=1 scripts/cli_smoke.sh nats   # keep it
 
 Decision:
 
-- Only the edge faces the network: Caddy's 80 and 443 in `abi deploy local` and the
-  repository's `docker-compose.yml`, Traefik in `abi deploy dokploy`, which publishes no
-  port. Every other published port is bound to `127.0.0.1`, for tools on the same
-  machine (`abi user` on `localhost:9879`, `psql`, the Fuseki backup script). Workspaces
-  reach coderd as `http://coder:7080` on the stack network.
+- Only the edge faces the network: Caddy's 80 and 443 in `abi deploy local`, Traefik in
+  `abi deploy dokploy`, which publishes no port. Every other published port is bound to
+  `127.0.0.1`, for tools on the same machine (`abi user` on `localhost:9879`, `psql`,
+  the Fuseki backup script). Workspaces reach coderd as `http://coder:7080` on the
+  stack network.
+- The repository's own `docker-compose.yml` (`abi stack start` in this checkout) is a
+  development stack: nexus-web is `next dev` and `abi` mounts the checkout. Its Caddy
+  is bound to `127.0.0.1` too, and it runs no coding service (no Coder, Forgejo or CI
+  runner; the repository's config keeps coding environments in memory). Its Caddyfile
+  routes to `nexus-web` and `abi` only. A coding stack is `abi deploy local --coding`.
 - Fuseki, Redis and Qdrant take a credential and refuse to start without one:
   `FUSEKI_ADMIN_PASSWORD` and `FUSEKI_ENGINE_PASSWORD`, `REDIS_PASSWORD`,
   `QDRANT_API_KEY`, generated into `.env` (`ensure_data_service_secrets`) by
@@ -301,17 +307,72 @@ Decision:
 - Coder's owner exists before coderd serves anyone: the `coder-owner` one-shot runs
   coderd on its own loopback, creates the owner from `CODER_ADMIN_*`, and exits;
   `coder` starts once it succeeded. coderd runs as its own user and provisions
-  through `coder-docker`, a Docker API proxy limited to containers, images, networks
-  and volumes (no exec start, no swarm, no secrets) on an internal network.
+  through `coder-docker`, its Docker API guard (below), on an internal network.
 
 Consequences:
 
 - `abi deploy local` moves an older project's `CODING_WORKSPACE_DOCKER_NETWORK` off
   `<project>_abi-network`; workspaces made before keep their network until rebuilt.
-- coderd can still create containers through `coder-docker`: that is its job. The proxy
-  keeps the rest of the Docker API from it.
 - Tests: `deploy/coding_stack_test.py`; the route's in
   `coding_environment__primary_adapter__FastAPI_test.py`.
+
+## Decision: Docker reached through a guard, never the host's socket
+
+The CI runner used to hold the host's Docker socket, and act_runner passes a
+workflow's `container.options` to Docker except `--privileged` and `--network`: a
+repository writer pushed `--pid=host --cap-add=SYS_ADMIN --security-opt
+seccomp=unconfined` and `nsenter -t 1` was root on the host (on Dokploy, every app of
+the server). coderd's socket proxy allowed any container shape, so a template admin
+had the same.
+
+Decision:
+
+- No service a user's code, template or workflow drives holds the host's Docker socket.
+  coderd and the CI runner each reach Docker through a guard (`docker-guard/guard.py`):
+  `coder-docker` and `ci-docker`, each on an internal network with its one client,
+  read-only, no capabilities. The host socket is mounted by the two guards and the
+  `coding-init` one-shot (a fixed script that runs Forgejo's CLI at deploy), nothing
+  else.
+- The guard forwards an allow-list of Docker API routes and checks their bodies. A
+  container it creates gets no privileged mode, added capability, security option,
+  device, host namespace (pid, ipc, uts, user, cgroup), host path, published port,
+  sysctl, runtime, log driver that reaches the network, or volume driver option; every
+  other host setting must be empty. It starts only when it is on the guard's networks
+  (`DOCKER_GUARD_NETWORKS`: the `coding` network for Coder, `ci` for jobs) and nothing
+  else, which lets Terraform's Docker provider create on the default bridge and move
+  the workspace before starting it. Field names are matched without case and repeated
+  ones refused (Docker reads them case-insensitively), and the body forwarded is the
+  one checked. One request per connection: nothing past a request reaches the daemon
+  unchecked.
+- The guard labels what it creates and acts only on that: other containers, volumes and
+  exec sessions answer as missing (404), so the stack's containers cannot be read,
+  exec'd into or removed, and its volumes not mounted. Lists are filtered to its label.
+- CI only: exec into its own containers (act runs steps that way, never privileged),
+  builds tagged `act-*` with the classic builder and no remote context or host network,
+  so no build replaces an image the stack runs; the shared `act-toolcache` volume
+  becomes each job container's own; `force_rebuild: true`, so no job reuses a Docker
+  action image another repository built. act_runner is pinned (0.6.1 by digest), whose
+  `actions/cache` server scopes entries to their repository. The runner is registered
+  for the coding organization only, never instance-wide.
+- coderd gets no exec and no builds.
+
+Consequences:
+
+- A workflow whose job or service container asks for host access (`--privileged`,
+  `--cap-add`, `--pid=host`, `-v /x:/y`, `ports:`) fails at container creation with
+  the guard's reason. Reach a service container by its name instead of a published port.
+- The guard does not make an unprivileged container a sandbox against a kernel
+  exploit: jobs still share the host's kernel. Untrusted CI at scale belongs on a
+  separate VM or daemon (`DOCKER_HOST` of `ci-docker` can point there).
+- A project generated before this refuses `abi deploy local` until `--regenerate`
+  (`outdated_stack`: "CI jobs reach the host's Docker without the guard").
+- `Copier` skips `__pycache__` and `.pyc`: pip byte-compiles `guard.py` where it
+  installs the templates.
+- Tests: `deploy/docker_guard_test.py` (the policy, and the proxy against a fake daemon
+  on a Unix socket), `deploy/coding_stack_test.py` (every stack's socket holders, the
+  guards' settings, the repository stack), and `deploy/docker_guard_e2e_test.py`
+  (`ABI_DOCKER_GUARD_E2E=1`: the pushed escape reads the host on the raw socket, is
+  refused through the guard, and a plain job with a service still runs).
 
 ## Decision: the platform administrator and the tailnet
 

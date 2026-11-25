@@ -784,24 +784,27 @@ services:
       - abi-network
 
   # ---------------------------------------------------------------------------
-  # coder-docker - the Docker API Coder provisions workspaces with: containers,
-  # images, networks and volumes, nothing else (no exec, no swarm, no secrets).
-  # Coder runs as its own user and never holds the socket.
+  # coder-docker - the Docker API Coder provisions workspaces with, through the
+  # guard (.deploy/docker/docker-guard/guard.py): a workspace runs on the
+  # coding network only, never privileged, with no host path, device, host
+  # namespace or added capability, whatever the template asks; no exec. Coder
+  # runs as its own user and never holds the socket.
   # ---------------------------------------------------------------------------
   coder-docker:
-    image: tecnativa/docker-socket-proxy:0.3.0@sha256:9e4b9e7517a6b660f2cc903a19b257b1852d5b3344794e3ea334ff00ae677ac2
+    image: python:3.13-alpine@sha256:9ef1a599f863231c3d91e941389bfdc4a2d6070557243d54df1a4e57015b960e
     restart: unless-stopped
+    command: ["python", "/guard.py"]
     environment:
-      CONTAINERS: "1"
-      IMAGES: "1"
-      NETWORKS: "1"
-      VOLUMES: "1"
-      INFO: "1"
-      VERSION: "1"
-      POST: "1"
-      EXEC: "0"
+      DOCKER_GUARD_NAME: "coder"
+      DOCKER_GUARD_NETWORKS: "${CODING_WORKSPACE_DOCKER_NETWORK:?run abi deploy local --coding}"
+      # No workspace answers for the services the others call by name.
+      DOCKER_GUARD_RESERVED_NAMES: "coder,forgejo,abi"
     volumes:
-      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ./.deploy/docker/docker-guard/guard.py:/guard.py:ro
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
     networks:
       - coder-docker
 
@@ -840,26 +843,58 @@ services:
   # ---------------------------------------------------------------------------
   # Forgejo Actions runner (CI). coding-init registers it server-side with the
   # shared FORGEJO_RUNNER_REGISTRATION_TOKEN (40-hex), so the runner just uses
-  # the same value. Mounts docker.sock to spawn job containers, which run on
-  # the `ci` network (Forgejo only) without the socket (act-runner-config.yaml).
+  # the same value. It starts job containers through ci-docker, never the
+  # host's socket; they run on the `ci` network (Forgejo only), without a
+  # Docker socket of their own (act-runner-config.yaml).
   act-runner:
-    image: gitea/act_runner:latest
-    pull_policy: always
+    image: gitea/act_runner:0.6.1@sha256:b5c35d6bdbb9bb25e531230bfc7cc663cb751406cbec90a2a891b85fea54de86
     restart: unless-stopped
     depends_on:
       coding-init:
         condition: service_completed_successfully
+      ci-docker:
+        condition: service_started
     environment:
       CONFIG_FILE: /config.yaml
+      DOCKER_HOST: "tcp://ci-docker:2375"
       GITEA_INSTANCE_URL: "http://forgejo:3000"
       GITEA_RUNNER_REGISTRATION_TOKEN: "${FORGEJO_RUNNER_REGISTRATION_TOKEN}"
       GITEA_RUNNER_NAME: "nexus-runner"
     volumes:
       - act_runner_data:/data
-      - /var/run/docker.sock:/var/run/docker.sock
       - ./.deploy/docker/act-runner-config.yaml:/config.yaml:ro
     networks:
       - ci
+      - ci-docker
+
+  # ---------------------------------------------------------------------------
+  # ci-docker - the Docker API the CI runner starts jobs with, through the
+  # guard. Whatever a pushed workflow asks (container options such as
+  # --pid=host, --cap-add, --security-opt, --device, -v /:/host, a host
+  # network), a job container runs unprivileged on the `ci` network only, its
+  # tool cache its own; builds are tagged act-*, and nothing of the stack is
+  # in reach.
+  # ---------------------------------------------------------------------------
+  ci-docker:
+    image: python:3.13-alpine@sha256:9ef1a599f863231c3d91e941389bfdc4a2d6070557243d54df1a4e57015b960e
+    restart: unless-stopped
+    command: ["python", "/guard.py"]
+    environment:
+      DOCKER_GUARD_NAME: "ci"
+      DOCKER_GUARD_NETWORKS: "{{ CODING_CI_DOCKER_NETWORK }}"
+      DOCKER_GUARD_EXEC: "1"
+      DOCKER_GUARD_BUILD_TAG_PREFIX: "act-"
+      DOCKER_GUARD_SCRATCH_VOLUMES: "act-toolcache"
+      # No job answers for Forgejo (other jobs' checkouts) or the runner.
+      DOCKER_GUARD_RESERVED_NAMES: "forgejo,act-runner"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ./.deploy/docker/docker-guard/guard.py:/guard.py:ro
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    networks:
+      - ci-docker
 
   # ---------------------------------------------------------------------------
   # coding-init - one-shot bootstrap, runs on every `up` (idempotent). Waits for
@@ -999,6 +1034,10 @@ networks:
     driver: bridge
   # coderd and its Docker API.
   coder-docker:
+    driver: bridge
+    internal: true
+  # The CI runner and its Docker API: no job container joins it.
+  ci-docker:
     driver: bridge
     internal: true
 {% endif %}

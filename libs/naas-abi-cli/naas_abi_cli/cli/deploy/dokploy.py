@@ -80,6 +80,7 @@ _CODING_FILES = (
     "docker/postgres/initdb/003-create-coder-db.sql",
     "docker/postgres/initdb/004-create-forgejo-db.sql",
     "docker/bootstrap-coding.sh",
+    "docker/docker-guard/guard.py",
 )
 
 _SECRET_REF = re.compile(r"\{\{\s*secret\.([A-Za-z_][A-Za-z0-9_]*)\s*\}\}")

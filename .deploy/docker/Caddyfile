@@ -1,3 +1,8 @@
+# The repository's development stack (docker-compose.yml): Caddy answers on
+# this machine only, and routes to the services it starts by default. Coder,
+# Forgejo and headscale are not routed here: `abi deploy local --coding` and
+# `--with-headscale` render a project's stack with them.
+
 {$PUBLIC_WEB_HOST:localhost} {
     # Everything on this host goes to nexus-web, /app-html/ included: a module's
     # app runs on the API host, sandboxed (/app-module/, /app-remote/).
@@ -14,35 +19,6 @@
         max_size 64MiB
     }
     reverse_proxy abi:9879 {
-        header_up X-Forwarded-Proto {scheme}
-    }
-}
-
-
-{$HEADSCALE_SERVER_URL:headscale.localhost} {
-    reverse_proxy headscale:8080 {
-        header_up X-Forwarded-Proto {scheme}
-    }
-}
-
-
-# Coder control plane + per-workspace app subdomains (the browser IDE).
-# Same registrable domain as the web UI so the editor's session cookie is
-# first-party inside the Nexus iframe. Caddy preserves the Host header (Coder
-# needs it for subdomain app routing) and proxies WebSockets automatically.
-# NOTE: the wildcard label needs a DNS-challenge cert in production; locally
-# Caddy's internal CA covers it.
-coder.{$PUBLIC_WEB_HOST:localhost}, *.coder.{$PUBLIC_WEB_HOST:localhost} {
-    reverse_proxy coder:7080 {
-        header_up X-Forwarded-Proto {scheme}
-    }
-}
-
-
-# Forgejo - git host + in-app review backend. Proxied so git clone/push and the
-# REST API the Nexus review UI calls work; users review inside Nexus, not here.
-git.{$PUBLIC_WEB_HOST:localhost} {
-    reverse_proxy forgejo:3000 {
         header_up X-Forwarded-Proto {scheme}
     }
 }

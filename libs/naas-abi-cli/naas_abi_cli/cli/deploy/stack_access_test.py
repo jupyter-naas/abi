@@ -3,8 +3,7 @@ and only Caddy (or Traefik, on Dokploy) faces the network.
 
 Covers every Compose file of the repository: the CLI's local template in the
 variants `abi new project` and `abi deploy local` render, the Dokploy template,
-the repository's own stack, the Nexus development stack and the Coder
-prototype.
+the repository's own stack and the Nexus development stack.
 """
 
 from __future__ import annotations

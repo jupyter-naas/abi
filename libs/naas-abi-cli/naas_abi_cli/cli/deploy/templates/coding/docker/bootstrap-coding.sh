@@ -149,9 +149,9 @@ else
     log "WARN: no FORGEJO_ADMIN_TOKEN : skipping org/repo seed"
   fi
   log "registering Actions runner..."
+  # The organization's runner: it never takes jobs of other owners' repositories.
   fj forgejo forgejo-cli actions register --secret "$FORGEJO_RUNNER_REGISTRATION_TOKEN" --scope "$FORGEJO_ORG" >/dev/null 2>&1 \
-    || fj forgejo forgejo-cli actions register --secret "$FORGEJO_RUNNER_REGISTRATION_TOKEN" >/dev/null 2>&1 \
-    || log "WARN: runner registration skipped"
+    || log "WARN: runner registration for $FORGEJO_ORG failed: CI does not run until the next start"
 fi
 
 # ----------------------------------------------------------- Coder templates

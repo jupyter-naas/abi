@@ -674,6 +674,8 @@ def outdated_stack(compose_text: str) -> list[str]:
         missing.append("the broker has no nats-monitor network")
     if "\n  coder:\n" in compose_text and "coder-owner" not in compose_text:
         missing.append("coding workspaces and CI jobs have no networks of their own")
+    if "\n  act-runner:\n" in compose_text and "ci-docker" not in compose_text:
+        missing.append("CI jobs reach the host's Docker without the guard")
     if "\n  headscale:\n" in compose_text and "acl.hujson" not in compose_text:
         missing.append("headscale has no ACL policy mounted")
     return missing
