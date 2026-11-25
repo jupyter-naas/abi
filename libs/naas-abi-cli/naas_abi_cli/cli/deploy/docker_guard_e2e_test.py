@@ -13,6 +13,7 @@ Opt-in, since it pulls images and starts containers: ABI_DOCKER_GUARD_E2E=1.
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import shutil
@@ -68,6 +69,106 @@ jobs:
 """
 
 
+# A Docker action built from the repository: act_runner's Docker client
+# builds it through ci-docker (an act-* tag), then runs it as a step container
+# that mounts the job's volumes.
+DOCKER_ACTION = """\
+on: push
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    container:
+      image: node:20-alpine
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./hello
+"""
+DOCKER_ACTION_FILES = {
+    "hello/action.yml": "name: hello\nruns:\n  using: docker\n  image: Dockerfile\n",
+    "hello/Dockerfile": (
+        'FROM alpine:3.20\nENTRYPOINT ["sh", "-c", '
+        '"echo DOCKER-ACTION-RAN in $(pwd); ls $GITHUB_WORKSPACE/hello"]\n'
+    ),
+}
+
+# Run inside a container on the guard's network: an upgrade route (attach,
+# exec start) the daemon refuses, then a privileged create on the same
+# connection. The create must never reach the daemon.
+SMUGGLE_PROBE = r"""
+import json, socket, sys
+
+GUARD, NETWORK, NAME = sys.argv[1], sys.argv[2], sys.argv[3]
+
+
+def call(method, path, body=None):
+    s = socket.create_connection((GUARD, 2375))
+    data = b"" if body is None else json.dumps(body).encode()
+    head = f"{method} {path} HTTP/1.1\r\nHost: x\r\nConnection: close\r\n"
+    if body is not None:
+        head += f"Content-Type: application/json\r\nContent-Length: {len(data)}\r\n"
+    s.sendall(head.encode() + b"\r\n" + data)
+    out = b""
+    while chunk := s.recv(65536):
+        out += chunk
+    s.close()
+    status, _, rest = out.partition(b"\r\n\r\n")
+    return status.split(b"\r\n")[0].decode(), rest
+
+
+def raw(first, smuggled):
+    s = socket.create_connection((GUARD, 2375))
+    s.sendall(first + smuggled)
+    s.settimeout(10)
+    out = b""
+    try:
+        while chunk := s.recv(65536):
+            out += chunk
+    except socket.timeout:
+        out += b"<timeout>"
+    s.close()
+    return out.split(b"\r\n")[0].decode(errors="replace")
+
+
+status, body = call("POST", f"/v1.44/containers/create?name={NAME}-own",
+                    {"Image": "alpine:3.20", "Cmd": ["sleep", "300"],
+                     "HostConfig": {"NetworkMode": NETWORK}})
+own = json.loads(body)["Id"]
+call("POST", f"/v1.44/containers/{own}/start")
+_, body = call("POST", f"/v1.44/containers/{own}/exec",
+               {"Cmd": ["true"], "AttachStdout": True})
+exec_id = json.loads(body)["Id"]
+
+results = {}
+for case, first in {
+    "exec-text-plain": (
+        f"POST /v1.44/exec/{exec_id}/start HTTP/1.1\r\nHost: x\r\n"
+        "Content-Type: text/plain\r\nContent-Length: 28\r\n\r\n"
+        '{"Detach":false,"Tty":false}'
+    ).encode(),
+    "attach-form-body": (
+        f"POST /v1.44/containers/{own}/attach?stream=1&stdout=1 HTTP/1.1\r\n"
+        "Host: x\r\nUpgrade: tcp\r\nConnection: Upgrade\r\n"
+        "Content-Type: application/x-www-form-urlencoded\r\nContent-Length: 3\r\n\r\n%zz"
+    ).encode(),
+    "attach-bad-detach-keys": (
+        f"POST /v1.44/containers/{own}/attach?stream=1&stdout=1&detachKeys=abc HTTP/1.1\r\n"
+        "Host: x\r\nUpgrade: tcp\r\nConnection: Upgrade\r\n\r\n"
+    ).encode(),
+}.items():
+    smuggled_body = json.dumps({
+        "Image": "alpine:3.20", "Cmd": ["sleep", "300"],
+        "HostConfig": {"Privileged": True, "PidMode": "host", "Binds": ["/:/host"]},
+    }).encode()
+    smuggled = (
+        f"POST /v1.44/containers/create?name={NAME}-smuggled-{case} HTTP/1.1\r\n"
+        "Host: docker\r\nContent-Type: application/json\r\nConnection: close\r\n"
+        f"Content-Length: {len(smuggled_body)}\r\n\r\n"
+    ).encode() + smuggled_body
+    results[case] = raw(first, smuggled)
+print("RESULTS:" + json.dumps(results))
+"""
+
+
 def _docker(*args: str, check: bool = True, timeout: int = 600) -> str:
     result = subprocess.run(
         ["docker", *args], capture_output=True, text=True, timeout=timeout, check=False
@@ -100,6 +201,8 @@ def stack() -> Iterator[dict[str, str]]:
         "-e", f"DOCKER_GUARD_NAME={name}", "-e", f"DOCKER_GUARD_NETWORKS={ci}",
         "-e", "DOCKER_GUARD_EXEC=1", "-e", "DOCKER_GUARD_BUILD_TAG_PREFIX=act-",
         "-e", "DOCKER_GUARD_SCRATCH_VOLUMES=act-toolcache",
+        "-e", "DOCKER_GUARD_RESERVED_NAMES=forgejo,act-runner",
+        "-e", "DOCKER_GUARD_VOLUME_SCOPE=^GITEA-ACTIONS-TASK-[A-Za-z0-9]+-",
         GUARD_IMAGE, "python", "/guard.py",
     )  # fmt: skip
     time.sleep(2)
@@ -113,18 +216,29 @@ def stack() -> Iterator[dict[str, str]]:
             f"label=org.naas.abi.docker-guard={name}",
             check=False,
         ).split()
+        # Anything named for this run, a smuggled container included.
+        leftovers += _docker(
+            "ps", "-aq", "--filter", f"name={name}", check=False
+        ).split()
         _docker("rm", "-f", f"{name}-docker", f"{name}-runner", *leftovers, check=False)
         _docker("network", "rm", ci, internal, check=False)
 
 
 def _run_workflow(
-    stack: dict[str, str], tmp_path: Path, workflow: str, guarded: bool
+    stack: dict[str, str],
+    tmp_path: Path,
+    workflow: str,
+    guarded: bool,
+    files: dict[str, str] | None = None,
 ) -> str:
     """`act_runner exec` of one workflow: through the guard, or on the host's
     socket as the stack ran before it."""
     repo = tmp_path / "repo"
     (repo / ".forgejo/workflows").mkdir(parents=True)
     (repo / ".forgejo/workflows/ci.yml").write_text(workflow, encoding="utf-8")
+    for path, text in (files or {}).items():
+        (repo / path).parent.mkdir(parents=True, exist_ok=True)
+        (repo / path).write_text(text, encoding="utf-8")
     for command in (["init", "-q"], ["add", "."], ["commit", "-qm", "ci"]):
         subprocess.run(
             ["git", "-c", "user.email=ci@localhost", "-c", "user.name=ci", *command],
@@ -177,3 +291,40 @@ def test_through_the_guard_a_plain_job_runs(
     assert "PID1:/bin/sleep" in output
     assert "SERVICE:+PONG" in output
     assert "Job succeeded" in output
+
+
+def test_through_the_guard_a_docker_action_builds_and_runs(
+    stack: dict[str, str], tmp_path: Path
+) -> None:
+    """act_runner's Docker client (v25) sends every build option, empty ones
+    included; the action's step container mounts the job's volumes."""
+    output = _run_workflow(
+        stack, tmp_path, DOCKER_ACTION, guarded=True, files=DOCKER_ACTION_FILES
+    )
+    assert "DOCKER-ACTION-RAN" in output, output[-3000:]
+    assert "action.yml" in output
+    assert "Job succeeded" in output
+
+
+def test_through_the_guard_no_request_rides_a_refused_upgrade(
+    stack: dict[str, str], tmp_path: Path
+) -> None:
+    """Review round 1: an attach or exec start the daemon refuses kept the
+    connection, and the bytes after it were read as an unchecked request."""
+    (tmp_path / "probe.py").write_text(SMUGGLE_PROBE, encoding="utf-8")
+    output = _docker(
+        "run", "--rm", "--network", stack["internal"],
+        "-v", f"{tmp_path / 'probe.py'}:/probe.py:ro",
+        GUARD_IMAGE, "python", "/probe.py", stack["guard"], stack["ci"], stack["name"],
+    )  # fmt: skip
+    results = json.loads(output.split("RESULTS:", 1)[1].splitlines()[0])
+    # exec start: forwarded as JSON, so the daemon upgrades and the smuggled
+    # bytes are the process's input. attach with a body: refused by the guard.
+    # attach the daemon refuses (bad detach keys): its 400, then closed.
+    assert results["exec-text-plain"].startswith("HTTP/1.1 101")
+    assert results["attach-form-body"].startswith("HTTP/1.1 403")
+    assert results["attach-bad-detach-keys"].startswith("HTTP/1.1 400")
+    smuggled = _docker(
+        "ps", "-aq", "--filter", f"name={stack['name']}-smuggled", check=False
+    ).split()
+    assert smuggled == []

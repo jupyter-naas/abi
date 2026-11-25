@@ -8,8 +8,10 @@ workflow through it.
 
 from __future__ import annotations
 
+import hashlib
 import importlib.util
 import json
+import re
 import shutil
 import socket
 import sys
@@ -54,6 +56,12 @@ class FakeDaemon:
         self.networks = {CI_NET: "n1", "acme_coding": "n2", "acme_abi-network": "n3"}
         self.execs: dict[str, str] = {}
         self.created_volumes: list[dict[str, Any]] = []
+        # Image name -> its labels; any other image exists, unlabelled.
+        self.image_labels: dict[str, dict[str, str]] = {}
+        self.missing_images: set[str] = set()
+        # Volume name -> labels of a volume another guard makes between this
+        # guard's inspect and its create (Docker answers 201 with it).
+        self.volume_race: dict[str, dict[str, str]] = {}
 
     def add_container(
         self,
@@ -62,7 +70,7 @@ class FakeDaemon:
         networks: tuple[str, ...] = (CI_NET,),
         mode: str = CI_NET,
     ) -> str:
-        full = (name.encode().hex() * 8)[:64]
+        full = hashlib.sha256(name.encode()).hexdigest()
         labels = {LABEL: owner} if owner else {"com.docker.compose.service": name}
         self.containers[name] = {
             "Id": full,
@@ -83,6 +91,17 @@ class FakeDaemon:
         if parts[0] == "volumes" and method == "GET":
             found = self.volumes.get(parts[1])
             return (200, found) if found else (404, {"message": "no such volume"})
+        if parts[0] == "images" and method == "GET":
+            name = parts[1]
+            if name in self.missing_images:
+                return 404, {"message": f"No such image: {name}"}
+            digest = hashlib.sha256(name.encode()).hexdigest()
+            labels = self.image_labels.get(name)
+            return 200, {"Id": f"sha256:{digest}", "Config": {"Labels": labels}}
+        if parts == ["volumes", "create"] and body["Name"] in self.volume_race:
+            raced = {"Name": body["Name"], "Labels": self.volume_race[body["Name"]]}
+            self.volumes[body["Name"]] = raced
+            return 201, raced
         if parts == ["volumes", "create"]:
             self.created_volumes.append(body)
             self.volumes[body["Name"]] = {
@@ -109,7 +128,16 @@ def ci_policy():
         build_tag_prefix="act-",
         scratch_volumes=frozenset({"act-toolcache"}),
         reserved_names=frozenset({"forgejo", "act-runner"}),
+        volume_scope=re.compile(r"^GITEA-ACTIONS-TASK-[A-Za-z0-9]+-"),
     )
+
+
+# act_runner's names: the task's prefix, then the workflow and job; the job's
+# volumes are its name and <name>-env; a Docker action's step container has
+# another name under the same prefix.
+JOB = "GITEA-ACTIONS-TASK-7-WORKFLOW-ci-yml-JOB-build-0f3c"
+STEP = "GITEA-ACTIONS-TASK-7-WORKFLOW-ci-yml-JOB-build-STEP-lint-9a1e"
+OTHER_JOB = "GITEA-ACTIONS-TASK-8-WORKFLOW-ci-yml-JOB-build-77d2"
 
 
 def coder_policy():
@@ -192,7 +220,7 @@ def _zero_host_config(**overrides: Any) -> dict[str, Any]:
                 "Source": "act-toolcache",
                 "Target": "/opt/hostedtoolcache",
             },
-            {"Type": "volume", "Source": "TASK-7-env", "Target": "/var/run/act"},
+            {"Type": "volume", "Source": f"{JOB}-env", "Target": "/var/run/act"},
         ],
         "MaskedPaths": None,
         "ReadonlyPaths": None,
@@ -220,12 +248,17 @@ def _create(host: dict[str, Any] | None = None, **top: Any) -> dict[str, Any]:
 def test_a_job_container_is_created_labelled_on_its_network() -> None:
     daemon = FakeDaemon()
     decision = _decide(
-        ci_policy(), daemon, "POST", "/v1.47/containers/create?name=TASK-7", _create()
+        ci_policy(), daemon, "POST", f"/v1.47/containers/create?name={JOB}", _create()
     )
 
-    assert decision.target == "/v1.47/containers/create?name=TASK-7"
+    assert decision.target == f"/v1.47/containers/create?name={JOB}"
     sent = json.loads(decision.body)
     assert sent["Labels"] == {LABEL: "ci", "traefik.enable": "false"}
+    # The image as named (Terraform reads it back): its labels are checked
+    # here, and the container's own (the image's included) again at start.
+    assert sent["Image"] == "node:20-bookworm"
+    # No raw sockets: no ARP or forged packets on the shared bridge.
+    assert sent["HostConfig"]["CapDrop"] == ["NET_RAW"]
     assert sent["HostConfig"]["NetworkMode"] == CI_NET
     assert sent["NetworkingConfig"] == {
         "EndpointsConfig": {CI_NET: {"Aliases": ["job"]}}
@@ -233,10 +266,10 @@ def test_a_job_container_is_created_labelled_on_its_network() -> None:
     # The shared tool cache becomes the container's own anonymous volume.
     assert sent["HostConfig"]["Mounts"] == [
         {"Type": "volume", "Source": "", "Target": "/opt/hostedtoolcache"},
-        {"Type": "volume", "Source": "TASK-7-env", "Target": "/var/run/act"},
+        {"Type": "volume", "Source": f"{JOB}-env", "Target": "/var/run/act"},
     ]
     # A named volume the job mounts is made by the guard, with its label.
-    assert daemon.created_volumes == [{"Name": "TASK-7-env", "Labels": {LABEL: "ci"}}]
+    assert daemon.created_volumes == [{"Name": f"{JOB}-env", "Labels": {LABEL: "ci"}}]
     for field in ("Privileged", "CapAdd", "PidMode", "MaskedPaths", "ReadonlyPaths"):
         assert field not in sent["HostConfig"]
 
@@ -314,7 +347,7 @@ def test_a_job_container_keeps_off_the_host(override: dict[str, Any]) -> None:
             ci_policy(),
             daemon,
             "POST",
-            "/containers/create",
+            f"/containers/create?name={JOB}",
             _create(_zero_host_config(**override)),
         )
 
@@ -328,8 +361,21 @@ def test_a_job_container_keeps_off_the_stack_volumes() -> None:
             Mounts=[{"Type": "volume", "Source": "acme_postgres_data", "Target": "/d"}]
         ),
     ):
+        # CI: not of the job's task; Coder (no task scope): not the guard's.
+        with pytest.raises(guard.Denied, match="not of this container's task"):
+            _decide(
+                ci_policy(),
+                daemon,
+                "POST",
+                f"/containers/create?name={JOB}",
+                _create(host),
+            )
+        workspace = {**_create(host), "NetworkingConfig": None}
+        workspace["HostConfig"] = {**host, "NetworkMode": "acme_coding"}
         with pytest.raises(guard.Denied, match="not one of this guard's"):
-            _decide(ci_policy(), daemon, "POST", "/containers/create", _create(host))
+            _decide(
+                coder_policy(), daemon, "POST", "/containers/create?name=ws", workspace
+            )
 
 
 @pytest.mark.parametrize(
@@ -442,7 +488,7 @@ def test_no_job_answers_for_a_service_of_the_stack() -> None:
         ("/containers/create?name=forgejo", _create()),
         ("/containers/create?name=/Forgejo", _create()),
         (
-            "/containers/create?name=svc",
+            f"/containers/create?name={JOB}",
             _create(
                 NetworkingConfig={"EndpointsConfig": {CI_NET: {"Aliases": ["forgejo"]}}}
             ),
@@ -477,7 +523,7 @@ def test_no_job_sets_a_label_the_host_acts_on(label: str) -> None:
             ci_policy(),
             FakeDaemon(),
             "POST",
-            "/containers/create",
+            f"/containers/create?name={JOB}",
             _create(Labels={label: "x"}),
         )
 
@@ -529,14 +575,14 @@ def test_the_guard_acts_only_on_its_own_containers(method: str, path: str) -> No
                 daemon,
                 method,
                 path.format(c=name),
-                {} if method == "POST" else None,
+                {} if method == "POST" and "attach" not in path else None,
             )
     decision = _decide(
         ci_policy(),
         daemon,
         method,
         path.format(c="job"),
-        {} if method == "POST" else None,
+        {} if method == "POST" and "attach" not in path else None,
     )
     # The daemon acts on the full id the guard checked, not on a name.
     assert f"/containers/{mine}" in decision.target
@@ -624,10 +670,10 @@ def test_lists_show_only_what_the_guard_made() -> None:
 def test_volumes_are_local_and_labelled() -> None:
     daemon = FakeDaemon()
     daemon.volumes["acme_coder_data"] = {"Name": "acme_coder_data", "Labels": None}
-    decision = _decide(
-        ci_policy(), daemon, "POST", "/volumes/create", {"Name": "TASK-7"}
-    )
-    assert json.loads(decision.body) == {"Name": "TASK-7", "Labels": {LABEL: "ci"}}
+    decision = _decide(ci_policy(), daemon, "POST", "/volumes/create", {"Name": JOB})
+    # The guard makes it and answers with what the daemon made.
+    assert daemon.created_volumes == [{"Name": JOB, "Labels": {LABEL: "ci"}}]
+    assert decision.reply == (201, {"Name": JOB, "Labels": {LABEL: "ci"}})
     for body in (
         {"Name": "x", "DriverOpts": {"type": "none", "o": "bind", "device": "/"}},
         {"Name": "x", "Driver": "rexray"},
@@ -754,6 +800,11 @@ class FakeDockerSocket:
         self.path = path
         self.daemon = daemon
         self.requests: list[bytes] = []
+        # False: an upgrade route answers 400 and keeps the connection, as
+        # Docker does when it refuses one before hijacking.
+        self.upgrade = True
+        self.after_error = b""
+        self.done = threading.Event()
         self.server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         self.server.bind(str(path))
         self.server.listen(16)
@@ -792,7 +843,26 @@ class FakeDockerSocket:
                 while not body.endswith(b"0\r\n\r\n"):
                     body += conn.recv(65536)
             self.requests.append(head + b"\r\n\r\n" + body)
-            if target.endswith("/start") and "/exec/" in target:
+            hijack = (target.endswith("/start") and "/exec/" in target) or (
+                "/attach" in target
+            )
+            if hijack and not self.upgrade:
+                error = b'{"message":"unsupported Content-Type"}'
+                conn.sendall(
+                    b"HTTP/1.1 400 Bad Request\r\nContent-Type: application/json\r\n"
+                    + f"Content-Length: {len(error)}\r\n\r\n".encode()
+                    + error
+                )
+                # Keep-alive: whatever comes next would be the next request.
+                self.after_error = extra
+                while True:
+                    chunk = conn.recv(65536)
+                    if not chunk:
+                        break
+                    self.after_error += chunk
+                self.done.set()
+                return
+            if hijack:
                 conn.sendall(
                     b"HTTP/1.1 101 UPGRADED\r\nConnection: Upgrade\r\nUpgrade: tcp\r\n\r\n"
                 )
@@ -975,3 +1045,406 @@ def test_an_attached_exec_streams_both_ways(proxy) -> None:
     )
     assert answer.startswith(b"HTTP/1.1 101 UPGRADED")
     assert answer.endswith(b"echo:hello")
+
+
+# -- Review round 1 ---------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "top",
+    [
+        {"Hostname": "forgejo"},
+        {"Hostname": "Forgejo"},
+        {"Hostname": "x", "Domainname": "forgejo"},
+        {"Hostname": "forgejo", "Domainname": "local"},
+    ],
+)
+def test_no_container_takes_a_reserved_hostname(top: dict[str, str]) -> None:
+    """Docker 25+ puts a container's hostname in its DNS names on the network."""
+    with pytest.raises(guard.Denied, match="is the stack's"):
+        _decide(
+            ci_policy(),
+            FakeDaemon(),
+            "POST",
+            f"/containers/create?name={JOB}",
+            _create(None, **top),
+        )
+
+
+@pytest.mark.parametrize(
+    "label",
+    [
+        "com.docker.compose.service",
+        "com.docker.compose.project",
+        "traefik.http.routers.x.rule",
+        LABEL,
+    ],
+)
+def test_no_container_runs_an_image_whose_labels_the_host_acts_on(label: str) -> None:
+    """An image's labels carry over to its container: a job image labelled
+    com.docker.compose.service=coder would be taken for Coder by the bootstrap."""
+    daemon = FakeDaemon()
+    daemon.image_labels["evil:1"] = {label: "coder"}
+    with pytest.raises(guard.Denied, match="image"):
+        _decide(
+            ci_policy(),
+            daemon,
+            "POST",
+            f"/containers/create?name={JOB}",
+            _create(Image="evil:1"),
+        )
+
+
+def test_a_missing_image_answers_as_the_daemon_does() -> None:
+    daemon = FakeDaemon()
+    daemon.missing_images.add("node:20-bookworm")
+    with pytest.raises(guard.NotFound, match="No such image"):
+        _decide(
+            ci_policy(), daemon, "POST", f"/containers/create?name={JOB}", _create()
+        )
+
+
+def test_a_container_starts_without_a_label_the_host_acts_on() -> None:
+    """Whatever image the daemon used (a tag moved after the guard checked
+    it), the container carries its labels: they are checked before it runs."""
+    daemon = FakeDaemon()
+    daemon.add_container("job", owner="ci")
+    labels = daemon.containers["job"]["Config"]["Labels"]
+    labels["traefik.enable"] = "false"
+    _decide(ci_policy(), daemon, "POST", "/containers/job/start")
+    for key, value in (
+        ("com.docker.compose.service", "coder"),
+        ("traefik.http.routers.x.rule", "Host(`nexus.example.com`)"),
+        ("traefik.enable", "true"),
+    ):
+        daemon.add_container("job", owner="ci")
+        daemon.containers["job"]["Config"]["Labels"][key] = value
+        for action in ("start", "restart"):
+            with pytest.raises(guard.Denied, match="label"):
+                _decide(ci_policy(), daemon, "POST", f"/containers/job/{action}")
+
+
+@pytest.mark.parametrize(
+    "template",
+    ["template", "slides_template"],
+)
+def test_the_workspace_template_declares_what_the_guard_enforces(
+    template: str,
+) -> None:
+    """Terraform reads the container back: a capability the guard drops that
+    the template does not declare would replace the workspace at every build.
+    Spelled as Docker reports it (CAP_NET_RAW), or the provider sees a change."""
+    repo = Path(__file__).resolve().parents[5]
+    text = (repo / f".deploy/docker/coder_prototype/{template}/main.tf").read_text(
+        encoding="utf-8"
+    )
+    block = re.search(
+        r'resource "docker_container" "workspace" \{(.*?)\n\}', text, re.DOTALL
+    )
+    assert block is not None
+    assert re.search(
+        r'capabilities \{\s*drop\s*=\s*\["CAP_NET_RAW"\]\s*\}', block.group(1)
+    )
+
+
+def test_a_volume_another_guard_made_meanwhile_is_not_mounted() -> None:
+    """Docker answers a create of an existing name with that volume (201)."""
+    daemon = FakeDaemon()
+    daemon.volume_race[f"{JOB}-env"] = {LABEL: "coder"}
+    with pytest.raises(guard.Denied, match="not one of this guard's"):
+        _decide(
+            ci_policy(), daemon, "POST", f"/containers/create?name={JOB}", _create()
+        )
+    daemon = FakeDaemon()
+    daemon.volume_race["shared"] = {LABEL: "coder"}
+    with pytest.raises(guard.Denied, match="not one of this guard's"):
+        _decide(ci_policy(), daemon, "POST", "/volumes/create", {"Name": "shared"})
+
+
+def test_a_job_mounts_the_volumes_of_its_own_task_only() -> None:
+    """act_runner names a job's volumes after its container; a Docker action's
+    step container shares the task prefix. Another task's volumes stay out."""
+    daemon = FakeDaemon()
+    _decide(ci_policy(), daemon, "POST", f"/containers/create?name={JOB}", _create())
+    # The step container of the same task mounts the job's volumes.
+    _decide(ci_policy(), daemon, "POST", f"/containers/create?name={STEP}", _create())
+    for name, mounts in (
+        (OTHER_JOB, [{"Type": "volume", "Source": f"{JOB}-env", "Target": "/x"}]),
+        (OTHER_JOB, [{"Type": "volume", "Source": JOB, "Target": "/x"}]),
+        # No task prefix: no named volume at all.
+        ("svc", [{"Type": "volume", "Source": f"{JOB}-env", "Target": "/x"}]),
+    ):
+        with pytest.raises(guard.Denied, match="task"):
+            _decide(
+                ci_policy(),
+                daemon,
+                "POST",
+                f"/containers/create?name={name}",
+                _create(_zero_host_config(Mounts=mounts)),
+            )
+    with pytest.raises(guard.Denied, match="task"):
+        _decide(
+            ci_policy(),
+            daemon,
+            "POST",
+            f"/containers/create?name={OTHER_JOB}",
+            _create(_zero_host_config(Mounts=None, Binds=[f"{JOB}:/x"])),
+        )
+
+
+def test_no_container_keeps_raw_sockets_or_a_chosen_address() -> None:
+    sent = json.loads(
+        _decide(
+            ci_policy(),
+            FakeDaemon(),
+            "POST",
+            f"/containers/create?name={JOB}",
+            _create(_zero_host_config(CapDrop=["MKNOD"])),
+        ).body
+    )
+    assert sent["HostConfig"]["CapDrop"] == ["MKNOD", "NET_RAW"]
+    # Terraform's provider spells it CAP_NET_RAW: already dropped, kept as is.
+    for spelled in ("CAP_NET_RAW", "net_raw", "ALL"):
+        sent = json.loads(
+            _decide(
+                ci_policy(),
+                FakeDaemon(),
+                "POST",
+                f"/containers/create?name={JOB}",
+                _create(_zero_host_config(CapDrop=[spelled])),
+            ).body
+        )
+        assert sent["HostConfig"]["CapDrop"] == [spelled]
+    for endpoint in (
+        {"MacAddress": "02:42:ac:11:00:02"},
+        {"IPAMConfig": {"IPv4Address": "172.20.0.2"}},
+        {"IPAMConfig": {"IPv6Address": "fd00::2"}},
+        {"IPAMConfig": {"LinkLocalIPs": ["169.254.0.9"]}},
+        {"IPAddress": "172.20.0.2"},
+    ):
+        with pytest.raises(guard.Denied, match="address"):
+            _decide(
+                ci_policy(),
+                FakeDaemon(),
+                "POST",
+                f"/containers/create?name={JOB}",
+                _create(NetworkingConfig={"EndpointsConfig": {CI_NET: endpoint}}),
+            )
+    with pytest.raises(guard.Denied, match="address"):
+        _decide(
+            ci_policy(),
+            FakeDaemon(),
+            "POST",
+            f"/containers/create?name={JOB}",
+            _create(MacAddress="02:42:ac:11:00:02"),
+        )
+    # Terraform's provider sends the IPAM block empty.
+    _decide(
+        ci_policy(),
+        FakeDaemon(),
+        "POST",
+        f"/containers/create?name={JOB}",
+        _create(
+            NetworkingConfig={
+                "EndpointsConfig": {
+                    CI_NET: {"IPAMConfig": {"IPv4Address": "", "IPv6Address": ""}}
+                }
+            }
+        ),
+    )
+    daemon = FakeDaemon()
+    daemon.add_container("job", owner="ci")
+    with pytest.raises(guard.Denied, match="address"):
+        _decide(
+            ci_policy(),
+            daemon,
+            "POST",
+            f"/networks/{CI_NET}/connect",
+            {"Container": "job", "EndpointConfig": {"MacAddress": "02:42:ac:11:00:02"}},
+        )
+
+
+# What act_runner 0.6.1's Docker client (v25.0.15) sends on every ImageBuild.
+GO_CLIENT_BUILD_QUERY = (
+    "t=act-acme-lint-dockeraction:latest&rm=1&cpusetcpus=&networkmode=&cpusetmems="
+    "&cpushares=0&cpuquota=0&cpuperiod=0&memory=0&memswap=0&cgroupparent=&shmsize=0"
+    "&dockerfile=Dockerfile&target=&ulimits=null&buildargs=null&labels=null"
+    "&cachefrom=null&platform=&version="
+)
+
+
+def test_act_runners_builds_pass() -> None:
+    _decide(ci_policy(), FakeDaemon(), "POST", "/v1.44/build?" + GO_CLIENT_BUILD_QUERY)
+    _decide(
+        ci_policy(),
+        FakeDaemon(),
+        "POST",
+        "/v1.44/build?"
+        + GO_CLIENT_BUILD_QUERY
+        + "&extrahosts=&securityopt=&outputs=null",
+    )
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        "cgroupparent=/",
+        "securityopt=seccomp=unconfined",
+        "isolation=hyperv",
+        "session=abc",
+        'outputs=[{"Type":"local"}]',
+        "remote=http://10.0.0.1/x.tar",
+    ],
+)
+def test_a_build_takes_no_host_setting(extra: str) -> None:
+    query = GO_CLIENT_BUILD_QUERY.replace("cgroupparent=&", "")
+    with pytest.raises(guard.Denied):
+        _decide(ci_policy(), FakeDaemon(), "POST", f"/build?{query}&{extra}")
+
+
+def test_network_inspection_keeps_to_the_guards_networks() -> None:
+    _decide(ci_policy(), FakeDaemon(), "GET", f"/networks/{CI_NET}")
+    _decide(ci_policy(), FakeDaemon(), "GET", "/networks/n1")
+    for network in ("acme_abi-network", "n3", "bridge", "host"):
+        with pytest.raises(guard.NotFound):
+            _decide(ci_policy(), FakeDaemon(), "GET", f"/networks/{network}")
+
+
+def test_a_start_takes_no_checkpoint() -> None:
+    daemon = FakeDaemon()
+    daemon.add_container("job", owner="ci")
+    _decide(ci_policy(), daemon, "POST", "/containers/job/start?detachKeys=ctrl-p")
+    _decide(ci_policy(), daemon, "POST", "/containers/job/restart?t=5&signal=TERM")
+    for query in ("checkpoint=c1", "checkpoint-dir=/var/lib/x"):
+        with pytest.raises(guard.Denied, match="start option"):
+            _decide(ci_policy(), daemon, "POST", f"/containers/job/start?{query}")
+
+
+@pytest.mark.parametrize(
+    "host",
+    [{"Mounts": 5}, {"SecurityOpt": 5}, {"Binds": 5}, {"CapDrop": 5}, {"Mounts": [5]}],
+)
+def test_a_wrongly_typed_field_is_refused(host: dict[str, Any]) -> None:
+    with pytest.raises(guard.Denied):
+        _decide(
+            ci_policy(),
+            FakeDaemon(),
+            "POST",
+            f"/containers/create?name={JOB}",
+            _create(_zero_host_config(**host)),
+        )
+
+
+def test_the_guards_own_calls_time_out(monkeypatch) -> None:
+    short = "/tmp"  # nosec B108 - mkdtemp makes a private directory there
+    directory = Path(tempfile.mkdtemp(dir=short if Path(short).is_dir() else None))
+    silent = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    silent.bind(str(directory / "docker.sock"))
+    silent.listen(1)
+    monkeypatch.setattr(guard, "CALL_TIMEOUT", 0.5)
+    try:
+        with pytest.raises(OSError):
+            guard.Upstream(str(directory / "docker.sock")).call("GET", "/_ping")
+    finally:
+        silent.close()
+        shutil.rmtree(directory, ignore_errors=True)
+
+
+@pytest.mark.parametrize("route", ["exec", "attach"])
+def test_a_refused_upgrade_lets_no_second_request_through(proxy, route: str) -> None:
+    """The daemon answers an upgrade route with an error and keeps the
+    connection: what the client sent after it would be read as a new request."""
+    port, docker, daemon = proxy
+    docker.upgrade = False
+    daemon.execs["e1"] = daemon.containers["job"]["Id"]
+    smuggled_body = json.dumps(
+        {"Image": "alpine", "HostConfig": {"Privileged": True, "PidMode": "host"}}
+    ).encode()
+    smuggled = (
+        b"POST /v1.44/containers/create?name=smuggled HTTP/1.1\r\nHost: docker\r\n"
+        b"Content-Type: application/json\r\n"
+        + f"Content-Length: {len(smuggled_body)}\r\n\r\n".encode()
+        + smuggled_body
+    )
+    if route == "exec":
+        body = b'{"Detach":false,"Tty":false}'
+        first = (
+            b"POST /v1.44/exec/e1/start HTTP/1.1\r\nHost: docker\r\n"
+            b"Content-Type: text/plain\r\n"
+            + f"Content-Length: {len(body)}\r\n\r\n".encode()
+            + body
+        )
+    else:
+        first = (
+            b"POST /v1.44/containers/job/attach?stream=1&stdout=1 HTTP/1.1\r\n"
+            b"Host: docker\r\nConnection: Upgrade\r\nUpgrade: tcp\r\n\r\n"
+        )
+    answer = _exchange(port, first + smuggled)
+    assert answer.startswith(b"HTTP/1.1 400")
+    assert docker.done.wait(5)
+    assert docker.after_error == b""
+    assert _forwarded(docker, b"/containers/create") == []
+
+
+def test_an_exec_start_is_forwarded_as_json(proxy) -> None:
+    port, docker, daemon = proxy
+    daemon.execs["e1"] = daemon.containers["job"]["Id"]
+    body = b'{"Detach":false,"Tty":false}'
+    _exchange(
+        port,
+        b"POST /v1.44/exec/e1/start HTTP/1.1\r\nHost: docker\r\n"
+        b"Content-Type: text/plain\r\n"
+        + f"Content-Length: {len(body)}\r\n\r\n".encode()
+        + body,
+        then=b"",
+    )
+    [sent] = _forwarded(docker, b"/exec/e1/start")
+    head = sent.partition(b"\r\n\r\n")[0].lower()
+    assert b"content-type: application/json" in head
+    assert b"text/plain" not in head
+
+
+def test_an_attach_takes_no_body(proxy) -> None:
+    port, docker, _ = proxy
+    answer = _exchange(
+        port,
+        b"POST /v1.44/containers/job/attach?stream=1 HTTP/1.1\r\nHost: docker\r\n"
+        b"Content-Type: application/x-www-form-urlencoded\r\nContent-Length: 3\r\n\r\n%zz",
+    )
+    assert answer.startswith(b"HTTP/1.1 403")
+    assert _forwarded(docker, b"/attach") == []
+
+
+def test_a_docker_action_shares_its_own_jobs_network_only() -> None:
+    """act runs a Docker action's step container in the job container's
+    network namespace (NetworkMode container:<job>)."""
+    daemon = FakeDaemon()
+    job = daemon.add_container(JOB, owner="ci")
+    daemon.containers[JOB]["Name"] = f"/{JOB}"
+    other = daemon.add_container(OTHER_JOB, owner="ci")
+    daemon.containers[OTHER_JOB]["Name"] = f"/{OTHER_JOB}"
+    daemon.add_container("abi", owner=None)
+    step = _create(_zero_host_config(NetworkMode=f"container:{JOB}"))
+    step["NetworkingConfig"] = None
+    sent = json.loads(
+        _decide(
+            ci_policy(), daemon, "POST", f"/containers/create?name={STEP}", step
+        ).body
+    )
+    assert sent["HostConfig"]["NetworkMode"] == f"container:{job}"
+    # Another task's job, or a container of the stack: no.
+    for target in (OTHER_JOB, other, "abi"):
+        step = _create(
+            _zero_host_config(NetworkMode=f"container:{target}", Mounts=None)
+        )
+        step["NetworkingConfig"] = None
+        with pytest.raises(guard.Denied):
+            _decide(
+                ci_policy(), daemon, "POST", f"/containers/create?name={STEP}", step
+            )
+    # It starts while the job it shares is on the guard's networks only.
+    daemon.add_container(STEP, owner="ci", networks=(), mode=f"container:{job}")
+    _decide(ci_policy(), daemon, "POST", f"/containers/{STEP}/start")
+    daemon.containers[JOB]["NetworkSettings"]["Networks"]["acme_abi-network"] = {}
+    with pytest.raises(guard.Denied):
+        _decide(ci_policy(), daemon, "POST", f"/containers/{STEP}/start")

@@ -309,6 +309,7 @@ def test_ci_jobs_reach_docker_only_through_their_guard(local: dict, stack: str) 
             if stack == "local"
             else "forgejo,act-runner,${ABI_STACK_NAME}-forgejo"
         ),
+        "DOCKER_GUARD_VOLUME_SCOPE": "^GITEA-ACTIONS-TASK-[A-Za-z0-9]+-",
     }
 
 
@@ -465,3 +466,56 @@ def test_workspace_template_keeps_its_network_fixed(template: Path) -> None:
     )
     assert block is not None
     assert re.search(r"mutable\s*=\s*false", block.group(1))
+
+
+def test_the_bootstrap_finds_the_services_of_its_own_project(
+    local: dict, tmp_path: Path
+) -> None:
+    """coding-init hands Coder's and Forgejo's admin tokens to the container it
+    finds: never one of another project, nor a job or workspace carrying a
+    Compose label (the guard refuses those; this is the second lock)."""
+    bootstrap = (local["project"] / ".deploy/docker/bootstrap-coding.sh").read_text(
+        encoding="utf-8"
+    )
+    found = re.search(
+        r"^stack_container\(\) \{\n.*?^\}\n", bootstrap, re.MULTILINE | re.DOTALL
+    )
+    assert found, "bootstrap-coding.sh defines stack_container()"
+    assert "docker ps -q $NET_FILTER --filter label=com.docker.compose.service" not in (
+        bootstrap
+    )
+    assert 'FJ_CID="$(stack_container forgejo)"' in bootstrap
+    assert 'CODER_CID="$(stack_container coder)"' in bootstrap
+    stub = tmp_path / "bin"
+    stub.mkdir()
+    calls = tmp_path / "calls"
+    (stub / "docker").write_text(
+        "#!/bin/sh\n"
+        f'echo "$*" >> {calls}\n'
+        'case "$1" in\n'
+        '  inspect) echo \'[{"Config":{"Labels":{"com.docker.compose.project":"acme"}}}]\' ;;\n'
+        "  ps) echo c0ffee ;;\n"
+        "esac\n"
+    )
+    (stub / "docker").chmod(0o755)
+    script = found.group(0) + 'echo "found=$(stack_container coder)"\n'
+    env = {"PATH": f"{stub}:{os.environ['PATH']}", "HOSTNAME": "self"}
+    result = subprocess.run(
+        ["sh", "-c", script], env=env, capture_output=True, text=True, check=False
+    )
+    assert "found=c0ffee" in result.stdout
+    ps = [line for line in calls.read_text().splitlines() if line.startswith("ps")]
+    assert ps == [
+        (
+            "ps -q --filter label=com.docker.compose.project=acme "
+            "--filter label=com.docker.compose.service=coder"
+        )
+    ]
+    # Its own project unknown: nothing is found, no token handed out.
+    (stub / "docker").write_text(
+        f'#!/bin/sh\necho "$*" >> {calls}\ncase "$1" in inspect) echo "[]" ;; ps) echo c0ffee ;; esac\n'
+    )
+    result = subprocess.run(
+        ["sh", "-c", script], env=env, capture_output=True, text=True, check=False
+    )
+    assert "found=\n" in result.stdout or result.stdout.strip() == "found="
