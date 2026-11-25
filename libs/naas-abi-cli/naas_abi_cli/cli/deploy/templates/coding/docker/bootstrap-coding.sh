@@ -26,15 +26,27 @@ CODER_URL="http://coder:7080"
 FORGEJO_URL="http://forgejo:3000"
 FORGEJO_ORG="${CODING_FORGEJO_ORG:-abi}"
 
-# Resolve the Forgejo container by its compose-service label. -q avoids docker
-# --format go-templates, whose double braces would collide with the Jinja that
-# renders this file at `abi deploy local` time.
-# CODING_STACK_NETWORK narrows the lookup to this stack when several run on
+# Resolve a service's container by its compose labels: this script's own
+# project (read from its own container) and the service. The tokens it mints
+# are handed to that container, so never to another project's, nor to a job or
+# workspace that carries a Compose label (the Docker guards refuse those too).
+# -q avoids docker --format go-templates, whose double braces would collide
+# with the Jinja that renders this file at `abi deploy local` time.
+# CODING_STACK_NETWORK narrows the lookup further when several stacks run on
 # one Docker host (Dokploy).
 NET_FILTER=""
 [ -n "${CODING_STACK_NETWORK:-}" ] && NET_FILTER="--filter network=$CODING_STACK_NETWORK"
-# shellcheck disable=SC2086
-FJ_CID="$(docker ps -q $NET_FILTER --filter label=com.docker.compose.service=forgejo | head -1)"
+stack_container() {
+  _project="$(docker inspect "$HOSTNAME" 2>/dev/null | jq -r '.[0].Config.Labels["com.docker.compose.project"] // empty' 2>/dev/null)"
+  if [ -z "$_project" ]; then
+    echo "[coding-init] WARN: own compose project unknown: $1 not looked up" >&2
+    return 0
+  fi
+  # shellcheck disable=SC2086
+  docker ps -q $NET_FILTER --filter "label=com.docker.compose.project=$_project" \
+    --filter "label=com.docker.compose.service=$1" | head -1
+}
+FJ_CID="$(stack_container forgejo)"
 fj() { docker exec -u git "$FJ_CID" "$@"; }
 
 # Token names carry the time: a name already taken (a token minted before the
@@ -155,8 +167,7 @@ else
 fi
 
 # ----------------------------------------------------------- Coder templates
-# shellcheck disable=SC2086
-CODER_CID="$(docker ps -q $NET_FILTER --filter label=com.docker.compose.service=coder | head -1)"
+CODER_CID="$(stack_container coder)"
 TEMPLATE_DIR="/host/.abi/.deploy/docker/coder_prototype/template"
 CODER_TOK="$(grep -E '^CODER_ADMIN_TOKEN=.+' "$ENV_FILE" 2>/dev/null | head -1 | cut -d= -f2-)"
 if [ -z "$CODER_CID" ] || [ -z "$CODER_TOK" ]; then

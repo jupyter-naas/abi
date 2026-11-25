@@ -14,9 +14,18 @@ rest, so a workspace template or a pushed workflow cannot get the host:
   stack's own containers and volumes stay out of reach, by id or by name. No
   container it makes takes a reserved name or alias (Forgejo's, on the CI
   network), a label Traefik or Compose acts on, or a Traefik route.
+- It checks the image too: an image's labels carry over to its container, so
+  one labelled for Traefik, Compose or this guard is refused. Containers keep no raw sockets
+  (NET_RAW dropped) and no chosen MAC or IP address on the shared network.
+  A container's own labels (its image's included) are checked again before it
+  starts, so a tag moved after the check changes nothing.
 - Named volumes listed in DOCKER_GUARD_SCRATCH_VOLUMES (the CI runner's shared
   tool cache) become anonymous volumes of the one container, so no job leaves
-  files for another repository's job.
+  files for another repository's job. With DOCKER_GUARD_VOLUME_SCOPE, a
+  container mounts named volumes of its own scope only (a CI task's).
+- On an upgrade route (attach, exec start), nothing the client sends past
+  the request reaches the daemon until the daemon has handed the connection
+  over (101); an error answer closes it.
 - Builds (CI only) take no remote context, no host network and only tags under
   DOCKER_GUARD_BUILD_TAG_PREFIX, so no build replaces an image the stack runs.
 
@@ -28,7 +37,10 @@ the environment:
     DOCKER_GUARD_EXEC              "1": exec into its own containers
     DOCKER_GUARD_BUILD_TAG_PREFIX  set: image builds, tags under this prefix
     DOCKER_GUARD_SCRATCH_VOLUMES   comma-separated named volumes made anonymous
-    DOCKER_GUARD_RESERVED_NAMES    comma-separated names no container or alias takes
+    DOCKER_GUARD_RESERVED_NAMES    comma-separated names no container, alias or
+                                   hostname takes
+    DOCKER_GUARD_VOLUME_SCOPE      regex: the scope of a container's name (its
+                                   leading match); named volumes of that scope only
     DOCKER_GUARD_SOCKET            the Docker socket (/var/run/docker.sock)
     DOCKER_GUARD_PORT              listening port (2375)
 """
@@ -51,6 +63,8 @@ from urllib.parse import parse_qsl, quote, urlencode
 LABEL = "org.naas.abi.docker-guard"
 MAX_HEAD = 64 * 1024
 MAX_JSON_BODY = 4 * 1024 * 1024
+# The guard's own calls to the daemon (inspect, create).
+CALL_TIMEOUT = 60.0
 COPY_CHUNK = 64 * 1024
 
 # -- Container create: what a host setting may hold ---------------------------
@@ -244,8 +258,10 @@ class Upstream:
         return sock
 
     def call(self, method: str, path: str, body: Any = None) -> tuple[int, Any]:
-        connection = http.client.HTTPConnection("docker", timeout=60)
-        connection.sock = self.connect()
+        connection = http.client.HTTPConnection("docker", timeout=CALL_TIMEOUT)
+        sock = self.connect()
+        sock.settimeout(CALL_TIMEOUT)
+        connection.sock = sock
         try:
             payload = None if body is None else json.dumps(body).encode()
             headers = {"Content-Type": "application/json"} if payload else {}
@@ -294,6 +310,8 @@ class Decision:
     query: list[tuple[str, str]]
     body: bytes | None = None
     hijack: bool = False
+    # Answered by the guard itself, the daemon not asked again: (status, JSON).
+    reply: tuple[int, Any] | None = None
 
     @property
     def target(self) -> str:
@@ -316,6 +334,7 @@ class Policy:
     build_tag_prefix: str | None = None
     scratch_volumes: frozenset[str] = frozenset()
     reserved_names: frozenset[str] = frozenset()
+    volume_scope: re.Pattern[str] | None = None
     routes: list[Route] = field(default_factory=list)
 
     @classmethod
@@ -343,6 +362,11 @@ class Policy:
                 v.strip().lower()
                 for v in env.get("DOCKER_GUARD_RESERVED_NAMES", "").split(",")
                 if v.strip()
+            ),
+            volume_scope=(
+                re.compile(env["DOCKER_GUARD_VOLUME_SCOPE"])
+                if env.get("DOCKER_GUARD_VOLUME_SCOPE", "").strip()
+                else None
             ),
         )
 
@@ -373,7 +397,7 @@ class Policy:
             self._start_container,
             reads_body=True,
         )
-        route("POST", f"/containers/{ident}/attach", self._attach)
+        route("POST", f"/containers/{ident}/attach", self._attach, reads_body=True)
         for action in ("logs", "top", "stats", "changes"):
             route("GET", f"/containers/{ident}/{action}", self._own_container)
         for method in ("GET", "HEAD", "PUT"):
@@ -390,7 +414,7 @@ class Policy:
         route("DELETE", f"/images/{image}", self._remove_image)
         route("POST", "/build", self._build)
         route("GET", "/networks", self._pass)
-        route("GET", f"/networks/{ident}", self._pass)
+        route("GET", f"/networks/{ident}", self._own_network)
         route("POST", f"/networks/{ident}/connect", self._connect, reads_body=True)
         route(
             "POST", f"/networks/{ident}/disconnect", self._disconnect, reads_body=True
@@ -414,7 +438,12 @@ class Policy:
     def decide(self, request: Request, upstream: Upstream) -> Decision:
         route, found = self.match(request.method, request.path)
         request.found = found
-        return route.handler(request, upstream, **found.groupdict())
+        try:
+            return route.handler(request, upstream, **found.groupdict())
+        except (TypeError, AttributeError, ValueError, KeyError) as error:
+            # A field of the wrong type (Mounts: 5): refused, not a dropped
+            # connection.
+            raise Denied(f"malformed request: {error}") from error
 
     def _forward(self, request: Request, path: str | None = None, **kwargs) -> Decision:
         return Decision(
@@ -450,19 +479,49 @@ class Policy:
             raise Denied(f"volume {name} could not be inspected")
         return self._owned(data.get("Labels"))
 
-    def _claim_volume(self, upstream: Upstream, name: str) -> None:
-        """A named volume a container mounts: this guard's, or made now."""
+    def _claim_volume(
+        self, upstream: Upstream, name: str, scope: str | None = None
+    ) -> None:
+        """A named volume a container mounts: this guard's, or made now. With a
+        volume scope, of the container's own scope (a CI task's)."""
         if not VOLUME_NAME.match(name):
             raise Denied(f"{name!r} is not a volume name")
+        if self.volume_scope is not None and (
+            scope is None or self._scope(name) != scope
+        ):
+            raise Denied(f"volume {name} is not of this container's task")
         owned = self._volume_owned(upstream, name)
         if owned is False:
             raise Denied(f"volume {name} is not one of this guard's")
         if owned is None:
-            status, _ = upstream.call(
-                "POST", "/volumes/create", {"Name": name, "Labels": {LABEL: self.name}}
-            )
-            if status not in (200, 201):
-                raise Denied(f"volume {name} could not be created")
+            self._make_volume(upstream, {"Name": name, "Labels": {LABEL: self.name}})
+
+    def _make_volume(self, upstream: Upstream, body: dict[str, Any]) -> Any:
+        """Create a volume and check what Docker made: a create of a name that
+        exists (another guard made it meanwhile) answers with that volume."""
+        status, made = upstream.call("POST", "/volumes/create", body)
+        if status not in (200, 201) or not isinstance(made, dict):
+            raise Denied(f"volume {body.get('Name')} could not be created")
+        if not self._owned(made.get("Labels")):
+            raise Denied(f"volume {made.get('Name')} is not one of this guard's")
+        return made
+
+    def _shared_network(self, upstream: Upstream, mode: str, scope: str | None) -> str:
+        """container:<ref>, another container's network namespace: act runs a
+        Docker action's step in its job's. Only a container this guard made,
+        of the same task (CI); checked again at start."""
+        data = self._inspect_own(upstream, mode.split(":", 1)[1])
+        if self.volume_scope is not None and (
+            scope is None or self._scope(str(data.get("Name", "")).lstrip("/")) != scope
+        ):
+            raise Denied(f"network {mode!r} is not of this container's task")
+        return f"container:{data['Id']}"
+
+    def _scope(self, name: str) -> str | None:
+        if self.volume_scope is None:
+            return None
+        found = self.volume_scope.match(name)
+        return found.group(0) if found else None
 
     def _network(self, upstream: Upstream, ref: str) -> str:
         """The name of an allowed network ``ref`` names (a name or an id)."""
@@ -480,6 +539,15 @@ class Policy:
 
     def _pass(self, request: Request, upstream: Upstream, **_: str) -> Decision:
         return self._forward(request)
+
+    def _own_network(self, request: Request, upstream: Upstream, id: str) -> Decision:
+        """A network's inspection lists its containers: the guard's networks
+        only."""
+        try:
+            name = self._network(upstream, id)
+        except Denied as error:
+            raise NotFound(f"network {id} not found") from error
+        return self._forward(request, _with_id(request, name))
 
     def _list_own(self, request: Request, upstream: Upstream) -> Decision:
         """List only what this guard made: its label joins the filters."""
@@ -517,13 +585,30 @@ class Policy:
         Docker provider creates, disconnects the bridge, then connects)."""
         if not _empty(_load_json(request.body or b"")):
             raise Denied("a container is started without settings")
+        for key, _ in request.query:
+            if key not in ("detachKeys", "t", "signal"):
+                raise Denied(f"start option {key} is not allowed")
         data = self._inspect_own(upstream, id)
-        networks = set(
-            ((data.get("NetworkSettings") or {}).get("Networks") or {}).keys()
-        )
         mode = str((data.get("HostConfig") or {}).get("NetworkMode") or "")
-        if mode in ("host", "none") or mode.startswith("container:"):
+        if mode.startswith("container:"):
+            # The namespace it shares: one of this guard's containers, on its
+            # networks only.
+            shared = self._inspect_own(upstream, mode.split(":", 1)[1])
+            networks = set(
+                ((shared.get("NetworkSettings") or {}).get("Networks") or {}).keys()
+            )
+        else:
+            networks = set(
+                ((data.get("NetworkSettings") or {}).get("Networks") or {}).keys()
+            )
+        if mode in ("host", "none"):
             raise Denied(f"container {id} is on network {mode}")
+        # Its labels as the daemon made them, its image's included.
+        for key, value in ((data.get("Config") or {}).get("Labels") or {}).items():
+            if key == LABEL or (key == "traefik.enable" and value == "false"):
+                continue
+            if str(key).lower().startswith(LABEL_PREFIXES_DENIED):
+                raise Denied(f"container {id} carries the label {key}")
         if not networks or not networks <= self.networks:
             raise Denied(
                 f"container {id} is on {sorted(networks)}, not only {sorted(self.networks)}"
@@ -531,7 +616,10 @@ class Policy:
         return self._forward(request, _with_id(request, str(data["Id"])), body=b"")
 
     def _attach(self, request: Request, upstream: Upstream, id: str) -> Decision:
+        if request.body:
+            raise Denied("an attach takes no body")
         decision = self._own_container(request, upstream, id)
+        decision.body = b""
         decision.hijack = True
         return decision
 
@@ -540,6 +628,19 @@ class Policy:
         top = _canonical(
             body, CONFIG_FIELDS | {"HostConfig", "NetworkingConfig"}, "body"
         )
+        # Every DNS name the container takes on its network: its name, its
+        # hostname (Docker 25+ resolves it too), aliases below.
+        names = [name.lstrip("/") for name in request.query_values("name")]
+        for name in names:
+            self._check_name(name)
+        hostname = str(top.get("Hostname") or "")
+        domain = str(top.get("Domainname") or "")
+        for name in (hostname, domain, f"{hostname}.{domain}" if domain else ""):
+            if name:
+                self._check_name(name)
+        if top.get("MacAddress"):
+            raise Denied("a fixed MAC address is not allowed")
+        self._check_image(upstream, str(top.get("Image") or ""))
         host = _canonical(
             top.pop("HostConfig", None),
             HOST_FIELDS_FREE | HOST_FIELDS_CHECKED | _HOST_FIELDS_EMPTY,
@@ -549,7 +650,9 @@ class Policy:
             if name in host and not _empty(host[name]):
                 raise Denied(f"HostConfig.{name} is not allowed")
             host.pop(name, None)
-        self._check_host_config(host, upstream)
+        self._check_host_config(
+            host, upstream, self._scope(names[0]) if names else None
+        )
         networking = _canonical(
             top.pop("NetworkingConfig", None), {"EndpointsConfig"}, "NetworkingConfig"
         )
@@ -564,8 +667,6 @@ class Policy:
             host["NetworkMode"] = next(iter(checked_endpoints))
         # Without one, the daemon's default bridge: the container must leave it
         # for one of this guard's networks before it starts.
-        for name in request.query_values("name"):
-            self._check_name(name.lstrip("/"))
         labels = top.get("Labels") or {}
         if not isinstance(labels, dict):
             raise Denied("Labels is not an object")
@@ -579,6 +680,22 @@ class Policy:
         if checked_endpoints:
             top["NetworkingConfig"] = {"EndpointsConfig": checked_endpoints}
         return self._forward(request, body=json.dumps(top).encode())
+
+    def _check_image(self, upstream: Upstream, image: str) -> None:
+        """An image's labels carry over to its container (a Compose service
+        label would make a job pass for a stack service). Checked here, and the
+        container's own labels again at start, whatever image the daemon used:
+        the image keeps its name, which Terraform reads back."""
+        if not image:
+            raise Denied("a container names its image")
+        status, data = upstream.call("GET", f"/images/{quote(image, safe='')}/json")
+        if status == 404:
+            raise NotFound(f"No such image: {image}")
+        if status != 200 or not isinstance(data, dict) or not data.get("Id"):
+            raise Denied(f"image {image} could not be inspected")
+        for key in (data.get("Config") or {}).get("Labels") or {}:
+            if str(key).lower().startswith(LABEL_PREFIXES_DENIED):
+                raise Denied(f"image {image} carries the label {key}")
 
     def _check_name(self, name: str) -> None:
         """A container name or network alias is a DNS name on the network: none
@@ -603,6 +720,18 @@ class Policy:
             "GwPriority",
         }
         checked = _canonical(settings, known, "EndpointConfig")
+        # A chosen address on the shared bridge could take a neighbour's.
+        for name in ("MacAddress", "IPAddress", "GlobalIPv6Address"):
+            if checked.get(name):
+                raise Denied(f"a fixed {name} address is not allowed")
+        ipam = _canonical(
+            checked.get("IPAMConfig"),
+            {"IPv4Address", "IPv6Address", "LinkLocalIPs"},
+            "IPAMConfig",
+        )
+        if not _empty(ipam):
+            raise Denied("a fixed IPAM address is not allowed")
+        checked.pop("IPAMConfig", None)
         aliases = checked.get("Aliases") or []
         if not isinstance(aliases, list):
             raise Denied("EndpointConfig.Aliases is not a list")
@@ -610,13 +739,36 @@ class Policy:
             self._check_name(str(alias))
         return checked
 
-    def _check_host_config(self, host: dict[str, Any], upstream: Upstream) -> None:
+    def _check_host_config(
+        self, host: dict[str, Any], upstream: Upstream, scope: str | None = None
+    ) -> None:
+        cap_drop = host.get("CapDrop") or []
+        if not isinstance(cap_drop, list):
+            raise Denied("HostConfig.CapDrop is not a list")
+        # No raw sockets: no ARP or forged packets on the shared bridge. Docker
+        # reads NET_RAW, CAP_NET_RAW (Terraform's spelling) and ALL alike.
+        dropped = {str(c).upper().removeprefix("CAP_") for c in cap_drop}
+        host["CapDrop"] = [str(c) for c in cap_drop] + (
+            [] if dropped & {"NET_RAW", "ALL"} else ["NET_RAW"]
+        )
         network = host.pop("NetworkMode", None) or None
-        if network not in (None, "default", "bridge"):
+        if isinstance(network, str) and network.startswith("container:"):
+            host["NetworkMode"] = self._shared_network(upstream, network, scope)
+        elif network not in (None, "default", "bridge"):
             host["NetworkMode"] = self._network(upstream, str(network))
-        mounts = list(host.get("Mounts") or [])
+        mounts = host.get("Mounts") or []
+        bind_list = host.get("Binds") or []
+        security = host.get("SecurityOpt") or []
+        for name, value in (
+            ("Mounts", mounts),
+            ("Binds", bind_list),
+            ("SecurityOpt", security),
+        ):
+            if not isinstance(value, list):
+                raise Denied(f"HostConfig.{name} is not a list")
+        mounts = list(mounts)
         binds = []
-        for bind in host.get("Binds") or []:
+        for bind in bind_list:
             source, _, rest = str(bind).partition(":")
             if not rest:
                 raise Denied(f"bind {bind!r} has no target")
@@ -630,10 +782,10 @@ class Policy:
                 or not VOLUME_NAME.match(source)
             ):
                 raise Denied(f"bind {bind!r}: a host path is not allowed")
-            self._claim_volume(upstream, source)
+            self._claim_volume(upstream, source, scope)
             binds.append(bind)
         host["Binds"] = binds
-        host["Mounts"] = [self._check_mount(mount, upstream) for mount in mounts]
+        host["Mounts"] = [self._check_mount(mount, upstream, scope) for mount in mounts]
         log = _canonical(host.get("LogConfig"), {"Type", "Config"}, "LogConfig")
         if (log.get("Type") or "") not in LOG_DRIVERS:
             raise Denied(f"log driver {log.get('Type')!r} is not allowed")
@@ -661,7 +813,9 @@ class Policy:
                 raise Denied(f"HostConfig.{name} is not allowed")
             host.pop(name, None)
 
-    def _check_mount(self, mount: Any, upstream: Upstream) -> dict[str, Any]:
+    def _check_mount(
+        self, mount: Any, upstream: Upstream, scope: str | None = None
+    ) -> dict[str, Any]:
         known = {
             "Type",
             "Source",
@@ -688,7 +842,7 @@ class Policy:
         if source in self.scratch_volumes:
             checked["Source"] = ""
         elif source:
-            self._claim_volume(upstream, source)
+            self._claim_volume(upstream, str(source), scope)
         return checked
 
     def _create_exec(self, request: Request, upstream: Upstream, id: str) -> Decision:
@@ -783,8 +937,23 @@ class Policy:
             "networkmode",
             "squash",
         }
+        # Older Docker clients (act_runner's, v25) send these on every build,
+        # empty: allowed empty only.
+        empty_only = {
+            "cgroupparent": ("",),
+            "securityopt": ("",),
+            "extrahosts": ("", "null"),
+            "isolation": ("", "default"),
+            "outputs": ("", "null"),
+            "session": ("",),
+            "remote": ("",),
+        }
+        free |= {"cpusetmems", "ulimits", "buildid"}
         for key, value in request.query:
-            if key not in free:
+            if key in empty_only:
+                if value not in empty_only[key]:
+                    raise Denied(f"build option {key} is not allowed")
+            elif key not in free:
                 raise Denied(f"build option {key} is not allowed")
         if any(
             v not in ("", "default", "bridge")
@@ -836,7 +1005,8 @@ class Policy:
         if name and self._volume_owned(upstream, str(name)) is False:
             raise Denied(f"volume {name} is not one of this guard's")
         body["Labels"] = {**labels, LABEL: self.name}
-        return self._forward(request, body=json.dumps(body).encode())
+        made = self._make_volume(upstream, body)
+        return Decision(path="", query=[], reply=(201, made))
 
     def _own_volume(self, request: Request, upstream: Upstream, id: str) -> Decision:
         if not self._volume_owned(upstream, id):
@@ -1117,11 +1287,15 @@ def _send_request(
     daemon: socket.socket, head: Head, decision: Decision, body: Body
 ) -> None:
     lines = [f"{head.method} {decision.target} HTTP/1.1", "Host: docker"]
+    # A body the guard re-serialized is JSON, whatever the client said it was.
+    dropped = HOP_HEADERS | ({"content-type"} if decision.body is not None else set())
     lines += [
         f"{name}: {value}"
         for name, value in head.headers
-        if name.lower() not in HOP_HEADERS
+        if name.lower() not in dropped
     ]
+    if decision.body is not None:
+        lines.append("Content-Type: application/json")
     # One request per connection: the daemon closes after its answer, or
     # hands the connection to the process (attach, exec).
     lines += (
@@ -1144,6 +1318,50 @@ def _send_request(
         daemon.sendall(("\r\n".join(lines) + "\r\n\r\n").encode())
         for chunk in body.chunks():
             daemon.sendall(chunk)
+
+
+def _send_reply(sock: socket.socket, status: int, payload: Any) -> None:
+    text = json.dumps(payload).encode()
+    sock.sendall(
+        f"HTTP/1.1 {status} {'Created' if status == 201 else 'OK'}\r\n"
+        f"Content-Type: application/json\r\nContent-Length: {len(text)}\r\n"
+        "Connection: close\r\n\r\n".encode()
+        + text
+    )
+
+
+def _relay_upgrade(
+    client: socket.socket, reader: SocketReader, daemon: socket.socket
+) -> None:
+    """An upgrade route (attach, exec start). The client's bytes past the
+    request reach the daemon only once it has handed the connection to the
+    process (101): on an error answer the daemon keeps the connection and
+    would read them as a new, unchecked request."""
+    answer = SocketReader(daemon)
+    status_line = answer.readline(MAX_HEAD + 1)
+    head = [status_line]
+    while head[-1] not in (b"\r\n", b""):
+        head.append(answer.readline(MAX_HEAD + 1))
+        if sum(len(line) for line in head) > MAX_HEAD:
+            raise BadRequest("daemon answer head too large")
+    parts = status_line.split(b" ", 2)
+    upgraded = len(parts) >= 2 and parts[1] == b"101"
+    client.sendall(b"".join(head) + answer.buffered())
+    if not upgraded:
+        # Its answer, then nothing more: the daemon closes at our end of input.
+        try:
+            daemon.shutdown(socket.SHUT_WR)
+        except OSError:
+            pass
+        _pipe(daemon, client, False)
+        return
+    early = reader.buffered()
+    if early:
+        daemon.sendall(early)
+    inbound = threading.Thread(target=_pipe, args=(client, daemon, True), daemon=True)
+    inbound.start()
+    _pipe(daemon, client, True)
+    inbound.join(timeout=5)
 
 
 def serve_connection(
@@ -1181,21 +1399,15 @@ def serve_connection(
         except BadRequest as error:
             _send_error(client, 400, "Bad Request", str(error))
             return
+        if decision.reply is not None:
+            _send_reply(client, *decision.reply)
+            return
         client.settimeout(None)
         daemon = upstream.connect()
         try:
             _send_request(daemon, head, decision, body)
             if decision.hijack:
-                # Bytes the client sent past the request are the process's input.
-                early = reader.buffered()
-                if early:
-                    daemon.sendall(early)
-                inbound = threading.Thread(
-                    target=_pipe, args=(client, daemon, True), daemon=True
-                )
-                inbound.start()
-                _pipe(daemon, client, True)
-                inbound.join(timeout=5)
+                _relay_upgrade(client, reader, daemon)
             else:
                 threading.Thread(
                     target=_close_when_readable, args=(client, daemon), daemon=True

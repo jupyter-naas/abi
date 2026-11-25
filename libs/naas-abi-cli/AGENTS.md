@@ -342,15 +342,43 @@ Decision:
   else, which lets Terraform's Docker provider create on the default bridge and move
   the workspace before starting it. Field names are matched without case and repeated
   ones refused (Docker reads them case-insensitively), and the body forwarded is the
-  one checked. One request per connection: nothing past a request reaches the daemon
-  unchecked.
+  one checked, as `application/json`. A field of the wrong type is refused (403), not
+  a dropped connection.
+- One request per connection: nothing past a request reaches the daemon unchecked.
+  On an upgrade route (attach, exec start) the client's further bytes are the
+  process's input only once the daemon has answered `101`: on any other answer
+  (Docker keeps the connection open after an error) the guard relays it and closes
+  both sides. An attach takes no body.
+- No container takes a name, network alias, hostname or domain name listed in
+  `DOCKER_GUARD_RESERVED_NAMES` (Docker 25+ resolves a container's hostname on its
+  network): no job answers as `forgejo` to other repositories' checkouts, no
+  workspace as `coder`, `forgejo` or `abi`. Containers drop `NET_RAW` and take no
+  chosen MAC or IP address, so none ARP-spoofs a neighbour on the shared bridge.
+- Labels: a container gets no `traefik.*`, `com.docker.compose.*` or guard label,
+  from the request or from its image, and `traefik.enable=false` is forced. Its
+  effective labels (the image's included) are checked again before it starts or
+  restarts, so a tag moved after the check changes nothing. The image keeps its name:
+  Terraform reads it back and would replace the workspace at every build.
+- `coding-init` finds Coder and Forgejo by their Compose service label within its
+  own Compose project (`stack_container` in `bootstrap-coding.sh`), and on Dokploy its
+  stack network too, before it hands them the admin tokens.
 - The guard labels what it creates and acts only on that: other containers, volumes and
   exec sessions answer as missing (404), so the stack's containers cannot be read,
   exec'd into or removed, and its volumes not mounted. Lists are filtered to its label.
+- A named volume the guard makes is checked as Docker made it: a create of a name
+  that exists answers with that volume, so a volume another guard made meanwhile is
+  refused. CI (`DOCKER_GUARD_VOLUME_SCOPE`, `^GITEA-ACTIONS-TASK-<id>-`): a container
+  mounts the named volumes of its own task only, and shares the network namespace
+  (`container:<id>`, how act runs a Docker action's step) of its own task's
+  containers only. act_runner names a job's containers and volumes after the task.
+- `GET /networks/<id>` answers for the guard's networks only; start and restart take
+  `detachKeys`, `t` and `signal` and no checkpoint.
 - CI only: exec into its own containers (act runs steps that way, never privileged),
-  builds tagged `act-*` with the classic builder and no remote context or host network,
-  so no build replaces an image the stack runs; the shared `act-toolcache` volume
-  becomes each job container's own; `force_rebuild: true`, so no job reuses a Docker
+  builds tagged `act-*` with the classic builder and no remote context, host network,
+  cgroup parent, security option, isolation, session or outputs (the empty values
+  act_runner's Docker client v25 sends on every build pass), so no build replaces an
+  image the stack runs; the shared `act-toolcache` volume becomes each job
+  container's own; `force_rebuild: true`, so no job reuses a Docker
   action image another repository built. act_runner is pinned (0.6.1 by digest), whose
   `actions/cache` server scopes entries to their repository. The runner is registered
   for the coding organization only, never instance-wide.
@@ -361,6 +389,12 @@ Consequences:
 - A workflow whose job or service container asks for host access (`--privileged`,
   `--cap-add`, `--pid=host`, `-v /x:/y`, `ports:`) fails at container creation with
   the guard's reason. Reach a service container by its name instead of a published port.
+- Jobs and workspaces have no raw sockets (`tcpdump` fails; `ping` works through
+  ICMP sockets). The workspace templates declare `capabilities { drop =
+  ["CAP_NET_RAW"] }`, spelled as Docker reports it, so Terraform plans no change.
+  A workspace named `coder`, `forgejo` or `abi` is refused.
+- The CI task scope relies on act_runner's container names (`GITEA-ACTIONS-TASK-<id>`
+  prefix); a runner that names them otherwise mounts no named volume.
 - The guard does not make an unprivileged container a sandbox against a kernel
   exploit: jobs still share the host's kernel. Untrusted CI at scale belongs on a
   separate VM or daemon (`DOCKER_HOST` of `ci-docker` can point there).
@@ -372,7 +406,9 @@ Consequences:
   on a Unix socket), `deploy/coding_stack_test.py` (every stack's socket holders, the
   guards' settings, the repository stack), and `deploy/docker_guard_e2e_test.py`
   (`ABI_DOCKER_GUARD_E2E=1`: the pushed escape reads the host on the raw socket, is
-  refused through the guard, and a plain job with a service still runs).
+  refused through the guard; a plain job with a service and a job with a local
+  Dockerfile action still run; requests riding a refused attach or exec start never
+  reach the daemon).
 
 ## Decision: the platform administrator and the tailnet
 

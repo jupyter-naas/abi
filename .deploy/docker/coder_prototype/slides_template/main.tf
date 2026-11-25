@@ -293,6 +293,13 @@ resource "docker_container" "workspace" {
   hostname = data.coder_workspace.me.name
   entrypoint = ["sh", "-c", coder_agent.main.init_script]
   env = ["CODER_AGENT_TOKEN=${coder_agent.main.token}"]
+  # No raw sockets (no ARP or forged packets on the shared coding network).
+  # The stack's Docker guard drops NET_RAW whatever the template says:
+  # declared here, spelled as Docker reports it, so Terraform's plan matches
+  # the container it reads back.
+  capabilities {
+    drop = ["CAP_NET_RAW"]
+  }
   # Attach to the coding network (when set): Forgejo (git clone/push), coderd
   # and the API by their service names, and none of the stack's data services.
   # The workspace trusts the system's CA store only.
