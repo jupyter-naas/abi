@@ -100,7 +100,11 @@ This file covers `services/oidc/` (the sign-in and the session) and `services/au
   `*.coder.<web host>`) cannot plant one in its place; the bare `nexus_session` such an origin
   can still set with `Domain=<parent>` is never read where the prefixed one is used. The
   `Cookie` header is parsed leniently (`cookie_values`: a malformed pair is skipped, never the
-  end of the header), and a request carrying the session cookie twice names nobody.
+  end of the header), and a request carrying the session cookie twice names nobody. Only space
+  and tab are trimmed around a name, and a name must be exactly ours: Starlette decodes the
+  header as Latin-1, and Chrome keeps `\xa0__Host-nexus_session` (or `\x85…`) as an ordinary
+  cookie a sibling may set with `Domain=`, which `str.strip()` read as ours (#906 security review).
+  Such a look-alike is ignored, not counted as a duplicate, so planting one signs nobody out.
   Sessions of before the rename (cookie `nexus_session` on a Secure deployment) end: people
   sign in again once.
 - **The provider vouches for the user again** at `refresh_at`: at most 10 minutes after each

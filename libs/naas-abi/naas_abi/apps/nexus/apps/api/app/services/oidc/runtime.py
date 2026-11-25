@@ -6,6 +6,7 @@ with ``configure``.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import timedelta
@@ -43,6 +44,9 @@ BINDING_COOKIE = "nexus_oidc_binding"
 # subdomain) can set one in its place (#904 A3).
 HOST_PREFIX = "__Host-"
 _LOCAL_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
+# Around a cookie pair, only what HTTP allows (space, tab); a name is visible ASCII.
+_OWS = " \t"
+_TOKEN_NAME = re.compile(r"[\x21-\x7e]+")
 _SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 # What a request is for, as the browser states it (``Sec-Fetch-Dest``): a page
 # or a frame showing an API response. The cookie never authenticates one: a link
@@ -140,12 +144,19 @@ class CookieAuth:
 def cookie_values(raw: str | None, name: str) -> list[str]:
     """Every value of the cookie ``name`` in a ``Cookie`` header, in order. Lenient:
     a malformed pair (no ``=``, a stray quote) is skipped, never the end of the
-    header, so a junk cookie set before the real one hides nothing (#904 A3)."""
+    header, so a junk cookie set before the real one hides nothing (#904 A3).
+
+    Only space and tab are trimmed around a name (RFC 6265's OWS), and a name with a
+    byte outside a token's ``0x21-0x7E`` is no cookie of ours: Starlette decodes the
+    header as Latin-1, and ``str.strip()`` would turn a cookie a browser keeps as
+    ``\xa0__Host-nexus_session`` (an ordinary name, so a sibling subdomain may set it
+    with ``Domain=``) into ``__Host-nexus_session`` (#906 security review)."""
     found: list[str] = []
     for pair in (raw or "").split(";"):
         key, separator, value = pair.partition("=")
-        if separator and key.strip() == name:
-            found.append(value.strip())
+        key = key.strip(_OWS)
+        if separator and key == name and _TOKEN_NAME.fullmatch(key):
+            found.append(value.strip(_OWS))
     return found
 
 
