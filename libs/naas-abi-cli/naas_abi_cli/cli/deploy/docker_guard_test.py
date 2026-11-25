@@ -19,7 +19,7 @@ import tempfile
 import threading
 from pathlib import Path
 from typing import Any
-from urllib.parse import parse_qsl, unquote
+from urllib.parse import parse_qsl, quote, unquote
 
 import pytest
 
@@ -57,12 +57,15 @@ class FakeDaemon:
         self.execs: dict[str, str] = {}
         self.created_volumes: list[dict[str, Any]] = []
         # Image name -> its labels; any other image exists, unlabelled.
-        self.image_labels: dict[str, dict[str, str]] = {}
+        self.image_labels: dict[str, dict[str, str] | None] = {}
         self.missing_images: set[str] = set()
         # Labels the image the daemon resolves at create carries, beyond what
         # the guard inspected (a tag moved, another platform's variant).
         self.labels_at_create: dict[str, str] = {}
         self.created: list[dict[str, Any]] = []
+        self.image_swap: dict[str, dict[str, str]] = {}
+        self.images_by_id: dict[str, dict[str, str]] = {}
+        self.inspect_fails = False
         self.removed: list[str] = []
         # Volume name -> labels of a volume another guard makes between this
         # guard's inspect and its create (Docker answers 201 with it).
@@ -96,9 +99,20 @@ class FakeDaemon:
             # The daemon merges the image's labels into the container's.
             name = dict(parse_qsl(query)).get("name", f"anon{len(self.created)}")
             self.created.append(body)
-            image_labels = self.image_labels.get(body.get("Image"), {}) or {}
-            image_labels = {**image_labels, **self.labels_at_create}
+            # It resolves the image again: a tag another job moved since the
+            # guard checked it gives another image (image_swap).
+            image = body.get("Image")
+            image_labels = self.image_swap.get(image, self.image_labels.get(image))
+            image_labels = {**(image_labels or {}), **self.labels_at_create}
+            image_id = (
+                "sha256:"
+                + hashlib.sha256(
+                    (image + json.dumps(image_labels, sort_keys=True)).encode()
+                ).hexdigest()
+            )
+            self.images_by_id[image_id] = image_labels
             full = self.add_container(name, owner=None)
+            self.containers[name]["Image"] = image_id
             self.containers[name]["Config"]["Labels"] = {
                 **image_labels,
                 **(body.get("Labels") or {}),
@@ -110,12 +124,19 @@ class FakeDaemon:
             for key in [k for k, v in self.containers.items() if v is found]:
                 del self.containers[key]
             return 204, None
+        if parts[0] == "containers" and method == "GET" and self.inspect_fails:
+            return 500, {"message": "daemon error"}
         if parts[0] == "containers" and method == "GET":
             found = self.containers.get(parts[1])
             return (200, found) if found else (404, {"message": "no such container"})
         if parts[0] == "volumes" and method == "GET":
             found = self.volumes.get(parts[1])
             return (200, found) if found else (404, {"message": "no such volume"})
+        if parts[0] == "images" and method == "GET" and parts[1] in self.images_by_id:
+            return 200, {
+                "Id": parts[1],
+                "Config": {"Labels": self.images_by_id[parts[1]]},
+            }
         if parts[0] == "images" and method == "GET":
             name = parts[1]
             if name in self.missing_images:
@@ -1632,3 +1653,132 @@ def test_deeply_nested_json_is_refused() -> None:
             f"/containers/create?name={JOB}",
             b"[" * 200_000 + b"]" * 200_000,
         )
+
+
+# -- Security review --------------------------------------------------------------
+
+
+def test_another_stacks_guard_owns_nothing_here() -> None:
+    """Two stacks on one Docker host: each guard's name is its stack's, and a
+    container or volume of the other's answers as missing and is not mounted."""
+    acme = guard.Policy(name="acme-coder", networks=frozenset({"acme_coding"}))
+    daemon = FakeDaemon()
+    daemon.add_container("coder-bob-ws", owner="beta-coder", networks=("beta_coding",))
+    daemon.add_container("coder-old-ws", owner="coder", networks=("acme_coding",))
+    daemon.volumes["coder-bob-home"] = {
+        "Name": "coder-bob-home",
+        "Labels": {LABEL: "beta-coder"},
+    }
+    for ws in ("coder-bob-ws", "coder-old-ws"):
+        for method, path in (
+            ("GET", f"/containers/{ws}/json"),
+            ("GET", f"/containers/{ws}/archive?path=/home/coder"),
+            ("PUT", f"/containers/{ws}/archive?path=/home/coder"),
+            ("POST", f"/containers/{ws}/stop"),
+            ("DELETE", f"/containers/{ws}?force=1"),
+        ):
+            with pytest.raises(guard.NotFound):
+                _decide(acme, daemon, method, path)
+    with pytest.raises(guard.NotFound):
+        _decide(acme, daemon, "GET", "/volumes/coder-bob-home")
+    with pytest.raises(guard.Denied, match="not one of this guard's"):
+        _decide(
+            acme,
+            daemon,
+            "POST",
+            "/containers/create?name=spy",
+            {
+                "Image": "alpine",
+                "HostConfig": {
+                    "NetworkMode": "acme_coding",
+                    "Binds": ["coder-bob-home:/loot"],
+                },
+            },
+        )
+    listed = _decide(acme, daemon, "GET", "/containers/json?all=1")
+    assert json.loads(dict(listed.query)["filters"]) == {
+        "label": {f"{LABEL}=acme-coder": True}
+    }
+
+
+ACTION_IMAGE = "act-hello-dockeraction:latest"
+
+
+def test_a_build_carries_the_guards_name() -> None:
+    """act names a Docker action's image after its path only: the same tag in
+    every repository and stack. The guard labels what it builds."""
+    decision = _decide(
+        ci_policy(), FakeDaemon(), "POST", "/v1.44/build?" + GO_CLIENT_BUILD_QUERY
+    )
+    assert json.loads(dict(decision.query)["labels"]) == {LABEL: "ci"}
+    decision = _decide(
+        ci_policy(),
+        FakeDaemon(),
+        "POST",
+        "/build?t=act-x:latest&labels=" + quote('{"maintainer": "me"}'),
+    )
+    assert json.loads(dict(decision.query)["labels"]) == {
+        "maintainer": "me",
+        LABEL: "ci",
+    }
+    for labels in ({LABEL: "other-ci"}, {"com.docker.compose.service": "coder"}):
+        with pytest.raises(guard.Denied, match="label"):
+            _decide(
+                ci_policy(),
+                FakeDaemon(),
+                "POST",
+                "/build?t=act-x:latest&labels=" + quote(json.dumps(labels)),
+            )
+
+
+def test_a_docker_action_runs_the_image_this_guard_built() -> None:
+    daemon = FakeDaemon()
+    daemon.image_labels[ACTION_IMAGE] = {LABEL: "ci"}
+    _decide(
+        ci_policy(),
+        daemon,
+        "POST",
+        f"/containers/create?name={STEP}",
+        _create(Image=ACTION_IMAGE),
+    )
+    # Not built here (another stack's guard, or pulled): refused up front.
+    for labels in ({LABEL: "beta-ci"}, None):
+        daemon = FakeDaemon()
+        daemon.image_labels[ACTION_IMAGE] = labels
+        with pytest.raises(guard.Denied, match="image"):
+            _decide(
+                ci_policy(),
+                daemon,
+                "POST",
+                f"/containers/create?name={STEP}",
+                _create(Image=ACTION_IMAGE),
+            )
+
+
+def test_an_action_image_retagged_meanwhile_is_removed() -> None:
+    """Another job re-tags act-<name>-dockeraction between the guard's check
+    and the daemon's create: the container runs the image it got, by id, and
+    that image must be this guard's."""
+    daemon = FakeDaemon()
+    daemon.image_labels[ACTION_IMAGE] = {LABEL: "ci"}
+    daemon.image_swap[ACTION_IMAGE] = {LABEL: "beta-ci"}
+    with pytest.raises(guard.Denied, match="image"):
+        _decide(
+            ci_policy(),
+            daemon,
+            "POST",
+            f"/containers/create?name={STEP}",
+            _create(Image=ACTION_IMAGE),
+        )
+    assert daemon.removed and STEP not in daemon.containers
+
+
+def test_a_container_the_guard_cannot_inspect_is_removed() -> None:
+    """Fail closed: a container made but not checked is not left behind."""
+    daemon = FakeDaemon()
+    daemon.inspect_fails = True
+    with pytest.raises(guard.Denied):
+        _decide(
+            ci_policy(), daemon, "POST", f"/containers/create?name={JOB}", _create()
+        )
+    assert daemon.removed

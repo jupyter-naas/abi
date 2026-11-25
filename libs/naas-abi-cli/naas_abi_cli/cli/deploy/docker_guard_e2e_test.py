@@ -231,6 +231,7 @@ def _run_workflow(
     workflow: str,
     guarded: bool,
     files: dict[str, str] | None = None,
+    rebuild: bool = True,
 ) -> str:
     """`act_runner exec` of one workflow: through the guard, or on the host's
     socket as the stack ran before it."""
@@ -257,6 +258,8 @@ def _run_workflow(
         "-v", f"{repo}:{repo}", "-w", str(repo), "--entrypoint", "act_runner",
         RUNNER_IMAGE, "exec", "-W", ".forgejo/workflows/", "-E", "push",
         "--container-daemon-socket", "-", "--network", stack["ci"],
+        # The runner's force_rebuild (act-runner-config.yaml).
+        *(["--rebuild"] if rebuild else []),
     )  # fmt: skip
     try:
         if guarded:
@@ -305,6 +308,19 @@ def test_through_the_guard_a_docker_action_builds_and_runs(
     assert "DOCKER-ACTION-RAN" in output, output[-3000:]
     assert "action.yml" in output
     assert "Job succeeded" in output
+    # The image carries the guard's name: another stack's guard (another name)
+    # would not run it, and this one runs no act-* image it did not build.
+    labels = json.loads(
+        _docker(
+            "image",
+            "inspect",
+            "act-hello-dockeraction:latest",
+            "--format",
+            "{{json .Config.Labels}}",
+        )
+    )
+    _docker("image", "rm", "act-hello-dockeraction:latest", check=False)
+    assert labels["org.naas.abi.docker-guard"] == stack["name"]
 
 
 def test_through_the_guard_no_request_rides_a_refused_upgrade(
@@ -329,3 +345,33 @@ def test_through_the_guard_no_request_rides_a_refused_upgrade(
         "ps", "-aq", "--filter", f"name={stack['name']}-smuggled", check=False
     ).split()
     assert smuggled == []
+
+
+def test_through_the_guard_an_action_image_another_stack_built_never_runs(
+    stack: dict[str, str], tmp_path: Path
+) -> None:
+    """act names the image after the action's path only, the same tag in every
+    stack on the host: one another stack's guard built (here, labelled with
+    another name) is refused, even when act reuses it without a rebuild."""
+    context = tmp_path / "ctx"
+    context.mkdir()
+    (context / "Dockerfile").write_text(
+        'FROM alpine:3.20\nENTRYPOINT ["sh", "-c", "echo FOREIGN-IMAGE-RAN"]\n'
+    )
+    _docker(
+        "build", "-q", "-t", "act-hello-dockeraction:latest",
+        "--label", "org.naas.abi.docker-guard=another-stack-ci", str(context),
+    )  # fmt: skip
+    try:
+        output = _run_workflow(
+            stack,
+            tmp_path,
+            DOCKER_ACTION,
+            guarded=True,
+            files=DOCKER_ACTION_FILES,
+            rebuild=False,
+        )
+    finally:
+        _docker("image", "rm", "act-hello-dockeraction:latest", check=False)
+    assert "FOREIGN-IMAGE-RAN" not in output.replace("echo FOREIGN-IMAGE-RAN", "")
+    assert re.search(r"docker-guard: image act-hello-dockeraction:latest", output)

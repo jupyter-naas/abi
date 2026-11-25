@@ -226,7 +226,9 @@ def test_coder_keeps_its_docker_access_narrow(local: dict, stack: str) -> None:
     # The guard creates workspaces on the coding network only, never
     # privileged or with a host path, and execs into nothing.
     guard = _environment(services["coder-docker"])
-    assert guard["DOCKER_GUARD_NAME"] == "coder"
+    assert guard["DOCKER_GUARD_NAME"] == (
+        "acme-coder" if stack == "local" else "${ABI_STACK_NAME}-coder"
+    )
     assert guard["DOCKER_GUARD_NETWORKS"] == (
         "${CODING_WORKSPACE_DOCKER_NETWORK:?run abi deploy local --coding}"
         if stack == "local"
@@ -299,7 +301,7 @@ def test_ci_jobs_reach_docker_only_through_their_guard(local: dict, stack: str) 
     assert _members(services, "ci-docker") == {"act-runner", "ci-docker"}
     guard = _environment(services["ci-docker"])
     assert guard == {
-        "DOCKER_GUARD_NAME": "ci",
+        "DOCKER_GUARD_NAME": "acme-ci" if stack == "local" else "${ABI_STACK_NAME}-ci",
         "DOCKER_GUARD_NETWORKS": "acme_ci"
         if stack == "local"
         else "${ABI_STACK_NAME}-ci",
@@ -317,10 +319,13 @@ def test_ci_jobs_reach_docker_only_through_their_guard(local: dict, stack: str) 
 
 
 def test_ci_jobs_rebuild_their_docker_actions(local: dict) -> None:
-    # An action image another repository built is never reused.
-    assert local["runner"]["container"]["force_rebuild"] is True
+    # An action image another repository built is never reused, and no other
+    # job of the stack runs meanwhile: act names the image after the action's
+    # path only, so a concurrent job could re-tag it between build and run.
     runner = yaml.safe_load(_dokploy()["configs"]["act_runner_config"]["content"])
-    assert runner["container"]["force_rebuild"] is True
+    for config in (local["runner"], runner):
+        assert config["container"]["force_rebuild"] is True
+        assert config["runner"]["capacity"] == 1
 
 
 def test_the_runner_takes_jobs_of_the_coding_organization_only(local: dict) -> None:
@@ -522,3 +527,40 @@ def test_the_bootstrap_finds_the_services_of_its_own_project(
         ["sh", "-c", script], env=env, capture_output=True, text=True, check=False
     )
     assert "found=\n" in result.stdout or result.stdout.strip() == "found="
+
+
+def test_each_stack_names_its_own_guards(tmp_path: Path) -> None:
+    """A guard acts on what carries its name: with one name for every stack,
+    one stack's Coder would read and write another stack's workspaces on the
+    same Docker host."""
+    names = {}
+    for project in ("acme", "beta"):
+        path = tmp_path / project
+        path.mkdir()
+        setup_local_deploy(
+            str(path), base_domain="localhost", include_coding=True, nats=True
+        )
+        services = yaml.safe_load((path / "docker-compose.yml").read_text())["services"]
+        names[project] = {
+            name: _environment(services[name])["DOCKER_GUARD_NAME"] for name in GUARDS
+        }
+    assert names["acme"] == {"coder-docker": "acme-coder", "ci-docker": "acme-ci"}
+    assert names["beta"] == {"coder-docker": "beta-coder", "ci-docker": "beta-ci"}
+    dokploy = _dokploy()["services"]
+    assert {
+        name: _environment(dokploy[name])["DOCKER_GUARD_NAME"] for name in GUARDS
+    } == {
+        "coder-docker": "${ABI_STACK_NAME}-coder",
+        "ci-docker": "${ABI_STACK_NAME}-ci",
+    }
+    for guard_names in (*names.values(),):
+        assert not set(guard_names.values()) & {"coder", "ci", ""}
+
+
+def test_a_stack_with_the_shared_guard_names_regenerates_first() -> None:
+    older = (
+        "services:\n  coder:\n    image: x\n  coder-owner:\n    image: x\n"
+        "  act-runner:\n    image: x\n  ci-docker:\n    environment:\n"
+        '      DOCKER_GUARD_NAME: "ci"\n'
+    )
+    assert any("guard" in line for line in outdated_stack(older))
