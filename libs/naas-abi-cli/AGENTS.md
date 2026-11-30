@@ -307,9 +307,10 @@ Decision:
 - The API believes `X-Forwarded-For` from the stack's proxy only, by name:
   `FORWARDED_ALLOW_IPS=${FORWARDED_ALLOW_IPS:-127.0.0.1,::1,caddy}` (local) and
   `...,dokploy-traefik` (Dokploy). Never a network: coding workspaces call `abi:9879`
-  on the `coding` network, and every Dokploy app shares `dokploy-network`. The
-  coding Docker guard reserves the name (`DOCKER_GUARD_RESERVED_NAMES`), so no
-  workspace answers for the proxy on the `coding` network.
+  on the networks the API shares with them (`coding` and each workspace's own), and
+  every Dokploy app shares `dokploy-network`. The coding Docker guard reserves the
+  name (`DOCKER_GUARD_RESERVED_NAMES`), so no workspace answers for the proxy on a
+  network the API is on.
 - `ABI_API_KEY` is generated, never written by hand: `ensure_api_key` (`abi dev up`,
   `abi stack start`, `abi deploy local`) replaces a missing, placeholder, short or
   retired value and leaves one line of it; `abi deploy dokploy` draws a new one for

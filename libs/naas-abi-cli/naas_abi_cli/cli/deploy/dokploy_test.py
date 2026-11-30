@@ -1021,7 +1021,7 @@ def test_the_api_believes_forwarded_addresses_from_dokploys_traefik_only(
     assert trusted == "${FORWARDED_ALLOW_IPS:-127.0.0.1,::1,dokploy-traefik}"
     default = trusted.split(":-", 1)[1].rstrip("}").split(",")
     assert not any("/" in entry or entry == "*" for entry in default)
-    # No workspace container answers for Traefik on the `coding` network,
+    # No workspace container answers for Traefik on a network of the API,
     # where the API resolves the name too.
     reserved = compose["services"]["coder-docker"]["environment"][
         "DOCKER_GUARD_RESERVED_NAMES"

@@ -873,7 +873,7 @@ def test_the_api_believes_forwarded_addresses_from_caddy_only(
     assert "caddy" in services
     assert "coding" not in services["caddy"]["networks"]
     if coding:
-        # No workspace container answers for Caddy on the `coding` network,
+        # No workspace container answers for Caddy on a network of the API,
         # where the API resolves the name too.
         reserved = services["coder-docker"]["environment"][
             "DOCKER_GUARD_RESERVED_NAMES"
