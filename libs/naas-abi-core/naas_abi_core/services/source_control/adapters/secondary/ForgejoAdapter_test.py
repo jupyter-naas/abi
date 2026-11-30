@@ -188,6 +188,7 @@ def test_mint_git_token_resets_password_then_basic_auths() -> None:
     session = FakeSession(
         [
             ("PATCH", "/admin/users/alice", FakeResponse(200, {})),
+            ("GET", "/users/alice/tokens", FakeResponse(200, [])),
             ("POST", "/users/alice/tokens", FakeResponse(201, {"sha1": "tok-xyz"})),
         ]
     )
@@ -836,3 +837,181 @@ def test_delete_repo_of_a_missing_repo_raises_repo_not_found() -> None:
 
     with pytest.raises(RepoNotFoundError):
         _adapter(session).delete_repo(repo_id="alice/gone")
+
+
+# -- forge access follows IAM (C4) and acts as the user (C5) ----------------------------
+
+
+def test_proposal_operations_are_made_as_the_actor_with_sudo() -> None:
+    session = FakeSession(
+        [
+            ("POST", "/pulls/7/reviews", FakeResponse(200, {"id": 1, "state": "APPROVED", "user": {"login": "bob"}})),
+            ("POST", "/pulls/7/merge", FakeResponse(200, {})),
+            ("POST", "/issues/7/comments", FakeResponse(201, {"id": 2, "body": "b", "user": {"login": "bob"}})),
+            ("POST", "/repos/abi/proj/pulls", FakeResponse(201, _PULL)),
+        ]
+    )
+    adapter = _adapter(session)
+    adapter.create_proposal(
+        repo_id="abi/proj",
+        title="t",
+        body="b",
+        source_branch="feature",
+        target_branch="main",
+        actor="bob",
+    )
+    adapter.add_comment(repo_id="abi/proj", number=7, body="b", actor="bob")
+    adapter.submit_review(repo_id="abi/proj", number=7, event="approve", actor="bob")
+    adapter.merge(repo_id="abi/proj", number=7, actor="bob")
+    writes = [c for c in session.calls if c["method"] == "POST"]
+    assert len(writes) == 4
+    for call in writes:
+        # The admin token authenticates; the forge acts as (and records) bob.
+        assert call["headers"]["Authorization"] == "token admin-token"
+        assert call["headers"]["Sudo"] == "bob"
+
+
+def test_without_an_actor_no_sudo_header_is_sent() -> None:
+    session = FakeSession([("POST", "/pulls/7/merge", FakeResponse(200, {}))])
+    _adapter(session).merge(repo_id="abi/proj", number=7)
+    (call,) = session.calls
+    assert "Sudo" not in call["headers"]
+
+
+def _token_names(session: FakeSession) -> list[str]:
+    return [c["url"].rsplit("/", 1)[-1] for c in session.calls if c["method"] == "DELETE"]
+
+
+def test_a_minted_token_names_its_expiry_and_expired_ones_are_deleted(monkeypatch) -> None:
+    import naas_abi_core.services.source_control.adapters.secondary.ForgejoAdapter as forgejo
+
+    monkeypatch.setattr(forgejo.time, "time", lambda: 1_000_000)
+    session = FakeSession(
+        [
+            ("PATCH", "/admin/users/alice", FakeResponse(200, {})),
+            (
+                "GET",
+                "/users/alice/tokens",
+                FakeResponse(
+                    200,
+                    [
+                        # Minted before tokens named their expiry: no end.
+                        {"id": 1, "name": "abi-alice-1a2b3c4d"},
+                        {"id": 2, "name": "abi-env-1-999999-0a0b0c0d"},
+                        {"id": 3, "name": "abi-env-1-1000500-0e0f0a0b"},
+                        {"id": 4, "name": "a-token-the-user-made"},
+                    ],
+                ),
+            ),
+            ("DELETE", "/users/alice/tokens/", FakeResponse(204)),
+            ("POST", "/users/alice/tokens", FakeResponse(201, {"sha1": "tok"})),
+        ]
+    )
+    adapter = ForgejoAdapter(
+        base_url="https://forge.example.com",
+        admin_token="admin-token",
+        session=session,
+        git_token_ttl_seconds=600,
+    )
+    assert adapter.mint_git_token(user_id="alice", label="laptop") == "tok"
+    assert _token_names(session) == ["1", "2"]
+    mint = session.find("POST", "/users/alice/tokens")
+    assert mint is not None
+    name = mint["json"]["name"]
+    assert name.startswith("abi-laptop-1000600-")
+    assert mint["json"]["scopes"] == ["write:repository"]
+    deletes = [c for c in session.calls if c["method"] == "DELETE"]
+    assert all(c["headers"]["Authorization"].startswith("Basic ") for c in deletes)
+
+
+def test_revoking_the_tokens_of_a_label_leaves_the_others() -> None:
+    session = FakeSession(
+        [
+            ("PATCH", "/admin/users/alice", FakeResponse(200, {})),
+            (
+                "GET",
+                "/users/alice/tokens",
+                FakeResponse(
+                    200,
+                    [
+                        {"id": 1, "name": "abi-env-1-9999999999-0a0b0c0d"},
+                        {"id": 2, "name": "abi-env-12-9999999999-0a0b0c0d"},
+                        {"id": 3, "name": "abi-laptop-9999999999-0a0b0c0d"},
+                        {"id": 4, "name": "a-token-the-user-made"},
+                    ],
+                ),
+            ),
+            ("DELETE", "/users/alice/tokens/", FakeResponse(204)),
+            # The user's binding, kept when the password is reset.
+            ("GET", "/api/v1/users/alice", FakeResponse(200, {"login": "alice", "login_name": "p-1"})),
+        ]
+    )
+    adapter = _adapter(session)
+    assert adapter.revoke_git_tokens(user_id="alice", label="env-1") == 1
+    reset = session.find("PATCH", "/admin/users/alice")
+    assert reset is not None and reset["json"]["login_name"] == "p-1"
+    assert _token_names(session) == ["1"]
+    session.calls.clear()
+    assert adapter.revoke_git_tokens(user_id="alice") == 3
+    assert _token_names(session) == ["1", "2", "3"]
+
+
+def test_remove_collaborator_deletes_and_tolerates_one_who_is_not() -> None:
+    session = FakeSession(
+        [("DELETE", "/repos/abi/proj/collaborators/alice", FakeResponse(204))]
+    )
+    adapter = _adapter(session)
+    adapter.remove_collaborator(repo_id="abi/proj", username="alice")
+    assert session.find("DELETE", "/collaborators/alice") is not None
+    # Not a collaborator (or already removed): nothing to do.
+    adapter.remove_collaborator(repo_id="abi/proj", username="bob")
+
+
+def test_list_user_repos_reads_them_as_the_user_and_skips_their_own() -> None:
+    page_one = [
+        {"full_name": f"abi/r{i}", "owner": {"login": "abi"}} for i in range(50)
+    ]
+    session = SequencingSession(
+        [
+            (
+                "GET",
+                "/user/repos",
+                [
+                    FakeResponse(200, page_one),
+                    FakeResponse(
+                        200,
+                        [
+                            {"full_name": "alice/own", "owner": {"login": "alice"}},
+                            {"full_name": "abi/last", "owner": {"login": "abi"}},
+                        ],
+                    ),
+                ],
+            )
+        ]
+    )
+    repos = _adapter(session).list_user_repos(username="alice")
+    assert repos[-1] == "abi/last" and len(repos) == 51
+    assert "alice/own" not in repos
+    assert all(c["headers"]["Sudo"] == "alice" for c in session.calls)
+
+
+def test_required_approvals_reads_the_rules_that_match_the_branch() -> None:
+    session = FakeSession(
+        [
+            (
+                "GET",
+                "/repos/abi/proj/branch_protections",
+                FakeResponse(
+                    200,
+                    [
+                        {"rule_name": "main", "required_approvals": 1},
+                        {"rule_name": "release/*", "required_approvals": 2},
+                    ],
+                ),
+            )
+        ]
+    )
+    adapter = _adapter(session)
+    assert adapter.required_approvals(repo_id="abi/proj", branch="main") == 1
+    assert adapter.required_approvals(repo_id="abi/proj", branch="release/1") == 2
+    assert adapter.required_approvals(repo_id="abi/proj", branch="dev") == 0
