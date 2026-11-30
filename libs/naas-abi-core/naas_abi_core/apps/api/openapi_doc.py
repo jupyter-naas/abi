@@ -15,7 +15,7 @@ This document describes the current version of the ABI API, which provides acces
     {
         "name": "Authentication",
         "description": """
-Authentication uses a Bearer token that can be provided either in the Authorization header (e.g. 'Authorization: Bearer `<token>`') or as a query parameter (e.g. '?token=`<token>`'). 
+Authentication uses a Bearer token in the Authorization header (e.g. 'Authorization: Bearer `<token>`'). A `?token=` query parameter is not accepted: a URL ends in access logs, browser history and Referer headers.
 The token must match the `ABI_API_KEY` environment variable.
 Contact your administrator to get the token.
 
@@ -31,17 +31,6 @@ headers = {
 }
 
 response = requests.post(url, headers=headers)
-print(response.json())
-```
-
-*Authentication with query parameter:*
-
-```python
-import requests
-
-url = "https://<your-registry-name>.default.space.naas.ai/agents/abi/completion?token=<token>"
-
-response = requests.post(url)
 print(response.json())
 ```
         """,

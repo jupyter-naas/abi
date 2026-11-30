@@ -289,6 +289,54 @@ Consequences:
 - Tests: `deploy/stack_access_test.py` renders every Compose file and runs the Fuseki,
   Redis and Qdrant start scripts.
 
+## Decision: production defaults of the deployed stacks, and the deployment key (#914)
+
+Decision:
+
+- The engine of `abi deploy local` and `abi deploy dokploy` runs with
+  `ENVIRONMENT=production` (the templates' `abi` service; `ENV` still only picks the
+  config file). Nexus then sends HSTS and its default CSP, serves no docs and drops
+  the any-localhost CORS rule; the engine's `/docs`, `/redoc` and `/openapi.json` are
+  off; both trust `https://` CORS origins only. `LOG_LEVEL` is `${LOG_LEVEL:-INFO}`,
+  never `DEBUG`. The Nexus side is `app/core/transport_security.py`: HSTS and
+  https-only origins also follow from an https `frontend_url` that is not a loopback
+  host; the any-localhost rule needs `environment: development` and a plain-HTTP
+  frontend, which is `abi dev up`.
+- `config.local.yaml` and `config.remote.yaml` of `abi new project` list the https
+  origins of their hosts only; `config.yaml` (`abi dev up`) keeps its http ones.
+- The API believes `X-Forwarded-For` from the stack's proxy only, by name:
+  `FORWARDED_ALLOW_IPS=${FORWARDED_ALLOW_IPS:-127.0.0.1,::1,caddy}` (local) and
+  `...,dokploy-traefik` (Dokploy). Never a network: coding workspaces call `abi:9879`
+  on the `coding` network, and every Dokploy app shares `dokploy-network`. The
+  coding Docker guard reserves the name (`DOCKER_GUARD_RESERVED_NAMES`), so no
+  workspace answers for the proxy on the `coding` network.
+- `ABI_API_KEY` is generated, never written by hand: `ensure_api_key` (`abi dev up`,
+  `abi stack start`) replaces a missing, placeholder, short or retired value, and the
+  deploy commands generate a UUID. `.env.example` has no `ABI_API_KEY` line. The API
+  refuses to start with a weak key (`naas_abi_core/apps/api/AGENTS.md`).
+- Under `abi dev up`, the broker's monitoring port (client port + 1000) has no login:
+  it is bound to `ABI_DEV_BIND_HOST` (`127.0.0.1`), where the readiness probe
+  (`/healthz`) and the Nexus System app read it. Every user of the machine can read
+  it (connections, subscriptions, client names; no message and no password). On a
+  machine shared with people you do not trust, do not run `abi dev`; use your own VM.
+
+Consequences:
+
+- An older project's `docker-compose.yml` is refused until
+  `abi deploy local --regenerate` (`outdated_stack`: no `ENVIRONMENT=production`, no
+  `FORWARDED_ALLOW_IPS`). The same run removes the `http://` origins from
+  `config.local.yaml` (`upgrade_data_service_config`), as `abi deploy dokploy` does
+  in `config.dokploy.yaml`.
+- A deployed stack is used through its TLS hosts: `abi stack start` opens
+  `https://<PUBLIC_WEB_HOST>`, not the `127.0.0.1` web port, whose origin the API
+  no longer trusts. The repository's own `docker-compose.yml` stays a development
+  stack (no `ENVIRONMENT`), and keeps the port.
+- A deployment behind another proxy (a CDN, a load balancer) sets
+  `FORWARDED_ALLOW_IPS` to it, in `.env` or the Dokploy Environment tab.
+- Tests: `deploy/local_test.py`, `deploy/dokploy_test.py`,
+  `new/config_template_test.py`, `admin_credentials_test.py`, `stack_test.py`,
+  `repository_stack_test.py`.
+
 ## Decision: the coding stack's networks and Coder's owner
 
 Decision:

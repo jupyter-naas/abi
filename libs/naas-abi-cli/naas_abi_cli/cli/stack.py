@@ -13,6 +13,7 @@ from rich.table import Table
 from .admin_credentials import (
     ADMIN_ADDRESS_ENV,
     ensure_admin_email,
+    ensure_api_key,
     ensure_data_service_secrets,
     ensure_nats_callout_seed,
     ensure_nats_passwords,
@@ -73,17 +74,35 @@ def _get_secret(key: str, default: str | None = None) -> str | None:
     return str(value) if value is not None else default
 
 
+def _is_production_stack(project: Path) -> bool:
+    """A stack of `abi deploy local`: its engine runs with ENVIRONMENT=production,
+    so Nexus trusts its https hosts only, through Caddy."""
+    compose = project / "docker-compose.yml"
+    try:
+        return "ENVIRONMENT=production" in compose.read_text(encoding="utf-8")
+    except OSError:
+        return False
+
+
 def _nexus_web_url() -> str:
     """Return the Nexus login URL with admin email pre-filled.
 
-    Reads NEXUS_WEB_PORT and NEXUS_USER_ADMIN_EMAIL through the engine's
-    secret service so any configured adapter (dotenv, Naas, …) resolves them.
+    Reads PUBLIC_WEB_HOST, NEXUS_WEB_PORT and NEXUS_USER_ADMIN_EMAIL through
+    the engine's secret service so any configured adapter (dotenv, Naas, …)
+    resolves them. A production stack opens its web host over https (the
+    plain-HTTP port is no origin its API trusts); the repository's own stack,
+    a development one, its port.
     """
-    port = _get_secret("NEXUS_WEB_PORT", "3042") or "3042"
+    host = _get_secret("PUBLIC_WEB_HOST")
+    if host and _is_production_stack(Path.cwd()):
+        base = f"https://{host}"
+    else:
+        port = _get_secret("NEXUS_WEB_PORT", "3042") or "3042"
+        base = f"http://127.0.0.1:{port}"
     email = _get_secret("NEXUS_USER_ADMIN_EMAIL")
     if email:
-        return f"http://127.0.0.1:{port}/auth/login?{urlencode({'email': email})}"
-    return f"http://127.0.0.1:{port}/auth/login"
+        return f"{base}/auth/login?{urlencode({'email': email})}"
+    return f"{base}/auth/login"
 
 
 def _is_container_in_error(
@@ -133,9 +152,11 @@ def _ensure_stack_secrets(project: Path) -> None:
     Fuseki's, Redis's and Qdrant's, which refuse to start without them, and,
     when the project runs on NATS, the broker's passwords and the auth
     callout's seed (the engine cannot render its `nats:` block without them).
-    Kept when already set."""
+    Kept when already set. ``ABI_API_KEY`` too: generated when missing, and
+    replaced when the API would refuse it (a placeholder, a short value)."""
     env_path = project / ".env"
     ensure_data_service_secrets(env_path)
+    ensure_api_key(env_path)
     # A config that reads its platform administrator from .env (the ABI
     # repository's own): asked for once, kept there.
     config = project / "config.local.yaml"

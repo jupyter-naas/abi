@@ -38,7 +38,14 @@ x-abi-template: &abi_template
   environment:
     # Selects config.dokploy.yaml, derived from config.local.yaml.
     - ENV=dokploy
+    # A deployed stack: Nexus sends HSTS and its default CSP, serves no API
+    # docs and trusts https origins only; the engine's /docs are off too.
+    - ENVIRONMENT=production
     - LOG_LEVEL=${LOG_LEVEL:-INFO}
+    # Whose X-Forwarded-For the API believes: Dokploy's Traefik, by its
+    # container name. Every app of the server shares dokploy-network, so the
+    # network itself is never trusted.
+    - FORWARDED_ALLOW_IPS=${FORWARDED_ALLOW_IPS:-127.0.0.1,::1,dokploy-traefik}
     - PYTHONPATH=/app
     - POSTGRES_URL=postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:${POSTGRES_PORT}/${POSTGRES_DB}
     - VECTOR_STORE_ADAPTER=qdrant
@@ -697,8 +704,9 @@ services:
       # another stack's guard on the server never reaches these.
       DOCKER_GUARD_NAME: "${ABI_STACK_NAME}-coder"
       DOCKER_GUARD_NETWORKS: "${ABI_STACK_NAME}-coding"
-      # No workspace answers for the services the others call by name.
-      DOCKER_GUARD_RESERVED_NAMES: "coder,forgejo,abi,${ABI_STACK_NAME}-coder,${ABI_STACK_NAME}-forgejo,${ABI_STACK_NAME}-abi"
+      # No workspace answers for the services the others call by name, nor
+      # for the proxy the API trusts by name (FORWARDED_ALLOW_IPS).
+      DOCKER_GUARD_RESERVED_NAMES: "coder,forgejo,abi,dokploy-traefik,${ABI_STACK_NAME}-coder,${ABI_STACK_NAME}-forgejo,${ABI_STACK_NAME}-abi"
       DOCKER_GUARD_WORKSPACE_SUBNETS: "${CODING_WORKSPACE_SUBNETS:-10.213.0.0/16}"
       DOCKER_GUARD_HUBS: "coder,forgejo,abi"
     volumes:

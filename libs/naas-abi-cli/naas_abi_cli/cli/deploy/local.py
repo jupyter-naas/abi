@@ -603,6 +603,13 @@ _QDRANT_WITHOUT_KEY = re.compile(
 _OLD_MONITORING_URL = re.compile(
     r'^([ \t]*monitoring_url:[ \t]*)"http://nats:8222"', re.MULTILINE
 )
+# The plain-HTTP origins older projects listed in api.cors_origins. The stack
+# is served over TLS (Caddy, Traefik): a credentialed http:// origin would let
+# a network attacker read the API as the user.
+_PLAIN_HTTP_ORIGIN = re.compile(
+    r'^[ \t]*-[ \t]*"http://\{\{ secret\.PUBLIC_(?:WEB|API)_HOST \}\}"[ \t]*\n',
+    re.MULTILINE,
+)
 
 
 def _configured_admin(project_path: str) -> str:
@@ -644,7 +651,9 @@ def refuse_placeholder_admins(project_path: str) -> None:
 
 def upgrade_data_service_config(text: str) -> str:
     """``text`` (a config) with the stack's Redis password, Qdrant API key and
-    NATS monitoring address, where it has the lines older projects shipped."""
+    NATS monitoring address, and without the plain-HTTP CORS origins, where it
+    has the lines older projects shipped."""
+    text = _PLAIN_HTTP_ORIGIN.sub("", text)
     text = _OLD_REDIS_URL.sub(
         r'\1"redis://:{{ secret.REDIS_PASSWORD }}@redis:6379"', text
     )
@@ -685,6 +694,17 @@ def outdated_stack(compose_text: str) -> list[str]:
         missing.append("coding workspaces share one network")
     if "\n  headscale:\n" in compose_text and "acl.hujson" not in compose_text:
         missing.append("headscale has no ACL policy mounted")
+    if "\n  abi:\n" in compose_text:
+        if "ENVIRONMENT=production" not in compose_text:
+            missing.append(
+                "the engine runs with development settings (no ENVIRONMENT=production: "
+                "public API docs, plain-HTTP origins, no HSTS)"
+            )
+        if "FORWARDED_ALLOW_IPS" not in compose_text:
+            missing.append(
+                "the API takes forwarded client addresses from every private network "
+                "(no FORWARDED_ALLOW_IPS)"
+            )
     return missing
 
 
@@ -723,7 +743,8 @@ def upgrade_project_config(project_path: str) -> None:
     print(
         "Updated config.local.yaml: the engine now reaches Redis with "
         "REDIS_PASSWORD, Qdrant with QDRANT_API_KEY and the broker's monitoring "
-        "port at nats-monitor:8222.\n"
+        "port at nats-monitor:8222, and trusts the https origins of its hosts "
+        "only.\n"
     )
 
 

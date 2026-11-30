@@ -66,10 +66,11 @@ def _is_shipped_default(value: str | None) -> bool:
 
 
 def _is_replaced_api_key(value: str | None) -> bool:
-    """A default, or a value the API refuses to start with (retired)."""
-    from naas_abi_core.apps.api.abi_api_key_auth import is_retired_abi_api_key
+    """A default, or a value the API refuses to start with: retired, a
+    placeholder, short or made of a few characters."""
+    from naas_abi_core.apps.api.abi_api_key_auth import is_weak_abi_api_key
 
-    return _is_shipped_default(value) or is_retired_abi_api_key(value)
+    return _is_shipped_default(value) or is_weak_abi_api_key(value)
 
 
 def _read(env_path: Path) -> list[str]:
@@ -108,7 +109,8 @@ def _write(env_path: Path, lines: list[str]) -> None:
 
 def ensure_api_key(env_path: Path) -> str:
     """Return ``ABI_API_KEY`` from ``.env``, generating it when missing, a
-    default or a retired value."""
+    default, or a value the API refuses (a placeholder, a short or a retired
+    value)."""
     lines = _read(env_path)
     key = _value(lines, API_KEY)
     if key and not _is_replaced_api_key(key):

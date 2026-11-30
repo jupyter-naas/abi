@@ -85,8 +85,16 @@ x-abi-template: &abi_template
   extra_hosts:
     - "host.docker.internal:host-gateway"
   environment:
+    # Selects config.local.yaml.
     - ENV=local
-    - LOG_LEVEL=DEBUG
+    # A deployed stack: Nexus sends HSTS and its default CSP, serves no API
+    # docs and trusts https origins only; the engine's /docs are off too.
+    # `abi dev up` is the development runtime.
+    - ENVIRONMENT=production
+    - LOG_LEVEL=${LOG_LEVEL:-INFO}
+    # Whose X-Forwarded-For the API believes: Caddy, by its service name,
+    # never a whole network (a coding workspace calls abi:9879 directly).
+    - FORWARDED_ALLOW_IPS=${FORWARDED_ALLOW_IPS:-127.0.0.1,::1,caddy}
     - PYTHONPATH=/app
     - POSTGRES_URL=postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:${POSTGRES_PORT}/${POSTGRES_DB}
     - VECTOR_STORE_ADAPTER=qdrant
@@ -802,8 +810,9 @@ services:
       # another stack's guard on this Docker host never reaches these.
       DOCKER_GUARD_NAME: "{{ COMPOSE_PROJECT }}-coder"
       DOCKER_GUARD_NETWORKS: "${CODING_WORKSPACE_DOCKER_NETWORK:?run abi deploy local --coding}"
-      # No workspace answers for the services the others call by name.
-      DOCKER_GUARD_RESERVED_NAMES: "coder,forgejo,abi"
+      # No workspace answers for the services the others call by name, nor
+      # for the proxy the API trusts by name (FORWARDED_ALLOW_IPS).
+      DOCKER_GUARD_RESERVED_NAMES: "coder,forgejo,abi,caddy"
       DOCKER_GUARD_WORKSPACE_SUBNETS: "${CODING_WORKSPACE_SUBNETS:-10.213.0.0/16}"
       DOCKER_GUARD_HUBS: "coder,forgejo,abi"
     volumes:

@@ -70,6 +70,7 @@ from naas_abi.apps.nexus.apps.api.app.services.view_as.port import LinkView
 from naas_abi_core.apps.api.abi_api_key_auth import (
     APP_HTML_TOKEN_COOKIE,
     extract_abi_api_token,
+    extract_bearer_token,
     is_abi_api_token_valid,
     routed_path,
 )
@@ -645,8 +646,9 @@ async def open_remote_app(module_id: str, app: str, request: Request, path: str 
     view = getattr(getattr(request, "state", None), "presented_view", None)
     _read_only_in_a_view(view, request)  # a 307 keeps the method: no write gets a grant
     if not user_id:
-        # No user: only the deployment's ABI_API_KEY (a script, not a browser).
-        presented = extract_abi_api_token(request) or ""
+        # No user: only the deployment's ABI_API_KEY (a script, not a browser),
+        # from the Authorization header: never a ``?token=`` (F7).
+        presented = extract_bearer_token(request) or ""
         if not is_abi_api_token_valid(presented):
             raise HTTPException(status_code=403, detail="A remote app opens for a signed-in user")
         return await _forward(

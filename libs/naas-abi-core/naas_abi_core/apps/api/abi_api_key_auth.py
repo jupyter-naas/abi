@@ -1,4 +1,5 @@
-"""Shared ABI API key (+ optional JWT) checks for ``/app-html/`` assets."""
+"""The deployment's key (``ABI_API_KEY``): its strength, and the checks of the
+engine's routes and of ``/app-html/`` assets (the key, or a validator's grant)."""
 
 from __future__ import annotations
 
@@ -48,15 +49,27 @@ def routed_path(request: Request) -> str:
     return str(request.scope.get("path") or "")
 
 
-def extract_abi_api_token(request: HTTPConnection) -> str | None:
-    """The bearer or ``?token=`` credential of the request (agent parity). No
-    cookie: a credential in a cookie would come with requests the user did not
-    make."""
+def extract_bearer_token(request: HTTPConnection) -> str | None:
+    """The ``Authorization: Bearer`` credential of the request, or None. The
+    one place the deployment's key (``ABI_API_KEY``) is read from: a URL ends
+    in access logs, browser history and ``Referer`` headers."""
     authorization = request.headers.get("Authorization")
     if authorization:
         scheme, header_token = get_authorization_scheme_param(authorization)
         if scheme.lower() == "bearer" and header_token:
             return header_token
+    return None
+
+
+def extract_abi_api_token(request: HTTPConnection) -> str | None:
+    """The bearer or ``?token=`` credential of the request: a grant a
+    registered validator checks (an ``/app-html/`` link opens from a URL). Never
+    the deployment's key, which counts from the header only
+    (``extract_bearer_token``). No cookie: a credential in a cookie would come
+    with requests the user did not make."""
+    header_token = extract_bearer_token(request)
+    if header_token:
+        return header_token
 
     query_token = request.query_params.get("token")
     if query_token:
@@ -73,7 +86,37 @@ RETIRED_ABI_API_KEY_SHA256 = frozenset(
 )
 
 
-class RetiredAbiApiKeyError(RuntimeError):
+# The fewest characters a deployment key has: `abi` generates 43
+# (``secrets.token_urlsafe(32)``) or 36 (a UUID).
+MIN_ABI_API_KEY_LENGTH = 32
+# Fewer distinct characters than this is no random key, whatever its length.
+_MIN_DISTINCT_CHARACTERS = 8
+# Values templates and guides wrote as a stand-in. Most are short, so the
+# length check refuses them anyway; listed so the reason is plain.
+PLACEHOLDER_ABI_API_KEYS = frozenset(
+    value.casefold()
+    for value in (
+        "placeholder",
+        "changeme",
+        "change-me",
+        "change_me",
+        "secret",
+        "password",
+        "abi",
+        "admin",
+        "test",
+        "example",
+        "your-api-key",
+        "your_api_key",
+    )
+)
+
+
+class WeakAbiApiKeyError(RuntimeError):
+    """``ABI_API_KEY`` holds a weak value: the API does not start with it."""
+
+
+class RetiredAbiApiKeyError(WeakAbiApiKeyError):
     """``ABI_API_KEY`` holds a retired value: the API does not start with it."""
 
 
@@ -87,21 +130,48 @@ def is_retired_abi_api_key(value: str | None) -> bool:
     )
 
 
-def refuse_retired_abi_api_key() -> None:
-    """Raise when the configured ``ABI_API_KEY`` is a retired value. Called
-    before the API starts: set a new key (``abi`` generates one) and restart."""
-    if is_retired_abi_api_key(os.environ.get("ABI_API_KEY")):
+def is_weak_abi_api_key(value: str | None) -> bool:
+    """Whether ``value``, set, is no key a deployment may use: retired, a known
+    placeholder, shorter than ``MIN_ABI_API_KEY_LENGTH`` or made of a few
+    characters. An unset value is no key at all, not a weak one."""
+    if not value or not value.strip():
+        return False
+    stripped = value.strip()
+    return (
+        is_retired_abi_api_key(stripped)
+        or stripped.casefold() in PLACEHOLDER_ABI_API_KEYS
+        or len(stripped) < MIN_ABI_API_KEY_LENGTH
+        or len(set(stripped)) < _MIN_DISTINCT_CHARACTERS
+    )
+
+
+_NEW_KEY_HINT = (
+    "set a new, random key of at least "
+    f"{MIN_ABI_API_KEY_LENGTH} characters (`abi stack start`, `abi dev up` and "
+    "`abi deploy local` generate one into .env; or `python -c 'import secrets; "
+    "print(secrets.token_urlsafe(32))'`) and restart"
+)
+
+
+def refuse_weak_abi_api_key() -> None:
+    """Raise when the configured ``ABI_API_KEY`` is weak or retired. Called
+    before the API starts. The error never holds the value."""
+    value = os.environ.get("ABI_API_KEY")
+    if is_retired_abi_api_key(value):
         raise RetiredAbiApiKeyError(
-            "ABI_API_KEY holds a retired value that was published: set a new, "
-            "random key (for example `python -c 'import secrets; "
-            "print(secrets.token_urlsafe(32))'`) and restart"
+            f"ABI_API_KEY holds a retired value that was published: {_NEW_KEY_HINT}"
+        )
+    if is_weak_abi_api_key(value):
+        raise WeakAbiApiKeyError(
+            "ABI_API_KEY holds a known stand-in or a short value, which anyone could "
+            f"guess: {_NEW_KEY_HINT}"
         )
 
 
 def expected_abi_api_key() -> str | None:
-    """The configured ``ABI_API_KEY``; never a retired value."""
+    """The configured ``ABI_API_KEY``; never a weak or retired value."""
     value = os.environ.get("ABI_API_KEY")
-    if not value or is_retired_abi_api_key(value):
+    if not value or is_weak_abi_api_key(value):
         return None
     return value
 
@@ -121,12 +191,14 @@ class AppHtmlCheck(NamedTuple):
 
 
 def check_app_html_request(request: Request) -> AppHtmlCheck:
-    """Whether ``ABI_API_KEY`` matches or a registered validator accepts. The
-    validators may ask IAM: this runs once per request, and off the event loop
-    when called from the middleware."""
+    """Whether the request's bearer is ``ABI_API_KEY`` or a registered
+    validator accepts its credential (a bearer or a ``?token=`` link). The key
+    counts from the header only. The validators may ask IAM: this runs once
+    per request, and off the event loop when called from the middleware."""
+    bearer = extract_bearer_token(request)
+    if is_abi_api_token_valid(bearer):
+        return AppHtmlCheck(bearer, True)
     token = extract_abi_api_token(request)
-    if is_abi_api_token_valid(token):
-        return AppHtmlCheck(token, True)
     if not token:
         return AppHtmlCheck(token, False)
     for validator in tuple(_EXTRA_APP_HTML_TOKEN_VALIDATORS):
@@ -157,9 +229,9 @@ class AppHtmlAbiKeyMiddleware:
     """Require a credential for everything under ``/app-html/``: HTTP requests
     and WebSockets alike (an ASGI middleware, so no scope slips past it).
 
-    Accepted credentials (same channels as ``/agents``), as a bearer or
-    ``?token=``: ``ABI_API_KEY``, or one a registered validator accepts (a
-    Nexus link to the app). No cookie is one. CORS preflight (``OPTIONS``)
+    Accepted credentials: ``ABI_API_KEY`` as a bearer (as on ``/agents``), or
+    one a registered validator accepts, as a bearer or ``?token=`` (a Nexus
+    link to the app). No cookie is one. CORS preflight (``OPTIONS``)
     passes; a refused WebSocket is closed with 1008.
     """
 

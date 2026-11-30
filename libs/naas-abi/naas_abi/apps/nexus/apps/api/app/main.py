@@ -23,6 +23,12 @@ from naas_abi.apps.nexus.apps.api.app.core.frame_headers import (
     is_embeddable,
 )
 from naas_abi.apps.nexus.apps.api.app.core.logging import configure_logging
+from naas_abi.apps.nexus.apps.api.app.core.transport_security import (
+    LOCALHOST_ORIGIN_REGEX,
+    allows_any_localhost_origin,
+    sends_hsts,
+    trusted_cors_origins,
+)
 from naas_abi.apps.nexus.apps.api.app.core.user_content import harden_active_content
 from naas_abi.apps.nexus.apps.api.app.services.chat.chat_ingestion_worker import (
     start_chat_ingestion_consumer,
@@ -905,7 +911,11 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
                 # ABI_CORS_EXTRA_ORIGINS).
                 ancestors = frame_ancestors(
                     getattr(settings, "frontend_url", ""),
-                    getattr(request.app.state, "abi_cors_origins", ()),
+                    trusted_cors_origins(
+                        getattr(request.app.state, "abi_cors_origins", ()),
+                        settings.environment,
+                        settings.frontend_url,
+                    ),
                 )
                 response.headers["Content-Security-Policy"] = embed_csp(
                     response.headers.get("Content-Security-Policy"), ancestors
@@ -919,8 +929,9 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
             # Permissions policy (restrict features)
             response.headers["Permissions-Policy"] = "geolocation=(), microphone=(), camera=()"
 
-            # HSTS (only in production)
-            if settings.environment == "production":
+            # HSTS whenever the web app is served over https (or in production),
+            # never to a loopback frontend (core/transport_security.py).
+            if sends_hsts(settings.environment, settings.frontend_url):
                 response.headers["Strict-Transport-Security"] = (
                     "max-age=31536000; includeSubDomains"
                 )
@@ -1010,7 +1021,12 @@ def _register_startup_handlers(app: FastAPI) -> None:
 
 
 def _configure_middleware(app: FastAPI) -> None:
-    cors_origins = list(getattr(app.state, "abi_cors_origins", [settings.frontend_url]))
+    # A deployed Nexus trusts https origins only (core/transport_security.py).
+    cors_origins = trusted_cors_origins(
+        getattr(app.state, "abi_cors_origins", [settings.frontend_url]),
+        settings.environment,
+        settings.frontend_url,
+    )
     logger = logging.getLogger(__name__)
     cors_kwargs = {
         "allow_origins": cors_origins,
@@ -1027,11 +1043,12 @@ def _configure_middleware(app: FastAPI) -> None:
         ],
         "expose_headers": ["Content-Length", "Content-Range", "X-Nexus-Cache"],
     }
-    # In local development the web dev server can bind any free port (the allocator bumps
+    # Under `abi dev` the web dev server can bind any free port (the allocator bumps
     # to the next port when one is still in TIME_WAIT after a restart), so accept any
-    # localhost origin to avoid CORS breakage on every restart. Never enabled outside local/dev.
-    if settings.nexus_env == "local" or settings.environment == "development":
-        cors_kwargs["allow_origin_regex"] = r"https?://(localhost|127\.0\.0\.1)(:\d+)?"
+    # localhost origin to avoid CORS breakage on every restart. Development with a
+    # plain-HTTP frontend only: never a deployed stack, whatever its nexus_env.
+    if allows_any_localhost_origin(settings.environment, settings.frontend_url):
+        cors_kwargs["allow_origin_regex"] = LOCALHOST_ORIGIN_REGEX
     logger.info(
         f"[CORS] Configured origins: {cors_origins} (regex: {cors_kwargs.get('allow_origin_regex')})"
     )

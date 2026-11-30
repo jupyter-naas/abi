@@ -216,6 +216,12 @@ delegations Nexus makes over NATS for the signed-in user are in
 - **Anonymous routes** are listed with their reason in `apps/api/app/main_public_routes_test.py`: routes, mounts (`/avatars`, `/organizations`, `/uploads`, `/ws`) and the modules' `unguarded_api_paths` and `api_checks_its_callers`, read from their source (An5). A new one fails the test until it is listed.
 - **Avatars.** `/api/auth/avatar/user/{id}[/org[/{org}]]` answers only with the `?v=` of the stored URL (the start of the picture's SHA-256), so pictures cannot be listed by user id; the legacy `/api/auth/avatar/{filename}` reads and never writes, its files are moved at start (`move_legacy_avatars`, file by file: one that fails is left for the next start, An4).
 
+### Transport security of the API: HSTS and CORS origins (#914, A2)
+
+Decision (`apps/api/app/core/transport_security.py`): the API is *deployed* when `environment` is `production` (the `abi deploy local` and `abi deploy dokploy` templates set `ENVIRONMENT=production`) or its `frontend_url` is https on a host that is not this machine. A deployed API sends HSTS (never to a loopback frontend such as a local stack's `nexus.localhost`, whose certificate the browser may not trust) and trusts `https://` origins only, for credentialed CORS, Socket.IO and the `frame-ancestors` of embeddable paths. The any-`localhost` origin rule is `abi dev up`'s only: `environment: development` and a plain-HTTP frontend, whatever `nexus_env` says.
+
+Consequences: a configured `http://` origin is dropped with a warning on a deployed API; a deployed stack is used through its TLS web host. Tests: `core/transport_security_test.py`, `core/frame_ancestors_test.py`.
+
 ### Business workspace vs Code workspace
 
 These are distinct mental models. Do not conflate them in UI copy.

@@ -558,7 +558,13 @@ def init_websocket(app: FastAPI):
     CORS is handled by both Socket.IO (for WS) and FastAPI middleware (for HTTP).
     """
     ws_path = getattr(settings, "websocket_path", "/ws/socket.io")
-    cors_origins = list(getattr(app.state, "abi_cors_origins", [settings.frontend_url]))
+    from naas_abi.apps.nexus.apps.api.app.core.transport_security import trusted_cors_origins
+
+    cors_origins = trusted_cors_origins(
+        getattr(app.state, "abi_cors_origins", [settings.frontend_url]),
+        settings.environment,
+        settings.frontend_url,
+    )
     sio.eio.cors_allowed_origins = cors_origins
     logger.info("[WS] Configured origins: %s", cors_origins)
     mount_prefix = ws_path.rsplit("/", 1)[0] if "/" in ws_path.strip("/") else "/ws"

@@ -289,8 +289,10 @@ identity service (`ProvisioningBuiltinIdP`).
   identity service), never over HTTP; the discovery document may name only
   endpoints below the issuer.
 - **The client address is Nexus's word.** Every per-client limit trusts the
-  `x-abi-client-ip` the route sets from `request.client.host`, which uvicorn
-  takes from `X-Forwarded-For` only for the proxies in `FORWARDED_ALLOW_IPS`.
+  `x-abi-client-ip` the route sets from `request.client.host`, which the engine
+  API takes from `X-Forwarded-For` only for the proxies in `FORWARDED_ALLOW_IPS`
+  (the deploy templates name theirs: `caddy`, `dokploy-traefik`; see
+  `naas_abi_core/apps/api/AGENTS.md`).
   A deployment that trusts every hop (`*`) lets a browser name any address and
   spend anyone's budget; one that trusts none behind a proxy puts every user
   behind the proxy's single address (the loose request budget is sized for

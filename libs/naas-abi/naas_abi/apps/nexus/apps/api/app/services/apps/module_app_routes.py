@@ -8,9 +8,10 @@
   revocable, eight hours at most, checked again at every request). Relative
   URLs carry it. Browser files only: the asset map of the catalog.
 * ``/app-html/<module/path>/<app>/<file>``, the catalog URL, after the
-  ``/app-html/`` access check: the deployment's ``ABI_API_KEY`` (a script)
-  gets the file, sandboxed too; a user's link to one app is sent to a fresh
-  grant URL, no longer than the link, unless it came in the query of a request
+  ``/app-html/`` access check: the deployment's ``ABI_API_KEY`` (a script,
+  in the Authorization header, never a ``?token=``) gets the file, sandboxed
+  too; a user's link to one app is sent to a fresh grant URL, no longer than
+  the link, unless it came in the query of a request
   from another site, through the web host's proxy too (``sandbox.planted_link``).
   A link to every app is refused. No cookie is set: a link opens the request it
   comes with, and nothing after it.
@@ -39,6 +40,7 @@ from naas_abi.apps.nexus.apps.api.app.services.apps.sandbox import (
 )
 from naas_abi_core.apps.api.abi_api_key_auth import (
     extract_abi_api_token,
+    extract_bearer_token,
     is_abi_api_token_valid,
 )
 from naas_abi_core.engine.nats_auth import APP_AUDIENCE, GRANT_KEY_PREFIX
@@ -111,7 +113,8 @@ async def serve_app_html(path: str, request: Request) -> Response:
     user's link (see the module docstring)."""
     token = extract_abi_api_token(request)
     found = _asset(path)
-    if is_abi_api_token_valid(token):
+    # The deployment's key counts from the Authorization header only (F7).
+    if is_abi_api_token_valid(extract_bearer_token(request)):
         if found is None:
             raise _refused(404, _NOT_FOUND)
         return _sandboxed_file(found[0])
