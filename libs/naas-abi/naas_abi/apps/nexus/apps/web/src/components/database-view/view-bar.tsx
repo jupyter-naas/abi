@@ -89,6 +89,7 @@ function ViewTabs<K extends string, T extends string>({
             </button>
             {isActive && (
               <Popover
+                portal
                 width="w-52"
                 trigger={({ toggle }) => (
                   <button
@@ -162,6 +163,7 @@ function ViewTabs<K extends string, T extends string>({
       })}
 
       <Popover
+        portal
         width="w-44"
         trigger={({ toggle }) => (
           <button
