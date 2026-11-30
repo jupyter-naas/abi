@@ -7,8 +7,8 @@ import re
 import secrets
 import threading
 import time
-from collections.abc import Sequence
-from typing import Any
+from collections.abc import Callable, Sequence
+from typing import Any, TypeVar
 from urllib.parse import quote
 
 from naas_abi_core.services.source_control.SourceControlPorts import (
@@ -984,40 +984,95 @@ class ForgejoAdapter(ISourceControlAdapter):
         # Forgejo tokens never expire: the name carries the end of the token's
         # life (``abi-<label>-<unix end>-<hex>``), and each mint deletes the
         # user's tokens past it (and those named before, with no end).
-        password = self._user_password(user_id, external_id or user_id)
-        now = int(time.time())
-        for token_id, _label, end in self._abi_tokens(user_id, password):
-            if end is None or end <= now:
-                self._delete_token(user_id, password, token_id)
-        token = self._request(
-            "POST",
-            f"/users/{_seg(user_id)}/tokens",
-            json={
-                "name": (
-                    f"abi-{_token_label(label)}-{now + self._git_token_ttl}"
-                    f"-{secrets.token_hex(4)}"
-                ),
-                "scopes": ["write:repository"],
-            },
-            basic_auth=(user_id, password),
-        )
-        return str(token.get("sha1") or token.get("token") or "")
+        def mint(password: str) -> str:
+            now = int(time.time())
+            self._delete_expired(user_id, password, now)
+            token = self._request(
+                "POST",
+                f"/users/{_seg(user_id)}/tokens",
+                json={
+                    "name": (
+                        f"abi-{_token_label(label)}-{now + self._git_token_ttl}"
+                        f"-{secrets.token_hex(4)}"
+                    ),
+                    "scopes": ["write:repository"],
+                },
+                basic_auth=(user_id, password),
+            )
+            return str(token.get("sha1") or token.get("token") or "")
+
+        return self._as_user(user_id, external_id or user_id, mint)
 
     def revoke_git_tokens(self, *, user_id: str, label: str | None = None) -> int:
         user = self._user(user_id)
         if user is None:
             return 0
-        # The PATCH keeps the user's binding to its principal (login_name).
-        password = self._user_password(
-            user_id, str(user.get("login_name") or user_id)
-        )
         wanted = None if label is None else _token_label(label)
-        revoked = 0
-        for token_id, token_label, _end in self._abi_tokens(user_id, password):
-            if wanted is None or token_label == wanted:
-                self._delete_token(user_id, password, token_id)
-                revoked += 1
-        return revoked
+
+        def revoke(password: str) -> int:
+            revoked = 0
+            for token_id, token_label, _end in self._abi_tokens(user_id, password):
+                if wanted is None or token_label == wanted:
+                    self._delete_token(user_id, password, token_id)
+                    revoked += 1
+            return revoked
+
+        # The PATCH keeps the user's binding to its principal (login_name).
+        return self._as_user(user_id, str(user.get("login_name") or user_id), revoke)
+
+    def sweep_git_tokens(self) -> int:
+        """Each forge user bound to a principal (``login_name`` set, not its own
+        login) and no administrator: its expired ``abi-`` tokens go."""
+        swept = 0
+        page = 1
+        while True:
+            users = self._request("GET", f"/admin/users?limit=50&page={page}")
+            users = users if isinstance(users, list) else []
+            for user in users:
+                login = str(user.get("login") or "")
+                bound = str(user.get("login_name") or "")
+                if not login or user.get("is_admin") or not bound or bound == login:
+                    continue
+                now = int(time.time())
+                try:
+                    swept += self._as_user(
+                        login,
+                        bound,
+                        lambda password, login=login, now=now: self._delete_expired(
+                            login, password, now
+                        ),
+                    )
+                except SourceControlError as exc:
+                    if exc.status != 404:
+                        raise  # 404: gone since it was listed
+            if len(users) < 50:
+                return swept
+            page += 1
+
+    def _delete_expired(self, username: str, password: str, now: int) -> int:
+        deleted = 0
+        for token_id, _label, end in self._abi_tokens(username, password):
+            if end is None or end <= now:
+                self._delete_token(username, password, token_id)
+                deleted += 1
+        return deleted
+
+    def _as_user(
+        self, username: str, external_id: str, work: Callable[[str], _T]
+    ) -> _T:
+        """Run ``work(password)`` with a throwaway password set for
+        ``username``: one at a time for a user in this process (a reset would
+        refuse the other's basic auth), tried once again after a 401 (another
+        process reset it in between)."""
+        with _user_lock(username):
+            for attempt in (1, 2):
+                password = self._user_password(username, external_id)
+                try:
+                    return work(password)
+                except AccessDeniedError as exc:
+                    if exc.status != 401 or attempt == 2:
+                        raise
+        raise AssertionError("unreachable")
 
     def _user_password(self, username: str, external_id: str) -> str:
         """A throwaway password the admin sets for ``username`` (keeping its
@@ -1195,6 +1250,17 @@ class ForgejoAdapter(ISourceControlAdapter):
     def _actor(payload: dict) -> str:
         user = payload.get("user", {}) or {}
         return user.get("login", "") or payload.get("author", "")
+
+
+_USER_LOCKS: dict[str, threading.Lock] = {}
+_USER_LOCKS_GUARD = threading.Lock()
+_T = TypeVar("_T")
+
+
+def _user_lock(username: str) -> threading.Lock:
+    """One lock per forge user, for the calls that reset its password."""
+    with _USER_LOCKS_GUARD:
+        return _USER_LOCKS.setdefault(username.lower(), threading.Lock())
 
 
 def _token_label(label: str) -> str:

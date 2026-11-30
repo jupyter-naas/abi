@@ -441,6 +441,9 @@ class _StubAdapter(ISourceControlAdapter):
     def revoke_git_tokens(self, *, user_id: str, label: str | None = None) -> int:
         return 0
 
+    def sweep_git_tokens(self) -> int:
+        return 0
+
     def remove_collaborator(self, *, repo_id: str, username: str) -> None:
         self._repo(repo_id)
 

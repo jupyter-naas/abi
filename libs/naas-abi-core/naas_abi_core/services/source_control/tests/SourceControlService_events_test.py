@@ -171,6 +171,9 @@ class _BlockedMergeAdapter(ISourceControlAdapter):
     def revoke_git_tokens(self, **kwargs) -> int:
         return 0
 
+    def sweep_git_tokens(self, **kwargs) -> int:
+        return 0
+
     def remove_collaborator(self, **kwargs) -> None:
         return None
 

@@ -526,3 +526,11 @@ class ISourceControlAdapter(ABC):
         """Revoke the git tokens ``mint_git_token`` made for the forge user
         ``user_id``: those of ``label``, or every one; return how many."""
         raise NotImplementedError()
+
+    @abstractmethod
+    def sweep_git_tokens(self) -> int:
+        """Revoke every expired token ``mint_git_token`` made, of every forge
+        user bound to a principal (never an administrator's): a backend whose
+        tokens do not expire on their own ends them here, whether or not their
+        user mints again. Return how many. 0 where tokens expire on their own."""
+        raise NotImplementedError()

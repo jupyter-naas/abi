@@ -280,6 +280,18 @@ class InMemoryAdapter(ISourceControlAdapter):
             if username in record.get("collaborators", {})
         ]
 
+    def sweep_git_tokens(self) -> int:
+        return 0  # its tokens have no life to outlive
+
+    def _as(self, repo_id: str, actor: str | None) -> None:
+        """As the forge does for a user (``Sudo``): a private repository is
+        not found for one who is no collaborator of it."""
+        record = self._repo(repo_id)
+        if actor is None or not record.get("private", True):
+            return
+        if actor != record["owner"] and actor not in record.get("collaborators", {}):
+            raise RepoNotFoundError(repo_id)
+
     def collaborators(self, repo_id: str) -> dict[str, str]:
         """Who may reach ``repo_id`` with a token of theirs (tests)."""
         return dict(self._repo(repo_id).get("collaborators", {}))
@@ -348,6 +360,7 @@ class InMemoryAdapter(ISourceControlAdapter):
         reviewers: list[str] | None = None,
         actor: str | None = None,
     ) -> Proposal:
+        self._as(repo_id, actor)
         repo = self._repo(repo_id)
         number = len(repo["proposals"]) + 1
         record = {
@@ -431,6 +444,7 @@ class InMemoryAdapter(ISourceControlAdapter):
         line: int | None = None,
         actor: str | None = None,
     ) -> Comment:
+        self._as(repo_id, actor)
         record = self._proposal(repo_id, number)
         comment = Comment(
             id=self._next_id("comment"),
@@ -474,6 +488,7 @@ class InMemoryAdapter(ISourceControlAdapter):
         body: str = "",
         actor: str | None = None,
     ) -> Review:
+        self._as(repo_id, actor)
         record = self._proposal(repo_id, number)
         state = _REVIEW_EVENTS.get(event.upper(), REVIEW_COMMENT)
         review = Review(
@@ -524,6 +539,7 @@ class InMemoryAdapter(ISourceControlAdapter):
         method: str = "merge",
         actor: str | None = None,
     ) -> MergeResult:
+        self._as(repo_id, actor)
         repo = self._repo(repo_id)
         record = self._proposal(repo_id, number)
         protection = repo["protection"].get(record["target_branch"])

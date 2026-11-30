@@ -1,10 +1,13 @@
 from __future__ import annotations
 
+from dataclasses import replace
+
 from naas_abi_core.engine.call_context import (
     ANONYMOUS_PRINCIPAL,
     as_service_account,
     call_subject,
     current_call_context,
+    use_call_context,
     vouched_by_first_party,
 )
 from naas_abi_core.services.iam.guard import PLACEMENT_WRITER, ServiceGuard
@@ -272,6 +275,36 @@ class SourceControlService(ServiceBase):
             self._adapter.revoke_git_tokens(user_id=username)
         return dropped
 
+    def end_forge_access(self, *, principal_id: str) -> list[str]:
+        """End every forge access of ``principal_id``: each collaboration and
+        each git token, whatever IAM would answer for them (their account is
+        deactivated or deleted, and may no longer be asked for). An admin action
+        on their forge user (``EnsureUser``): Nexus makes it as ``api``. Returns
+        the repositories dropped."""
+        if not self._guard.enforcing:
+            raise NotImplementedError("end_forge_access is the owner's")
+        self._guard.require("EnsureUser", "forge_user", principal_id)
+        username = self._adapter.find_user(external_id=principal_id)
+        if username is None:
+            return []
+        _check_username(username)
+        dropped: list[str] = []
+        for repo_id in self._adapter.list_user_repos(username=username):
+            self._adapter.remove_collaborator(repo_id=repo_id, username=username)
+            dropped.append(repo_id)
+        self._adapter.revoke_git_tokens(user_id=username)
+        return dropped
+
+    def sweep_git_tokens(self) -> int:
+        """Revoke the expired git tokens of every forge user (the backend's
+        ``sweep_git_tokens``), so a token ends with its life even when its user
+        never mints again. The platform's: an admin action on every forge
+        user."""
+        if not self._guard.enforcing:
+            return self._adapter.sweep_git_tokens()
+        self._guard.require("EnsureUser", "forge_user", "-")
+        return self._adapter.sweep_git_tokens()
+
     def _own_forge_user(self) -> tuple[str, str | None]:
         """The call's principal and its forge username (None without one),
         once ``MintGitToken`` on its own forge user is allowed."""
@@ -288,12 +321,16 @@ class SourceControlService(ServiceBase):
         iam = self._guard.iam
         if iam is None:
             return []
+        # The person's rights decide, not the reach of the credential that
+        # asked: a key narrowed to one workspace keeps the others' access.
+        person = replace(current_call_context(), scope=None)
         dropped: list[str] = []
         for repo_id in self._adapter.list_user_repos(username=username):
             if repo_id_ok(repo_id):
                 name = self._guard.name("repo", repo_key(repo_id))
-                if iam.authorize("source_control:UpsertFile", name).allowed:
-                    continue
+                with use_call_context(person):
+                    if iam.authorize("source_control:UpsertFile", name).allowed:
+                        continue
             self._adapter.remove_collaborator(repo_id=repo_id, username=username)
             dropped.append(repo_id)
         return dropped

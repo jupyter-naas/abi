@@ -807,3 +807,8 @@ class SourceControlSecondaryAdapterNATSClient(NatsRPCClient, ISourceControlAdapt
             "revoke_git_tokens is not served over NATS: Nexus calls the owner in "
             "process"
         )
+
+    def sweep_git_tokens(self) -> int:
+        raise NotImplementedError(
+            "sweep_git_tokens is not served over NATS: Nexus calls the owner in process"
+        )

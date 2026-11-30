@@ -579,3 +579,6 @@ class LocalGitAdapter(ISourceControlAdapter):
     def revoke_git_tokens(self, *, user_id: str, label: str | None = None) -> int:
         del user_id, label
         return 0
+
+    def sweep_git_tokens(self) -> int:
+        return 0  # no tokens: whoever reaches the directory reaches the repository
