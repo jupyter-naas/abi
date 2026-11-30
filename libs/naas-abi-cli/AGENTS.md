@@ -701,6 +701,33 @@ Consequences:
   `bootstrap_test.py`, `tests/unit/test_secrets_off_argv.py`,
   `tests/unit/test_container_scan.py`.
 
+## Decision: the admin tokens of the coding stack
+
+Audit #904, Hn10. `abi` held a Coder owner token of one year and a Forgejo admin token
+of scope `all`.
+
+Decision:
+
+- `coding-init` (`bootstrap-coding.sh`) mints the Forgejo admin token with the scopes
+  abi uses: `write:admin` (users), `write:organization`, `write:repository`,
+  `write:issue` (pull request comments) and `read:user`. It records them as
+  `FORGEJO_ADMIN_TOKEN_SCOPES`; a token without that record (one of scope `all`) is
+  replaced at the next start.
+- Coder admin tokens live 30 days (`CODER_MAX_ADMIN_TOKEN_LIFETIME: "720h"`).
+  `coding-init` mints a new one at each start when the stored one ends within ten
+  days, Coder refuses it, or it has the one-year lifetime of before
+  (`coder_token_current`). The engine renews its own in the process before it ends
+  (core `coding_environment/AGENTS.md`).
+
+Consequences:
+
+- A replaced token stays valid until its own end: once `abi` has restarted on the new
+  one, delete the old one (Coder: the owner's tokens, `nexus-admin-*`; Forgejo: the
+  admin's applications, `nexus-*`). `coding-init` says so in its log.
+- `coding-init` waits for Coder at each start (it reads the token's end), up to three
+  minutes when Coder is down.
+- Tests: `deploy/coding_stack_test.py` (scopes, lifetime, `coder_token_current`).
+
 ## Decision: the platform administrator and the tailnet
 
 Decision:

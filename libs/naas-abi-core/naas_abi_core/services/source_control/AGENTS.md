@@ -25,6 +25,13 @@ removes a repository irreversibly (RepoNotFoundError when missing; Forgejo
 `upsert_files([FileWrite(path, b"", delete=True)], ...)`: one commit, and the
 `delete` flag crosses NATS (`FileWrite.delete`, field 4).
 
+Forge access (see "Decision: forge access follows IAM" below):
+`remove_collaborator`, `list_user_repos` (what a forge user reaches as a
+collaborator), `revoke_git_tokens(user_id, label=None)`, `required_approvals(repo_id,
+branch)`; `mint_git_token(..., label="")` makes a short-lived token; `create_proposal`,
+`add_comment`, `submit_review` and `merge` take `actor`, the forge username the
+operation is made as (None: the backend's own account).
+
 ## Service API
 
 `SourceControlService(adapter)` authorizes each operation (below), delegates to the port and publishes domain events.
@@ -45,7 +52,7 @@ Actions by resource (the NATS subject is the operation under
 |---|---|
 | list | `ListRepos`: each `repo`; `ListContents`, `ListCommits`, `ListWorkflowRuns`: `repo`; `ListBranches`: each `branch`; `ListProposals`: each `proposal`; `ListProposalCommits`, `ListComments`, `ListReviews`, `ListChecks`: `proposal` |
 | read | `GetFile`, `GetDiff`: `repo`; `GetProposal`, `GetProposalDiff`: `proposal` |
-| write | `EnsureRepo`: `repo` (creates; `create_repo` is the same action); `UpsertFile`, `UpsertFiles`: `branch/<repo>/<branch>`; `CreateBranch`, `DeleteBranch`: `branch`; `CreateProposal`: `proposal/<repo>/-` (creates); `AddComment`, `SubmitReview`, `Merge`: `proposal`; `MintGitToken`: `forge_user/<principal>` |
+| write | `EnsureRepo`: `repo` (creates; `create_repo` is the same action); `UpsertFile`, `UpsertFiles`: `branch/<repo>/<branch>`; `CreateBranch`, `DeleteBranch`: `branch`; `CreateProposal`: `proposal/<repo>/-` (creates); `AddComment`, `SubmitReview`, `Merge`: `proposal`; `MintGitToken` (also `revoke_git_tokens` and `reconcile_forge_user`): `forge_user/<principal>` |
 | admin | `DeleteRepo`, `AddCollaborator`: `repo`; `SetBranchProtection`: `branch`; `EnsureUser`: `forge_user/<principal>` |
 
 - **Resources.** `repo/<owner>%2F<name>` is a placed container (the service's id,
@@ -90,6 +97,54 @@ Actions by resource (the NATS subject is the operation under
 - Audit events go through `EventService.emit`.
 - Tests: `tests/source_control_authorization_test.py` (the `AuthorizationContract`
   for `GetFile` and `AddCollaborator`, forge-user binding, placement, lists).
+
+## Decision: forge access follows IAM; the forge records the real user
+
+Audit #904, C4 and C5. A forge token reached every repository its user was ever made a
+collaborator of, for ever (Forgejo tokens do not expire), whatever IAM said later.
+Proposals, comments, reviews and merges were made with the admin token, so the forge
+recorded its administrator: an author's own approval counted toward branch protection.
+
+Decision:
+
+- **Short-lived tokens.** `mint_git_token` names each token after the end of its life
+  (`abi-<label>-<unix end>-<hex>`, `git_token_ttl_seconds`, 8 hours by default, at most
+  a week) and deletes the user's tokens past it, and those named before with no end.
+  `label` names what a token is for (`env-<environment>`, `personal`, `clone`);
+  `revoke_git_tokens(label=...)` ends those alone, with no label every one.
+- **Collaborations in step with IAM.** Each mint first drops the user's collaborations
+  IAM no longer allows (`source_control:UpsertFile` on the repository, asked as the
+  call's principal). `reconcile_forge_user()` does the same at once and, when one is
+  dropped, revokes every token of the user (a token reaches every repository of its
+  user). Both, and `revoke_git_tokens`, act for the call's principal only
+  (`MintGitToken` on its own `forge_user`). Nexus calls `reconcile_forge_user` after
+  each membership or role change (its `coding_environment/forge_access.py`).
+- **As the user.** The service passes the call's forge username as `actor`; Forgejo
+  makes the request with the admin token and `Sudo: <actor>`, so the forge records and
+  checks the real author, reviewer and merger. A call for a user with no forge user is
+  refused (`ValidationError`: `ensure_user` first); a service acting for no one acts as
+  the forge's own account.
+- **No self-approval.** `submit_review` refuses (`AccessDeniedError`) an approval by the
+  proposal's author. `merge` by the author needs, when the target branch requires
+  approvals (`required_approvals`), that many approvals by others: the author's own
+  never count (`MergeBlockedError`). Forgejo enforces the same once it acts as the user.
+
+Consequences:
+
+- A laptop token (`/api/coding-environments/git-token`) lives a working day; people
+  mint a new one, or use a coding environment, whose git asks Nexus for one.
+- Minting resets the forge user's throwaway password and calls Forgejo's token API as
+  the user (basic auth), as before; revoking does the same.
+- Over NATS: `actor` is the owner's to set (the client ignores it), a token minted over
+  NATS has no label, and `remove_collaborator`, `list_user_repos`, `revoke_git_tokens`
+  and `required_approvals` are not served (`UNIMPLEMENTED`): Nexus calls its engine's
+  service in process.
+- Local git has no collaborators (nothing to drop) and no proposals; the in-memory
+  adapter keeps collaborators and tokens (`token_reaches`, for tests).
+- Approvals the forge recorded before under its administrator still count in Forgejo's
+  own check of a merge by someone other than the author.
+- Tests: `tests/source_control_forge_access_test.py`,
+  `adapters/secondary/ForgejoAdapter_test.py`.
 
 ## Names
 

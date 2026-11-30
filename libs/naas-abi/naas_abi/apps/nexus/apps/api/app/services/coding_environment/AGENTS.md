@@ -1,0 +1,90 @@
+# Nexus coding_environment - AGENTS.md
+
+## Purpose
+
+The code section of Nexus (`/api/coding-environments`): repositories of a workspace,
+their files and branches, personal coding environments (Coder, or `local_directory`
+in development), and the git access of the people who use them. The kernel services
+(`source_control`, `coding_environment`) decide on repositories and environments with
+IAM; read their `AGENTS.md` first.
+
+## Files
+
+- `adapters/primary/coding_environment__primary_adapter__FastAPI.py`: the routes.
+- `adapters/primary/coding_environment__primary_adapter__guard.py`: kernel answers as
+  HTTP (`authorize_repo`, `authorize_environment`, `require_path`, `require_ref`,
+  `require_own_branch`); shared with `code_review`.
+- `repo_access.py`: which repositories and environments a workspace owns, the write
+  grant (`grant_write`, as `api`, after IAM allowed it), placements, and the office
+  branches of the shared repository (`foreign_office_branch`).
+- `agent_credentials.py`: the key an environment's agent holds (a `coding` key, bound
+  to its sidecar, narrowed to its workspace).
+- `accounts.py`: the Coder and forge account name of a user.
+- `forge_access.py`: forge access that follows IAM after membership changes.
+- `testing.py`: a real IAM and the kernel services for the route tests.
+
+## Tests
+
+```bash
+uv run pytest libs/naas-abi/naas_abi/apps/nexus/apps/api/app/services/coding_environment \
+  libs/naas-abi/naas_abi/apps/nexus/apps/api/app/services/code_review
+```
+
+## Decision: git credentials of an environment, and forge access after IAM changes
+
+Audit #904, C4, C5, C14, Cn5 and B9.
+
+Decision:
+
+- **No token in a clone URL.** `repo_url` (and every other template parameter) carries
+  no credential, for the code section and the office runtimes (documents, sheets,
+  slides). A Coder workspace's git calls its credential helper
+  (`~/.abi-git-credential`, set by the template) at each fetch and push. The helper
+  asks `POST /api/coding-environments/git-credential` with the environment's own key
+  (`$ABI_TOKEN`). That path takes a `coding` key and nothing else
+  (`auth/credentials.py`, `GIT_CREDENTIAL_PATH`). The route finds the environment by
+  the key's sidecar, checks the code section (`WriteCode`) and a write of the
+  environment's repository as the person (`api` on their behalf, not narrowed to the
+  key's scope), and answers a short-lived token labelled `env-<environment>` in git's
+  credential format. A runtime that clones on the engine host
+  (`CodingEnvironmentService.clones_with_token`) gets `git_username` and `git_token`
+  apart from the URL. Deleting an environment revokes its `env-` tokens.
+- **Access ends with IAM's.** A refusal of the credential route runs
+  `reconcile_forge_user` for the person. After each membership or role change,
+  `Memberships` runs its `principal_followers` with the person's principal:
+  `forge_access.follow_after_change` drops their collaborations IAM no longer allows
+  and, when one is dropped, every git token of theirs. Each mint drops them too, and
+  tokens are short-lived (source_control `AGENTS.md`).
+- **The grant stays explicit.** Only provisioning, `/git-token` and creating a
+  repository make a person a collaborator (`grant_write`, after IAM allowed a write).
+  The credential route never grants: an office runtime of the shared repository gets
+  a token, and the forge decides.
+- **Accounts named after stable ids.** The Coder and forge username of a user is
+  `account_username(user.id)` (`u-<16 hex>`), never a display name another person
+  could take first. The Coder username also names the workspace container
+  (`coder-<account>-<environment>`), where Nexus reaches the exec sidecar.
+- **Code review as the person.** The code-review routes ensure the caller's forge
+  account before a proposal, a comment, a review or a merge, which the forge records
+  under it (`Sudo`).
+- **Values of the person's choosing are data.** The Coder templates
+  (`.deploy/docker/coder_prototype/*/main.tf`) pass every value to the startup script
+  base64-encoded inside single quotes; `/sandbox/runtime` checks its branch is a ref,
+  as provisioning does.
+- **Office branches stay with their workspace.** In the shared repository
+  (`coding_repo_id`), `documents/`, `sheets/`, `slides/`, `apps/` and `nexus-apps/`
+  branches are `<prefix>/<workspace segment>/<slug>`. The code routes answer 404 for
+  one of another workspace (or one with no workspace in its name), and list none.
+
+Consequences:
+
+- An environment made before this kept its token in `.git/config`: the token ends at
+  the first mint of its user (it has no end in its name). Rebuild the environment to
+  give its git the credential helper.
+- A person's laptop token lives a working day (`git_token_ttl_seconds`).
+- Known limit (B9, the forge side): Forgejo cannot limit reads by branch, so a person
+  who is a collaborator of the shared repository (a Code environment opened on it)
+  reads every workspace's office branches through git. One repository for each
+  workspace is the fix; the office services are being reworked, which takes it.
+- Tests: `adapters/primary/coding_environment__primary_adapter__FastAPI_test.py`,
+  `../code_review/adapters/primary/code_review__primary_adapter__FastAPI_test.py`,
+  `../auth/credentials_test.py`, CLI `deploy/coder_template_test.py`.
