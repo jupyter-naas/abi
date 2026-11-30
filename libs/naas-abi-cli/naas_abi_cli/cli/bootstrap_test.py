@@ -307,3 +307,23 @@ def test_abi_trust_refuses_a_folder_without_a_project(
     result = CliRunner().invoke(_main, ["trust"])
     assert result.exit_code != 0
     assert "no ABI project" in result.output
+
+
+def test_the_projects_own_environment_runs_on_without_a_notice(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys
+) -> None:
+    """`uv run abi` in an untrusted checkout already runs the project's own
+    abi: nothing to re-run, nothing to say."""
+    root = _project(
+        tmp_path / "checkout",
+        '[project]\nname = "checkout"\ndependencies = ["naas-abi-core"]\n',
+    )
+    _no_pytest_guard(monkeypatch)
+    monkeypatch.setattr(bootstrap.Path, "cwd", lambda: root)
+    monkeypatch.setattr(bootstrap.sys, "prefix", str(root / ".venv"))
+    ran: list = []
+    monkeypatch.setattr(bootstrap.subprocess, "run", lambda *a, **k: ran.append(a))
+
+    assert bootstrap.maybe_rerun_in_project_context(["dev", "status"]) is False
+    assert ran == []
+    assert capsys.readouterr().err == ""
