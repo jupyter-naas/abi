@@ -1033,3 +1033,130 @@ def test_required_approvals_reads_the_rules_that_match_the_branch() -> None:
     assert adapter.required_approvals(repo_id="abi/proj", branch="main") == 1
     assert adapter.required_approvals(repo_id="abi/proj", branch="release/1") == 2
     assert adapter.required_approvals(repo_id="abi/proj", branch="dev") == 0
+
+
+class PasswordForge:
+    """A forge that keeps one password per user, as Forgejo does: the PATCH of
+    an admin sets it, and a basic-auth call with another one gets 401. Calls
+    can be slowed down to interleave threads."""
+
+    def __init__(self, *, delay: float = 0.0, users: list[dict] | None = None):
+        import threading
+
+        self.passwords: dict[str, str] = {}
+        self.tokens: dict[str, list[dict]] = {}
+        self.deleted: list[tuple[str, str]] = []
+        self.users = users or []
+        self.delay = delay
+        self.lock = threading.Lock()
+        self.calls: list[dict] = []
+        self._next = 0
+
+    def request(self, method, url, headers=None, json=None, timeout=None):
+        import base64
+        import re
+        import time as _time
+
+        self.calls.append({"method": method, "url": url, "headers": headers, "json": json})
+        path = url.split("/api/v1", 1)[1]
+        if method == "GET" and path.startswith("/admin/users?"):
+            page = int(re.search(r"page=(\d+)", path).group(1))
+            return FakeResponse(200, self.users if page == 1 else [])
+        m = re.fullmatch(r"/admin/users/([^/?]+)", path)
+        if method == "PATCH" and m:
+            if json and "password" in json:
+                with self.lock:
+                    self.passwords[m.group(1)] = json["password"]
+            return FakeResponse(200, {})
+        m = re.match(r"/users/([^/?]+)/tokens", path)
+        if m:
+            user = m.group(1)
+            _time.sleep(self.delay)
+            auth = (headers or {}).get("Authorization", "")
+            given = base64.b64decode(auth.removeprefix("Basic ")).decode().split(":", 1)[1]
+            if given != self.passwords.get(user):
+                return FakeResponse(401, {"message": "user does not exist [uid: 0]"}, "unauthorized")
+            if method == "GET":
+                return FakeResponse(200, list(self.tokens.get(user, [])))
+            if method == "POST":
+                with self.lock:
+                    self._next += 1
+                    self.tokens.setdefault(user, []).append(
+                        {"id": self._next, "name": json["name"]}
+                    )
+                return FakeResponse(201, {"sha1": f"tok-{self._next}"})
+            if method == "DELETE":
+                token_id = path.rsplit("/", 1)[1]
+                self.deleted.append((user, token_id))
+                self.tokens[user] = [
+                    t for t in self.tokens.get(user, []) if str(t["id"]) != token_id
+                ]
+                return FakeResponse(204)
+        m = re.fullmatch(r"/users/([^/?]+)", path)
+        if method == "GET" and m:
+            return FakeResponse(200, {"login": m.group(1), "login_name": f"p-{m.group(1)}"})
+        return FakeResponse(404, {"message": "not found"}, "not found")
+
+
+def test_concurrent_mints_of_one_user_never_overwrite_each_others_password() -> None:
+    """The credential helper mints at each fetch and push: two at once (two
+    environments, an IDE's auto-fetch) must both get a token."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    forge = PasswordForge(delay=0.02)
+    adapter = _adapter(forge)  # type: ignore[arg-type]
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        tokens = list(
+            pool.map(
+                lambda i: adapter.mint_git_token(user_id="alice", external_id="p-1"),
+                range(4),
+            )
+        )
+    assert len(set(tokens)) == 4 and all(t.startswith("tok-") for t in tokens)
+
+
+def test_a_mint_refused_once_by_another_process_reset_is_tried_again() -> None:
+    """Another engine process may reset the password between our reset and
+    our call: one 401 is tried again with a new password."""
+    forge = PasswordForge()
+    real = forge.request
+    state = {"stolen": False}
+
+    def request(method, url, headers=None, json=None, timeout=None):
+        if method == "POST" and url.endswith("/users/alice/tokens") and not state["stolen"]:
+            state["stolen"] = True
+            forge.passwords["alice"] = "someone-elses"
+        return real(method, url, headers=headers, json=json, timeout=timeout)
+
+    forge.request = request  # type: ignore[method-assign]
+    assert _adapter(forge).mint_git_token(user_id="alice").startswith("tok-")  # type: ignore[arg-type]
+
+
+def test_the_sweep_deletes_expired_tokens_of_every_user_and_skips_admins(
+    monkeypatch,
+) -> None:
+    """Short-lived without a new mint: a token of a user who never mints again
+    (suspended, deleted, gone) ends all the same."""
+    import naas_abi_core.services.source_control.adapters.secondary.ForgejoAdapter as forgejo
+
+    monkeypatch.setattr(forgejo.time, "time", lambda: 1_000_000)
+    forge = PasswordForge(
+        users=[
+            {"id": 1, "login": "alice", "login_name": "p-alice", "is_admin": False},
+            {"id": 2, "login": "bob", "login_name": "p-bob", "is_admin": False},
+            {"id": 3, "login": "root", "login_name": "root", "is_admin": True},
+        ]
+    )
+    forge.tokens = {
+        "alice": [
+            {"id": 11, "name": "abi-personal-999999-0a0b0c0d"},
+            {"id": 12, "name": "abi-personal-1000500-0a0b0c0d"},
+        ],
+        "bob": [{"id": 21, "name": "abi-bob-1a2b3c4d"}, {"id": 22, "name": "mine"}],
+        "root": [{"id": 31, "name": "abi-root-1a2b3c4d"}],
+    }
+    assert _adapter(forge).sweep_git_tokens() == 2  # type: ignore[arg-type]
+    assert sorted(forge.deleted) == [("alice", "11"), ("bob", "21")]
+    resets = [c for c in forge.calls if c["method"] == "PATCH"]
+    assert all(c["json"]["login_name"] in ("p-alice", "p-bob") for c in resets)
+    assert not any("/admin/users/root" in c["url"] for c in resets)
