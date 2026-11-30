@@ -4,6 +4,11 @@ import type { JobFailures, JobsOverview, RunDetail, RunsPage } from './jobs-type
 
 export const JOBS_API = '/api/admin/system/jobs';
 
+/** The same routes in a workspace, narrowed to what the person may see there. */
+export function workspaceJobsApi(workspaceId: string): string {
+  return `/api/workspaces/${encodeURIComponent(workspaceId)}/orchestrations`;
+}
+
 export interface RunFilters {
   module?: string | null;
   job?: string | null;
@@ -24,10 +29,10 @@ export interface JobsApi {
   failures(since?: string | null, signal?: AbortSignal): Promise<Result<JobFailures>>;
 }
 
-async function call<T>(fetcher: Fetch, path: string, init?: RequestInit): Promise<Result<T>> {
+async function callAt<T>(fetcher: Fetch, path: string, init?: RequestInit, base: string = JOBS_API): Promise<Result<T>> {
   let res: Response;
   try {
-    res = await fetcher(`${JOBS_API}${path}`, init);
+    res = await fetcher(`${base}${path}`, init);
   } catch (error) {
     return { ok: false, status: 0, reason: error instanceof Error ? error.message : String(error) };
   }
@@ -60,7 +65,9 @@ async function call<T>(fetcher: Fetch, path: string, init?: RequestInit): Promis
 
 const seg = (value: string) => encodeURIComponent(value);
 
-export function createJobsApi(fetcher: Fetch = authFetch): JobsApi {
+/** The jobs API at `base`: the platform's (`JOBS_API`) or a workspace's (`workspaceJobsApi`). */
+export function createJobsApi(fetcher: Fetch = authFetch, base: string = JOBS_API): JobsApi {
+  const call = <T,>(f: Fetch, path: string, init?: RequestInit) => callAt<T>(f, path, init, base);
   return {
     overview: (signal) => call(fetcher, '', { signal }),
     runs: (f = {}, signal) =>

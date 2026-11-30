@@ -56,6 +56,8 @@ export interface WorkflowDetail {
 }
 
 export interface RunDetail extends RunSummary {
+  /** In a workspace: read by someone who may not read it whole (no input, result, logs). */
+  restricted?: boolean;
   payload: unknown;
   /** A workflow's result over 16 KiB is ``{truncated: true, bytes, preview}``. */
   result: unknown;
@@ -88,6 +90,11 @@ export interface JobView {
   recent: RunSummary[];
   /** The latest run that had nothing to do (not in ``recent``). */
   last_skipped: RunSummary | null;
+  /** In a workspace (``/api/workspaces/{id}/orchestrations``): its module scope type, and what
+   *  the person may do with it there. Absent on the platform's page: everything. */
+  type?: 'job' | 'workflow' | 'pipeline';
+  can_run?: boolean;
+  can_read_runs?: boolean;
 }
 
 export interface SourceStatus {

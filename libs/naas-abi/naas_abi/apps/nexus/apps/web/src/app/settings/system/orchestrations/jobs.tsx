@@ -47,6 +47,7 @@ import {
 } from './jobs-model';
 import type { JobFailures, JobView, JobsOverview, JsonSchema, RunDetail, RunSummary } from './jobs-types';
 import { JobDetail } from './job-detail';
+import { JobsDashboard } from './jobs-dashboard';
 import { JOB_EXPORT_HEADERS, JobsTable, jobExportRow, useJobsTable } from './jobs-table';
 import { CancelDialog, TriggerDialog } from './run-dialogs';
 import { RunPanel } from './run-panel';
@@ -104,6 +105,10 @@ export function JobsTab({
   description,
   failures = null,
   onFailuresSeen,
+  pickers = true,
+  dashboard = false,
+  showTrace = true,
+  onStarted,
 }: {
   api?: JobsApi;
   tracesApi?: TracesApi;
@@ -115,6 +120,14 @@ export function JobsTab({
   failures?: JobFailures | null;
   /** Showing the failed runs marks them as seen. */
   onFailuresSeen?: () => void;
+  /** The Module and Type pickers in the toolbar (a workspace's sidebar holds them). */
+  pickers?: boolean;
+  /** The dashboard above the table (a workspace's landing). */
+  dashboard?: boolean;
+  /** A run's Trace tab (the platform's traces: Platform Settings only). */
+  showTrace?: boolean;
+  /** A run was started here (the workspace reads its overview again). */
+  onStarted?: () => void;
 }) {
   const api = useMemo(() => injected ?? createJobsApi(), [injected]);
   const tracesApi = useMemo(() => injectedTraces ?? createTracesApi(), [injectedTraces]);
@@ -293,6 +306,7 @@ export function JobsTab({
     setTriggering(null);
     setPending(result.data.key);
     go({ run: result.data.key });
+    onStarted?.();
     toast({ tone: 'success', title: `Started ${triggering.job}`, detail: 'Recorded in the audit log' });
     return null;
   };
@@ -339,6 +353,10 @@ export function JobsTab({
   }, [jobs, location.module]);
   const down = Object.entries(overview?.sources ?? {}).filter(([, s]) => !s.available);
 
+  // What the person may do with each (a workspace says; the platform's page: everything).
+  const mayRun = (j: JobView | null | undefined) => j?.can_run !== false;
+  const runJob = summary ? (overview?.jobs.find((j) => j.key === `${summary.module_id}/${summary.job}`) ?? null) : null;
+
   const showFailures = () => {
     go({ view: 'runs', job: null, statuses: FAILED });
     onFailuresSeen?.();
@@ -365,7 +383,7 @@ export function JobsTab({
         ) : undefined
       }
       actions={
-        job ? (
+        job && mayRun(job) ? (
           <Button size="sm" onClick={() => startTrigger(job)}>
             <Play size={14} aria-hidden="true" /> Run now
           </Button>
@@ -415,6 +433,15 @@ export function JobsTab({
             )
           ) : (
             <>
+              {dashboard && location.view === 'jobs' && overview && (
+                <JobsDashboard
+                  jobs={picked}
+                  failures={failures}
+                  onOpenJob={(j) => go({ job: j.key, statuses: [] })}
+                  onOpenRun={openRun}
+                  onShowFailures={showFailures}
+                />
+              )}
               <div className="orch-toolbar" role="toolbar" aria-label="Orchestrations toolbar">
                 <Tabs
                   variant="segmented"
@@ -434,18 +461,22 @@ export function JobsTab({
                 ) : (
                   <span className="orch-search" />
                 )}
-                <SettingsFilterSelect
-                  label="Module"
-                  value={location.module ?? ''}
-                  onChange={(module) => go({ module: module || null })}
-                  options={modules}
-                />
-                <SettingsFilterSelect
-                  label="Type"
-                  value={location.type}
-                  onChange={(type) => go({ type: type as TypeFilter })}
-                  options={TYPE_FILTERS}
-                />
+                {pickers && (
+                  <>
+                    <SettingsFilterSelect
+                      label="Module"
+                      value={location.module ?? ''}
+                      onChange={(module) => go({ module: module || null })}
+                      options={modules}
+                    />
+                    <SettingsFilterSelect
+                      label="Type"
+                      value={location.type}
+                      onChange={(type) => go({ type: type as TypeFilter })}
+                      options={TYPE_FILTERS}
+                    />
+                  </>
+                )}
                 {location.view === 'runs' && (
                   <StatusSelect value={location.statuses} onChange={(statuses) => go({ statuses })} />
                 )}
@@ -473,6 +504,7 @@ export function JobsTab({
                   onSelect={(j) => go({ job: j.key, statuses: [] })}
                   onRun={startTrigger}
                   onOpenRun={openRun}
+                  canRun={mayRun}
                 />
               ) : (
                 <Loading label="Loading orchestrations…" />
@@ -496,6 +528,8 @@ export function JobsTab({
             }}
             tracesApi={tracesApi}
             onOpenTrace={(traceId) => router.push(systemTracePath(traceId))}
+            showTrace={showTrace}
+            canRun={mayRun(runJob)}
           />
         )}
         {triggering && (
