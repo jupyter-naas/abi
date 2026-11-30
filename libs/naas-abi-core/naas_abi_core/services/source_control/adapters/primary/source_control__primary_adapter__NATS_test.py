@@ -1007,7 +1007,12 @@ def test_branch_name_conflict_maps_to_call_error_with_status():
 def test_merge_conflict_maps_to_call_error_with_status():
     class _Adapter(_StubAdapter):
         def merge(
-            self, *, repo_id: str, number: int, method: str = "merge"
+            self,
+            *,
+            repo_id: str,
+            number: int,
+            method: str = "merge",
+            actor: str | None = None,
         ) -> MergeResult:
             raise MergeConflictError("conflicting changes", status=409)
 
@@ -1026,7 +1031,12 @@ def test_merge_conflict_maps_to_call_error_with_status():
 def test_merge_blocked_maps_to_call_error_with_status():
     class _Adapter(_StubAdapter):
         def merge(
-            self, *, repo_id: str, number: int, method: str = "merge"
+            self,
+            *,
+            repo_id: str,
+            number: int,
+            method: str = "merge",
+            actor: str | None = None,
         ) -> MergeResult:
             raise MergeBlockedError("not enough approvals", status=423)
 
@@ -1045,7 +1055,7 @@ def test_merge_blocked_maps_to_call_error_with_status():
 def test_access_denied_maps_to_call_error_with_status():
     class _Adapter(_StubAdapter):
         def mint_git_token(
-            self, *, user_id: str, external_id: str | None = None
+            self, *, user_id: str, external_id: str | None = None, label: str = ""
         ) -> str:
             raise AccessDeniedError("forbidden", status=403)
 
