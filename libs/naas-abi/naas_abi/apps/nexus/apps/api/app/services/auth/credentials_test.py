@@ -94,6 +94,14 @@ def test_the_routes_take_the_kinds_they_were_made_for():
     assert accepted_kinds("/health") == {SESSION}
 
 
+def test_a_coding_key_also_reaches_its_git_credential_helper_and_nothing_near_it():
+    """The git credential helper of an environment answers its key alone (C4)."""
+    assert accepted_kinds("/api/coding-environments/git-credential") == {CODING}
+    assert accepted_kinds("/api/coding-environments/git-token") == {SESSION, API_KEY}
+    assert accepted_kinds("/api/coding-environments/git-credential/x") == {SESSION, API_KEY}
+    assert accepted_kinds("/api/coding-environments") == {SESSION, API_KEY}
+
+
 # -- Nexus signs nothing ------------------------------------------------------------------------
 
 # What an older Nexus signed with its ``secret_key``: read by nobody any more.

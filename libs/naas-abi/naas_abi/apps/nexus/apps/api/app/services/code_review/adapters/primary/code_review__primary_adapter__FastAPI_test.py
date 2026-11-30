@@ -26,6 +26,7 @@ from naas_abi.apps.nexus.apps.api.app.services.coding_environment.testing import
     code_iam,
     kernel_services,
     place_repo,
+    principal_of,
 )
 from naas_abi.apps.nexus.apps.api.app.services.iam.names import workspace_container
 from naas_abi.apps.nexus.apps.api.app.services.iam.testing import NexusIam
@@ -42,6 +43,7 @@ class Client:
     """A TestClient of the router; ``as_user`` picks who signs in."""
 
     def __init__(self, nexus: NexusIam) -> None:
+        self.nexus = nexus
         self.iam = nexus.iam
         _, self.service = kernel_services(nexus)
         place_repo(nexus, self.service, REPO, WS)
@@ -111,10 +113,13 @@ def test_branch_proposal_review_merge(client: Client) -> None:
     resp = client.get("/proposals", params=_params())
     assert any(p["number"] == number for p in resp.json())
 
-    resp = client.post("/proposal/review", json=_body(number=number, event="approved"))
+    # Another member reviews: an author never approves their own proposal.
+    resp = client.as_user("owner").post(
+        "/proposal/review", json=_body(number=number, event="approved")
+    )
     assert resp.json()["state"] == "approved"
 
-    resp = client.post("/proposal/merge", json=_body(number=number))
+    resp = client.as_user("member").post("/proposal/merge", json=_body(number=number))
     assert resp.status_code == 200, resp.text
     assert resp.json()["merged"] is True
 
@@ -125,7 +130,9 @@ def test_branch_proposal_review_merge(client: Client) -> None:
 def test_proposal_reviews_and_commits_endpoints(client: Client) -> None:
     number = _open_proposal(client, "feat3")
     assert client.get("/proposal/reviews", params=_params(number=number)).json() == []
-    client.post("/proposal/review", json=_body(number=number, event="approved", body="lgtm"))
+    client.as_user("owner").post(
+        "/proposal/review", json=_body(number=number, event="approved", body="lgtm")
+    )
     reviews = client.get("/proposal/reviews", params=_params(number=number)).json()
     assert len(reviews) == 1
     assert reviews[0]["state"] == "approved"
@@ -160,8 +167,8 @@ def test_merge_blocked_until_approved(client: Client) -> None:
     blocked = client.post("/proposal/merge", json=_body(number=number))
     assert blocked.status_code == 422, blocked.text
 
-    client.post("/proposal/review", json=_body(number=number, event="approved"))
-    merged = client.post("/proposal/merge", json=_body(number=number))
+    client.as_user("owner").post("/proposal/review", json=_body(number=number, event="approved"))
+    merged = client.as_user("member").post("/proposal/merge", json=_body(number=number))
     assert merged.status_code == 200, merged.text
     assert merged.json()["merged"] is True
 
@@ -323,7 +330,8 @@ def test_a_user_iam_denies_the_action_is_refused_whatever_the_route_says(
     """The kernel decides on the repository too: an explicit deny of ``Merge`` is
     a 403, not a 500, even though the workspace and role allow the route."""
     number = _open_proposal(client)
-    client.post("/proposal/review", json=_body(number=number, event="approved"))
+    client.as_user("owner").post("/proposal/review", json=_body(number=number, event="approved"))
+    client.as_user("member")
     h = IAMHarness(client.iam)
     record = h.admin("ensure_user", LEGACY_NEXUS_ISSUER, "member")
     h.grant(
@@ -336,3 +344,51 @@ def test_a_user_iam_denies_the_action_is_refused_whatever_the_route_says(
     )
     resp = client.post("/proposal/merge", json=_body(number=number))
     assert resp.status_code == 403, resp.text
+
+
+
+# --- C5: the forge records the real author and reviewer ------------------------------
+
+
+def test_an_author_cannot_approve_their_own_proposal(client: Client) -> None:
+    number = _open_proposal(client, "self")
+    resp = client.post("/proposal/review", json=_body(number=number, event="approved"))
+    assert resp.status_code == 403, resp.text
+    assert client.get("/proposal/reviews", params=_params(number=number)).json() == []
+
+
+def test_a_proposal_and_its_review_are_recorded_under_their_forge_users(
+    client: Client,
+) -> None:
+    from naas_abi.apps.nexus.apps.api.app.services.coding_environment.accounts import (
+        account_username,
+    )
+
+    number = _open_proposal(client, "recorded")
+    proposal = client.get("/proposal", params=_params(number=number)).json()
+    assert proposal["author"] == account_username("member")
+    resp = client.as_user("owner").post(
+        "/proposal/review", json=_body(number=number, event="approved")
+    )
+    assert resp.status_code == 200, resp.text
+    (review,) = client.get("/proposal/reviews", params=_params(number=number)).json()
+    assert review["author"] == account_username("owner")
+
+
+def test_an_author_cannot_merge_on_their_own_approval_alone(client: Client) -> None:
+    client.service.set_branch_protection(
+        repo_id=REPO, branch="main", required_approvals=1, required_checks=[]
+    )
+    number = _open_proposal(client, "alone")
+    # An approval the forge holds in the author's name (one made before as the
+    # forge's administrator would have counted).
+    client.service.adapter.submit_review(
+        repo_id=REPO,
+        number=number,
+        event="approved",
+        actor=client.service.adapter.find_user(
+            external_id=principal_of(client.nexus, "member")
+        ),
+    )
+    resp = client.post("/proposal/merge", json=_body(number=number))
+    assert resp.status_code == 422, resp.text
