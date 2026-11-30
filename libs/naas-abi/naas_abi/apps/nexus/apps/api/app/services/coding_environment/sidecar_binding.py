@@ -6,15 +6,18 @@ first build after that rename gives a workspace of before a new name: the
 sidecar URL Nexus recorded (``CodingEnvironmentModel.sidecar_base``) and the
 agent's key, bound to it (``agent_credentials``), would point at nothing.
 
-``rebind_before_build`` is called just before a start that builds: when the
-expected URL differs from the recorded one, it makes the agent a key bound to
-the new URL (the old one is revoked), records the URL, and returns the build
-parameters that hand the key to the workspace. A runtime whose adapter says
-where its sidecar is (``get_runtime_binding``, ``local_directory``) is left alone.
+``start_rebinding`` starts a workspace that is not running (a start builds
+it). When the URL its build gives (``expected_base``, from the workspace's real
+name) differs from the recorded one, the build gets a key bound to the new URL
+(``abi_token``); only once the start succeeded is the URL recorded and the old
+key revoked. A start that fails revokes the new key and changes nothing. A
+runtime whose adapter says where its sidecar is (``get_runtime_binding``,
+``local_directory``) is left alone.
 """
 
 from __future__ import annotations
 
+from dataclasses import dataclass, field
 from typing import Any
 
 from fastapi.concurrency import run_in_threadpool
@@ -22,7 +25,68 @@ from naas_abi.apps.nexus.apps.api.app.services.coding_environment import agent_c
 from naas_abi_core import logger
 
 
-async def rebind_before_build(
+@dataclass
+class _Rebind:
+    row: Any
+    user_id: str
+    old: str
+    new: str
+    params: dict[str, str] = field(default_factory=dict)
+
+    async def complete(self, db: Any) -> None:
+        """The build gave the container its new name: record it, then revoke
+        the old key. Not recorded (the commit failed), the old key stays and
+        the next start moves it again."""
+        self.row.sidecar_base = self.new
+        try:
+            await db.commit()
+        except Exception:  # noqa: BLE001 - the next start records it
+            await db.rollback()
+            self.row.sidecar_base = self.old
+            logger.warning(
+                f"Environment {self.row.id}: its new sidecar URL {self.new} was not "
+                "recorded; the next start records it"
+            )
+            return
+        await agent_credentials.arevoke_agent_keys(self.user_id, self.old)
+        logger.info(f"Environment {self.row.id}: sidecar moved from {self.old} to {self.new}")
+
+    async def abandon(self) -> None:
+        """The start failed: the new key goes, the recorded URL and key stay."""
+        await agent_credentials.arevoke_agent_keys(self.user_id, self.new)
+
+
+async def _prepare(
+    *,
+    coding: Any,
+    row: Any,
+    user_id: str,
+    workspace_id: str | None,
+    expected_base: str | None,
+    label: str,
+) -> _Rebind | None:
+    if row is None or not expected_base or not row.sidecar_base:
+        return None
+    if row.sidecar_base == expected_base:
+        return None
+    binding = getattr(coding, "get_runtime_binding", None)
+    if binding is not None and await run_in_threadpool(binding, workspace_id=row.id) is not None:
+        return None  # the adapter knows where its sidecar is
+    key = await agent_credentials.amint_agent_key(
+        user_id=user_id,
+        workspace_id=workspace_id,
+        sidecar_base=expected_base,
+        label=label,
+    )
+    params = {"abi_token": key}
+    if row.sidecar_secret:
+        params["sidecar_secret"] = str(row.sidecar_secret)
+    return _Rebind(
+        row=row, user_id=user_id, old=str(row.sidecar_base), new=expected_base, params=params
+    )
+
+
+async def start_rebinding(
     *,
     coding: Any,
     db: Any,
@@ -31,31 +95,26 @@ async def rebind_before_build(
     workspace_id: str | None,
     expected_base: str | None,
     label: str = "",
-) -> dict[str, str]:
-    """The parameters the next build needs so its agent reaches the sidecar
-    at ``expected_base``; empty when nothing moves."""
-    if row is None or not expected_base or not row.sidecar_base:
-        return {}
-    if row.sidecar_base == expected_base:
-        return {}
-    binding = getattr(coding, "get_runtime_binding", None)
-    if binding is not None and await run_in_threadpool(binding, workspace_id=row.id) is not None:
-        return {}  # the adapter knows where its sidecar is
-    old = str(row.sidecar_base)
-    key = await agent_credentials.amint_agent_key(
+    params: dict[str, str] | None = None,
+) -> Any:
+    """``coding.start`` of ``row``'s workspace (stopped: the start builds it),
+    with the build parameters that move its agent to ``expected_base`` when
+    it differs from the recorded URL. Returns the start's status."""
+    rebind = await _prepare(
+        coding=coding,
+        row=row,
         user_id=user_id,
         workspace_id=workspace_id,
-        sidecar_base=expected_base,
+        expected_base=expected_base,
         label=label,
     )
-    await agent_credentials.arevoke_agent_keys(user_id, old)
-    row.sidecar_base = expected_base
+    merged = {**(params or {}), **(rebind.params if rebind else {})}
     try:
-        await db.commit()
-    except Exception:  # noqa: BLE001 - the build still gets the key; recorded next time
-        await db.rollback()
-    logger.info(f"Environment {row.id}: sidecar moves from {old} to {expected_base}")
-    params = {"abi_token": key}
-    if row.sidecar_secret:
-        params["sidecar_secret"] = str(row.sidecar_secret)
-    return params
+        status = await run_in_threadpool(coding.start, workspace_id=row.id, params=merged or None)
+    except BaseException:
+        if rebind is not None:
+            await rebind.abandon()
+        raise
+    if rebind is not None:
+        await rebind.complete(db)
+    return status

@@ -207,7 +207,9 @@ resource "coder_agent" "main" {
     #     a submodule) never gets the token.
     REPO_URL="$(echo '${local.repo_url_b64}' | base64 -d)"
     BRANCH="$(echo '${local.branch_b64}' | base64 -d)"
-    git config --global --unset-all credential.helper 2>/dev/null || true
+    # Only the helper an earlier start registered for every host: the person's
+    # own helpers (a store for GitHub, ...) stay.
+    git config --global --unset-all credential.helper '\.abi-git-credential' 2>/dev/null || true
     FORGE_BASE="$(printf '%s' "$REPO_URL" | sed -nE 's#^(https?://[^/]+)/.*#\1#p')"
     if [ -n "$FORGE_BASE" ]; then
       FORGE_HOST="$(printf '%s' "$FORGE_BASE" | sed -E 's#^https?://##')"
@@ -235,7 +237,10 @@ resource "coder_agent" "main" {
     #    a token in it, which git uses rather than asking the helper: it moves
     #    to the URL with no credential.
     if [ -n "$REPO_URL" ] && [ -d "$HOME/project/.git" ]; then
-      git -C "$HOME/project" remote set-url origin "$REPO_URL" || true
+      ORIGIN="$(git -C "$HOME/project" remote get-url origin 2>/dev/null || true)"
+      case "$ORIGIN" in
+        *://*@*) git -C "$HOME/project" remote set-url origin "$REPO_URL" || true ;;
+      esac
     elif [ -n "$REPO_URL" ]; then
       for _ in $(seq 1 20); do
         git clone -- "$REPO_URL" "$HOME/project" && break

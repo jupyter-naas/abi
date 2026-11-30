@@ -125,7 +125,10 @@ Decision:
   collaboration and token of a person whatever IAM answers (a deactivated or deleted
   account), an admin action on their forge user (`EnsureUser`, held by `api`).
   `sweep_git_tokens()` (`EnsureUser` on every forge user: the platform's) revokes the
-  expired tokens of every forge user bound to a principal: Forgejo's tokens do not
+  expired tokens of every forge user bound to a principal, of the local auth source
+  only (`source_id` 0: an LDAP or OAuth user's source is never touched); a user it
+  cannot act as (two-factor authentication, a prohibited login) is logged and the
+  sweep goes on. Forgejo's tokens do not
   expire on their own, so their end is the sweep's (Nexus runs it each hour) or the
   next mint's, whichever comes first.
 - **One password reset at a time.** Forgejo's token API takes basic auth only, so each

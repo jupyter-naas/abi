@@ -329,12 +329,19 @@ async def _as_forge_user(
     repository when IAM lets them write it: the forge records (and checks) a
     proposal, a comment, a review or a merge under it, never under its
     administrator (C5), and as the person it sees only what it shares with them.
-    Without write, the forge decides (a reader comments where it lets them)."""
+    Without write, the forge decides (a reader comments where it lets them).
+
+    Never on the deployment's shared repository: a collaborator of it reads
+    every workspace's office branches through the forge (B9). There, only a
+    person the forge shares it with already (a code environment opened on it)
+    acts; anyone else is told so (``_forge_refusal``)."""
     username = account_username(user.id)
     try:
         await run_in_threadpool(service.ensure_user, email=str(user.email), username=username)
     except SourceControlError as exc:
         raise _http_error(exc) from exc
+    if is_shared_repo(body.repo_id):
+        return
     try:
         await authorize_repo(iam, body.repo_id, body.workspace_id, write=True)
     except HTTPException:
@@ -343,6 +350,21 @@ async def _as_forge_user(
         await run_in_threadpool(grant_write, service, body.repo_id, username)
     except SourceControlError as exc:
         raise _http_error(exc) from exc
+
+
+def _forge_refusal(exc: SourceControlError, repo_id: str) -> HTTPException:
+    """A forge error of an operation made as the person. The shared repository
+    not found means the forge does not share it with them (no grant is made on
+    it): said plainly, not as a missing repository."""
+    if isinstance(exc, RepoNotFoundError) and is_shared_repo(repo_id):
+        return HTTPException(
+            status_code=403,
+            detail=(
+                f"The forge does not share {repo_id} with you: open a code "
+                "environment on it first, or review in a repository of your workspace."
+            ),
+        )
+    return _http_error(exc)
 
 
 async def _own_proposal(
@@ -463,7 +485,7 @@ async def create_proposal(
             target_branch=body.target_branch,
         )
     except SourceControlError as exc:
-        raise _http_error(exc) from exc
+        raise _forge_refusal(exc, body.repo_id) from exc
     return _to_proposal(proposal)
 
 
@@ -576,7 +598,7 @@ async def add_comment(
             line=body.line,
         )
     except SourceControlError as exc:
-        raise _http_error(exc) from exc
+        raise _forge_refusal(exc, body.repo_id) from exc
     return _to_comment(comment)
 
 
@@ -623,7 +645,7 @@ async def submit_review(
             body=body.body,
         )
     except SourceControlError as exc:
-        raise _http_error(exc) from exc
+        raise _forge_refusal(exc, body.repo_id) from exc
     return _to_review(review)
 
 
@@ -666,7 +688,7 @@ async def merge_proposal(
             service.merge, repo_id=body.repo_id, number=body.number, method=body.method
         )
     except SourceControlError as exc:
-        raise _http_error(exc) from exc
+        raise _forge_refusal(exc, body.repo_id) from exc
     return _to_merge(result)
 
 
@@ -680,6 +702,7 @@ async def merge_proposal(
 )
 async def list_workflow_runs(
     repo_id: str,
+    workspace_id: str,
     limit: int = 30,
     service: SourceControlService = Depends(_get_source_control_service),
 ) -> list[WorkflowRunOut]:
@@ -687,4 +710,8 @@ async def list_workflow_runs(
         runs = await run_in_threadpool(service.list_workflow_runs, repo_id=repo_id, limit=limit)
     except SourceControlError as exc:
         raise _http_error(exc) from exc
-    return [_to_workflow_run(r) for r in runs]
+    return [
+        _to_workflow_run(r)
+        for r in runs
+        if not foreign_office_branch(repo_id, r.head_branch, workspace_id)
+    ]

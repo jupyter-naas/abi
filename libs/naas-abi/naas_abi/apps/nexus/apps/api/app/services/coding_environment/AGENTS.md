@@ -43,10 +43,12 @@ Decision:
   no credential, for the code section and the office runtimes (documents, sheets,
   slides). A Coder workspace's git calls its credential helper
   (`~/.abi-git-credential`, set by the template) at each fetch and push to the forge:
-  it is registered for the forge's URL alone (`credential.<forge URL>.helper`, the
-  global `credential.helper` is unset) and answers only the host it was given, so a
-  clone of any other host (a URL of the person's, a submodule) never gets the token. A
-  checkout of before gets its `origin` moved to the URL with no credential. The helper
+  it is registered for the forge's URL alone (`credential.<forge URL>.helper`; a
+  global `credential.helper` an earlier start set for it is unset, the person's own
+  helpers stay) and answers only the host it was given, so a clone of any other host
+  (a URL of the person's, a submodule) never gets the token. A checkout of before
+  whose `origin` carries a credential gets it moved to the URL with no credential; an
+  `origin` the person set stays. The helper
   asks `POST /api/coding-environments/git-credential` with the environment's own key
   (`$ABI_TOKEN`). That path takes a `coding` key and nothing else
   (`auth/credentials.py`, `GIT_CREDENTIAL_PATH`). The route finds the environment by
@@ -80,13 +82,19 @@ Decision:
 - **Code review as the person.** The code-review routes ensure the caller's forge
   account, a collaborator of the repository when IAM lets them write it
   (`grant_write`, as provisioning does), before a proposal, a comment, a review or a
-  merge, which the forge records under it (`Sudo`) and checks as theirs.
-- **Sidecars follow the rename.** A start that builds a Coder workspace whose recorded
-  sidecar URL is not `coder-<account>-<workspace>` (one made before the accounts were
-  named after ids) moves the URL, gives the agent a key bound to the new one (the old
-  key is revoked) and hands it to the build (`abi_token`): the code section's start
-  route, and the office runtimes when they start a stopped workspace or bounce a dark
-  one. A running workspace keeps its container, and so its URL, until it is built.
+  merge, which the forge records under it (`Sudo`) and checks as theirs. Never on the
+  shared repository (B9): there, only a person the forge shares it with already (a
+  code environment opened on it) acts, and anyone else gets a 403 that says so.
+- **Sidecars follow the rename.** A start of a stopped Coder workspace (a start that
+  builds it) whose recorded sidecar URL is not `coder-<account>-<its real name>` (one
+  made before the accounts were named after ids, an office workspace of before named
+  `sections-<slug>`) hands the build a key bound to the new URL (`abi_token`,
+  `sidecar_binding.start_rebinding`). Only once the start succeeded is the URL recorded
+  and the old key revoked; a failed start revokes the new key and changes nothing, and
+  a URL that could not be recorded keeps its old key until the next start. The code
+  section's start route does it, and the office runtimes when they start a stopped
+  workspace or bounce a dark one. A running workspace keeps its container, and so its
+  URL, until it is built.
 - **Values of the person's choosing are data.** The Coder templates
   (`.deploy/docker/coder_prototype/*/main.tf`) pass every value to the startup script
   base64-encoded inside single quotes; `/sandbox/runtime` checks its branch is a ref,
@@ -96,7 +104,7 @@ Decision:
   branches are `<prefix>/<workspace segment>/<slug>`. The code and code-review routes
   answer 404 for one of another workspace (or one with no workspace in its name), by
   its short or its full name (`refs/heads/…`, `heads/…`, `refs/remotes/<r>/…`), for a
-  proposal from or into one, and list none.
+  proposal from or into one, and list none (branches, proposals, workflow runs).
 
 Consequences:
 

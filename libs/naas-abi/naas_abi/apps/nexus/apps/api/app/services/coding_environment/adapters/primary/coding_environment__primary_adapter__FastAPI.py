@@ -71,7 +71,7 @@ from naas_abi.apps.nexus.apps.api.app.services.coding_environment.repo_access im
     authorize_repo as authorize_repo_now,
 )
 from naas_abi.apps.nexus.apps.api.app.services.coding_environment.sidecar_binding import (
-    rebind_before_build,
+    start_rebinding,
 )
 from naas_abi.apps.nexus.apps.api.app.services.iam import authz
 from naas_abi.apps.nexus.apps.api.app.services.iam.guards import declares, guard
@@ -1484,12 +1484,12 @@ async def start_environment(
     await authorize_environment(iam, environment_id, workspace_id)
     try:
         await _orchestrator_user(service, current_user)
-        params: dict[str, str] = {}
         row = await db.get(CodingEnvironmentModel, environment_id)
-        if row is not None and row.sidecar_base:
-            # The build names the container after the owner's account now.
-            current = await run_in_threadpool(service.get_status, workspace_id=environment_id)
-            params = await rebind_before_build(
+        current = await run_in_threadpool(service.get_status, workspace_id=environment_id)
+        if row is not None and row.sidecar_base and current.phase in ("stopped", "stopping"):
+            # The build names the container after the owner's account now: its
+            # agent moves to that sidecar once the start succeeded.
+            status = await start_rebinding(
                 coding=service,
                 db=db,
                 row=row,
@@ -1501,9 +1501,8 @@ async def start_environment(
                 ),
                 label=current.name,
             )
-        status = await run_in_threadpool(
-            service.start, workspace_id=environment_id, params=params or None
-        )
+        else:
+            status = await run_in_threadpool(service.start, workspace_id=environment_id)
     except CodingEnvironmentError as exc:
         raise _http_error(exc) from exc
     return _to_env(status)

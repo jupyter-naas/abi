@@ -82,8 +82,14 @@ def end_access(principal_id: str, *, source_control: Any | None = None) -> list[
     service = source_control if source_control is not None else _engine_source_control()
     if service is None:
         return []
-    with as_service_account("api"):
-        dropped = service.end_forge_access(principal_id=principal_id)
+    try:
+        with as_service_account("api"):
+            dropped = service.end_forge_access(principal_id=principal_id)
+    except NotImplementedError:
+        # A source control that is not this engine's (over NATS): its owner
+        # holds the forge, and ends its access there.
+        logger.info(f"Forge access of {principal_id} is not this engine's to end")
+        return []
     logger.info(f"Forge access of {principal_id} ended: account deactivated or deleted")
     return dropped
 
