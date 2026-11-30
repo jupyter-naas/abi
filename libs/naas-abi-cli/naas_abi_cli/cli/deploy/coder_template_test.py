@@ -139,8 +139,129 @@ def test_the_workspace_clones_through_its_git_credential_helper(
     template_dir: Path,
 ) -> None:
     script = _startup_script(template_dir)
-    assert "git config --global credential.helper" in script
+    assert 'git config --global "credential.$FORGE_BASE.helper"' in script
     assert "/api/coding-environments/git-credential" in script
     assert "Authorization: Bearer $ABI_TOKEN" in script
     text = (template_dir / "main.tf").read_text(encoding="utf-8")
     assert "embedded scoped token" not in text
+
+
+def _rendered_script(template_dir: Path, values: dict[str, str]) -> str:
+    """The startup script as Terraform renders it (dedented, the locals'
+    base64 written in)."""
+    import base64
+    import re
+    import textwrap
+
+    text = (template_dir / "main.tf").read_text(encoding="utf-8")
+    start = text.index("startup_script = <<-EOT\n") + len("startup_script = <<-EOT\n")
+    end = text.index("\n  EOT\n", start)
+    body = textwrap.dedent(text[start:end])
+    return re.sub(
+        r"\$\{local\.([a-z0-9_]+)\}",
+        lambda m: base64.b64encode(values.get(m.group(1), "").encode()).decode(),
+        body,
+    )
+
+
+def _helper(template_dir: Path) -> str:
+    body = _rendered_script(template_dir, {})
+    start = body.index("<<'HELPER'\n") + len("<<'HELPER'\n")
+    return body[start : body.index("\nHELPER\n", start)] + "\n"
+
+
+@pytest.mark.parametrize("template_dir", TEMPLATE_DIRS, ids=IDS)
+def test_the_credential_helper_answers_the_forge_alone(
+    template_dir: Path, tmp_path: Path
+) -> None:
+    """A clone of another host (a URL of the person's, a submodule) never gets
+    the forge token: git asks the helper for the forge's URL only, and the
+    helper checks the host git names."""
+    import os
+    import subprocess
+
+    script = _startup_script(template_dir)
+    assert "git config --global credential.helper " not in script
+    assert "--unset-all credential.helper" in script
+    helper = tmp_path / "helper.sh"
+    helper.write_text(_helper(template_dir))
+    stub = tmp_path / "bin"
+    stub.mkdir()
+    calls = tmp_path / "calls"
+    (stub / "curl").write_text(
+        f'#!/bin/sh\necho "$*" >> {calls}\nprintf "username=u-x\\npassword=tok\\n"\n'
+    )
+    (stub / "curl").chmod(0o755)
+    env = {
+        "PATH": f"{stub}:{os.environ['PATH']}",
+        "ABI_TOKEN": "abi_pk_x",
+        "ABI_API_BASE": "http://abi:9879",
+    }
+
+    def ask(host: str) -> str:
+        return subprocess.run(
+            ["sh", str(helper), "forgejo:3000", "get"],
+            input=f"protocol=https\nhost={host}\n\n",
+            capture_output=True,
+            text=True,
+            env=env,
+            check=True,
+        ).stdout
+
+    assert ask("attacker.example") == ""
+    assert ask("forgejo:3000.attacker.example") == ""
+    assert not calls.exists()
+    assert ask("forgejo:3000") == "username=u-x\npassword=tok\n"
+    assert "/api/coding-environments/git-credential" in calls.read_text()
+
+
+@pytest.mark.parametrize("template_dir", TEMPLATE_DIRS, ids=IDS)
+def test_the_helper_is_registered_for_the_url_the_workspace_clones(
+    template_dir: Path, tmp_path: Path
+) -> None:
+    """The rendered lines that register the helper, run with stub git."""
+    import os
+    import re
+    import subprocess
+
+    body = _rendered_script(
+        template_dir, {"repo_url_b64": "http://forgejo:3000/abi/monorepo.git"}
+    )
+    lines = body.splitlines()
+    first = next(i for i, line in enumerate(lines) if line.startswith("REPO_URL="))
+    register = next(
+        (
+            i
+            for i, line in enumerate(lines)
+            if line.strip().startswith(
+                'git config --global "credential.$FORGE_BASE.helper"'
+            )
+        ),
+        None,
+    )
+    assert register is not None, "the helper is registered for the forge's URL"
+    last = next(i for i in range(register, len(lines)) if lines[i].strip() == "fi")
+    block = lines[first : last + 1]
+    stub = tmp_path / "bin"
+    stub.mkdir()
+    calls = tmp_path / "calls"
+    (stub / "git").write_text(
+        f'#!/bin/sh\nprintf "%s|" "$@" >> {calls}\necho >> {calls}\n'
+    )
+    (stub / "git").chmod(0o755)
+    env = {"PATH": f"{stub}:{os.environ['PATH']}", "HOME": str(tmp_path)}
+    subprocess.run(["sh", "-c", "\n".join(block)], env=env, check=True, timeout=10)
+    assert (
+        f"config|--global|credential.http://forgejo:3000.helper|{tmp_path}/.abi-git-credential forgejo:3000|"
+        in calls.read_text()
+    )
+
+
+@pytest.mark.parametrize("template_dir", TEMPLATE_DIRS, ids=IDS)
+def test_a_checkout_of_before_moves_to_the_url_with_no_credential(
+    template_dir: Path,
+) -> None:
+    """A checkout cloned before keeps the token-bearing URL in its origin, and
+    git never asks the helper for a URL that carries a credential."""
+    script = _startup_script(template_dir)
+    assert 'git -C "$HOME/project" remote set-url origin "$REPO_URL"' in script
