@@ -49,6 +49,7 @@ from naas_abi_core.services.source_control.SourceControlPorts import (
     ValidationError,
     WorkflowRun,
 )
+from naas_abi_core.utils.Logger import logger
 
 # Forgejo/Gitea commit-status state -> normalized check state.
 _CHECK_SUCCESS = {"success"}
@@ -1022,26 +1023,44 @@ class ForgejoAdapter(ISourceControlAdapter):
         return self._as_user(user_id, str(user.get("login_name") or user_id), revoke)
 
     def sweep_git_tokens(self) -> int:
-        """Each forge user bound to a principal (``login_name`` set, not its own
-        login) and no administrator: its expired ``abi-`` tokens go."""
+        """Each forge user bound to a principal: of the local source
+        (``source_id`` 0, as ``find_user`` reads bindings: never an LDAP or
+        OAuth user, whose source the password reset would change), its
+        ``login_name`` set and not its own login, and no administrator. Its
+        expired ``abi-`` tokens go. A user the sweep cannot act as (two-factor
+        authentication, a prohibited login) is logged and skipped."""
         swept = 0
         page = 1
         while True:
-            users = self._request("GET", f"/admin/users?limit=50&page={page}")
+            users = self._request(
+                "GET", f"/admin/users?source_id=0&limit=50&page={page}"
+            )
             users = users if isinstance(users, list) else []
             for user in users:
                 login = str(user.get("login") or "")
                 bound = str(user.get("login_name") or "")
-                if not login or user.get("is_admin") or not bound or bound == login:
+                if (
+                    not login
+                    or user.get("is_admin")
+                    or int(user.get("source_id") or 0) != 0
+                    or not bound
+                    or bound == login
+                ):
                     continue
-                now = int(time.time())
                 try:
                     swept += self._as_user(
-                        login, bound, functools.partial(self._delete_expired, login, now=now)
+                        login,
+                        bound,
+                        functools.partial(
+                            self._delete_expired, login, now=int(time.time())
+                        ),
                     )
                 except SourceControlError as exc:
-                    if exc.status != 404:
-                        raise  # 404: gone since it was listed
+                    if exc.status != 404:  # 404: gone since it was listed
+                        logger.warning(
+                            f"The expired git tokens of forge user {login} were not "
+                            f"revoked ({exc.status}): {exc}"
+                        )
             if len(users) < 50:
                 return swept
             page += 1
