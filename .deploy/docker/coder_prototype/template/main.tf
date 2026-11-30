@@ -286,11 +286,18 @@ resource "docker_image" "main" {
   keep_locally = true
 }
 
+# The API calls the workspace's exec sidecar by this name. The stack's Docker
+# guard refuses a hostname or network alias that names anything else, so no
+# workspace answers for another's.
+locals {
+  container_name = "coder-${data.coder_workspace_owner.me.name}-${lower(data.coder_workspace.me.name)}"
+}
+
 resource "docker_container" "workspace" {
   count    = data.coder_workspace.me.start_count
   image    = docker_image.main.name
-  name     = "coder-${data.coder_workspace_owner.me.name}-${lower(data.coder_workspace.me.name)}"
-  hostname = data.coder_workspace.me.name
+  name     = local.container_name
+  hostname = local.container_name
   entrypoint = ["sh", "-c", coder_agent.main.init_script]
   env = ["CODER_AGENT_TOKEN=${coder_agent.main.token}"]
   # No raw sockets (no ARP or forged packets on the shared coding network).
@@ -300,9 +307,12 @@ resource "docker_container" "workspace" {
   capabilities {
     drop = ["CAP_NET_RAW"]
   }
-  # Attach to the coding network (when set): Forgejo (git clone/push), coderd
-  # and the API by their service names, and none of the stack's data services.
-  # The workspace trusts the system's CA store only.
+  # Attach to the coding network (when set). The stack's Docker guard puts the
+  # workspace on a network of its own instead, which Forgejo (git clone/push),
+  # coderd and the API join under their service names: no other workspace and
+  # none of the stack's data services. Terraform does not read this block
+  # back, so the move plans no change. The workspace trusts the system's CA
+  # store only.
   dynamic "networks_advanced" {
     for_each = data.coder_parameter.docker_network.value == "" ? [] : [data.coder_parameter.docker_network.value]
     content {

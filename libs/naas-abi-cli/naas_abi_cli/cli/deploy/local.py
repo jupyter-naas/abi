@@ -678,6 +678,11 @@ def outdated_stack(compose_text: str) -> list[str]:
         missing.append("CI jobs reach the host's Docker without the guard")
     if re.search(r'DOCKER_GUARD_NAME: "(coder|ci)"', compose_text):
         missing.append("the Docker guards share their names with other stacks")
+    if (
+        "\n  coder-docker:\n" in compose_text
+        and "DOCKER_GUARD_HUBS" not in compose_text
+    ):
+        missing.append("coding workspaces share one network")
     if "\n  headscale:\n" in compose_text and "acl.hujson" not in compose_text:
         missing.append("headscale has no ACL policy mounted")
     return missing

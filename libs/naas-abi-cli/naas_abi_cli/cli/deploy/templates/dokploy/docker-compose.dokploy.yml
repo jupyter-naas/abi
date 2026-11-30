@@ -164,7 +164,8 @@ services:
       nats-monitor: {}
 {% endif %}
 {% if INCLUDE_CODING %}
-      # Workspaces reach the API here, and the API their exec sidecars.
+      # coder-docker finds the API here, and joins it to each workspace's own
+      # network: workspaces reach it there, and it their exec sidecars.
       coding: {}
 {% endif %}
 
@@ -679,10 +680,13 @@ services:
 
   # ---------------------------------------------------------------------------
   # coder-docker - the Docker API Coder provisions workspaces with, through the
-  # guard (.deploy/docker/docker-guard/guard.py): a workspace runs on this
-  # stack's coding network only, never privileged, with no host path, device,
-  # host namespace or added capability, whatever the template asks; no exec.
-  # Coder runs as its own user and never holds the socket.
+  # guard (.deploy/docker/docker-guard/guard.py): never privileged, with no host
+  # path, device, host namespace or added capability, whatever the template
+  # asks; no exec. Coder runs as its own user and never holds the socket.
+  # A workspace connected to this stack's coding network goes on a network of
+  # its own instead (a /28 of CODING_WORKSPACE_SUBNETS, shared by the stacks of
+  # the server), which coder, forgejo and abi join under their names there: no
+  # workspace reaches another's ports.
   # ---------------------------------------------------------------------------
   coder-docker:
     image: python:3.13-alpine@sha256:9ef1a599f863231c3d91e941389bfdc4a2d6070557243d54df1a4e57015b960e
@@ -695,6 +699,8 @@ services:
       DOCKER_GUARD_NETWORKS: "${ABI_STACK_NAME}-coding"
       # No workspace answers for the services the others call by name.
       DOCKER_GUARD_RESERVED_NAMES: "coder,forgejo,abi,${ABI_STACK_NAME}-coder,${ABI_STACK_NAME}-forgejo,${ABI_STACK_NAME}-abi"
+      DOCKER_GUARD_WORKSPACE_SUBNETS: "${CODING_WORKSPACE_SUBNETS:-10.213.0.0/16}"
+      DOCKER_GUARD_HUBS: "coder,forgejo,abi"
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - ./.deploy/docker/docker-guard/guard.py:/guard.py:ro
@@ -904,7 +910,9 @@ networks:
   dokploy-network:
     external: true
 {% if INCLUDE_CODING %}
-  # Coding workspaces: coderd, Forgejo and the API, none of the data services.
+  # The hubs of the coding workspaces: coderd, Forgejo and the API, none of
+  # the data services. A workspace never joins it: coder-docker puts each on
+  # a network of its own, with these.
   coding:
     name: ${ABI_STACK_NAME:?set ABI_STACK_NAME}-coding
     driver: bridge

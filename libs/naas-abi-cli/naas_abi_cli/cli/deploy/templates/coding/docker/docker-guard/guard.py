@@ -28,6 +28,13 @@ rest, so a workspace template or a pushed workflow cannot get the host:
   over (101); an error answer closes it.
 - Builds (CI only) take no remote context, no host network and only tags under
   DOCKER_GUARD_BUILD_TAG_PREFIX, so no build replaces an image the stack runs.
+- With DOCKER_GUARD_WORKSPACE_SUBNETS (Coder only), no two containers share a
+  network: one connected to the guard's network goes on a network of its own
+  (a /28 of that pool), which the stack's hub services (DOCKER_GUARD_HUBS, the
+  Compose services on the guard's network) join under their names there. A
+  container answers by its own name only (hostname, aliases), and its network
+  goes with it. A loop joins the hubs recreated since, and removes the networks
+  whose container is gone.
 
 Standard library only; it runs in a stock Python image. Configuration, from
 the environment:
@@ -41,6 +48,11 @@ the environment:
                                    hostname takes
     DOCKER_GUARD_VOLUME_SCOPE      regex: the scope of a container's name (its
                                    leading match); named volumes of that scope only
+    DOCKER_GUARD_WORKSPACE_SUBNETS IPv4 pool of the containers' own networks
+                                   (/28 each); set, no two containers share one
+    DOCKER_GUARD_HUBS              comma-separated Compose services on the guard's
+                                   networks that join each container's network
+    DOCKER_GUARD_RECONCILE_SECONDS how often hubs and networks are put in step (10)
     DOCKER_GUARD_SOCKET            the Docker socket (/var/run/docker.sock)
     DOCKER_GUARD_PORT              listening port (2375)
 """
@@ -49,6 +61,7 @@ from __future__ import annotations
 
 import http
 import http.client
+import ipaddress
 import json
 import os
 import re
@@ -56,6 +69,7 @@ import socket
 import socketserver
 import sys
 import threading
+import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
@@ -69,6 +83,20 @@ CALL_TIMEOUT = 60.0
 # act_runner's Docker client (v25) and Terraform's provider negotiate above it.
 MIN_API_VERSION = (1, 41)
 COPY_CHUNK = 64 * 1024
+
+# -- A container's own network (DOCKER_GUARD_WORKSPACE_SUBNETS) ---------------
+
+# The container a network was made for (its full id).
+OWNER_LABEL = LABEL + ".container"
+# Room for the container, the hubs and the gateway.
+OWN_PREFIX = 28
+# Hubs join every container's network: none of those may become their default
+# route (Docker picks the endpoint of highest priority, 0 by default).
+HUB_GW_PRIORITY = -1000
+# GwPriority: Docker 28. An older daemon ignores it, and a hub would route
+# through the last container network it joined.
+MIN_ISOLATION_API = (1, 48)
+COMPOSE_SERVICE = "com.docker.compose.service"
 
 # -- Container create: what a host setting may hold ---------------------------
 
@@ -365,7 +393,17 @@ class Policy:
     # job's namespace): CI only. A workspace in another's namespace would reach
     # its loopback, where code-server listens without a sign-in.
     shared_netns: bool = False
+    # No two containers share a network: each gets its own, from this pool,
+    # which the hubs (Compose services on the guard's networks) join.
+    workspace_subnets: ipaddress.IPv4Network | None = None
+    hubs: frozenset[str] = frozenset()
     routes: list[Route] = field(default_factory=list)
+    # Network changes (own networks, hubs joining) one at a time: the
+    # requests and the reconcile loop run in threads of their own.
+    lock: threading.RLock = field(
+        default_factory=threading.RLock, repr=False, compare=False
+    )
+    api_checked: bool = field(default=False, repr=False, compare=False)
 
     @classmethod
     def from_env(cls, env: dict[str, str]) -> Policy:
@@ -377,6 +415,29 @@ class Policy:
         )
         if not name or not networks:
             raise SystemExit("DOCKER_GUARD_NAME and DOCKER_GUARD_NETWORKS are required")
+        hubs = frozenset(
+            v.strip() for v in env.get("DOCKER_GUARD_HUBS", "").split(",") if v.strip()
+        )
+        pool = env.get("DOCKER_GUARD_WORKSPACE_SUBNETS", "").strip()
+        workspace_subnets = None
+        if pool:
+            try:
+                workspace_subnets = ipaddress.IPv4Network(pool)
+            except ValueError as error:
+                raise SystemExit(
+                    f"DOCKER_GUARD_WORKSPACE_SUBNETS: {pool!r} is not an IPv4 "
+                    f"network ({error})"
+                ) from error
+            if workspace_subnets.prefixlen > OWN_PREFIX:
+                raise SystemExit(
+                    f"DOCKER_GUARD_WORKSPACE_SUBNETS: {pool} is smaller than one "
+                    f"/{OWN_PREFIX}"
+                )
+            if not hubs:
+                raise SystemExit(
+                    "DOCKER_GUARD_WORKSPACE_SUBNETS needs DOCKER_GUARD_HUBS: the "
+                    "services each container's network joins"
+                )
         return cls(
             name=name,
             networks=networks,
@@ -399,7 +460,13 @@ class Policy:
                 else None
             ),
             shared_netns=env.get("DOCKER_GUARD_SHARED_NETNS", "0") == "1",
+            workspace_subnets=workspace_subnets,
+            hubs=hubs,
         )
+
+    @property
+    def isolating(self) -> bool:
+        return self.workspace_subnets is not None
 
     def __post_init__(self) -> None:
         ident = r"(?P<id>[A-Za-z0-9][A-Za-z0-9_.-]*)"
@@ -433,7 +500,7 @@ class Policy:
             route("GET", f"/containers/{ident}/{action}", self._own_container)
         for method in ("GET", "HEAD", "PUT"):
             route(method, f"/containers/{ident}/archive", self._own_container)
-        route("DELETE", f"/containers/{ident}", self._own_container)
+        route("DELETE", f"/containers/{ident}", self._remove_container)
         route("POST", f"/containers/{ident}/exec", self._create_exec, reads_body=True)
         route("POST", f"/exec/{ident}/start", self._start_exec, reads_body=True)
         route("POST", f"/exec/{ident}/resize", self._own_exec)
@@ -569,6 +636,246 @@ class Policy:
             raise Denied(f"network {ref!r} is not allowed")
         return str(name)
 
+    # -- A container's own network (isolating) -------------------------------------
+
+    def own_network(self, full: str) -> str:
+        """The network made for the container whose full id is ``full``."""
+        return f"{self.name}-ws-{full[:12]}"
+
+    def _isolate(self, upstream: Upstream, full: str, endpoint: dict[str, Any]) -> None:
+        """Put the container on its own network, with the hubs, and take it off
+        the default bridge and the guard's shared networks. Caller holds the
+        lock."""
+        own = self._ensure_own_network(upstream, full)
+        data = self._inspect_own(upstream, full)
+        current = set((data.get("NetworkSettings") or {}).get("Networks") or {})
+        if own not in current:
+            status, answer = upstream.call(
+                "POST",
+                f"/networks/{quote(own, safe='')}/connect",
+                {"Container": full, "EndpointConfig": endpoint},
+            )
+            if status != 200:
+                raise Denied(
+                    f"container {full[:12]} could not join {own}: {_message(answer)}"
+                )
+        for network in sorted(current & (self.networks | {"bridge"})):
+            status, answer = upstream.call(
+                "POST",
+                f"/networks/{quote(network, safe='')}/disconnect",
+                {"Container": full, "Force": True},
+            )
+            if status != 200:
+                raise Denied(
+                    f"container {full[:12]} could not leave {network}: {_message(answer)}"
+                )
+        self._join_hubs(upstream, own)
+
+    def _check_own_network(self, upstream: Upstream, name: str, full: str) -> None:
+        status, data = upstream.call("GET", f"/networks/{quote(name, safe='')}")
+        if status != 200 or not isinstance(data, dict):
+            raise Denied(f"network {name} could not be inspected")
+        labels = data.get("Labels") or {}
+        if labels.get(LABEL) != self.name or labels.get(OWNER_LABEL) != full:
+            raise Denied(f"network {name} was not made for container {full[:12]}")
+
+    def _ensure_own_network(self, upstream: Upstream, full: str) -> str:
+        name = self.own_network(full)
+        status, _ = upstream.call("GET", f"/networks/{quote(name, safe='')}")
+        if status == 200:
+            self._check_own_network(upstream, name, full)
+            return name
+        if status != 404:
+            raise Denied(f"network {name} could not be inspected")
+        self._require_api(upstream)
+        for subnet in self._free_subnets(upstream):
+            status, made = upstream.call(
+                "POST",
+                "/networks/create",
+                {
+                    "Name": name,
+                    "Driver": "bridge",
+                    # A bridge with a gateway: the container's way out, as the
+                    # shared network was.
+                    "Internal": False,
+                    "Attachable": False,
+                    "EnableIPv6": False,
+                    "IPAM": {"Driver": "default", "Config": [{"Subnet": str(subnet)}]},
+                    "Options": {},
+                    "Labels": {LABEL: self.name, OWNER_LABEL: full},
+                },
+            )
+            if status in (200, 201):
+                return name
+            if status == 409:
+                self._check_own_network(upstream, name, full)
+                return name
+            # Taken meanwhile (another stack's guard on the same daemon).
+            if "overlap" in _message(made).lower():
+                continue
+            raise Denied(f"network {name} could not be created: {_message(made)}")
+        raise Denied(
+            f"no free subnet left in DOCKER_GUARD_WORKSPACE_SUBNETS "
+            f"({self.workspace_subnets}) for network {name}"
+        )
+
+    def _require_api(self, upstream: Upstream) -> None:
+        if self.api_checked:
+            return
+        status, data = upstream.call("GET", "/version")
+        text = str(data.get("ApiVersion", "")) if isinstance(data, dict) else ""
+        try:
+            version = tuple(int(n) for n in text.split("."))
+        except ValueError:
+            version = ()
+        if status != 200 or version < MIN_ISOLATION_API:
+            raise Denied(
+                "a network of its own for each container needs Docker 28 or "
+                f"later (API {'.'.join(map(str, MIN_ISOLATION_API))}); the "
+                f"daemon answers API {text or 'unknown'}"
+            )
+        self.api_checked = True
+
+    def _free_subnets(self, upstream: Upstream):
+        """The pool's /28s that overlap no network of the daemon."""
+        assert self.workspace_subnets is not None
+        status, listed = upstream.call("GET", "/networks")
+        if status != 200 or not isinstance(listed, list):
+            raise Denied("networks could not be listed")
+        used = []
+        for network in listed:
+            for config in ((network or {}).get("IPAM") or {}).get("Config") or []:
+                try:
+                    used.append(
+                        ipaddress.ip_network(str(config.get("Subnet")), strict=False)
+                    )
+                except ValueError:
+                    continue
+        used = [
+            n for n in used if n.version == 4 and n.overlaps(self.workspace_subnets)
+        ]
+        for subnet in self.workspace_subnets.subnets(new_prefix=OWN_PREFIX):
+            if not any(subnet.overlaps(n) for n in used):
+                yield subnet
+
+    def _hubs(self, upstream: Upstream) -> list[tuple[str, set[str], list[str]]]:
+        """(id, networks, aliases) of each hub: a container on the guard's
+        networks whose Compose service is in DOCKER_GUARD_HUBS. A container
+        any guard made is never one (the guards refuse Compose labels)."""
+        hubs = []
+        for network in sorted(self.networks):
+            status, data = upstream.call("GET", f"/networks/{quote(network, safe='')}")
+            if status != 200 or not isinstance(data, dict):
+                continue
+            for ident in list(data.get("Containers") or {}):
+                status, found = upstream.call(
+                    "GET", f"/containers/{quote(str(ident), safe='')}/json"
+                )
+                if status != 200 or not isinstance(found, dict):
+                    continue
+                labels = (found.get("Config") or {}).get("Labels") or {}
+                if LABEL in labels or labels.get(COMPOSE_SERVICE) not in self.hubs:
+                    continue
+                networks = (found.get("NetworkSettings") or {}).get("Networks") or {}
+                aliases = [
+                    str(a)
+                    for a in (networks.get(network) or {}).get("Aliases") or []
+                    if a
+                ]
+                hubs.append((str(found["Id"]), set(networks), aliases))
+        return hubs
+
+    def _join_hubs(
+        self,
+        upstream: Upstream,
+        network: str,
+        hubs: list[tuple[str, set[str], list[str]]] | None = None,
+    ) -> None:
+        for ident, networks, aliases in self._hubs(upstream) if hubs is None else hubs:
+            if network in networks:
+                continue
+            status, answer = upstream.call(
+                "POST",
+                f"/networks/{quote(network, safe='')}/connect",
+                {
+                    "Container": ident,
+                    "EndpointConfig": {
+                        "Aliases": aliases,
+                        "GwPriority": HUB_GW_PRIORITY,
+                    },
+                },
+            )
+            if status == 200:
+                networks.add(network)
+            else:
+                print(
+                    f"docker-guard: hub {ident[:12]} could not join {network}: "
+                    f"{_message(answer)}",
+                    file=sys.stderr,
+                    flush=True,
+                )
+
+    def _drop_network(self, upstream: Upstream, name: str) -> None:
+        """Remove one of this guard's own networks, its hubs disconnected
+        first. Caller holds the lock."""
+        status, data = upstream.call("GET", f"/networks/{quote(name, safe='')}")
+        if status != 200 or not isinstance(data, dict):
+            return
+        if (data.get("Labels") or {}).get(LABEL) != self.name:
+            return
+        for ident in list(data.get("Containers") or {}):
+            upstream.call(
+                "POST",
+                f"/networks/{quote(name, safe='')}/disconnect",
+                {"Container": str(ident), "Force": True},
+            )
+        status, answer = upstream.call("DELETE", f"/networks/{quote(name, safe='')}")
+        if status not in (200, 204, 404):
+            print(
+                f"docker-guard: network {name} could not be removed: {_message(answer)}",
+                file=sys.stderr,
+                flush=True,
+            )
+
+    def reconcile(self, upstream: Upstream) -> None:
+        """Hubs recreated since (docker compose up) join every own network; a
+        network whose container is gone goes; a container of this guard still
+        on its shared network (made before it isolated them) moves to its own."""
+        if not self.isolating:
+            return
+        mine = json.dumps({"label": {f"{LABEL}={self.name}": True}})
+        with self.lock:
+            # Networks first: a network listed has its container in the list
+            # that follows, unless the container is gone.
+            status, networks = upstream.call("GET", f"/networks?filters={quote(mine)}")
+            if status != 200 or not isinstance(networks, list):
+                raise Denied("networks could not be listed")
+            status, containers = upstream.call(
+                "GET", f"/containers/json?all=1&filters={quote(mine)}"
+            )
+            if status != 200 or not isinstance(containers, list):
+                raise Denied("containers could not be listed")
+            alive = {str(c.get("Id")) for c in containers if isinstance(c, dict)}
+            hubs = self._hubs(upstream)
+            for network in networks:
+                labels = (network or {}).get("Labels") or {}
+                name, owner = str(network.get("Name")), labels.get(OWNER_LABEL)
+                if labels.get(LABEL) != self.name or not owner:
+                    continue
+                if owner not in alive or name != self.own_network(str(owner)):
+                    self._drop_network(upstream, name)
+                else:
+                    self._join_hubs(upstream, name, hubs)
+            for container in containers:
+                joined = set(
+                    (container.get("NetworkSettings") or {}).get("Networks") or {}
+                )
+                if joined & self.networks:
+                    try:
+                        self._isolate(upstream, str(container["Id"]), {})
+                    except Denied as error:
+                        print(f"docker-guard: {error}", file=sys.stderr, flush=True)
+
     # -- Handlers ------------------------------------------------------------------
 
     def _pass(self, request: Request, upstream: Upstream, **_: str) -> Decision:
@@ -643,11 +950,23 @@ class Policy:
         denied = _denied_label(data)
         if denied:
             raise Denied(f"container {id} carries the label {denied}")
-        if not networks or not networks <= self.networks:
+        full = str(data["Id"])
+        if self.isolating:
+            own = self.own_network(full)
+            if networks != {own}:
+                raise Denied(
+                    f"container {id} is on {sorted(networks)}, not only its own "
+                    f"network {own}"
+                )
+            with self.lock:
+                self._check_own_network(upstream, own, full)
+                # A hub recreated since (docker compose up) joins again.
+                self._join_hubs(upstream, own)
+        elif not networks or not networks <= self.networks:
             raise Denied(
                 f"container {id} is on {sorted(networks)}, not only {sorted(self.networks)}"
             )
-        return self._forward(request, _with_id(request, str(data["Id"])), body=b"")
+        return self._forward(request, _with_id(request, full), body=b"")
 
     def _attach(self, request: Request, upstream: Upstream, id: str) -> Decision:
         if request.body:
@@ -672,6 +991,20 @@ class Policy:
         for name in (hostname, domain, f"{hostname}.{domain}" if domain else ""):
             if name:
                 self._check_name(name)
+        own_name = names[-1] if names else ""
+        if self.isolating:
+            # The API calls a workspace's sidecar by its container name, with
+            # that workspace's secret, on every workspace network it joins: a
+            # container answering for another name would get the call.
+            if hostname and hostname.lower() != own_name.lower():
+                raise Denied(
+                    f"a container's hostname is its container name "
+                    f"({own_name or 'none given'}), not {hostname}"
+                )
+            if domain:
+                raise Denied(
+                    "a container answers by its container name only: no domain name"
+                )
         if top.get("MacAddress"):
             raise Denied("a fixed MAC address is not allowed")
         self._check_image(upstream, str(top.get("Image") or ""))
@@ -697,9 +1030,16 @@ class Policy:
         checked_endpoints = {}
         for network, settings in endpoints.items():
             name = self._network(upstream, network)
-            checked_endpoints[name] = self._check_endpoint(settings)
+            checked_endpoints[name] = self._check_endpoint(settings, own_name)
         if host.get("NetworkMode") is None and checked_endpoints:
             host["NetworkMode"] = next(iter(checked_endpoints))
+        # Isolating: made on the default bridge, then moved to its own network
+        # with the endpoint settings it asked for on the guard's.
+        moved: dict[str, Any] | None = None
+        if self.isolating and (checked_endpoints or host.get("NetworkMode")):
+            moved = next(iter(checked_endpoints.values()), {})
+            host.pop("NetworkMode", None)
+            checked_endpoints = {}
         # Without one, the daemon's default bridge: the container must leave it
         # for one of this guard's networks before it starts.
         labels = top.get("Labels") or {}
@@ -717,10 +1057,14 @@ class Policy:
         # Every check passed: the named volumes it mounts, then the container.
         for name in claims:
             self._make_volume(upstream, {"Name": name, "Labels": {LABEL: self.name}})
-        return self._make_container(request, upstream, top)
+        return self._make_container(request, upstream, top, moved)
 
     def _make_container(
-        self, request: Request, upstream: Upstream, body: dict[str, Any]
+        self,
+        request: Request,
+        upstream: Upstream,
+        body: dict[str, Any],
+        moved: dict[str, Any] | None = None,
     ) -> Decision:
         """Create the container and check what the daemon made: it resolves
         the image again (a tag moved since the check, another platform's
@@ -738,6 +1082,9 @@ class Policy:
         ident = str(made["Id"])
         try:
             self._check_made(upstream, ident, str(body.get("Image") or ""))
+            if moved is not None:
+                with self.lock:
+                    self._isolate(upstream, ident, moved)
         except Denied:
             # Fail closed: a container made but refused, or not checked, is
             # not left behind.
@@ -811,7 +1158,7 @@ class Policy:
         if name.lower() in self.reserved_names:
             raise Denied(f"the name {name} is the stack's")
 
-    def _check_endpoint(self, settings: Any) -> dict[str, Any]:
+    def _check_endpoint(self, settings: Any, own_name: str = "") -> dict[str, Any]:
         known = {
             "IPAMConfig",
             "Aliases",
@@ -845,6 +1192,14 @@ class Policy:
             raise Denied("EndpointConfig.Aliases is not a list")
         for alias in aliases:
             self._check_name(str(alias))
+            if self.isolating and str(alias).lower() != own_name.lower():
+                raise Denied(
+                    f"a container's only alias is its container name "
+                    f"({own_name or 'none given'}), not {alias}"
+                )
+        if self.isolating and not _empty(checked.get("DNSNames")):
+            raise Denied("a container's DNS names are its container name only")
+        checked.pop("DNSNames", None)
         return checked
 
     def _check_host_config(
@@ -1096,10 +1451,20 @@ class Policy:
         body = _canonical(
             _load_json(request.body or b""), {"Container", "EndpointConfig"}, "connect"
         )
-        container = self._container(upstream, str(body.get("Container", "")))
+        data = self._inspect_own(upstream, str(body.get("Container", "")))
+        container = str(data["Id"])
+        own_name = str(data.get("Name") or "").lstrip("/")
         payload: dict[str, Any] = {"Container": container}
         if body.get("EndpointConfig") is not None:
-            payload["EndpointConfig"] = self._check_endpoint(body["EndpointConfig"])
+            payload["EndpointConfig"] = self._check_endpoint(
+                body["EndpointConfig"], own_name
+            )
+        if self.isolating:
+            # Its own network instead of the shared one: Terraform's provider
+            # does not read networks_advanced back, so it sees no change.
+            with self.lock:
+                self._isolate(upstream, container, payload.get("EndpointConfig") or {})
+            return Decision(path="", query=[], reply=(200, None))
         return self._forward(
             request,
             _with_id(request, network),
@@ -1112,7 +1477,36 @@ class Policy:
             _load_json(request.body or b""), {"Container", "Force"}, "disconnect"
         )
         body["Container"] = self._container(upstream, str(body.get("Container", "")))
-        return self._forward(request, body=json.dumps(body).encode())
+        path = request.path
+        if self.isolating and self._network_name(upstream, id):
+            # Off the guard's network: off the container's own, where it is.
+            path = _with_id(request, self.own_network(str(body["Container"])))
+        return self._forward(request, path, body=json.dumps(body).encode())
+
+    def _network_name(self, upstream: Upstream, ref: str) -> str | None:
+        """The guard's network ``ref`` names, or None."""
+        try:
+            return self._network(upstream, ref)
+        except Denied:
+            return None
+
+    def _remove_container(
+        self, request: Request, upstream: Upstream, id: str
+    ) -> Decision:
+        """Isolating, the guard removes the container itself, then its own
+        network (hubs disconnected first: Docker keeps a network that has
+        endpoints)."""
+        full = self._container(upstream, id)
+        if not self.isolating:
+            return self._forward(request, _with_id(request, full))
+        target = request.version + _with_id(request, full)
+        if request.query:
+            target += "?" + urlencode(request.query)
+        status, data = upstream.call("DELETE", target)
+        if status in (200, 204):
+            with self.lock:
+                self._drop_network(upstream, self.own_network(full))
+        return Decision(path="", query=[], reply=(status, data))
 
     def _create_volume(self, request: Request, upstream: Upstream) -> Decision:
         body = _canonical(
@@ -1138,6 +1532,13 @@ class Policy:
         if not self._volume_owned(upstream, id):
             raise NotFound(f"get {id}: no such volume")
         return self._forward(request)
+
+
+def _message(answer: Any) -> str:
+    """The daemon's error message, if it gave one."""
+    if isinstance(answer, dict):
+        return str(answer.get("message") or "")
+    return ""
 
 
 # Host settings that must be left empty: host namespaces, devices, privileges,
@@ -1462,7 +1863,13 @@ def _phrase(status: int) -> str:
 
 
 def _send_reply(sock: socket.socket, status: int, payload: Any) -> None:
-    text = json.dumps(payload).encode()
+    if status == 204:
+        # No content: no body, and no Content-Length.
+        sock.sendall(
+            f"HTTP/1.1 204 {_phrase(204)}\r\nConnection: close\r\n\r\n".encode()
+        )
+        return
+    text = b"" if payload is None else json.dumps(payload).encode()
     sock.sendall(
         f"HTTP/1.1 {status} {_phrase(status)}\r\n"
         f"Content-Type: application/json\r\nContent-Length: {len(text)}\r\n"
@@ -1570,10 +1977,24 @@ class _Server(socketserver.ThreadingTCPServer):
     allow_reuse_address = True
 
 
+def _reconcile_forever(policy: Policy, upstream: Upstream, interval: float) -> None:
+    while True:
+        try:
+            policy.reconcile(upstream)
+        except Exception as error:  # noqa: BLE001 - the loop goes on
+            print(f"docker-guard: reconcile: {error}", file=sys.stderr, flush=True)
+        time.sleep(interval)
+
+
 def main() -> None:
     policy = Policy.from_env(dict(os.environ))
     upstream = Upstream(os.environ.get("DOCKER_GUARD_SOCKET", "/var/run/docker.sock"))
     port = int(os.environ.get("DOCKER_GUARD_PORT", "2375"))
+    if policy.isolating:
+        interval = float(os.environ.get("DOCKER_GUARD_RECONCILE_SECONDS", "10"))
+        threading.Thread(
+            target=_reconcile_forever, args=(policy, upstream, interval), daemon=True
+        ).start()
 
     class Handler(socketserver.BaseRequestHandler):
         def handle(self) -> None:
@@ -1581,7 +2002,13 @@ def main() -> None:
 
     with _Server(("0.0.0.0", port), Handler) as server:  # nosec B104 - internal network
         print(
-            f"docker-guard {policy.name}: port {port}, networks {sorted(policy.networks)}",
+            f"docker-guard {policy.name}: port {port}, networks {sorted(policy.networks)}"
+            + (
+                f", a network of its own for each container from "
+                f"{policy.workspace_subnets}, hubs {sorted(policy.hubs)}"
+                if policy.isolating
+                else ""
+            ),
             flush=True,
         )
         server.serve_forever()

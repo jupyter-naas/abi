@@ -785,10 +785,12 @@ services:
 
   # ---------------------------------------------------------------------------
   # coder-docker - the Docker API Coder provisions workspaces with, through the
-  # guard (.deploy/docker/docker-guard/guard.py): a workspace runs on the
-  # coding network only, never privileged, with no host path, device, host
-  # namespace or added capability, whatever the template asks; no exec. Coder
-  # runs as its own user and never holds the socket.
+  # guard (.deploy/docker/docker-guard/guard.py): never privileged, with no host
+  # path, device, host namespace or added capability, whatever the template
+  # asks; no exec. Coder runs as its own user and never holds the socket.
+  # A workspace connected to the coding network goes on a network of its own
+  # instead (a /28 of CODING_WORKSPACE_SUBNETS), which coder, forgejo and abi
+  # join under their names there: no workspace reaches another's ports.
   # ---------------------------------------------------------------------------
   coder-docker:
     image: python:3.13-alpine@sha256:9ef1a599f863231c3d91e941389bfdc4a2d6070557243d54df1a4e57015b960e
@@ -801,6 +803,8 @@ services:
       DOCKER_GUARD_NETWORKS: "${CODING_WORKSPACE_DOCKER_NETWORK:?run abi deploy local --coding}"
       # No workspace answers for the services the others call by name.
       DOCKER_GUARD_RESERVED_NAMES: "coder,forgejo,abi"
+      DOCKER_GUARD_WORKSPACE_SUBNETS: "${CODING_WORKSPACE_SUBNETS:-10.213.0.0/16}"
+      DOCKER_GUARD_HUBS: "coder,forgejo,abi"
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - ./.deploy/docker/docker-guard/guard.py:/guard.py:ro
@@ -1032,8 +1036,9 @@ networks:
   abi-network:
     driver: bridge  # Default Docker bridge network for internal communication
 {% if INCLUDE_CODING %}
-  # Coding workspaces (CODING_WORKSPACE_DOCKER_NETWORK): coderd, Forgejo and
-  # the API, none of the data services.
+  # The hubs of the coding workspaces (CODING_WORKSPACE_DOCKER_NETWORK):
+  # coderd, Forgejo and the API, none of the data services. A workspace never
+  # joins it: coder-docker puts each on a network of its own, with these.
   coding:
     driver: bridge
   # CI job containers (act-runner-config.yaml): Forgejo only.

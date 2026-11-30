@@ -293,11 +293,12 @@ Consequences:
 
 Decision:
 
-- Coding workspaces join the `coding` network (`CODING_WORKSPACE_DOCKER_NETWORK`,
-  `<project>_coding`, `${ABI_STACK_NAME}-coding` on Dokploy): coderd, Forgejo and the
-  API, which calls each workspace's exec sidecar by container name. No data service is
-  on it. CI job containers run on the `ci` network (Forgejo only) with
-  `docker_host: "-"`, so no job gets the Docker socket.
+- The `coding` network (`CODING_WORKSPACE_DOCKER_NETWORK`, `<project>_coding`,
+  `${ABI_STACK_NAME}-coding` on Dokploy) holds the workspaces' hubs: coderd, Forgejo
+  and the API, which calls each workspace's exec sidecar by container name. No data
+  service is on it. A workspace the template connects to it goes on a network of its
+  own instead, with the hubs (next decision). CI job containers run on the `ci`
+  network (Forgejo only) with `docker_host: "-"`, so no job gets the Docker socket.
 - The workspace template (`.deploy/docker/coder_prototype/*/main.tf`) starts
   code-server on `127.0.0.1` (the Coder agent proxies it behind Coder's sign-in), keeps
   the system's trust store as the image ships it, maps no host address, and fixes
@@ -338,9 +339,9 @@ Decision:
   device, host namespace (pid, ipc, uts, user, cgroup), host path, published port,
   sysctl, runtime, log driver that reaches the network, or volume driver option; every
   other host setting must be empty. It starts only when it is on the guard's networks
-  (`DOCKER_GUARD_NETWORKS`: the `coding` network for Coder, `ci` for jobs) and nothing
-  else, which lets Terraform's Docker provider create on the default bridge and move
-  the workspace before starting it. Field names are matched without case and repeated
+  (`DOCKER_GUARD_NETWORKS`: `ci` for jobs) and nothing else, or, for Coder, on its
+  own network only (next decision), which lets Terraform's Docker provider create on
+  the default bridge and move the workspace before starting it. Field names are matched without case and repeated
   ones refused (Docker reads them case-insensitively), and the body forwarded is the
   one checked, as `application/json`. A field of the wrong type is refused (403), not
   a dropped connection.
@@ -458,6 +459,81 @@ Consequences:
   refused through the guard; a plain job with a service and a job with a local
   Dockerfile action still run; requests riding a refused attach or exec start never
   reach the daemon).
+
+## Decision: each coding workspace on a network of its own
+
+Finding Cn4 of the #904 audit: every workspace joined the one `coding` bridge, so a
+workspace reached every other workspace's dev servers (started on `0.0.0.0`, most
+without a login) and its exec sidecar port.
+
+Decision:
+
+- `coder-docker` isolates (`DOCKER_GUARD_WORKSPACE_SUBNETS`, from
+  `CODING_WORKSPACE_SUBNETS`, default `10.213.0.0/16`; `DOCKER_GUARD_HUBS:
+  coder,forgejo,abi`). When a client connects one of its containers to the coding
+  network, or creates one on it, the guard puts the container on a network of its
+  own instead: `<guard name>-ws-<container id[:12]>`, a bridge with a gateway (the
+  way out, as `coding` was), a `/28` of the pool that overlaps no network of the
+  daemon, labelled with the guard's name and the container's id. The guard answers
+  the connect itself.
+- The hubs join that network: the containers on the coding network whose Compose
+  service is in `DOCKER_GUARD_HUBS`, never a container a guard made (the guards
+  refuse Compose labels), under their aliases on `coding` (`abi`, `forgejo`, `coder`,
+  and the container name), with `GwPriority: -1000`, so no hub's default route moves
+  to a workspace network. Workspaces reach coderd, Forgejo and the API by the names
+  they use today; the API reaches each sidecar by its container name.
+- A workspace starts or restarts only on its own network, made for it (labels
+  checked), and the hubs missing from it join first. Removing the container through
+  the guard removes its network, hubs disconnected first. A loop in the guard
+  (`DOCKER_GUARD_RECONCILE_SECONDS`, 10) joins hubs recreated since
+  (`docker compose up`), removes the networks whose container is gone, and moves a
+  container of the guard still on `coding` (made before this) to its own network.
+- A workspace answers by its container name only: its hostname is empty or its
+  container name, it takes no domain name and no alias but that name. The templates
+  set `hostname = local.container_name`. (#913's security review: Docker resolves a
+  hostname on the network, so a workspace named after another's container would get
+  the API's sidecar calls with the other's secret; the API is on every workspace
+  network.)
+- Terraform's Docker provider does not read `networks_advanced` back when the
+  configuration sets it (`resourceDockerContainerRead`, kreuzwerker 3.x and 4.x), so
+  the move plans no change; the e2e test applies and plans the template's block
+  through the guard.
+- Not taken: `enable_icc=false` on `coding` drops the hubs' traffic too; a host
+  firewall (`DOCKER-USER`) needs a privileged host-network one-shot that differs by
+  host (iptables, nftables, firewalld) and goes when Docker restarts; the API calling
+  sidecars through Coder's agent tunnel routes every tool call through coderd and
+  leaves the dev ports open on the bridge; Kubernetes `NetworkPolicy` is another
+  runtime, not this stack.
+
+Consequences:
+
+- Coding workspaces need Docker 28 or later (API 1.48, `GwPriority`): on an older
+  daemon the guard refuses to make a workspace network, with that reason.
+- `CODING_WORKSPACE_SUBNETS` (in `.env`, or Dokploy's Environment tab) must overlap
+  no route of the host: the guard skips the subnets Docker networks use, not the
+  host's own LAN or VPN routes. The default holds 4096 workspaces; the stacks of one
+  server share it, each taking free subnets.
+- Each hub has one interface per running workspace. A hub recreated reaches the
+  workspaces again within the loop's interval, or at a workspace's next start.
+- A workspace still reaches every port of the hubs and the internet, as before.
+  Dev servers reach their owner through the Coder agent's tunnel (`coder_app`), not
+  the bridge, so no template change was needed for them.
+- A project generated before this refuses `abi deploy local` until `--regenerate`
+  (`outdated_stack`: "coding workspaces share one network"); `abi deploy dokploy`
+  rewrites its compose file. Running workspaces of the guard move to their own
+  network at its first loop (their address changes; the Coder agent reconnects).
+- CI jobs still share the `ci` network with Forgejo, one job at a time
+  (`capacity: 1`).
+- Tests: `deploy/docker_guard_isolation_test.py` (the policy against a fake daemon
+  that keeps networks), `deploy/coding_stack_test.py` (the guard's settings in both
+  stacks, the templates' hostname, `outdated_stack`), and
+  `deploy/docker_guard_isolation_e2e_test.py` (`ABI_DOCKER_GUARD_E2E=1`, on Docker:
+  through a guard that shares `coding` one workspace reaches another's dev server;
+  through `coder-docker` it reaches no other workspace by name or address, still
+  reaches coderd, Forgejo and the API, the API reaches every sidecar, the hubs keep
+  their default route, a hostname naming another container is refused, a recreated
+  hub rejoins, a removed workspace's network goes; with `terraform` on `PATH`, the
+  template's container block applies through the guard and plans no change).
 
 ## Decision: the platform administrator and the tailnet
 
