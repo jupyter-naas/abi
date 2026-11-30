@@ -20,6 +20,7 @@ from naas_abi_cli.cli.deploy.local import (
     _build_hosts_from_domain,
     setup_local_deploy,
 )
+from naas_abi_cli.cli.bootstrap import trust_project
 from naas_abi_cli.cli.utils.Copier import Copier
 
 from .module import new_module
@@ -317,6 +318,9 @@ def new_project(
             "admin_email": admin_email,
         }
     )
+    # The user made this project: `abi` runs its own CLI in it (bootstrap.py)
+    # without `abi trust`.
+    trust_project(Path(project_path))
 
     # The project's own module holds the default agent, which the engine loads,
     # so it stays in-engine in both modes. `abi new module` adds remote ones.

@@ -19,6 +19,7 @@ from .secret import secrets
 from .setup import setup
 from .snapshot import snapshot
 from .stack import logs, stack, start, stop
+from .trust import trust
 from .user import user
 from .workspace import workspace
 
@@ -49,6 +50,7 @@ _main.add_command(workspace)
 _main.add_command(user)
 _main.add_command(org)
 _main.add_command(iam)
+_main.add_command(trust)
 ran = False
 
 
