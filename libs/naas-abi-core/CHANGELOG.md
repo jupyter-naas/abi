@@ -24,6 +24,20 @@
 
 <!-- version list -->
 
+## v6.5.1 (2026-11-30)
+
+### Bug Fixes
+
+- **iam**: Compare revocation floors with a sub-second issue instant
+  ([#872](https://github.com/jupyter-naas/abi/pull/872),
+  [`019f536`](https://github.com/jupyter-naas/abi/commit/019f536a154ea2fa8555adf49cafcd67076e5ddd))
+
+### Documentation
+
+- **iam**: Record the two-clock and mixed-version results of #872
+  ([`e5934db`](https://github.com/jupyter-naas/abi/commit/e5934db7622ffa209987f7b0a5737684dc20a8a7))
+
+
 ## v6.5.0 (2026-11-27)
 
 ### Bug Fixes
