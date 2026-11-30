@@ -149,6 +149,8 @@ export function RunPanel({
   onOpenChild,
   tracesApi,
   onOpenTrace,
+  showTrace = true,
+  canRun = true,
 }: {
   summary: RunSummary | null;
   detail: RunDetail | null;
@@ -163,6 +165,10 @@ export function RunPanel({
   onOpenChild: (key: string) => void;
   tracesApi: TracesApi;
   onOpenTrace: (traceId: string) => void;
+  /** The Trace tab (the platform's traces: Platform Settings only). */
+  showTrace?: boolean;
+  /** Re-run and Cancel (a workspace user who may start the job). */
+  canRun?: boolean;
 }) {
   const run = detail ?? summary;
   // The tab the person picked; until then a workflow shows its steps and a job its logs.
@@ -207,8 +213,9 @@ export function RunPanel({
     { id: 'logs', label: 'Logs', count: detail?.logs.length || undefined },
     { id: 'payload', label: workflow ? 'Input' : 'Payload' },
     { id: 'result', label: run.status === 'SUCCEEDED' ? 'Result' : 'Output' },
-    { id: 'trace', label: 'Trace' },
+    ...(showTrace ? [{ id: 'trace' as const, label: 'Trace' }] : []),
   ];
+  const restricted = Boolean(detail?.restricted);
 
   return (
     <aside className={tab === 'trace' ? 'data-inspector run-panel run-panel-wide' : 'data-inspector run-panel'} aria-label="Selected run">
@@ -259,10 +266,16 @@ export function RunPanel({
             <span className="run-error">{run.error}</span>
           </Notice>
         )}
-        <Tabs label="Run views" className="mt-3" value={tab} onChange={setTab} items={tabs} />
+        {restricted ? (
+          <Notice tone="info" className="mt-3">
+            Its input, result and logs are shown to whoever started it, and to whoever may read every run of it.
+          </Notice>
+        ) : (
+          <Tabs label="Run views" className="mt-3" value={tab} onChange={setTab} items={tabs} />
+        )}
       </header>
       <div className="data-inspector-body">
-        {!detail ? (
+        {restricted ? null : !detail ? (
           <Loading />
         ) : tab === 'steps' && workflow ? (
           <StepTimeline run={run} workflow={workflow} onOpenChild={onOpenChild} />
@@ -313,14 +326,17 @@ export function RunPanel({
           />
         )}
       </div>
+      {canRun && (
       <footer className="data-inspector-actions">
-        <Hint label="Run the job again with the same payload">
-          <Button variant="secondary" size="sm" onClick={() => onRerun(run, detail?.payload ?? {})}>
-            <Play size={14} aria-hidden="true" /> Re-run
-          </Button>
-        </Hint>
+        {!restricted && (
+          <Hint label="Run the job again with the same payload">
+            <Button variant="secondary" size="sm" onClick={() => onRerun(run, detail?.payload ?? {})}>
+              <Play size={14} aria-hidden="true" /> Re-run
+            </Button>
+          </Hint>
+        )}
         <span className="data-spacer" />
-        {isActive(run.status) && (
+        {isActive(run.status) && !restricted && (
           <Hint label="Ask the host to stop it; the job sees ctx.cancelled">
             <Button variant="destructive-ghost" size="sm" onClick={() => onCancel(run)}>
               <Square size={13} aria-hidden="true" /> Cancel
@@ -328,6 +344,7 @@ export function RunPanel({
           </Hint>
         )}
       </footer>
+      )}
     </aside>
   );
 }

@@ -169,3 +169,30 @@ describe('workflows in the jobs model', () => {
     expect(truncatedResult('text')).toBeNull();
   });
 });
+
+describe('the orchestrations dashboard', () => {
+  it('counts what runs, what fails, how the runs went and what runs next', async () => {
+    const { dashboardFigures, untilText } = await import('./jobs-dashboard');
+    const failing = job({
+      key: 'a/failing',
+      name: 'failing',
+      next_at: '2026-10-02T12:00:00+00:00',
+      last_run: run({ status: 'FAILED' }),
+      recent: [run({ status: 'FAILED', duration_ms: 1000 }), run()],
+    });
+    const busy = job({ key: 'b/busy', name: 'busy', running: 2, queued: 1, next_at: '2026-10-02T11:00:00+00:00' });
+    const manual = job({ key: 'c/manual', name: 'manual', triggers: [], next_at: null });
+    const f = dashboardFigures([failing, busy, manual]);
+
+    expect([f.running, f.queued]).toEqual([2, 1]);
+    expect(f.failing.map((j) => j.key)).toEqual(['a/failing']);
+    expect(f.rate).toBeCloseTo(0.75);
+    expect(f.next?.key).toBe('b/busy');
+    expect(f.upNext.map((j) => j.key)).toEqual(['b/busy', 'a/failing']);
+
+    const now = Date.parse('2026-10-02T10:55:30+00:00');
+    expect(untilText('2026-10-02T11:00:00+00:00', now)).toBe('in 4 min');
+    expect(untilText('2026-10-02T10:00:00+00:00', now)).toBe('due now');
+    expect(untilText(null, now)).toBe('—');
+  });
+});

@@ -566,3 +566,68 @@ describe('JobsTab workflows', () => {
     expect(panel.textContent).toContain('boom'); // the logs, as before
   });
 });
+
+describe('JobsTab in a workspace', () => {
+  function workspaceApi() {
+    const readable = job({ can_run: true, can_read_runs: true, type: 'job' });
+    const readOnly = job({
+      key: 'ops.billing/sync',
+      module_id: 'ops.billing',
+      name: 'sync',
+      can_run: false,
+      can_read_runs: false,
+      type: 'job',
+      last_run: run({ key: 'ops.billing/sync:4', module_id: 'ops.billing', job: 'sync', run_id: 'sync:4', status: 'FAILED' }),
+      recent: [run({ key: 'ops.billing/sync:4', module_id: 'ops.billing', job: 'sync', run_id: 'sync:4', status: 'FAILED' })],
+    });
+    const restricted: RunDetail = {
+      ...readOnly.recent[0],
+      payload: null,
+      result: null,
+      logs: [],
+      trace_url: null,
+      workflow: null,
+      restricted: true,
+    };
+    const api: JobsApi = {
+      overview: vi.fn(() => ok({ project: 'zen', jobs: [readable, readOnly], sources: {} })),
+      runs: vi.fn(() => ok({ runs: [], next: null })),
+      run: vi.fn(() => ok(restricted)),
+      trigger: vi.fn(() => ok({ run_id: 'digest:9', key: 'ops.reports/digest:9' })),
+      cancel: vi.fn(() => ok({ ok: true })),
+      failures: vi.fn(() => ok({ since: '', count: 0, more: false, runs: [] })),
+    };
+    return api;
+  }
+
+  it('leaves the pickers to the sidebar and opens on the dashboard', async () => {
+    mounted = await mount(JobsTab, { api: workspaceApi(), tracesApi, pickers: false, dashboard: true, showTrace: false });
+    await mounted.flush();
+    await mounted.flush();
+
+    expect(q('select[aria-label="Module"]')).toBeNull();
+    expect(q('select[aria-label="Type"]')).toBeNull();
+    expect(q('[aria-label="Dashboard"]')?.textContent).toContain('Running now');
+    expect(q('[data-attention]')?.textContent).toContain('sync');
+  });
+
+  it('offers Run now only on what the person may start, and says a restricted run is not theirs to read', async () => {
+    search = 'job=ops.billing%2Fsync&run=ops.billing%2Fsync%3A4';
+    mounted = await mount(JobsTab, { api: workspaceApi(), tracesApi, pickers: false, showTrace: false });
+    await mounted.flush();
+    await mounted.flush();
+
+    expect(button('Run now')).toBeNull();
+    expect(q('[aria-label="Selected run"]')?.textContent).toContain('shown to whoever started it');
+    expect(button('Re-run')).toBeNull();
+    expect(button('Trace')).toBeNull();
+  });
+
+  it('runs what the person may start', async () => {
+    mounted = await mount(JobsTab, { api: workspaceApi(), tracesApi, pickers: false });
+    await mounted.flush();
+    await mounted.flush();
+    expect(q('[data-job="ops.reports/digest"] [aria-label="Run digest now"]')).not.toBeNull();
+    expect(q('[data-job="ops.billing/sync"] [aria-label="Run sync now"]')).toBeNull();
+  });
+});
