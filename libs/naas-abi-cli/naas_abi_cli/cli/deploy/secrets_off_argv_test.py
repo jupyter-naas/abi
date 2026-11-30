@@ -181,3 +181,116 @@ def test_the_fuseki_backup_keeps_its_password_off_the_command_line(
     # Backup and compaction, each triggered and polled.
     assert len(calls) == 4
     _assert_password_on_stdin_only(calls)
+
+
+# ------------------------------------------------- the coding bootstrap
+
+BOOTSTRAP = TEMPLATES / "coding/docker/bootstrap-coding.sh"
+CODING_SECRETS = {
+    "CODER_ADMIN_PASSWORD": "coder-password-of-the-test",
+    "FORGEJO_ADMIN_PASSWORD": "forgejo-password-of-the-test",
+    "FORGEJO_RUNNER_REGISTRATION_TOKEN": "0123456789abcdef0123456789abcdef01234567",
+}
+SESSION = "coder-session-of-the-test"
+CODER_KEY = "coderkey-of-the-test"
+FORGEJO_TOKEN = "fedcba9876543210fedcba9876543210fedcba98"
+RANDOM_PASSWORD = "Random-0f-the-test"
+
+# Records each call's arguments and stdin; answers as Coder, Forgejo and the
+# Docker CLI would.
+CODING_STUB = """#!/bin/sh
+n=$(ls "$CALL_LOG" | wc -l)
+printf '%s\\n' "$(basename "$0")" "$@" > "$CALL_LOG/$n.args"
+cat > "$CALL_LOG/$n.stdin"
+case "$(basename "$0") $*" in
+  "docker inspect"*) echo '[{"Config":{"Labels":{"com.docker.compose.project":"acme"}}}]' ;;
+  "docker ps"*) echo c0ffee ;;
+  *"admin user create"*) echo "generated random password is '__RANDOM__'"
+                        echo "New user 'abi-admin' has been successfully created!" ;;
+  *"generate-access-token"*) echo "__FORGEJO_TOKEN__" ;;
+  *"/users/login"*) echo '{"session_token": "__SESSION__"}' ;;
+  *"/keys/tokens"*) echo '{"key": "__CODER_KEY__"}' ;;
+esac
+exit 0
+"""
+
+
+def test_the_coding_bootstrap_keeps_every_secret_off_the_command_line(
+    tmp_path: Path,
+) -> None:
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    log = tmp_path / "calls"
+    log.mkdir()
+    stub = (
+        CODING_STUB.replace("__RANDOM__", RANDOM_PASSWORD)
+        .replace("__FORGEJO_TOKEN__", FORGEJO_TOKEN)
+        .replace("__SESSION__", SESSION)
+        .replace("__CODER_KEY__", CODER_KEY)
+    )
+    for name in ("docker", "curl"):
+        (bin_dir / name).write_text(stub, encoding="utf-8")
+        (bin_dir / name).chmod(0o755)
+    secrets_file = tmp_path / "coding.env"
+
+    result = subprocess.run(
+        ["sh", str(BOOTSTRAP)],
+        env={
+            **os.environ,
+            "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
+            "CALL_LOG": str(log),
+            "HOSTNAME": "coding-init",
+            "CODING_SECRETS_FILE": str(secrets_file),
+            "CODER_ADMIN_EMAIL": "ops@acme.dev",
+            "FORGEJO_ADMIN_USERNAME": "abi-admin",
+            "FORGEJO_ADMIN_EMAIL": "ops@acme.dev",
+            **CODING_SECRETS,
+        },
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+
+    calls = []
+    for args in sorted(log.glob("*.args"), key=lambda path: int(path.stem)):
+        calls.append(
+            (
+                args.read_text(encoding="utf-8").splitlines(),
+                args.with_suffix(".stdin").read_text(encoding="utf-8"),
+            )
+        )
+    secrets = [
+        *CODING_SECRETS.values(),
+        SESSION,
+        CODER_KEY,
+        FORGEJO_TOKEN,
+        RANDOM_PASSWORD,
+    ]
+    for args, _ in calls:
+        for secret in secrets:
+            assert not any(secret in arg for arg in args), (secret, args)
+    stdins = "\n".join(stdin for _, stdin in calls)
+    # Each secret went somewhere: on stdin, as curl config or a body.
+    assert CODING_SECRETS["CODER_ADMIN_PASSWORD"] in stdins
+    assert CODING_SECRETS["FORGEJO_ADMIN_PASSWORD"] in stdins
+    assert CODING_SECRETS["FORGEJO_RUNNER_REGISTRATION_TOKEN"] in stdins
+    assert f"Coder-Session-Token: {SESSION}" in stdins
+    assert f"Authorization: token {FORGEJO_TOKEN}" in stdins
+    # The admin's password is set through the API, as the admin made with a
+    # random password.
+    patch = [args for args, _ in calls if "PATCH" in args]
+    assert len(patch) == 1 and patch[0][-1].endswith("/api/v1/admin/users/abi-admin")
+    tokens = secrets_file.read_text(encoding="utf-8")
+    assert f"CODER_ADMIN_TOKEN={CODER_KEY}" in tokens
+    assert f"FORGEJO_ADMIN_TOKEN={FORGEJO_TOKEN}" in tokens
+
+
+def test_the_coding_bootstrap_pushes_the_template_with_the_token_by_name() -> None:
+    script = BOOTSTRAP.read_text(encoding="utf-8")
+    assert '-e CODER_SESSION_TOKEN="$CODER_TOK"' not in script
+    assert re.search(
+        r'CODER_SESSION_TOKEN="\$CODER_TOK" docker exec -e CODER_SESSION_TOKEN ', script
+    )
