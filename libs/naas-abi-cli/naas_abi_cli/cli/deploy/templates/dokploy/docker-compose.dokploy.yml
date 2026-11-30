@@ -631,7 +631,7 @@ services:
       # Let the Nexus web origin frame Coder app surfaces.
       CODER_ADDITIONAL_CSP_POLICY: "frame-ancestors https://${PUBLIC_WEB_HOST}"
       CODER_TELEMETRY_ENABLE: "false"
-      CODER_MAX_ADMIN_TOKEN_LIFETIME: "8760h"
+      CODER_MAX_ADMIN_TOKEN_LIFETIME: "720h"
     volumes:
       - coder_data:/home/coder
     labels:

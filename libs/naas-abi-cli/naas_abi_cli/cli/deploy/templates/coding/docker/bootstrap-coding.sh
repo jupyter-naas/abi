@@ -5,8 +5,11 @@
 # hiccup; re-running `up` retries. With CODING_INIT_STRICT=1 (Dokploy) it exits
 # 1 when an admin token is still missing at the end, so the deploy fails
 # visibly instead of starting abi without it. It:
-#   1. mints a long-lived Coder admin token for the owner `coder-owner` made,
-#   2. creates a Forgejo admin and mints an access token (Forgejo CLI as `git`),
+#   1. mints a Coder admin token of 30 days for the owner `coder-owner` made, and
+#      a new one when the stored one ends within ten days (abi also renews its
+#      own in the process: this is what it reads at its next start),
+#   2. creates a Forgejo admin and mints an access token with the scopes abi
+#      uses, not `all` (Forgejo CLI as `git`),
 #   3. registers the Forgejo Actions runner with the shared 40-hex secret,
 # writing the two tokens into a dotenv file abi reads at startup (its dotenv
 # secret adapter reads the file, not compose-injected env): the host .env for
@@ -92,6 +95,7 @@ set_env() {
 }
 
 env_has() { grep -qE "^$1=.+" "$ENV_FILE" 2>/dev/null; }
+env_value() { grep -E "^$1=.+" "$ENV_FILE" 2>/dev/null | head -1 | cut -d= -f2-; }
 
 # Set KEY=VALUE in ENV_FILE, replacing a value already there.
 replace_env() {
@@ -112,27 +116,49 @@ wait_url() {
 }
 
 # --------------------------------------------------------------------- Coder
-if env_has CODER_ADMIN_TOKEN; then
-  log "CODER_ADMIN_TOKEN present : skipping Coder bootstrap"
+# Whether the Coder admin token $1 is current: Coder takes it, it ends in more
+# than ten days, and within the 30-day lifetime (a token of the one-year
+# lifetime of before is replaced).
+coder_token_current() {
+  [ -n "$1" ] || return 1
+  _ends="$(curl_auth "Coder-Session-Token: $1" -fsS \
+    "$CODER_URL/api/v2/users/me/keys/${1%%-*}" 2>/dev/null \
+    | jq -r '.expires_at // empty | sub("\\.[0-9]+"; "") | sub("[+]00:00$"; "Z") | fromdateiso8601' 2>/dev/null)"
+  [ -n "$_ends" ] || return 1
+  _left=$(( _ends - $(date +%s) ))
+  [ "$_left" -gt 864000 ] && [ "$_left" -le 2678400 ]
+}
+
+log "waiting for Coder..."
+if ! wait_url "$CODER_URL/api/v2/buildinfo"; then
+  log "WARN: Coder not reachable : skipping"
+elif coder_token_current "$(env_value CODER_ADMIN_TOKEN)"; then
+  log "CODER_ADMIN_TOKEN current : keeping"
 else
-  log "waiting for Coder..."
-  if wait_url "$CODER_URL/api/v2/buildinfo"; then
-    # The owner exists before Coder starts (the coder-owner service).
-    SESSION="$(printf '{"email":"%s","password":"%s"}' "$CODER_ADMIN_EMAIL" "$CODER_ADMIN_PASSWORD" \
-      | curl -fsS -X POST "$CODER_URL/api/v2/users/login" -H 'Content-Type: application/json' \
-          --data-binary @- 2>/dev/null | jq -r '.session_token // empty')"
-    if [ -n "$SESSION" ]; then
-      # ~1y lifetime in nanoseconds (within CODER_MAX_ADMIN_TOKEN_LIFETIME=8760h).
-      KEY="$(curl_auth "Coder-Session-Token: $SESSION" -fsS -X POST \
-        "$CODER_URL/api/v2/users/me/keys/tokens" -H 'Content-Type: application/json' \
-        -d "$(printf '{"token_name":"nexus-admin-%s","lifetime":31536000000000000}' "$TOKEN_SUFFIX")" \
-        2>/dev/null | jq -r '.key // empty')"
-      if [ -n "$KEY" ]; then set_env CODER_ADMIN_TOKEN "$KEY"; else log "WARN: Coder token mint failed"; fi
+  CODER_REPLACED="$(env_value CODER_ADMIN_TOKEN)"
+  # The owner exists before Coder starts (the coder-owner service). The
+  # password goes on curl's stdin, the session token in its config.
+  SESSION="$(printf '{"email":"%s","password":"%s"}' "$CODER_ADMIN_EMAIL" "$CODER_ADMIN_PASSWORD" \
+    | curl -fsS -X POST "$CODER_URL/api/v2/users/login" -H 'Content-Type: application/json' \
+        --data-binary @- 2>/dev/null | jq -r '.session_token // empty')"
+  if [ -n "$SESSION" ]; then
+    # 30 days in nanoseconds (CODER_MAX_ADMIN_TOKEN_LIFETIME=720h).
+    KEY="$(curl_auth "Coder-Session-Token: $SESSION" -fsS -X POST \
+      "$CODER_URL/api/v2/users/me/keys/tokens" -H 'Content-Type: application/json' \
+      -d "$(printf '{"token_name":"nexus-admin-%s","lifetime":2592000000000000}' "$TOKEN_SUFFIX")" \
+      2>/dev/null | jq -r '.key // empty')"
+    if [ -n "$KEY" ]; then
+      replace_env CODER_ADMIN_TOKEN "$KEY"
+      log "CODER_ADMIN_TOKEN written to $ENV_FILE"
+      if [ -n "$CODER_REPLACED" ]; then
+        log "  the token it replaces stays valid until its end: once abi has"
+        log "  restarted, delete it in Coder (the owner's tokens, nexus-admin-*)"
+      fi
     else
-      log "WARN: Coder login failed"
+      log "WARN: Coder token mint failed"
     fi
   else
-    log "WARN: Coder not reachable : skipping"
+    log "WARN: Coder login failed"
   fi
 fi
 
@@ -151,14 +177,28 @@ else
   else
     log "  (Forgejo admin already exists)"
   fi
-  if env_has FORGEJO_ADMIN_TOKEN; then
+  # The scopes abi uses: users (admin), organizations, repositories, pull
+  # request comments, user lookups. Never `all`. A token minted before with
+  # `all` (no FORGEJO_ADMIN_TOKEN_SCOPES beside it) is replaced.
+  FJ_SCOPES="write:admin,write:organization,write:repository,write:issue,read:user"
+  if env_has FORGEJO_ADMIN_TOKEN && [ "$(env_value FORGEJO_ADMIN_TOKEN_SCOPES)" = "$FJ_SCOPES" ]; then
     log "FORGEJO_ADMIN_TOKEN present : skipping token mint"
   else
+    FJ_REPLACED="$(env_value FORGEJO_ADMIN_TOKEN)"
     TOK="$(fj forgejo admin user generate-access-token -u "$FORGEJO_ADMIN_USERNAME" \
-           --raw --scopes all --token-name "nexus-$TOKEN_SUFFIX" 2>/dev/null | tr -d '\r' | tail -1)"
+           --raw --scopes write:admin,write:organization,write:repository,write:issue,read:user \
+           --token-name "nexus-$TOKEN_SUFFIX" 2>/dev/null | tr -d '\r' | tail -1)"
     case "$TOK" in
       "" | *[!0-9a-f]*) log "WARN: Forgejo token mint failed" ;;
-      *) set_env FORGEJO_ADMIN_TOKEN "$TOK" ;;
+      *)
+        replace_env FORGEJO_ADMIN_TOKEN "$TOK"
+        replace_env FORGEJO_ADMIN_TOKEN_SCOPES "$FJ_SCOPES"
+        log "FORGEJO_ADMIN_TOKEN written to $ENV_FILE"
+        if [ -n "$FJ_REPLACED" ]; then
+          log "  the token it replaces (scopes: all) stays valid: once abi has"
+          log "  restarted, delete it in Forgejo (the admin's applications, nexus-*)"
+        fi
+        ;;
     esac
   fi
   # Nexus Code creates repos under owner CODING_FORGEJO_ORG (default abi) and

@@ -727,9 +727,9 @@ services:
       # Let the Nexus web origin frame Coder app surfaces (default CSP is 'self').
       CODER_ADDITIONAL_CSP_POLICY: "frame-ancestors https://${PUBLIC_WEB_HOST:-localhost}"
       CODER_TELEMETRY_ENABLE: "false"
-      # Admin tokens are capped by max-admin-token-lifetime (default 168h/7d),
-      # which expired the IDE page weekly; allow up to ~1y.
-      CODER_MAX_ADMIN_TOKEN_LIFETIME: "8760h"
+      # Admin tokens are capped by max-admin-token-lifetime (default 168h/7d):
+      # 30 days, renewed by coding-init and by abi itself before they end.
+      CODER_MAX_ADMIN_TOKEN_LIFETIME: "720h"
     volumes:
       - coder_data:/home/coder
     networks:
