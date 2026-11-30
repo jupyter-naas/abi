@@ -3,13 +3,13 @@
 import { useEffect, useMemo, useState, type MouseEvent } from 'react';
 import { createPortal } from 'react-dom';
 import {
-  LayoutGrid, ArrowLeft, ExternalLink, Info, KeyRound, Copy, Check, Tag,
+  LayoutGrid, ArrowLeft, ExternalLink, Info, KeyRound, Copy, Check, Tag, Search,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { useWorkspaceStore, OpenAppModule } from '@/stores/workspace';
 import { CollapsibleSection } from './collapsible-section';
 import { getWorkspacePath } from './utils';
-import { usePathname } from 'next/navigation';
+import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 import { getApiUrl } from '@/lib/config';
 import { authFetch } from '@/stores/auth';
@@ -20,6 +20,11 @@ import {
   type AppRecord, type AppsResponse,
 } from '@/app/workspace/[workspaceId]/apps/components/types';
 import { forgetAppsLastOpen } from '@/app/workspace/[workspaceId]/apps/lib/apps-route';
+import {
+  APPS_FACET_KEYS, appsFacetLabel, appsFacetOptions, filterByFacets, matchesAppsSearch,
+  parseAppsFacets, toggleValue, withAppsFacet, withAppsFacets, type AppsFacetKey,
+} from '@/app/workspace/[workspaceId]/apps/lib/apps-facets';
+import { SearchPicker } from './search-picker';
 
 const CATEGORY_COLORS: Record<string, string> = {
   application: 'bg-purple-500/10 text-purple-500',
@@ -164,6 +169,11 @@ export function AppsSection({ collapsed, detailOnly }: { collapsed: boolean; det
   const basePath = getWorkspacePath(currentWorkspaceId, '/apps');
   const pathname = usePathname();
   const isOnApps = pathname?.includes('/apps');
+  const router = useRouter();
+  const searchParams = useSearchParams();
+  // Category and module pickers (#1661): in the URL, so the gallery follows them.
+  const facets = useMemo(() => parseAppsFacets(isOnApps ? searchParams : null), [isOnApps, searchParams]);
+  const [query, setQuery] = useState('');
 
   const [apps, setApps] = useState<AppRecord[]>([]);
   const [panelLoading, setPanelLoading] = useState(true);
@@ -213,6 +223,20 @@ export function AppsSection({ collapsed, detailOnly }: { collapsed: boolean; det
     [apps, tenant.apps],
   );
 
+  const facetOptions = useMemo(() => appsFacetOptions(records, facets), [records, facets]);
+  const shown = useMemo(
+    () => filterByFacets(records, facets).filter((record) => matchesAppsSearch(record, query)),
+    [records, facets, query],
+  );
+
+  /** Sets one picker in the URL: on the Apps page it stays there, elsewhere it opens it. */
+  const setFacet = (key: AppsFacetKey, values: string[]) => {
+    const next = withAppsFacet(isOnApps ? searchParams?.toString() ?? '' : '', key, values);
+    const href = next ? `${basePath}?${next}` : basePath;
+    if (isOnApps) router.replace(href, { scroll: false });
+    else router.push(href);
+  };
+
   const activeAppUrl = openAppModule?.app_url ?? null;
 
   const openDetail = (record: AppRecord) => {
@@ -234,7 +258,7 @@ export function AppsSection({ collapsed, detailOnly }: { collapsed: boolean; det
     document.body,
   );
 
-  const appLinks = records.map((record) => {
+  const appLinks = (detailOnly ? shown : records).map((record) => {
     const isActive = activeAppUrl === record.url;
     return (
       <div
@@ -285,7 +309,7 @@ export function AppsSection({ collapsed, detailOnly }: { collapsed: boolean; det
     return (
       <div className="space-y-0.5">
         <Link
-          href={basePath}
+          href={withAppsFacets(basePath, facets)}
           onClick={() => forgetAppsLastOpen(currentWorkspaceId)}
           aria-current={isOnApps && !openAppModule ? 'page' : undefined}
           className="shell-sidebar-home"
@@ -293,6 +317,40 @@ export function AppsSection({ collapsed, detailOnly }: { collapsed: boolean; det
           <LayoutGrid size={14} aria-hidden="true" />
           <span>All apps</span>
         </Link>
+        <div className="shell-sidebar-home-gutter space-y-2 pb-2 pt-1">
+          <div className="search-picker-stack">
+            {APPS_FACET_KEYS.map((key) => (
+              <SearchPicker
+                key={`${key}:${currentWorkspaceId}`}
+                items={facetOptions[key]}
+                value={facets[key]}
+                onToggle={(value) => setFacet(key, toggleValue(facets[key], value))}
+                onClear={() => setFacet(key, [])}
+                loading={false}
+                error={null}
+                label={appsFacetLabel(key, facets[key], facetOptions[key])}
+                allLabel={key === 'category' ? 'All categories' : 'All modules'}
+                noun={key === 'category' ? 'categories' : 'modules'}
+              />
+            ))}
+          </div>
+          <label className="relative block">
+            <Search size={13} className="absolute left-2 top-2.5 text-muted-foreground" aria-hidden="true" />
+            <input
+              aria-label="Search apps"
+              placeholder="Search apps…"
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              className="w-full rounded-md border bg-background py-2 pl-7 pr-2 text-xs"
+            />
+          </label>
+          <p className="px-2 text-xs text-muted-foreground" aria-live="polite">
+            {shown.length} of {records.length} apps
+          </p>
+        </div>
+        {shown.length === 0 && records.length > 0 && (
+          <p className="px-3 py-1 text-xs text-muted-foreground">No matching apps.</p>
+        )}
         {appLinks}
         {tooltipPortal}
       </div>
