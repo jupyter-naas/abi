@@ -250,6 +250,15 @@ class LocalGitAdapter(ISourceControlAdapter):
     ) -> None:
         del repo_id, username, permission
 
+    # Local repositories have no collaborators: whoever reaches the directory
+    # reaches the repository, so there is nothing to take away here.
+    def remove_collaborator(self, *, repo_id: str, username: str) -> None:
+        del repo_id, username
+
+    def list_user_repos(self, *, username: str) -> list[str]:
+        del username
+        return []
+
     def list_contents(
         self, *, repo_id: str, path: str = "", ref: str | None = None
     ) -> list[ContentEntry]:
@@ -473,8 +482,9 @@ class LocalGitAdapter(ISourceControlAdapter):
         source_branch: str,
         target_branch: str,
         reviewers: list[str] | None = None,
+        actor: str | None = None,
     ) -> Proposal:
-        del repo_id, title, body, source_branch, target_branch, reviewers
+        del repo_id, title, body, source_branch, target_branch, reviewers, actor
         self._unsupported("create_proposal")
 
     def list_proposals(self, *, repo_id: str, state: str = "open") -> list[Proposal]:
@@ -509,14 +519,21 @@ class LocalGitAdapter(ISourceControlAdapter):
         body: str,
         path: str | None = None,
         line: int | None = None,
+        actor: str | None = None,
     ) -> Comment:
-        del repo_id, number, body, path, line
+        del repo_id, number, body, path, line, actor
         self._unsupported("add_comment")
 
     def submit_review(
-        self, *, repo_id: str, number: int, event: str, body: str = ""
+        self,
+        *,
+        repo_id: str,
+        number: int,
+        event: str,
+        body: str = "",
+        actor: str | None = None,
     ) -> Review:
-        del repo_id, number, event, body
+        del repo_id, number, event, body, actor
         self._unsupported("submit_review")
 
     def list_checks(self, *, repo_id: str, number: int) -> list[Check]:
@@ -534,14 +551,31 @@ class LocalGitAdapter(ISourceControlAdapter):
         del repo_id, branch, required_approvals, required_checks
         self._unsupported("set_branch_protection")
 
-    def merge(self, *, repo_id: str, number: int, method: str = "merge") -> MergeResult:
-        del repo_id, number, method
+    def required_approvals(self, *, repo_id: str, branch: str) -> int:
+        del repo_id, branch
+        self._unsupported("required_approvals")
+
+    def merge(
+        self,
+        *,
+        repo_id: str,
+        number: int,
+        method: str = "merge",
+        actor: str | None = None,
+    ) -> MergeResult:
+        del repo_id, number, method, actor
         self._unsupported("merge")
 
     def list_workflow_runs(self, *, repo_id: str, limit: int = 20) -> list[WorkflowRun]:
         del repo_id, limit
         self._unsupported("list_workflow_runs")
 
-    def mint_git_token(self, *, user_id: str, external_id: str | None = None) -> str:
-        del user_id, external_id
+    def mint_git_token(
+        self, *, user_id: str, external_id: str | None = None, label: str = ""
+    ) -> str:
+        del user_id, external_id, label
         return "local"
+
+    def revoke_git_tokens(self, *, user_id: str, label: str | None = None) -> int:
+        del user_id, label
+        return 0

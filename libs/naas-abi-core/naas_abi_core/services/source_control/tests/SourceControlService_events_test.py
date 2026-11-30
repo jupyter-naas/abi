@@ -168,6 +168,18 @@ class _BlockedMergeAdapter(ISourceControlAdapter):
     def mint_git_token(self, **kwargs) -> str:
         return "git-token"
 
+    def revoke_git_tokens(self, **kwargs) -> int:
+        return 0
+
+    def remove_collaborator(self, **kwargs) -> None:
+        return None
+
+    def list_user_repos(self, **kwargs) -> list[str]:
+        return []
+
+    def required_approvals(self, **kwargs) -> int:
+        return 0
+
 
 def _wired_service(adapter, events=None) -> SourceControlService:
     svc = SourceControlService(adapter)

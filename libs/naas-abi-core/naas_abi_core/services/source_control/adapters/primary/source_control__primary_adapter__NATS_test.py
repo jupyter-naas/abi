@@ -294,6 +294,7 @@ class _StubAdapter(ISourceControlAdapter):
         source_branch: str,
         target_branch: str,
         reviewers: list[str] | None = None,
+        actor: str | None = None,
     ) -> Proposal:
         repo = self._repo(repo_id)
         number = repo["next_pr_number"]
@@ -348,6 +349,7 @@ class _StubAdapter(ISourceControlAdapter):
         body: str,
         path: str | None = None,
         line: int | None = None,
+        actor: str | None = None,
     ) -> Comment:
         record = self._proposal(repo_id, number)
         comment = Comment(
@@ -357,7 +359,13 @@ class _StubAdapter(ISourceControlAdapter):
         return comment
 
     def submit_review(
-        self, *, repo_id: str, number: int, event: str, body: str = ""
+        self,
+        *,
+        repo_id: str,
+        number: int,
+        event: str,
+        body: str = "",
+        actor: str | None = None,
     ) -> Review:
         record = self._proposal(repo_id, number)
         state = REVIEW_APPROVED if event.upper() == "APPROVED" else "changes_requested"
@@ -383,7 +391,18 @@ class _StubAdapter(ISourceControlAdapter):
             "required_checks": list(required_checks),
         }
 
-    def merge(self, *, repo_id: str, number: int, method: str = "merge") -> MergeResult:
+    def required_approvals(self, *, repo_id: str, branch: str) -> int:
+        protection = self._repo(repo_id)["protection"].get(branch)
+        return protection["required_approvals"] if protection else 0
+
+    def merge(
+        self,
+        *,
+        repo_id: str,
+        number: int,
+        method: str = "merge",
+        actor: str | None = None,
+    ) -> MergeResult:
         repo = self._repo(repo_id)
         record = self._proposal(repo_id, number)
         protection = repo["protection"].get(record["target_branch"])
@@ -414,8 +433,19 @@ class _StubAdapter(ISourceControlAdapter):
             )
         ][:limit]
 
-    def mint_git_token(self, *, user_id: str, external_id: str | None = None) -> str:
+    def mint_git_token(
+        self, *, user_id: str, external_id: str | None = None, label: str = ""
+    ) -> str:
         return self._next("git-token")
+
+    def revoke_git_tokens(self, *, user_id: str, label: str | None = None) -> int:
+        return 0
+
+    def remove_collaborator(self, *, repo_id: str, username: str) -> None:
+        self._repo(repo_id)
+
+    def list_user_repos(self, *, username: str) -> list[str]:
+        return []
 
 
 def _valid_token() -> str:
