@@ -1,12 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import { toRecord, toTenantRecord, type AppInfo } from '../components/types';
 import {
+  EXTERNAL_GROUP_KEY,
   appsFacetLabel,
   appsFacetOptions,
   filterByFacets,
+  groupAppsByModule,
   hasAppsFacets,
   matchesAppsSearch,
   parseAppsFacets,
+  parseAppsSidebarLayout,
   toggleValue,
   withAppsFacet,
   withAppsFacets,
@@ -121,5 +124,33 @@ describe('matchesAppsSearch', () => {
     expect(matchesAppsSearch(teamIa, 'team_ia')).toBe(true);
     expect(matchesAppsSearch(teamIa, 'operations')).toBe(true);
     expect(matchesAppsSearch(teamIa, 'finance')).toBe(false);
+  });
+});
+
+describe('sidebar layout', () => {
+  it('reads the remembered choice, A–Z by default', () => {
+    expect(parseAppsSidebarLayout('modules')).toBe('modules');
+    expect(parseAppsSidebarLayout('alphabetical')).toBe('alphabetical');
+    expect(parseAppsSidebarLayout('anything')).toBe('alphabetical');
+    expect(parseAppsSidebarLayout(null)).toBe('alphabetical');
+  });
+
+  it('groups by module, groups and apps by name, external apps last', () => {
+    const zeta = toRecord(app({
+      app_id: 'zeta.module:z', name: 'Zed', category: 'ai', module_path: 'zeta.module', module_name: 'alpha_tools',
+    }));
+    const groups = groupAppsByModule([external, teamIa, clients, zeta, finance]);
+    expect(groups.map((g) => [g.label, g.records.map((r) => r.name)])).toEqual([
+      ['alpha_tools', ['Zed']],
+      ['business_controlling', ['Clients', 'Finance']],
+      ['team_ia', ['Team IA']],
+      ['External', ['Wiki']],
+    ]);
+    expect(groups[1]).toMatchObject({ key: 'finance.business_controlling', title: 'finance.business_controlling' });
+    expect(groups[3].key).toBe(EXTERNAL_GROUP_KEY);
+  });
+
+  it('has no group without records', () => {
+    expect(groupAppsByModule([])).toEqual([]);
   });
 });

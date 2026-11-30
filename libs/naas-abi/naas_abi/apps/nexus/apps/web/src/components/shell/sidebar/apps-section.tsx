@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState, type MouseEvent } from 'react';
 import { createPortal } from 'react-dom';
 import {
-  LayoutGrid, ArrowLeft, ExternalLink, Info, KeyRound, Copy, Check, Tag, Search,
+  LayoutGrid, ArrowLeft, ExternalLink, Info, KeyRound, Copy, Check, Tag, Search, ChevronRight,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { useWorkspaceStore, OpenAppModule } from '@/stores/workspace';
@@ -21,8 +21,9 @@ import {
 } from '@/app/workspace/[workspaceId]/apps/components/types';
 import { forgetAppsLastOpen } from '@/app/workspace/[workspaceId]/apps/lib/apps-route';
 import {
-  APPS_FACET_KEYS, appsFacetLabel, appsFacetOptions, filterByFacets, matchesAppsSearch,
-  parseAppsFacets, toggleValue, withAppsFacet, withAppsFacets, type AppsFacetKey,
+  APPS_FACET_KEYS, APPS_SIDEBAR_LAYOUTS, APPS_SIDEBAR_LAYOUT_KEY, appsFacetLabel, appsFacetOptions,
+  filterByFacets, groupAppsByModule, matchesAppsSearch, parseAppsFacets, parseAppsSidebarLayout,
+  toggleValue, withAppsFacet, withAppsFacets, type AppsFacetKey, type AppsSidebarLayout,
 } from '@/app/workspace/[workspaceId]/apps/lib/apps-facets';
 import { SearchPicker } from './search-picker';
 
@@ -174,6 +175,31 @@ export function AppsSection({ collapsed, detailOnly }: { collapsed: boolean; det
   // Category and module pickers (#1661): in the URL, so the gallery follows them.
   const facets = useMemo(() => parseAppsFacets(isOnApps ? searchParams : null), [isOnApps, searchParams]);
   const [query, setQuery] = useState('');
+  // A–Z or grouped by module (#1663), remembered per browser.
+  const [layout, setLayout] = useState<AppsSidebarLayout>('alphabetical');
+  const [closedGroups, setClosedGroups] = useState<Set<string>>(() => new Set());
+  useEffect(() => {
+    try {
+      setLayout(parseAppsSidebarLayout(localStorage.getItem(APPS_SIDEBAR_LAYOUT_KEY)));
+    } catch {
+      // localStorage unavailable: A–Z
+    }
+  }, []);
+  const chooseLayout = (value: AppsSidebarLayout) => {
+    setLayout(value);
+    try {
+      localStorage.setItem(APPS_SIDEBAR_LAYOUT_KEY, value);
+    } catch {
+      // localStorage unavailable: the choice lasts until reload
+    }
+  };
+  const toggleGroup = (key: string) =>
+    setClosedGroups((closed) => {
+      const next = new Set(closed);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
 
   const [apps, setApps] = useState<AppRecord[]>([]);
   const [panelLoading, setPanelLoading] = useState(true);
@@ -258,7 +284,7 @@ export function AppsSection({ collapsed, detailOnly }: { collapsed: boolean; det
     document.body,
   );
 
-  const appLinks = (detailOnly ? shown : records).map((record) => {
+  const renderLink = (record: AppRecord) => {
     const isActive = activeAppUrl === record.url;
     return (
       <div
@@ -287,7 +313,9 @@ export function AppsSection({ collapsed, detailOnly }: { collapsed: boolean; det
         </button>
       </div>
     );
-  });
+  };
+  const appLinks = (detailOnly ? shown : records).map(renderLink);
+  const moduleGroups = detailOnly && layout === 'modules' ? groupAppsByModule(shown) : [];
 
   // In detailOnly mode (SectionPanel), show the full dual-mode panel
   if (detailOnly) {
@@ -344,14 +372,47 @@ export function AppsSection({ collapsed, detailOnly }: { collapsed: boolean; det
               className="w-full rounded-md border bg-background py-2 pl-7 pr-2 text-xs"
             />
           </label>
-          <p className="px-2 text-xs text-muted-foreground" aria-live="polite">
-            {shown.length} of {records.length} apps
-          </p>
+          <div className="flex flex-wrap gap-1" aria-label="Sidebar view">
+            {APPS_SIDEBAR_LAYOUTS.map(({ value, label }) => (
+              <button
+                key={value}
+                type="button"
+                aria-pressed={layout === value}
+                onClick={() => chooseLayout(value)}
+                className={cn(
+                  'rounded-md px-2 py-1 text-xs',
+                  layout === value ? 'bg-workspace-accent-10 text-workspace-accent' : 'text-muted-foreground hover:bg-muted',
+                )}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
         </div>
         {shown.length === 0 && records.length > 0 && (
           <p className="px-3 py-1 text-xs text-muted-foreground">No matching apps.</p>
         )}
-        {appLinks}
+        {layout === 'modules'
+          ? moduleGroups.map((group) => {
+              const open = !closedGroups.has(group.key);
+              return (
+                <div key={group.key}>
+                  <button
+                    type="button"
+                    aria-expanded={open}
+                    onClick={() => toggleGroup(group.key)}
+                    title={group.title}
+                    className="flex w-full min-w-0 items-center gap-1.5 rounded-md px-2 py-1 text-left text-xs font-medium text-muted-foreground hover:bg-muted"
+                  >
+                    <ChevronRight size={12} className={cn('shrink-0', open && 'rotate-90')} aria-hidden="true" />
+                    <span className="min-w-0 truncate">{group.label}</span>
+                    <span className="ml-auto shrink-0">{group.records.length}</span>
+                  </button>
+                  {open && <div className="space-y-0.5 pl-2">{group.records.map(renderLink)}</div>}
+                </div>
+              );
+            })
+          : appLinks}
         {tooltipPortal}
       </div>
     );
