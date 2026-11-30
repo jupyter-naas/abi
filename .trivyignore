@@ -2,3 +2,22 @@
 # Each one comes with its reason on the line before it (who checked, why it
 # does not reach the image's use, until when): tests/unit/test_container_scan.py
 # refuses an id without one. Remove a line once the image no longer has it.
+
+# ecdsa 0.19.2 (GHSA-wj6h-64fc-37mp): no fixed release; pulled in by
+# python-jose. Accepted in .github/advisories-allowlist.txt (until-fixed).
+CVE-2024-23342
+# langchain-core 0.3.86 (GHSA-qh6h-p6c9-ff54): held by the LangChain 0.3
+# integrations until the LangChain 1.x upgrade (.github/advisories-allowlist.txt).
+CVE-2026-34070
+# langgraph-sdk 0.2.15 (GHSA-fvww-7h3r-vfhp): held by langgraph 1.0 until the
+# LangGraph upgrade (.github/advisories-allowlist.txt).
+CVE-2026-104873
+# python-jose 3.5.0 (GHSA-6c5p-j8vq-pqhj): no fixed release; a declared
+# dependency of naas-abi that only a Nexus API test imports
+# (.github/advisories-allowlist.txt, python-jose).
+CVE-2026-85394
+# setuptools 70.3.0 (GHSA-5rjg-fvgr-3xxf): the version pip lists for its
+# vendored pkg_resources (pip/_vendor/vendor.txt). The flaw is in
+# setuptools.package_index, which pip does not vendor; the venv's setuptools
+# is 84.2.1.
+CVE-2025-47273

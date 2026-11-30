@@ -514,7 +514,9 @@ Decision:
   `pnpm.overrides` in the Nexus `package.json`, at releases a week old.
 - `make trivy-container-scan` fails on a HIGH or CRITICAL vulnerability of the release
   image, except the ids `.trivyignore` lists, each with its reason on the line before
-  it (`tests/unit/test_container_scan.py`).
+  it (`tests/unit/test_container_scan.py`). An advisory accepted in
+  `.github/advisories-allowlist.txt` is there by its CVE id (Trivy's), with the same
+  reason: remove both lines together.
 - Projects that are never published carry names under the `naas-abi-` prefix:
   `naas-abi-workspace` (the root) and `naas-abi-nexus-api`.
 
