@@ -37,7 +37,7 @@ from ..admin_credentials import (
 )
 from ..private_dir import is_secret_file, private_directory, private_file
 from .build_context import with_build_context_excludes
-from .images import pinned_web_tag, stack_images
+from .images import nexus_web_tag, pinned_web_tag, stack_images
 from .local import (
     DEFAULT_ENV_VALUES,
     _build_hosts_from_domain,
@@ -471,7 +471,7 @@ def _env_layout(
         ("NEXUS_API_URL", fixed(hosts["NEXUS_API_URL"])),
         ("TRAEFIK_CERT_RESOLVER", fixed("letsencrypt")),
         ("NEXUS_WEB_IMAGE", fixed(DEFAULT_ENV_VALUES["NEXUS_WEB_IMAGE"])),
-        ("NEXUS_WEB_TAG", fixed(DEFAULT_ENV_VALUES["NEXUS_WEB_TAG"])),
+        ("NEXUS_WEB_TAG", fixed(nexus_web_tag())),
     ]
     infrastructure: list[tuple[str, Callable[[], str]]] = [
         ("ABI_API_KEY", uuid),

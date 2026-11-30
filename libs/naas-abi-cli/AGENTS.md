@@ -622,9 +622,12 @@ Decision:
   `docker-compose.yml` and the Nexus development stack hold their pins directly. No
   service has `pull_policy: always`.
 - Nexus web is the project's own image: `NEXUS_WEB_TAG` defaults to the `naas-abi`
-  release installed with the CLI (`deploy/images.py`), the version the release
-  workflow publishes it under. `abi deploy local` and `abi deploy dokploy` move a
-  `.env` off `latest` (or `stable`) to it; a release the project chose stays.
+  release installed with the CLI (`deploy/images.py`), in the form of its git tag,
+  which the release workflow publishes the image under (`1.0.6.dev1` installed is
+  `1.0.6-dev.1`; `release_tag`). It is read when a deploy applies the `.env`
+  defaults (`default_env_values`), never at import: `abi --help` needs no
+  `naas-abi` metadata. `abi deploy local` and `abi deploy dokploy` move a `.env` off
+  `latest` (or `stable`) to it; a release the project chose stays.
 - Every Dockerfile starts from a pinned image and runs nothing it downloads
   unchecked: uv comes from its image (`FROM ghcr.io/astral-sh/uv:<version>@<digest>
   AS uv`, then `COPY --from=uv`; Dependabot reads `FROM` lines only), the AWS CLI and
@@ -649,15 +652,26 @@ Decision:
   the processes of every container): Fuseki's health check, its compaction sidecar
   and the backup scripts give curl the credential in its config on stdin (`-K -`);
   `bootstrap-coding.sh` does the same for Coder's and Forgejo's tokens
-  (`curl_auth`), makes Forgejo's admin with a random password and sets
-  `FORGEJO_ADMIN_PASSWORD` through the API, and registers the runner with
-  `--secret-stdin`.
+  (`curl_auth`; `curl_auth_body` when a body takes stdin, the header then in a
+  0600 file removed after the call) and registers the runner with
+  `--secret-stdin`. Forgejo's CLI takes a password as an argument only: the admin
+  is made with a random password, then gets `FORGEJO_ADMIN_PASSWORD` through the
+  API as the admin token, at each start until Forgejo took it once
+  (`FORGEJO_ADMIN_PASSWORD_SET=1` in the coding secrets file). An admin that
+  exists already, or a start Forgejo did not answer, is covered the same way;
+  `CODING_INIT_STRICT` (Dokploy) fails while it is not set.
 - Inside a project, `abi` runs the project's own CLI (`uv run --project`, which
   installs and runs the project's code) only for a project in the user's list
   (`$XDG_CONFIG_HOME/naas-abi/trusted-projects`): `abi new project` adds the one it
   makes, `abi trust` adds one. Elsewhere the installed `abi` runs the command, with a
-  notice on stderr. `[tool.uv.sources]` alone marks no ABI project. In the project's
-  own environment (`uv run abi`) nothing re-runs.
+  notice on stderr (none for `abi trust` itself). `[tool.uv.sources]` alone marks no
+  ABI project. In the project's own environment (`uv run abi`, a venv inside the
+  project or the `.venv` of the uv workspace it is a package of) nothing re-runs.
+  `abi new project` goes on, with a warning, when the list cannot be written.
+- `outdated_stack` checks the images of the stack's own services only (the image
+  names of `templates/images` and the stain Fuseki) and names the unpinned ones: an
+  image the templates never name is a service of the user's, theirs to pin. The
+  headscale service a later `--with-headscale` adds takes the pinned image too.
 
 Consequences:
 
@@ -671,10 +685,14 @@ Consequences:
   runs made are root's. Those stacks run on the operator's machine; the images that
   carry their code (project, release, IdP, MCP, Nexus) run as a user of their own.
 - A project generated before this refuses `abi deploy local` until `--regenerate`
-  (`outdated_stack`: "the stack pulls images by tags that move"). Its Dockerfile is the
-  project's and is not rewritten: copy the template's to get the pinned inputs and the
-  `abi` user. A project image now fails to build when `uv.lock` is out of date.
+  (`outdated_stack`: "the stack pulls its images by tags that move (<images>)"). Its
+  Dockerfile is the project's and is not rewritten: copy the template's to get the
+  pinned inputs and the `abi` user. A project image now fails to build when `uv.lock`
+  is out of date.
 - After an upgrade, `abi` in an older project prints the notice until `abi trust`.
+- On an older coding stack, the first start after the upgrade sets
+  `FORGEJO_ADMIN_PASSWORD` on the admin once: a password changed in Forgejo since is
+  replaced that one time.
 - The coding bootstrap needs a Forgejo whose `forgejo-cli actions register` has
   `--secret-stdin`: the pinned 9.0.3 has it (checked on that image).
 - Tests: `deploy/supply_chain_test.py` (every compose file and Dockerfile, Dependabot,

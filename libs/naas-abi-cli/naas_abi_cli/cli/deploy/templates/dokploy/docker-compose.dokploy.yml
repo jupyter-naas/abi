@@ -406,10 +406,11 @@ services:
       - /bin/bash
       - -c
       - '{{ SECRETS_SETUP }} && exec uv run --no-dev dagster dev --host 0.0.0.0 --port 3001 -m naas_abi_core.apps.dagster.dagster'
-{% if INCLUDE_CODING %}
     depends_on:
+      # Its volumes are the engine user's before it starts.
       abi-volumes:
         condition: service_completed_successfully
+{% if INCLUDE_CODING %}
       coding-init:
         condition: service_completed_successfully
 {% endif %}

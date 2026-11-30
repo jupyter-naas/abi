@@ -63,8 +63,7 @@ DEFAULT_ENV_VALUES: dict[str, str] = {
     # database to reclaim disk from historical/deleted data. Default: 1 day.
     "FUSEKI_COMPACT_INTERVAL_SECONDS": "86400",
     "NEXUS_WEB_IMAGE": "ghcr.io/jupyter-naas/nexus-web",
-    # The naas-abi release installed with this CLI: never a tag that moves.
-    "NEXUS_WEB_TAG": nexus_web_tag(),
+    # NEXUS_WEB_TAG: default_env_values(), when a deploy applies them.
     "NEXUS_WEB_PORT": "3042",
     "HEADSCALE_SERVER_URL": "headscale.localhost",
     "HEADSCALE_SERVER_PORT": "8083",
@@ -78,6 +77,14 @@ DEFAULT_ENV_VALUES: dict[str, str] = {
 CODER_ACCESS_URL = "http://coder:7080"
 _OLD_CODER_ACCESS_URL = "http://host.docker.internal:7080"
 
+
+def default_env_values() -> dict[str, str]:
+    """The .env defaults of a deploy, the web image's tag with them: the
+    naas-abi release installed with this CLI, never a tag that moves. Read
+    when a deploy runs, so a command that deploys nothing never needs it."""
+    return {**DEFAULT_ENV_VALUES, "NEXUS_WEB_TAG": nexus_web_tag()}
+
+
 RANDOM_ENV_KEYS: tuple[str, ...] = (
     "POSTGRES_PASSWORD",
     "MINIO_ROOT_PASSWORD",
@@ -86,11 +93,12 @@ RANDOM_ENV_KEYS: tuple[str, ...] = (
     "ABI_API_KEY",
 )
 
+# The headscale service `abi deploy local --with-headscale` adds to a stack
+# rendered without it; its image is the templates' (templates/images).
 HEADSCALE_DOCKER_COMPOSE_SNIPPET = """
 
   headscale:
-    image: docker.io/headscale/headscale:stable
-    pull_policy: always
+    image: {image}
     restart: unless-stopped
     command: ["server"]
     ports:
@@ -162,7 +170,8 @@ def _ensure_headscale_service(docker_compose_target_path: str) -> None:
 
     compose_with_service = compose_content.replace(
         volumes_anchor,
-        HEADSCALE_DOCKER_COMPOSE_SNIPPET + volumes_anchor,
+        HEADSCALE_DOCKER_COMPOSE_SNIPPET.replace("{image}", stack_images()["headscale"])
+        + volumes_anchor,
         1,
     )
 
@@ -684,13 +693,28 @@ def upgrade_data_service_config(text: str) -> str:
     return _OLD_MONITORING_URL.sub(r'\1"http://nats-monitor:8222"', text)
 
 
+def _image_name(image: str) -> str:
+    """``registry/name`` of an image reference, without tag or digest."""
+    name = image.split("@", 1)[0]
+    last = name.rsplit("/", 1)
+    if ":" in last[-1]:
+        name = name[: name.rindex(":")]
+    return name.removeprefix("docker.io/").removeprefix("library/")
+
+
 def _unpinned_images(compose_text: str) -> list[str]:
-    """The images a compose file names without a digest. Nexus's web image
-    (``${NEXUS_WEB_IMAGE}:${NEXUS_WEB_TAG}``) is named by its release."""
+    """The images of the stack's own services (those the templates pull,
+    and the stain Fuseki of before) named without a digest. An image the
+    templates never name is the user's own service: theirs to pin, and
+    `--regenerate` would drop it."""
+    own = {_image_name(image) for image in stack_images().values()}
+    own.add("stain/jena-fuseki")
     return [
         image
         for image in re.findall(r"(?m)^\s*image:\s*(\S+)", compose_text)
-        if not image.startswith("${") and "@sha256:" not in image
+        if not image.startswith("${")
+        and "@sha256:" not in image
+        and _image_name(image) in own
     ]
 
 
@@ -720,8 +744,11 @@ def outdated_stack(compose_text: str) -> list[str]:
         and "DOCKER_GUARD_HUBS" not in compose_text
     ):
         missing.append("coding workspaces share one network")
-    if _unpinned_images(compose_text):
-        missing.append("the stack pulls images by tags that move (no digest)")
+    unpinned = _unpinned_images(compose_text)
+    if unpinned:
+        missing.append(
+            "the stack pulls its images by tags that move (" + ", ".join(unpinned) + ")"
+        )
     if "\n  headscale:\n" in compose_text and "acl.hujson" not in compose_text:
         missing.append("headscale has no ACL policy mounted")
     if "\n  abi:\n" in compose_text:
@@ -854,7 +881,7 @@ def setup_local_deploy(
     ci_network = _compose_project_network(project_path, "ci")
 
     template_values = {
-        **DEFAULT_ENV_VALUES,
+        **default_env_values(),
         # The third-party images, by version and digest.
         "IMAGES": stack_images(),
         **generated_hosts,
@@ -928,7 +955,7 @@ def setup_local_deploy(
             _append_local_env_once(local_env_template_path, local_env_target_path)
         os.remove(local_env_template_path)
 
-    for key, value in DEFAULT_ENV_VALUES.items():
+    for key, value in default_env_values().items():
         if not include_headscale and key.startswith("HEADSCALE_"):
             continue
         if key in {"PUBLIC_WEB_HOST", "PUBLIC_API_HOST"}:

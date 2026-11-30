@@ -141,6 +141,24 @@ def _show_rerun_info(
     )
 
 
+def _runs_in_project_environment(project_root: Path) -> bool:
+    """Whether this interpreter is the project's: a venv inside the project,
+    or the `.venv` of a uv workspace the project is a package of."""
+    prefix = Path(sys.prefix).resolve()
+    root = project_root.resolve()
+    if prefix.is_relative_to(root):
+        return True
+    for parent in root.parents:
+        if prefix != parent / ".venv":
+            continue
+        try:
+            pyproject = (parent / "pyproject.toml").read_text(encoding="utf-8")
+        except OSError:
+            return False
+        return "[tool.uv.workspace]" in pyproject
+    return False
+
+
 def _show_untrusted_notice(project_root: Path) -> None:
     # On stderr: stdout is the command's own output.
     click.secho(
@@ -168,9 +186,12 @@ def maybe_rerun_in_project_context(argv: list[str]) -> bool:
     project_root = find_abi_project_root()
     if project_root is None:
         return False
-    # Already the project's own environment (`uv run abi` there): nothing to
-    # re-run.
-    if Path(sys.prefix).resolve().is_relative_to(project_root.resolve()):
+    # Already the project's own environment (`uv run abi` there, or in a
+    # package of its uv workspace): nothing to re-run.
+    if _runs_in_project_environment(project_root):
+        return False
+    # `abi trust` decides about the project itself.
+    if argv[:1] == ["trust"]:
         return False
     # A folder is not consent: a cloned repository can name the framework in
     # its pyproject.toml. Only a project made here or trusted by its user runs.

@@ -301,8 +301,10 @@ def test_an_older_stack_with_moving_tags_regenerates_first() -> None:
         "    environment:\n      - QDRANT__SERVICE__API_KEY=x\n"
         "  caddy:\n    image: caddy:2-alpine\n"
     ) == [
-        "the stack pulls its images by tags that move "
-        "(qdrant/qdrant:latest, caddy:2-alpine)"
+        (
+            "the stack pulls its images by tags that move "
+            "(qdrant/qdrant:latest, caddy:2-alpine)"
+        )
     ]
 
 

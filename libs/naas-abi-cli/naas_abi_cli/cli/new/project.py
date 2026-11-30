@@ -319,8 +319,16 @@ def new_project(
         }
     )
     # The user made this project: `abi` runs its own CLI in it (bootstrap.py)
-    # without `abi trust`.
-    trust_project(Path(project_path))
+    # without `abi trust`. A config folder that cannot take it stops nothing.
+    try:
+        trust_project(Path(project_path))
+    except OSError as error:
+        click.secho(
+            f"Could not record {project_path} as trusted ({error}): abi runs the "
+            f"installed CLI there until you run: abi trust {project_path}",
+            fg="yellow",
+            err=True,
+        )
 
     # The project's own module holds the default agent, which the engine loads,
     # so it stays in-engine in both modes. `abi new module` adds remote ones.

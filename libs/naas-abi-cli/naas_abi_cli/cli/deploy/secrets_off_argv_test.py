@@ -202,7 +202,13 @@ RANDOM_PASSWORD = "Random-0f-the-test"
 CODING_STUB = """#!/bin/sh
 n=$(ls "$CALL_LOG" | wc -l)
 printf '%s\\n' "$(basename "$0")" "$@" > "$CALL_LOG/$n.args"
-cat > "$CALL_LOG/$n.stdin"
+# stdin, then the curl config file `-K <file>` names (it is gone after).
+config=""; previous=""
+for argument in "$@"; do
+  [ "$previous" = "-K" ] && [ "$argument" != "-" ] && config="$argument"
+  previous="$argument"
+done
+{ cat; [ -n "$config" ] && cat "$config"; } > "$CALL_LOG/$n.stdin"
 case "$(basename "$0") $*" in
   "docker inspect"*) echo '[{"Config":{"Labels":{"com.docker.compose.project":"acme"}}}]' ;;
   "docker ps"*) echo c0ffee ;;

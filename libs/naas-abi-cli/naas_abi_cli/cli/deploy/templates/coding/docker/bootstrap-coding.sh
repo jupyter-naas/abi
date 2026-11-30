@@ -60,6 +60,19 @@ curl_auth() {
   _header="$1"; shift
   printf 'header = "%s"\n' "$_header" | curl -K - "$@"
 }
+# The same with a body on stdin: the header then goes in a config file only
+# this script reads (mktemp: mode 0600), removed after the call.
+# curl_auth_body HEADER CURL-ARGUMENTS... < BODY
+curl_auth_body() {
+  _header="$1"; shift
+  _config="$(mktemp)"
+  chmod 600 "$_config"
+  printf 'header = "%s"\n' "$_header" > "$_config"
+  curl -K "$_config" --data-binary @- "$@"
+  _status=$?
+  rm -f "$_config"
+  return "$_status"
+}
 
 # Token names carry the time: a name already taken (a token minted before the
 # secrets file was lost) would make the mint fail.
@@ -124,40 +137,17 @@ else
 fi
 
 # ------------------------------------------------------------------- Forgejo
-# Set FORGEJO_ADMIN_PASSWORD as the admin, signed in with password $1: the
-# Basic credential in a curl config file only this script reads, the body
-# on stdin.
-forgejo_set_password() {
-  _config="$(mktemp)"
-  chmod 600 "$_config"
-  printf 'header = "Authorization: Basic %s"\n' \
-    "$(printf '%s:%s' "$FORGEJO_ADMIN_USERNAME" "$1" | base64 | tr -d '\n')" > "$_config"
-  printf '{"login_name":"%s","source_id":0,"password":"%s","must_change_password":false}' \
-    "$FORGEJO_ADMIN_USERNAME" "$FORGEJO_ADMIN_PASSWORD" \
-    | curl -fsS -K "$_config" -X PATCH -H 'Content-Type: application/json' --data-binary @- \
-        "$FORGEJO_URL/api/v1/admin/users/$FORGEJO_ADMIN_USERNAME" >/dev/null 2>&1
-  _status=$?
-  rm -f "$_config"
-  return "$_status"
-}
-
 if [ -z "$FJ_CID" ]; then
   log "WARN: forgejo container not found : skipping Forgejo bootstrap"
 else
   log "waiting for Forgejo..."
   wait_url "$FORGEJO_URL/api/v1/version" || log "WARN: Forgejo API slow; trying anyway"
   # Forgejo's CLI takes a password as an argument only: the admin is made
-  # with a random one, read from the CLI's output, which then sets
-  # FORGEJO_ADMIN_PASSWORD through the API (the body on curl's stdin).
-  if FJ_OUT="$(fj forgejo admin user create --admin --username "$FORGEJO_ADMIN_USERNAME" \
-       --email "$FORGEJO_ADMIN_EMAIL" --random-password --must-change-password=false 2>&1)"; then
-    FJ_RANDOM="$(printf '%s\n' "$FJ_OUT" | sed -n "s/.*generated random password is '\(.*\)'.*/\1/p")"
-    if [ -n "$FJ_RANDOM" ] && forgejo_set_password "$FJ_RANDOM"; then
-      log "Forgejo admin $FORGEJO_ADMIN_USERNAME created"
-    else
-      log "WARN: Forgejo admin created, FORGEJO_ADMIN_PASSWORD not set: set it in"
-      log "  Forgejo (forgejo admin user change-password) before you sign in"
-    fi
+  # with a random one, and gets FORGEJO_ADMIN_PASSWORD through the API below.
+  if fj forgejo admin user create --admin --username "$FORGEJO_ADMIN_USERNAME" \
+       --email "$FORGEJO_ADMIN_EMAIL" --random-password --must-change-password=false \
+       >/dev/null 2>&1; then
+    log "Forgejo admin $FORGEJO_ADMIN_USERNAME created"
   else
     log "  (Forgejo admin already exists)"
   fi
@@ -175,6 +165,23 @@ else
   # probes GET /users/<org>. Without this org, GetUserByName(abi) 404s and the
   # Code UI shows no repositories.
   FJ_TOK="$(grep -E '^FORGEJO_ADMIN_TOKEN=.+' "$ENV_FILE" 2>/dev/null | head -1 | cut -d= -f2-)"
+  # FORGEJO_ADMIN_PASSWORD, as the admin token (the body on curl's stdin),
+  # until Forgejo took it once: an admin made with a random password, by an
+  # older bootstrap, or by a run Forgejo did not answer gets it at the next
+  # start. Later starts leave it, so a password changed in Forgejo stays.
+  if ! env_has FORGEJO_ADMIN_PASSWORD_SET; then
+    if [ -n "$FJ_TOK" ] && printf '{"login_name":"%s","source_id":0,"password":"%s","must_change_password":false}' \
+         "$FORGEJO_ADMIN_USERNAME" "$FORGEJO_ADMIN_PASSWORD" \
+       | curl_auth_body "Authorization: token $FJ_TOK" -fsS -X PATCH \
+           -H 'Content-Type: application/json' \
+           "$FORGEJO_URL/api/v1/admin/users/$FORGEJO_ADMIN_USERNAME" >/dev/null 2>&1; then
+      replace_env FORGEJO_ADMIN_PASSWORD_SET 1
+      log "FORGEJO_ADMIN_PASSWORD set for $FORGEJO_ADMIN_USERNAME"
+    else
+      log "WARN: FORGEJO_ADMIN_PASSWORD not set yet for $FORGEJO_ADMIN_USERNAME:"
+      log "  the next start tries again"
+    fi
+  fi
   if [ -n "$FJ_TOK" ]; then
     if curl_auth "Authorization: token $FJ_TOK" -fsS \
          "$FORGEJO_URL/api/v1/users/$FORGEJO_ORG" >/dev/null 2>&1; then
@@ -256,8 +263,9 @@ if [ "${CODING_INIT_STRICT:-0}" = "1" ]; then
   _missing=""
   env_has CODER_ADMIN_TOKEN || _missing="$_missing CODER_ADMIN_TOKEN"
   env_has FORGEJO_ADMIN_TOKEN || _missing="$_missing FORGEJO_ADMIN_TOKEN"
+  env_has FORGEJO_ADMIN_PASSWORD_SET || _missing="$_missing FORGEJO_ADMIN_PASSWORD"
   if [ -n "$_missing" ]; then
-    log "ERROR: not minted:$_missing (see the warnings above). Redeploy to retry."
+    log "ERROR: not done:$_missing (see the warnings above). Redeploy to retry."
     exit 1
   fi
 fi
