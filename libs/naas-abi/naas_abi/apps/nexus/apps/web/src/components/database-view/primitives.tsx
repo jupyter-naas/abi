@@ -1,6 +1,7 @@
 'use client';
 
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import { ChevronDown } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { isBoundedType, type PropertyType } from './model';
@@ -61,20 +62,56 @@ export function Popover({
   align = 'left',
   width = 'w-72',
   className,
+  portal = false,
 }: {
   trigger: (props: { open: boolean; toggle: () => void }) => ReactNode;
   children: ReactNode | ((close: () => void) => ReactNode);
   align?: 'left' | 'right';
   width?: string;
   className?: string;
+  /**
+   * Render the panel over the page (fixed, in document.body) instead of under the
+   * trigger: for triggers inside a scrolling strip (the view tabs), whose overflow
+   * would otherwise clip the panel and scroll it inside the bar.
+   */
+  portal?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
+  const [position, setPosition] = useState<CSSProperties | null>(null);
+
+  // Portal mode: place the panel under the trigger, inside the viewport, and follow
+  // it on scroll and resize.
+  useLayoutEffect(() => {
+    if (!open || !portal) {
+      setPosition(null);
+      return;
+    }
+    const place = () => {
+      const rect = ref.current?.getBoundingClientRect();
+      if (!rect) return;
+      const margin = 8;
+      const panelWidth = panelRef.current?.offsetWidth ?? 0;
+      const preferred = align === 'right' ? rect.right - panelWidth : rect.left;
+      const left = Math.max(margin, Math.min(preferred, window.innerWidth - panelWidth - margin));
+      setPosition({ position: 'fixed', top: rect.bottom + 4, left });
+    };
+    place();
+    window.addEventListener('resize', place);
+    window.addEventListener('scroll', place, true);
+    return () => {
+      window.removeEventListener('resize', place);
+      window.removeEventListener('scroll', place, true);
+    };
+  }, [open, portal, align]);
 
   useEffect(() => {
     if (!open) return;
     const onPointerDown = (event: MouseEvent) => {
-      if (ref.current && !ref.current.contains(event.target as Node)) setOpen(false);
+      const target = event.target as Node;
+      if (ref.current?.contains(target) || panelRef.current?.contains(target)) return;
+      setOpen(false);
     };
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') setOpen(false);
@@ -88,11 +125,12 @@ export function Popover({
   }, [open]);
 
   const close = () => setOpen(false);
+  const content = typeof children === 'function' ? children(close) : children;
 
   return (
     <div ref={ref} className={cn('relative', className)}>
       {trigger({ open, toggle: () => setOpen((v) => !v) })}
-      {open && (
+      {open && !portal && (
         <div
           className={cn(
             'absolute z-50 mt-1 max-h-[70vh] overflow-y-auto border border-border bg-popover p-2 shadow-lg',
@@ -100,9 +138,23 @@ export function Popover({
             align === 'right' ? 'right-0' : 'left-0',
           )}
         >
-          {typeof children === 'function' ? children(close) : children}
+          {content}
         </div>
       )}
+      {open && portal && typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            ref={panelRef}
+            style={position ?? { position: 'fixed', top: 0, left: 0, visibility: 'hidden' }}
+            className={cn(
+              'z-50 max-h-[70vh] max-w-[calc(100vw-16px)] overflow-y-auto border border-border bg-popover p-2 shadow-lg',
+              width,
+            )}
+          >
+            {content}
+          </div>,
+          document.body,
+        )}
     </div>
   );
 }

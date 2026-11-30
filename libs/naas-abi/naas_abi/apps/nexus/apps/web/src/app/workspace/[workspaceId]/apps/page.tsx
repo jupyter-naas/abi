@@ -22,6 +22,7 @@ import { appEditorPath, appProjectsApi, type AppProject } from '@/lib/app-projec
 import { AppsMenuBar } from '@/components/apps-builder/apps-menu-bar';
 import type { MenuEntry } from '@/components/ui/menu';
 import { ViewBar } from './components/view-bar';
+import { filterByFacets, parseAppsFacets, withAppsFacets } from './lib/apps-facets';
 import { DatabaseBody } from './components/views';
 import { useAppViews } from './components/use-app-views';
 import {
@@ -463,6 +464,8 @@ export default function AppsPage() {
   const { prompt, dialog: promptDialog } = usePrompt();
 
   const views = useAppViews(urlWorkspaceId);
+  // Category and module picked in the Apps sidebar (#1661), kept in the URL.
+  const facets = useMemo(() => parseAppsFacets(searchParams), [searchParams]);
 
   // App projects need git storage; without it the section stays hidden.
   useEffect(() => {
@@ -532,7 +535,7 @@ export default function AppsPage() {
         savedOpen: saved,
         skipRestore: shouldSkipAppsRestore(),
       });
-      if (next) router.replace(next);
+      if (next) router.replace(withAppsFacets(next, parseAppsFacets(searchParams)));
     } catch {
       // sessionStorage unavailable (e.g. private mode restrictions) — ignore
     }
@@ -586,7 +589,7 @@ export default function AppsPage() {
     setOpenAppModule(null);
     setAppDetailOpen(false);
     forgetAppsLastOpen(urlWorkspaceId);
-    router.replace(appsPath(urlWorkspaceId));
+    router.replace(withAppsFacets(appsPath(urlWorkspaceId), facets));
   };
 
   // Opening an app never forces the metadata panel open — that stays opt-in.
@@ -594,19 +597,19 @@ export default function AppsPage() {
     setActiveApp(record);
     setOpenAppModule(record.source === 'module' ? recordToOpenModule(record) : null);
     if (lastOpenKey) sessionStorage.setItem(lastOpenKey, record.id);
-    router.replace(appsPath(urlWorkspaceId, record.id));
+    router.replace(withAppsFacets(appsPath(urlWorkspaceId, record.id), facets));
   };
 
   const view = views.activeView;
   const groups = useMemo(() => {
     const filtered = applySort(
-      applySearch(applyFilters(records, view.filters), search),
+      applySearch(applyFilters(filterByFacets(records, facets), view.filters), search),
       view.sort,
     );
     // A board always needs an axis; fall back to module when none is set.
     const groupBy = view.type === 'board' ? view.groupBy ?? 'module' : view.groupBy;
     return groupRecords(filtered, groupBy);
-  }, [records, view, search]);
+  }, [records, facets, view, search]);
 
   const visibleCount = useMemo(
     () => new Set(groups.flatMap((g) => g.records.map((r) => r.id))).size,
