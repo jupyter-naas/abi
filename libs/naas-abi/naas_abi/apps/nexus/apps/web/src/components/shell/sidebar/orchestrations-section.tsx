@@ -8,11 +8,11 @@
 import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
-import { ChevronRight, LayoutDashboard, Search, Workflow } from 'lucide-react';
+import { ChevronRight, LayoutDashboard, ListTree, Search, Server, Workflow } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { useWorkspaceStore } from '@/stores/workspace';
 import { useWorkspaceOrchestrations } from '@/components/orchestrations/workspace-orchestrations';
-import { FAILED, isActive, statusLabel } from '@/app/settings/system/orchestrations/jobs-model';
+import { FAILED, isActive, isWorkflow, statusLabel } from '@/app/settings/system/orchestrations/jobs-model';
 import type { JobView } from '@/app/settings/system/orchestrations/jobs-types';
 import {
   ORCHESTRATIONS_LAYOUTS,
@@ -40,6 +40,20 @@ function dotClass(job: JobView): string {
   if (status === 'SUCCEEDED') return 'bg-emerald-500';
   if (isActive(status)) return 'bg-sky-500';
   return 'bg-muted-foreground/50';
+}
+
+/** The row's icon, as the table draws it: a workflow, a remote job, a job; its last run on its corner. */
+function JobMark({ job }: { job: JobView }) {
+  const Icon = isWorkflow(job) ? ListTree : job.location === 'remote' ? Server : Workflow;
+  return (
+    <span className="relative flex h-5 w-5 shrink-0 items-center justify-center rounded border border-workspace-accent/40 bg-workspace-accent-10 text-workspace-accent">
+      <Icon size={11} aria-hidden="true" />
+      <span
+        className={cn('absolute -bottom-0.5 -right-0.5 h-2 w-2 rounded-full ring-2 ring-background', dotClass(job))}
+        aria-hidden="true"
+      />
+    </span>
+  );
 }
 
 export function OrchestrationsSection({ collapsed, detailOnly }: { collapsed: boolean; detailOnly?: boolean }) {
@@ -110,7 +124,7 @@ export function OrchestrationsSection({ collapsed, detailOnly }: { collapsed: bo
           active ? 'bg-muted font-medium text-foreground' : 'text-muted-foreground hover:bg-muted hover:text-foreground',
         )}
       >
-        <span className={cn('h-2 w-2 shrink-0 rounded-full', dotClass(job))} aria-hidden="true" />
+        <JobMark job={job} />
         <span className="min-w-0 flex-1 truncate">{job.name}</span>
         {failed > 0 && (
           <span

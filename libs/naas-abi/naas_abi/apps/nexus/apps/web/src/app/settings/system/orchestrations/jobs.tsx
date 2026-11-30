@@ -443,13 +443,6 @@ export function JobsTab({
                 />
               )}
               <div className="orch-toolbar" role="toolbar" aria-label="Orchestrations toolbar">
-                <Tabs
-                  variant="segmented"
-                  label="Orchestrations views"
-                  value={location.view}
-                  onChange={(view) => go({ view })}
-                  items={VIEWS}
-                />
                 {location.view === 'jobs' ? (
                   <SearchBox
                     ref={searchRef}
@@ -461,6 +454,14 @@ export function JobsTab({
                 ) : (
                   <span className="orch-search" />
                 )}
+                {/* The view beside the search, on its right, with the pickers. */}
+                <Tabs
+                  variant="segmented"
+                  label="Orchestrations views"
+                  value={location.view}
+                  onChange={(view) => go({ view })}
+                  items={VIEWS}
+                />
                 {pickers && (
                   <>
                     <SettingsFilterSelect

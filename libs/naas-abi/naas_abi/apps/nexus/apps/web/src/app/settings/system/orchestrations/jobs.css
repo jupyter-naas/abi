@@ -176,7 +176,8 @@ button.jobs-strip-cell:hover {
   justify-content: center;
   width: 28px;
   height: 28px;
-  border: 1px solid var(--border-hex);
+  /* Drawn on every row, in light and dark: the accent, not the table's rule. */
+  border: 1px solid color-mix(in srgb, var(--color-primary) 45%, transparent);
   border-radius: var(--org-border-radius, 0px);
   color: var(--color-primary);
   background-color: var(--color-primary-subtle, #34D3991A);
