@@ -30,6 +30,7 @@ import { dockShowsLabels } from '@/lib/shell-columns';
 import { ColumnResizeHandle, useColumnResize } from '@/components/ui/split-pane';
 import { DockProfile } from './dock-profile';
 import { prefetchSectionPanel } from './section-panel';
+import { RailBadgeMark, railLabel, useRailBadges } from './rail-badge';
 import { WorkspaceSwitcher } from '../workspace-switcher';
 import { useSettingsHref } from '@/hooks/use-avatar-settings-links';
 
@@ -148,6 +149,8 @@ export function Sidebar() {
   const canSheets = useFeature('sheets');
   const canTasks = useFeature('tasks');
   const canOrchestrations = useFeature('orchestrations');
+  // What needs looking at, on its item (Orchestrations: failed runs not seen yet).
+  const railBadges = useRailBadges();
   const settingsHref = useSettingsHref();
 
   useEffect(() => {
@@ -685,9 +688,9 @@ export function Sidebar() {
                   didDragRef.current = false;
                 }
               }}
-              aria-label={section.label}
+              aria-label={railLabel(section.label, railBadges[section.id])}
               className={cn(
-                'flex flex-shrink-0 items-center rounded-lg touch-none outline-none focus-visible:ring-0',
+                'relative flex flex-shrink-0 items-center rounded-lg touch-none outline-none focus-visible:ring-0',
                 'hover:bg-workspace-accent-10 hover:text-workspace-accent',
                 active ? 'bg-workspace-accent-15 text-workspace-accent' : 'text-muted-foreground',
                 labeled ? 'w-full gap-3 py-2 pl-3 pr-4' : 'h-10 w-10 justify-center',
@@ -708,6 +711,7 @@ export function Sidebar() {
             >
               <span className="flex-shrink-0 pointer-events-none">{section.icon}</span>
               {labeled && <span className="truncate text-sm font-medium pointer-events-none">{section.label}</span>}
+              <RailBadgeMark badge={railBadges[section.id]} labeled={labeled} />
             </button>
           );
         })}
@@ -717,7 +721,7 @@ export function Sidebar() {
             type="button"
             data-dock-more=""
             data-testid="dock-more"
-            aria-label="More"
+            aria-label={overflowSections.some((s) => railBadges[s.id]) ? 'More, something needs looking at' : 'More'}
             aria-haspopup="menu"
             aria-expanded={moreOpen}
             onClick={() => {
@@ -735,7 +739,7 @@ export function Sidebar() {
             )}
             onPointerLeave={hideHoverTip}
             className={cn(
-              'flex flex-shrink-0 items-center rounded-lg outline-none focus-visible:ring-0',
+              'relative flex flex-shrink-0 items-center rounded-lg outline-none focus-visible:ring-0',
               'hover:bg-workspace-accent-10 hover:text-workspace-accent',
               moreOpen || overflowSections.some((section) => isSectionActive(section))
                 ? 'bg-workspace-accent-15 text-workspace-accent'
@@ -745,6 +749,16 @@ export function Sidebar() {
           >
             <MoreHorizontal size={18} className="flex-shrink-0" />
             {labeled && <span className="truncate text-sm font-medium">More</span>}
+            {overflowSections.some((s) => railBadges[s.id]) && (
+              <span
+                aria-hidden="true"
+                data-rail-badge=""
+                className={cn(
+                  'pointer-events-none h-2 w-2 rounded-full bg-destructive',
+                  labeled ? 'ml-auto' : 'absolute right-1 top-1',
+                )}
+              />
+            )}
           </button>
         )}
       </nav>
@@ -854,6 +868,7 @@ export function Sidebar() {
                   <span className="block truncate text-sm font-medium">{section.label}</span>
                   <span className="block truncate text-xs text-muted-foreground">{section.description}</span>
                 </span>
+                <RailBadgeMark badge={railBadges[section.id]} labeled />
               </button>
             );
           })}
