@@ -1243,3 +1243,23 @@ def test_ending_access_over_nats_is_the_owners(client: Client) -> None:
             raise NotImplementedError("end_forge_access is the owner's")
 
     assert forge_access.end_access("p-1", source_control=_Facade()) == []
+
+
+
+# --- review round 3 ------------------------------------------------------------------
+
+
+def test_a_start_from_the_error_phase_moves_the_agent_too(client: Client) -> None:
+    """A start from ``error`` builds as one from ``stopped`` does."""
+    env, row, old, _ = _renamed(client)
+    client.environments.adapter._workspaces[env["id"]]["phase"] = "error"  # type: ignore[attr-defined]
+    started: list[dict] = []
+    real_start = client.environments.start
+
+    def start(**kwargs):
+        started.append(dict(kwargs.get("params") or {}))
+        return real_start(**kwargs)
+
+    client.environments.start = start  # type: ignore[method-assign]
+    assert client.post(f"/{env['id']}/start", params=_query()).status_code == 200
+    assert row.sidecar_base != old and "abi_token" in started[0]

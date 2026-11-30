@@ -494,3 +494,57 @@ def test_workflow_runs_of_another_workspaces_office_branch_are_not_listed(
     )
     runs = shared.get("/actions/runs", params=_params()).json()
     assert [r["head_branch"] for r in runs] == ["documents/ws-1/ours", "main"]
+
+
+
+# --- review round 3 ------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("error", ["ProposalNotFoundError", "BranchNotFoundError"])
+def test_forgejo_not_sharing_the_shared_repository_is_said_plainly(
+    shared: Client, monkeypatch: pytest.MonkeyPatch, error: str
+) -> None:
+    """As the person, Forgejo answers 404 on ``/pulls``: a missing proposal (or
+    branch) for a repository it does not share with them."""
+    from naas_abi_core.services.source_control import SourceControlPorts
+
+    def refuse(**_):
+        raise getattr(SourceControlPorts, error)("not found", status=404)
+
+    monkeypatch.setattr(shared.service.adapter, "create_proposal", refuse)
+    resp = shared.post(
+        "/proposals",
+        json=_body(title="t", source_branch="documents/ws-1/ours", target_branch="main"),
+    )
+    assert resp.status_code == 403, resp.text
+    assert "open a code environment" in resp.json()["detail"]
+
+
+def test_workflow_runs_of_pull_requests_are_not_listed_on_the_shared_repository(
+    shared: Client, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A pull request run names its pull ref, not the office branch it came
+    from: on the shared repository, such a run is never listed."""
+    from naas_abi_core.services.source_control.SourceControlPorts import WorkflowRun
+
+    def run(branch: str) -> WorkflowRun:
+        return WorkflowRun(
+            id=1,
+            name="CI",
+            workflow_id="ci.yml",
+            display_title=f"on {branch}",
+            run_number=1,
+            event="pull_request",
+            status="success",
+            head_branch=branch,
+            head_sha="sha",
+            url="https://forge/runs/1",
+        )
+
+    monkeypatch.setattr(
+        shared.service.adapter,
+        "list_workflow_runs",
+        lambda **_: [run("refs/pull/3/head"), run("#3"), run("pull/3/head"), run("main")],
+    )
+    runs = shared.get("/actions/runs", params=_params()).json()
+    assert [r["head_branch"] for r in runs] == ["main"]

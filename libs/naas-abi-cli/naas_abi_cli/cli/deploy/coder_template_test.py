@@ -282,6 +282,7 @@ def test_the_persons_own_credential_helpers_stay(template_dir: Path) -> None:
         ("http://u-x:tok@forgejo:3000/abi/monorepo.git", True),
         ("http://forgejo:3000/abi/monorepo.git", False),
         ("git@github.com:me/fork.git", False),
+        ("ssh://git@github.com/me/fork.git", False),
     ],
 )
 def test_only_an_origin_with_a_credential_is_moved(

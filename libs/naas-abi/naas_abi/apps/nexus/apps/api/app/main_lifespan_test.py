@@ -71,3 +71,20 @@ def test_the_housekeeping_starts_the_git_token_sweep_as_api(
 
     asyncio.run(run())
     assert seen == {"sweep": "api"}
+
+
+def test_the_shutdown_cancels_the_housekeeping(main: ModuleType, monkeypatch) -> None:
+    from types import SimpleNamespace
+
+    from naas_abi.apps.nexus.apps.api.app.services.analytics import jobs
+
+    monkeypatch.setattr(jobs, "stop_analytics_jobs", lambda: None)
+
+    async def run() -> bool:
+        task = asyncio.create_task(asyncio.sleep(3600))
+        app = SimpleNamespace(state=SimpleNamespace(housekeeping=[task]))
+        await main._shutdown(app)
+        await asyncio.sleep(0)
+        return task.cancelled()
+
+    assert asyncio.run(run())
