@@ -198,20 +198,32 @@ resource "coder_agent" "main" {
     if [ -n "$GIT_AUTHOR_EMAIL_VALUE" ]; then
       git config --global user.email "$GIT_AUTHOR_EMAIL_VALUE"
     fi
-    # 4b) git credentials: at each fetch and push, git asks Nexus for a
-    #     short-lived token, with this environment's own key ($ABI_TOKEN, from
-    #     the agent's environment). No token is in the clone URL or in
-    #     .git/config, and access ends when IAM's does.
-    cat > "$HOME/.abi-git-credential" <<'HELPER'
+    # 4b) git credentials, for the platform's forge only: at each fetch and
+    #     push to it, git asks Nexus for a short-lived token with this
+    #     environment's own key ($ABI_TOKEN, from the agent's environment). No
+    #     token is in the clone URL or in .git/config, and access ends when
+    #     IAM's does. The helper is registered for the forge's URL, and checks
+    #     the host git names: a clone of any other host (a URL of the person's,
+    #     a submodule) never gets the token.
+    REPO_URL="$(echo '${local.repo_url_b64}' | base64 -d)"
+    BRANCH="$(echo '${local.branch_b64}' | base64 -d)"
+    git config --global --unset-all credential.helper 2>/dev/null || true
+    FORGE_BASE="$(printf '%s' "$REPO_URL" | sed -nE 's#^(https?://[^/]+)/.*#\1#p')"
+    if [ -n "$FORGE_BASE" ]; then
+      FORGE_HOST="$(printf '%s' "$FORGE_BASE" | sed -E 's#^https?://##')"
+      cat > "$HOME/.abi-git-credential" <<'HELPER'
     #!/bin/sh
-    # git credential helper of this workspace: a short-lived token from Nexus.
-    [ "$1" = get ] || exit 0
-    cat >/dev/null
+    # git credential helper of this workspace: a short-lived token from Nexus,
+    # for the platform's forge ($1, its host) and no other host.
+    [ "$2" = get ] || exit 0
+    HOST="$(sed -n 's/^host=//p')"
+    [ -n "$1" ] && [ "$HOST" = "$1" ] || exit 0
     exec curl -fsS -X POST -H "Authorization: Bearer $ABI_TOKEN" \
       "$ABI_API_BASE/api/coding-environments/git-credential"
     HELPER
-    chmod 0700 "$HOME/.abi-git-credential"
-    git config --global credential.helper "$HOME/.abi-git-credential"
+      chmod 0700 "$HOME/.abi-git-credential"
+      git config --global "credential.$FORGE_BASE.helper" "$HOME/.abi-git-credential $FORGE_HOST"
+    fi
     # 5) Clone the monorepo on this workspace's branch (branch-per-workspace).
     #    Always ensure the folder exists so code-server has something to open
     #    even when no repo_url is supplied (otherwise it shows "Workspace does
@@ -219,10 +231,12 @@ resource "coder_agent" "main" {
     #    is created server-side before provisioning, so we just check it out.
     #    ($HOME/project was created in step 0 for the sidecar jail.) A few
     #    tries: Nexus records the environment the helper names just after
-    #    Coder takes the build.
-    REPO_URL="$(echo '${local.repo_url_b64}' | base64 -d)"
-    BRANCH="$(echo '${local.branch_b64}' | base64 -d)"
-    if [ -n "$REPO_URL" ] && [ ! -d "$HOME/project/.git" ]; then
+    #    Coder takes the build. A checkout of before keeps its origin URL with
+    #    a token in it, which git uses rather than asking the helper: it moves
+    #    to the URL with no credential.
+    if [ -n "$REPO_URL" ] && [ -d "$HOME/project/.git" ]; then
+      git -C "$HOME/project" remote set-url origin "$REPO_URL" || true
+    elif [ -n "$REPO_URL" ]; then
       for _ in $(seq 1 20); do
         git clone -- "$REPO_URL" "$HOME/project" && break
         sleep 3
