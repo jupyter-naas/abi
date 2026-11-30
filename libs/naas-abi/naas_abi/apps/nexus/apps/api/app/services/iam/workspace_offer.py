@@ -14,8 +14,9 @@ The document is written in sections, one statement each, by ``sid``:
 |---|---|---|
 | ``OfferAgents`` | ``module:UseAgent`` | ``${scope}/module:agent/<module>/<name or *>`` |
 | ``OfferApps`` | ``module:OpenApp`` | ``${scope}/module:app/...`` |
-| ``OfferWorkflows`` | ``module:RunWorkflow``, ``module:ReadWorkflowRuns`` | ``${scope}/module:workflow/...`` |
-| ``OfferPipelines`` | ``module:RunPipeline``, ``module:ReadPipelineRuns`` | ``${scope}/module:pipeline/...`` |
+| ``OfferWorkflows`` | ``module:RunWorkflow``, ``module:ReadWorkflowRuns``, ``module:ReadAllWorkflowRuns`` | ``${scope}/module:workflow/...`` |
+| ``OfferPipelines`` | ``module:RunPipeline``, ``module:ReadPipelineRuns``, ``module:ReadAllPipelineRuns`` | ``${scope}/module:pipeline/...`` |
+| ``OfferJobs`` | ``module:RunJob``, ``module:ReadJobRuns`` | ``${scope}/module:job/...`` |
 | ``OfferFeatures`` | ``nexus:UseFeature`` | ``${scope}/nexus:feature/<key>`` |
 | ``OfferSearchSources`` | ``nexus:UseSearchSource`` | ``${scope}/nexus:search_source/<id>`` |
 | ``OfferOntologies`` | ``nexus:UseOntology`` | ``${scope}/nexus:ontology_file/<ref>`` |
@@ -75,30 +76,35 @@ USE_FEATURE = "nexus:UseFeature"
 WHOLE_MODULE = "*"
 SCOPE = "${scope}/"
 
-# Each section: its sid, the module-scope type it lists, and its actions.
+
+def _runs_section(type_name: str) -> tuple[str, ...]:
+    """A runnable type's actions: start, one's own runs (none for a job), every run."""
+    return (
+        module_scopes.USE_ACTION[type_name],
+        *(
+            (module_scopes.RUNS_ACTION[type_name],)
+            if type_name in module_scopes.RUNS_ACTION
+            else ()
+        ),
+        module_scopes.ALL_RUNS_ACTION[type_name],
+    )
+
+
+# Each section: its sid, the module-scope type it lists, and its actions. The offer
+# names what a workspace's people may be given; their level or a grant gives it.
 SECTIONS: dict[str, tuple[str, tuple[str, ...]]] = {
     "agents": ("OfferAgents", (module_scopes.USE_ACTION[module_scopes.AGENT],)),
     "apps": ("OfferApps", (module_scopes.USE_ACTION[module_scopes.APP],)),
-    "workflows": (
-        "OfferWorkflows",
-        (
-            module_scopes.USE_ACTION[module_scopes.WORKFLOW],
-            module_scopes.RUNS_ACTION[module_scopes.WORKFLOW],
-        ),
-    ),
-    "pipelines": (
-        "OfferPipelines",
-        (
-            module_scopes.USE_ACTION[module_scopes.PIPELINE],
-            module_scopes.RUNS_ACTION[module_scopes.PIPELINE],
-        ),
-    ),
+    "workflows": ("OfferWorkflows", _runs_section(module_scopes.WORKFLOW)),
+    "pipelines": ("OfferPipelines", _runs_section(module_scopes.PIPELINE)),
+    "jobs": ("OfferJobs", _runs_section(module_scopes.JOB)),
 }
 TYPE_OF_KIND = {
     "agents": module_scopes.AGENT,
     "apps": module_scopes.APP,
     "workflows": module_scopes.WORKFLOW,
     "pipelines": module_scopes.PIPELINE,
+    "jobs": module_scopes.JOB,
 }
 KIND_OF_TYPE = {type_name: kind for kind, type_name in TYPE_OF_KIND.items()}
 FEATURES_SID = "OfferFeatures"
@@ -212,6 +218,8 @@ class Offer:
     apps: frozenset[Item] = field(default_factory=frozenset)
     workflows: frozenset[Item] = field(default_factory=frozenset)
     pipelines: frozenset[Item] = field(default_factory=frozenset)
+    # Plain jobs (scheduled, on events, by hand): Orchestrations.
+    jobs: frozenset[Item] = field(default_factory=frozenset)
     features: frozenset[str] = field(default_factory=frozenset)
     # The sources a search reads: a feature (``chat``...) or ``web.<engine>``.
     search_sources: frozenset[str] = field(default_factory=frozenset)
@@ -249,6 +257,7 @@ class Offer:
         apps: Iterable[Item] = (),
         workflows: Iterable[Item] = (),
         pipelines: Iterable[Item] = (),
+        jobs: Iterable[Item] = (),
         modules: Iterable[str] = (),
         features: Iterable[str] = (),
         search_sources: Iterable[str] = (),
@@ -267,14 +276,15 @@ class Offer:
         maps_closed: Iterable[str] = (),
         datasets_closed: Iterable[str] = (),
     ) -> Offer:
-        """An offer; each of ``modules`` adds every agent, app, workflow and
-        pipeline of that module (a shared module offered whole)."""
+        """An offer; each of ``modules`` adds every agent, app, workflow,
+        pipeline and job of that module (a shared module offered whole)."""
         whole = [(str(m), WHOLE_MODULE) for m in modules if str(m).strip()]
         return cls(
             agents=frozenset([*agents, *whole]),
             apps=frozenset([*apps, *whole]),
             workflows=frozenset([*workflows, *whole]),
             pipelines=frozenset([*pipelines, *whole]),
+            jobs=frozenset([*jobs, *whole]),
             features=frozenset(features),
             search_sources=frozenset(search_sources),
             ontologies=frozenset(ontologies),

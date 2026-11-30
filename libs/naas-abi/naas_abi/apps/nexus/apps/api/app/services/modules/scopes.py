@@ -2,7 +2,7 @@
 and the module × workspace page.
 
 Each module (an engine module by its configured path, a remote one by its id)
-lists its agents, apps, workflows and pipelines (core ``module_scopes``: the
+lists its agents, apps, workflows, pipelines and jobs (core ``module_scopes``: the
 ``module`` catalog, ``<container>/module:<type>/<module>/<name>``) with
 their display name, description and icon, and the catalog it declares (its
 own service, resource types and actions). ``resource`` is the pattern a policy
@@ -44,6 +44,7 @@ PLURAL = {
     module_scopes.APP: "apps",
     module_scopes.WORKFLOW: "workflows",
     module_scopes.PIPELINE: "pipelines",
+    module_scopes.JOB: "jobs",
 }
 
 
@@ -253,6 +254,21 @@ async def workflows(service: Any = None) -> list[Exposed]:
     return found
 
 
+async def jobs(service: Any = None) -> list[Exposed]:
+    """The plain jobs (not workflows) the jobs catalogs list (``service``, the jobs
+    admin, the API's by default): Orchestrations' scheduled and manual jobs."""
+    from naas_abi.apps.nexus.apps.api.app.services.sysadmin.factory import get_jobs_admin
+
+    definitions, sources = await (service or get_jobs_admin()).definitions()
+    if any(not s.available for s in sources.values()):
+        _missing("jobs")
+    return [
+        Exposed(module_scopes.JOB, d.module_id, d.name, d.name, d.description)
+        for d in definitions
+        if not d.is_workflow
+    ]
+
+
 def declared_catalogs() -> list[ActionCatalog]:
     from naas_abi.apps.nexus.apps.api.app.services.iam import runtime
 
@@ -263,7 +279,7 @@ def declared_catalogs() -> list[ActionCatalog]:
 async def gather(unavailable: set[str] | None = None) -> list[dict[str, Any]]:
     """Every module with its scopes, from every source that answers. The kinds a
     source could not read in full are added to ``unavailable`` (``agents``,
-    ``apps``, ``workflows``, ``pipelines``): what is listed of them may be short.
+    ``apps``, ``workflows``, ``pipelines``, ``jobs``): what is listed of them may be short.
 
     What exists is read as Nexus's own account (``api``), whoever asks: someone
     who holds policies but no role (no discovery listing) still sees what they
@@ -277,6 +293,7 @@ async def gather(unavailable: set[str] | None = None) -> list[dict[str, Any]]:
         "remote agents": ("agents",),
         "apps": ("apps",),
         "workflows": ("workflows", "pipelines"),
+        "jobs": ("jobs",),
     }
 
     async def collect(name: str, source: Any) -> Any:
@@ -297,6 +314,7 @@ async def gather(unavailable: set[str] | None = None) -> list[dict[str, Any]]:
                 collect("remote agents", remote_agents),
                 collect("apps", apps),
                 collect("workflows", workflows),
+                collect("jobs", jobs),
                 collect("declared catalogs", declared_catalogs),
             )
     finally:

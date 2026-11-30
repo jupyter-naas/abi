@@ -17,13 +17,14 @@
 import { targetApiPath } from './target';
 import { authFetch } from '@/stores/auth';
 
-export type OfferKind = 'agents' | 'apps' | 'workflows' | 'pipelines';
+export type OfferKind = 'agents' | 'apps' | 'workflows' | 'pipelines' | 'jobs';
 
 export const OFFER_KINDS: { kind: OfferKind; label: string; type: string }[] = [
   { kind: 'agents', label: 'Agents', type: 'agent' },
   { kind: 'apps', label: 'Apps', type: 'app' },
   { kind: 'workflows', label: 'Workflows', type: 'workflow' },
   { kind: 'pipelines', label: 'Pipelines', type: 'pipeline' },
+  { kind: 'jobs', label: 'Jobs', type: 'job' },
 ];
 
 /** The item name that offers a module whole. */

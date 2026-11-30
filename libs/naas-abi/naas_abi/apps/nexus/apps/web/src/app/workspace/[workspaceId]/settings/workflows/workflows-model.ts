@@ -2,9 +2,9 @@ import { authFetch } from '@/stores/auth';
 import { enabledLabel, type ModuleItem } from '@/components/settings/module-items-model';
 import type { OfferKind } from '@/lib/access-model/workspace-offer';
 
-/** A workflow or pipeline of the workspace's modules, as Settings › Workflows lists it. */
+/** A workflow, pipeline or job of the workspace's modules, as Settings › Workflows lists it. */
 export interface WorkflowSetting {
-  type: 'workflow' | 'pipeline';
+  type: 'workflow' | 'pipeline' | 'job';
   module_id: string;
   name: string;
   display_name: string;
@@ -23,7 +23,14 @@ export function workflowKey(item: Pick<WorkflowSetting, 'type' | 'module_id' | '
 export type WorkflowRow = WorkflowSetting & { item?: ModuleItem | null; listed?: boolean };
 
 /** The offer kind of a row's type. */
-export const workflowKind = (type: WorkflowSetting['type']): OfferKind => (type === 'pipeline' ? 'pipelines' : 'workflows');
+export const workflowKind = (type: WorkflowSetting['type']): OfferKind =>
+  type === 'pipeline' ? 'pipelines' : type === 'job' ? 'jobs' : 'workflows';
+
+const TYPE_OF_KIND: Partial<Record<OfferKind, WorkflowSetting['type']>> = {
+  workflows: 'workflow',
+  pipelines: 'pipeline',
+  jobs: 'job',
+};
 
 /**
  * The rows, by module then name: the workflows and pipelines listed, then every module one
@@ -32,7 +39,7 @@ export const workflowKind = (type: WorkflowSetting['type']): OfferKind => (type 
 export function workflowRows(items: WorkflowSetting[], catalog: readonly ModuleItem[] = []): WorkflowRow[] {
   const byKey = new Map(
     catalog
-      .filter((item) => item.kind === 'workflows' || item.kind === 'pipelines')
+      .filter((item) => item.kind in TYPE_OF_KIND)
       .map((item) => [`${item.kind}|${item.module}|${item.name}`, item]),
   );
   const listed: WorkflowRow[] = items.map((setting) => {
@@ -42,7 +49,7 @@ export function workflowRows(items: WorkflowSetting[], catalog: readonly ModuleI
     return { ...setting, item, listed: true };
   });
   const unlisted: WorkflowRow[] = [...byKey.values()].map((item) => ({
-    type: item.kind === 'pipelines' ? 'pipeline' : 'workflow',
+    type: TYPE_OF_KIND[item.kind] ?? 'workflow',
     module_id: item.module,
     name: item.name,
     display_name: item.label,

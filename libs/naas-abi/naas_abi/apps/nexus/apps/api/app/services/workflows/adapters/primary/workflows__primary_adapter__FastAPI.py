@@ -251,16 +251,23 @@ async def list_workflow_settings(
     user: User = Depends(get_current_user_required),
     service: WorkflowsService = Depends(get_workflows_service),
 ) -> Any:
-    """The workflows and pipelines the caller may run in the workspace (the jobs
+    """The workflows, pipelines and jobs the caller may run in the workspace (the jobs
     catalogs', and those an engine module's agents run as tools), as Workspace
     settings › Workflows lists them. IAM alone decides, as everywhere: there is
     no on/off switch."""
     from naas_abi.apps.nexus.apps.api.app.services.modules.scopes import (
+        jobs as module_jobs,
+    )
+    from naas_abi.apps.nexus.apps.api.app.services.modules.scopes import (
         workflows as module_workflows,
     )
 
+    try:
+        jobs = await module_jobs()
+    except Exception:  # noqa: BLE001 - the jobs catalogs down: the workflows alone
+        jobs = []
     listed = await authz.filter_scopes(
-        await module_workflows(service),
+        [*await module_workflows(service), *jobs],
         user=user,
         workspace=workspace_id,
         scope_of=_scope,

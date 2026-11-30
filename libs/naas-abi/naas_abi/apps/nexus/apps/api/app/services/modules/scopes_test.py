@@ -208,6 +208,7 @@ async def test_a_source_that_fails_leaves_its_part_out(monkeypatch) -> None:
     monkeypatch.setattr(scopes, "remote_agents", remote)
     monkeypatch.setattr(scopes, "apps", nothing)
     monkeypatch.setattr(scopes, "workflows", nothing)
+    monkeypatch.setattr(scopes, "jobs", nothing)
     monkeypatch.setattr(scopes, "declared_catalogs", broken)
     monkeypatch.setattr(scopes, "engine_modules", lambda: [])
     listed = await scopes.gather()
@@ -239,6 +240,7 @@ async def test_the_modules_are_read_as_nexus_whoever_asks(monkeypatch) -> None:
     monkeypatch.setattr(scopes, "remote_agents", remote)
     monkeypatch.setattr(scopes, "apps", nothing)
     monkeypatch.setattr(scopes, "workflows", nothing)
+    monkeypatch.setattr(scopes, "jobs", nothing)
     monkeypatch.setattr(scopes, "declared_catalogs", lambda: [])
     monkeypatch.setattr(scopes, "engine_modules", lambda: [])
     with use_call_context(CallContext(principal=user("usr_dana"))):
@@ -252,19 +254,26 @@ def test_what_a_caller_may_use_is_each_module_with_its_usable_items() -> None:
 
     listed = build(EXPOSED, [DECLARED], modules=["naas_abi_marketplace.applications.github"])
     every = scopes.item_scopes(listed)
-    counts = {"agents": 1, "apps": 1, "workflows": 1, "pipelines": 1}
+    counts = {"agents": 1, "apps": 1, "workflows": 1, "pipelines": 1, "jobs": 0}
     # Everything usable; a module with nothing is left out.
     assert scopes.counted(listed, set(every)) == [
         {"module": "acme.people", **counts},
-        {"module": "naas_abi", "agents": 1, "apps": 0, "workflows": 0, "pipelines": 0},
+        {"module": "naas_abi", "agents": 1, "apps": 0, "workflows": 0, "pipelines": 0, "jobs": 0},
     ]
     one_app = {
         ModuleScope("app", "acme.people", "directory"),
         *(s for s in every if s.type == "agent"),
     }
     assert scopes.counted(listed, one_app) == [
-        {"module": "acme.people", "agents": 1, "apps": 1, "workflows": 0, "pipelines": 0},
-        {"module": "naas_abi", "agents": 1, "apps": 0, "workflows": 0, "pipelines": 0},
+        {
+            "module": "acme.people",
+            "agents": 1,
+            "apps": 1,
+            "workflows": 0,
+            "pipelines": 0,
+            "jobs": 0,
+        },
+        {"module": "naas_abi", "agents": 1, "apps": 0, "workflows": 0, "pipelines": 0, "jobs": 0},
     ]
     assert scopes.counted(listed, set()) == []
 
@@ -283,10 +292,31 @@ async def test_discovery_down_names_the_apps_as_unavailable(monkeypatch) -> None
 
     monkeypatch.setattr(apps_api, "_scan_apps_catalog", lambda: ())
     monkeypatch.setattr(apps_api, "_remote_apps_catalog", discovery_down)
-    for name in ("engine_agents", "remote_agents", "workflows"):
+    for name in ("engine_agents", "remote_agents", "workflows", "jobs"):
         monkeypatch.setattr(scopes, name, nothing)
     monkeypatch.setattr(scopes, "declared_catalogs", lambda: [])
     monkeypatch.setattr(scopes, "engine_modules", lambda: [])
     unavailable: set[str] = set()
     assert await scopes.gather(unavailable) == []
     assert unavailable == {"apps"}
+
+
+@pytest.mark.asyncio
+async def test_the_jobs_source_lists_the_plain_jobs_alone() -> None:
+    from naas_abi.apps.nexus.apps.api.app.services.sysadmin.jobs import JobDefinition
+    from naas_abi.apps.nexus.apps.api.app.services.sysadmin.port import SourceStatus
+
+    class Admin:
+        async def definitions(self):
+            return (
+                [
+                    JobDefinition("acme.jobs", "nightly", "Nightly sync.", "engine"),
+                    JobDefinition("acme.flows", "ingest", "", "remote", kind="workflow"),
+                ],
+                {"engine": SourceStatus(True)},
+            )
+
+    found = await scopes.jobs(Admin())
+    assert [(e.type, e.module, e.name, e.description) for e in found] == [
+        ("job", "acme.jobs", "nightly", "Nightly sync.")
+    ]

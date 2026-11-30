@@ -99,7 +99,7 @@ export const SETTINGS_GROUPS: SettingsNavGroup[] = [
         href: '/settings/workflows',
         label: 'Workflows',
         icon: Workflow,
-        kinds: ['workflows', 'pipelines'],
+        kinds: ['workflows', 'pipelines', 'jobs'],
       },
     ],
   },
