@@ -369,7 +369,15 @@ services:
       # because the server runs with ADMIN_PASSWORD; `$$` is a literal `$` in the
       # container shell (Compose would otherwise treat `$ADMIN_PASSWORD` as a
       # host-side variable).
-      test: ["CMD-SHELL", "curl -fsS -u admin:$$ADMIN_PASSWORD 'http://localhost:3030/ds/query?query=ASK%20%7B%20%3Fs%20%3Fp%20%3Fo%20%7D' >/dev/null || exit 1"]
+      # The password reaches curl on its stdin (-K -): a command line is
+      # public on the host (`ps`).
+      test:
+        - CMD-SHELL
+        - >-
+          printf 'header = "Authorization: Basic %s"\n'
+          "$$(printf 'admin:%s' "$$ADMIN_PASSWORD" | base64 | tr -d '\n')" |
+          curl -fsS -K - 'http://localhost:3030/ds/query?query=ASK%20%7B%20%3Fs%20%3Fp%20%3Fo%20%7D'
+          >/dev/null || exit 1
       interval: 10s
       timeout: 10s
       retries: 10
@@ -398,13 +406,18 @@ services:
       - ADMIN_PASSWORD=${FUSEKI_ADMIN_PASSWORD}
       - COMPACT_INTERVAL_SECONDS=${FUSEKI_COMPACT_INTERVAL_SECONDS}
     entrypoint: /bin/sh
-    command: >-
-      -c 'while true; do
-            sleep "$$COMPACT_INTERVAL_SECONDS";
-            echo "[fuseki-compact] triggering TDB2 compaction (deleteOld=true)...";
-            curl -fsS -u "admin:$$ADMIN_PASSWORD" -X POST "http://fuseki:3030/$$/compact/ds?deleteOld=true" ||
-              echo "[fuseki-compact] compaction request failed";
-          done'
+    # The password reaches curl on its stdin (-K -), never its command line.
+    command:
+      - -c
+      - |
+        while true; do
+          sleep "$$COMPACT_INTERVAL_SECONDS"
+          echo "[fuseki-compact] triggering TDB2 compaction (deleteOld=true)..."
+          printf 'header = "Authorization: Basic %s"\n' \
+            "$$(printf 'admin:%s' "$$ADMIN_PASSWORD" | base64 | tr -d '\n')" |
+            curl -fsS -K - -X POST "http://fuseki:3030/$$/compact/ds?deleteOld=true" ||
+            echo "[fuseki-compact] compaction request failed"
+        done
     networks:
       - abi-network
 

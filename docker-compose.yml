@@ -320,7 +320,15 @@ services:
       # because the server runs with ADMIN_PASSWORD; `$$` is a literal `$` in the
       # container shell (Compose would otherwise treat `$ADMIN_PASSWORD` as a
       # host-side variable).
-      test: ["CMD-SHELL", "curl -fsS -u admin:$$ADMIN_PASSWORD 'http://localhost:3030/ds/query?query=ASK%20%7B%20%3Fs%20%3Fp%20%3Fo%20%7D' >/dev/null || exit 1"]
+      # The password reaches curl on its stdin (-K -): a command line is
+      # public on the host (`ps`).
+      test:
+        - CMD-SHELL
+        - >-
+          printf 'header = "Authorization: Basic %s"\n'
+          "$$(printf 'admin:%s' "$$ADMIN_PASSWORD" | base64 | tr -d '\n')" |
+          curl -fsS -K - 'http://localhost:3030/ds/query?query=ASK%20%7B%20%3Fs%20%3Fp%20%3Fo%20%7D'
+          >/dev/null || exit 1
       interval: 10s
       timeout: 10s
       retries: 10

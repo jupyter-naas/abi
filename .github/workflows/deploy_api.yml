@@ -82,17 +82,19 @@ jobs:
         env:
           NAAS_CREDENTIALS_JWT_TOKEN: ${{ secrets.NAAS_CREDENTIALS_JWT_TOKEN }}
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
-          ACCESS_TOKEN: ${{ secrets.ACCESS_TOKEN }}
+          GITHUB_ACCESS_TOKEN: ${{ secrets.ACCESS_TOKEN }}
           ABI_API_KEY: ${{ secrets.ABI_API_KEY }}
           NAAS_API_KEY: ${{ secrets.NAAS_CREDENTIALS_JWT_TOKEN }}
         run: |
-          # Test API initialization with production secrets before deployment
+          # Test API initialization with production secrets before deployment.
+          # `-e NAME` takes the value from this step's environment: a value on
+          # the command line is public on the runner.
           docker run --rm \
-            -e ABI_API_KEY="$ABI_API_KEY" \
-            -e NAAS_API_KEY="$NAAS_API_KEY" \
-            -e NAAS_CREDENTIALS_JWT_TOKEN="$NAAS_CREDENTIALS_JWT_TOKEN" \
-            -e OPENAI_API_KEY="$OPENAI_API_KEY" \
-            -e GITHUB_ACCESS_TOKEN="$ACCESS_TOKEN" \
+            -e ABI_API_KEY \
+            -e NAAS_API_KEY \
+            -e NAAS_CREDENTIALS_JWT_TOKEN \
+            -e OPENAI_API_KEY \
+            -e GITHUB_ACCESS_TOKEN \
             -e TEST_INIT="true" \
             ghcr.io/${{ github.repository }}/abi:latest uv run --no-dev python -m naas_abi_core.apps.api.api
 
@@ -117,16 +119,16 @@ jobs:
           naas-python registry docker-login -n ${{ env.REGISTRY_NAME }}
 
           docker push $URI:$TIMESTAMP
-          
-          ENV_CONFIG="{\
-            \"OPENAI_API_KEY\":\"$OPENAI_API_KEY\",\
-            \"NAAS_API_KEY\":\"$NAAS_CREDENTIALS_JWT_TOKEN\",\
-            \"GITHUB_ACCESS_TOKEN\":\"$SUPPORT_ACCESS_TOKEN\",\
-            \"ABI_API_KEY\":\"$ABI_API_KEY\"\
-          }"
 
-          naas-python space create --name=${{ env.REGISTRY_NAME }} --image=$URI@$IMAGE_SHA --port=9879 --cpu=1 --memory=1Gi --env "$ENV_CONFIG" \
-           || naas-python space update --name=${{ env.REGISTRY_NAME }} --image=$URI@$IMAGE_SHA --port=9879 --cpu=1 --memory=1Gi --env "$ENV_CONFIG"
+          # The space's environment, by variable name: the script reads the
+          # values from this step's environment (on a command line, as
+          # `naas-python space create --env`, they are public on the runner).
+          python3 scripts/naas_space_deploy.py --name=${{ env.REGISTRY_NAME }} \
+            --image=$URI@$IMAGE_SHA --port=9879 --cpu=1 --memory=1Gi \
+            --env-from OPENAI_API_KEY=OPENAI_API_KEY \
+            --env-from NAAS_API_KEY=NAAS_CREDENTIALS_JWT_TOKEN \
+            --env-from GITHUB_ACCESS_TOKEN=SUPPORT_ACCESS_TOKEN \
+            --env-from ABI_API_KEY=ABI_API_KEY
 
       - name: Verify API deployment and version
         run: |
