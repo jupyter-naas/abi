@@ -1172,3 +1172,40 @@ def test_the_sweep_deletes_expired_tokens_of_every_user_and_skips_admins(
     resets = [c for c in forge.calls if c["method"] == "PATCH"]
     assert all(c["json"]["login_name"] in ("p-alice", "p-bob") for c in resets)
     assert not any("/admin/users/root" in c["url"] for c in resets)
+
+
+def test_the_sweep_leaves_users_of_an_external_auth_source_alone() -> None:
+    """An LDAP or OAuth user (``source_id`` not 0) keeps its source: no
+    password reset, no move to the local login."""
+    forge = PasswordForge(
+        users=[
+            {"id": 1, "login": "jdoe", "login_name": "uid=jdoe", "source_id": 2, "is_admin": False},
+            {"id": 2, "login": "alice", "login_name": "p-alice", "source_id": 0, "is_admin": False},
+        ]
+    )
+    forge.tokens = {"alice": [{"id": 11, "name": "abi-x-1-0a0b0c0d"}]}
+    assert _adapter(forge).sweep_git_tokens() == 1  # type: ignore[arg-type]
+    resets = [c["url"] for c in forge.calls if c["method"] == "PATCH"]
+    assert resets and all("/admin/users/alice" in url for url in resets)
+
+
+def test_one_user_the_sweep_cannot_act_as_does_not_stop_it() -> None:
+    """2FA (401 twice) or a prohibited login (403): logged, and the next user
+    is swept all the same."""
+    forge = PasswordForge(
+        users=[
+            {"id": 1, "login": "locked", "login_name": "p-locked", "source_id": 0},
+            {"id": 2, "login": "alice", "login_name": "p-alice", "source_id": 0},
+        ]
+    )
+    forge.tokens = {"alice": [{"id": 11, "name": "abi-x-1-0a0b0c0d"}]}
+    real = forge.request
+
+    def request(method, url, headers=None, json=None, timeout=None):
+        if "/users/locked/tokens" in url:
+            return FakeResponse(403, {"message": "user is prohibited"}, "prohibited")
+        return real(method, url, headers=headers, json=json, timeout=timeout)
+
+    forge.request = request  # type: ignore[method-assign]
+    assert _adapter(forge).sweep_git_tokens() == 1  # type: ignore[arg-type]
+    assert ("alice", "11") in forge.deleted
