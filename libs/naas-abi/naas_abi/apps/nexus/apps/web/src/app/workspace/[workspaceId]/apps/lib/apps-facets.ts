@@ -105,3 +105,51 @@ export function withAppsFacets(path: string, facets: AppsFacets): string {
   if (!query) return path;
   return `${path}${path.includes('?') ? '&' : '?'}${query}`;
 }
+
+/** The Apps sidebar's list (#1663): one alphabetical list, or grouped by module. */
+export type AppsSidebarLayout = 'alphabetical' | 'modules';
+export const APPS_SIDEBAR_LAYOUTS: { value: AppsSidebarLayout; label: string }[] = [
+  { value: 'alphabetical', label: 'A–Z' },
+  { value: 'modules', label: 'Modules' },
+];
+/** Where the choice is remembered, per browser. */
+export const APPS_SIDEBAR_LAYOUT_KEY = 'nexus.apps.sidebarLayout';
+
+export function parseAppsSidebarLayout(value: string | null | undefined): AppsSidebarLayout {
+  return value === 'modules' ? 'modules' : 'alphabetical';
+}
+
+export type AppsModuleGroup = { key: string; label: string; title?: string; records: AppRecord[] };
+
+/** The external apps' group: they have no module. */
+export const EXTERNAL_GROUP_KEY = '__external__';
+
+const byName = (a: AppRecord, b: AppRecord) =>
+  a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }) || a.id.localeCompare(b.id);
+
+/**
+ * The records under their module (by module path, headed by the module's name), groups by
+ * name and apps by name; the external apps last, under « External ».
+ */
+export function groupAppsByModule(records: AppRecord[]): AppsModuleGroup[] {
+  const groups = new Map<string, AppsModuleGroup>();
+  for (const record of records) {
+    const key = record.modulePath || EXTERNAL_GROUP_KEY;
+    let group = groups.get(key);
+    if (!group) {
+      group = key === EXTERNAL_GROUP_KEY
+        ? { key, label: 'External', records: [] }
+        : { key, label: record.module || key.split('.').pop() || key, title: key, records: [] };
+      groups.set(key, group);
+    }
+    group.records.push(record);
+  }
+  return [...groups.values()]
+    .map((group) => ({ ...group, records: [...group.records].sort(byName) }))
+    .sort((a, b) => {
+      if (a.key === EXTERNAL_GROUP_KEY || b.key === EXTERNAL_GROUP_KEY) {
+        return Number(a.key === EXTERNAL_GROUP_KEY) - Number(b.key === EXTERNAL_GROUP_KEY);
+      }
+      return a.label.localeCompare(b.label, undefined, { sensitivity: 'base' }) || a.key.localeCompare(b.key);
+    });
+}
