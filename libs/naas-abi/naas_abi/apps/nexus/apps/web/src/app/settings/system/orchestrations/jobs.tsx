@@ -1,9 +1,10 @@
 'use client';
 
 /**
- * The Jobs tab: every module job with its schedule, next tick and recent runs; a
- * run feed across jobs; and each run's timeline, logs, payload, result and trace.
- * Run now, re-run and cancel are audited by the API.
+ * Orchestrations: every module job and workflow with its type (how it starts), schedule and
+ * recent runs, as a Settings table; a run feed across them; one job's schedule, health and
+ * runs; and each run's timeline, logs, payload, result and trace. Run now, re-run and cancel
+ * are audited by the API. The page draws its own header: the open job names it.
  */
 import '../data/data.css';
 import './jobs.css';
@@ -11,36 +12,45 @@ import './jobs.css';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import * as Tooltip from '@radix-ui/react-tooltip';
-import { AlertTriangle, ChevronRight, RefreshCw } from 'lucide-react';
-import { Badge } from '@/components/ui/badge';
+import { AlertTriangle, Play } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Notice } from '@/components/ui/notice';
+import { PageHeader } from '@/components/ui/page-header';
 import { SearchBox } from '@/components/ui/search-box';
 import { Loading } from '@/components/ui/spinner';
 import { Tabs } from '@/components/ui/tabs';
 import { toast } from '@/components/ui/toast';
+import { SettingsBackButton, SettingsFilterSelect, countLabel } from '@/components/settings/settings-ui';
+import { SettingsTableClear } from '@/components/settings/users-table/settings-table';
+import { UsersExportMenu } from '@/components/settings/users-table/users-table-actions';
+import { downloadTableExport, type UsersExportFormat } from '@/components/settings/users-table/users-table-export';
 import type { Failure } from '../data/data-api';
 import { absoluteTime, plural } from '../data/data-model';
-import { Hint } from '../data/data-ui';
 import { createTracesApi, type TracesApi } from '../traces/traces-api';
 import { createJobsApi, type JobsApi } from './jobs-api';
 import {
   FAILED,
+  RUN_TRIGGER_OF,
+  TYPE_FILTERS,
+  TYPE_LABELS,
   decodeJobsLocation,
   encodeJobsLocation,
   filterJobs,
   isActive,
   isWorkflow,
+  jobKind,
+  jobModules,
   splitKey,
+  triggerClass,
   type JobsLocation,
-  type KindFilter,
+  type TypeFilter,
 } from './jobs-model';
 import type { JobFailures, JobView, JobsOverview, JsonSchema, RunDetail, RunSummary } from './jobs-types';
 import { JobDetail } from './job-detail';
-import { JobsTable } from './jobs-table';
+import { JOB_EXPORT_HEADERS, JobsTable, jobExportRow, useJobsTable } from './jobs-table';
 import { CancelDialog, TriggerDialog } from './run-dialogs';
 import { RunPanel } from './run-panel';
-import { RunsList, StatusFilter } from './runs-list';
+import { RunsList, StatusSelect } from './runs-list';
 import { systemTracePath } from '../system-tabs';
 import { usePoll } from '../use-poll';
 
@@ -59,26 +69,18 @@ interface TriggerRequest {
   workflow: boolean;
 }
 
-const KIND_FILTERS: { id: KindFilter; label: string }[] = [
-  { id: 'all', label: 'All' },
-  { id: 'job', label: 'Jobs' },
-  { id: 'workflow', label: 'Workflows' },
+const VIEWS: { id: JobsLocation['view']; label: string }[] = [
+  { id: 'jobs', label: 'Orchestrations' },
+  { id: 'runs', label: 'Runs' },
 ];
 
-/** Runs that failed since the admin last looked: the tab's notification. */
-function FailuresBanner({
-  failures,
-  onShow,
-  onSeen,
-}: {
-  failures: JobFailures;
-  onShow: () => void;
-  onSeen?: () => void;
-}) {
+/** Runs that failed since the admin last looked: the page's notification, one way to act on it. */
+function FailuresNotice({ failures, onShow }: { failures: JobFailures; onShow: () => void }) {
   const jobs = [...new Set(failures.runs.map((r) => r.job))];
   const named = jobs.slice(0, 3).join(', ') + (jobs.length > 3 ? ` and ${jobs.length - 3} more` : '');
+  const count = `${failures.count}${failures.more ? '+' : ''}`;
   return (
-    <div data-failures className="mx-6 mt-3">
+    <div data-failures>
       <Notice tone="error" icon={<AlertTriangle size={14} aria-hidden="true" />}>
         <div className="flex flex-wrap items-center gap-2">
           <span className="flex-1">
@@ -86,13 +88,8 @@ function FailuresBanner({
             {failures.more ? '+' : ''} failed{failures.since ? ` since ${absoluteTime(failures.since)}` : ''} · {named}
           </span>
           <Button variant="secondary" size="sm" onClick={onShow}>
-            Show failed runs
+            Show {count} failed {failures.count === 1 && !failures.more ? 'run' : 'runs'}
           </Button>
-          {onSeen && (
-            <Button variant="secondary" size="sm" onClick={onSeen}>
-              Mark as seen
-            </Button>
-          )}
         </div>
       </Notice>
     </div>
@@ -103,18 +100,21 @@ export function JobsTab({
   api: injected,
   tracesApi: injectedTraces,
   nonce = 0,
+  title = 'Orchestrations',
+  description,
   failures = null,
   onFailuresSeen,
-  onJobCount,
 }: {
   api?: JobsApi;
   tracesApi?: TracesApi;
   nonce?: number;
+  /** The page's title and description, shown while no job is open. */
+  title?: string;
+  description?: string;
   /** Runs that failed since the admin last looked (the System app polls them). */
   failures?: JobFailures | null;
+  /** Showing the failed runs marks them as seen. */
   onFailuresSeen?: () => void;
-  /** How many jobs there are, for the count by the page title. */
-  onJobCount?: (count: number) => void;
 }) {
   const api = useMemo(() => injected ?? createJobsApi(), [injected]);
   const tracesApi = useMemo(() => injectedTraces ?? createTracesApi(), [injectedTraces]);
@@ -131,11 +131,9 @@ export function JobsTab({
   const [detail, setDetail] = useState<RunDetail | null>(null);
   const [runFailure, setRunFailure] = useState<Failure | null>(null);
   const [pending, setPending] = useState<string | null>(null);
-  const [search, setSearch] = useState('');
   const [triggering, setTriggering] = useState<TriggerRequest | null>(null);
   const [cancelling, setCancelling] = useState<RunSummary | null>(null);
   const searchRef = useRef<HTMLInputElement>(null);
-  const [reloads, setReloads] = useState(0);
   const loadedMore = useRef(false);
 
   // The location lives in the URL: a refresh or a shared link lands in the same place.
@@ -143,6 +141,14 @@ export function JobsTab({
     const encoded = encodeJobsLocation(location, new URLSearchParams(params.toString()));
     if (encoded.toString() !== params.toString()) router.replace(`${pathname}?${encoded.toString()}`, { scroll: false });
   }, [location]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // And it follows the URL: a link or a sidebar picker that changes it moves the page there.
+  const query = params.toString();
+  useEffect(() => {
+    const decoded = decodeJobsLocation(new URLSearchParams(query));
+    const key = (l: JobsLocation) => encodeJobsLocation(l, new URLSearchParams()).toString();
+    setLocation((current) => (key(current) === key(decoded) ? current : decoded));
+  }, [query]);
 
   const go = useCallback((patch: Partial<JobsLocation>) => setLocation((l) => ({ ...l, ...patch })), []);
 
@@ -157,22 +163,26 @@ export function JobsTab({
         if (signal.aborted) return;
         if (result.ok) {
           setOverview(result.data);
-          onJobCount?.(result.data.jobs.length);
           setOverviewFailure(null);
         } else setOverviewFailure(result);
       }),
     OVERVIEW_MS,
     true,
-    [api, nonce, reloads],
+    [api, nonce],
   );
 
+  // A job's runs, or the feed narrowed by the module and type pickers (a type is a run trigger).
   const runFilter = useMemo(() => {
     if (location.job) {
       const [module, name] = splitKey(location.job);
       return { module, job: name, statuses: location.statuses };
     }
-    return { statuses: location.statuses };
-  }, [location.job, location.statuses]);
+    return {
+      module: location.module,
+      trigger: location.type === 'all' ? null : RUN_TRIGGER_OF[location.type],
+      statuses: location.statuses,
+    };
+  }, [location.job, location.module, location.type, location.statuses]);
   const showRuns = location.view === 'runs' || Boolean(location.job);
 
   useEffect(() => {
@@ -196,7 +206,7 @@ export function JobsTab({
       }),
     RUNS_MS,
     showRuns,
-    [api, runFilter, nonce, reloads],
+    [api, runFilter, nonce],
   );
 
   const loadMore = () => {
@@ -299,7 +309,7 @@ export function JobsTab({
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement | null;
-      if (target instanceof HTMLElement && (['INPUT', 'TEXTAREA'].includes(target.tagName) || target.closest('[role="dialog"], .monaco-editor'))) return;
+      if (target instanceof HTMLElement && (['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName) || target.closest('[role="dialog"], .monaco-editor'))) return;
       if (triggering || cancelling) return;
       if (event.key === 'Escape') {
         if (location.run) go({ run: null });
@@ -313,127 +323,162 @@ export function JobsTab({
     return () => window.removeEventListener('keydown', onKey);
   });
 
-  const jobs = overview?.jobs ?? [];
-  const workflows = jobs.filter(isWorkflow).length;
-  // The kind filter shows only while workflows exist: without any, it would hide every job.
-  const kind: KindFilter = workflows ? location.kind : 'all';
-  const running = jobs.reduce((n, j) => n + j.running, 0);
-  const failing = jobs.filter((j) => j.last_run && FAILED.includes(j.last_run.status)).length;
+  const jobs = useMemo(() => overview?.jobs ?? [], [overview]);
+  const picked = useMemo(
+    () => filterJobs(jobs, '', { module: location.module, type: location.type }),
+    [jobs, location.module, location.type],
+  );
+  const table = useJobsTable(picked);
+  const modules = useMemo(() => {
+    const listed = jobModules(jobs);
+    // A module from a link that declares no job (anymore) stays pickable, to be cleared.
+    if (location.module && !listed.some((m) => m.value === location.module)) {
+      listed.push({ value: location.module, label: location.module });
+    }
+    return [{ value: '', label: 'All modules' }, ...listed];
+  }, [jobs, location.module]);
   const down = Object.entries(overview?.sources ?? {}).filter(([, s]) => !s.available);
+
+  const showFailures = () => {
+    go({ view: 'runs', job: null, statuses: FAILED });
+    onFailuresSeen?.();
+  };
+
+  const exportShown = (format: UsersExportFormat) => {
+    const date = new Date().toISOString().slice(0, 10);
+    downloadTableExport(JOB_EXPORT_HEADERS, table.shown.map(jobExportRow), format, `orchestrations_${date}`, 'Orchestrations');
+  };
+
+  const header = location.job ? (
+    <PageHeader
+      leading={<SettingsBackButton label={title} onClick={() => go({ job: null })} />}
+      title={job?.name ?? splitKey(location.job)[1]}
+      badge={job ? `${jobKind(job)} · ${TYPE_LABELS[triggerClass(job)].toLowerCase()}` : undefined}
+      description={
+        job ? (
+          <>
+            <span className="data-mono" title={job.module_id}>
+              {job.module_id}
+            </span>
+            {job.description && <> · {job.description}</>}
+          </>
+        ) : undefined
+      }
+      actions={
+        job ? (
+          <Button size="sm" onClick={() => startTrigger(job)}>
+            <Play size={14} aria-hidden="true" /> Run now
+          </Button>
+        ) : undefined
+      }
+    />
+  ) : (
+    <PageHeader
+      title={title}
+      // One count: the orchestrations the pickers and the search keep, of all of them.
+      badge={overview ? countLabel(table.shown.length, jobs.length, 'orchestration') : undefined}
+      description={description}
+      actions={
+        location.view === 'jobs' && overview ? (
+          <UsersExportMenu onExport={exportShown} disabled={table.shown.length === 0} />
+        ) : undefined
+      }
+    />
+  );
 
   return (
     <Tooltip.Provider>
-      <div className="data-explorer jobs-root">
-        <section className="data-main jobs-main" aria-label="Jobs">
-          <header className="data-service-header">
-            {/* The page's frame holds the title; this line is the summary. */}
-            <div className="data-service-heading">
-              <p className="data-service-description">
-                {overview && <Badge mono>{overview.project}</Badge>}{' '}
-                {overview
-                  ? `${plural(jobs.length, 'job', 'jobs')}${workflows ? ` (${workflows} workflows)` : ''} · ${running} running${failing ? ` · ${failing} failing` : ''}`
-                  : 'Schedules, triggers and every run of module jobs.'}
-              </p>
-            </div>
-            <div className="data-service-actions">
-              <Tabs
-                variant="segmented"
-                label="Jobs views"
-                // An open job selects neither view.
-                value={(location.job ? '' : location.view) as JobsLocation['view']}
-                onChange={(view) => go({ view, job: null })}
-                items={[
-                  { id: 'jobs', label: 'Jobs' },
-                  { id: 'runs', label: 'Runs' },
-                ]}
-              />
-              <Hint label="Refresh">
-                <Button variant="secondary" size="icon" aria-label="Refresh" onClick={() => setReloads((n) => n + 1)}>
-                  <RefreshCw size={14} aria-hidden="true" />
-                </Button>
-              </Hint>
-            </div>
-          </header>
-          <div className="data-toolbar">
-            <nav className="data-crumbs" aria-label="Path">
-              <span className="data-crumb">
-                {location.job ? (
-                  <button type="button" className="data-crumb-link" onClick={() => go({ job: null })}>
-                    {location.view === 'runs' ? 'Runs' : 'Jobs'}
-                  </button>
-                ) : (
-                  <span className="data-crumb-current">{location.view === 'runs' ? 'All runs' : 'All jobs'}</span>
-                )}
-              </span>
-              {location.job && (
-                <span className="data-crumb">
-                  <ChevronRight size={12} aria-hidden="true" className="data-crumb-sep" />
-                  <span className="data-crumb-current">{job?.name ?? splitKey(location.job)[1]}</span>
-                </span>
-              )}
-            </nav>
-            {location.view === 'runs' && !location.job && (
-              <StatusFilter value={location.statuses} onChange={(statuses) => go({ statuses })} />
-            )}
-            {location.view === 'jobs' && !location.job && workflows > 0 && (
-              <Tabs variant="segmented" label="Kind" value={kind} onChange={(k) => go({ kind: k })} items={KIND_FILTERS} />
-            )}
-            {location.view === 'jobs' && !location.job && (
-              <SearchBox ref={searchRef} size="sm" className="w-72 shrink" placeholder="Filter jobs" value={search} onChange={setSearch} />
-            )}
-          </div>
-          <div className="data-browser">
-            {failures && failures.count > 0 && (
-              <FailuresBanner
-                failures={failures}
-                onShow={() => go({ view: 'runs', job: null, statuses: FAILED })}
-                onSeen={onFailuresSeen}
-              />
-            )}
-            {overviewFailure && <Notice tone="error" className="mx-6 mt-3">{overviewFailure.reason}</Notice>}
-            {down.map(([source, status]) => (
-              <Notice key={source} tone="warning" className="mx-6 mt-3">
-                <strong>{source}</strong>: {status.reason}
-              </Notice>
-            ))}
-            {location.job ? (
-              job ? (
-                <JobDetail
-                  job={job}
-                  runs={runs}
-                  statuses={location.statuses}
-                  selectedRun={location.run}
-                  onStatuses={(statuses) => go({ statuses })}
-                  onOpenRun={openRun}
-                  onRun={() => startTrigger(job)}
-                />
-              ) : overview ? (
-                <Notice tone="warning" className="mx-6 mt-3">This job is not declared by any loaded or registered module anymore.</Notice>
-              ) : null
-            ) : location.view === 'runs' ? (
-              <>
-                <RunsList runs={runs} selected={location.run} showJob onOpen={openRun} />
-                {next && runs && (
-                  <div className="data-load-more">
-                    <Button variant="secondary" size="sm" onClick={loadMore}>
-                      Load older runs
-                    </Button>
-                  </div>
-                )}
-              </>
-            ) : overview ? (
-              <JobsTable
-                jobs={filterJobs(jobs, search, kind)}
-                filtered={Boolean(search.trim()) || kind !== 'all'}
-                selected={null}
-                onSelect={(j) => go({ job: j.key, statuses: [] })}
-                onRun={startTrigger}
+      <div className="data-explorer jobs-root orch-root">
+        <section className="orch-main" aria-label={title}>
+          {header}
+          {failures && failures.count > 0 && <FailuresNotice failures={failures} onShow={showFailures} />}
+          {overviewFailure && <Notice tone="error">{overviewFailure.reason}</Notice>}
+          {down.map(([source, status]) => (
+            <Notice key={source} tone="warning">
+              <strong>{source}</strong>: {status.reason}
+            </Notice>
+          ))}
+          {location.job ? (
+            job ? (
+              <JobDetail
+                job={job}
+                runs={runs}
+                statuses={location.statuses}
+                selectedRun={location.run}
+                onStatuses={(statuses) => go({ statuses })}
                 onOpenRun={openRun}
               />
+            ) : overview ? (
+              <Notice tone="warning">This job is not declared by any loaded or registered module anymore.</Notice>
             ) : (
-              <Loading label="Loading jobs…" />
-            )}
-          </div>
+              <Loading label="Loading orchestrations…" />
+            )
+          ) : (
+            <>
+              <div className="orch-toolbar" role="toolbar" aria-label="Orchestrations toolbar">
+                <Tabs
+                  variant="segmented"
+                  label="Orchestrations views"
+                  value={location.view}
+                  onChange={(view) => go({ view })}
+                  items={VIEWS}
+                />
+                {location.view === 'jobs' ? (
+                  <SearchBox
+                    ref={searchRef}
+                    className="orch-search"
+                    placeholder="Search orchestrations…"
+                    value={table.search}
+                    onChange={table.setSearch}
+                  />
+                ) : (
+                  <span className="orch-search" />
+                )}
+                <SettingsFilterSelect
+                  label="Module"
+                  value={location.module ?? ''}
+                  onChange={(module) => go({ module: module || null })}
+                  options={modules}
+                />
+                <SettingsFilterSelect
+                  label="Type"
+                  value={location.type}
+                  onChange={(type) => go({ type: type as TypeFilter })}
+                  options={TYPE_FILTERS}
+                />
+                {location.view === 'runs' && (
+                  <StatusSelect value={location.statuses} onChange={(statuses) => go({ statuses })} />
+                )}
+              </div>
+              {location.view === 'jobs' && table.narrowed && (
+                <p className="-mt-2 text-xs">
+                  <SettingsTableClear table={table} />
+                </p>
+              )}
+              {location.view === 'runs' ? (
+                <div className="orch-runs">
+                  <RunsList runs={runs} selected={location.run} showJob onOpen={openRun} />
+                  {next && runs && (
+                    <div className="data-load-more">
+                      <Button variant="secondary" size="sm" onClick={loadMore}>
+                        Load older runs
+                      </Button>
+                    </div>
+                  )}
+                </div>
+              ) : overview ? (
+                <JobsTable
+                  table={table}
+                  total={jobs.length}
+                  onSelect={(j) => go({ job: j.key, statuses: [] })}
+                  onRun={startTrigger}
+                  onOpenRun={openRun}
+                />
+              ) : (
+                <Loading label="Loading orchestrations…" />
+              )}
+            </>
+          )}
         </section>
         {location.run && (
           <RunPanel

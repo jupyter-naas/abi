@@ -92,33 +92,97 @@ export function health(runs: RunSummary[]): Health {
   };
 }
 
-/** Jobs needing attention first: failing last run, then running, then by next tick. */
-export function sortJobs(jobs: JobView[]): JobView[] {
-  const rank = (j: JobView) => (j.last_run && FAILED.includes(j.last_run.status) ? 0 : j.running > 0 ? 1 : 2);
-  return [...jobs].sort((a, b) => {
-    const r = rank(a) - rank(b);
-    if (r) return r;
-    const na = a.next_at ? Date.parse(a.next_at) : Infinity;
-    const nb = b.next_at ? Date.parse(b.next_at) : Infinity;
-    if (na !== nb) return na - nb;
-    return a.key.localeCompare(b.key);
-  });
+/** How much a job needs looking at: a failing last run (0), running (1), the rest (2). */
+export function attentionRank(job: JobView): number {
+  return job.last_run && FAILED.includes(job.last_run.status) ? 0 : job.running > 0 ? 1 : 2;
 }
 
-export type KindFilter = 'all' | 'job' | 'workflow';
+/** The "needs attention first" order as one sortable number: the rank, then the next tick. */
+export function attentionValue(job: JobView): number {
+  const next = job.next_at ? Date.parse(job.next_at) : NaN;
+  // Ticks are milliseconds since 1970 (13 digits); no tick sorts last within its rank.
+  return attentionRank(job) * 1e14 + (Number.isNaN(next) ? 1e14 - 1 : next);
+}
+
+/** Jobs needing attention first: failing last run, then running, then by next tick. */
+export function sortJobs(jobs: JobView[]): JobView[] {
+  return [...jobs].sort((a, b) => attentionValue(a) - attentionValue(b) || a.key.localeCompare(b.key));
+}
 
 export const isWorkflow = (job: Pick<JobView, 'kind'>) => job.kind === 'workflow';
 
-export function filterJobs(jobs: JobView[], text: string, kind: KindFilter = 'all'): JobView[] {
+/** What an orchestration is: a plain job, a workflow, or a pipeline (a workflow named `pipeline.<slug>`). */
+export type JobKind = 'job' | 'workflow' | 'pipeline';
+
+export function jobKind(job: Pick<JobView, 'kind' | 'name'>): JobKind {
+  if (!isWorkflow(job)) return 'job';
+  return job.name.startsWith('pipeline.') ? 'pipeline' : 'workflow';
+}
+
+/**
+ * How an orchestration starts, its "type": an automation has a schedule (a `cron` or `every`
+ * trigger), an event one only listens to events, a manual one has no trigger (Run now, the
+ * API, another job).
+ */
+export type TriggerClass = 'automation' | 'event' | 'manual';
+export type TypeFilter = 'all' | TriggerClass;
+
+const SCHEDULED = ['cron', 'every'];
+
+export function triggerClass(job: Pick<JobView, 'triggers'>): TriggerClass {
+  if (job.triggers.some((t) => SCHEDULED.includes(t.kind))) return 'automation';
+  return job.triggers.length ? 'event' : 'manual';
+}
+
+export const TYPE_LABELS: Record<TriggerClass, string> = {
+  automation: 'Automation',
+  event: 'Event',
+  manual: 'Manual',
+};
+
+export const TYPE_FILTERS: { value: TypeFilter; label: string }[] = [
+  { value: 'all', label: 'All types' },
+  { value: 'automation', label: 'Automations' },
+  { value: 'event', label: 'Events' },
+  { value: 'manual', label: 'Manual' },
+];
+
+/** The run trigger (`RunSummary.trigger.kind`, the runs API's `trigger`) a type stands for. */
+export const RUN_TRIGGER_OF: Record<TriggerClass, string> = {
+  automation: 'schedule',
+  event: 'event',
+  manual: 'manual',
+};
+
+function isTypeFilter(value: string | null): value is TypeFilter {
+  return value === 'all' || value === 'automation' || value === 'event' || value === 'manual';
+}
+
+export interface JobFacets {
+  module: string | null;
+  type: TypeFilter;
+}
+
+/** The jobs the module and type pickers and the search keep. */
+export function filterJobs(jobs: JobView[], text: string, facets: JobFacets = { module: null, type: 'all' }): JobView[] {
   const needle = text.trim().toLowerCase();
   return jobs.filter(
     (j) =>
-      (kind === 'all' || (j.kind ?? 'job') === kind) &&
+      (!facets.module || j.module_id === facets.module) &&
+      (facets.type === 'all' || triggerClass(j) === facets.type) &&
       (!needle ||
         j.name.toLowerCase().includes(needle) ||
         j.module_id.toLowerCase().includes(needle) ||
         j.description.toLowerCase().includes(needle)),
   );
+}
+
+/** The modules that declare jobs, sorted by their label, for the Module picker. */
+export function jobModules(jobs: JobView[]): { value: string; label: string }[] {
+  const ids = [...new Set(jobs.map((j) => j.module_id))];
+  return ids
+    .map((id) => ({ value: id, label: moduleLabel(id) }))
+    .sort((a, b) => a.label.localeCompare(b.label, undefined, { sensitivity: 'base' }) || a.value.localeCompare(b.value));
 }
 
 /** The last segment of a dotted module id, for compact labels. */
@@ -129,19 +193,20 @@ export function moduleLabel(moduleId: string): string {
 
 export type JobsView = 'jobs' | 'runs';
 
-export interface JobsLocation {
+export interface JobsLocation extends JobFacets {
   view: JobsView;
   job: string | null;
   run: string | null;
   statuses: string[];
-  kind: KindFilter;
 }
 
 export function encodeJobsLocation(location: JobsLocation, params: URLSearchParams): URLSearchParams {
   const next = new URLSearchParams(params.toString());
-  for (const key of ['view', 'job', 'run', 'status', 'kind']) next.delete(key);
+  // `kind` was the job/workflow filter before the type picker: dropped from old links.
+  for (const key of ['view', 'job', 'run', 'status', 'kind', 'module', 'type']) next.delete(key);
   if (location.view !== 'jobs') next.set('view', location.view);
-  if (location.kind !== 'all') next.set('kind', location.kind);
+  if (location.module) next.set('module', location.module);
+  if (location.type !== 'all') next.set('type', location.type);
   if (location.job) next.set('job', location.job);
   if (location.run) next.set('run', location.run);
   if (location.statuses.length) next.set('status', location.statuses.join(','));
@@ -151,8 +216,15 @@ export function encodeJobsLocation(location: JobsLocation, params: URLSearchPara
 export function decodeJobsLocation(params: URLSearchParams): JobsLocation {
   const view = params.get('view') === 'runs' ? 'runs' : 'jobs';
   const statuses = (params.get('status') ?? '').split(',').filter(Boolean);
-  const kind = params.get('kind') === 'workflow' || params.get('kind') === 'job' ? (params.get('kind') as KindFilter) : 'all';
-  return { view, job: params.get('job'), run: params.get('run'), statuses, kind };
+  const type = params.get('type');
+  return {
+    view,
+    job: params.get('job'),
+    run: params.get('run'),
+    statuses,
+    module: params.get('module') || null,
+    type: isTypeFilter(type) ? type : 'all',
+  };
 }
 
 /** "<module_id>/<rest>" split on the first "/" (module ids have no "/"). */

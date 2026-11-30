@@ -5,14 +5,14 @@ import { ListChecks } from 'lucide-react';
 import { absoluteTime } from '../data/data-model';
 import { EmptyState } from '@/components/ui/empty-state';
 import { Loading } from '@/components/ui/spinner';
-import { Tabs } from '@/components/ui/tabs';
+import { SettingsFilterSelect } from '@/components/settings/settings-ui';
 import { RelativeTime } from '../data/data-ui';
 import { moduleLabel, startDelay, formatMs } from './jobs-model';
 import type { RunSummary } from './jobs-types';
 import { RunDuration, RunStatus, TriggerTag } from './jobs-ui';
 
 export const STATUS_FILTERS: { id: string; label: string; statuses: string[] }[] = [
-  { id: 'all', label: 'All', statuses: [] },
+  { id: 'all', label: 'All statuses', statuses: [] },
   { id: 'active', label: 'Running', statuses: ['RUNNING', 'RETRYING'] },
   { id: 'failed', label: 'Failed', statuses: ['FAILED', 'TIMED_OUT'] },
   { id: 'succeeded', label: 'Succeeded', statuses: ['SUCCEEDED'] },
@@ -21,15 +21,15 @@ export const STATUS_FILTERS: { id: string; label: string; statuses: string[] }[]
   { id: 'skipped', label: 'Skipped', statuses: ['SKIPPED'] },
 ];
 
-export function StatusFilter({ value, onChange }: { value: string[]; onChange: (statuses: string[]) => void }) {
+/** The runs' status picker, a dropdown as the other Settings filters. */
+export function StatusSelect({ value, onChange }: { value: string[]; onChange: (statuses: string[]) => void }) {
   const active = STATUS_FILTERS.find((f) => f.statuses.join(',') === value.join(','))?.id ?? 'all';
   return (
-    <Tabs
-      variant="segmented"
-      label="Run status"
+    <SettingsFilterSelect
+      label="Status"
       value={active}
       onChange={(id) => onChange(STATUS_FILTERS.find((f) => f.id === id)?.statuses ?? [])}
-      items={STATUS_FILTERS}
+      options={STATUS_FILTERS.map((f) => ({ value: f.id, label: f.label }))}
     />
   );
 }

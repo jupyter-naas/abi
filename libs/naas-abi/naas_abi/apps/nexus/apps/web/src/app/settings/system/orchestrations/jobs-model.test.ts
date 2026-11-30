@@ -6,6 +6,8 @@ import {
   formatMs,
   health,
   isWorkflow,
+  jobKind,
+  jobModules,
   moduleLabel,
   runDuration,
   sortJobs,
@@ -14,6 +16,7 @@ import {
   statusLabel,
   statusTone,
   stepBars,
+  triggerClass,
   truncatedResult,
 } from './jobs-model';
 import { STATUS_FILTERS } from './runs-list';
@@ -52,7 +55,8 @@ describe('jobs model', () => {
       job: 'ops.reports/digest',
       run: 'ops.reports/digest:7',
       statuses: ['FAILED', 'TIMED_OUT'],
-      kind: 'workflow' as const,
+      module: 'ops.reports',
+      type: 'automation' as const,
     };
     expect(decodeJobsLocation(encodeJobsLocation(location, new URLSearchParams('tab=jobs')))).toEqual(location);
     expect(splitKey('ops.reports/digest:7')).toEqual(['ops.reports', 'digest:7']);
@@ -70,25 +74,55 @@ describe('jobs model', () => {
 });
 
 describe('workflows in the jobs model', () => {
-  it('filters by kind, then by text', () => {
-    const plain = job();
-    const flow = workflowJob();
-
-    expect([plain, flow].map(isWorkflow)).toEqual([false, true]);
-    expect(filterJobs([plain, flow], '', 'workflow').map((j) => j.key)).toEqual(['ops.flows/ingest']);
-    expect(filterJobs([plain, flow], '', 'job').map((j) => j.key)).toEqual(['ops.reports/digest']);
-    expect(filterJobs([plain, flow], 'INGEST', 'all').map((j) => j.key)).toEqual(['ops.flows/ingest']);
-    expect(filterJobs([plain, flow], 'ingest', 'job')).toEqual([]);
-    expect(filterJobs([plain, flow], '')).toHaveLength(2);
+  it('tells a job, a workflow and a pipeline apart', () => {
+    expect([job(), workflowJob(), workflowJob({ name: 'pipeline.sales' })].map(jobKind)).toEqual(['job', 'workflow', 'pipeline']);
+    expect([job(), workflowJob()].map(isWorkflow)).toEqual([false, true]);
   });
 
-  it('keeps the kind filter in the URL only when it is not "all"', () => {
-    const base = { view: 'jobs' as const, job: null, run: null, statuses: [] };
+  it('types an orchestration by how it starts: a schedule, events only, or nothing', () => {
+    const on = (kinds: string[]) => job({ triggers: kinds.map((kind) => ({ ...job().triggers[0], kind })) });
 
-    expect(encodeJobsLocation({ ...base, kind: 'all' }, new URLSearchParams('tab=jobs')).toString()).toBe('tab=jobs');
-    expect(encodeJobsLocation({ ...base, kind: 'workflow' }, new URLSearchParams('tab=jobs')).toString()).toBe('tab=jobs&kind=workflow');
-    expect(decodeJobsLocation(new URLSearchParams('kind=workflow')).kind).toBe('workflow');
-    expect(decodeJobsLocation(new URLSearchParams('kind=nonsense')).kind).toBe('all');
+    expect(triggerClass(on(['cron']))).toBe('automation');
+    expect(triggerClass(on(['every']))).toBe('automation');
+    // A schedule makes it an automation, whatever else it listens to.
+    expect(triggerClass(on(['event', 'cron']))).toBe('automation');
+    expect(triggerClass(on(['event']))).toBe('event');
+    expect(triggerClass(on([]))).toBe('manual');
+  });
+
+  it('filters by module, by type, then by text', () => {
+    const plain = job();
+    const flow = workflowJob();
+    const manual = job({ key: 'ops.reports/rebuild', name: 'rebuild', triggers: [] });
+    const all = [plain, flow, manual];
+    const keys = (list: typeof all) => list.map((j) => j.key);
+
+    expect(keys(filterJobs(all, '', { module: 'ops.flows', type: 'all' }))).toEqual(['ops.flows/ingest']);
+    expect(keys(filterJobs(all, '', { module: null, type: 'automation' }))).toEqual(['ops.reports/digest', 'ops.flows/ingest']);
+    expect(keys(filterJobs(all, '', { module: null, type: 'manual' }))).toEqual(['ops.reports/rebuild']);
+    expect(keys(filterJobs(all, '', { module: 'ops.reports', type: 'manual' }))).toEqual(['ops.reports/rebuild']);
+    expect(keys(filterJobs(all, 'INGEST', { module: null, type: 'all' }))).toEqual(['ops.flows/ingest']);
+    expect(filterJobs(all, 'ingest', { module: 'ops.reports', type: 'all' })).toEqual([]);
+    expect(filterJobs(all, '')).toHaveLength(3);
+  });
+
+  it('lists the modules that declare jobs once, by label', () => {
+    expect(jobModules([job(), workflowJob(), job({ key: 'ops.reports/x', name: 'x' })])).toEqual([
+      { value: 'ops.flows', label: 'flows' },
+      { value: 'ops.reports', label: 'reports' },
+    ]);
+  });
+
+  it('keeps the pickers in the URL only when they narrow, and drops the old kind filter', () => {
+    const base = { view: 'jobs' as const, job: null, run: null, statuses: [], module: null, type: 'all' as const };
+
+    expect(encodeJobsLocation(base, new URLSearchParams('x=1&kind=workflow')).toString()).toBe('x=1');
+    expect(encodeJobsLocation({ ...base, module: 'ops.flows', type: 'event' }, new URLSearchParams()).toString()).toBe(
+      'module=ops.flows&type=event'
+    );
+    expect(decodeJobsLocation(new URLSearchParams('type=automation')).type).toBe('automation');
+    expect(decodeJobsLocation(new URLSearchParams('type=nonsense&module=')).type).toBe('all');
+    expect(decodeJobsLocation(new URLSearchParams('module=')).module).toBeNull();
   });
 
   it('lays the steps out on one time axis', () => {

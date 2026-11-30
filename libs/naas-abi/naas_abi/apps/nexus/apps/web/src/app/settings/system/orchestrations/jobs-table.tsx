@@ -1,0 +1,251 @@
+'use client';
+
+/**
+ * Every orchestration as a Settings table (search, columns that sort and filter, pages, an
+ * export), the ones needing attention first. The page holds the table state
+ * (`useJobsTable`): its toolbar searches it.
+ */
+import { ListTree, Play, Server, Workflow } from 'lucide-react';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { EmptyState } from '@/components/ui/empty-state';
+import {
+  SettingsTableHead,
+  SettingsTableNoMatch,
+  useSettingsTable,
+  type SettingsColumn,
+  type SettingsTable,
+} from '@/components/settings/users-table/settings-table';
+import { TablePager } from '@/components/settings/users-table/table-pager';
+import { absoluteTime } from '../data/data-model';
+import { Hint } from '../data/data-ui';
+import {
+  FAILED,
+  TYPE_LABELS,
+  attentionValue,
+  isWorkflow,
+  jobKind,
+  moduleLabel,
+  statusLabel,
+  triggerClass,
+} from './jobs-model';
+import type { JobView, RunSummary } from './jobs-types';
+import { Countdown, RunStatus, RunStrip } from './jobs-ui';
+
+export type JobColumn = 'name' | 'module' | 'kind' | 'type' | 'recent' | 'status';
+
+export const JOB_COLUMNS: SettingsColumn<JobColumn>[] = [
+  { id: 'name', label: 'Orchestration' },
+  { id: 'module', label: 'Module' },
+  { id: 'kind', label: 'Kind' },
+  { id: 'type', label: 'Type' },
+  { id: 'recent', label: 'Recent runs', sortable: false, className: 'jobs-th-plain' },
+  { id: 'status', label: 'Status' },
+];
+
+/** What a job is doing now, as the Status column says and filters it. */
+export function jobState(job: JobView): string {
+  if (job.running > 0) return 'Running';
+  if ((job.queued ?? 0) > 0) return 'Queued';
+  if (job.last_run && FAILED.includes(job.last_run.status)) return 'Last run failed';
+  return 'Idle';
+}
+
+export function jobCellValues(job: JobView, column: JobColumn): string[] {
+  switch (column) {
+    case 'name':
+      return [job.name];
+    case 'module':
+      return [moduleLabel(job.module_id)];
+    case 'kind':
+      return [jobKind(job)];
+    case 'type':
+      return [TYPE_LABELS[triggerClass(job)]];
+    case 'status':
+      return [jobState(job)];
+    default:
+      return [];
+  }
+}
+
+const jobSearchTexts = (job: JobView) => [job.name, job.module_id, job.description];
+
+function jobSortValue(job: JobView, column: JobColumn): string | number {
+  // Status sorts as "needs attention first" (failing, running, then by next tick).
+  if (column === 'status') return attentionValue(job);
+  return jobCellValues(job, column).join(', ');
+}
+
+export function useJobsTable(jobs: JobView[]): SettingsTable<JobView, JobColumn> {
+  return useSettingsTable({
+    rows: jobs,
+    columns: JOB_COLUMNS,
+    cellValues: jobCellValues,
+    searchTexts: jobSearchTexts,
+    sortValue: jobSortValue,
+    initialSort: 'status',
+  });
+}
+
+export const JOB_EXPORT_HEADERS = ['Orchestration', 'Module', 'Kind', 'Type', 'Schedule', 'Next run', 'Status', 'Last run', 'Last run status'];
+
+export function jobExportRow(job: JobView): string[] {
+  return [
+    job.name,
+    job.module_id,
+    jobKind(job),
+    TYPE_LABELS[triggerClass(job)],
+    job.triggers.map((t) => t.summary).join('; '),
+    job.next_at ? absoluteTime(job.next_at) : '',
+    jobState(job),
+    job.last_run ? absoluteTime(job.last_run.started_at ?? job.last_run.fired_at) : '',
+    job.last_run ? statusLabel(job.last_run.status) : '',
+  ];
+}
+
+function TypeCell({ job }: { job: JobView }) {
+  const type = triggerClass(job);
+  const [first, ...rest] = job.triggers;
+  return (
+    <span className="jobs-schedule">
+      <span className="jobs-schedule-summary">{TYPE_LABELS[type]}</span>
+      {first && (
+        <span className="jobs-schedule-detail data-muted" title={first.spec}>
+          {first.summary}
+          {rest.length > 0 && ` +${rest.length}`}
+          {type === 'automation' && job.next_at && (
+            <>
+              {' · '}
+              <Countdown iso={job.next_at} />
+            </>
+          )}
+        </span>
+      )}
+    </span>
+  );
+}
+
+function StatusCell({ job }: { job: JobView }) {
+  // Idle says nothing: the cell stays empty.
+  return (
+    <span className="jobs-now">
+      {job.running > 0 && <Badge variant="info">{job.running} running</Badge>}
+      {(job.queued ?? 0) > 0 && <Badge variant="warning">{job.queued} queued</Badge>}
+      {job.running === 0 && job.last_run && FAILED.includes(job.last_run.status) && <RunStatus status={job.last_run.status} />}
+    </span>
+  );
+}
+
+function JobIcon({ job }: { job: JobView }) {
+  if (isWorkflow(job)) return <ListTree size={15} />;
+  return job.location === 'remote' ? <Server size={15} /> : <Workflow size={15} />;
+}
+
+export function JobsTable({
+  table,
+  total,
+  onSelect,
+  onRun,
+  onOpenRun,
+  canRun = true,
+}: {
+  table: SettingsTable<JobView, JobColumn>;
+  /** How many orchestrations there are before the pickers: none at all is not "no match". */
+  total: number;
+  onSelect: (job: JobView) => void;
+  onRun: (job: JobView) => void;
+  onOpenRun: (run: RunSummary) => void;
+  /** Whether Run now is offered (a workspace user may only read). */
+  canRun?: boolean | ((job: JobView) => boolean);
+}) {
+  if (!total) {
+    return (
+      <EmptyState
+        framed
+        icon={<Workflow size={22} strokeWidth={1.5} />}
+        title="No orchestrations yet"
+        description="Modules declare jobs with JobDescriptor or the @job decorator, and workflows with @workflow; they show up here with their schedules and runs."
+      />
+    );
+  }
+  const runnable = (job: JobView) => (typeof canRun === 'function' ? canRun(job) : canRun);
+  return (
+    <div className="space-y-4">
+      <div className="org-settings-users-table-wrap">
+        <table className="org-settings-users-table jobs-table" aria-label="Orchestrations">
+          <SettingsTableHead table={table} trailing={<th className="jobs-th-plain w-12"><span className="sr-only">Actions</span></th>} />
+          <tbody>
+            {table.shown.length === 0 && <SettingsTableNoMatch colSpan={JOB_COLUMNS.length + 1} noun="orchestrations" />}
+            {table.paged.pageRows.map((job) => (
+              <tr key={job.key} data-job={job.key} className="jobs-row group" onClick={() => onSelect(job)}>
+                <td>
+                  <span className="jobs-name">
+                    <span className="jobs-name-icon" aria-hidden="true">
+                      <JobIcon job={job} />
+                    </span>
+                    <span className="jobs-name-text">
+                      {/* The row opens on a click; the name is its keyboard way in. */}
+                      <button
+                        type="button"
+                        className="jobs-name-title"
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          onSelect(job);
+                        }}
+                      >
+                        {job.name}
+                      </button>
+                      {job.description && (
+                        <span className="jobs-name-description" title={job.description}>
+                          {job.description}
+                        </span>
+                      )}
+                    </span>
+                  </span>
+                </td>
+                <td className="text-muted-foreground" title={job.module_id}>
+                  {moduleLabel(job.module_id)}
+                </td>
+                <td>
+                  <span className="flex flex-wrap items-center gap-1">
+                    <Badge>{jobKind(job)}</Badge>
+                    {job.location === 'remote' && (
+                      <Badge variant="info" title={`${job.instances} live instance(s)`}>
+                        remote{job.instances > 1 ? ` ×${job.instances}` : ''}
+                      </Badge>
+                    )}
+                  </span>
+                </td>
+                <td>
+                  <TypeCell job={job} />
+                </td>
+                <td>
+                  <RunStrip runs={job.recent} slots={10} onOpen={onOpenRun} />
+                </td>
+                <td>
+                  <StatusCell job={job} />
+                </td>
+                <td className="text-right" onClick={(event) => event.stopPropagation()}>
+                  {runnable(job) && (
+                    <Hint label={`Run ${job.name} now`}>
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        className="jobs-row-run"
+                        onClick={() => onRun(job)}
+                        aria-label={`Run ${job.name} now`}
+                      >
+                        <Play size={14} aria-hidden="true" />
+                      </Button>
+                    </Hint>
+                  )}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <TablePager total={table.shown.length} paged={table.paged} />
+    </div>
+  );
+}

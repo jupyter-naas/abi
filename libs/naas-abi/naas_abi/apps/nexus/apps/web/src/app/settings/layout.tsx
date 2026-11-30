@@ -21,8 +21,8 @@ import {
 } from './lib/nav';
 import { PLATFORM_TABLES_PATH, platformTablePath } from './lib/tables';
 import { useTablesView } from './lib/tables-view';
-import { JobFailuresContext, useJobFailures } from './system/jobs/failures';
-import { createJobsApi } from './system/jobs/jobs-api';
+import { JobFailuresContext, useJobFailures } from './system/orchestrations/failures';
+import { createJobsApi } from './system/orchestrations/jobs-api';
 import { systemViewPath } from './system/system-tabs';
 // Same shell as Organization Settings, so both settings areas look alike.
 import '@/app/organizations/[orgId]/settings/org-settings-layout.css';
@@ -78,7 +78,7 @@ export default function PlatformSettingsLayout({ children }: { children: React.R
   const badges = useMemo(
     () =>
       jobsBadge
-        ? { [systemViewPath('jobs')]: { text: jobsBadge, title: `${jobsBadge} failed runs since you last looked` } }
+        ? { [systemViewPath('orchestrations')]: { text: jobsBadge, title: `${jobsBadge} failed runs since you last looked` } }
         : undefined,
     [jobsBadge]
   );

@@ -9,7 +9,7 @@ import { SECTION_PATHS, servicePagePath } from '../lib/service-pages';
 export type SystemView =
   | 'overview'
   | 'services'
-  | 'jobs'
+  | 'orchestrations'
   | 'agents'
   | 'modules'
   | 'nats'
@@ -29,7 +29,7 @@ export const SYSTEM_VIEWS: { id: SystemView; label: string; description: string 
   { id: 'services', label: 'Services', description: 'Kernel services and their adapters' },
   { id: 'modules', label: 'Modules', description: 'Engine and remote modules, their leases and readiness' },
   { id: 'agents', label: 'Agents', description: 'Agents of the engine and of remote modules' },
-  { id: 'jobs', label: 'Jobs', description: 'Module jobs and workflows, their runs and schedules' },
+  { id: 'orchestrations', label: 'Orchestrations', description: 'Jobs and workflows of the modules: their schedules, runs and failures' },
   { id: 'nats', label: 'NATS', description: 'The broker, its connections and JetStream' },
   { id: 'traffic', label: 'Live traffic', description: 'Calls between services as they happen' },
   { id: 'traces', label: 'Traces', description: 'Search traces and read their spans' },
@@ -41,6 +41,16 @@ export const ACTIVITY_VIEWS: readonly SystemView[] = ['traffic', 'traces', 'even
 
 export function isSystemView(value: string | null | undefined): value is SystemView {
   return SYSTEM_VIEWS.some((view) => view.id === value);
+}
+
+/** Views renamed since: an old link (`/settings/system/jobs`, `?tab=jobs`) opens the new one. */
+export const RENAMED_SYSTEM_VIEWS: Readonly<Record<string, SystemView>> = { jobs: 'orchestrations' };
+
+/** The view an old or current id names, or null. */
+export function systemViewOf(value: string | null | undefined): SystemView | null {
+  if (!value) return null;
+  if (isSystemView(value)) return value;
+  return Object.hasOwn(RENAMED_SYSTEM_VIEWS, value) ? RENAMED_SYSTEM_VIEWS[value] : null;
 }
 
 /** `/settings/system` for the overview, `/settings/{system,activity}/<view>` for the others. */
@@ -77,8 +87,8 @@ export function legacySystemTabPath(params: URLSearchParams): string {
   const tab = rest.get('tab');
   rest.delete('tab');
   if (tab === 'data') return legacyDataPath(rest);
-  const path =
-    tab === 'access' ? PLATFORM_ACCESS_PATH : systemViewPath(isSystemView(tab) && tab !== 'events' ? tab : 'overview');
+  const view = systemViewOf(tab);
+  const path = tab === 'access' ? PLATFORM_ACCESS_PATH : systemViewPath(view && view !== 'events' ? view : 'overview');
   const query = rest.toString();
   return query ? `${path}?${query}` : path;
 }
