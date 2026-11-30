@@ -1,0 +1,4 @@
+# Vulnerabilities `make trivy-container-scan` lets through, one id per line.
+# Each one comes with its reason on the line before it (who checked, why it
+# does not reach the image's use, until when): tests/unit/test_container_scan.py
+# refuses an id without one. Remove a line once the image no longer has it.

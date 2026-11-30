@@ -563,9 +563,13 @@ fmt: deps
 bandit:
 	@uvx bandit -c bandit.yaml -r libs/naas-abi-core libs/naas-abi-cli libs/naas-abi -ll -ii
 
-# Container security scanning with trivy
+# Container security scanning with trivy: fails on a HIGH or CRITICAL
+# vulnerability, except those .trivyignore lists with their reason.
 trivy-container-scan: build
-	docker save abi:latest -o abi.tar && trivy image --input abi.tar && rm abi.tar
+	@docker save abi:latest -o abi.tar && \
+		trivy image --input abi.tar --exit-code 1 --severity HIGH,CRITICAL \
+			--ignorefile .trivyignore; \
+		status=$$?; rm -f abi.tar; exit $$status
 
 # =============================================================================
 # PACKAGE MANAGEMENT
