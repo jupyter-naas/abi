@@ -465,8 +465,13 @@ Decision:
 
 - Every action in `.github/workflows/` is pinned by commit, with its tag in a comment;
   Dependabot (`.github/dependabot.yml`) proposes updates once a release is a week old.
-- Dependabot checks weekly: uv (root, Nexus API), npm (Nexus), GitHub Actions and Docker
-  (the ABI images, Nexus, IdP). Minor and patch bumps come grouped, one pull request per
+- Dependabot checks weekly: uv (root, Nexus API), npm (Nexus), GitHub Actions, Docker
+  (every Dockerfile directory: the ABI images, Nexus, IdP, MCP, Fuseki, the CLI's
+  templates) and docker-compose (the root and Nexus compose files, and the CLI's
+  `deploy/templates/images/docker-compose.yml`, where the Jinja stack templates take
+  their images from). Every image is pinned by version and digest
+  (`libs/naas-abi-cli/naas_abi_cli/cli/deploy/supply_chain_test.py`; decision in
+  `libs/naas-abi-cli/AGENTS.md`). Minor and patch bumps come grouped, one pull request per
   ecosystem and directory; a major bump comes alone. At most 5 version-update pull
   requests stay open per entry and directory. `python` and `ubuntu` image bumps stay out
   of the Docker group; non-LTS `ubuntu` releases and odd `node` majors are ignored.
@@ -507,6 +512,9 @@ Decision:
   (uv) or `.github/npm-advisories-allowlist.txt` (npm) does not list with its reason,
   and on a line of either whose id no lock reports any more (whole ids). Transitive npm fixes are
   `pnpm.overrides` in the Nexus `package.json`, at releases a week old.
+- `make trivy-container-scan` fails on a HIGH or CRITICAL vulnerability of the release
+  image, except the ids `.trivyignore` lists, each with its reason on the line before
+  it (`tests/unit/test_container_scan.py`).
 - Projects that are never published carry names under the `naas-abi-` prefix:
   `naas-abi-workspace` (the root) and `naas-abi-nexus-api`.
 

@@ -24,6 +24,16 @@ pip install naas-abi-cli
 
 ### Project Management
 
+#### `abi trust [PATH] [--remove]`
+Inside an ABI project, `abi` runs the project's own CLI (`uv run --project
+<root> abi ...`), which installs the project and runs its code. It does so
+only in a project you trust: the one `abi new project` made, or one you add
+with `abi trust` (PATH is the project or a folder in it; default: the current
+folder). Elsewhere the installed `abi` runs the command and says how to trust
+the project. The list is `$XDG_CONFIG_HOME/naas-abi/trusted-projects`
+(default `~/.config/naas-abi/`), one path per line. `abi trust --remove`
+drops a project.
+
 #### `abi new project <project-name> [project-path] [--with-local-deploy/--without-local-deploy] [--without-nats] [--abi-source <url|path>]`
 Creates a new ABI project with all necessary starter files and dependencies.
 

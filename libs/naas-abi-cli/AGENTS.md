@@ -15,11 +15,14 @@ deploys it (`abi deploy dokploy|naas`) and administers a running Nexus (`abi use
 | Path | Role |
 |---|---|
 | `naas_abi_cli/cli/__init__.py` | Click group; `main()` re-runs in the project's venv first |
-| `naas_abi_cli/cli/bootstrap.py` | Inside a project, `abi ...` re-runs as `uv run --project <root> abi ...`: the project's own CLI version runs |
+| `naas_abi_cli/cli/bootstrap.py` | Inside a project the user trusts, `abi ...` re-runs as `uv run --project <root> abi ...`: the project's own CLI version runs |
+| `naas_abi_cli/cli/trust.py` | `abi trust [PATH] [--remove]`: the projects whose own CLI `abi` runs |
 | `naas_abi_cli/cli/new/` | `abi new project/module/agent/app/...`; templates in `new/templates/` |
 | `naas_abi_cli/cli/dev.py`, `dev_modules.py`, `dev_supervisor.py` | `abi dev up/down/status/logs/ports`: native processes, per-project port offsets, state in `<project>/.abi/dev/` |
 | `naas_abi_cli/cli/stack*.py` | `abi stack ...`: the Docker Compose stack |
 | `naas_abi_cli/cli/deploy/` | `abi deploy local/dokploy/naas`; templates in `deploy/templates/` |
+| `naas_abi_cli/cli/deploy/templates/images/docker-compose.yml`, `deploy/images.py` | The third-party images of the stacks, by version and digest (Dependabot updates them); Nexus web's tag |
+| `naas_abi_cli/cli/deploy/build_context.py` | The `.dockerignore` lines that keep secrets and local state out of a project's image |
 | `naas_abi_cli/cli/deploy/templates/coding/docker/docker-guard/guard.py` | The coding stack's Docker API guard (`coder-docker`, `ci-docker`): standard library only, mounted into a stock Python image |
 | `naas_abi_cli/cli/iam.py` | `abi iam ...`: service accounts, keys, module manifests, invitations, IdP group bindings; also `provision_dev_modules` for `abi dev up` |
 | `naas_abi_cli/cli/user.py`, `org.py`, `workspace.py`, `nexus_client.py` | `abi user/org/workspace ...`: HTTP admin client of a running Nexus; `abi user migrate` |
@@ -606,6 +609,79 @@ Consequences:
   another container, a recreated hub rejoins, a removed workspace's network goes;
   with `terraform` on `PATH`, the template's container block applies through the
   guard with a 71-character name and plans no change).
+
+## Decision: pinned inputs, images without secrets, a trusted project's CLI (#915)
+
+Decision:
+
+- Every image a stack pulls is named by its version and its digest. The local and
+  Dokploy templates take their third-party images from
+  `deploy/templates/images/docker-compose.yml` (`{{ IMAGES.<name> }}`), a plain
+  compose file Dependabot's `docker-compose` ecosystem reads (it loads each file as
+  YAML, so it cannot read the Jinja templates). The repository's
+  `docker-compose.yml` and the Nexus development stack hold their pins directly. No
+  service has `pull_policy: always`.
+- Nexus web is the project's own image: `NEXUS_WEB_TAG` defaults to the `naas-abi`
+  release installed with the CLI (`deploy/images.py`), the version the release
+  workflow publishes it under. `abi deploy local` and `abi deploy dokploy` move a
+  `.env` off `latest` (or `stable`) to it; a release the project chose stays.
+- Every Dockerfile starts from a pinned image and runs nothing it downloads
+  unchecked: uv comes from its image (`FROM ghcr.io/astral-sh/uv:<version>@<digest>
+  AS uv`, then `COPY --from=uv`; Dependabot reads `FROM` lines only), the AWS CLI and
+  OpenCode are one release each, checked against its sha256 (the AWS files were
+  checked with the AWS CLI team's GPG key when the release was chosen: a GPG check at
+  build time fails once the key's published expiry passes). No `curl | sh`.
+- Fuseki is built from `.deploy/docker/fuseki` in every stack (Fuseki 5.6.0 on the
+  pinned `stain/jena-fuseki:5.1.0` base): the repository's stack and Dokploy too,
+  which renders the files.
+- The project image (`abi new project`'s Dockerfile, built by `abi deploy naas` and
+  `abi deploy dokploy`) runs the engine as `abi` (uid 10001), installs with
+  `uv sync --locked`, and owns `/app`, `/var/lib/abi-secrets` and
+  `/var/cache/huggingface` (`HF_HOME`). On Dokploy the `abi-volumes` one-shot gives the
+  engine's volumes to uid 10001 before `abi` and `dagster` start, so a volume made when
+  the engine ran as root stays writable.
+- The project's `.dockerignore` keeps out every `.env` and `.env.*` (but
+  `.env.example`), `.abi-backups`, `.abi/dev`, `.abi/stack` and `*.pem` / `*.key`, at
+  any depth (`build_context.py`; a pattern without `**/` matches at the root only),
+  as the last lines of the file. `abi deploy dokploy` and `abi deploy naas` add the
+  block to an older project. `docker login` reads the registry password on stdin.
+- No secret goes on a command line, which every user of the host reads (`ps` lists
+  the processes of every container): Fuseki's health check, its compaction sidecar
+  and the backup scripts give curl the credential in its config on stdin (`-K -`);
+  `bootstrap-coding.sh` does the same for Coder's and Forgejo's tokens
+  (`curl_auth`), makes Forgejo's admin with a random password and sets
+  `FORGEJO_ADMIN_PASSWORD` through the API, and registers the runner with
+  `--secret-stdin`.
+- Inside a project, `abi` runs the project's own CLI (`uv run --project`, which
+  installs and runs the project's code) only for a project in the user's list
+  (`$XDG_CONFIG_HOME/naas-abi/trusted-projects`): `abi new project` adds the one it
+  makes, `abi trust` adds one. Elsewhere the installed `abi` runs the command, with a
+  notice on stderr. `[tool.uv.sources]` alone marks no ABI project. In the project's
+  own environment (`uv run abi`) nothing re-runs.
+
+Consequences:
+
+- Dependabot proposes the image updates: `templates/images/docker-compose.yml`, the
+  root and Nexus compose files (`docker-compose`), and every Dockerfile directory
+  (`docker`). A major Postgres, Redis or RabbitMQ release never comes as a pull
+  request (their volumes need a migration). The AWS CLI and OpenCode releases are
+  updated by hand: version and both sha256 in every Dockerfile that installs them.
+- The engine of `abi deploy local` and of the repository's stack still runs as root:
+  it mounts the project (`.:/app`) and rewrites its `.env` in place, and files earlier
+  runs made are root's. Those stacks run on the operator's machine; the images that
+  carry their code (project, release, IdP, MCP, Nexus) run as a user of their own.
+- A project generated before this refuses `abi deploy local` until `--regenerate`
+  (`outdated_stack`: "the stack pulls images by tags that move"). Its Dockerfile is the
+  project's and is not rewritten: copy the template's to get the pinned inputs and the
+  `abi` user. A project image now fails to build when `uv.lock` is out of date.
+- After an upgrade, `abi` in an older project prints the notice until `abi trust`.
+- The coding bootstrap needs a Forgejo whose `forgejo-cli actions register` has
+  `--secret-stdin`: the pinned 9.0.3 has it (checked on that image).
+- Tests: `deploy/supply_chain_test.py` (every compose file and Dockerfile, Dependabot,
+  the non-root images), `deploy/build_context_test.py` (Docker's pattern rules; with
+  `ABI_DOCKER_BUILD_E2E=1`, a real build), `deploy/secrets_off_argv_test.py`,
+  `bootstrap_test.py`, `tests/unit/test_secrets_off_argv.py`,
+  `tests/unit/test_container_scan.py`.
 
 ## Decision: the platform administrator and the tailnet
 
