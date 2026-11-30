@@ -1629,7 +1629,9 @@ class _StoppedCoderWorkspace(_FakeLocalCoding):
             WorkspaceStatus,
         )
 
-        return WorkspaceStatus(id="env-coder-1", name=self._name, phase=self.phase, agent_ready=True)
+        return WorkspaceStatus(
+            id="env-coder-1", name=self._name, phase=self.phase, agent_ready=True
+        )
 
     def get_runtime_binding(self, *, workspace_id: str):
         del workspace_id
@@ -1655,9 +1657,12 @@ class _StoppedCoderWorkspace(_FakeLocalCoding):
         return self._status()
 
 
+@pytest.mark.parametrize("legacy_name", [False, True])
 def test_a_runtime_of_before_the_account_rename_moves_to_its_new_sidecar(
-    monkeypatch, tmp_path
+    monkeypatch, tmp_path, legacy_name
 ) -> None:
+    """``legacy_name``: a workspace of before named ``sections-<slug>``; the URL
+    comes from the workspace's real name, not the name a new one gets."""
     import anyio
     from naas_abi.apps.nexus.apps.api.app.models import CodingEnvironmentModel
     from naas_abi.apps.nexus.apps.api.app.services.auth import credentials
@@ -1668,7 +1673,11 @@ def test_a_runtime_of_before_the_account_rename_moves_to_its_new_sidecar(
     from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
     slug = "renamed-document"
-    name = documents_api._coder_workspace_name("ws-test", slug)
+    name = (
+        documents_api._legacy_coder_workspace_name(slug)
+        if legacy_name
+        else documents_api._coder_workspace_name("ws-test", slug)
+    )
     expected = f"http://coder-{account_username('user-1')}-{name.lower()}:8378"
     db_url = f"sqlite+aiosqlite:///{tmp_path / 'nexus.db'}"
 
@@ -1690,7 +1699,9 @@ def test_a_runtime_of_before_the_account_rename_moves_to_its_new_sidecar(
         )
         await session.commit()
         coding = _StoppedCoderWorkspace(name)
-        client = _sqlite_sections_client(monkeypatch, SourceControlService(InMemoryAdapter()), session)
+        client = _sqlite_sections_client(
+            monkeypatch, SourceControlService(InMemoryAdapter()), session
+        )
         monkeypatch.setattr(documents_api, "_get_coding_environment", lambda _r: coding)
 
         def _call() -> None:

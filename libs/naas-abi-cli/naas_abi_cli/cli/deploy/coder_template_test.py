@@ -264,3 +264,57 @@ def test_a_checkout_of_before_moves_to_the_url_with_no_credential(
     git never asks the helper for a URL that carries a credential."""
     script = _startup_script(template_dir)
     assert 'git -C "$HOME/project" remote set-url origin "$REPO_URL"' in script
+
+
+@pytest.mark.parametrize("template_dir", TEMPLATE_DIRS, ids=IDS)
+def test_the_persons_own_credential_helpers_stay(template_dir: Path) -> None:
+    script = _startup_script(template_dir)
+    assert (
+        "git config --global --unset-all credential.helper '\\.abi-git-credential'"
+        in script
+    )
+
+
+@pytest.mark.parametrize("template_dir", TEMPLATE_DIRS, ids=IDS)
+@pytest.mark.parametrize(
+    "origin, moved",
+    [
+        ("http://u-x:tok@forgejo:3000/abi/monorepo.git", True),
+        ("http://forgejo:3000/abi/monorepo.git", False),
+        ("git@github.com:me/fork.git", False),
+    ],
+)
+def test_only_an_origin_with_a_credential_is_moved(
+    template_dir: Path, tmp_path: Path, origin: str, moved: bool
+) -> None:
+    """The rendered lines for a checkout that exists, run with stub git: an
+    origin the person set themselves is theirs."""
+    import os
+    import subprocess
+
+    body = _rendered_script(
+        template_dir, {"repo_url_b64": "http://forgejo:3000/abi/monorepo.git"}
+    )
+    lines = body.splitlines()
+    first = next(i for i, line in enumerate(lines) if line.startswith("REPO_URL="))
+    start = next(
+        i
+        for i, line in enumerate(lines)
+        if line.startswith('if [ -n "$REPO_URL" ] && [ -d "$HOME/project/.git" ]')
+    )
+    end = next(i for i in range(start, len(lines)) if lines[i].startswith("elif"))
+    block = [*lines[first : first + 1], *lines[start:end], "fi"]
+    (tmp_path / "project" / ".git").mkdir(parents=True)
+    stub = tmp_path / "bin"
+    stub.mkdir()
+    calls = tmp_path / "calls"
+    (stub / "git").write_text(
+        "#!/bin/sh\n"
+        f'echo "$*" >> {calls}\n'
+        f'case "$*" in *"get-url origin"*) echo "{origin}" ;; esac\n'
+    )
+    (stub / "git").chmod(0o755)
+    env = {"PATH": f"{stub}:{os.environ['PATH']}", "HOME": str(tmp_path)}
+    subprocess.run(["sh", "-c", "\n".join(block)], env=env, check=True, timeout=10)
+    set_url = [c for c in calls.read_text().splitlines() if "set-url" in c]
+    assert bool(set_url) is moved

@@ -751,7 +751,13 @@ def test_the_section_is_refused_to_a_role_whose_feature_is_off() -> None:
 
 # --- names stay inside the repository -----------------------------------------------
 
-_OUTSIDE_PATHS = ["../../other-team/contents/secret.txt", "a/../../x", ".git/config", "a//b", "x?y#z"]
+_OUTSIDE_PATHS = [
+    "../../other-team/contents/secret.txt",
+    "a/../../x",
+    ".git/config",
+    "a//b",
+    "x?y#z",
+]
 _OUTSIDE_REFS = ["../../other-team", "-x", "--output=/tmp/x", "a..b", "x#y", "a/./b", "a b"]
 
 
@@ -821,7 +827,6 @@ def test_provisioning_keeps_the_repository_to_one_chosen_by_id(
     assert client.environments.adapter.list_all_environments() == []
 
 
-
 # --- C4: forge access follows IAM; no token in a clone URL ---------------------------
 
 from naas_abi.apps.nexus.apps.api.app.services.auth.credentials import (  # noqa: E402
@@ -837,9 +842,7 @@ from naas_abi.apps.nexus.apps.api.app.services.coding_environment.accounts impor
 
 def _git_credential(client: Client, resource: str | None, user: str = "member"):
     """The git credential helper of an environment, with the environment's key."""
-    credential = (
-        Credential(kind="coding", user_id=user, resource=resource) if resource else None
-    )
+    credential = Credential(kind="coding", user_id=user, resource=resource) if resource else None
     client.http.app.dependency_overrides[ce_api.coding_credential] = lambda: credential
     return client.post("/git-credential", content="protocol=http\nhost=forge\n\n")
 
@@ -1152,3 +1155,91 @@ def test_a_restart_after_the_account_rename_moves_the_agent_to_the_new_sidecar(
     started.clear()
     client.post(f"/{env['id']}/start", params=_query())
     assert "abi_token" not in started[0]
+
+
+# --- review round 2 ------------------------------------------------------------------
+
+
+def _renamed(client: Client) -> tuple[dict, object, str, str]:
+    """An environment recorded under its sidecar URL of before the rename,
+    stopped, with the agent key it held then."""
+    import asyncio
+
+    from naas_abi.apps.nexus.apps.api.app.services.coding_environment import agent_credentials
+
+    env = client.provision()
+    row = next(e for e in client.session._envs if e.id == env["id"])
+    old = "http://coder-member-dev:8378"
+    row.sidecar_base = old
+    old_key = agent_credentials.mint_agent_key(
+        user_id="member", workspace_id=WS, sidecar_base=old, label="dev"
+    )
+    del asyncio
+    client.post(f"/{env['id']}/stop", params=_query())
+    return env, row, old, old_key
+
+
+def test_a_start_that_fails_moves_nothing(client: Client) -> None:
+    import asyncio
+
+    from naas_abi.apps.nexus.apps.api.app.services.auth import credentials
+    from naas_abi_core.services.coding_environment.CodingEnvironmentPorts import (
+        ProvisionFailedError,
+    )
+
+    env, row, old, old_key = _renamed(client)
+    given: list[dict] = []
+
+    def failing_start(**kwargs):
+        given.append(dict(kwargs.get("params") or {}))
+        raise ProvisionFailedError("the build failed")
+
+    client.environments.start = failing_start  # type: ignore[method-assign]
+    resp = client.post(f"/{env['id']}/start", params=_query())
+    assert resp.status_code == 502, resp.text
+    assert row.sidecar_base == old
+    assert asyncio.run(credentials.bearer_credential(old_key)) is not None
+    (params,) = given
+    assert asyncio.run(credentials.bearer_credential(params["abi_token"])) is None
+
+
+def test_a_start_of_a_running_workspace_moves_nothing(client: Client) -> None:
+    env, row, old, _ = _renamed(client)
+    client.post(f"/{env['id']}/start", params=_query())  # running again, renamed
+    row.sidecar_base = old
+    started: list[dict] = []
+    real_start = client.environments.start
+
+    def start(**kwargs):
+        started.append(dict(kwargs.get("params") or {}))
+        return real_start(**kwargs)
+
+    client.environments.start = start  # type: ignore[method-assign]
+    assert client.post(f"/{env['id']}/start", params=_query()).status_code == 200
+    assert row.sidecar_base == old and "abi_token" not in started[0]
+
+
+def test_a_rename_not_recorded_keeps_the_old_key(client: Client) -> None:
+    """The commit after the start fails: the URL stays the old one, and so does
+    its key; the next start moves them."""
+    import asyncio
+
+    from naas_abi.apps.nexus.apps.api.app.services.auth import credentials
+
+    env, row, old, old_key = _renamed(client)
+
+    async def failing_commit() -> None:
+        raise RuntimeError("database down")
+
+    client.session.commit = failing_commit  # type: ignore[method-assign]
+    assert client.post(f"/{env['id']}/start", params=_query()).status_code == 200
+    assert row.sidecar_base == old
+    assert asyncio.run(credentials.bearer_credential(old_key)) is not None
+
+
+def test_ending_access_over_nats_is_the_owners(client: Client) -> None:
+    class _Facade:
+        def end_forge_access(self, *, principal_id: str) -> list[str]:
+            raise NotImplementedError("end_forge_access is the owner's")
+
+    assert forge_access.end_access("p-1", source_control=_Facade()) == []

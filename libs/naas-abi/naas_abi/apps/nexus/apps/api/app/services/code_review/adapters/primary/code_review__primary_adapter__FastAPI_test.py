@@ -346,7 +346,6 @@ def test_a_user_iam_denies_the_action_is_refused_whatever_the_route_says(
     assert resp.status_code == 403, resp.text
 
 
-
 # --- C5: the forge records the real author and reviewer ------------------------------
 
 
@@ -386,9 +385,7 @@ def test_an_author_cannot_merge_on_their_own_approval_alone(client: Client) -> N
         repo_id=REPO,
         number=number,
         event="approved",
-        actor=client.service.adapter.find_user(
-            external_id=principal_of(client.nexus, "member")
-        ),
+        actor=client.service.adapter.find_user(external_id=principal_of(client.nexus, "member")),
     )
     resp = client.post("/proposal/merge", json=_body(number=number))
     assert resp.status_code == 422, resp.text
@@ -446,3 +443,54 @@ def test_code_review_keeps_to_the_office_branches_of_its_workspace(shared: Clien
         json=_body(title="t", source_branch="documents/ws-2/secret", target_branch="main"),
     )
     assert resp.status_code == 404, resp.text
+
+
+# --- review round 2 ------------------------------------------------------------------
+
+
+def test_code_review_makes_no_one_a_collaborator_of_the_shared_repository(
+    shared: Client,
+) -> None:
+    """A collaborator of the shared repository reads every workspace's office
+    branches through the forge: a comment or a review never makes one."""
+    client = shared
+    with as_service_account("engine"):
+        number = client.service.create_proposal(
+            repo_id=REPO,
+            title="Ours",
+            body="",
+            source_branch="documents/ws-1/ours",
+            target_branch="main",
+        ).number
+    resp = client.post("/proposal/comments", json=_body(number=number, body="c"))
+    assert resp.status_code == 403, resp.text
+    assert "open a code environment" in resp.json()["detail"]
+    assert client.service.adapter.collaborators(REPO) == {}
+
+
+def test_workflow_runs_of_another_workspaces_office_branch_are_not_listed(
+    shared: Client, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from naas_abi_core.services.source_control.SourceControlPorts import WorkflowRun
+
+    def run(branch: str) -> WorkflowRun:
+        return WorkflowRun(
+            id=1,
+            name="CI",
+            workflow_id="ci.yml",
+            display_title=f"on {branch}",
+            run_number=1,
+            event="push",
+            status="success",
+            head_branch=branch,
+            head_sha="sha",
+            url="https://forge/runs/1",
+        )
+
+    monkeypatch.setattr(
+        shared.service.adapter,
+        "list_workflow_runs",
+        lambda **_: [run("documents/ws-2/secret"), run("documents/ws-1/ours"), run("main")],
+    )
+    runs = shared.get("/actions/runs", params=_params()).json()
+    assert [r["head_branch"] for r in runs] == ["documents/ws-1/ours", "main"]
