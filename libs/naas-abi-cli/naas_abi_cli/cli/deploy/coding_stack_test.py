@@ -242,6 +242,13 @@ def test_coder_keeps_its_docker_access_narrow(local: dict, stack: str) -> None:
     )
     assert "DOCKER_GUARD_BUILD_TAG_PREFIX" not in guard
     assert _members(services, "coder-docker") == {"coder", "coder-docker"}
+    # No two workspaces share a network (finding Cn4): each gets its own, a
+    # /28 of the pool, which only the services on the coding network join.
+    assert guard["DOCKER_GUARD_WORKSPACE_SUBNETS"] == (
+        "${CODING_WORKSPACE_SUBNETS:-10.213.0.0/16}"
+    )
+    assert guard["DOCKER_GUARD_HUBS"] == "coder,forgejo,abi"
+    assert _members(services, "coding") == {"coder", "forgejo", "abi"}
 
 
 STACKS = ["root", "local", "local:no-coding", "dokploy", "dokploy:no-coding"]
@@ -467,6 +474,28 @@ def test_workspace_template_keeps_the_system_trust_store(template: Path) -> None
 
 
 @pytest.mark.parametrize("template", CODER_TEMPLATES, ids=["code-server", "slides"])
+def test_workspace_template_answers_by_its_container_name(template: Path) -> None:
+    """The API calls a workspace's sidecar by its container name: the guard
+    refuses a hostname or alias that names anything else (#913's review: a
+    workspace named after another's container answered for it)."""
+    text = template.read_text(encoding="utf-8")
+    block = re.search(
+        r'resource "docker_container" "workspace" \{(.*?)\n\}', text, re.DOTALL
+    )
+    assert block is not None
+    name = re.search(r"^\s*name\s*=\s*(\S+)\s*$", block.group(1), re.MULTILINE)
+    hostname = re.search(r"^\s*hostname\s*=\s*(\S+)\s*$", block.group(1), re.MULTILINE)
+    assert name is not None and hostname is not None
+    assert hostname.group(1) == name.group(1) == "local.container_name"
+    assert "aliases" not in block.group(1)
+    assert re.search(
+        r'container_name\s*=\s*"coder-\$\{data\.coder_workspace_owner\.me\.name\}-'
+        r'\$\{lower\(data\.coder_workspace\.me\.name\)\}"',
+        text,
+    )
+
+
+@pytest.mark.parametrize("template", CODER_TEMPLATES, ids=["code-server", "slides"])
 def test_workspace_template_keeps_its_network_fixed(template: Path) -> None:
     text = template.read_text(encoding="utf-8")
     block = re.search(
@@ -555,6 +584,17 @@ def test_each_stack_names_its_own_guards(tmp_path: Path) -> None:
     }
     for guard_names in (*names.values(),):
         assert not set(guard_names.values()) & {"coder", "ci", ""}
+
+
+def test_a_stack_whose_workspaces_share_a_network_regenerates_first() -> None:
+    older = (
+        "services:\n  coder:\n    image: x\n  coder-owner:\n    image: x\n"
+        "  coder-docker:\n    environment:\n"
+        '      DOCKER_GUARD_NAME: "acme-coder"\n'
+    )
+    assert any("share one network" in line for line in outdated_stack(older))
+    current = (TEMPLATES / "local/docker-compose.yml").read_text(encoding="utf-8")
+    assert not any("share one network" in line for line in outdated_stack(current))
 
 
 def test_a_stack_with_the_shared_guard_names_regenerates_first() -> None:
