@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import base64
 import fnmatch
+import functools
 import posixpath
 import re
 import secrets
@@ -1036,11 +1037,7 @@ class ForgejoAdapter(ISourceControlAdapter):
                 now = int(time.time())
                 try:
                     swept += self._as_user(
-                        login,
-                        bound,
-                        lambda password, login=login, now=now: self._delete_expired(
-                            login, password, now
-                        ),
+                        login, bound, functools.partial(self._delete_expired, login, now=now)
                     )
                 except SourceControlError as exc:
                     if exc.status != 404:
