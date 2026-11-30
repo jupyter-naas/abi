@@ -2580,7 +2580,7 @@ async def _ensure_runtime_impl(
             "abi_api_base": settings.coding_agent_api_base,
             "abi_agents": settings.coding_default_agent or "AbiAgent",
         }
-        if coding.clones_with_token and not repo_url.startswith("file:"):
+        if getattr(coding, "clones_with_token", False) and not repo_url.startswith("file:"):
             # For the engine-host clone alone: never in the URL.
             params["git_username"] = username
             params["git_token"] = sc.mint_git_token(label="clone")
