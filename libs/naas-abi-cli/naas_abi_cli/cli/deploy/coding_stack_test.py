@@ -607,3 +607,74 @@ def test_a_stack_with_the_shared_guard_names_regenerates_first() -> None:
         '      DOCKER_GUARD_NAME: "ci"\n'
     )
     assert any("guard" in line for line in outdated_stack(older))
+
+
+# -- Hn10: the admin tokens abi holds ----------------------------------------------
+
+BOOTSTRAP = TEMPLATES / "coding/docker/bootstrap-coding.sh"
+COMPOSE_FILES = [
+    TEMPLATES / "local/docker-compose.yml",
+    TEMPLATES / "dokploy/docker-compose.dokploy.yml",
+]
+DAY_NS = 86400 * 1_000_000_000
+
+
+def test_the_forgejo_admin_token_holds_only_the_scopes_abi_uses() -> None:
+    bootstrap = BOOTSTRAP.read_text(encoding="utf-8")
+    assert "--scopes all" not in bootstrap
+    assert (
+        "--scopes write:admin,write:organization,write:repository,write:issue,read:user"
+        in bootstrap
+    )
+
+
+@pytest.mark.parametrize("compose", COMPOSE_FILES, ids=["local", "dokploy"])
+def test_coder_admin_tokens_live_thirty_days_at_most(compose: Path) -> None:
+    assert 'CODER_MAX_ADMIN_TOKEN_LIFETIME: "720h"' in compose.read_text(encoding="utf-8")
+    bootstrap = BOOTSTRAP.read_text(encoding="utf-8")
+    assert f'"lifetime":{30 * DAY_NS}' in bootstrap
+
+
+def _coder_token_check(tmp_path: Path, expires_at: str | None) -> int:
+    """Run the bootstrap's ``coder_token_current`` with Coder answering
+    ``expires_at`` for the stored token (None: the token is refused)."""
+    bootstrap = BOOTSTRAP.read_text(encoding="utf-8")
+    found = re.search(
+        r"^coder_token_current\(\) \{\n.*?^\}\n", bootstrap, re.MULTILINE | re.DOTALL
+    )
+    assert found, "bootstrap-coding.sh defines coder_token_current()"
+    stub = tmp_path / "bin"
+    stub.mkdir(exist_ok=True)
+    answer = (
+        "exit 22" if expires_at is None else f"echo '{{\"expires_at\":\"{expires_at}\"}}'"
+    )
+    (stub / "curl").write_text(f"#!/bin/sh\n{answer}\n")
+    (stub / "curl").chmod(0o755)
+    script = (
+        'CODER_URL="http://coder:7080"\nlog() { :; }\n'
+        + found.group(0)
+        + 'coder_token_current "abcdef1234-secret"\n'
+    )
+    env = {"PATH": f"{stub}:{os.environ['PATH']}"}
+    return subprocess.run(["sh", "-c", script], env=env, check=False).returncode
+
+
+def test_the_bootstrap_keeps_a_coder_token_far_from_its_end(tmp_path: Path) -> None:
+    from datetime import UTC, datetime, timedelta
+
+    ends = (datetime.now(UTC) + timedelta(days=25)).strftime("%Y-%m-%dT%H:%M:%S.123456Z")
+    assert _coder_token_check(tmp_path, ends) == 0
+
+
+@pytest.mark.parametrize("days", [3, 365])
+def test_the_bootstrap_renews_a_coder_token_near_its_end_or_of_the_older_lifetime(
+    tmp_path: Path, days: int
+) -> None:
+    from datetime import UTC, datetime, timedelta
+
+    ends = (datetime.now(UTC) + timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    assert _coder_token_check(tmp_path, ends) != 0
+
+
+def test_the_bootstrap_renews_a_coder_token_coder_refuses(tmp_path: Path) -> None:
+    assert _coder_token_check(tmp_path, None) != 0
