@@ -102,7 +102,7 @@ export const PLATFORM_SETTINGS_INDEX = '/settings';
 const SYSTEM_ICONS: Record<SystemView, LucideIcon> = {
   overview: Gauge,
   services: Server,
-  jobs: Workflow,
+  orchestrations: Workflow,
   agents: Bot,
   modules: Blocks,
   nats: Cable,
@@ -311,7 +311,7 @@ export const platformSettingsGroups: PlatformSettingsNavGroup[] = [
       systemItem('modules'),
       serviceItem('discovery'),
       systemItem('agents'),
-      systemItem('jobs'),
+      systemItem('orchestrations'),
       systemItem('nats'),
       serviceItem('bus'),
       LAYERS_ITEM,

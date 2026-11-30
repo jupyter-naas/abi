@@ -33,7 +33,7 @@ describe('old table pages', () => {
       '/settings/tables',
       '/settings/tables/users',
       '/settings/system',
-      '/settings/system/jobs',
+      '/settings/system/orchestrations',
       '/settings/system/bus',
       '/settings/activity/traces',
       '/settings/resources/models',
@@ -77,6 +77,18 @@ describe('old System links', () => {
     );
     expect(platformSettingsRedirect('/settings/system/events')).toBe('/settings/activity/events');
     expect(platformSettingsRedirect('/settings/system/nats')).toBeNull();
+  });
+
+  it('send Jobs, renamed, to Orchestrations with its query', () => {
+    expect(platformSettingsRedirect('/settings/system/jobs')).toBe('/settings/system/orchestrations');
+    expect(platformSettingsRedirect('/settings/system/jobs/', '?job=ops.billing%2Fsync&view=runs')).toBe(
+      '/settings/system/orchestrations?job=ops.billing%2Fsync&view=runs'
+    );
+    expect(platformSettingsRedirect('/workspace/ws-1/admin/system', '?tab=jobs&run=a%2Fb%3A1')).toBe(
+      '/settings/system/orchestrations?run=a%2Fb%3A1'
+    );
+    // Only a renamed view: an inherited name is no view.
+    expect(platformSettingsRedirect('/settings/system/constructor')).toBeNull();
   });
 
   it('send Access to Platform › Access', () => {

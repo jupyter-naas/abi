@@ -15,7 +15,7 @@ describe('system views', () => {
       'services',
       'modules',
       'agents',
-      'jobs',
+      'orchestrations',
       'nats',
       'traffic',
       'traces',
@@ -47,7 +47,7 @@ describe('system views', () => {
     expect(go('')).toBe('/settings/system');
     expect(go('tab=nope')).toBe('/settings/system');
     expect(go('tab=jobs&run=ops.billing%2Fsync%3A4')).toBe(
-      '/settings/system/jobs?run=ops.billing%2Fsync%3A4'
+      '/settings/system/orchestrations?run=ops.billing%2Fsync%3A4'
     );
     expect(go('tab=traces&trace=abc&span=d')).toBe('/settings/activity/traces?trace=abc&span=d');
     expect(go('tab=access')).toBe('/settings/access');

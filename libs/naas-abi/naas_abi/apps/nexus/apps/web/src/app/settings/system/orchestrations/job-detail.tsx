@@ -1,9 +1,10 @@
 'use client';
 
-/** One job: its schedule and next ticks, health, queue, settings, and its runs. */
-import { AlertTriangle, Clock, Hand, Play, Radio, type LucideIcon } from 'lucide-react';
-import { Badge } from '@/components/ui/badge';
-import { Button } from '@/components/ui/button';
+/**
+ * One orchestration, under the page's header (its name, a way back and Run now): its
+ * schedule and next ticks, its health and what runs now, its configuration, and its runs.
+ */
+import { AlertTriangle, ChevronRight, Clock, Hand, Radio, type LucideIcon } from 'lucide-react';
 import { Card as KitCard } from '@/components/ui/card';
 import { Notice } from '@/components/ui/notice';
 import { RelativeTime } from '../data/data-ui';
@@ -11,7 +12,7 @@ import { JsonTree } from '../data/viewers/json-tree';
 import { FAILED, formatMs, health, isWorkflow, statusLabel } from './jobs-model';
 import type { JobView, RunSummary } from './jobs-types';
 import { Countdown, RunStrip } from './jobs-ui';
-import { RunsList, StatusFilter } from './runs-list';
+import { RunsList, StatusSelect } from './runs-list';
 
 const KIND_ICONS: Record<string, LucideIcon> = { cron: Clock, every: Clock, event: Radio };
 
@@ -23,6 +24,15 @@ function Card({ title, children }: { title: string; children: React.ReactNode })
   );
 }
 
+function Stat({ label, value, title }: { label: string; value: React.ReactNode; title?: string }) {
+  return (
+    <div title={title}>
+      <dt>{label}</dt>
+      <dd>{value}</dd>
+    </div>
+  );
+}
+
 export function JobDetail({
   job,
   runs,
@@ -30,7 +40,6 @@ export function JobDetail({
   selectedRun,
   onStatuses,
   onOpenRun,
-  onRun,
 }: {
   job: JobView;
   runs: RunSummary[] | null;
@@ -38,30 +47,10 @@ export function JobDetail({
   selectedRun: string | null;
   onStatuses: (statuses: string[]) => void;
   onOpenRun: (run: RunSummary) => void;
-  onRun: () => void;
 }) {
   const h = health(job.recent);
   return (
     <div className="job-detail">
-      <header className="job-detail-header">
-        <div className="job-detail-heading">
-          <div className="job-detail-title-row">
-            <h2 className="job-detail-title">{job.name}</h2>
-            {isWorkflow(job) && <Badge variant="success">workflow</Badge>}
-            <Badge variant={job.location === 'remote' ? 'info' : 'neutral'}>
-              {job.location === 'remote' ? `remote · ${job.instances} instance${job.instances === 1 ? '' : 's'}` : 'engine'}
-            </Badge>
-          </div>
-          <p className="job-detail-module data-mono" title={job.module_id}>
-            {job.module_id}
-          </p>
-          {job.description && <p className="job-detail-description">{job.description}</p>}
-        </div>
-        <Button size="sm" onClick={onRun}>
-          <Play size={14} aria-hidden="true" /> Run now
-        </Button>
-      </header>
-
       {job.last_run && FAILED.includes(job.last_run.status) && (
         <Notice tone="error" icon={<AlertTriangle size={14} aria-hidden="true" />}>
           <div className="flex items-start gap-2">
@@ -132,49 +121,34 @@ export function JobDetail({
           </div>
           <RunStrip runs={job.recent} onOpen={onOpenRun} />
           <dl className="job-stats">
-            <div>
-              <dt>Failures</dt>
-              <dd>{h.failed}</dd>
-            </div>
-            <div>
-              <dt>Avg duration</dt>
-              <dd>{formatMs(h.averageMs)}</dd>
-            </div>
-          </dl>
-        </Card>
-        <Card title="Now">
-          <dl className="job-stats">
-            <div>
-              <dt>Running</dt>
-              <dd>{job.running}</dd>
-            </div>
-            <div>
-              <dt>Queued</dt>
-              <dd>{job.queued ?? '—'}</dd>
-            </div>
-            <div>
-              <dt>Delivered, not acked</dt>
-              <dd>{job.in_flight ?? '—'}</dd>
-            </div>
-          </dl>
-        </Card>
-        <Card title="Settings">
-          <dl className="job-stats">
-            <div>
-              <dt>Concurrency</dt>
-              <dd>{job.max_concurrency}</dd>
-            </div>
-            <div>
-              <dt>Attempts</dt>
-              <dd>{job.max_attempts}</dd>
-            </div>
-            <div>
-              <dt>Timeout</dt>
-              <dd>{job.timeout_seconds ? formatMs(job.timeout_seconds * 1000) : 'none'}</dd>
-            </div>
+            <Stat label="Failures" value={h.failed} />
+            <Stat label="Avg duration" value={formatMs(h.averageMs)} />
+            <Stat label="Running" value={job.running} />
+            <Stat label="Queued" value={job.queued ?? '—'} />
+            <Stat
+              label="Picked up"
+              value={job.in_flight ?? '—'}
+              title="Triggers a host took and has not finished or acknowledged yet"
+            />
           </dl>
         </Card>
       </div>
+
+      <details className="job-config">
+        <summary>
+          <ChevronRight size={14} aria-hidden="true" className="job-config-chevron" />
+          Configuration
+        </summary>
+        <dl className="job-stats">
+          <Stat label="Runs at once" value={job.max_concurrency} />
+          <Stat label="Attempts" value={job.max_attempts} />
+          <Stat label="Timeout" value={job.timeout_seconds ? formatMs(job.timeout_seconds * 1000) : 'none'} />
+          <Stat
+            label="Runs on"
+            value={job.location === 'remote' ? `remote · ${job.instances} instance${job.instances === 1 ? '' : 's'}` : 'engine'}
+          />
+        </dl>
+      </details>
 
       {isWorkflow(job) && (
         <div className="job-cards job-schemas">
@@ -195,10 +169,10 @@ export function JobDetail({
         </div>
       )}
 
-      <section className="job-runs">
+      <section className="job-runs" aria-label="Runs">
         <div className="job-runs-head">
           <h3 className="job-card-title">Runs</h3>
-          <StatusFilter value={statuses} onChange={onStatuses} />
+          <StatusSelect value={statuses} onChange={onStatuses} />
         </div>
         <RunsList runs={runs} selected={selectedRun} showJob={false} onOpen={onOpenRun} />
       </section>

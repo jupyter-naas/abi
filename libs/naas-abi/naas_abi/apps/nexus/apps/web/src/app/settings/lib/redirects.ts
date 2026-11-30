@@ -5,6 +5,7 @@
 import { PLATFORM_ACCESS_PATH, oldAccessRedirect, platformRolesRedirect } from '@/components/access/access-paths';
 import {
   ACTIVITY_VIEWS,
+  RENAMED_SYSTEM_VIEWS,
   SYSTEM_PATH,
   legacyDataPath,
   legacySystemTabPath,
@@ -62,6 +63,7 @@ const OLD_USERS_ROW = /^\/settings\/users\/(user-[^/]+)$/;
  * - `/settings/system/access` → Platform › Access;
  * - `/settings/system/data?service=<name>` → that service's page;
  * - `/settings/system/{traffic,traces,events}` → the same page under `/settings/activity`;
+ * - `/settings/system/jobs` → `/settings/system/orchestrations` (renamed);
  * - `/settings/modules` (Modules & features, removed) → Platform › Access;
  * - `/settings/console` (the Console, removed) → `/settings`;
  * - `/settings/<table>[/<row id>]` → `/settings/tables/<table>[/<row id>]` (`<name>_table`
@@ -88,6 +90,8 @@ export function platformSettingsRedirect(pathname: string, search = ''): string 
 
   const systemPage = OLD_SYSTEM_PAGE.exec(pathname)?.[1];
   if (systemPage === 'data') return legacyDataPath(params);
+  const renamed = systemPage && Object.hasOwn(RENAMED_SYSTEM_VIEWS, systemPage) ? RENAMED_SYSTEM_VIEWS[systemPage] : null;
+  if (renamed) return `${systemViewPath(renamed)}${query}`;
   const activity = ACTIVITY_VIEWS.find((view) => view === systemPage);
   if (activity) return `${systemViewPath(activity)}${query}`;
 

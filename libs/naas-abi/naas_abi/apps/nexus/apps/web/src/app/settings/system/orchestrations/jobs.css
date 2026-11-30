@@ -1,4 +1,4 @@
-/* settings/system/jobs — the Jobs tab (builds on ../data/data.css tokens and atoms) */
+/* settings/system/orchestrations — the Orchestrations page (builds on ../data/data.css tokens and atoms) */
 
 .jobs-root {
   --jobs-succeeded: #10B981;
@@ -91,38 +91,54 @@ button.jobs-strip-cell:hover {
   background-color: var(--muted-bg-hex);
 }
 
-/* jobs table */
-.jobs-table {
-  min-width: min-content;
+/* Orchestrations: a Settings page (title, one toolbar, a table) beside the run panel. */
+.orch-main {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--space-4);
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  padding: var(--space-6);
 }
 
-.jobs-table-head,
-.jobs-row {
-  display: grid;
-  grid-template-columns: minmax(220px, 1.4fr) minmax(180px, 1fr) 240px minmax(170px, 0.8fr) 120px 80px;
+.orch-main > :first-child {
+  margin-bottom: var(--space-2);
+}
+
+.orch-toolbar {
+  display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 16px;
-  padding: 0 var(--data-gutter);
+  gap: var(--space-2);
 }
 
-.jobs-table-head {
-  position: sticky;
-  top: 0;
-  z-index: 1;
-  height: 34px;
-  border-bottom: 1px solid var(--border-hex);
-  font-size: 11px;
-  font-weight: var(--font-weight-medium);
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  color: var(--muted-foreground-hex);
-  background-color: var(--background-hex);
+.orch-search {
+  flex: 1 1 220px;
+  min-width: 0;
+}
+
+.orch-runs {
+  overflow: auto;
+  border: 1px solid var(--border-hex);
+  background-color: var(--card-hex);
+}
+
+@media (max-width: 767px) {
+  .orch-main {
+    padding: var(--space-4);
+  }
+}
+
+/* orchestrations table (a Settings table: users.css) */
+/* As the sortable heads read (a button's text is not upper-cased). */
+.jobs-table th.jobs-th-plain {
+  padding: 10px 12px;
+  text-transform: none;
 }
 
 .jobs-row {
-  position: relative;
-  min-height: 64px;
-  border-bottom: 1px solid var(--border-hex);
   cursor: pointer;
 }
 
@@ -130,8 +146,20 @@ button.jobs-strip-cell:hover {
   background-color: var(--data-row-hover);
 }
 
-.jobs-row-selected {
-  background-color: var(--data-selected);
+/* Run now shows on the row the pointer or the keyboard is on. */
+.jobs-row-run {
+  opacity: 0;
+}
+
+.jobs-row:hover .jobs-row-run,
+.jobs-row:focus-within .jobs-row-run {
+  opacity: 1;
+}
+
+@media (hover: none) {
+  .jobs-row-run {
+    opacity: 1;
+  }
 }
 
 .jobs-name {
@@ -146,8 +174,8 @@ button.jobs-strip-cell:hover {
   flex: none;
   align-items: center;
   justify-content: center;
-  width: 32px;
-  height: 32px;
+  width: 28px;
+  height: 28px;
   border: 1px solid var(--border-hex);
   border-radius: var(--org-border-radius, 0px);
   color: var(--color-primary);
@@ -162,22 +190,30 @@ button.jobs-strip-cell:hover {
 }
 
 .jobs-name-title {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 2px 6px;
-  min-width: 0;
-  /* A long name breaks inside the column, its badges wrap below it: neither runs into Schedule. */
+  padding: 0;
+  border: none;
+  background: transparent;
   overflow-wrap: anywhere;
+  font: inherit;
   font-size: var(--font-size-sm);
   font-weight: var(--font-weight-semibold);
+  color: var(--foreground-hex);
+  text-align: left;
+  cursor: pointer;
 }
 
-.jobs-name-module {
+.jobs-name-title:hover {
+  text-decoration: underline;
+}
+
+.jobs-name-description {
+  display: -webkit-box;
   overflow: hidden;
+  -webkit-line-clamp: 1;
+  -webkit-box-orient: vertical;
+  max-width: 42ch;
   font-size: var(--font-size-xs);
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  color: var(--muted-foreground-hex);
 }
 
 .jobs-schedule {
@@ -188,34 +224,21 @@ button.jobs-strip-cell:hover {
 }
 
 .jobs-schedule-summary {
-  overflow: hidden;
   font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-medium);
+}
+
+.jobs-schedule-detail {
+  overflow: hidden;
+  font-size: var(--font-size-xs);
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.jobs-last {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 3px;
-}
-
-.jobs-last-meta {
-  font-size: var(--font-size-xs);
-  color: var(--muted-foreground-hex);
 }
 
 .jobs-now {
   display: flex;
   flex-wrap: wrap;
-  justify-content: flex-end;
   gap: 4px;
-}
-
-.jobs-row-actions {
-  display: flex;
-  justify-content: flex-end;
 }
 
 /* runs list */
@@ -312,43 +335,6 @@ button.jobs-strip-cell:hover {
   display: flex;
   flex-direction: column;
   gap: var(--space-4);
-  padding: var(--space-4) var(--data-gutter);
-}
-
-.job-detail-header {
-  display: flex;
-  align-items: flex-start;
-  gap: var(--space-4);
-}
-
-.job-detail-heading {
-  flex: 1;
-  min-width: 0;
-}
-
-.job-detail-title-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.job-detail-title {
-  margin: 0;
-  font-size: var(--font-size-xl);
-  font-weight: var(--font-weight-semibold);
-}
-
-.job-detail-module {
-  margin: 2px 0 0;
-  color: var(--muted-foreground-hex);
-  word-break: break-all;
-}
-
-.job-detail-description {
-  margin: 8px 0 0;
-  font-size: var(--font-size-sm);
-  line-height: 1.55;
-  color: var(--muted-foreground-hex);
 }
 
 .job-cards {
@@ -467,7 +453,6 @@ button.jobs-strip-cell:hover {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  margin: 0 calc(-1 * var(--data-gutter));
 }
 
 .job-runs-head {
@@ -475,7 +460,45 @@ button.jobs-strip-cell:hover {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 0 var(--data-gutter);
+}
+
+.job-runs .runs-list {
+  border: 1px solid var(--border-hex);
+  background-color: var(--card-hex);
+}
+
+/* Configuration: folded, what an admin rarely needs. */
+.job-config {
+  border: 1px solid var(--border-hex);
+  background-color: var(--card-hex);
+}
+
+.job-config > summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 16px;
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-semibold);
+  cursor: pointer;
+  list-style: none;
+}
+
+.job-config > summary::-webkit-details-marker {
+  display: none;
+}
+
+.job-config-chevron {
+  color: var(--muted-foreground-hex);
+  transition: transform 120ms ease;
+}
+
+.job-config[open] .job-config-chevron {
+  transform: rotate(90deg);
+}
+
+.job-config > .job-stats {
+  padding: 4px 16px 14px;
 }
 
 /* run panel */
@@ -642,9 +665,6 @@ button.jobs-strip-cell:hover {
     max-width: 100%;
   }
 
-  .job-detail-header {
-    flex-direction: column;
-  }
 }
 
 .job-last-failure {

@@ -4,7 +4,7 @@ import { act } from 'react';
 import type { Result } from '../data/data-api';
 import type { TracesApi } from '../traces/traces-api';
 import { TRACE_ID, trace } from '../traces/traces-fixtures';
-import { mount, type Mounted } from '../system-render';
+import { badgeVariant, mount, type Mounted } from '../system-render';
 import type { JobsApi } from './jobs-api';
 import { INGEST_SCHEMA, job, run, step, workflowJob } from './jobs-fixtures';
 import type { Failure } from '../data/data-api';
@@ -92,13 +92,17 @@ async function open(api: JobsApi) {
 }
 
 describe('JobsTab', () => {
-  it('tells the page how many jobs there are, for the count by its title', async () => {
+  it('titles the page with one count and no summary band, project badge or Refresh', async () => {
     const { api } = fakeApi();
-    const onJobCount = vi.fn();
-    mounted = await mount(JobsTab, { api, tracesApi, onJobCount });
+    mounted = await mount(JobsTab, { api, tracesApi, title: 'Orchestrations', description: 'Jobs and workflows' });
     await mounted.flush();
     await mounted.flush();
-    expect(onJobCount).toHaveBeenLastCalledWith(2);
+
+    expect(q('h2')?.textContent).toBe('Orchestrations');
+    expect(text()).toContain('2 orchestrations');
+    expect(text()).not.toContain('zen');
+    expect(q('[aria-label="Refresh"]')).toBeNull();
+    expect(q('.data-crumbs')).toBeNull();
   });
 
   it('does not ask for the overview again until the last one answered, and aborts it on close', async () => {
@@ -138,8 +142,38 @@ describe('JobsTab', () => {
     expect(rows).toEqual(['ops.billing/sync', 'ops.reports/digest']);
     expect(text()).toContain('Every day at 06:00 UTC');
     expect(text()).toContain('Every 10 minutes');
-    expect(text()).toContain('2 jobs');
-    expect(text()).toContain('1 failing');
+    expect(q('[data-job="ops.billing/sync"]')?.textContent).toContain('Failed');
+    // Idle says nothing.
+    expect(q('[data-job="ops.reports/digest"]')?.textContent).not.toContain('idle');
+  });
+
+  it('narrows the table with the module and type pickers, kept in the URL', async () => {
+    const { api } = fakeApi();
+    await open(api);
+    const rows = () => [...document.querySelectorAll('[data-job]')].map((r) => r.getAttribute('data-job'));
+
+    await mounted!.select(q('select[aria-label="Module"]'), 'ops.billing');
+    expect(rows()).toEqual(['ops.billing/sync']);
+    expect(text()).toContain('1 of 2 orchestrations');
+    expect(replace).toHaveBeenLastCalledWith(expect.stringContaining('module=ops.billing'), expect.anything());
+
+    await mounted!.select(q('select[aria-label="Module"]'), '');
+    await mounted!.select(q('select[aria-label="Type"]'), 'manual');
+    expect(rows()).toEqual([]);
+    expect(text()).toContain('No orchestrations match');
+    await mounted!.select(q('select[aria-label="Type"]'), 'automation');
+    expect(rows()).toHaveLength(2);
+  });
+
+  it('passes the pickers to the run feed: a module, and a type as its run trigger', async () => {
+    search = 'view=runs&module=ops.billing&type=automation';
+    const { api } = fakeApi();
+    await open(api);
+
+    expect(api.runs).toHaveBeenLastCalledWith(
+      expect.objectContaining({ module: 'ops.billing', trigger: 'schedule' }),
+      expect.any(AbortSignal),
+    );
   });
 
   it('opens a job with its triggers, health and runs', async () => {
@@ -223,7 +257,7 @@ describe('JobsTab', () => {
     await mounted!.flush();
     expect(document.querySelectorAll('[data-run]')).toHaveLength(2);
 
-    await mounted!.click(button('Failed'));
+    await mounted!.select(q('select[aria-label="Status"]'), 'failed');
     await mounted!.flush();
     expect(api.runs).toHaveBeenLastCalledWith(expect.objectContaining({ statuses: ['FAILED', 'TIMED_OUT'] }), expect.any(AbortSignal));
   });
@@ -247,10 +281,10 @@ describe('JobsTab failure notification', () => {
     expect(banner?.textContent).toContain('2 runs failed');
     expect(banner?.textContent).toContain('sync');
 
-    await mounted.click(button('Show failed runs', banner ?? document));
+    // One action: it shows them, and that marks them seen.
+    expect(button('Mark as seen', banner ?? document)).toBeNull();
+    await mounted.click(button('Show 2 failed runs', banner ?? document));
     expect(api.runs).toHaveBeenLastCalledWith(expect.objectContaining({ statuses: ['FAILED', 'TIMED_OUT'] }), expect.any(AbortSignal));
-
-    await mounted.click(button('Mark as seen', banner ?? document));
     expect(onFailuresSeen).toHaveBeenCalled();
   });
 
@@ -318,33 +352,15 @@ const dialog = () => q('[role="dialog"]') as HTMLElement;
 const field = (label: string) => dialog().querySelector(`[aria-label="${label}"]`);
 
 describe('JobsTab workflows', () => {
-  it('badges workflows and filters the table by kind', async () => {
-    const { api } = flowsApi();
+  it('shows what each one is as a neutral badge, never a success tone', async () => {
+    const { api } = flowsApi({ jobs: [job(), workflowJob(), workflowJob({ key: 'ops.flows/pipeline.sales', name: 'pipeline.sales' })] });
     await open(api);
 
-    const rows = () => [...document.querySelectorAll('[data-job]')].map((r) => r.getAttribute('data-job'));
-    expect(rows()).toEqual(expect.arrayContaining(['ops.flows/ingest', 'ops.reports/digest']));
-    expect(q('[data-job="ops.flows/ingest"]')?.textContent).toContain('workflow');
-    expect(q('[data-job="ops.reports/digest"]')?.textContent).not.toContain('workflow');
-    expect(text()).toContain('2 jobs (1 workflows)');
-
-    await mounted!.click(button('Workflows', q('[aria-label="Kind"]') as HTMLElement));
-    expect(rows()).toEqual(['ops.flows/ingest']);
-    expect(replace).toHaveBeenLastCalledWith(expect.stringContaining('kind=workflow'), expect.anything());
-
-    await mounted!.click(button('Jobs', q('[aria-label="Kind"]') as HTMLElement));
-    expect(rows()).toEqual(['ops.reports/digest']);
-    await mounted!.click(button('All', q('[aria-label="Kind"]') as HTMLElement));
-    expect(rows()).toHaveLength(2);
-  });
-
-  it('shows plain jobs as before when there is no workflow: no badge, no kind filter', async () => {
-    const { api } = flowsApi({ jobs: [job()] });
-    await open(api);
-
-    expect(q('[aria-label="Kind"]')).toBeNull();
-    expect(q('[data-job="ops.reports/digest"]')?.textContent).not.toContain('workflow');
-    expect(text()).toContain('1 job ·');
+    const kind = (key: string) => q(`[data-job="${key}"] td:nth-child(3) span span`);
+    expect(kind('ops.flows/ingest')?.textContent).toBe('workflow');
+    expect(badgeVariant(kind('ops.flows/ingest'))).toBe('neutral');
+    expect(kind('ops.flows/pipeline.sales')?.textContent).toBe('pipeline');
+    expect(kind('ops.reports/digest')?.textContent).toBe('job');
   });
 
   it('launches a workflow from a form made of its input schema', async () => {
