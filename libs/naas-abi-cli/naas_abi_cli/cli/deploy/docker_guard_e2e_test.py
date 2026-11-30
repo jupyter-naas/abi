@@ -25,11 +25,13 @@ from pathlib import Path
 
 import pytest
 
+from naas_abi_cli.cli.deploy.images import stack_images
+
 TEMPLATES = Path(__file__).resolve().parent / "templates"
 GUARD = TEMPLATES / "coding/docker/docker-guard/guard.py"
-COMPOSE = (TEMPLATES / "local/docker-compose.yml").read_text(encoding="utf-8")
-RUNNER_IMAGE = re.search(r"image: (gitea/act_runner:\S+)", COMPOSE).group(1)  # type: ignore[union-attr]
-GUARD_IMAGE = re.search(r"image: (python:3\S+)", COMPOSE).group(1)  # type: ignore[union-attr]
+# The images the templates pin (templates/images/docker-compose.yml).
+RUNNER_IMAGE = stack_images()["act_runner"]
+GUARD_IMAGE = stack_images()["python_alpine"]
 
 pytestmark = pytest.mark.skipif(
     os.environ.get("ABI_DOCKER_GUARD_E2E") != "1" or shutil.which("docker") is None,

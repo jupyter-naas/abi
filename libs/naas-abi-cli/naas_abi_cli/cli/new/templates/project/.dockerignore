@@ -9,3 +9,17 @@
 storage
 .dagster
 **/__pycache__
+
+# Secrets and local state never reach the image (abi deploy).
+# At any depth: a pattern without `**/` matches at the root only. Keep these
+# lines last: Docker takes the last line that matches a path.
+**/.env
+**/.env.*
+**/.abi-backups
+.abi/dev
+.abi/stack
+**/*.pem
+**/*.key
+!**/.env.example
+!.abi/libs/naas-abi-cli/naas_abi_cli/cli/deploy/templates/local/.env
+!.abi/libs/naas-abi-cli/naas_abi_cli/cli/new/templates/project/.env

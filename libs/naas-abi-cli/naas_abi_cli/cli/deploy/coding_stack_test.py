@@ -18,6 +18,7 @@ import pytest
 import yaml
 
 from naas_abi_cli.cli.deploy.dokploy import _CODING_FILES
+from naas_abi_cli.cli.deploy.images import stack_images
 from naas_abi_cli.cli.deploy.local import outdated_stack, setup_local_deploy
 
 REPO = Path(__file__).resolve().parents[5]
@@ -103,6 +104,7 @@ def _dokploy(coding: bool = True) -> dict:
     )
     return yaml.safe_load(
         jinja2.Template(text).render(
+            IMAGES=stack_images(),
             NATS=True,
             INCLUDE_CODING=coding,
             CODER_WILDCARD_CERT=False,

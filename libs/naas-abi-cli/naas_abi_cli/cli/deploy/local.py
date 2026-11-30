@@ -27,6 +27,7 @@ from ..admin_credentials import (
 )
 from ..private_dir import keep_out_of_git, private_directory, private_file
 from ..utils.Copier import Copier
+from .images import nexus_web_tag, pinned_web_tag, stack_images
 
 LOCAL_ENV_MARKER = "# Added by abi deploy local command execution"
 HEADSCALE_SERVICE_MARKER = "  headscale:"
@@ -62,7 +63,8 @@ DEFAULT_ENV_VALUES: dict[str, str] = {
     # database to reclaim disk from historical/deleted data. Default: 1 day.
     "FUSEKI_COMPACT_INTERVAL_SECONDS": "86400",
     "NEXUS_WEB_IMAGE": "ghcr.io/jupyter-naas/nexus-web",
-    "NEXUS_WEB_TAG": "latest",
+    # The naas-abi release installed with this CLI: never a tag that moves.
+    "NEXUS_WEB_TAG": nexus_web_tag(),
     "NEXUS_WEB_PORT": "3042",
     "HEADSCALE_SERVER_URL": "headscale.localhost",
     "HEADSCALE_SERVER_PORT": "8083",
@@ -427,6 +429,21 @@ def _replace_env_var(env_path: str, key: str, value: str) -> None:
         env_file.write("\n".join(lines) + "\n")
 
 
+def _pin_nexus_web_tag(env_path: str) -> None:
+    """Move an older project off a web image tag that moves (``latest``) to
+    the release installed with this CLI; a release the project chose stays."""
+    current = _get_env_var(env_path, "NEXUS_WEB_TAG")
+    if current is None or pinned_web_tag(current) == current:
+        return
+    pinned = pinned_web_tag(current)
+    _replace_env_var(env_path, "NEXUS_WEB_TAG", pinned)
+    print(
+        f"Updated .env: NEXUS_WEB_TAG={current!r} became {pinned}, the Nexus web "
+        "release installed with this CLI. A tag that moves would run whatever "
+        "was published last.\n"
+    )
+
+
 def _get_env_var(env_path: str, key: str) -> str | None:
     if not os.path.exists(env_path):
         return None
@@ -667,6 +684,16 @@ def upgrade_data_service_config(text: str) -> str:
     return _OLD_MONITORING_URL.sub(r'\1"http://nats-monitor:8222"', text)
 
 
+def _unpinned_images(compose_text: str) -> list[str]:
+    """The images a compose file names without a digest. Nexus's web image
+    (``${NEXUS_WEB_IMAGE}:${NEXUS_WEB_TAG}``) is named by its release."""
+    return [
+        image
+        for image in re.findall(r"(?m)^\s*image:\s*(\S+)", compose_text)
+        if not image.startswith("${") and "@sha256:" not in image
+    ]
+
+
 def outdated_stack(compose_text: str) -> list[str]:
     """What a project's docker-compose.yml lacks that this CLI's config and
     .env rely on: one line per missing piece, empty when it is current."""
@@ -693,6 +720,8 @@ def outdated_stack(compose_text: str) -> list[str]:
         and "DOCKER_GUARD_HUBS" not in compose_text
     ):
         missing.append("coding workspaces share one network")
+    if _unpinned_images(compose_text):
+        missing.append("the stack pulls images by tags that move (no digest)")
     if "\n  headscale:\n" in compose_text and "acl.hujson" not in compose_text:
         missing.append("headscale has no ACL policy mounted")
     if "\n  abi:\n" in compose_text:
@@ -826,6 +855,8 @@ def setup_local_deploy(
 
     template_values = {
         **DEFAULT_ENV_VALUES,
+        # The third-party images, by version and digest.
+        "IMAGES": stack_images(),
         **generated_hosts,
         "NEXUS_API_URL": nexus_api_url,
         "INCLUDE_HEADSCALE": include_headscale,
@@ -906,6 +937,7 @@ def setup_local_deploy(
             continue
         _ensure_env_var(local_env_target_path, key, value)
 
+    _pin_nexus_web_tag(local_env_target_path)
     _ensure_env_var(local_env_target_path, "PUBLIC_WEB_HOST", public_web_host)
     _ensure_env_var(local_env_target_path, "PUBLIC_API_HOST", public_api_host)
     if include_headscale:

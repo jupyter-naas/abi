@@ -124,8 +124,7 @@ services:
       - abi-network
 
   caddy:
-    image: caddy:2-alpine
-    pull_policy: always
+    image: caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
     restart: unless-stopped
     # This machine only: behind it, nexus-web is `next dev` (the development
     # server, its source and error overlays) and abi mounts the checkout.
@@ -203,8 +202,7 @@ services:
   # Stores agent conversation history, checkpoints, and persistent memory
   # Used by LangGraph for agent state management and memory retrieval
   postgres:
-    image: postgres:17-alpine  # Latest stable PostgreSQL
-    pull_policy: always
+    image: postgres:17.12-alpine@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73
     restart: unless-stopped
     environment:
       POSTGRES_USER: ${POSTGRES_USER}
@@ -229,15 +227,13 @@ services:
   # Stores structured knowledge as RDF triples for semantic reasoning
   # TDB2 provides transactional storage with SPARQL query/update endpoints
   fuseki:
-    # Staying on stain/jena-fuseki (the older community image) for now — this is
-    # only about making the *current* store reliable. Apache does NOT publish a
-    # prebuilt Fuseki image on Docker Hub (the official path is the build-your-own
-    # jena-fuseki-docker kit), so moving off this is a real migration (build an
-    # image + back up + dump-and-reload the TDB2 data), tracked separately.
-    # `pull_policy: always` dropped on purpose: a boot now uses the locally cached
-    # image instead of requiring a registry pull every start (one less thing that
-    # can fail a restart). Re-add it if you'd rather always re-pull.
-    image: stain/jena-fuseki:latest
+    # Apache Fuseki 5.6.0 on the pinned stain/jena-fuseki base, built from
+    # .deploy/docker/fuseki (the files of the CLI's local template): the stain
+    # image alone is Fuseki 5.1.0, which leaks a TDB2 read lock per query. The
+    # image keeps stain's layout, so an existing fuseki_data volume is used as
+    # is. No `image:`: next to `build:`, Compose would pull that name.
+    build:
+      context: ./.deploy/docker/fuseki
     restart: unless-stopped
     ports:
       - 127.0.0.1:3030:3030
@@ -391,8 +387,7 @@ services:
   minio:
     # MinIO stopped publishing public images (quay.io/minio, minio/* on Docker Hub).
     # pgsty/minio is a community fork built from MinIO source, drop-in compatible.
-    image: pgsty/minio:RELEASE.2026-08-04T00-00-00Z
-    pull_policy: always
+    image: pgsty/minio:RELEASE.2026-08-04T00-00-00Z@sha256:b6bfe7239bfc83fb90d31612d9704d86039dd714f7904b3f1ad68f211e602372
     restart: unless-stopped
     command: server /data --console-address :9001
     environment:
@@ -413,8 +408,7 @@ services:
 
   # mc container to initialize the bucket on startup
   minio-init:
-    image: pgsty/mc:RELEASE.2026-09-16T00-00-00Z
-    pull_policy: always
+    image: pgsty/mc:RELEASE.2026-09-16T00-00-00Z@sha256:cfc83108c3abb371f8fb84d99c1fdc88f8c237e022409b0081fb7c0a3be634dd
     depends_on:
       minio:
         condition: service_healthy
@@ -434,8 +428,7 @@ services:
   # Behind the `legacy` profile: `abi stack start --legacy`.
   rabbitmq:
     profiles: ["legacy"]
-    image: rabbitmq:3-management
-    pull_policy: always
+    image: rabbitmq:3.13.7-management@sha256:e582c0bc7766f3342496d8485efb5a1df782b5ce3886ad017e2eaae442311f69
     restart: unless-stopped
     # Pin the node name (rabbit@rabbitmq). Without a stable hostname RabbitMQ
     # derives its Mnesia dir from the random container id, so durable queues are
@@ -468,8 +461,7 @@ services:
   # nothing else:
   #   docker compose exec nats wget -qO- http://nats-monitor:8222/connz
   nats:
-    image: nats:2.14.7-alpine
-    pull_policy: always
+    image: nats:2.14.7-alpine@sha256:4063edae0717ba5f7501bfde75f97fd9b57f5b93597b92c70b6a6fbbf6a74e06
     restart: unless-stopped
     environment:
       # The broker's static users and its auth callout's trusted key (nats.conf).
@@ -509,8 +501,7 @@ services:
   # Redis - In-memory Cache / Message Broker
   # -----------------------------------------------------------------------------
   redis:
-    image: redis:7-alpine
-    pull_policy: always
+    image: redis:7.4.12-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
     restart: unless-stopped
     environment:
       - REDIS_PASSWORD=${REDIS_PASSWORD:-}
@@ -539,8 +530,7 @@ services:
   # Service Portal - Single-page navigation for all HTTP UIs
   # -----------------------------------------------------------------------------
   service-portal:
-    image: nginx:alpine
-    pull_policy: always
+    image: nginx:1.31.10-alpine@sha256:7fc0fb4af7bf006aeb31aea88069976060f8f0a0a86b667126742cc17f4e31ae
     restart: unless-stopped
     ports:
       - 127.0.0.1:8080:80  # Service portal - http://localhost:8080
@@ -566,8 +556,7 @@ services:
   # Caddy does not route to it: it answers on 127.0.0.1:${HEADSCALE_SERVER_PORT}.
   headscale:
     profiles: ["headscale"]
-    image: docker.io/headscale/headscale:stable
-    pull_policy: always
+    image: docker.io/headscale/headscale:0.29.8@sha256:f549a444481d7ab0ad8b506a7ee43cadb00001a20fbaec34b56f8ccb136735e0
     restart: unless-stopped
     command: ["serve"]
     ports:
@@ -595,8 +584,7 @@ services:
 # Named volumes for persistent data storage across container restarts
 
   qdrant:
-    image: qdrant/qdrant:latest
-    pull_policy: always
+    image: qdrant/qdrant:v1.20.2@sha256:d277592721d2e3b73f9b797b53cf05e6a5bb2134f6d13fdbda4ca51782afbcac
     restart: unless-stopped
     ports:
       - 127.0.0.1:6333:6333

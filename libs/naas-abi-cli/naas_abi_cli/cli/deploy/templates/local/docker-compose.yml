@@ -157,7 +157,6 @@ x-abi-template: &abi_template
 services:
   nexus-web:
     image: ${NEXUS_WEB_IMAGE}:${NEXUS_WEB_TAG}
-    pull_policy: always
     restart: unless-stopped
     ports:
       - 127.0.0.1:${NEXUS_WEB_PORT}:3000
@@ -175,8 +174,7 @@ services:
       - abi-network
 
   caddy:
-    image: caddy:2-alpine
-    pull_policy: always
+    image: {{ IMAGES.caddy }}
     restart: unless-stopped
     ports:
       - 80:80
@@ -250,8 +248,7 @@ services:
   # Stores agent conversation history, checkpoints, and persistent memory
   # Used by LangGraph for agent state management and memory retrieval
   postgres:
-    image: postgres:17-alpine  # Latest stable PostgreSQL
-    pull_policy: always
+    image: {{ IMAGES.postgres }}
     restart: unless-stopped
     environment:
       POSTGRES_USER: ${POSTGRES_USER}
@@ -393,8 +390,7 @@ services:
   # NOTE: "$$" is how docker-compose escapes a literal "$" so the shell (not
   # compose) expands the variable and the "/$/compact" admin path is preserved.
   fuseki-compact:
-    image: curlimages/curl:latest
-    pull_policy: always
+    image: {{ IMAGES.curl }}
     restart: unless-stopped
     depends_on:
       - fuseki
@@ -472,8 +468,7 @@ services:
   minio:
     # MinIO stopped publishing public images (quay.io/minio, minio/* on Docker Hub).
     # pgsty/minio is a community fork built from MinIO source, drop-in compatible.
-    image: pgsty/minio:RELEASE.2026-08-04T00-00-00Z
-    pull_policy: always
+    image: {{ IMAGES.minio }}
     restart: unless-stopped
     command: server /data --console-address :9001
     environment:
@@ -494,8 +489,7 @@ services:
 
   # mc container to initialize the bucket on startup
   minio-init:
-    image: pgsty/mc:RELEASE.2026-09-16T00-00-00Z
-    pull_policy: always
+    image: {{ IMAGES.mc }}
     depends_on:
       minio:
         condition: service_healthy
@@ -519,8 +513,7 @@ services:
 {% if NATS %}
     profiles: ["rabbitmq"]
 {% endif %}
-    image: rabbitmq:3-management
-    pull_policy: always
+    image: {{ IMAGES.rabbitmq }}
     restart: unless-stopped
     ports:
       - 127.0.0.1:5672:5672   # AMQP
@@ -554,8 +547,7 @@ services:
   nats:
     profiles: ["nats"]
 {% endif %}
-    image: nats:2.14.7-alpine
-    pull_policy: always
+    image: {{ IMAGES.nats }}
     restart: unless-stopped
     environment:
       # The broker's static users and its auth callout's trusted key (nats.conf).
@@ -645,8 +637,7 @@ services:
   # Redis - In-memory Cache / Message Broker
   # -----------------------------------------------------------------------------
   redis:
-    image: redis:7-alpine
-    pull_policy: always
+    image: {{ IMAGES.redis }}
     restart: unless-stopped
     environment:
       - REDIS_PASSWORD=${REDIS_PASSWORD:-}
@@ -675,8 +666,7 @@ services:
   # Service Portal - Single-page navigation for all HTTP UIs
   # -----------------------------------------------------------------------------
   service-portal:
-    image: nginx:alpine
-    pull_policy: always
+    image: {{ IMAGES.nginx }}
     restart: unless-stopped
     ports:
       - 127.0.0.1:8080:80  # Service portal - http://localhost:8080
@@ -699,8 +689,7 @@ services:
   # Docker API limited to what that needs; it runs as its own user. It starts
   # once coder-owner made its owner.
   coder:
-    image: ghcr.io/coder/coder:v2.34.1
-    pull_policy: always
+    image: {{ IMAGES.coder }}
     restart: unless-stopped
     depends_on:
       postgres:
@@ -745,8 +734,7 @@ services:
   # ran as root before). Coder starts only once it succeeded.
   # ---------------------------------------------------------------------------
   coder-owner:
-    image: ghcr.io/coder/coder:v2.34.1
-    pull_policy: always
+    image: {{ IMAGES.coder }}
     restart: "no"
     user: "0:0"
     depends_on:
@@ -802,7 +790,7 @@ services:
   # join under their names there: no workspace reaches another's ports.
   # ---------------------------------------------------------------------------
   coder-docker:
-    image: python:3.13-alpine@sha256:9ef1a599f863231c3d91e941389bfdc4a2d6070557243d54df1a4e57015b960e
+    image: {{ IMAGES.python_alpine }}
     restart: unless-stopped
     command: ["python", "/guard.py"]
     environment:
@@ -832,8 +820,7 @@ services:
   # internally at git.${PUBLIC_WEB_HOST}. Uses the shared Postgres `forgejo` DB
   # (created by initdb/004-create-forgejo-db.sql).
   forgejo:
-    image: codeberg.org/forgejo/forgejo:9
-    pull_policy: always
+    image: {{ IMAGES.forgejo }}
     restart: unless-stopped
     depends_on:
       postgres:
@@ -863,7 +850,7 @@ services:
   # host's socket; they run on the `ci` network (Forgejo only), without a
   # Docker socket of their own (act-runner-config.yaml).
   act-runner:
-    image: gitea/act_runner:0.6.1@sha256:b5c35d6bdbb9bb25e531230bfc7cc663cb751406cbec90a2a891b85fea54de86
+    image: {{ IMAGES.act_runner }}
     restart: unless-stopped
     depends_on:
       coding-init:
@@ -892,7 +879,7 @@ services:
   # in reach.
   # ---------------------------------------------------------------------------
   ci-docker:
-    image: python:3.13-alpine@sha256:9ef1a599f863231c3d91e941389bfdc4a2d6070557243d54df1a4e57015b960e
+    image: {{ IMAGES.python_alpine }}
     restart: unless-stopped
     command: ["python", "/guard.py"]
     environment:
@@ -924,7 +911,7 @@ services:
   # secret. Uses the docker socket to run Forgejo's CLI as the `git` user inside
   # the forgejo container, and curls the Coder API. abi + act-runner wait for it.
   coding-init:
-    image: docker:cli
+    image: {{ IMAGES.docker_cli }}
     restart: "no"
     depends_on:
       postgres:
@@ -956,8 +943,7 @@ services:
   # Headscale - Self-hosted Tailscale control server
   # -----------------------------------------------------------------------------
   headscale:
-    image: docker.io/headscale/headscale:stable
-    pull_policy: always
+    image: {{ IMAGES.headscale }}
     restart: unless-stopped
     command: ["serve"]
     ports:
@@ -985,8 +971,7 @@ services:
 # Named volumes for persistent data storage across container restarts
 
   qdrant:
-    image: qdrant/qdrant:latest
-    pull_policy: always
+    image: {{ IMAGES.qdrant }}
     restart: unless-stopped
     ports:
       - 127.0.0.1:6333:6333

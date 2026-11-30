@@ -62,12 +62,23 @@ updates:
       actions-minor-and-patch:
         update-types: [minor, patch]
 
+  # Every Dockerfile pins its images by version and digest
+  # (libs/naas-abi-cli/naas_abi_cli/cli/deploy/supply_chain_test.py fails on a
+  # directory missing here). Dependabot reads `FROM` lines only: an image a
+  # Dockerfile copies from is a stage of its own (`FROM <image> AS uv`).
   - package-ecosystem: docker
     directories:
+      - /.deploy/docker/fuseki
       - /.deploy/docker/images
       - /docker/images
       - /libs/naas-abi/naas_abi/apps/nexus
       - /libs/naas-abi-idp
+      - /libs/naas-abi-core/naas_abi_core/apps/mcp
+      - /libs/naas-abi-cli/naas_abi_cli/cli/deploy/templates/local/docker/fuseki
+      - /libs/naas-abi-cli/naas_abi_cli/cli/deploy/templates/local/docker/images
+      - /libs/naas-abi-cli/naas_abi_cli/cli/new/templates/project
+      - /libs/naas-abi-cli/naas_abi_cli/cli/new/templates/remote_module/in_project
+      - /libs/naas-abi-cli/naas_abi_cli/cli/new/templates/remote_module/standalone
     schedule:
       interval: weekly
     cooldown:
@@ -99,3 +110,31 @@ updates:
           - ">= 29, < 30"
           - ">= 31, < 32"
           - ">= 33, < 34"
+
+  # The images the Compose files pull, by version and digest. Dependabot loads
+  # each compose file as YAML, so the CLI's stack templates (Jinja) are not
+  # listed: they take their images from templates/images/docker-compose.yml.
+  - package-ecosystem: docker-compose
+    directories:
+      - /
+      - /libs/naas-abi/naas_abi/apps/nexus
+      - /libs/naas-abi-cli/naas_abi_cli/cli/deploy/templates/images
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 5
+    groups:
+      compose-minor-and-patch:
+        update-types: [minor, patch]
+        # As for the Dockerfiles: a Python or Ubuntu release comes alone.
+        exclude-patterns: [python, ubuntu]
+    ignore:
+      # A major release of a data service reads its volume only after a
+      # dump and restore (Postgres) or a migration: never a pull request.
+      - dependency-name: postgres
+        update-types: [version-update:semver-major]
+      - dependency-name: redis
+        update-types: [version-update:semver-major]
+      - dependency-name: rabbitmq
+        update-types: [version-update:semver-major]

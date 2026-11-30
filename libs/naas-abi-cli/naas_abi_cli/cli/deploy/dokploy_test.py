@@ -25,6 +25,7 @@ from naas_abi_cli.cli.deploy.dokploy import (
     DokployDeployError,
     setup_dokploy_deploy,
 )
+from naas_abi_cli.cli.deploy.images import nexus_web_tag
 from naas_abi_cli.cli.deploy.local import setup_local_deploy
 
 # The secret block `abi new project` writes into config.local.yaml.
@@ -289,7 +290,9 @@ def test_abi_is_built_from_the_project_dockerfile_without_a_source_mount(
     assert "abi" in built
     # The built-in identity provider is an SDK module with an image of its own.
     assert ("idp" in built) is nats
-    for name in set(built) - {"idp"}:
+    # Fuseki is built from its pinned base, as in the local stack.
+    assert services["fuseki"]["build"] == {"context": "./.deploy/docker/fuseki"}
+    for name in set(built) - {"idp", "fuseki"}:
         service = services[name]
         assert service["build"] == {"context": ".", "dockerfile": "Dockerfile"}
         for volume in service.get("volumes", []):
@@ -375,7 +378,7 @@ def test_regenerate_replaces_the_secrets_and_keeps_everything_else(
     _deploy(project)
     first = _env(project)
     text = (project / ENV_FILE).read_text(encoding="utf-8")
-    text = text.replace("NEXUS_WEB_TAG=latest", "NEXUS_WEB_TAG=v2")
+    text = text.replace(f"NEXUS_WEB_TAG={nexus_web_tag()}", "NEXUS_WEB_TAG=v2")
     (project / ENV_FILE).write_text(text + "MY_KEY=kept\n", encoding="utf-8")
 
     # No --domain: the hosts come from the file, nothing is asked.

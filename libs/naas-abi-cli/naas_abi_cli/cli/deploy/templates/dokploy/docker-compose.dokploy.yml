@@ -47,6 +47,7 @@ x-abi-template: &abi_template
     # network itself is never trusted.
     - FORWARDED_ALLOW_IPS=${FORWARDED_ALLOW_IPS:-127.0.0.1,::1,dokploy-traefik}
     - PYTHONPATH=/app
+    - HF_HOME=/var/cache/huggingface
     - POSTGRES_URL=postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:${POSTGRES_PORT}/${POSTGRES_DB}
     - VECTOR_STORE_ADAPTER=qdrant
     - QDRANT_HOST=qdrant
@@ -58,7 +59,9 @@ x-abi-template: &abi_template
     - CODING_GIT_PUBLIC_BASE=https://git.${PUBLIC_WEB_HOST}
 {% endif %}
   volumes:
-    - huggingface_cache:/root/.cache/huggingface  # Docling / HF model weights
+    # Docling / HF model weights (HF_HOME): a path of the image, not root's
+    # home, as the engine runs as `abi`.
+    - huggingface_cache:/var/cache/huggingface
     # The writable dotenv secret file (config.dokploy.yaml): what the engine
     # stores at runtime outlives a redeploy.
     - abi_secrets:{{ SECRETS_DIR }}
@@ -68,6 +71,9 @@ x-abi-template: &abi_template
     - coding_secrets:{{ CODING_SECRETS_DIR }}:ro
 {% endif %}
   depends_on:
+    # The engine's volumes are its user's before it starts.
+    abi-volumes:
+      condition: service_completed_successfully
     postgres:
       condition: service_healthy
 {% if NATS %}
@@ -101,7 +107,6 @@ x-abi-template: &abi_template
 services:
   nexus-web:
     image: ${NEXUS_WEB_IMAGE}:${NEXUS_WEB_TAG}
-    pull_policy: always
     restart: unless-stopped
     environment:
       - NODE_ENV=production
@@ -137,6 +142,25 @@ services:
         aliases:
           - ${ABI_STACK_NAME}-nexus-web
       dokploy-network: {}
+
+  # -----------------------------------------------------------------------------
+  # abi-volumes - the engine's volumes, given to its user (one-shot)
+  # -----------------------------------------------------------------------------
+  # The project Dockerfile runs the engine as `abi` (uid 10001), not root. A
+  # volume an older stack made, when the engine ran as root, is root's: this
+  # gives the engine's volumes to that user before it starts. No network.
+  abi-volumes:
+    image: {{ IMAGES.python_alpine }}
+    user: "0:0"
+    network_mode: none
+    restart: "no"
+    command: ["chown", "-R", "10001:10001", "/volumes"]
+    volumes:
+      - abi_secrets:/volumes/secrets
+      - huggingface_cache:/volumes/huggingface
+{% if not NATS %}
+      - dagster_home:/volumes/dagster
+{% endif %}
 
   # -----------------------------------------------------------------------------
   # ABI Main Service - engine, REST API and Nexus API
@@ -202,8 +226,7 @@ services:
 
   # -----------------------------------------------------------------------------
   postgres:
-    image: postgres:17-alpine
-    pull_policy: always
+    image: {{ IMAGES.postgres }}
     restart: unless-stopped
     environment:
       POSTGRES_USER: ${POSTGRES_USER}
@@ -224,7 +247,13 @@ services:
   # Apache Jena Fuseki (TDB2) - knowledge graph (RDF/SPARQL)
   # -----------------------------------------------------------------------------
   fuseki:
-    image: stain/jena-fuseki:latest
+    # Apache Fuseki 5.6.0 on the pinned stain/jena-fuseki base, built from
+    # .deploy/docker/fuseki (rendered by `abi deploy dokploy`, as the local
+    # stack's): the stain image alone is Fuseki 5.1.0. No `image:`: next to
+    # `build:`, Compose would pull that name instead of building.
+    build:
+      context: ./.deploy/docker/fuseki
+    pull_policy: build
     restart: unless-stopped
     volumes:
       - fuseki_data:/fuseki
@@ -309,8 +338,7 @@ services:
 
   # Periodic TDB2 compaction (deleteOld=true) to reclaim disk.
   fuseki-compact:
-    image: curlimages/curl:latest
-    pull_policy: always
+    image: {{ IMAGES.curl }}
     restart: unless-stopped
     depends_on:
       - fuseki
@@ -350,6 +378,7 @@ services:
     environment:
       - ENV=dokploy
       - PYTHONPATH=/app
+      - HF_HOME=/var/cache/huggingface
       - DAGSTER_HOME=/app/.dagster
       - AWS_ACCESS_KEY_ID=${MINIO_ROOT_USER}
       - AWS_SECRET_ACCESS_KEY=${MINIO_ROOT_PASSWORD}
@@ -366,6 +395,8 @@ services:
       - '{{ SECRETS_SETUP }} && exec uv run --no-dev dagster dev --host 0.0.0.0 --port 3001 -m naas_abi_core.apps.dagster.dagster'
 {% if INCLUDE_CODING %}
     depends_on:
+      abi-volumes:
+        condition: service_completed_successfully
       coding-init:
         condition: service_completed_successfully
 {% endif %}
@@ -379,8 +410,7 @@ services:
   minio:
     # MinIO stopped publishing public images (quay.io/minio, minio/* on Docker Hub).
     # pgsty/minio is a community fork built from MinIO source, drop-in compatible.
-    image: pgsty/minio:RELEASE.2026-08-04T00-00-00Z
-    pull_policy: always
+    image: {{ IMAGES.minio }}
     restart: unless-stopped
     command: server /data --console-address :9001
     environment:
@@ -397,8 +427,7 @@ services:
       - abi-network
 
   minio-init:
-    image: pgsty/mc:RELEASE.2026-09-16T00-00-00Z
-    pull_policy: always
+    image: {{ IMAGES.mc }}
     depends_on:
       minio:
         condition: service_healthy
@@ -416,8 +445,7 @@ services:
   # NATS - module fabric (JetStream: bus, RPC, jobs, discovery). Internal only.
   # -----------------------------------------------------------------------------
   nats:
-    image: nats:2.14.7-alpine
-    pull_policy: always
+    image: {{ IMAGES.nats }}
     restart: unless-stopped
     environment:
       # The broker's static users and its auth callout's trusted key (nats.conf).
@@ -497,8 +525,7 @@ services:
   # RabbitMQ - message bus (AMQP). Internal only.
   # -----------------------------------------------------------------------------
   rabbitmq:
-    image: rabbitmq:3-management
-    pull_policy: always
+    image: {{ IMAGES.rabbitmq }}
     restart: unless-stopped
     environment:
       RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER}
@@ -516,8 +543,7 @@ services:
 {% endif %}
 
   redis:
-    image: redis:7-alpine
-    pull_policy: always
+    image: {{ IMAGES.redis }}
     restart: unless-stopped
     environment:
       - REDIS_PASSWORD=${REDIS_PASSWORD:-}
@@ -541,8 +567,7 @@ services:
       - abi-network
 
   qdrant:
-    image: qdrant/qdrant:latest
-    pull_policy: always
+    image: {{ IMAGES.qdrant }}
     restart: unless-stopped
     volumes:
       - qdrant_storage:/qdrant/storage
@@ -571,8 +596,7 @@ services:
   # containers through the Docker socket, on the fixed-name abi network.
   # ---------------------------------------------------------------------------
   coder:
-    image: ghcr.io/coder/coder:v2.34.1
-    pull_policy: always
+    image: {{ IMAGES.coder }}
     restart: unless-stopped
     # Runs as its own user, with coder-docker as its Docker API, once
     # coder-owner made its owner.
@@ -638,8 +662,7 @@ services:
   # ran as root before). Coder starts only once it succeeded.
   # ---------------------------------------------------------------------------
   coder-owner:
-    image: ghcr.io/coder/coder:v2.34.1
-    pull_policy: always
+    image: {{ IMAGES.coder }}
     restart: "no"
     user: "0:0"
     depends_on:
@@ -696,7 +719,7 @@ services:
   # workspace reaches another's ports.
   # ---------------------------------------------------------------------------
   coder-docker:
-    image: python:3.13-alpine@sha256:9ef1a599f863231c3d91e941389bfdc4a2d6070557243d54df1a4e57015b960e
+    image: {{ IMAGES.python_alpine }}
     restart: unless-stopped
     command: ["python", "/guard.py"]
     environment:
@@ -722,8 +745,7 @@ services:
   # Forgejo - git host + in-app code review backend, at git.<web host>.
   # ---------------------------------------------------------------------------
   forgejo:
-    image: codeberg.org/forgejo/forgejo:9
-    pull_policy: always
+    image: {{ IMAGES.forgejo }}
     restart: unless-stopped
     depends_on:
       postgres:
@@ -764,7 +786,7 @@ services:
   # never get a Docker socket. The runner starts them through ci-docker, never
   # the host's socket: on Dokploy, the host runs every app of the server.
   act-runner:
-    image: gitea/act_runner:0.6.1@sha256:b5c35d6bdbb9bb25e531230bfc7cc663cb751406cbec90a2a891b85fea54de86
+    image: {{ IMAGES.act_runner }}
     restart: unless-stopped
     depends_on:
       coding-init:
@@ -792,7 +814,7 @@ services:
   # runs unprivileged on the ci network only, its tool cache its own; builds
   # are tagged act-*, and nothing else on the server is in reach.
   ci-docker:
-    image: python:3.13-alpine@sha256:9ef1a599f863231c3d91e941389bfdc4a2d6070557243d54df1a4e57015b960e
+    image: {{ IMAGES.python_alpine }}
     restart: unless-stopped
     command: ["python", "/guard.py"]
     environment:
@@ -824,7 +846,7 @@ services:
   # missing, which fails the deploy: its logs say why, a redeploy retries.
   # ---------------------------------------------------------------------------
   coding-init:
-    image: docker:cli
+    image: {{ IMAGES.docker_cli }}
     restart: "no"
     depends_on:
       postgres:

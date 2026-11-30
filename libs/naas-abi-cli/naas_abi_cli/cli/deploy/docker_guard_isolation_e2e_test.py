@@ -37,10 +37,12 @@ from typing import Any
 
 import pytest
 
+from naas_abi_cli.cli.deploy.images import stack_images
+
 TEMPLATES = Path(__file__).resolve().parent / "templates"
 GUARD = TEMPLATES / "coding/docker/docker-guard/guard.py"
-COMPOSE = (TEMPLATES / "local/docker-compose.yml").read_text(encoding="utf-8")
-GUARD_IMAGE = re.search(r"image: (python:3\S+)", COMPOSE).group(1)  # type: ignore[union-attr]
+# The image the templates pin (templates/images/docker-compose.yml).
+GUARD_IMAGE = stack_images()["python_alpine"]
 LABEL = "org.naas.abi.docker-guard"
 HUB_PORTS = {"coder": 7080, "forgejo": 3000, "abi": 9879}
 
