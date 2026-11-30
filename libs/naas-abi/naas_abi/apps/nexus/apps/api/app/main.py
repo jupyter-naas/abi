@@ -730,20 +730,7 @@ async def _startup(app: FastAPI) -> None:
     # may have changed users, workspaces and organizations).
     await asyncio.to_thread(_invalidate_settings_cache)
 
-    # Tasks copy the context they are created in: Nexus's own housekeeping.
-    with as_service_account("api"):
-        # After seeds, so seeded users/workspaces are in the graph on first boot.
-        asyncio.create_task(_sync_identity_graph())
-        # After seeds too: users and workspaces created before the drive writers get theirs.
-        asyncio.create_task(_backfill_drives())
-        # After seeds and the moves: pending invitations become invited people.
-        asyncio.create_task(_migrate_pending_invitations())
-        # The access move's report: who gains and loses what, compared from IAM as
-        # it was before the move, while the API serves.
-        asyncio.create_task(_complete_access_report())
-        # Forgejo's git tokens never expire on their own: the expired ones of
-        # every forge user are revoked each hour (coding_environment forge_access).
-        asyncio.create_task(_sweep_git_tokens())
+    _start_housekeeping()
 
     try:
         start_chat_ingestion_consumer(app)
@@ -854,13 +841,36 @@ async def _shutdown(app: FastAPI) -> None:
     stop_analytics_jobs()
 
 
-@asynccontextmanager
 async def _sweep_git_tokens() -> None:
     from naas_abi.apps.nexus.apps.api.app.services.coding_environment import forge_access
 
     await forge_access.sweep_forever()
 
 
+def _start_housekeeping() -> list[asyncio.Task[None]]:
+    """Nexus's own housekeeping, in the background of the running loop (tasks
+    copy the context they are created in: ``api``'s)."""
+    from naas_abi_core.engine.call_context import as_service_account
+
+    with as_service_account("api"):
+        return [
+            # After seeds, so seeded users/workspaces are in the graph on first boot.
+            asyncio.create_task(_sync_identity_graph()),
+            # After seeds too: users and workspaces created before the drive
+            # writers get theirs.
+            asyncio.create_task(_backfill_drives()),
+            # After seeds and the moves: pending invitations become invited people.
+            asyncio.create_task(_migrate_pending_invitations()),
+            # The access move's report: who gains and loses what, compared from IAM
+            # as it was before the move, while the API serves.
+            asyncio.create_task(_complete_access_report()),
+            # Forgejo's git tokens never expire on their own: the expired ones of
+            # every forge user are revoked each hour (coding_environment forge_access).
+            asyncio.create_task(_sweep_git_tokens()),
+        ]
+
+
+@asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     """Application lifespan handler."""
     await _startup(app)
