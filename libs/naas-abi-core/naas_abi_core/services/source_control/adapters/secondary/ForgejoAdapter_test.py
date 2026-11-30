@@ -1057,7 +1057,9 @@ class PasswordForge:
         import re
         import time as _time
 
-        self.calls.append({"method": method, "url": url, "headers": headers, "json": json})
+        self.calls.append(
+            {"method": method, "url": url, "headers": headers, "json": json}
+        )
         path = url.split("/api/v1", 1)[1]
         if method == "GET" and path.startswith("/admin/users?"):
             page = int(re.search(r"page=(\d+)", path).group(1))
@@ -1073,9 +1075,13 @@ class PasswordForge:
             user = m.group(1)
             _time.sleep(self.delay)
             auth = (headers or {}).get("Authorization", "")
-            given = base64.b64decode(auth.removeprefix("Basic ")).decode().split(":", 1)[1]
+            given = (
+                base64.b64decode(auth.removeprefix("Basic ")).decode().split(":", 1)[1]
+            )
             if given != self.passwords.get(user):
-                return FakeResponse(401, {"message": "user does not exist [uid: 0]"}, "unauthorized")
+                return FakeResponse(
+                    401, {"message": "user does not exist [uid: 0]"}, "unauthorized"
+                )
             if method == "GET":
                 return FakeResponse(200, list(self.tokens.get(user, [])))
             if method == "POST":
@@ -1094,7 +1100,9 @@ class PasswordForge:
                 return FakeResponse(204)
         m = re.fullmatch(r"/users/([^/?]+)", path)
         if method == "GET" and m:
-            return FakeResponse(200, {"login": m.group(1), "login_name": f"p-{m.group(1)}"})
+            return FakeResponse(
+                200, {"login": m.group(1), "login_name": f"p-{m.group(1)}"}
+            )
         return FakeResponse(404, {"message": "not found"}, "not found")
 
 
@@ -1123,7 +1131,11 @@ def test_a_mint_refused_once_by_another_process_reset_is_tried_again() -> None:
     state = {"stolen": False}
 
     def request(method, url, headers=None, json=None, timeout=None):
-        if method == "POST" and url.endswith("/users/alice/tokens") and not state["stolen"]:
+        if (
+            method == "POST"
+            and url.endswith("/users/alice/tokens")
+            and not state["stolen"]
+        ):
             state["stolen"] = True
             forge.passwords["alice"] = "someone-elses"
         return real(method, url, headers=headers, json=json, timeout=timeout)

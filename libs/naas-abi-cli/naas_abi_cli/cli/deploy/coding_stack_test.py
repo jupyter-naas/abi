@@ -682,3 +682,63 @@ def test_the_bootstrap_renews_a_coder_token_near_its_end_or_of_the_older_lifetim
 
 def test_the_bootstrap_renews_a_coder_token_coder_refuses(tmp_path: Path) -> None:
     assert _coder_token_check(tmp_path, None) != 0
+
+
+@pytest.mark.parametrize("stack", ["local", "dokploy"])
+def test_a_service_keeps_the_stored_coder_token_renewed(
+    stacks: dict, stack: str
+) -> None:
+    """abi reads the Coder admin token at its start, and coding-init runs once:
+    `coding-token-renew` mints a new one before the stored one ends, so an abi
+    that restarts on its own after 30 days reads a token Coder takes."""
+    services = stacks[stack]["services"]
+    renew = services["coding-token-renew"]
+    assert renew["restart"] == "unless-stopped"
+    env = _environment(renew)
+    assert env["CODING_RENEW_LOOP"] == "1"
+    assert env["CODER_ADMIN_PASSWORD"]
+    assert not any(HOST_SOCKET in str(v) for v in renew.get("volumes") or [])
+    init = services["coding-init"]
+    assert renew["entrypoint"] == init["entrypoint"]
+
+
+def test_the_renewal_loop_writes_a_new_token_where_abi_reads_it(tmp_path: Path) -> None:
+    """The bootstrap in its loop mode, against a Coder that refuses the stored
+    token: one renewal, written to the env file, then the loop sleeps."""
+    stub = tmp_path / "bin"
+    stub.mkdir()
+    (stub / "curl").write_text(
+        "#!/bin/sh\n"
+        'case "$*" in\n'
+        "  *buildinfo*) echo '{}' ;;\n"
+        '  *users/login*) echo \'{"session_token":"sess"}\' ;;\n'
+        '  *keys/tokens*) echo \'{"key":"fresh0000-secret"}\' ;;\n'
+        "  *) exit 22 ;;\n"
+        "esac\n"
+    )
+    (stub / "sleep").write_text("#!/bin/sh\nexit 1\n")
+    docker_calls = tmp_path / "docker-calls"
+    (stub / "docker").write_text(f'#!/bin/sh\necho "$*" >> {docker_calls}\nexit 1\n')
+    for tool in ("curl", "sleep", "docker"):
+        (stub / tool).chmod(0o755)
+    env_file = tmp_path / "secrets.env"
+    env_file.write_text("CODER_ADMIN_TOKEN=stale00000-old\n")
+    env = {
+        "PATH": f"{stub}:{os.environ['PATH']}",
+        "CODING_RENEW_LOOP": "1",
+        "CODING_SECRETS_FILE": str(env_file),
+        "CODER_ADMIN_EMAIL": "a@example.com",
+        "CODER_ADMIN_PASSWORD": "p",
+    }
+    result = subprocess.run(
+        ["sh", str(BOOTSTRAP)],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+    )
+    assert "CODER_ADMIN_TOKEN=fresh0000-secret" in env_file.read_text()
+    # The renewal alone: no Docker, no Forgejo, no template push.
+    assert not docker_calls.exists()
+    assert "Forgejo" not in result.stdout and "template" not in result.stdout

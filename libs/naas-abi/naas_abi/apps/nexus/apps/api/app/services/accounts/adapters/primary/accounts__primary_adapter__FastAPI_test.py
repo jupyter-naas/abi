@@ -869,3 +869,22 @@ async def test_a_superadmin_change_made_before_a_failed_rename_is_answered(api, 
         body = answer.json()
         assert body["is_superadmin"] is True
         assert "the name is not changed" in body["warning"]
+
+
+@pytest.mark.asyncio
+async def test_deactivating_and_deleting_end_what_follows_the_persons_access(
+    api, team, monkeypatch
+):
+    """The forge's collaborations and git tokens (coding_environment
+    ``forge_access``) end with the account: no mint of theirs comes again."""
+    from naas_abi.apps.nexus.apps.api.app.services.accounts import service as accounts
+
+    ended: list[str] = []
+    monkeypatch.setattr(accounts, "ACCESS_ENDED_FOLLOWERS", [ended.append])
+    async with api.as_("root") as http:
+        off = await http.post("/api/admin/users/member/deactivate")
+        assert off.status_code == 200, off.text
+        assert ended == [team.principal("member")]
+        gone = await http.delete("/api/admin/users/admin?confirm=admin@example.com")
+        assert gone.status_code == 200, gone.text
+    assert ended == [team.principal("member"), team.principal("admin")]

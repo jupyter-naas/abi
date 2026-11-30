@@ -1611,3 +1611,107 @@ def test_versions_from_commits_tracks_running_total_per_commit() -> None:
         "5": "0.2.0",
         "6": "0.2.1",
     }
+
+
+class _StoppedCoderWorkspace(_FakeLocalCoding):
+    """A Coder workspace of before the account rename (Cn5), stopped: Coder
+    names no sidecar (no runtime binding); the next build names the container
+    after the owner's new account."""
+
+    def __init__(self, name: str) -> None:
+        super().__init__()
+        self._name = name
+        self.phase = "stopped"
+        self.started: list[dict] = []
+
+    def _status(self):
+        from naas_abi_core.services.coding_environment.CodingEnvironmentPorts import (
+            WorkspaceStatus,
+        )
+
+        return WorkspaceStatus(id="env-coder-1", name=self._name, phase=self.phase, agent_ready=True)
+
+    def get_runtime_binding(self, *, workspace_id: str):
+        del workspace_id
+        return None
+
+    def get_status(self, *, workspace_id: str):
+        del workspace_id
+        return self._status()
+
+    def list_environments(self, *, user_id: str):
+        del user_id
+        return [self._status()]
+
+    def start(self, *, workspace_id: str, params=None):
+        del workspace_id
+        self.started.append(dict(params or {}))
+        self.phase = "running"
+        return self._status()
+
+    def stop(self, *, workspace_id: str):
+        del workspace_id
+        self.phase = "stopped"
+        return self._status()
+
+
+def test_a_runtime_of_before_the_account_rename_moves_to_its_new_sidecar(
+    monkeypatch, tmp_path
+) -> None:
+    import anyio
+    from naas_abi.apps.nexus.apps.api.app.models import CodingEnvironmentModel
+    from naas_abi.apps.nexus.apps.api.app.services.auth import credentials
+    from naas_abi.apps.nexus.apps.api.app.services.coding_environment.accounts import (
+        account_username,
+    )
+    from sqlalchemy import select
+    from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+    slug = "renamed-document"
+    name = documents_api._coder_workspace_name("ws-test", slug)
+    expected = f"http://coder-{account_username('user-1')}-{name.lower()}:8378"
+    db_url = f"sqlite+aiosqlite:///{tmp_path / 'nexus.db'}"
+
+    async def _scenario():
+        engine = create_async_engine(db_url)
+        async with engine.begin() as conn:
+            await conn.run_sync(CodingEnvironmentModel.__table__.create)
+        session = async_sessionmaker(engine, expire_on_commit=False)()
+        session.add(
+            CodingEnvironmentModel(
+                id="env-coder-1",
+                workspace_id="ws-test",
+                user_id="user-1",
+                repo_id="abi/monorepo",
+                label=documents_api._runtime_label("ws-test", slug),
+                sidecar_base=f"http://coder-test-admin-{name.lower()}:8378",
+                sidecar_secret="secret-of-the-sidecar",
+            )
+        )
+        await session.commit()
+        coding = _StoppedCoderWorkspace(name)
+        client = _sqlite_sections_client(monkeypatch, SourceControlService(InMemoryAdapter()), session)
+        monkeypatch.setattr(documents_api, "_get_coding_environment", lambda _r: coding)
+
+        def _call() -> None:
+            client.post(
+                "/documents/projects",
+                json={"workspace_id": "ws-test", "title": "Renamed", "slug": slug},
+            )
+            res = client.post(
+                f"/documents/projects/{slug}/runtime", params={"workspace_id": "ws-test"}
+            )
+            assert res.status_code == 200, res.text
+
+        await anyio.to_thread.run_sync(_call)
+        row = (await session.execute(select(CodingEnvironmentModel))).scalars().one()
+        base = row.sidecar_base
+        await session.close()
+        await engine.dispose()
+        return base, coding.started
+
+    base, started = anyio.run(_scenario)
+    assert base == expected
+    assert started and started[0]["sidecar_secret"] == "secret-of-the-sidecar"
+    found = anyio.run(credentials.bearer_credential, started[0]["abi_token"])
+    assert found is not None and found.resource == expected

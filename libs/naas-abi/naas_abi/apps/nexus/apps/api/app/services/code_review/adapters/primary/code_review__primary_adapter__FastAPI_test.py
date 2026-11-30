@@ -392,3 +392,57 @@ def test_an_author_cannot_merge_on_their_own_approval_alone(client: Client) -> N
     )
     resp = client.post("/proposal/merge", json=_body(number=number))
     assert resp.status_code == 422, resp.text
+
+
+# --- review round 1 ------------------------------------------------------------------
+
+
+def test_a_member_who_is_no_forge_collaborator_reviews_as_themself(client: Client) -> None:
+    """As the person, the forge sees only what it shares with them: the route
+    grants the write IAM allows before it acts."""
+    from naas_abi.apps.nexus.apps.api.app.services.coding_environment.accounts import (
+        account_username,
+    )
+
+    assert client.service.adapter.collaborators(REPO) == {}
+    _open_proposal(client, "first-time")
+    assert account_username("member") in client.service.adapter.collaborators(REPO)
+
+
+@pytest.fixture
+def shared(client: Client, monkeypatch: pytest.MonkeyPatch) -> Client:
+    """``REPO`` as the deployment's shared repository, with office branches of
+    two workspaces."""
+    from naas_abi.apps.nexus.apps.api.app.core.config import settings
+
+    monkeypatch.setattr(settings, "coding_repo_id", REPO)
+    with as_service_account("engine"):
+        for branch in ("documents/ws-2/secret", "documents/ws-1/ours"):
+            client.service.create_branch(repo_id=REPO, name=branch, from_ref="main")
+        client.service.create_proposal(
+            repo_id=REPO,
+            title="Theirs",
+            body="",
+            source_branch="documents/ws-2/secret",
+            target_branch="main",
+        )
+    return client
+
+
+def test_code_review_keeps_to_the_office_branches_of_its_workspace(shared: Client) -> None:
+    client = shared
+    names = [b["name"] for b in client.get("/branches", params=_params()).json()]
+    assert "documents/ws-2/secret" not in names and "documents/ws-1/ours" in names
+    proposals = client.get("/proposals", params=_params()).json()
+    assert all(p["source_branch"] != "documents/ws-2/secret" for p in proposals)
+    number = 1
+    assert client.get("/proposal", params=_params(number=number)).status_code == 404
+    assert client.get("/proposal/diff", params=_params(number=number)).status_code == 404
+    for from_ref in ("documents/ws-2/secret", "refs/heads/documents/ws-2/secret"):
+        resp = client.post("/branches", json=_body(name="copy", from_ref=from_ref))
+        assert resp.status_code == 404, resp.text
+    resp = client.post(
+        "/proposals",
+        json=_body(title="t", source_branch="documents/ws-2/secret", target_branch="main"),
+    )
+    assert resp.status_code == 404, resp.text
