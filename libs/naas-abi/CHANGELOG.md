@@ -121,6 +121,15 @@
 
 <!-- version list -->
 
+## v7.9.0 (2026-11-30)
+
+### Features
+
+- **nexus**: A–Z / Modules view toggle in the Apps sidebar, in place of the app count
+  ([#1663](https://github.com/jupyter-naas/abi/pull/1663),
+  [`f9356d8`](https://github.com/jupyter-naas/abi/commit/f9356d84354bc55e7f62f49c92eb374d33cf1ce0))
+
+
 ## v7.8.0 (2026-11-30)
 
 ### Bug Fixes
