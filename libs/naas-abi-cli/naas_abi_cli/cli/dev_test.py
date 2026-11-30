@@ -1693,7 +1693,10 @@ def test_nexus_web_keeps_its_open_key_next_to_nats() -> None:
 
 def _running_dev_project(tmp_path: Path, *, alive: bool = True) -> Path:
     """A project with the overlay `abi dev up` wrote and the api's pid file."""
-    (tmp_path / "pyproject.toml").write_text("[tool.uv.sources]\n")
+    # A project names the framework (`[tool.uv.sources]` alone is no marker).
+    (tmp_path / "pyproject.toml").write_text(
+        '[project]\nname = "demo"\ndependencies = ["naas-abi-core"]\n'
+    )
     dev_dir = tmp_path / ".abi" / "dev"
     dev_dir.mkdir(parents=True)
     overlay = dev_dir / "dev.overlay.yaml"
