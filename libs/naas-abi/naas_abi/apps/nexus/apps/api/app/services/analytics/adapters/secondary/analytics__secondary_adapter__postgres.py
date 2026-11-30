@@ -54,7 +54,18 @@ from naas_abi.apps.nexus.apps.api.app.services.analytics.port import (
     UserAggregate,
     WorkspaceAggregate,
 )
-from sqlalchemy import ColumnElement, and_, case, delete, distinct, func, literal, select, update
+from sqlalchemy import (
+    ColumnElement,
+    and_,
+    case,
+    delete,
+    distinct,
+    func,
+    literal,
+    or_,
+    select,
+    update,
+)
 from sqlalchemy.dialects import postgresql, sqlite
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -502,10 +513,11 @@ class AnalyticsSecondaryAdapterPostgresQueries(AnalyticsQueryPort):
 
     @staticmethod
     def _in_scope(model: Any, scope: AnalyticsScope) -> list[ColumnElement[bool]]:
-        found = [
-            model.workspace_id.in_(scope.workspace_ids),
-            model.user_id.in_(scope.member_ids),
-        ]
+        where = model.workspace_id.in_(scope.workspace_ids)
+        if scope.organization_pages:
+            # The organization's own pages: its organization, no workspace.
+            where = or_(where, model.workspace_id == "")
+        found = [where, model.user_id.in_(scope.member_ids)]
         if scope.kind == "organization" and scope.organization_id:
             # Events recorded while a workspace belonged to another organization
             # stay that organization's.
@@ -538,7 +550,7 @@ class AnalyticsSecondaryAdapterPostgresQueries(AnalyticsQueryPort):
 
     @staticmethod
     def _empty(scope: AnalyticsScope) -> bool:
-        return not scope.workspace_ids or not scope.member_ids
+        return not scope.member_ids or not (scope.workspace_ids or scope.organization_pages)
 
     # -- rollups ---------------------------------------------------------------
 
@@ -706,7 +718,10 @@ class AnalyticsSecondaryAdapterPostgresQueries(AnalyticsQueryPort):
             .subquery()
         )
         t = AnalyticsPageModel
-        title_where = [t.workspace_id.in_(scope.workspace_ids)]
+        in_workspaces = t.workspace_id.in_(scope.workspace_ids)
+        title_where = [
+            or_(in_workspaces, t.workspace_id == "") if scope.organization_pages else in_workspaces
+        ]
         if scope.organization_id:
             # A title sent from one organization never shows in another's.
             title_where.append(t.organization_id == scope.organization_id)
@@ -737,7 +752,7 @@ class AnalyticsSecondaryAdapterPostgresQueries(AnalyticsQueryPort):
         events = func.sum(u.events)
         activity = await self.db.execute(
             select(u.workspace_id, func.count(distinct(u.user_id)), events)
-            .where(*self._user_hourly(scope, window))
+            .where(*self._user_hourly(scope, window), u.workspace_id != "")
             .group_by(u.workspace_id)
             .order_by(events.desc(), u.workspace_id)
         )
@@ -746,7 +761,7 @@ class AnalyticsSecondaryAdapterPostgresQueries(AnalyticsQueryPort):
             (
                 await self.db.execute(
                     select(s.workspace_id, func.count(distinct(s.session_id)))
-                    .where(*self._sessions_where(scope, window))
+                    .where(*self._sessions_where(scope, window), s.workspace_id != "")
                     .group_by(s.workspace_id)
                 )
             )

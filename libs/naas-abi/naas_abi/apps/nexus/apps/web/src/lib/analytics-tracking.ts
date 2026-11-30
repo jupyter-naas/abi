@@ -134,8 +134,21 @@ function getCurrentUser(): { id?: string; email?: string } {
 export interface TrackContext {
   workspace_id?: string;
   workspace_name?: string;
+  organization_id?: string;
   page_path?: string;
   page_title?: string;
+}
+
+/**
+ * The scope of a page, from its path: a workspace page (`/workspace/<id>/...`) its
+ * workspace, an organization page (`/organizations/<id>/...`) its organization. The server
+ * keeps either only for someone who may see it.
+ */
+export function pageScope(pathname: string): Pick<TrackContext, 'workspace_id' | 'organization_id'> {
+  const workspace = pathname.match(/^\/workspace\/([^/]+)/);
+  if (workspace) return { workspace_id: workspace[1] };
+  const organization = pathname.match(/^\/organizations\/([^/]+)/);
+  return organization ? { organization_id: organization[1] } : {};
 }
 
 function resolveWorkspaceName(workspace_id?: string): string | undefined {
@@ -173,6 +186,7 @@ export function trackEvent(
     user_email: user.email,
     workspace_id: context.workspace_id,
     workspace_name: context.workspace_name ?? resolveWorkspaceName(context.workspace_id),
+    organization_id: context.workspace_id ? undefined : context.organization_id,
     page_path,
     page_title: decoratePageTitle(base_title, page_path),
     properties: context.properties,

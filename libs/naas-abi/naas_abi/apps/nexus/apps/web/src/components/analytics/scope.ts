@@ -5,6 +5,9 @@
  * - Organization: `/api/organizations/{org_id}/analytics/...`, filtered by `workspace_id`
  *   (one of the org's workspaces) and `user_id`.
  * - Workspace: `/api/workspaces/{workspace_id}/analytics/...`, filtered by `user_id` only.
+ *
+ * Both count their members; a platform admin may include the platform admins too
+ * (`include_admins=true`).
  */
 import type { AnalyticsGranularity, AnalyticsPeriod, UsersDirectoryEntry } from './types';
 
@@ -21,6 +24,8 @@ export interface AnalyticsFilters {
   userId: string;
   /** `ALL` or one of the organization's workspaces; ignored in the workspace scope. */
   workspaceId: string;
+  /** Count the platform admins too (a platform admin's toggle). */
+  includeAdmins?: boolean;
 }
 
 export const ANALYTICS_PERIODS: { id: AnalyticsPeriod; label: string }[] = [
@@ -33,7 +38,7 @@ export const ANALYTICS_PERIODS: { id: AnalyticsPeriod; label: string }[] = [
 export const DEFAULT_PERIOD: AnalyticsPeriod = 'today';
 
 export function initialAnalyticsFilters(): AnalyticsFilters {
-  return { period: DEFAULT_PERIOD, userId: ALL, workspaceId: ALL };
+  return { period: DEFAULT_PERIOD, userId: ALL, workspaceId: ALL, includeAdmins: false };
 }
 
 /**
@@ -90,6 +95,7 @@ export function analyticsQuery(
     params.set('workspace_id', filters.workspaceId);
   }
   if (filters.userId && filters.userId !== ALL) params.set('user_id', filters.userId);
+  if (filters.includeAdmins) params.set('include_admins', 'true');
   for (const [key, value] of Object.entries(extra ?? {})) params.set(key, value);
   return params.toString();
 }

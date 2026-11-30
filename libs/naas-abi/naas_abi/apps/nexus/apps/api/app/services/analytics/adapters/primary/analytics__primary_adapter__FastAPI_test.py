@@ -215,6 +215,38 @@ def test_an_event_with_no_workspace_has_no_organization(team) -> None:
     assert (event.workspace_id, event.organization_id) == (None, None)
 
 
+ORG_PAGE = {**TRACKED, "page_path": "/organizations/org-1/settings/general"}
+
+
+@pytest.mark.parametrize("user", ["viewer", "owner"])
+def test_an_organization_page_keeps_its_organization_for_one_of_its_people(team, user: str) -> None:
+    """``/organizations/<id>/...`` has no workspace: the tracker sends the
+    organization, kept for whoever may see it (#1658)."""
+    client, recording = _ingest_as(user)
+    response = client.post("/api/analytics/events", json={**ORG_PAGE, "organization_id": "org-1"})
+    assert response.status_code == 200
+    (event, _context) = recording.events[0]
+    assert (event.workspace_id, event.organization_id) == (None, "org-1")
+
+
+def test_an_organization_page_keeps_its_organization_for_a_platform_admin(team) -> None:
+    """Counted only when the analytics include the admins (#1659)."""
+    team.platform_admin("root")
+    client, recording = _ingest_as("root")
+    response = client.post("/api/analytics/events", json={**ORG_PAGE, "organization_id": "org-1"})
+    assert response.status_code == 200
+    (event, _context) = recording.events[0]
+    assert (event.workspace_id, event.organization_id) == (None, "org-1")
+
+
+def test_an_organization_the_user_may_not_see_is_dropped(team) -> None:
+    client, recording = _ingest_as("stranger")
+    response = client.post("/api/analytics/events", json={**ORG_PAGE, "organization_id": "org-1"})
+    assert response.status_code == 200
+    (event, _context) = recording.events[0]
+    assert (event.workspace_id, event.organization_id) == (None, None)
+
+
 @pytest.mark.asyncio
 async def test_with_no_event_log_the_ingest_feeds_the_rollups_at_once(
     team, nexus_db, monkeypatch

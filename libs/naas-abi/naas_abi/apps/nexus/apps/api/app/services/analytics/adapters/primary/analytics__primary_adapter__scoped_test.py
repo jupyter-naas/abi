@@ -204,7 +204,12 @@ def test_only_admins_read_an_organization_s_analytics(world, nexus_db, user: str
         assert client.get(f"{WS}/{path}").status_code == 403, path
     access = client.get(f"{ORG}/access")
     assert access.status_code == 200
-    assert access.json() == {"can_read": False, "can_read_conversations": False, "timezone": "UTC"}
+    assert access.json() == {
+        "can_read": False,
+        "can_read_conversations": False,
+        "can_include_admins": False,
+        "timezone": "UTC",
+    }
 
 
 @pytest.mark.parametrize("user", ["owner", "admin"])
@@ -217,6 +222,7 @@ def test_owners_and_admins_read_both_scopes(world, nexus_db, user: str) -> None:
     assert client.get(f"{ORG}/access").json() == {
         "can_read": True,
         "can_read_conversations": False,
+        "can_include_admins": False,
         "timezone": "Europe/Paris",
     }
     assert client.get(f"{WS}/access").json()["can_read"] is True
@@ -423,3 +429,107 @@ def test_yesterday_is_empty_and_daily_periods_have_days(world, nexus_db) -> None
         "2026-11-19",
     ]
     assert sum(p["value"] for p in week["sessions_over_time"]) == 2
+
+
+async def _record(nexus_db, *events: tuple[str, str, str | None, str | None, str]) -> None:
+    """More page views this morning: (event id, user, workspace, organization, path)."""
+    async with nexus_db() as db:
+        await AnalyticsSecondaryAdapterPostgresEvents(db).apply_events(
+            [
+                RecordedEvent(
+                    event_id=eid,
+                    timestamp=T0,
+                    session_id=f"s-{eid}",
+                    event_name="page_viewed",
+                    user_id=uid,
+                    workspace_id=ws,
+                    organization_id=org,
+                    page_path=path,
+                    page_title="Settings",
+                    payload={
+                        "event_id": eid,
+                        "timestamp": T0.isoformat() + "Z",
+                        "session_id": f"s-{eid}",
+                        "event_name": "page_viewed",
+                        "user_id": uid,
+                        "workspace_id": ws,
+                        "organization_id": org,
+                        "page_path": path,
+                    },
+                )
+                for eid, uid, ws, org, path in events
+            ],
+            not_before=datetime(2026, 1, 1),
+        )
+        await db.commit()
+
+
+ORG_PAGE = "/organizations/org-1/settings/general"
+
+
+@pytest.mark.asyncio
+async def test_the_organization_counts_its_own_pages(world, nexus_db) -> None:
+    """An organization's page has no workspace: it counts in the organization's
+    analytics, not in a workspace's, nor under a workspace filter (#1658)."""
+    await _record(
+        nexus_db,
+        ("e-org-page", "admin", None, "org-1", ORG_PAGE),
+        ("e-other-org", "outsider", None, "org-2", "/organizations/org-2/settings/general"),
+    )
+    client = _client(nexus_db, "admin")
+    overview = client.get(f"{ORG}/overview").json()
+    assert overview["kpi"]["active_users"] == 3  # member, viewer, and admin on its page
+    assert overview["kpi"]["workspaces_used"] == 2
+    assert {w["workspace_id"] for w in overview["workspace_activity"]} == {"ws-1", "ws-2"}
+    assert ORG_PAGE in {p["page_path"] for p in client.get(f"{ORG}/pages").json()["pages"]}
+    assert {w["workspace_id"] for w in client.get(f"{ORG}/workspaces").json()["workspaces"]} == {
+        "ws-1",
+        "ws-2",
+    }
+    assert "e-org-page" in {e["event_id"] for e in client.get(f"{ORG}/events").json()["events"]}
+
+    narrowed = client.get(f"{ORG}/pages", params={"workspace_id": "ws-1"}).json()["pages"]
+    assert ORG_PAGE not in {p["page_path"] for p in narrowed}
+    in_workspace = client.get(f"{WS}/pages").json()["pages"]
+    assert ORG_PAGE not in {p["page_path"] for p in in_workspace}
+    assert client.get(f"{WS}/overview").json()["kpi"]["active_users"] == 2
+
+
+def test_only_a_platform_admin_may_include_the_admins(world, nexus_db) -> None:
+    client = _client(nexus_db, "admin")
+    assert client.get(f"{ORG}/access").json()["can_include_admins"] is False
+    for base in (ORG, WS):
+        response = client.get(f"{base}/overview", params={"include_admins": "true"})
+        assert response.status_code == 403, base
+        # Unchecked, nothing changes.
+        assert client.get(f"{base}/overview", params={"include_admins": "false"}).status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_included_admins_count_in_every_figure_and_are_marked(world, nexus_db) -> None:
+    """``stranger``, a platform admin, holds no role in org-1: not counted, unless a
+    platform admin includes the admins (#1659)."""
+    world.platform_admin("stranger")
+    await _record(nexus_db, ("e-admin-org-page", "stranger", None, "org-1", ORG_PAGE))
+    client = _client(nexus_db, "stranger")
+    assert client.get(f"{ORG}/access").json()["can_include_admins"] is True
+    assert client.get(f"{WS}/access").json()["can_include_admins"] is True
+
+    assert client.get(f"{ORG}/overview").json()["kpi"]["active_users"] == 2
+    with_admins = {"include_admins": "true"}
+    overview = client.get(f"{ORG}/overview", params=with_admins).json()
+    assert overview["kpi"]["active_users"] == 3
+    marked = {u["user_id"]: u["platform_admin"] for u in overview["top_users"]}
+    assert marked == {"member": False, "viewer": False, "stranger": True}
+
+    users = client.get(f"{ORG}/users", params=with_admins).json()
+    assert {u["user_id"]: u["platform_admin"] for u in users["users"]}["stranger"] is True
+    assert ORG_PAGE in {
+        p["page_path"] for p in client.get(f"{ORG}/pages", params=with_admins).json()["pages"]
+    }
+    # The user filter takes an included admin too.
+    assert client.get(f"{ORG}/users/stranger", params=with_admins).status_code == 200
+    assert client.get(f"{ORG}/users/stranger").status_code == 404
+
+    assert client.get(f"{WS}/overview").json()["kpi"]["active_users"] == 2
+    assert client.get(f"{WS}/overview", params=with_admins).json()["kpi"]["active_users"] == 3

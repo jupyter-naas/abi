@@ -7,11 +7,12 @@ const json = (status: number, body: unknown) =>
 describe('GET {base}/analytics/access', () => {
   it('asks the scope\'s /access and reads its flags and timezone', async () => {
     const fetcher = vi.fn(async () =>
-      json(200, { can_read: true, can_read_conversations: false, timezone: 'Europe/Paris' })
+      json(200, { can_read: true, can_read_conversations: false, can_include_admins: true, timezone: 'Europe/Paris' })
     );
     await expect(fetchAnalyticsAccess({ kind: 'organization', orgId: 'org-1' }, fetcher)).resolves.toEqual({
       can_read: true,
       can_read_conversations: false,
+      can_include_admins: true,
       timezone: 'Europe/Paris',
     });
     expect(fetcher).toHaveBeenCalledWith('/api/organizations/org-1/analytics/access');
@@ -29,7 +30,12 @@ describe('GET {base}/analytics/access', () => {
   });
 
   it('makes a partial answer safe: missing flags false, missing timezone UTC', () => {
-    expect(analyticsAccessFrom({ can_read: true })).toEqual({ can_read: true, can_read_conversations: false, timezone: 'UTC' });
+    expect(analyticsAccessFrom({ can_read: true })).toEqual({
+      can_read: true,
+      can_read_conversations: false,
+      can_include_admins: false,
+      timezone: 'UTC',
+    });
     expect(analyticsAccessFrom(null)).toEqual(NO_ANALYTICS_ACCESS);
     expect(analyticsAccessFrom({ can_read: 'yes', timezone: '' })).toEqual(NO_ANALYTICS_ACCESS);
   });

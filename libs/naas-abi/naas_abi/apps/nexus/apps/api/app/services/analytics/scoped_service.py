@@ -137,7 +137,9 @@ class ScopedAnalyticsService:
         return await self.queries.workspace_names(sorted(set(filter(None, workspace_ids))))
 
     @staticmethod
-    def _user_row(user: UserAggregate, emails: dict[str, str]) -> UserRow:
+    def _user_row(
+        user: UserAggregate, emails: dict[str, str], admins: tuple[str, ...] = ()
+    ) -> UserRow:
         return UserRow(
             user_id=user.user_id,
             user_email=emails.get(user.user_id, ""),
@@ -146,6 +148,7 @@ class ScopedAnalyticsService:
             workspaces=user.workspaces,
             last_seen=iso(user.last_seen),
             total_events=user.total_events,
+            platform_admin=user.user_id in admins,
         )
 
     @staticmethod
@@ -238,7 +241,7 @@ class ScopedAnalyticsService:
             ),
             sessions_over_time=series(window, aggregate.sessions_per_slot),
             active_users_over_time=series(window, aggregate.users_per_slot),
-            top_users=[self._user_row(u, emails) for u in users[:TOP]],
+            top_users=[self._user_row(u, emails, scope.admin_ids) for u in users[:TOP]],
             top_pages=[self._page_row(p) for p in pages[:TOP]],
             workspace_activity=[self._workspace_row(w, names) for w in workspaces],
             recent_activity=self._events(recent, emails),
@@ -259,7 +262,9 @@ class ScopedAnalyticsService:
             ),
             key=lambda entry: entry.user_email or entry.user_id,
         )
-        return UsersResponse(users=[self._user_row(u, emails) for u in users], directory=directory)
+        return UsersResponse(
+            users=[self._user_row(u, emails, scope.admin_ids) for u in users], directory=directory
+        )
 
     async def user_detail(self, scope: AnalyticsScope, window: PeriodWindow) -> UserDetail:
         """The detail of the one member ``scope`` is narrowed to."""
