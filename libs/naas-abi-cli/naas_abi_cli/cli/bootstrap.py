@@ -168,6 +168,10 @@ def maybe_rerun_in_project_context(argv: list[str]) -> bool:
     project_root = find_abi_project_root()
     if project_root is None:
         return False
+    # Already the project's own environment (`uv run abi` there): nothing to
+    # re-run.
+    if Path(sys.prefix).resolve().is_relative_to(project_root.resolve()):
+        return False
     # A folder is not consent: a cloned repository can name the framework in
     # its pyproject.toml. Only a project made here or trusted by its user runs.
     if not is_trusted_project(project_root):
