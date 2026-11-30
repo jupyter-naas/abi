@@ -21,6 +21,8 @@ export interface AnalyticsEvent {
   user_email?: string;
   workspace_id?: string;
   workspace_name?: string;
+  /** An organization's own page (no workspace); the server keeps it for its people. */
+  organization_id?: string;
   session_id: string;
   event_name: EventName;
   page_path?: string;
@@ -53,6 +55,8 @@ export interface PeriodInfo {
 export interface AnalyticsAccess {
   can_read: boolean;
   can_read_conversations: boolean;
+  /** A platform admin may count the platform admins too (`?include_admins=true`). */
+  can_include_admins: boolean;
   timezone: string;
 }
 
@@ -91,6 +95,8 @@ export interface UserRow {
   workspaces: number;
   last_seen: string;
   total_events: number;
+  /** A platform admin, counted because the analytics include the admins. */
+  platform_admin?: boolean;
 }
 
 export interface PageRow {

@@ -49,6 +49,15 @@ describe('analytics scope → URL', () => {
     expect(analyticsQuery(org, filters({ period: 'this_month', workspaceId: ALL, userId: ALL }))).toBe('period=this_month');
   });
 
+  it('includes the admins only when asked (a platform admin\'s toggle, #1659)', () => {
+    expect(analyticsQuery(org, filters({ includeAdmins: true }))).toBe('period=today&include_admins=true');
+    expect(analyticsQuery(ws, filters({ includeAdmins: true, userId: 'u-1' }))).toBe(
+      'period=today&user_id=u-1&include_admins=true'
+    );
+    expect(analyticsQuery(org, filters({ includeAdmins: false }))).toBe('period=today');
+    expect(initialAnalyticsFilters().includeAdmins).toBe(false);
+  });
+
   it('adds the extra parameters of a read (events limit)', () => {
     expect(analyticsUrl(ws, '/events', filters({ period: 'yesterday' }), { limit: '200' })).toBe(
       '/api/workspaces/ws-1/analytics/events?period=yesterday&limit=200'
@@ -68,7 +77,7 @@ describe('analytics periods', () => {
     expect(ANALYTICS_PERIODS.map((p) => p.label)).toEqual(['Today', 'Yesterday', 'This week', 'This month']);
     expect(ANALYTICS_PERIODS.map((p) => p.id)).toEqual(['today', 'yesterday', 'this_week', 'this_month']);
     expect(DEFAULT_PERIOD).toBe('today');
-    expect(initialAnalyticsFilters()).toEqual({ period: 'today', userId: ALL, workspaceId: ALL });
+    expect(initialAnalyticsFilters()).toEqual({ period: 'today', userId: ALL, workspaceId: ALL, includeAdmins: false });
   });
 
   it('accepts no other period (rolling windows are gone)', () => {

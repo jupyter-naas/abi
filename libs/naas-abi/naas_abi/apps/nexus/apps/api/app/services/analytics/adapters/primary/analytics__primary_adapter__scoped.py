@@ -14,6 +14,10 @@ The scope is resolved here, on the server, before the domain service runs:
 * workspace: that workspace, and who holds a role there or reaches it through an
   org-wide role (as the workspace's member list shows them).
 
+An organization also counts its own pages (its organization, no workspace) unless
+cut to one workspace. A platform admin may count the platform admins too
+(``?include_admins=true``, marked in the users lists); anyone else gets 403 for it.
+
 A ``workspace_id``, ``user_id`` or ``conversation_id`` the scope does not hold is
 not found (404). A conversation's messages and its export also need
 ``ReadAnalyticsConversation`` in the conversation's workspace, which no role holds.
@@ -27,6 +31,7 @@ import logging
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
+from dataclasses import replace
 from datetime import datetime
 from typing import Any, Literal
 
@@ -59,6 +64,7 @@ from naas_abi.apps.nexus.apps.api.app.services.analytics.scoped_service import (
 )
 from naas_abi.apps.nexus.apps.api.app.services.auth.adapters.primary.auth__primary_adapter__dependencies import (  # noqa: E501
     get_current_user_required,
+    is_platform_admin,
 )
 from naas_abi.apps.nexus.apps.api.app.services.chat.adapters.primary.chat__primary_adapter__export import (  # noqa: E501
     export_conversation_as_response,
@@ -197,6 +203,7 @@ async def organization_scope(
             uid: tuple(workspace_ids) if uid in org_wide else tuple(held.get(uid, ()))
             for uid in members
         },
+        organization_pages=True,
     )
 
 
@@ -226,6 +233,38 @@ async def workspace_scope(
     )
 
 
+async def _with_admins(scope: AnalyticsScope, include_admins: bool, user: Any) -> AnalyticsScope:
+    """The scope, with the platform admins who are not its members counted too when a
+    platform admin asks (``?include_admins=true``, #1659); 403 for anyone else."""
+    if not include_admins:
+        return scope
+    if not await is_platform_admin(authz_module.Authz.user_id(user) or ""):
+        raise HTTPException(status_code=403, detail="Only a platform admin may include the admins")
+    added = sorted(set(await MEMBERSHIPS.platform_admins()) - set(scope.member_ids))
+    return replace(
+        scope,
+        member_ids=tuple(sorted({*scope.member_ids, *added})),
+        member_workspaces={**scope.member_workspaces, **dict.fromkeys(added, scope.workspace_ids)},
+        admin_ids=tuple(added),
+    )
+
+
+async def organization_scope_read(
+    scope: AnalyticsScope = Depends(organization_scope),
+    include_admins: bool = Query(False),
+    user=Depends(get_current_user_required),
+) -> AnalyticsScope:
+    return await _with_admins(scope, include_admins, user)
+
+
+async def workspace_scope_read(
+    scope: AnalyticsScope = Depends(workspace_scope),
+    include_admins: bool = Query(False),
+    user=Depends(get_current_user_required),
+) -> AnalyticsScope:
+    return await _with_admins(scope, include_admins, user)
+
+
 def _narrow(
     scope: AnalyticsScope, *, workspace_id: str | None = None, user_id: str | None = None
 ) -> AnalyticsScope:
@@ -239,7 +278,7 @@ def _narrow(
 
 
 async def organization_scope_filtered(
-    scope: AnalyticsScope = Depends(organization_scope),
+    scope: AnalyticsScope = Depends(organization_scope_read),
     workspace_id: str | None = Query(None),
     user_id: str | None = Query(None),
 ) -> AnalyticsScope:
@@ -247,14 +286,14 @@ async def organization_scope_filtered(
 
 
 async def organization_scope_by_workspace(
-    scope: AnalyticsScope = Depends(organization_scope),
+    scope: AnalyticsScope = Depends(organization_scope_read),
     workspace_id: str | None = Query(None),
 ) -> AnalyticsScope:
     return _narrow(scope, workspace_id=workspace_id)
 
 
 async def workspace_scope_filtered(
-    scope: AnalyticsScope = Depends(workspace_scope),
+    scope: AnalyticsScope = Depends(workspace_scope_read),
     user_id: str | None = Query(None),
 ) -> AnalyticsScope:
     return _narrow(scope, user_id=user_id)
@@ -492,7 +531,7 @@ _register(
     organization_router,
     base="/{org_id}/analytics",
     guards=_ORG_GUARD,
-    scope_of=organization_scope,
+    scope_of=organization_scope_read,
     filtered=organization_scope_filtered,
     by_workspace=organization_scope_by_workspace,
     with_workspaces=True,
@@ -501,15 +540,19 @@ _register(
     workspace_router,
     base="/{workspace_id}/analytics",
     guards=_WORKSPACE_GUARD,
-    scope_of=workspace_scope,
+    scope_of=workspace_scope_read,
     filtered=workspace_scope_filtered,
-    by_workspace=workspace_scope,
+    by_workspace=workspace_scope_read,
     with_workspaces=False,
 )
 
 
 def _no_access() -> AnalyticsAccess:
     return AnalyticsAccess(can_read=False, can_read_conversations=False, timezone=DEFAULT_TIMEZONE)
+
+
+async def _can_include_admins(user: Any) -> bool:
+    return await is_platform_admin(authz_module.Authz.user_id(user) or "")
 
 
 # What the caller may read: never 403 to a signed-in user (the settings nav asks it).
@@ -535,6 +578,7 @@ async def organization_access(
     return AnalyticsAccess(
         can_read=True,
         can_read_conversations=await _can_read_conversations(user, scope),
+        can_include_admins=await _can_include_admins(user),
         timezone=scope.timezone,
     )
 
@@ -560,5 +604,6 @@ async def workspace_access(
     return AnalyticsAccess(
         can_read=True,
         can_read_conversations=await _can_read_conversations(user, scope),
+        can_include_admins=await _can_include_admins(user),
         timezone=scope.timezone,
     )

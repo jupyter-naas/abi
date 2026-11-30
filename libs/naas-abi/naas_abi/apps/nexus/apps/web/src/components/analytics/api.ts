@@ -39,6 +39,7 @@ export async function readAnalyticsJson<T>(response: Response): Promise<T> {
 export const NO_ANALYTICS_ACCESS: AnalyticsAccess = {
   can_read: false,
   can_read_conversations: false,
+  can_include_admins: false,
   timezone: 'UTC',
 };
 
@@ -48,6 +49,7 @@ export function analyticsAccessFrom(data: unknown): AnalyticsAccess {
   return {
     can_read: body.can_read === true,
     can_read_conversations: body.can_read_conversations === true,
+    can_include_admins: body.can_include_admins === true,
     timezone: typeof body.timezone === 'string' && body.timezone ? body.timezone : 'UTC',
   };
 }

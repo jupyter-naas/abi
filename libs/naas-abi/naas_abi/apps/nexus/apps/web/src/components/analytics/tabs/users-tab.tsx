@@ -1,5 +1,6 @@
 'use client';
 
+import { Badge } from '@/components/ui/badge';
 import { Avatar } from '../avatar';
 import { Card } from '../card';
 import { formatRelative } from '../format';
@@ -44,6 +45,7 @@ export function UsersTab({ scope, filters, onUserPick }: AnalyticsTabProps) {
                   <div className="flex items-center gap-2.5">
                     <Avatar email={u.user_email} size={26} />
                     <span className="font-medium text-foreground">{u.user_email}</span>
+                    {u.platform_admin && <Badge title="Platform admin, counted because the admins are included">Admin</Badge>}
                   </div>
                 </td>
                 <td className="px-5 py-3 text-right tabular-nums">{u.sessions}</td>
