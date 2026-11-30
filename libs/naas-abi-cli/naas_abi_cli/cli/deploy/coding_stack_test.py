@@ -630,7 +630,9 @@ def test_the_forgejo_admin_token_holds_only_the_scopes_abi_uses() -> None:
 
 @pytest.mark.parametrize("compose", COMPOSE_FILES, ids=["local", "dokploy"])
 def test_coder_admin_tokens_live_thirty_days_at_most(compose: Path) -> None:
-    assert 'CODER_MAX_ADMIN_TOKEN_LIFETIME: "720h"' in compose.read_text(encoding="utf-8")
+    assert 'CODER_MAX_ADMIN_TOKEN_LIFETIME: "720h"' in compose.read_text(
+        encoding="utf-8"
+    )
     bootstrap = BOOTSTRAP.read_text(encoding="utf-8")
     assert f'"lifetime":{30 * DAY_NS}' in bootstrap
 
@@ -646,7 +648,7 @@ def _coder_token_check(tmp_path: Path, expires_at: str | None) -> int:
     stub = tmp_path / "bin"
     stub.mkdir(exist_ok=True)
     answer = (
-        "exit 22" if expires_at is None else f"echo '{{\"expires_at\":\"{expires_at}\"}}'"
+        "exit 22" if expires_at is None else f'echo \'{{"expires_at":"{expires_at}"}}\''
     )
     (stub / "curl").write_text(f"#!/bin/sh\n{answer}\n")
     (stub / "curl").chmod(0o755)
@@ -662,7 +664,9 @@ def _coder_token_check(tmp_path: Path, expires_at: str | None) -> int:
 def test_the_bootstrap_keeps_a_coder_token_far_from_its_end(tmp_path: Path) -> None:
     from datetime import UTC, datetime, timedelta
 
-    ends = (datetime.now(UTC) + timedelta(days=25)).strftime("%Y-%m-%dT%H:%M:%S.123456Z")
+    ends = (datetime.now(UTC) + timedelta(days=25)).strftime(
+        "%Y-%m-%dT%H:%M:%S.123456Z"
+    )
     assert _coder_token_check(tmp_path, ends) == 0
 
 

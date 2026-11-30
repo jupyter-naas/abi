@@ -81,7 +81,9 @@ def _startup_script(template_dir: Path) -> str:
 
 
 @pytest.mark.parametrize("template_dir", TEMPLATE_DIRS, ids=IDS)
-def test_the_startup_script_takes_every_value_base64_encoded(template_dir: Path) -> None:
+def test_the_startup_script_takes_every_value_base64_encoded(
+    template_dir: Path,
+) -> None:
     """A display name, a branch, a URL or a secret is never Terraform-interpolated
     into the script as text: only a local's base64, inside single quotes."""
     import re
@@ -110,7 +112,11 @@ def test_a_hostile_display_name_and_branch_stay_inert(
         "branch_b64": f"main;touch {marker}",
         "repo_url_b64": f"http://forge/x.git$(touch {marker})",
     }
-    lines = re.findall(r'^\s*([A-Z_]+)="\$\(echo \'\$\{local\.([a-z0-9_]+)\}\' \| base64 -d\)"$', script, re.M)
+    lines = re.findall(
+        r'^\s*([A-Z_]+)="\$\(echo \'\$\{local\.([a-z0-9_]+)\}\' \| base64 -d\)"$',
+        script,
+        re.MULTILINE,
+    )
     decoded = dict(lines)
     assert set(hostile) <= set(decoded.values())
     for variable, local in lines:
@@ -118,7 +124,9 @@ def test_a_hostile_display_name_and_branch_stay_inert(
             continue
         value = base64.b64encode(hostile[local].encode()).decode()
         shell = f'{variable}="$(echo \'{value}\' | base64 -d)"; printf %s "${variable}"'
-        out = subprocess.run(["sh", "-c", shell], capture_output=True, text=True, check=True)
+        out = subprocess.run(
+            ["sh", "-c", shell], capture_output=True, text=True, check=True
+        )
         assert out.stdout == hostile[local]
     assert not marker.exists()
 
@@ -127,10 +135,12 @@ def test_a_hostile_display_name_and_branch_stay_inert(
 
 
 @pytest.mark.parametrize("template_dir", TEMPLATE_DIRS, ids=IDS)
-def test_the_workspace_clones_through_its_git_credential_helper(template_dir: Path) -> None:
+def test_the_workspace_clones_through_its_git_credential_helper(
+    template_dir: Path,
+) -> None:
     script = _startup_script(template_dir)
     assert "git config --global credential.helper" in script
     assert "/api/coding-environments/git-credential" in script
-    assert 'Authorization: Bearer $ABI_TOKEN' in script
+    assert "Authorization: Bearer $ABI_TOKEN" in script
     text = (template_dir / "main.tf").read_text(encoding="utf-8")
     assert "embedded scoped token" not in text
