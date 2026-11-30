@@ -85,3 +85,15 @@ def test_missing_env(monkeypatch: pytest.MonkeyPatch) -> None:
     res = CliRunner().invoke(cli.main, ["storage", "ls"])
     assert res.exit_code != 0
     assert "ABI_API_BASE" in res.output
+
+
+def test_the_readme_says_root_is_for_platform_admins_only() -> None:
+    """The server refuses ``root`` to everyone but a platform admin
+    (``nexus:ReadRootStorage`` / ``nexus:WriteRootStorage``, tested in the Nexus
+    platform routes): the README must not tell a reader it is open."""
+    from pathlib import Path
+
+    readme = (Path(__file__).resolve().parents[1] / "README.md").read_text(encoding="utf-8")
+    assert "ungated" not in readme
+    assert "ReadRootStorage" in readme and "WriteRootStorage" in readme
+    assert "403" in readme
