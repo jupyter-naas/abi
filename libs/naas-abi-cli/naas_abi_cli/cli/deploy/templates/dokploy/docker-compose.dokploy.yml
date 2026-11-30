@@ -897,7 +897,7 @@ services:
   # once per deploy, and a token lives 30 days. The same script, its renewal
   # alone, in a loop (CODING_RENEW_LOOP): no Docker socket, no Forgejo.
   coding-token-renew:
-    image: docker:cli
+    image: {{ IMAGES.docker_cli }}
     restart: unless-stopped
     depends_on:
       coding-init:
