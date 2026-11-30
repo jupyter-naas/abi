@@ -2,9 +2,13 @@ from __future__ import annotations
 
 import re
 import secrets
+import threading
+import time
+from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import quote
 
+from naas_abi_core.utils.Logger import logger
 from naas_abi_core.services.coding_environment.CodingEnvironmentPorts import (
     PHASE_ERROR,
     PHASE_PROVISIONING,
@@ -27,6 +31,12 @@ _ERROR = {"failed", "canceled"}
 # Page size when listing every owner's workspaces (admin view).
 _ADMIN_PAGE_SIZE = 100
 
+
+# A Coder API key: a 10-character id, a dash, its secret.
+_API_KEY = re.compile(r"([A-Za-z0-9]{10})-[A-Za-z0-9]+")
+# How often the admin token's end is read (it is renewed close to it).
+_RENEWAL_CHECK_SECONDS = 3600
+_DAY = 86400
 
 # Site roles that administer Coder: such a user is never handed to a principal.
 _ADMIN_ROLES = frozenset({"owner", "user-admin", "template-admin", "auditor"})
@@ -58,6 +68,8 @@ class CoderAdapter(ICodingEnvironmentAdapter):
         workspace_autostop_ms: int = 3_600_000,
         timeout: int = 30,
         session: Any | None = None,
+        admin_token_lifetime_seconds: int = 30 * _DAY,
+        admin_token_renew_before_seconds: int = 10 * _DAY,
     ) -> None:
         self._access_url = access_url.rstrip("/")
         self._wildcard_access_url = wildcard_access_url
@@ -70,6 +82,10 @@ class CoderAdapter(ICodingEnvironmentAdapter):
         self._principals: dict[str, str] = {}  # external id -> Coder user id
         self._session = session if session is not None else _default_session()
         self._org_id: str | None = None
+        self._admin_token_lifetime = admin_token_lifetime_seconds
+        self._admin_token_renew_before = admin_token_renew_before_seconds
+        self._next_renewal_check = 0.0
+        self._renewal_lock = threading.Lock()
 
     # -- HTTP plumbing ------------------------------------------------------
 
@@ -81,6 +97,8 @@ class CoderAdapter(ICodingEnvironmentAdapter):
         token: str | None = None,
         json: dict | None = None,
     ) -> dict:
+        if token is None:
+            self._renew_admin_token_if_due()
         url = f"{self._access_url}/api/v2{path}"
         headers = {
             "Coder-Session-Token": token or self._admin_token,
@@ -96,6 +114,52 @@ class CoderAdapter(ICodingEnvironmentAdapter):
         if not getattr(response, "content", b""):
             return {}
         return response.json()
+
+    # -- the admin token's renewal -----------------------------------------
+
+    @staticmethod
+    def _utcnow() -> datetime:
+        return datetime.now(UTC)
+
+    def _renew_admin_token_if_due(self) -> None:
+        """Replace the admin token with a new one of ``admin_token_lifetime``
+        once it ends within ``admin_token_renew_before``. Read at most once an
+        hour; a failure is logged and tried again an hour later.
+
+        The new token lives in this process only: at a restart the engine reads
+        the one the deployment holds (``coding-init`` mints a new one when that
+        one ends within ten days)."""
+        match = _API_KEY.fullmatch(self._admin_token or "")
+        if match is None or time.monotonic() < self._next_renewal_check:
+            return
+        with self._renewal_lock:
+            if time.monotonic() < self._next_renewal_check:
+                return
+            self._next_renewal_check = time.monotonic() + _RENEWAL_CHECK_SECONDS
+            current = self._admin_token
+            try:
+                key = self._request(
+                    "GET", f"/users/me/keys/{match.group(1)}", token=current
+                )
+                ends = datetime.fromisoformat(
+                    str(key.get("expires_at") or "").replace("Z", "+00:00")
+                )
+                left = (ends - self._utcnow()).total_seconds()
+                if left > self._admin_token_renew_before:
+                    return
+                created = self._request(
+                    "POST",
+                    "/users/me/keys/tokens",
+                    token=current,
+                    json={
+                        "token_name": f"nexus-admin-{secrets.token_hex(4)}",
+                        "lifetime": self._admin_token_lifetime * 1_000_000_000,
+                    },
+                )
+                self._admin_token = str(created["key"])
+                logger.info("The Coder admin token was renewed for this process")
+            except (CodingEnvironmentError, KeyError, ValueError) as exc:
+                logger.warning(f"The Coder admin token was not renewed: {exc}")
 
     @staticmethod
     def _raise_for_status(status: int, detail: str) -> None:
@@ -168,20 +232,52 @@ class CoderAdapter(ICodingEnvironmentAdapter):
                     f"Coder user {coder_username} belongs to another principal"
                 )
             return self._remember(external_id, self._activate_if_needed(user))
-        created = self._request(
-            "POST",
-            "/users",
-            json={
-                "email": email,
-                "username": coder_username,
-                # login_type=none: user has no native login; only the backend's
-                # admin-minted tokens can act as them. (Deprecated upstream in
-                # favour of Premium service accounts — see assessment §5.)
-                "login_type": "none",
-                "organization_ids": [self._organization_id()],
-            },
-        )
+        try:
+            created = self._request(
+                "POST",
+                "/users",
+                json={
+                    "email": email,
+                    "username": coder_username,
+                    # login_type=none: user has no native login; only the backend's
+                    # admin-minted tokens can act as them. (Deprecated upstream in
+                    # favour of Premium service accounts — see assessment §5.)
+                    "login_type": "none",
+                    "organization_ids": [self._organization_id()],
+                },
+            )
+        except CodingEnvironmentError as exc:
+            if exc.status not in (400, 409):
+                raise
+            # Coder keys users by email too: the principal's account made under
+            # an older username (a display name) follows it to the new one.
+            older = self._user_by_email(email)
+            if older is None:
+                raise
+            if self._principals.get(external_id) != older["id"] and not (
+                self._may_claim(older, email, vouched_email)
+            ):
+                raise AccessDeniedError(
+                    f"The Coder user of {email} belongs to another principal"
+                ) from exc
+            self._request(
+                "PUT",
+                f"/users/{older['id']}/profile",
+                json={"username": coder_username, "name": older.get("name") or ""},
+            )
+            return self._remember(external_id, self._activate_if_needed(older))
         return self._remember(external_id, self._activate_if_needed(created))
+
+    def _user_by_email(self, email: str) -> dict | None:
+        wanted = email.strip().lower()
+        if not wanted:
+            return None
+        found = self._request("GET", f"/users?q={quote(wanted, safe='@')}")
+        users = found.get("users", []) if isinstance(found, dict) else found
+        for user in users or []:
+            if str(user.get("email") or "").strip().lower() == wanted:
+                return user
+        return None
 
     def _may_claim(self, user: dict, email: str, vouched_email: bool) -> bool:
         if user["id"] in self._principals.values():
@@ -438,33 +534,22 @@ class CoderAdapter(ICodingEnvironmentAdapter):
     def _mint_token(self, *, user_id: str, workspace_id: str) -> str:
         # Go time.Duration serializes to integer nanoseconds.
         lifetime_ns = self._token_lifetime_seconds * 1_000_000_000
-        # Preferred: a token scoped to opening apps. The exact scope/allow_list
-        # schema is Coder-version-dependent (verified against v2.34.1: the field
-        # is singular `scope`, and the `[{type,id}]` allow_list shape is
-        # rejected), so fall back to a basic token if the scoped form is refused.
+        # A token that opens the workspace's apps and nothing else (verified
+        # against v2.34.1: the field is singular `scope`). It rides in the app
+        # URL, so it never falls back to an unscoped token, which would open
+        # the Coder API as the user: a Coder that refuses the scope gets none.
         # Unique per mint: get_access is called repeatedly (page load / resume)
         # and Coder rejects a duplicate token name.
-        token_name = f"abi-{workspace_id}-{secrets.token_hex(4)}"
-        scoped_body = {
-            "token_name": token_name,
-            "lifetime": lifetime_ns,
-            "scope": "application_connect",
-        }
-        minimal_body = {
-            "token_name": token_name,
-            "lifetime": lifetime_ns,
-        }
-        for body in (scoped_body, minimal_body):
-            try:
-                result = self._request(
-                    "POST", f"/users/{user_id}/keys/tokens", json=body
-                )
-                return result["key"]
-            except CodingEnvironmentError as exc:
-                if exc.status == 400 and body is scoped_body:
-                    continue  # scoped form not accepted; retry with a basic token
-                raise
-        raise CodingEnvironmentError("failed to mint token")
+        result = self._request(
+            "POST",
+            f"/users/{user_id}/keys/tokens",
+            json={
+                "token_name": f"abi-{workspace_id}-{secrets.token_hex(4)}",
+                "lifetime": lifetime_ns,
+                "scope": "application_connect",
+            },
+        )
+        return result["key"]
 
     def _app_host(self) -> str:
         host = self._request("GET", "/applications/host")

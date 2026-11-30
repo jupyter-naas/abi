@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import base64
 import json
+import os
 import re
 import shutil
 import socket
@@ -55,6 +57,26 @@ SINGLE_USER_ONLY = (
 )
 
 
+def _clone_environment(
+    repo_url: str, credentials: tuple[str, str]
+) -> dict[str, str] | None:
+    """git's environment for a clone with ``credentials``: the engine's, plus
+    an ``Authorization`` header for this command only (``GIT_CONFIG_*``, read
+    by git and never written to the repository). None without credentials: git
+    then inherits the engine's environment, as before."""
+    username, token = credentials
+    if not token or not repo_url.startswith(("http://", "https://")):
+        return None
+    basic = base64.b64encode(f"{username}:{token}".encode()).decode()
+    return {
+        **os.environ,
+        "GIT_TERMINAL_PROMPT": "0",
+        "GIT_CONFIG_COUNT": "1",
+        "GIT_CONFIG_KEY_0": "http.extraHeader",
+        "GIT_CONFIG_VALUE_0": f"Authorization: Basic {basic}",
+    }
+
+
 class LocalDirectoryAdapter(ICodingEnvironmentAdapter):
     """Local git checkout + abi_sidecar process (Slides-parity, no Coder).
 
@@ -73,6 +95,10 @@ class LocalDirectoryAdapter(ICodingEnvironmentAdapter):
 
     TEMPLATE_ID = "local-directory"
     TEMPLATE_NAME = "local-directory"
+
+    # It clones on the engine host: Nexus hands it a short-lived token for
+    # the clone (``git_username``, ``git_token``), never in the URL.
+    clones_with_token = True
 
     def __init__(
         self,
@@ -364,6 +390,8 @@ class LocalDirectoryAdapter(ICodingEnvironmentAdapter):
         repo_url = params.get("repo_url", "").strip()
         if repo_url:
             self._require_forge_url(repo_url)
+        # For the clone alone: never written to the checkout or the record.
+        credentials = (params.get("git_username", ""), params.get("git_token", ""))
         sidecar_secret = params.get("sidecar_secret") or uuid.uuid4().hex
 
         checkout = self._checkout(user_id, name)
@@ -381,7 +409,9 @@ class LocalDirectoryAdapter(ICodingEnvironmentAdapter):
         # so the name stays free and no credentials stay on disk.
         record: dict = {}
         try:
-            self._fill_checkout(checkout, branch=branch, repo_url=repo_url)
+            self._fill_checkout(
+                checkout, branch=branch, repo_url=repo_url, credentials=credentials
+            )
             port = self._allocate_sidecar_port()
             record["_proc"] = self._start_sidecar(checkout, port, sidecar_secret)
             sidecar_base = f"http://127.0.0.1:{port}"
@@ -421,8 +451,19 @@ class LocalDirectoryAdapter(ICodingEnvironmentAdapter):
             raise
         return self._status(workspace_id)
 
-    def _fill_checkout(self, checkout: Path, *, branch: str, repo_url: str) -> None:
-        """Clone the repository into the new checkout, or start an empty one."""
+    def _fill_checkout(
+        self,
+        checkout: Path,
+        *,
+        branch: str,
+        repo_url: str,
+        credentials: tuple[str, str] = ("", ""),
+    ) -> None:
+        """Clone the repository into the new checkout, or start an empty one.
+
+        ``credentials`` (a forge username and a short-lived token) reach git in
+        its environment, as a header of this clone: not in its arguments, which
+        any process listing shows, nor in the checkout's ``.git/config``."""
         if repo_url:
             clone = subprocess.run(
                 [
@@ -437,6 +478,7 @@ class LocalDirectoryAdapter(ICodingEnvironmentAdapter):
                 capture_output=True,
                 text=True,
                 check=False,
+                env=_clone_environment(repo_url, credentials),
             )
             if clone.returncode != 0:
                 # Not git's own words: they may carry the clone URL's credentials.
@@ -502,6 +544,11 @@ class LocalDirectoryAdapter(ICodingEnvironmentAdapter):
                 "Repositories are cloned from the platform's forge"
             )
         parts = urllib.parse.urlsplit(repo_url)
+        if parts.username is not None or parts.password is not None:
+            # A credential in the URL would stay in the checkout's .git/config.
+            raise InvalidRequestError(
+                "A clone URL carries no credentials: pass git_username and git_token"
+            )
         if parts.scheme == "file" and self._repos_root is not None:
             path = Path(urllib.parse.unquote(parts.path))
             if (

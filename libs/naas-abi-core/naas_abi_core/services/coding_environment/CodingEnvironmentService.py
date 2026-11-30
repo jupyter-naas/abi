@@ -83,6 +83,12 @@ class CodingEnvironmentService(ServiceBase):
         backed by, mirroring ``ObjectStorageService.adapter``."""
         return self._adapter
 
+    @property
+    def clones_with_token(self) -> bool:
+        """Whether ``provision`` takes a short-lived git token for its clone
+        (``git_username``, ``git_token``): see the port's attribute."""
+        return bool(getattr(self._adapter, "clones_with_token", False))
+
     def __publish_event(self, event: object) -> None:
         if not self.services_wired:
             return

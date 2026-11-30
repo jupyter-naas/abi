@@ -28,6 +28,10 @@ class CodingEnvironmentAdapterCoderConfiguration(BaseModel):
     default_token_lifetime_seconds: int = 3600  # converted to ns at the wire (§5)
     workspace_autostop_ms: int = 3_600_000  # idle autostop / cost control (§4a)
     timeout: int = 30
+    # The admin token is renewed in the process once it ends within
+    # ``admin_token_renew_before_seconds``, by one of this lifetime.
+    admin_token_lifetime_seconds: int = Field(default=30 * 86400, ge=86400)
+    admin_token_renew_before_seconds: int = Field(default=10 * 86400, ge=3600)
 
 
 class CodingEnvironmentAdapterCodeServerConfiguration(BaseModel):
