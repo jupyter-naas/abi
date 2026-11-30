@@ -311,6 +311,34 @@ def test_the_coding_bootstrap_keeps_every_secret_off_the_command_line(
     assert f"FORGEJO_ADMIN_TOKEN={FORGEJO_TOKEN}" in tokens
 
 
+def test_the_coder_token_renewal_keeps_every_secret_off_the_command_line(
+    tmp_path: Path,
+) -> None:
+    """`coding-token-renew`: the loop reads the stored token's end, logs in and
+    mints a new one, with no token, session or password in an argument. An
+    invalid interval ends the loop after one renewal."""
+    stored = "storedkey1-of-the-test"
+    (tmp_path / "coding.env").write_text(
+        f"CODER_ADMIN_TOKEN={stored}\n", encoding="utf-8"
+    )
+    calls = _bootstrap(
+        tmp_path, "renew", CODING_RENEW_LOOP="1", CODING_RENEW_INTERVAL="never"
+    )
+
+    secrets = [CODING_SECRETS["CODER_ADMIN_PASSWORD"], SESSION, CODER_KEY, stored]
+    for args, _ in calls:
+        for secret in secrets:
+            assert not any(secret in arg for arg in args), (secret, args)
+    stdins = "\n".join(stdin for _, stdin in calls)
+    assert f"Coder-Session-Token: {stored}" in stdins  # the end of the stored token
+    assert f"Coder-Session-Token: {SESSION}" in stdins  # the mint
+    assert CODING_SECRETS["CODER_ADMIN_PASSWORD"] in stdins  # the login
+    # The renewal alone: no Docker, no Forgejo.
+    assert not [args for args, _ in calls if args[0] == "docker"]
+    tokens = (tmp_path / "coding.env").read_text(encoding="utf-8")
+    assert f"CODER_ADMIN_TOKEN={CODER_KEY}" in tokens
+
+
 def test_the_forgejo_admin_gets_its_password_once(tmp_path: Path) -> None:
     """The admin, made with a random password, gets FORGEJO_ADMIN_PASSWORD
     through the API as the admin token; a later start leaves it as it is."""

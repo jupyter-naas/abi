@@ -645,6 +645,10 @@ def _coder_token_check(tmp_path: Path, expires_at: str | None) -> int:
         r"^coder_token_current\(\) \{\n.*?^\}\n", bootstrap, re.MULTILINE | re.DOTALL
     )
     assert found, "bootstrap-coding.sh defines coder_token_current()"
+    helper = re.search(
+        r"^curl_auth\(\) \{\n.*?^\}\n", bootstrap, re.MULTILINE | re.DOTALL
+    )
+    assert helper, "bootstrap-coding.sh defines curl_auth()"
     stub = tmp_path / "bin"
     stub.mkdir(exist_ok=True)
     answer = (
@@ -654,6 +658,7 @@ def _coder_token_check(tmp_path: Path, expires_at: str | None) -> int:
     (stub / "curl").chmod(0o755)
     script = (
         'CODER_URL="http://coder:7080"\nlog() { :; }\n'
+        + helper.group(0)
         + found.group(0)
         + 'coder_token_current "abcdef1234-secret"\n'
     )
