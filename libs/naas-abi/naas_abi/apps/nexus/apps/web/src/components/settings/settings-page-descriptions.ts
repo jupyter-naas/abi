@@ -26,7 +26,7 @@ export const WORKSPACE_PAGE_DESCRIPTIONS: Record<string, string> = {
   '/settings/ontologies': 'The ontologies available in this workspace',
   '/settings/search': 'What Search looks into: its sources and topics',
   '/settings/skills': 'Reusable prompts, run in the chat with /<slug>',
-  '/settings/workflows': 'The module workflows and pipelines of this workspace',
+  '/settings/workflows': 'The module workflows, pipelines and jobs of this workspace',
 };
 
 /** An organization's pages, by slug. */

@@ -256,6 +256,7 @@ class Universe:
     apps: frozenset[Item] = frozenset()
     workflows: frozenset[Item] = frozenset()
     pipelines: frozenset[Item] = frozenset()
+    jobs: frozenset[Item] = frozenset()
     declared: frozenset[str] = frozenset()
     # ("<service>:<Action>", resource type) of each action a module declares.
     declared_actions: frozenset[tuple[str, str]] = frozenset()

@@ -167,11 +167,14 @@ def features_statement(features: Sequence[str]) -> dict[str, Any]:
 LEVEL_INSTANCES: dict[str, tuple[str, ...]] = {
     VIEWER_ACCESS: (module_scopes.APP,),
     MEMBER_ACCESS: (module_scopes.AGENT, module_scopes.APP),
+    # A workspace admin runs what the workspace offers and reads every run of it
+    # (Orchestrations: a schedule's runs too).
     WORKSPACE_ADMIN_ACCESS: (
         module_scopes.AGENT,
         module_scopes.APP,
         module_scopes.WORKFLOW,
         module_scopes.PIPELINE,
+        module_scopes.JOB,
     ),
 }
 
@@ -181,6 +184,11 @@ def instances_statement(types: Sequence[str]) -> dict[str, Any]:
     actions = [f"{service}:{module_scopes.USE_ACTION[t]}" for t in types]
     actions += [
         f"{service}:{module_scopes.RUNS_ACTION[t]}" for t in types if t in module_scopes.RUNS_ACTION
+    ]
+    actions += [
+        f"{service}:{module_scopes.ALL_RUNS_ACTION[t]}"
+        for t in types
+        if t in module_scopes.ALL_RUNS_ACTION
     ]
     return {
         "sid": "Instances",

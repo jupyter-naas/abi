@@ -3,7 +3,7 @@
 Two kinds, both marked ``module_scope`` in their catalog so the built-in
 viewer and member roles never reach them (``roles.py``) and the UI finds them:
 
-* **Automatic.** Every agent, app, workflow and pipeline of every module,
+* **Automatic.** Every agent, app, job, workflow and pipeline of every module,
   engine or remote, is a resource of the ``module`` catalog below:
   ``<container>/module:<type>/<module>/<name>``. ``<module>`` is the
   module's stable identifier (``module_key``): an engine module's configured
@@ -45,7 +45,11 @@ AGENT = "agent"
 APP = "app"
 WORKFLOW = "workflow"
 PIPELINE = "pipeline"
-TYPES = (AGENT, APP, WORKFLOW, PIPELINE)
+# A plain job of a module (not a workflow): scheduled, on events, or started by hand.
+JOB = "job"
+TYPES = (AGENT, APP, WORKFLOW, PIPELINE, JOB)
+# The types that run: their runs are recorded (the jobs runtime).
+RUNNABLE = (WORKFLOW, PIPELINE, JOB)
 
 # The action that uses each type, and the one that reads the caller's own runs.
 USE_ACTION: dict[str, str] = {
@@ -53,10 +57,19 @@ USE_ACTION: dict[str, str] = {
     APP: "OpenApp",
     WORKFLOW: "RunWorkflow",
     PIPELINE: "RunPipeline",
+    JOB: "RunJob",
 }
 RUNS_ACTION: dict[str, str] = {
     WORKFLOW: "ReadWorkflowRuns",
     PIPELINE: "ReadPipelineRuns",
+}
+# The action that reads every run of a runnable type in a container, whoever or
+# whatever started it (a schedule's run is nobody's): its payload, result and logs.
+# A job's runs have no owner to read them by, so a job has this one alone.
+ALL_RUNS_ACTION: dict[str, str] = {
+    WORKFLOW: "ReadAllWorkflowRuns",
+    PIPELINE: "ReadAllPipelineRuns",
+    JOB: "ReadJobRuns",
 }
 
 # A module's own catalog, beside its module class.
@@ -92,6 +105,11 @@ CATALOG = ActionCatalog(
             PIPELINE,
             "pipeline/<module>/<name>: a pipeline of a module, run in a container.",
         ),
+        _type(
+            JOB,
+            "job/<module>/<name>: a plain job of a module (scheduled, on events or by "
+            "hand), run in a container.",
+        ),
     ),
     actions=(
         _action(
@@ -105,6 +123,25 @@ CATALOG = ActionCatalog(
         _action("RunPipeline", "write", PIPELINE, "Start the pipeline."),
         _action(
             "ReadPipelineRuns", "read", PIPELINE, "Read one's own runs of the pipeline."
+        ),
+        _action(
+            "ReadAllWorkflowRuns",
+            "read",
+            WORKFLOW,
+            "Read every run of the workflow (its input, result and logs), whoever started it.",
+        ),
+        _action(
+            "ReadAllPipelineRuns",
+            "read",
+            PIPELINE,
+            "Read every run of the pipeline (its input, result and logs), whoever started it.",
+        ),
+        _action("RunJob", "write", JOB, "Start the job."),
+        _action(
+            "ReadJobRuns",
+            "read",
+            JOB,
+            "Read every run of the job (its input, result and logs), scheduled or started.",
         ),
     ),
 )

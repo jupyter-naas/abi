@@ -147,6 +147,15 @@ def apply_access_settings(iam: Any) -> None:
         LEVELS.get(iam)
     except Exception:  # noqa: BLE001 - made on first need otherwise
         logger.exception("The level groups and policies could not be made")
+    # The offers written before this version's sections (Orchestrations' actions).
+    from naas_abi.apps.nexus.apps.api.app.services.iam.offer_upgrade import upgrade_offers
+
+    try:
+        with as_service_account("api"):
+            if done := upgrade_offers(iam):
+                logger.info(f"Upgraded {done} offers to this version's sections")
+    except Exception:  # noqa: BLE001 - kept as written until the next start
+        logger.exception("The offers could not be upgraded")
     # What each group of the access model is for, given to those made before (schema 9).
     from naas_abi.apps.nexus.apps.api.app.services.iam.group_descriptions import (
         describe_groups,

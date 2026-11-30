@@ -1,0 +1,234 @@
+"""Orchestrations in a workspace: each one by module scope, every run's status to its
+runners, its runs whole to its readers and to whoever started them."""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime
+
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+from naas_abi.apps.nexus.apps.api.app.services.auth.adapters.primary.auth__primary_adapter__dependencies import (  # noqa: E501
+    get_current_user_required,
+)
+from naas_abi.apps.nexus.apps.api.app.services.auth.adapters.primary.auth__primary_adapter__schemas import (  # noqa: E501
+    User,
+)
+from naas_abi.apps.nexus.apps.api.app.services.iam.authz import ModuleScope
+from naas_abi.apps.nexus.apps.api.app.services.orchestrations.adapters.primary import router
+from naas_abi.apps.nexus.apps.api.app.services.orchestrations.factory import (
+    get_orchestrations_service,
+)
+from naas_abi.apps.nexus.apps.api.app.services.orchestrations.service import (
+    OrchestrationsService,
+)
+from naas_abi.apps.nexus.apps.api.app.services.sysadmin.adapters.secondary.in_memory_jobs import (
+    InMemoryJobCatalog,
+    InMemoryJobControl,
+    InMemoryJobQueue,
+    InMemoryJobRunStore,
+    InMemoryStepStore,
+)
+from naas_abi.apps.nexus.apps.api.app.services.sysadmin.adapters.secondary.in_memory_resources import (  # noqa: E501
+    InMemoryAuditLog,
+)
+from naas_abi.apps.nexus.apps.api.app.services.sysadmin.jobs import JobRun, RunTrigger
+from naas_abi.apps.nexus.apps.api.app.services.sysadmin.jobs_service import JobsAdminService
+from naas_abi.apps.nexus.apps.api.app.services.sysadmin.tests import fixtures
+from naas_abi.apps.nexus.apps.api.app.services.workflows.adapters.secondary.in_memory import (
+    InMemoryRunOwners,
+)
+
+NOW = datetime(2026, 10, 2, 13, 0, 0, tzinfo=UTC)
+WS = "/api/workspaces/ws-1/orchestrations"
+NIGHTLY = ModuleScope("job", "acme.jobs", "nightly")
+INGEST = ModuleScope("workflow", "acme.flows", "ingest")
+
+
+class World:
+    def __init__(self, nexus_iam) -> None:
+        self.iam = nexus_iam
+        self.scope = nexus_iam.workspace("org-1", "ws-1")
+        nexus_iam.workspace("org-1", "ws-2")
+        for user in ("admin", "member", "other"):
+            nexus_iam.grant(user, "admin" if user == "admin" else "member", self.scope)
+        self.control = InMemoryJobControl()
+        self.runs = InMemoryJobRunStore(fixtures.job_runs() + fixtures.workflow_runs())
+        self.owners = InMemoryRunOwners()
+        self.service = OrchestrationsService(
+            JobsAdminService(
+                catalogs=[
+                    InMemoryJobCatalog(fixtures.job_definitions() + fixtures.workflow_definitions())
+                ],
+                runs=self.runs,
+                control=self.control,
+                queue=InMemoryJobQueue(),
+                audit=InMemoryAuditLog(),
+                project="zen",
+                clock=lambda: NOW,
+                steps=InMemoryStepStore(fixtures.workflow_steps()),
+            ),
+            self.owners,
+            clock=lambda: NOW,
+        )
+
+    def client(self, user_id: str) -> TestClient:
+        app = FastAPI()
+        app.include_router(router, prefix="/api/workspaces/{workspace_id}/orchestrations")
+        app.dependency_overrides[get_orchestrations_service] = lambda: self.service
+        app.dependency_overrides[get_current_user_required] = lambda: User.model_construct(
+            id=user_id, email=f"{user_id}@example.com", name=user_id
+        )
+        return TestClient(app)
+
+    def reads_every_run(self, user: str, scope: ModuleScope = NIGHTLY) -> None:
+        action = {"job": "ReadJobRuns", "workflow": "ReadAllWorkflowRuns"}[scope.type]
+        self.iam.allow(
+            user,
+            [f"module:{action}"],
+            [f"${{scope}}/module:{scope.type}/{scope.module}/{scope.name}"],
+            self.scope,
+        )
+
+    def host_records(self, run_id: str, job: str = "nightly") -> None:
+        self.runs.runs.insert(
+            0,
+            JobRun(
+                "acme.jobs",
+                job,
+                run_id,
+                "RUNNING",
+                trigger=RunTrigger("manual"),
+                fired_at=NOW.isoformat(),
+                started_at=NOW.isoformat(),
+                payload={"mine": True},
+                logs=("started",),
+            ),
+        )
+
+
+@pytest.fixture
+def world(nexus_iam) -> World:
+    return World(nexus_iam)
+
+
+def _listed(client: TestClient) -> dict[str, dict]:
+    response = client.get(WS)
+    assert response.status_code == 200, response.text
+    return {j["key"]: j for j in response.json()["jobs"]}
+
+
+@pytest.mark.parametrize("user", ["admin", "member"])
+def test_nothing_is_there_without_a_grant(world, user) -> None:
+    client = world.client(user)
+    assert _listed(client) == {}
+    assert client.get(f"{WS}/runs").json() == {"runs": [], "next": None}
+    assert client.get(f"{WS}/runs/acme.jobs/nightly:3").status_code == 404
+    assert client.post(f"{WS}/acme.jobs/nightly/trigger", json={}).status_code == 403
+    assert world.control.triggered == []
+
+
+def test_a_stranger_is_refused_the_workspace(world) -> None:
+    world.iam.user("stranger")
+    assert world.client("stranger").get(WS).status_code == 403
+
+
+def test_a_runner_sees_every_run_s_status_not_what_it_carried(world) -> None:
+    world.iam.allow_scope("member", NIGHTLY, world.scope)
+    client = world.client("member")
+
+    listed = _listed(client)
+    assert set(listed) == {"acme.jobs/nightly"}
+    nightly = listed["acme.jobs/nightly"]
+    assert (nightly["type"], nightly["can_run"], nightly["can_read_runs"]) == ("job", True, False)
+    # The failed run is there, as failed, without its error.
+    assert [r["status"] for r in nightly["recent"]] == ["SUCCEEDED", "FAILED"]
+    assert all(r["error"] == "" and r["trace_id"] == "" for r in nightly["recent"])
+
+    feed = client.get(f"{WS}/runs").json()["runs"]
+    assert [r["run_id"] for r in feed] == ["nightly:3", "nightly:2"]
+    assert feed[1]["status"] == "FAILED" and feed[1]["error"] == ""
+
+    detail = client.get(f"{WS}/runs/acme.jobs/nightly:3").json()
+    assert detail["restricted"] is True
+    assert detail["status"] == "SUCCEEDED"
+    assert (detail["payload"], detail["result"], detail["logs"]) == (None, None, [])
+    # Not in another workspace (not theirs), nor another job's run.
+    assert (
+        world.client("member")
+        .get("/api/workspaces/ws-2/orchestrations/runs/acme.jobs/nightly:3")
+        .status_code
+        == 403
+    )
+    assert client.get(f"{WS}/runs/acme.jobs/sync:9").status_code == 404
+
+
+def test_reading_every_run_shows_them_whole_and_lists_the_job_without_running_it(world) -> None:
+    world.reads_every_run("member")
+    client = world.client("member")
+
+    nightly = _listed(client)["acme.jobs/nightly"]
+    assert (nightly["can_run"], nightly["can_read_runs"]) == (False, True)
+    assert nightly["recent"][1]["error"] == "RuntimeError: upstream 503"
+    detail = client.get(f"{WS}/runs/acme.jobs/nightly:2").json()
+    assert "restricted" not in detail
+    assert detail["logs"] == ["starting", "upstream 503"]
+    # Reading is not starting.
+    assert client.post(f"{WS}/acme.jobs/nightly/trigger", json={}).status_code == 403
+
+
+def test_a_start_is_the_starter_s_to_read_whole_and_to_cancel(world) -> None:
+    for user in ("member", "other"):
+        world.iam.allow_scope(user, NIGHTLY, world.scope)
+    started = world.client("member").post(
+        f"{WS}/acme.jobs/nightly/trigger", json={"payload": {"x": 1}}
+    )
+    assert started.status_code == 202, started.text
+    run_id = started.json()["run_id"]
+    assert started.json()["key"] == f"acme.jobs/{run_id}"
+    assert world.control.triggered == [("acme.jobs", "nightly", {"x": 1})]
+    world.host_records(run_id)
+
+    mine = world.client("member").get(f"{WS}/runs/acme.jobs/{run_id}").json()
+    assert "restricted" not in mine and mine["payload"] == {"mine": True}
+    theirs = world.client("other").get(f"{WS}/runs/acme.jobs/{run_id}").json()
+    assert theirs["restricted"] is True
+
+    assert world.client("other").post(f"{WS}/runs/acme.jobs/{run_id}/cancel").status_code == 403
+    assert world.client("member").post(f"{WS}/runs/acme.jobs/{run_id}/cancel").status_code == 202
+    assert world.control.cancelled == [("acme.jobs", "nightly", run_id)]
+
+
+def test_a_reader_of_every_run_who_may_run_it_cancels_anyone_s(world) -> None:
+    world.iam.allow_scope("other", NIGHTLY, world.scope)
+    world.iam.allow_scope("member", NIGHTLY, world.scope)
+    world.reads_every_run("member")
+    run_id = world.client("other").post(f"{WS}/acme.jobs/nightly/trigger", json={}).json()["run_id"]
+    world.host_records(run_id)
+    assert world.client("member").post(f"{WS}/runs/acme.jobs/{run_id}/cancel").status_code == 202
+
+
+def test_a_workflow_is_listed_by_its_own_scope(world) -> None:
+    world.iam.allow_scope("member", INGEST, world.scope)
+    listed = _listed(world.client("member"))
+    assert set(listed) == {"acme.flows/ingest"}
+    assert listed["acme.flows/ingest"]["type"] == "workflow"
+    assert listed["acme.flows/ingest"]["kind"] == "workflow"
+
+
+def test_failures_count_the_caller_s_orchestrations_alone(world) -> None:
+    world.iam.allow_scope("member", NIGHTLY, world.scope)
+    found = world.client("member").get(f"{WS}/failures", params={"since": "2026-09-30T00:00:00Z"})
+    body = found.json()
+    assert [r["run_id"] for r in body["runs"]] == ["nightly:2"]
+    assert body["count"] == 1
+    # report:1 timed out too, but is not the member's.
+    assert world.client("admin").get(f"{WS}/failures").json()["count"] == 0
+
+
+def test_the_feed_is_narrowed_by_module_and_job(world) -> None:
+    world.reads_every_run("member")
+    client = world.client("member")
+    assert client.get(f"{WS}/runs", params={"module": "acme.other"}).json()["runs"] == []
+    runs = client.get(f"{WS}/runs", params={"module": "acme.jobs", "job": "nightly"}).json()["runs"]
+    assert {r["job"] for r in runs} == {"nightly"}

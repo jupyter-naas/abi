@@ -1,0 +1,150 @@
+"""Orchestrations in a workspace: the jobs admin's views, narrowed to what a caller sees.
+
+A thin use-case layer over ``sysadmin``'s ``JobsAdminService`` (its catalogs, run
+records, steps, control and audit) and ``workflows``' ``RunOwnersPort`` (who started
+which run from which workspace). IAM's decisions are the adapter's: this service is
+told which orchestrations the caller sees (``keys``) and answers within them.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Collection, Sequence
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+from naas_abi.apps.nexus.apps.api.app.services.sysadmin.jobs import (
+    Failures,
+    JobRun,
+    JobsOverview,
+    RunNotFound,
+    RunsPage,
+    RunView,
+)
+from naas_abi.apps.nexus.apps.api.app.services.workflows.port import RunOwner, RunOwnersPort
+
+# How many pages of the run feed one answer reads at most to fill a page with the runs
+# the caller sees (the feed holds every orchestration's runs, the caller sees some).
+MAX_PAGES = 5
+# A start's record fires a little after it; a run id the stream reuses names an older run.
+CLOCK_SKEW = timedelta(seconds=30)
+
+
+def run_key(run: JobRun) -> str:
+    return f"{run.module_id}/{run.job}"
+
+
+class OrchestrationsService:
+    def __init__(
+        self,
+        jobs: Any,
+        owners: RunOwnersPort,
+        *,
+        clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+    ) -> None:
+        self._jobs = jobs
+        self._owners = owners
+        self._clock = clock
+
+    async def overview(self) -> JobsOverview:
+        """Every orchestration (the caller's are picked by the adapter)."""
+        return await self._jobs.overview()
+
+    async def runs(
+        self,
+        keys: Collection[str],
+        *,
+        module: str | None = None,
+        job: str | None = None,
+        statuses: Sequence[str] | None = None,
+        trigger_kind: str | None = None,
+        before: str | None = None,
+        limit: int = 50,
+    ) -> RunsPage:
+        """The runs of the orchestrations ``keys`` names (``<module>/<job>``), newest
+        first: up to ``MAX_PAGES`` pages of the feed are read to fill ``limit``; ``next``
+        goes on from the last read."""
+        if not keys:
+            return RunsPage((), None)
+        modules = {k.split("/", 1)[0] for k in keys}
+        if module is not None and module not in modules:
+            return RunsPage((), None)
+        if module is None and len(modules) == 1:
+            module = next(iter(modules))
+        found: list[JobRun] = []
+        cursor = before
+        for _ in range(MAX_PAGES):
+            page = await self._jobs.runs(
+                module=module,
+                job=job,
+                statuses=statuses,
+                trigger_kind=trigger_kind,
+                before=cursor,
+                limit=limit,
+            )
+            found += [r for r in page.runs if run_key(r) in keys]
+            cursor = page.next
+            if len(found) >= limit or cursor is None:
+                break
+        if len(found) > limit:
+            found = found[:limit]
+            cursor = found[-1].started_at
+        return RunsPage(tuple(found), cursor)
+
+    async def failures(self, keys: Collection[str], *, since: str | None = None) -> Failures:
+        """The runs of ``keys`` that failed or timed out since ``since``."""
+        found = await self._jobs.failures(since=since)
+        return Failures(
+            found.since, tuple(r for r in found.runs if run_key(r) in keys), more=found.more
+        )
+
+    async def run(self, module_id: str, run_id: str) -> RunView:
+        return await self._jobs.run(module_id, run_id)
+
+    async def started_by(self, user_id: str, workspace_id: str, run: JobRun) -> bool:
+        """Whether ``run`` is one ``user_id`` started from ``workspace_id`` (not an
+        older run under a reused id)."""
+        owner = await self._owners.get(run.module_id, run.run_id)
+        if owner is None or (owner.user_id, owner.workspace_id) != (user_id, workspace_id):
+            return False
+        if owner.workflow != run.job:
+            return False
+        started = (
+            owner.started_at if owner.started_at.tzinfo else owner.started_at.replace(tzinfo=UTC)
+        )
+        try:
+            fired = datetime.fromisoformat(run.fired_at) if run.fired_at else None
+        except ValueError:
+            fired = None
+        if fired is None:
+            return True
+        fired = fired if fired.tzinfo else fired.replace(tzinfo=UTC)
+        return fired >= started - CLOCK_SKEW
+
+    async def trigger(
+        self,
+        user_id: str,
+        workspace_id: str,
+        module_id: str,
+        job: str,
+        payload: dict[str, Any],
+        *,
+        via: str = "user",
+    ) -> str:
+        """Start a run (audited by the jobs admin), recorded as the caller's in the
+        workspace: theirs to read whole."""
+        started_at = self._clock()
+        run_id = await self._jobs.trigger(user_id, module_id, job, payload, via=via)
+        await self._owners.record(
+            RunOwner(module_id, run_id, job, user_id, workspace_id, started_at)
+        )
+        return run_id
+
+    async def cancel(self, user_id: str, module_id: str, run_id: str, *, via: str = "user") -> None:
+        await self._jobs.cancel(user_id, module_id, run_id, via=via)
+
+    async def require_run(self, module_id: str, run_id: str, keys: Collection[str]) -> RunView:
+        """The run, when it is one of ``keys``' (else ``RunNotFound``: not there)."""
+        view = await self._jobs.run(module_id, run_id)
+        if run_key(view.run) not in keys:
+            raise RunNotFound(module_id, run_id)
+        return view

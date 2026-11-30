@@ -37,7 +37,7 @@ import {
   type WorkflowSetting,
 } from './workflows-model';
 
-const WORKFLOW_KINDS: OfferKind[] = ['workflows', 'pipelines'];
+const WORKFLOW_KINDS: OfferKind[] = ['workflows', 'pipelines', 'jobs'];
 
 /**
  * Workspace settings › Workflows: the workflows and pipelines of the workspace's modules, laid out
@@ -162,7 +162,9 @@ export default function WorkflowsSettingsPage() {
                       ) : null}
                     </td>
                     <td>
-                      <Badge variant={item.type === 'pipeline' ? 'warning' : 'primary'}>{item.type}</Badge>
+                      <Badge variant={item.type === 'pipeline' ? 'warning' : item.type === 'job' ? 'neutral' : 'primary'}>
+                        {item.type}
+                      </Badge>
                     </td>
                     <td className="truncate text-muted-foreground">
                       {/* Its row in Access › Modules, where the workspace offers it. */}

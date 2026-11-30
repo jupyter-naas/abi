@@ -448,3 +448,38 @@ def test_a_declared_container_type_s_own_resource_is_the_registered_container(
         )
     assert resource == WS + "/acme_crm:project/p-9%2Fx"
     assert (decision.allowed, decision.visible) == (False, False)
+
+
+def test_jobs_are_a_module_scope_with_a_start_and_an_every_run_action():
+    assert module_scopes.JOB in module_scopes.TYPES
+    assert module_scopes.USE_ACTION[module_scopes.JOB] == "RunJob"
+    assert module_scopes.JOB not in module_scopes.RUNS_ACTION
+    assert module_scopes.ALL_RUNS_ACTION == {
+        "workflow": "ReadAllWorkflowRuns",
+        "pipeline": "ReadAllPipelineRuns",
+        "job": "ReadJobRuns",
+    }
+    assert scope_resource("job", "ops.billing", "sync", container=WS) == (
+        f"{WS}/module:job/ops.billing/sync"
+    )
+    actions = {a.name: a for a in module_scopes.CATALOG.actions}
+    for name in ("RunJob", "ReadJobRuns", "ReadAllWorkflowRuns", "ReadAllPipelineRuns"):
+        assert name in actions
+    assert actions["RunJob"].level == "write"
+    assert actions["ReadAllWorkflowRuns"].resource_types == ("workflow",)
+
+
+def test_reading_every_run_of_a_job_is_granted_apart_from_starting_it(h):
+    ops = _role(h, "member", "ops")
+    sync = scope_resource("job", "ops.billing", "sync", container=WS)
+    other = scope_resource("job", "ops.billing", "export", container=WS)
+    h.grant(
+        ops.id,
+        statement(
+            "Allow", ["module:ReadJobRuns"], ["${scope}/module:job/ops.billing/sync"]
+        ),
+        scope=WS,
+    )
+    assert h.allowed("module:ReadJobRuns", sync, ops)
+    assert not h.allowed("module:RunJob", sync, ops)
+    assert not h.allowed("module:ReadJobRuns", other, ops)
