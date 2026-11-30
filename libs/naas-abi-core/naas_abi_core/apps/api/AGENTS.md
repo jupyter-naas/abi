@@ -90,7 +90,9 @@ Decision:
   (`ensure_api_key`: `abi dev up`, `abi stack start`) and replaces a weak one.
 - The key is read from `Authorization: Bearer` only (`extract_bearer_token`). A
   `?token=` stays a channel for the grants a registered validator checks (an
-  `/app-html/` link opens from a URL), never for the key. `HeaderBearer` is the
+  `/app-html/` link opens from a URL), never for the key. A bearer equal to a
+  `?token=` of the same request is a query credential: the web host's `/app-html/`
+  proxy copies the query token into the header. `HeaderBearer` is the
   scheme of `/agents`, `/workflows`, `/pipelines` and `/tools`; `QueryOrHeaderBearer`
   is its former name.
 - `ENVIRONMENT=production` (set by the `abi deploy local` and `abi deploy dokploy`
@@ -99,8 +101,12 @@ Decision:
   file only (`local` in the deploy-local stack).
 - The app reads the forwarded headers itself (`get_served_app`, uvicorn's
   `proxy_headers` off). `FORWARDED_ALLOW_IPS` takes addresses, networks, `*` and host
-  names: a name is resolved off the event loop, again every 30 s, and one that does
-  not resolve trusts nobody. Unset, it is loopback plus the private networks. The
+  names: a name is resolved off the event loop, again every 30 s. A name is one
+  proxy: more than one address of a family (another container under the same
+  alias) trusts none. A lookup that fails keeps the last good addresses for 60 s
+  from when they were confirmed and retries after 5 s; a name never resolved
+  trusts nobody. The landing page `/` sends its own CSP (its inline style by
+  hash, no script), which the Nexus default policy leaves in place. Unset, it is loopback plus the private networks. The
   templates name their proxy only: `caddy`, `dokploy-traefik`.
 
 Consequences:
@@ -111,8 +117,10 @@ Consequences:
 - A script that passed the key in the URL gets 401: send the header.
 - Behind another proxy (a CDN, a load balancer), set `FORWARDED_ALLOW_IPS` to it.
   A container that joins a network of the API under the alias `caddy` or
-  `dokploy-traefik` would be trusted too: the coding stack's Docker guard reserves
-  these names for workspaces, and anything else takes Docker access on the host.
+  `dokploy-traefik` makes the name answer twice: the proxy is then trusted no more
+  (a warning in the log), and every client shares its address until the alias is
+  gone. It is fail-closed: no container can name the client. The coding stack's
+  Docker guard reserves these names for workspaces.
 - Tests: `abi_api_key_auth_test.py`, `api_docs_test.py`, `api_cors_test.py`,
   `proxy_headers_test.py`, `api_run_test.py`.
 

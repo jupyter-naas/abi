@@ -478,9 +478,41 @@ def render_landing_html(title: str, description: str, logo: str, favicon: str) -
     )
 
 
+def landing_policy(page: str = API_LANDING_HTML) -> str:
+    """The landing page's own Content-Security-Policy: its one inline style by
+    hash, its logo and favicon, no script. A deployed stack's strict default
+    policy (no inline style) would leave the page unstyled."""
+    import base64
+    import hashlib
+    import re
+
+    styles = re.findall(r"<style>(.*?)</style>", page, re.DOTALL)
+    hashes = " ".join(
+        "'sha256-"
+        + base64.b64encode(hashlib.sha256(style.encode()).digest()).decode()
+        + "'"
+        for style in styles
+    )
+    style_src = hashes or "'none'"
+    return (
+        "default-src 'none'; "
+        f"style-src {style_src}; "
+        "img-src 'self' data: https:; "
+        "base-uri 'none'; "
+        "form-action 'none'; "
+        "frame-ancestors 'none'"
+    )
+
+
+_LANDING_POLICY = landing_policy()
+
+
 @app.get("/", response_class=HTMLResponse, include_in_schema=False)
 def root():
-    return render_landing_html(TITLE, DESCRIPTION, logo_url, favicon_url)
+    return HTMLResponse(
+        render_landing_html(TITLE, DESCRIPTION, logo_url, favicon_url),
+        headers={"Content-Security-Policy": _LANDING_POLICY},
+    )
 
 
 def _load_runtime_routes():

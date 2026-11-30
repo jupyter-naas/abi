@@ -26,6 +26,8 @@ from naas_abi.apps.nexus.apps.api.app.core.logging import configure_logging
 from naas_abi.apps.nexus.apps.api.app.core.transport_security import (
     LOCALHOST_ORIGIN_REGEX,
     allows_any_localhost_origin,
+    is_development,
+    is_production,
     sends_hsts,
     trusted_cors_origins,
 )
@@ -937,14 +939,18 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
                 )
 
             # CSP (if configured) — skip bundled and preview app HTML; embed CSP set above.
-            if not embeddable and not trusted:
+            # The engine's landing page sends its own policy (its inline style by
+            # hash), and the docs pages (on in production only by api.docs_enabled)
+            # load their UI from a CDN: neither gets the default policy.
+            engine_page = path in _DOCS_PATHS or path == _LANDING_PATH
+            if not embeddable and not trusted and not engine_page:
                 # The route's own policy (a sandbox) stays in front of the global one.
                 own_policy = response.headers.get("Content-Security-Policy")
                 if settings.content_security_policy:
                     response.headers["Content-Security-Policy"] = _with_own_policy(
                         own_policy, settings.content_security_policy
                     )
-                elif settings.environment == "production":
+                elif is_production(settings.environment):
                     # Strict default CSP for production (no 'unsafe-*').
                     # Generate a per-response nonce in case any HTML is ever served via this app.
                     import secrets
@@ -1301,8 +1307,8 @@ def create_app(app: FastAPI | None = None):
             title="NEXUS API",
             description="The coordination platform API by naas.ai, powered by ABI",
             version="0.0.1",
-            docs_url="/docs" if settings.debug or settings.environment == "development" else None,
-            redoc_url="/redoc" if settings.debug or settings.environment == "development" else None,
+            docs_url="/docs" if settings.debug or is_development(settings.environment) else None,
+            redoc_url="/redoc" if settings.debug or is_development(settings.environment) else None,
             lifespan=lifespan,
         )
         attach_startup_handlers = False

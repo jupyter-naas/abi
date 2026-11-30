@@ -142,11 +142,12 @@ class ABIAdapter(ProviderAdapter):
         prompt = self._extract_latest_message(messages)
         thread_id = self._generate_thread_id(messages)
         
-        url = f"{config.endpoint}/agents/{config.model}/stream-completion?token={config.api_key}"
+        url = f"{config.endpoint}/agents/{config.model}/stream-completion"
         
         async with httpx.AsyncClient() as client:
             async with client.stream(
                 "POST", url,
+                headers={"Authorization": f"Bearer {config.api_key}"},
                 json={"prompt": prompt, "thread_id": thread_id}
             ) as response:
                 current_event = None

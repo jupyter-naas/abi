@@ -311,9 +311,11 @@ Decision:
   coding Docker guard reserves the name (`DOCKER_GUARD_RESERVED_NAMES`), so no
   workspace answers for the proxy on the `coding` network.
 - `ABI_API_KEY` is generated, never written by hand: `ensure_api_key` (`abi dev up`,
-  `abi stack start`) replaces a missing, placeholder, short or retired value, and the
-  deploy commands generate a UUID. `.env.example` has no `ABI_API_KEY` line. The API
-  refuses to start with a weak key (`naas_abi_core/apps/api/AGENTS.md`).
+  `abi stack start`, `abi deploy local`) replaces a missing, placeholder, short or
+  retired value and leaves one line of it; `abi deploy dokploy` draws a new one for
+  `.env.dokploy` in the same cases. Under `abi dev up`, an exported weak key gives
+  way to the `.env` key, with a warning. `.env.example` has no `ABI_API_KEY` line.
+  The API refuses to start with a weak key (`naas_abi_core/apps/api/AGENTS.md`).
 - Under `abi dev up`, the broker's monitoring port (client port + 1000) has no login:
   it is bound to `ABI_DEV_BIND_HOST` (`127.0.0.1`), where the readiness probe
   (`/healthz`) and the Nexus System app read it. Every user of the machine can read

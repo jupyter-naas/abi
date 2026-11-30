@@ -52,11 +52,20 @@ def routed_path(request: Request) -> str:
 def extract_bearer_token(request: HTTPConnection) -> str | None:
     """The ``Authorization: Bearer`` credential of the request, or None. The
     one place the deployment's key (``ABI_API_KEY``) is read from: a URL ends
-    in access logs, browser history and ``Referer`` headers."""
+    in access logs, browser history and ``Referer`` headers.
+
+    A bearer equal to a ``?token=`` of the same request came from the URL: a
+    proxy copied it (the web host's ``/app-html/`` route does). It is a query
+    credential, so None here."""
     authorization = request.headers.get("Authorization")
     if authorization:
         scheme, header_token = get_authorization_scheme_param(authorization)
         if scheme.lower() == "bearer" and header_token:
+            if any(
+                hmac.compare_digest(header_token.encode(), value.encode())
+                for value in request.query_params.getlist("token")
+            ):
+                return None
             return header_token
     return None
 
@@ -67,9 +76,11 @@ def extract_abi_api_token(request: HTTPConnection) -> str | None:
     the deployment's key, which counts from the header only
     (``extract_bearer_token``). No cookie: a credential in a cookie would come
     with requests the user did not make."""
-    header_token = extract_bearer_token(request)
-    if header_token:
-        return header_token
+    authorization = request.headers.get("Authorization")
+    if authorization:
+        scheme, header_token = get_authorization_scheme_param(authorization)
+        if scheme.lower() == "bearer" and header_token:
+            return header_token
 
     query_token = request.query_params.get("token")
     if query_token:

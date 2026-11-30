@@ -595,6 +595,16 @@ def _secrets_setup(seed_keys: list[str]) -> str:
     return setup
 
 
+def _refused(key: str, value: str) -> bool:
+    """A kept value the stack would refuse: a weak ``ABI_API_KEY`` (the API
+    does not start with it) is drawn again."""
+    if key != "ABI_API_KEY":
+        return False
+    from naas_abi_core.apps.api.abi_api_key_auth import is_weak_abi_api_key
+
+    return is_weak_abi_api_key(value)
+
+
 def _render_env(
     sections: list[tuple[str, list[tuple[str, Callable[[], str]]]]],
     existing: dict[str, str],
@@ -621,8 +631,10 @@ def _render_env(
         for key, factory in entries:
             if key in overrides:
                 value = overrides[key]
-            elif key in existing and (
-                not regenerate or getattr(factory, "keeps_existing", False)
+            elif (
+                key in existing
+                and (not regenerate or getattr(factory, "keeps_existing", False))
+                and not _refused(key, existing[key])
             ):
                 value = existing[key]
             else:

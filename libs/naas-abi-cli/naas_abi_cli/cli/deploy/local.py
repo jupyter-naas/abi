@@ -17,6 +17,7 @@ import naas_abi_cli
 
 from ..admin_credentials import (
     configured_superadmins,
+    ensure_api_key,
     ensure_data_service_secrets,
     ensure_idp_client_secret,
     ensure_nats_callout_seed,
@@ -919,6 +920,9 @@ def setup_local_deploy(
 
     for key in RANDOM_ENV_KEYS:
         _ensure_env_var(local_env_target_path, key, str(uuid4()))
+    # The API refuses a placeholder or a short key: an older .env's is replaced,
+    # and the line the first run appends below an existing one is dropped.
+    ensure_api_key(Path(local_env_target_path))
 
     # Fuseki, Redis and Qdrant refuse to start without their credentials.
     ensure_data_service_secrets(Path(local_env_target_path))

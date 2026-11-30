@@ -110,12 +110,14 @@ def _write(env_path: Path, lines: list[str]) -> None:
 def ensure_api_key(env_path: Path) -> str:
     """Return ``ABI_API_KEY`` from ``.env``, generating it when missing, a
     default, or a value the API refuses (a placeholder, a short or a retired
-    value)."""
+    value). Several lines of it become one, with the first value kept."""
     lines = _read(env_path)
     key = _value(lines, API_KEY)
-    if key and not _is_replaced_api_key(key):
+    if not key or _is_replaced_api_key(key):
+        key = secrets.token_urlsafe(32)
+    elif sum(line.strip().startswith(f"{API_KEY}=") for line in lines) == 1:
         return key
-    key = secrets.token_urlsafe(32)
+    # One line: Compose reads the last of several, this the first.
     _write(env_path, _set(lines, API_KEY, key))
     return key
 

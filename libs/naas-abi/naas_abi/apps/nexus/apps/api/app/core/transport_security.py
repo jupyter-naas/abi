@@ -43,8 +43,14 @@ def _frontend(frontend_url: str | None) -> tuple[str, str]:
     return parts.scheme.lower(), parts.hostname or ""
 
 
-def _is_production(environment: str | None) -> bool:
+def is_production(environment: str | None) -> bool:
+    """``environment`` names production, whatever its case and spaces."""
     return (environment or "").strip().lower() == "production"
+
+
+def is_development(environment: str | None) -> bool:
+    """``environment`` names development, whatever its case and spaces."""
+    return (environment or "").strip().lower() == "development"
 
 
 def serves_https(frontend_url: str | None) -> bool:
@@ -54,7 +60,7 @@ def serves_https(frontend_url: str | None) -> bool:
 
 
 def is_deployed(environment: str | None, frontend_url: str | None) -> bool:
-    return _is_production(environment) or serves_https(frontend_url)
+    return is_production(environment) or serves_https(frontend_url)
 
 
 def sends_hsts(environment: str | None, frontend_url: str | None) -> bool:
@@ -67,7 +73,7 @@ def allows_any_localhost_origin(environment: str | None, frontend_url: str | Non
     """`abi dev`: development, its web app on plain HTTP."""
     scheme, _ = _frontend(frontend_url)
     return (
-        (environment or "").strip().lower() == "development"
+        is_development(environment)
         and scheme != "https"
         and not is_deployed(environment, frontend_url)
     )

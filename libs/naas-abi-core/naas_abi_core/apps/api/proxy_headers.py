@@ -16,14 +16,12 @@ from __future__ import annotations
 
 import asyncio
 import ipaddress
-import logging
 import socket
 import time
 from collections.abc import Callable, Iterable
 
+from naas_abi_core import logger
 from starlette.types import ASGIApp, Receive, Scope, Send
-
-logger = logging.getLogger(__name__)
 
 Address = ipaddress.IPv4Address | ipaddress.IPv6Address
 Network = ipaddress.IPv4Network | ipaddress.IPv6Network
@@ -42,7 +40,12 @@ def _hosts(value: str) -> list[str]:
 
 
 class TrustedProxies:
-    """The peers whose forwarded headers count: addresses, networks and names."""
+    """The peers whose forwarded headers count: addresses, networks and names.
+
+    A name is one proxy: it may resolve to one address per family (IPv4, IPv6).
+    More than that means another container answers the name too (an alias on a
+    shared network), so the name trusts nobody until it is one proxy again.
+    """
 
     def __init__(
         self,
@@ -50,6 +53,8 @@ class TrustedProxies:
         *,
         resolve: Callable[[str], Iterable[Address]] = resolve_host,
         ttl_seconds: float = 30.0,
+        retry_seconds: float = 5.0,
+        grace_seconds: float = 60.0,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self.spec = spec
@@ -59,11 +64,15 @@ class TrustedProxies:
         self.names: list[str] = []
         self._resolve = resolve
         self._ttl = ttl_seconds
+        self._retry = retry_seconds
+        self._grace = grace_seconds
         self._clock = clock
+        # Per name: its addresses and when they were last confirmed.
+        self._known: dict[str, tuple[frozenset[Address], float]] = {}
         self._resolved: frozenset[Address] = frozenset()
-        self._resolved_at: float | None = None
+        self._next_lookup: float | None = None
         self._refreshing = False
-        self._unresolved: set[str] = set()
+        self._warned: set[tuple[str, str]] = set()
         if self.always:
             return
         for host in _hosts(spec):
@@ -77,31 +86,56 @@ class TrustedProxies:
 
     def _stale(self) -> bool:
         return bool(self.names) and (
-            self._resolved_at is None or self._clock() - self._resolved_at >= self._ttl
+            self._next_lookup is None or self._clock() >= self._next_lookup
         )
 
+    def _warn_once(self, name: str, kind: str, message: str) -> None:
+        if (name, kind) not in self._warned:
+            logger.warning(message)
+            self._warned.add((name, kind))
+
     def refresh_if_stale(self) -> None:
-        """Resolve the names again when their addresses are older than the TTL.
-        A name that does not resolve trusts nobody until it does."""
+        """Look the names up again when it is time: after ``ttl_seconds``, or
+        ``retry_seconds`` after a lookup that failed. A failed lookup keeps the
+        last good addresses for ``grace_seconds`` from when they were
+        confirmed (a proxy that restarts); a name never resolved, or one that
+        answers for more than one proxy, trusts nobody."""
         if not self._stale():
             return
-        resolved: set[Address] = set()
+        now = self._clock()
+        failed = False
         for name in self.names:
             try:
-                resolved.update(self._resolve(name))
+                found = set(self._resolve(name))
             except (OSError, ValueError) as error:
-                if name not in self._unresolved:
-                    logger.warning(
-                        "FORWARDED_ALLOW_IPS: %s does not resolve (%s): its "
-                        "forwarded headers are not trusted until it does",
-                        name,
-                        error,
-                    )
-                    self._unresolved.add(name)
+                failed = True
+                self._warn_once(
+                    name,
+                    "unresolved",
+                    f"FORWARDED_ALLOW_IPS: {name} does not resolve ({error}): its "
+                    "forwarded headers count only while its last address is fresh",
+                )
                 continue
-            self._unresolved.discard(name)
-        self._resolved = frozenset(resolved)
-        self._resolved_at = self._clock()
+            families = [address.version for address in found]
+            if not found or len(families) != len(set(families)):
+                self._known.pop(name, None)
+                self._warn_once(
+                    name,
+                    "ambiguous",
+                    f"FORWARDED_ALLOW_IPS: {name} resolves to {sorted(map(str, found))}: "
+                    "more than one container answers the name, so none is trusted",
+                )
+                continue
+            self._known[name] = (frozenset(found), now)
+            self._warned.discard((name, "unresolved"))
+            self._warned.discard((name, "ambiguous"))
+        for name, (_, confirmed) in list(self._known.items()):
+            if now - confirmed > self._grace:
+                del self._known[name]
+        self._resolved = frozenset(
+            address for addresses, _ in self._known.values() for address in addresses
+        )
+        self._next_lookup = now + (self._retry if failed else self._ttl)
 
     async def arefresh_if_stale(self) -> None:
         """``refresh_if_stale`` in a thread. One refresh at a time: requests
