@@ -9,6 +9,7 @@ the literal. These two must not drift back together.
 
 import importlib
 import os
+import re
 import secrets
 import shutil
 from pathlib import Path
@@ -195,15 +196,16 @@ def test_ensure_default_api_key_does_not_overwrite_env_file(
     monkeypatch, tmp_path
 ) -> None:
     env_file = tmp_path / ".env"
-    env_file.write_text("ABI_API_KEY=keep-me\n")
+    kept = "keep-me-0f6a2d9c4b7e1385a2c9d4e7b10c36f"
+    env_file.write_text(f"ABI_API_KEY={kept}\n")
     monkeypatch.setattr(dev, "_project_root", lambda: tmp_path)
     monkeypatch.delenv("ABI_API_KEY", raising=False)
 
     key = dev._ensure_default_api_key_env()
 
-    assert key == "keep-me"
+    assert key == kept
     assert env_file.read_text().count("ABI_API_KEY=") == 1
-    assert "ABI_API_KEY=keep-me" in env_file.read_text()
+    assert f"ABI_API_KEY={kept}" in env_file.read_text()
 
 
 # =============================================================================
@@ -599,6 +601,14 @@ def test_nats_binds_the_ipv4_literal_and_both_ports(monkeypatch, tmp_path) -> No
     assert cmd[cmd.index("-p") + 1] == str(client_port)
     assert cmd[cmd.index("-m") + 1] == str(dev._nats_monitor_port(client_port))
     assert "-js" in cmd
+    # Hn12: the monitoring port has no login. nats-server binds it to the `-a`
+    # host (loopback) unless told otherwise: nothing tells it otherwise.
+    assert not {"--http_host", "--https_port", "-ms"} & set(cmd)
+    conf = cmd[cmd.index("-c") + 1]
+    text = Path(conf).read_text(encoding="utf-8")
+    assert not re.search(
+        r"^\s*(http|http_host|https|monitor_port)\s*[:=]", text, re.MULTILINE
+    )
 
 
 def test_nats_is_started_with_a_config_file_raising_max_payload_to_8mb(

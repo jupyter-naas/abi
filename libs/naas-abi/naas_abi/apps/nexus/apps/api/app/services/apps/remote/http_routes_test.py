@@ -348,6 +348,30 @@ def test_an_api_key_caller_is_answered_without_a_grant(monkeypatch, forwarded):
     assert request.root_path == "/app-html/remote/acme.research/console"
 
 
+def test_the_deployments_key_in_the_query_opens_no_remote_app(monkeypatch, forwarded):
+    """F7: the key is a header credential. ``?token=<ABI_API_KEY>`` is refused
+    before anything is forwarded; the header still works."""
+    key = "remote-app-deployment-key-4b8e1d7c2a9f6053"
+    monkeypatch.setenv("ABI_API_KEY", key)
+    _presenting(monkeypatch, "", minutes_left=None)
+
+    client = _client()
+    refused = client.get(
+        f"/app-html/remote/acme.research/console/api/rows?token={key}",
+        follow_redirects=False,
+    )
+    assert refused.status_code == 403
+    assert forwarded == []
+
+    answered = client.get(
+        "/app-html/remote/acme.research/console/api/rows",
+        headers={"Authorization": f"Bearer {key}"},
+        follow_redirects=False,
+    )
+    assert answered.status_code == 200
+    assert len(forwarded) == 1
+
+
 def test_a_grant_is_minted_and_read_for_a_user_and_an_app_only():
     from naas_abi.apps.nexus.apps.api.app.services.apps import links
     from naas_abi_core.engine.nats_auth import PREVIEW_AUDIENCE

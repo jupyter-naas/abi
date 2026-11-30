@@ -79,10 +79,11 @@ def test_only_configured_origins_may_frame_an_embeddable_path(client, path):
     asked = client.get(path, headers=FOREIGN)
     quiet = client.get(path)
 
+    # The frontend is https (a deployed Nexus): a plain-HTTP origin is not
+    # trusted to frame, configured or not (A2, core/transport_security.py).
     assert _ancestors(asked) == [
         "'self'",
         FRONTEND,
-        "http://localhost:3042",
         "https://admin.example",
     ]
     assert "evil.example" not in asked.headers["content-security-policy"]

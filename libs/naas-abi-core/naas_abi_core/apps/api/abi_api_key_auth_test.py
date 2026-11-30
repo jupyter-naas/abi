@@ -19,6 +19,9 @@ from naas_abi_core.apps.api.abi_api_key_auth import (
 from starlette.requests import Request
 from starlette.websockets import WebSocket, WebSocketDisconnect
 
+# A key as `abi` generates one: long and random.
+FRESH_KEY = "pQ3vX8mZr2LkT9wYb6NcJ4hF1sDgA7eU5oIqWnRt0yE"
+
 
 @pytest.fixture(autouse=True)
 def _reset_validators() -> Iterator[None]:
@@ -29,7 +32,7 @@ def _reset_validators() -> Iterator[None]:
 
 @pytest.fixture()
 def api_key(monkeypatch: pytest.MonkeyPatch) -> str:
-    key = "test-abi-api-key"
+    key = "test-abi-api-key-3f9c2a7e5b1d8046c4e2"
     monkeypatch.setenv("ABI_API_KEY", key)
     return key
 
@@ -138,7 +141,9 @@ def test_app_html_middleware_does_not_stamp_cookie_for_api_key(api_key: str) -> 
         return {"path": path}
 
     client = TestClient(app)
-    response = client.get(f"/app-html/axi/devops/host/?token={api_key}")
+    response = client.get(
+        "/app-html/axi/devops/host/", headers={"Authorization": f"Bearer {api_key}"}
+    )
     assert response.status_code == 200
     assert "abi_app_html_token" not in response.headers.get("set-cookie", "")
 
@@ -166,7 +171,9 @@ def test_app_html_middleware_requires_abi_api_key(api_key: str) -> None:
         ).status_code
         == 200
     )
-    assert client.get(f"/app-html/axi/devops/host/?token={api_key}").status_code == 200
+    # F7: the deployment's key is a header credential only. A ``?token=`` is
+    # for the grants a validator vouches for, never for the key itself.
+    assert client.get(f"/app-html/axi/devops/host/?token={api_key}").status_code == 401
     # Preflight must not require a token (CORS).
     assert client.options("/app-html/axi/devops/host/").status_code in {200, 405}
 
@@ -296,7 +303,7 @@ def retired_key(monkeypatch: pytest.MonkeyPatch) -> str:
 
     from naas_abi_core.apps.api import abi_api_key_auth
 
-    value = "a-key-that-was-published-once"
+    value = "a-key-that-was-published-once-7d1e9b3c5a"
     digest = hashlib.sha256(value.encode()).hexdigest()
     monkeypatch.setattr(
         abi_api_key_auth,
@@ -320,26 +327,29 @@ def test_api_key_keeps_retired_values_refused(
     from naas_abi_core.apps.api.abi_api_key_auth import (
         RetiredAbiApiKeyError,
         is_retired_abi_api_key,
-        refuse_retired_abi_api_key,
+        refuse_weak_abi_api_key,
     )
 
     assert is_retired_abi_api_key(retired_key)
     assert is_retired_abi_api_key(f" {retired_key}\n")
-    assert not is_retired_abi_api_key("a-fresh-random-key")
+    assert not is_retired_abi_api_key(FRESH_KEY)
     assert not is_retired_abi_api_key(None)
 
     monkeypatch.setenv("ABI_API_KEY", retired_key)
     with pytest.raises(RetiredAbiApiKeyError) as raised:
-        refuse_retired_abi_api_key()
+        refuse_weak_abi_api_key()
     assert retired_key not in str(raised.value)
     # Even if something serves anyway, the value opens nothing.
     assert is_abi_api_token_valid(retired_key) is False
     client = TestClient(_app_html_app())
-    assert client.get(f"/app-html/a/?token={retired_key}").status_code == 401
+    refused = client.get(
+        "/app-html/a/", headers={"Authorization": f"Bearer {retired_key}"}
+    )
+    assert refused.status_code == 401
 
-    monkeypatch.setenv("ABI_API_KEY", "a-fresh-random-key")
-    refuse_retired_abi_api_key()
-    assert is_abi_api_token_valid("a-fresh-random-key") is True
+    monkeypatch.setenv("ABI_API_KEY", FRESH_KEY)
+    refuse_weak_abi_api_key()
+    assert is_abi_api_token_valid(FRESH_KEY) is True
 
 
 def test_api_keeps_from_starting_with_a_retired_key(
@@ -356,6 +366,119 @@ def test_api_keeps_from_starting_with_a_retired_key(
         api_module.get_app()
     assert loaded == []
 
-    monkeypatch.setenv("ABI_API_KEY", "a-fresh-random-key")
+    monkeypatch.setenv("ABI_API_KEY", FRESH_KEY)
     assert api_module.get_app() is api_module.app
     assert loaded == [True]
+
+
+# H2: a published or short value is never the deployment's key.
+WEAK_KEYS = [
+    "placeholder",
+    "PLACEHOLDER",
+    "changeme",
+    " placeholder\n",
+    "0123456789",  # ten characters
+    "a" * 31,
+    "x" * 40,  # long, but one character
+    "abcabcabcabcabcabcabcabcabcabcabcabc",  # long, three characters
+]
+
+
+@pytest.mark.parametrize("weak", WEAK_KEYS)
+def test_a_weak_key_is_never_valid(weak: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    from naas_abi_core.apps.api.abi_api_key_auth import is_weak_abi_api_key
+
+    monkeypatch.setenv("ABI_API_KEY", weak)
+    assert is_weak_abi_api_key(weak)
+    assert is_abi_api_token_valid(weak) is False
+    assert is_abi_api_token_valid(weak.strip()) is False
+
+
+def test_a_generated_key_is_not_weak() -> None:
+    import secrets
+    import uuid
+
+    from naas_abi_core.apps.api.abi_api_key_auth import is_weak_abi_api_key
+
+    # What `abi` writes: token_urlsafe(32) (abi dev, abi stack start), a UUID
+    # (abi deploy local, abi deploy dokploy).
+    for value in (secrets.token_urlsafe(32), str(uuid.uuid4()), FRESH_KEY):
+        assert not is_weak_abi_api_key(value), value
+    # Unset is no key at all, not a weak one: every key route refuses.
+    assert not is_weak_abi_api_key(None)
+    assert not is_weak_abi_api_key("")
+
+
+@pytest.mark.parametrize("weak", ["placeholder", "0123456789"])
+def test_api_keeps_from_starting_with_a_weak_key(
+    weak: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``get_app()`` stops before the engine loads, and the error does not
+    print the value."""
+    from naas_abi_core.apps.api import api as api_module
+    from naas_abi_core.apps.api.abi_api_key_auth import WeakAbiApiKeyError
+
+    loaded: list[bool] = []
+    monkeypatch.setattr(api_module, "_load_runtime_routes", lambda: loaded.append(True))
+    monkeypatch.setenv("ABI_API_KEY", weak)
+    with pytest.raises(WeakAbiApiKeyError) as raised:
+        api_module.get_app()
+    assert weak not in str(raised.value)
+    assert "32" in str(raised.value)
+    assert loaded == []
+
+
+def test_api_starts_without_a_key(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No ``ABI_API_KEY`` is allowed: the key routes then refuse everyone."""
+    from naas_abi_core.apps.api import api as api_module
+
+    monkeypatch.setattr(api_module, "_load_runtime_routes", lambda: None)
+    monkeypatch.delenv("ABI_API_KEY", raising=False)
+    assert api_module.get_app() is api_module.app
+
+
+def test_bearer_token_reads_the_authorization_header_only() -> None:
+    from naas_abi_core.apps.api.abi_api_key_auth import extract_bearer_token
+
+    def _request(headers: list, query: bytes) -> Request:
+        return Request(
+            {
+                "type": "http",
+                "method": "GET",
+                "path": "/agents/abi/completion",
+                "headers": headers,
+                "query_string": query,
+            }
+        )
+
+    assert extract_bearer_token(_request([(b"authorization", b"Bearer k")], b"")) == "k"
+    assert extract_bearer_token(_request([], b"token=k")) is None
+    assert extract_bearer_token(_request([(b"authorization", b"Basic k")], b"")) is None
+
+
+def test_the_engine_routes_refuse_the_key_as_a_query_parameter(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """F7: ``/agents/...?token=<key>`` is 401: a URL ends in access logs,
+    browser history and Referer headers. The header still works."""
+    from fastapi import Depends
+    from naas_abi_core.apps.api.api import is_token_valid
+
+    monkeypatch.setenv("ABI_API_KEY", FRESH_KEY)
+    monkeypatch.setattr(
+        "naas_abi_core.apps.api.api._call_as_api_key_holder", lambda: None
+    )
+    app = FastAPI()
+
+    @app.post("/agents/abi/completion", dependencies=[Depends(is_token_valid)])
+    def _completion() -> dict[str, str]:
+        return {"ok": "1"}
+
+    client = TestClient(app)
+    assert client.post(f"/agents/abi/completion?token={FRESH_KEY}").status_code == 401
+    assert (
+        client.post(
+            "/agents/abi/completion", headers={"Authorization": f"Bearer {FRESH_KEY}"}
+        ).status_code
+        == 200
+    )

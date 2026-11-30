@@ -17,7 +17,7 @@ GUARD_REFUSAL = {"detail": "Invalid authentication credentials"}
 
 
 def test_the_nexus_api_keeps_its_own_caller_checks(monkeypatch) -> None:
-    monkeypatch.setenv("ABI_API_KEY", "deployment-key")
+    monkeypatch.setenv("ABI_API_KEY", "deployment-key-5c1f8e2a9b7d4036e8a1")
     config = SimpleNamespace(configuration=SimpleNamespace(nexus_config=NexusConfig()))
     with patch.object(ABIModule, "get_instance", return_value=config):
         from naas_abi.apps.nexus.apps.api.app import main
@@ -58,7 +58,7 @@ def test_a_bundled_apps_grant_reaches_its_declared_paths_on_a_guarded_module_rou
     from naas_abi_core.services.iam.adapters.secondary.IAMStoreMemory import IAMStoreMemory
     from naas_abi_core.services.iam.IAMService import IAMService
 
-    monkeypatch.setenv("ABI_API_KEY", "deployment-key")
+    monkeypatch.setenv("ABI_API_KEY", "deployment-key-5c1f8e2a9b7d4036e8a1")
     iam = IAMService(IAMStoreMemory())
     iam.bootstrap()
     previous_iam = credentials.configure_iam(lambda: iam)

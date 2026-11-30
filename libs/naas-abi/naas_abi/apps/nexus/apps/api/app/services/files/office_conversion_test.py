@@ -46,7 +46,7 @@ def _stand_in(tmp_path: Path, sleep: float = 0) -> tuple[str, Path]:
 
 
 def test_office_conversion_keeps_the_api_environment_out(tmp_path, monkeypatch) -> None:
-    monkeypatch.setenv("ABI_API_KEY", "a-secret-of-the-api")
+    monkeypatch.setenv("ABI_API_KEY", "a-secret-of-the-api-0d4e7b2c9f1a6385")
     monkeypatch.setenv("OPENAI_API_KEY", "another-secret")
     soffice, record = _stand_in(tmp_path)
 
@@ -54,7 +54,7 @@ def test_office_conversion_keeps_the_api_environment_out(tmp_path, monkeypatch) 
 
     assert pdf.startswith(b"%PDF")
     seen = json.loads(record.read_text())
-    assert "a-secret-of-the-api" not in json.dumps(seen["env"])
+    assert "a-secret-of-the-api-0d4e7b2c9f1a6385" not in json.dumps(seen["env"])
     assert "another-secret" not in json.dumps(seen["env"])
     proxies = {
         p

@@ -31,7 +31,7 @@ from naas_abi_core.apps.api.abi_api_key_auth import (
 from naas_abi_core.services.iam.adapters.secondary.IAMStoreMemory import IAMStoreMemory
 from naas_abi_core.services.iam.IAMService import IAMService
 
-API_KEY = "the-deployments-key"
+API_KEY = "the-deployments-key-6e2b9d4f1a8c7035"
 BOARD = "/app-html/acme/ops/board/"
 CHART = "/app-html/acme/ops/chart/"
 
@@ -105,6 +105,21 @@ def test_the_deployments_key_gets_the_file_sandboxed():
     assert response.status_code == 200
     assert "app.js" in response.text
     _sandboxed(response)
+
+
+def test_the_deployments_key_is_no_query_credential():
+    """F7: ``?token=<ABI_API_KEY>`` opens nothing, even on the route itself
+    (no middleware, no dependency in front): the key is a header credential."""
+    bare = FastAPI()
+    module_app_routes.add_routes(bare)
+    for client in (_client(), TestClient(bare, follow_redirects=False)):
+        refused = client.get(f"/app-html/acme/ops/board/index.html?token={API_KEY}")
+        assert refused.status_code == 401, refused.text
+        assert "app.js" not in refused.text
+    answered = TestClient(bare).get(
+        "/app-html/acme/ops/board/index.html", headers={"Authorization": f"Bearer {API_KEY}"}
+    )
+    assert answered.status_code == 200
 
 
 def test_a_grant_url_serves_the_app_sandboxed_from_its_own_path():

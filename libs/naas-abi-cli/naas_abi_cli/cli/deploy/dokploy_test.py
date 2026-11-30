@@ -973,3 +973,57 @@ def test_the_mcp_server_keeps_off_by_default_and_holds_no_key(
     compose = _deploy(_project(tmp_path, nats=nats), include_coding=coding)
 
     _assert_mcp_server_is_opt_in_and_keyless(compose["services"]["mcp-server"])
+
+
+# -- #914: production defaults of the deployed stack ------------------------------
+
+
+def _abi_environment(compose: dict) -> dict[str, str]:
+    return dict(
+        item.split("=", 1) for item in compose["services"]["abi"]["environment"]
+    )
+
+
+@pytest.mark.parametrize("coding", [False, True])
+def test_the_engine_runs_with_production_settings(tmp_path: Path, coding: bool) -> None:
+    """A2: production settings, docs off, https origins only, no debug logs."""
+    project = _project(
+        tmp_path,
+        nats=True,
+        config=_CONFIG.replace(
+            '    - "https://{{ secret.PUBLIC_WEB_HOST }}"\n',
+            '    - "http://{{ secret.PUBLIC_WEB_HOST }}"\n'
+            '    - "https://{{ secret.PUBLIC_WEB_HOST }}"\n'
+            '    - "http://{{ secret.PUBLIC_API_HOST }}"\n',
+        ),
+    )
+    kwargs = {"include_coding": True, "wildcard_cert_resolver": "dns"} if coding else {}
+    compose = _deploy(project, **kwargs)
+    environment = _abi_environment(compose)
+
+    assert environment["ENVIRONMENT"] == "production"
+    assert environment["LOG_LEVEL"] == "${LOG_LEVEL:-INFO}"
+    config = (project / CONFIG_FILE).read_text(encoding="utf-8")
+    assert '"http://' not in config
+    assert '"https://{{ secret.PUBLIC_WEB_HOST }}"' in config
+
+
+def test_the_api_believes_forwarded_addresses_from_dokploys_traefik_only(
+    tmp_path: Path,
+) -> None:
+    """H9: every app of the server shares dokploy-network: none of them may
+    name the client address. Only Traefik (`dokploy-traefik`) does."""
+    compose = _deploy(
+        _project(tmp_path, nats=True), include_coding=True, wildcard_cert_resolver="dns"
+    )
+    trusted = _abi_environment(compose)["FORWARDED_ALLOW_IPS"]
+
+    assert trusted == "${FORWARDED_ALLOW_IPS:-127.0.0.1,::1,dokploy-traefik}"
+    default = trusted.split(":-", 1)[1].rstrip("}").split(",")
+    assert not any("/" in entry or entry == "*" for entry in default)
+    # No workspace container answers for Traefik on the `coding` network,
+    # where the API resolves the name too.
+    reserved = compose["services"]["coder-docker"]["environment"][
+        "DOCKER_GUARD_RESERVED_NAMES"
+    ]
+    assert "dokploy-traefik" in reserved.split(",")

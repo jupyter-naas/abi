@@ -51,10 +51,26 @@ def test_api_key_is_generated_instead_of_the_old_default(
 
 
 def test_a_custom_api_key_is_kept(tmp_path: Path) -> None:
+    custom = "configured-key-4f1c9e7a2b8d6053c1e0"
     env = tmp_path / ".env"
-    env.write_text("ABI_API_KEY=configured-key\n")
+    env.write_text(f"ABI_API_KEY={custom}\n")
 
-    assert ensure_api_key(env) == "configured-key"
+    assert ensure_api_key(env) == custom
+
+
+@pytest.mark.parametrize(
+    "weak", ["placeholder", "changeme", "configured-key", "0123456789", "z" * 40]
+)
+def test_a_weak_api_key_is_replaced(tmp_path: Path, weak: str) -> None:
+    """H2: the API refuses to start with a placeholder or a short key, so the
+    CLI never leaves one in .env (.env.example once shipped `placeholder`)."""
+    env = tmp_path / ".env"
+    env.write_text(f"OTHER=1\nABI_API_KEY={weak}\n", encoding="utf-8")
+
+    key = ensure_api_key(env)
+
+    assert key != weak and len(key) >= 32
+    assert _env(env) == {"OTHER": "1", "ABI_API_KEY": key}
 
 
 def test_api_key_keeps_retired_values_out_of_env(tmp_path: Path, monkeypatch) -> None:
@@ -63,7 +79,7 @@ def test_api_key_keeps_retired_values_out_of_env(tmp_path: Path, monkeypatch) ->
 
     from naas_abi_core.apps.api import abi_api_key_auth
 
-    retired = "a-key-that-was-published-once"
+    retired = "a-key-that-was-published-once-7d1e9b3c5a"
     monkeypatch.setattr(
         abi_api_key_auth,
         "RETIRED_ABI_API_KEY_SHA256",
