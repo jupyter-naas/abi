@@ -404,6 +404,8 @@ class Policy:
         default_factory=threading.RLock, repr=False, compare=False
     )
     api_checked: bool = field(default=False, repr=False, compare=False)
+    # Containers the loop left where they are, reported once each.
+    reported: set[str] = field(default_factory=set, repr=False, compare=False)
 
     @classmethod
     def from_env(cls, env: dict[str, str]) -> Policy:
@@ -646,8 +648,11 @@ class Policy:
         """Put the container on its own network, with the hubs, and take it off
         the default bridge and the guard's shared networks. Caller holds the
         lock."""
-        own = self._ensure_own_network(upstream, full)
         data = self._inspect_own(upstream, full)
+        foreign = _foreign_names(data)
+        if foreign:
+            raise Denied(_answers_for(full, data, foreign))
+        own = self._ensure_own_network(upstream, full)
         current = set((data.get("NetworkSettings") or {}).get("Networks") or {})
         if own not in current:
             status, answer = upstream.call(
@@ -864,6 +869,14 @@ class Policy:
                     continue
                 if owner not in alive or name != self.own_network(str(owner)):
                     self._drop_network(upstream, name)
+                    continue
+                if all(name in networks for _, networks, _ in hubs):
+                    continue
+                # A hub joins only a container that answers for its own names.
+                data = self._inspect_own(upstream, str(owner))
+                foreign = _foreign_names(data)
+                if foreign:
+                    self._report(str(owner), _answers_for(str(owner), data, foreign))
                 else:
                     self._join_hubs(upstream, name, hubs)
             for container in containers:
@@ -874,7 +887,14 @@ class Policy:
                     try:
                         self._isolate(upstream, str(container["Id"]), {})
                     except Denied as error:
-                        print(f"docker-guard: {error}", file=sys.stderr, flush=True)
+                        self._report(str(container["Id"]), str(error))
+
+    def _report(self, full: str, message: str) -> None:
+        """Log what the loop leaves as it is, once per container."""
+        if full in self.reported:
+            return
+        self.reported.add(full)
+        print(f"docker-guard: left as it is: {message}", file=sys.stderr, flush=True)
 
     # -- Handlers ------------------------------------------------------------------
 
@@ -952,6 +972,9 @@ class Policy:
             raise Denied(f"container {id} carries the label {denied}")
         full = str(data["Id"])
         if self.isolating:
+            foreign = _foreign_names(data)
+            if foreign:
+                raise Denied(_answers_for(id, data, foreign))
             own = self.own_network(full)
             if networks != {own}:
                 raise Denied(
@@ -984,6 +1007,10 @@ class Policy:
         # Every DNS name the container takes on its network: its name, its
         # hostname (Docker 25+ resolves it too), aliases below.
         names = [name.lstrip("/") for name in request.query_values("name")]
+        # Docker names the container after the first: every check reads the
+        # one name it takes.
+        if len(names) > 1:
+            raise Denied("a container takes one name at most")
         for name in names:
             self._check_name(name)
         hostname = str(top.get("Hostname") or "")
@@ -991,7 +1018,7 @@ class Policy:
         for name in (hostname, domain, f"{hostname}.{domain}" if domain else ""):
             if name:
                 self._check_name(name)
-        own_name = names[-1] if names else ""
+        own_name = names[0] if names else ""
         if self.isolating:
             # The API calls a workspace's sidecar by its container name, with
             # that workspace's secret, on every workspace network it joins: a
@@ -1532,6 +1559,37 @@ class Policy:
         if not self._volume_owned(upstream, id):
             raise NotFound(f"get {id}: no such volume")
         return self._forward(request)
+
+
+def _foreign_names(data: dict[str, Any]) -> list[str]:
+    """The names a container answers for on its networks besides its own name
+    and its short id: its hostname (Docker 25+ resolves it), its domain name,
+    its aliases and DNS names. A workspace made before the guard checked names
+    took the old template's hostname, its workspace name."""
+    full = str(data.get("Id") or "")
+    own = {str(data.get("Name") or "").lstrip("/").lower(), full[:12].lower()}
+    config = data.get("Config") or {}
+    found: list[str] = []
+    hostname = str(config.get("Hostname") or "")
+    if hostname and hostname.lower() not in own:
+        found.append(hostname)
+    if config.get("Domainname"):
+        found.append(f"{hostname}.{config['Domainname']}")
+    networks = (data.get("NetworkSettings") or {}).get("Networks") or {}
+    for endpoint in networks.values():
+        for key in ("Aliases", "DNSNames"):
+            for name in (endpoint or {}).get(key) or []:
+                if str(name).lower() not in own and str(name) not in found:
+                    found.append(str(name))
+    return found
+
+
+def _answers_for(ref: str, data: dict[str, Any], foreign: list[str]) -> str:
+    name = str(data.get("Name") or "").lstrip("/") or ref
+    return (
+        f"container {name} answers for {', '.join(foreign)}, not only its "
+        f"container name: rebuild the workspace"
+    )
 
 
 def _message(answer: Any) -> str:

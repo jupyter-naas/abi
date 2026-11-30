@@ -495,7 +495,10 @@ def test_the_template_applies_through_the_guard_and_plans_no_change(
         time.sleep(2)
         assert _get(name, "forgejo", 3000) == "OK:HUB:forgejo:3000"
         _assert_unreachable(_get(name, workspaces["alice"], 3000))
-        assert _get(stack["hubs"]["abi"], name, 8378) == f"OK:WS:{name}:8378"
+        # A name of 71 characters is no DNS label (63 at most): the API reaches
+        # such a workspace by its short id here. The naming scheme is #917's.
+        short = _id(name)[:12]
+        assert _get(stack["hubs"]["abi"], short, 8378) == f"OK:WS:{name}:8378"
     finally:
         destroy = terraform("destroy", "-auto-approve", "-input=false")
     assert destroy.returncode == 0, destroy.stdout + destroy.stderr

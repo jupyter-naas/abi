@@ -141,7 +141,8 @@ x-abi-template: &abi_template
     # The broker's monitoring port (nats.monitoring_url): the engine only.
     - nats-monitor
 {% if INCLUDE_CODING %}
-    # Workspaces reach the API here, and the API their exec sidecars.
+    # coder-docker finds the API here, and joins it to each workspace's own
+    # network: workspaces reach it there, and it their exec sidecars.
     - coding
 {% endif %}
 

@@ -488,12 +488,21 @@ Decision:
   (`DOCKER_GUARD_RECONCILE_SECONDS`, 10) joins hubs recreated since
   (`docker compose up`), removes the networks whose container is gone, and moves a
   container of the guard still on `coding` (made before this) to its own network.
-- A workspace answers by its container name only: its hostname is empty or its
-  container name, it takes no domain name and no alias but that name. The templates
-  set `hostname = local.container_name`. (#913's security review: Docker resolves a
-  hostname on the network, so a workspace named after another's container would get
-  the API's sidecar calls with the other's secret; the API is on every workspace
-  network.)
+- A workspace answers by its container name only (#913's security review: Docker
+  resolves a hostname, an alias and a DNS name on the network, so a workspace that
+  named another's container would get the API's sidecar calls with the other's
+  secret; the API is on every workspace network). The rule: besides its container
+  name and its short id, a container answers for no name at all.
+  - At create: one `name` at most (Docker names the container after the first; a
+    second one could pass the checks), a hostname empty or that name, no domain
+    name, no alias but that name.
+  - At start and restart, before the loop moves a container off `coding`, and before
+    a hub joins its network: its inspected hostname, domain name, aliases and DNS
+    names hold nothing else. Strict on purpose: a hostname that names no container
+    today (`ws1`, the old template's workspace name) can name one tomorrow, as
+    workspace names are the users'.
+  - The templates set no hostname (Docker's is the short id): a hostname has 64 bytes
+    at most, and `coder-<owner>-<workspace>` up to 71.
 - Terraform's Docker provider does not read `networks_advanced` back when the
   configuration sets it (`resourceDockerContainerRead`, kreuzwerker 3.x and 4.x), so
   the move plans no change; the e2e test applies and plans the template's block
@@ -521,19 +530,31 @@ Consequences:
 - A project generated before this refuses `abi deploy local` until `--regenerate`
   (`outdated_stack`: "coding workspaces share one network"); `abi deploy dokploy`
   rewrites its compose file. Running workspaces of the guard move to their own
-  network at its first loop (their address changes; the Coder agent reconnects).
+  network at its first loop (their address changes; the Coder agent reconnects),
+  except those made with the old template's hostname (their workspace name), which
+  is nearly all of them: the loop leaves them on `coding`, logs each once ("left as
+  it is ... rebuild the workspace"), and they never start again through the guard.
+  Coder makes a new container at each start, from the new template, so a stop and a
+  start moves each. Until then they share `coding` with each other, as before the
+  upgrade.
+- A container name of more than 63 characters is no DNS label: the API cannot reach
+  that workspace's sidecar by its name (true before this too; the naming scheme,
+  `coder-<owner>-<workspace>`, is #917's, with Cn5). Without a hostname, such a
+  workspace still builds and starts.
 - CI jobs still share the `ci` network with Forgejo, one job at a time
   (`capacity: 1`).
 - Tests: `deploy/docker_guard_isolation_test.py` (the policy against a fake daemon
   that keeps networks), `deploy/coding_stack_test.py` (the guard's settings in both
-  stacks, the templates' hostname, `outdated_stack`), and
+  stacks, the templates' names, `outdated_stack`), and
   `deploy/docker_guard_isolation_e2e_test.py` (`ABI_DOCKER_GUARD_E2E=1`, on Docker:
   through a guard that shares `coding` one workspace reaches another's dev server;
   through `coder-docker` it reaches no other workspace by name or address, still
   reaches coderd, Forgejo and the API, the API reaches every sidecar, the hubs keep
-  their default route, a hostname naming another container is refused, a recreated
-  hub rejoins, a removed workspace's network goes; with `terraform` on `PATH`, the
-  template's container block applies through the guard and plans no change).
+  their default route, a hostname naming another container or a second `name` is
+  refused, the loop moves an older workspace but not one whose hostname names
+  another container, a recreated hub rejoins, a removed workspace's network goes;
+  with `terraform` on `PATH`, the template's container block applies through the
+  guard with a 71-character name and plans no change).
 
 ## Decision: the platform administrator and the tailnet
 

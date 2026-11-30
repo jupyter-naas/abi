@@ -288,7 +288,8 @@ resource "docker_image" "main" {
 
 # The API calls the workspace's exec sidecar by this name. The stack's Docker
 # guard refuses a hostname or network alias that names anything else, so no
-# workspace answers for another's.
+# workspace answers for another's. The container sets no hostname: Docker's is
+# its short id (a hostname has 64 bytes at most, this name up to 71).
 locals {
   container_name = "coder-${data.coder_workspace_owner.me.name}-${lower(data.coder_workspace.me.name)}"
 }
@@ -297,7 +298,6 @@ resource "docker_container" "workspace" {
   count    = data.coder_workspace.me.start_count
   image    = docker_image.main.name
   name     = local.container_name
-  hostname = local.container_name
   entrypoint = ["sh", "-c", coder_agent.main.init_script]
   env = ["CODER_AGENT_TOKEN=${coder_agent.main.token}"]
   # No raw sockets (no ARP or forged packets on the shared coding network).

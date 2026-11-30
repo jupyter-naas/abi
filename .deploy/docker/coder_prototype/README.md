@@ -16,9 +16,9 @@ coderd creates the workspace containers through `coder-docker`, the stack's
 Docker API guard: a workspace runs unprivileged, with no host path, device or
 host namespace, whatever a template asks, and on a network of its own that only
 coderd, Forgejo and the API join (the template names the coding network; the
-guard moves it). It answers by its container name only: the template sets the
-hostname to it. What the templates keep (editor on loopback, system trust
-store, fixed network, hostname) is tested in
+guard moves it). It answers by its container name only: the template sets no
+hostname (Docker's is the short id). What the templates keep (editor on
+loopback, system trust store, fixed network, no hostname) is tested in
 `libs/naas-abi-cli/naas_abi_cli/cli/deploy/coding_stack_test.py`; the isolation
 in `docker_guard_isolation_test.py` and `docker_guard_isolation_e2e_test.py`.
 
