@@ -73,6 +73,9 @@ _KIND_OF_AUDIENCE: dict[str, CredentialKind] = {
 SESSION_ONLY_PREFIXES = ("/api/auth/", "/api/iam/")
 GATEWAY_PREFIX = "/api/v1/"
 API_PREFIX = "/api/"
+# The git credential helper of a coding environment: its own key, and nothing
+# else, asks there for a short-lived git token (coding_environment, C4).
+GIT_CREDENTIAL_PATH = "/api/coding-environments/git-credential"
 
 
 def accepted_kinds(path: str) -> frozenset[CredentialKind]:
@@ -80,6 +83,8 @@ def accepted_kinds(path: str) -> frozenset[CredentialKind]:
     credential is accepted on its own app's paths: ``accepts``)."""
     if path.startswith(GATEWAY_PREFIX):
         return frozenset({SESSION, API_KEY, CODING})
+    if path == GIT_CREDENTIAL_PATH:
+        return frozenset({CODING})
     if path.startswith(SESSION_ONLY_PREFIXES):
         return frozenset({SESSION})
     if path.startswith(API_PREFIX):

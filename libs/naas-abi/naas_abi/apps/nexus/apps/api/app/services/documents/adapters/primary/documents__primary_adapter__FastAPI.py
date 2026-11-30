@@ -24,7 +24,6 @@ from importlib import resources
 from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple
 from urllib.error import URLError
-from urllib.parse import quote
 from urllib.request import Request as UrlRequest
 from urllib.request import urlopen
 
@@ -42,6 +41,9 @@ from naas_abi.apps.nexus.apps.api.app.core.config import (
 from naas_abi.apps.nexus.apps.api.app.core.database import AsyncSessionLocal, get_db
 from naas_abi.apps.nexus.apps.api.app.models import CodingEnvironmentModel
 from naas_abi.apps.nexus.apps.api.app.services.coding_environment import agent_credentials
+from naas_abi.apps.nexus.apps.api.app.services.coding_environment.accounts import (
+    account_username,
+)
 from naas_abi.apps.nexus.apps.api.app.services.coding_environment.repo_access import (
     ensure_shared_repo,
 )
@@ -50,9 +52,6 @@ from naas_abi.apps.nexus.apps.api.app.services.iam.guards import declares
 from naas_abi.apps.nexus.apps.api.app.services.iam.office_guards import (
     project_guard,
     readable_projects,
-)
-from naas_abi_core.services.coding_environment.adapters.secondary.CoderAdapter import (
-    _sanitize_coder_username,
 )
 from naas_abi_core.services.coding_environment.CodingEnvironmentPorts import (
     CodingEnvironmentError,
@@ -293,11 +292,10 @@ def _sections_sc(request: Request) -> tuple[SourceControlService, str]:
     return sc, _ensure_coding_repo(sc)
 
 
-def _forge_username(name: str, email: str) -> str:
-    def slug(raw: str) -> str:
-        return re.sub(r"[^a-z0-9._-]+", "-", raw.strip().lower()).strip("-._")[:39].strip("-._")
-
-    return slug(name) or slug(email.split("@", 1)[0]) or "abi-user"
+def _forge_username(user: User) -> str:
+    """The person's forge (and Coder) account: named after their stable id,
+    never a name they choose (``coding_environment.accounts``)."""
+    return account_username(user.id)
 
 
 def _workspace_segment(workspace_id: str) -> str:
@@ -1364,8 +1362,11 @@ def _friendly_coding_detail(exc: BaseException) -> str:
     return text or "Coder runtime temporarily unavailable"
 
 
-def _git_clone_url(sc: SourceControlService, repo_id: str, *, username: str, token: str) -> str:
-    """Clone URL the sections sidecar should use for this repo.
+def _git_clone_url(sc: SourceControlService, repo_id: str) -> str:
+    """Clone URL the sections sidecar should use for this repo: never with a
+    credential in it, since a URL is written to the checkout's .git/config.
+    A Coder runtime asks its git credential helper for a short-lived token; a
+    runtime that clones on the engine host gets one apart (``git_token``).
 
     The default targets Forgejo over HTTP, which does not exist in the
     no-Docker runtime. When source control keeps repos on disk it advertises a
@@ -1380,11 +1381,7 @@ def _git_clone_url(sc: SourceControlService, repo_id: str, *, username: str, tok
         clone_url = ""
     if clone_url.startswith("file://"):
         return clone_url
-    creds = f"{quote(username, safe='')}:{quote(token, safe='')}"
-    return (
-        f"{settings.coding_git_clone_scheme}://{creds}"
-        f"@{settings.coding_git_clone_host}/{repo_id}.git"
-    )
+    return f"{settings.coding_git_clone_scheme}://{settings.coding_git_clone_host}/{repo_id}.git"
 
 
 def _adapter_get_parameters(coding: CodingEnvironmentService, workspace_id: str) -> dict[str, str]:
@@ -1544,7 +1541,7 @@ async def create_project(
     sc, repo_id = _sections_sc(request)
     paths = _paths_for(body.workspace_id, slug, legacy=False)
     branch = paths["branch"]
-    username = _forge_username(current_user.name or "", str(current_user.email))
+    username = _forge_username(current_user)
     seed, catalog_assets = _load_seed_bundle(template_id)
     author_name = current_user.name or username
     author_email = str(current_user.email)
@@ -1751,7 +1748,7 @@ async def update_project(
     if body.title is None and body.archived is None:
         raise HTTPException(status_code=422, detail="Provide title and/or archived")
     sc, repo_id = _sections_sc(request)
-    username = _forge_username(current_user.name or "", str(current_user.email))
+    username = _forge_username(current_user)
     author_name = current_user.name or username
     author_email = str(current_user.email)
 
@@ -1952,7 +1949,7 @@ async def put_document(
     if not _SLUG_RE.match(slug):
         raise HTTPException(status_code=422, detail="Invalid slug")
     sc, repo_id = _sections_sc(request)
-    username = _forge_username(current_user.name or "", str(current_user.email))
+    username = _forge_username(current_user)
     author_name = current_user.name or username
     author_email = str(current_user.email)
 
@@ -2141,7 +2138,7 @@ async def apply_template(
     if not _SLUG_RE.match(slug):
         raise HTTPException(status_code=422, detail="Invalid slug")
     sc, repo_id = _sections_sc(request)
-    username = _forge_username(current_user.name or "", str(current_user.email))
+    username = _forge_username(current_user)
     author_name = current_user.name or username
     author_email = str(current_user.email)
 
@@ -2491,9 +2488,7 @@ async def _ensure_runtime_impl(
     template_id, template_name = picked
 
     author_email = str(current_user.email)
-    coder_username = _sanitize_coder_username(current_user.name or "") or _sanitize_coder_username(
-        author_email.split("@", 1)[0]
-    )
+    coder_username = account_username(current_user.id)
     expected_base = _build_sidecar_base(coder_username=coder_username, name=name)
 
     # Reuse the dedicated env for this documents/<slug> when already bound.
@@ -2604,7 +2599,7 @@ async def _ensure_runtime_impl(
                     exc,
                 )
 
-    username = _forge_username(current_user.name or "", author_email)
+    username = _forge_username(current_user)
 
     def _prepare() -> tuple[str, str | None, dict[str, str]]:
         sc.ensure_user(
@@ -2612,8 +2607,7 @@ async def _ensure_runtime_impl(
             email=author_email,
             username=username,
         )
-        token = sc.mint_git_token(user_id=username)
-        repo_url = _git_clone_url(sc, repo_id, username=username, token=token)
+        repo_url = _git_clone_url(sc, repo_id)
         ws_secret = secrets.token_hex(16)
         ws_base = expected_base
         # The agent in the workspace holds a key of the user's made for this
@@ -2635,6 +2629,10 @@ async def _ensure_runtime_impl(
             "abi_api_base": settings.coding_agent_api_base,
             "abi_agents": settings.coding_default_agent or "AbiAgent",
         }
+        if coding.clones_with_token and not repo_url.startswith("file:"):
+            # For the engine-host clone alone: never in the URL.
+            params["git_username"] = username
+            params["git_token"] = sc.mint_git_token(label="clone")
         if settings.coding_workspace_docker_network:
             params["docker_network"] = settings.coding_workspace_docker_network
         return ws_secret, ws_base, params
@@ -2646,7 +2644,7 @@ async def _ensure_runtime_impl(
             coding.ensure_user,
             external_id=current_user.id,
             email=author_email,
-            username=current_user.name,
+            username=account_username(current_user.id),
         )
         # Prefer looking up an existing Coder workspace before create, so a
         # missing Nexus binding does not race into a name-conflict error.
@@ -2703,7 +2701,7 @@ async def _ensure_runtime_impl(
                 coding.ensure_user,
                 external_id=current_user.id,
                 email=author_email,
-                username=current_user.name,
+                username=account_username(current_user.id),
             )
             envs = await run_in_threadpool(coding.list_environments, user_id=user_id)
             match = next((env for env in envs if env.name == name), None)
@@ -3187,7 +3185,7 @@ async def _run_section_html_mutation(
     if not _SLUG_RE.match(slug):
         raise HTTPException(status_code=422, detail="Invalid slug")
     sc, repo_id = _sections_sc(request)
-    username = _forge_username(current_user.name or "", str(current_user.email))
+    username = _forge_username(current_user)
     author_name = current_user.name or username
     author_email = str(current_user.email)
     sidecar_base, sidecar_secret = await lookup_documents_sidecar(
@@ -3575,7 +3573,7 @@ async def apply_document_commands_route(
     project_renamed = False
     if rename_title:
         sc, repo_id = _sections_sc(request)
-        username = _forge_username(current_user.name or "", str(current_user.email))
+        username = _forge_username(current_user)
         author_name = current_user.name or username
         author_email = str(current_user.email)
 

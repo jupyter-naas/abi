@@ -169,7 +169,9 @@ class Handler(BaseHTTPRequestHandler):
         if length < 0:
             self._send(400, {"ok": False, "error": "invalid Content-Length"})
         else:
-            self._send(413, {"ok": False, "error": f"request body over {MAX_BODY} bytes"})
+            self._send(
+                413, {"ok": False, "error": f"request body over {MAX_BODY} bytes"}
+            )
         return -1
 
     def do_GET(self) -> None:

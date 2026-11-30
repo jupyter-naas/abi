@@ -132,6 +132,32 @@ def authorize_environment(iam: IIAMService | None, environment_id: str, workspac
         raise EnvironmentNotInWorkspace(environment_id)
 
 
+# The branches the office services (documents, sheets, slides, app projects) keep
+# in the shared repository, ``<prefix>/<workspace segment>/<slug>``: each is its
+# workspace's, though IAM grants the shared repository to every workspace.
+OFFICE_BRANCH_PREFIXES = frozenset({"documents", "sheets", "slides", "apps", "nexus-apps"})
+_SEGMENT = re.compile(r"[^a-zA-Z0-9._-]+")
+
+
+def workspace_segment(workspace_id: str) -> str:
+    """A workspace id as the office services write it in a branch name."""
+    return _SEGMENT.sub("-", (workspace_id or "").strip()).strip("-._")
+
+
+def foreign_office_branch(repo_id: str, ref: str | None, workspace_id: str) -> bool:
+    """Whether ``ref`` is an office branch of the shared repository that is not
+    ``workspace_id``'s (another workspace's, or one of before workspaces, with
+    no workspace in its name): the code section never serves it."""
+    if not ref or not settings.coding_repo_id:
+        return False
+    if repo_key(repo_id) != repo_key(settings.coding_repo_id):
+        return False
+    parts = ref.split("/")
+    if parts[0] not in OFFICE_BRANCH_PREFIXES:
+        return False
+    return len(parts) < 3 or parts[1] != workspace_segment(workspace_id)
+
+
 def grant_write(sc: SourceControlService, repo_id: str, username: str) -> None:
     """Make ``username`` a writer of ``repo_id``: an admin action, done as ``api``
     once ``authorize_repo(..., write=True)`` passed."""

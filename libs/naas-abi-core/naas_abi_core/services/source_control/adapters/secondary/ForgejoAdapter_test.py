@@ -845,9 +845,19 @@ def test_delete_repo_of_a_missing_repo_raises_repo_not_found() -> None:
 def test_proposal_operations_are_made_as_the_actor_with_sudo() -> None:
     session = FakeSession(
         [
-            ("POST", "/pulls/7/reviews", FakeResponse(200, {"id": 1, "state": "APPROVED", "user": {"login": "bob"}})),
+            (
+                "POST",
+                "/pulls/7/reviews",
+                FakeResponse(
+                    200, {"id": 1, "state": "APPROVED", "user": {"login": "bob"}}
+                ),
+            ),
             ("POST", "/pulls/7/merge", FakeResponse(200, {})),
-            ("POST", "/issues/7/comments", FakeResponse(201, {"id": 2, "body": "b", "user": {"login": "bob"}})),
+            (
+                "POST",
+                "/issues/7/comments",
+                FakeResponse(201, {"id": 2, "body": "b", "user": {"login": "bob"}}),
+            ),
             ("POST", "/repos/abi/proj/pulls", FakeResponse(201, _PULL)),
         ]
     )
@@ -879,10 +889,14 @@ def test_without_an_actor_no_sudo_header_is_sent() -> None:
 
 
 def _token_names(session: FakeSession) -> list[str]:
-    return [c["url"].rsplit("/", 1)[-1] for c in session.calls if c["method"] == "DELETE"]
+    return [
+        c["url"].rsplit("/", 1)[-1] for c in session.calls if c["method"] == "DELETE"
+    ]
 
 
-def test_a_minted_token_names_its_expiry_and_expired_ones_are_deleted(monkeypatch) -> None:
+def test_a_minted_token_names_its_expiry_and_expired_ones_are_deleted(
+    monkeypatch,
+) -> None:
     import naas_abi_core.services.source_control.adapters.secondary.ForgejoAdapter as forgejo
 
     monkeypatch.setattr(forgejo.time, "time", lambda: 1_000_000)
@@ -943,7 +957,11 @@ def test_revoking_the_tokens_of_a_label_leaves_the_others() -> None:
             ),
             ("DELETE", "/users/alice/tokens/", FakeResponse(204)),
             # The user's binding, kept when the password is reset.
-            ("GET", "/api/v1/users/alice", FakeResponse(200, {"login": "alice", "login_name": "p-1"})),
+            (
+                "GET",
+                "/api/v1/users/alice",
+                FakeResponse(200, {"login": "alice", "login_name": "p-1"}),
+            ),
         ]
     )
     adapter = _adapter(session)

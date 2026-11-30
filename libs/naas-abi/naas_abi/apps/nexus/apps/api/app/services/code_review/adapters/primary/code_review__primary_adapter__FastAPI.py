@@ -21,6 +21,9 @@ from naas_abi.apps.nexus.apps.api.app.api.endpoints.auth import (
     User,
     get_current_user_required,
 )
+from naas_abi.apps.nexus.apps.api.app.services.coding_environment.accounts import (
+    account_username,
+)
 from naas_abi.apps.nexus.apps.api.app.services.coding_environment.adapters.primary.coding_environment__primary_adapter__guard import (  # noqa: E501
     KernelRoute,
     authorize_repo,
@@ -313,6 +316,20 @@ async def _write_repo(user: User, body: _RepoBody, iam: IIAMService | None) -> N
     await authorize_repo(iam, body.repo_id, body.workspace_id, write=False)
 
 
+async def _as_forge_user(service: SourceControlService, user: User) -> None:
+    """Make sure the caller has their own forge account: the forge records (and
+    checks) a proposal, a comment, a review or a merge under it, never under its
+    administrator (C5)."""
+    try:
+        await run_in_threadpool(
+            service.ensure_user,
+            email=str(user.email),
+            username=account_username(user.id),
+        )
+    except SourceControlError as exc:
+        raise _http_error(exc) from exc
+
+
 @router.get(
     "/branches",
     dependencies=[
@@ -383,6 +400,7 @@ async def create_proposal(
     iam: IIAMService | None = Depends(get_iam),
 ) -> ProposalOut:
     await _write_repo(current_user, body, iam)
+    await _as_forge_user(service, current_user)
     try:
         proposal = await run_in_threadpool(
             service.create_proposal,
@@ -490,6 +508,7 @@ async def add_comment(
     iam: IIAMService | None = Depends(get_iam),
 ) -> CommentOut:
     await _write_repo(current_user, body, iam)
+    await _as_forge_user(service, current_user)
     try:
         comment = await run_in_threadpool(
             service.add_comment,
@@ -535,6 +554,7 @@ async def submit_review(
     iam: IIAMService | None = Depends(get_iam),
 ) -> ReviewOut:
     await _write_repo(current_user, body, iam)
+    await _as_forge_user(service, current_user)
     try:
         review = await run_in_threadpool(
             service.submit_review,
@@ -579,6 +599,7 @@ async def merge_proposal(
     iam: IIAMService | None = Depends(get_iam),
 ) -> MergeOut:
     await _write_repo(current_user, body, iam)
+    await _as_forge_user(service, current_user)
     try:
         result = await run_in_threadpool(
             service.merge, repo_id=body.repo_id, number=body.number, method=body.method

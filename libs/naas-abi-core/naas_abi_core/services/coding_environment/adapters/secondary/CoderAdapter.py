@@ -8,7 +8,6 @@ from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import quote
 
-from naas_abi_core.utils.Logger import logger
 from naas_abi_core.services.coding_environment.CodingEnvironmentPorts import (
     PHASE_ERROR,
     PHASE_PROVISIONING,
@@ -23,6 +22,7 @@ from naas_abi_core.services.coding_environment.CodingEnvironmentPorts import (
     WorkspaceStatus,
     WorkspaceTemplate,
 )
+from naas_abi_core.utils.Logger import logger
 
 # Coder build/workspace status strings -> normalized phase.
 _RUNNING = {"running"}
@@ -142,7 +142,7 @@ class CoderAdapter(ICodingEnvironmentAdapter):
                     "GET", f"/users/me/keys/{match.group(1)}", token=current
                 )
                 ends = datetime.fromisoformat(
-                    str(key.get("expires_at") or "").replace("Z", "+00:00")
+                    str(key.get("expires_at") or "")
                 )
                 left = (ends - self._utcnow()).total_seconds()
                 if left > self._admin_token_renew_before:

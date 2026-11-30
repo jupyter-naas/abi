@@ -26,7 +26,7 @@ data "coder_provisioner" "me" {}
 data "coder_parameter" "repo_url" {
   name         = "repo_url"
   display_name = "Repository (clone URL)"
-  description  = "Forgejo monorepo clone URL (with an embedded scoped token)"
+  description  = "Forgejo clone URL, with no credential: git asks the credential helper for a short-lived token"
   default      = ""
   mutable      = true
 }
@@ -108,13 +108,22 @@ locals {
   # in the template dir and base64-injected so any content is safe in the shell.
   sidecar_b64 = base64encode(file("${path.module}/abi_sidecar.py"))
 
+  # Every value the startup script uses reaches it base64-encoded, inside single
+  # quotes, and is decoded into a shell variable: a display name, a branch or a
+  # URL is data, never script text, whatever it holds.
+  git_author_name_b64  = base64encode(data.coder_parameter.git_author_name.value)
+  git_author_email_b64 = base64encode(data.coder_parameter.git_author_email.value)
+  repo_url_b64         = base64encode(data.coder_parameter.repo_url.value)
+  branch_b64           = base64encode(data.coder_parameter.branch.value)
+  sidecar_secret_b64   = base64encode(data.coder_parameter.sidecar_secret.value)
+
   # Build Continue's config.json from the agent list so the IDE model picker
   # lists every abi agent the gateway exposes (the first id is the default).
   abi_agent_ids = [
     for a in split(",", data.coder_parameter.abi_agents.value) : trimspace(a)
     if trimspace(a) != ""
   ]
-  continue_config = jsonencode({
+  continue_config_b64 = base64encode(jsonencode({
     models = [
       for name in local.abi_agent_ids : {
         title    = "ABI (${name})"
@@ -124,12 +133,12 @@ locals {
         apiKey   = data.coder_parameter.abi_token.value
       }
     ]
-  })
+  }))
 
   # code-server user settings: make Continue the only AI assistant by turning off
   # VS Code's built-in Copilot/Chat (which otherwise shows the "Sign in to use
   # GitHub Copilot" panel), and quiet first-run prompts.
-  code_server_settings = jsonencode({
+  code_server_settings_b64 = base64encode(jsonencode({
     "github.copilot.enable"                       = { "*" = false }
     "github.copilot.editor.enableAutoCompletions" = false
     "chat.commandCenter.enabled"                  = false
@@ -141,7 +150,7 @@ locals {
     # This is a real settings key (disk-redirected by code-server), unlike view
     # LAYOUT which lives in per-browser IndexedDB and can't be seeded server-side.
     "chat.disableAIFeatures" = true
-  })
+  }))
 }
 
 resource "coder_agent" "main" {
@@ -161,7 +170,8 @@ resource "coder_agent" "main" {
     #    agent is up. Do not wait on code-server install (often minutes on cold boot).
     mkdir -p "$HOME/project"
     echo '${local.sidecar_b64}' | base64 -d > "$HOME/.abi_sidecar.py" || true
-    ABI_SIDECAR_SECRET="${data.coder_parameter.sidecar_secret.value}" \
+    SIDECAR_SECRET="$(echo '${local.sidecar_secret_b64}' | base64 -d)"
+    ABI_SIDECAR_SECRET="$SIDECAR_SECRET" \
       ABI_SIDECAR_ROOT="$HOME/project" ABI_SIDECAR_PORT=8378 \
       nohup python3 "$HOME/.abi_sidecar.py" > /tmp/abi_sidecar.log 2>&1 &
     # 1) The editor.
@@ -178,34 +188,52 @@ resource "coder_agent" "main" {
     #    built server-side (one model entry per registered agent) so the model
     #    picker lists every agent the gateway exposes.
     mkdir -p "$HOME/.continue"
-    cat > "$HOME/.continue/config.json" <<'JSON'
-    ${local.continue_config}
-    JSON
+    echo '${local.continue_config_b64}' | base64 -d > "$HOME/.continue/config.json"
     # 4) Identify the committer so pushes are attributed to the user.
-    if [ -n "${data.coder_parameter.git_author_name.value}" ]; then
-      git config --global user.name "${data.coder_parameter.git_author_name.value}"
+    GIT_AUTHOR_NAME_VALUE="$(echo '${local.git_author_name_b64}' | base64 -d)"
+    GIT_AUTHOR_EMAIL_VALUE="$(echo '${local.git_author_email_b64}' | base64 -d)"
+    if [ -n "$GIT_AUTHOR_NAME_VALUE" ]; then
+      git config --global user.name "$GIT_AUTHOR_NAME_VALUE"
     fi
-    if [ -n "${data.coder_parameter.git_author_email.value}" ]; then
-      git config --global user.email "${data.coder_parameter.git_author_email.value}"
+    if [ -n "$GIT_AUTHOR_EMAIL_VALUE" ]; then
+      git config --global user.email "$GIT_AUTHOR_EMAIL_VALUE"
     fi
+    # 4b) git credentials: at each fetch and push, git asks Nexus for a
+    #     short-lived token, with this environment's own key ($ABI_TOKEN, from
+    #     the agent's environment). No token is in the clone URL or in
+    #     .git/config, and access ends when IAM's does.
+    cat > "$HOME/.abi-git-credential" <<'HELPER'
+    #!/bin/sh
+    # git credential helper of this workspace: a short-lived token from Nexus.
+    [ "$1" = get ] || exit 0
+    cat >/dev/null
+    exec curl -fsS -X POST -H "Authorization: Bearer $ABI_TOKEN" \
+      "$ABI_API_BASE/api/coding-environments/git-credential"
+    HELPER
+    chmod 0700 "$HOME/.abi-git-credential"
+    git config --global credential.helper "$HOME/.abi-git-credential"
     # 5) Clone the monorepo on this workspace's branch (branch-per-workspace).
     #    Always ensure the folder exists so code-server has something to open
     #    even when no repo_url is supplied (otherwise it shows "Workspace does
     #    not exist"). git clone into an existing *empty* dir is fine. The branch
     #    is created server-side before provisioning, so we just check it out.
-    #    ($HOME/project was created in step 0 for the sidecar jail.)
-    if [ -n "${data.coder_parameter.repo_url.value}" ] && [ ! -d "$HOME/project/.git" ]; then
-      git clone "${data.coder_parameter.repo_url.value}" "$HOME/project" || true
-      cd "$HOME/project" \
-        && (git checkout "${data.coder_parameter.branch.value}" 2>/dev/null \
-            || git checkout -b "${data.coder_parameter.branch.value}")
+    #    ($HOME/project was created in step 0 for the sidecar jail.) A few
+    #    tries: Nexus records the environment the helper names just after
+    #    Coder takes the build.
+    REPO_URL="$(echo '${local.repo_url_b64}' | base64 -d)"
+    BRANCH="$(echo '${local.branch_b64}' | base64 -d)"
+    if [ -n "$REPO_URL" ] && [ ! -d "$HOME/project/.git" ]; then
+      for _ in $(seq 1 20); do
+        git clone -- "$REPO_URL" "$HOME/project" && break
+        sleep 3
+      done
+      (cd "$HOME/project" \
+        && (git checkout "$BRANCH" -- 2>/dev/null || git checkout -b "$BRANCH")) || true
     fi
     # 5b) code-server user settings (written before serving so they load fresh):
     #     disable VS Code's built-in Copilot/Chat so Continue is the AI assistant.
     mkdir -p "$HOME/.config/Code/User" "$HOME/.local/share/code-server/User"
-    cat > "$HOME/.config/Code/User/settings.json" <<'SETTINGS'
-    ${local.code_server_settings}
-    SETTINGS
+    echo '${local.code_server_settings_b64}' | base64 -d > "$HOME/.config/Code/User/settings.json"
     cp "$HOME/.config/Code/User/settings.json" \
       "$HOME/.local/share/code-server/User/settings.json" 2>/dev/null || true
     # NOTE: view LAYOUT (which side bar a view sits in) is NOT seedable from a
@@ -222,8 +250,8 @@ resource "coder_agent" "main" {
     #     falls back to ~/.local/bin if sudo is unavailable. Its config
     #     (ABI_API_BASE / ABI_TOKEN) comes from the agent env, set above.
     python3 -m pip install --user --break-system-packages --quiet click httpx >/dev/null 2>&1 || true
-    if curl -fsS -H "Authorization: Bearer ${data.coder_parameter.abi_token.value}" \
-        "${data.coder_parameter.abi_api_base.value}/api/platform/cli" -o /tmp/abi-platform 2>/dev/null; then
+    if curl -fsS -H "Authorization: Bearer $ABI_TOKEN" \
+        "$ABI_API_BASE/api/platform/cli" -o /tmp/abi-platform 2>/dev/null; then
       chmod +x /tmp/abi-platform
       sudo install -m 0755 /tmp/abi-platform /usr/local/bin/abi-platform 2>/dev/null \
         || { mkdir -p "$HOME/.local/bin"; cp /tmp/abi-platform "$HOME/.local/bin/abi-platform"; }

@@ -484,6 +484,11 @@ class Memberships:
         # Where each join and leave made for someone is recorded with who asked
         # (#1589): the Nexus audit log, set at the application's start.
         self.audit_sinks: list[AuditSink] = []
+        # What follows a person's access after a change of their memberships or
+        # roles, each called with their principal id, as ``api``, in the worker
+        # thread of the change (the forge's collaborations: coding_environment
+        # ``forge_access``). A failure is the follower's to log.
+        self.principal_followers: list[Callable[[str], None]] = []
 
     async def _audit(self, changes: list[GroupChange]) -> None:
         for change in changes:
@@ -1049,6 +1054,11 @@ class Memberships:
                 iam.detach_policy(policy, plan.principal_id, where)
             self._sync_admin_models(iam, plan.principal_id)
             self._follow_platform_files(iam, plan.principal_id)
+        for follower in list(self.principal_followers):
+            try:
+                follower(plan.principal_id)
+            except Exception:  # noqa: BLE001 - the membership change stands
+                logger.exception(f"Follower {follower!r} failed for {plan.principal_id}")
         if plan.level_join or plan.level_leave:
             logger.info(
                 f"Level of {plan.principal_id}: joined {plan.level_join}, left "

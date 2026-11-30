@@ -10,7 +10,9 @@ The kernel decides on repositories and environments with the user's role
   through is a 403 or a 404, never a 500;
 * ``source_control_error``: a forge error as its status;
 * ``require_path`` / ``require_ref``: a file path or a ref from the request
-  names something inside the repository, or the request is a 422.
+  names something inside the repository, or the request is a 422;
+* ``require_own_branch``: an office branch of another workspace in the shared
+  repository is not found (404).
 """
 
 from __future__ import annotations
@@ -26,6 +28,7 @@ from naas_abi.apps.nexus.apps.api.app.services.coding_environment.repo_access im
     EnvironmentNotInWorkspace,
     RepoAccessDenied,
     RepoNotInWorkspace,
+    foreign_office_branch,
 )
 from naas_abi.apps.nexus.apps.api.app.services.coding_environment.repo_access import (
     authorize_environment as _authorize_environment,
@@ -60,6 +63,13 @@ def require_ref(ref: str | None, what: str = "ref") -> None:
     ``None`` is the default branch."""
     if ref is not None and not ref_ok(ref):
         raise HTTPException(status_code=422, detail=f"Invalid {what}.")
+
+
+def require_own_branch(repo_id: str, ref: str | None, workspace_id: str) -> None:
+    """404 for an office branch of another workspace in the shared repository
+    (``repo_access.foreign_office_branch``): as if it did not exist."""
+    if foreign_office_branch(repo_id, ref, workspace_id):
+        raise HTTPException(status_code=404, detail="Branch not found.")
 
 
 def get_iam(request: Request) -> IIAMService | None:
