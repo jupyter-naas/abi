@@ -121,6 +121,19 @@
 
 <!-- version list -->
 
+## v7.7.1 (2026-11-30)
+
+### Bug Fixes
+
+- **analytics**: Count organization pages, and let platform admins include the admins
+  ([`db38f7e`](https://github.com/jupyter-naas/abi/commit/db38f7e19d62a4519b751219e459153dd2b061df))
+
+### Testing
+
+- **analytics**: The access store's answers carry can_include_admins
+  ([`91b82e6`](https://github.com/jupyter-naas/abi/commit/91b82e653ba6a061387d4d0b570473efa2863965))
+
+
 ## v7.7.0 (2026-11-27)
 
 ### Bug Fixes
