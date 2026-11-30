@@ -48,6 +48,18 @@ stack_container() {
 }
 FJ_CID="$(stack_container forgejo)"
 fj() { docker exec -u git "$FJ_CID" "$@"; }
+# The same, its stdin passed on: how a secret reaches Forgejo's CLI.
+fj_in() { docker exec -i -u git "$FJ_CID" "$@"; }
+
+# No secret goes on a command line: the arguments of every process are public
+# on the host (`ps` lists the processes of every container). A header that
+# holds one reaches curl in its config on stdin (`-K -`), a body on stdin
+# (`--data-binary @-`).
+# curl_auth HEADER CURL-ARGUMENTS...
+curl_auth() {
+  _header="$1"; shift
+  printf 'header = "%s"\n' "$_header" | curl -K - "$@"
+}
 
 # Token names carry the time: a name already taken (a token minted before the
 # secrets file was lost) would make the mint fail.
@@ -93,13 +105,13 @@ else
   log "waiting for Coder..."
   if wait_url "$CODER_URL/api/v2/buildinfo"; then
     # The owner exists before Coder starts (the coder-owner service).
-    SESSION="$(curl -fsS -X POST "$CODER_URL/api/v2/users/login" -H 'Content-Type: application/json' \
-      -d "$(printf '{"email":"%s","password":"%s"}' "$CODER_ADMIN_EMAIL" "$CODER_ADMIN_PASSWORD")" \
-      2>/dev/null | jq -r '.session_token // empty')"
+    SESSION="$(printf '{"email":"%s","password":"%s"}' "$CODER_ADMIN_EMAIL" "$CODER_ADMIN_PASSWORD" \
+      | curl -fsS -X POST "$CODER_URL/api/v2/users/login" -H 'Content-Type: application/json' \
+          --data-binary @- 2>/dev/null | jq -r '.session_token // empty')"
     if [ -n "$SESSION" ]; then
       # ~1y lifetime in nanoseconds (within CODER_MAX_ADMIN_TOKEN_LIFETIME=8760h).
-      KEY="$(curl -fsS -X POST "$CODER_URL/api/v2/users/me/keys/tokens" \
-        -H "Coder-Session-Token: $SESSION" -H 'Content-Type: application/json' \
+      KEY="$(curl_auth "Coder-Session-Token: $SESSION" -fsS -X POST \
+        "$CODER_URL/api/v2/users/me/keys/tokens" -H 'Content-Type: application/json' \
         -d "$(printf '{"token_name":"nexus-admin-%s","lifetime":31536000000000000}' "$TOKEN_SUFFIX")" \
         2>/dev/null | jq -r '.key // empty')"
       if [ -n "$KEY" ]; then set_env CODER_ADMIN_TOKEN "$KEY"; else log "WARN: Coder token mint failed"; fi
@@ -112,14 +124,43 @@ else
 fi
 
 # ------------------------------------------------------------------- Forgejo
+# Set FORGEJO_ADMIN_PASSWORD as the admin, signed in with password $1: the
+# Basic credential in a curl config file only this script reads, the body
+# on stdin.
+forgejo_set_password() {
+  _config="$(mktemp)"
+  chmod 600 "$_config"
+  printf 'header = "Authorization: Basic %s"\n' \
+    "$(printf '%s:%s' "$FORGEJO_ADMIN_USERNAME" "$1" | base64 | tr -d '\n')" > "$_config"
+  printf '{"login_name":"%s","source_id":0,"password":"%s","must_change_password":false}' \
+    "$FORGEJO_ADMIN_USERNAME" "$FORGEJO_ADMIN_PASSWORD" \
+    | curl -fsS -K "$_config" -X PATCH -H 'Content-Type: application/json' --data-binary @- \
+        "$FORGEJO_URL/api/v1/admin/users/$FORGEJO_ADMIN_USERNAME" >/dev/null 2>&1
+  _status=$?
+  rm -f "$_config"
+  return "$_status"
+}
+
 if [ -z "$FJ_CID" ]; then
   log "WARN: forgejo container not found : skipping Forgejo bootstrap"
 else
   log "waiting for Forgejo..."
   wait_url "$FORGEJO_URL/api/v1/version" || log "WARN: Forgejo API slow; trying anyway"
-  fj forgejo admin user create --admin --username "$FORGEJO_ADMIN_USERNAME" \
-     --email "$FORGEJO_ADMIN_EMAIL" --password "$FORGEJO_ADMIN_PASSWORD" \
-     --must-change-password=false >/dev/null 2>&1 || log "  (Forgejo admin already exists)"
+  # Forgejo's CLI takes a password as an argument only: the admin is made
+  # with a random one, read from the CLI's output, which then sets
+  # FORGEJO_ADMIN_PASSWORD through the API (the body on curl's stdin).
+  if FJ_OUT="$(fj forgejo admin user create --admin --username "$FORGEJO_ADMIN_USERNAME" \
+       --email "$FORGEJO_ADMIN_EMAIL" --random-password --must-change-password=false 2>&1)"; then
+    FJ_RANDOM="$(printf '%s\n' "$FJ_OUT" | sed -n "s/.*generated random password is '\(.*\)'.*/\1/p")"
+    if [ -n "$FJ_RANDOM" ] && forgejo_set_password "$FJ_RANDOM"; then
+      log "Forgejo admin $FORGEJO_ADMIN_USERNAME created"
+    else
+      log "WARN: Forgejo admin created, FORGEJO_ADMIN_PASSWORD not set: set it in"
+      log "  Forgejo (forgejo admin user change-password) before you sign in"
+    fi
+  else
+    log "  (Forgejo admin already exists)"
+  fi
   if env_has FORGEJO_ADMIN_TOKEN; then
     log "FORGEJO_ADMIN_TOKEN present : skipping token mint"
   else
@@ -135,22 +176,22 @@ else
   # Code UI shows no repositories.
   FJ_TOK="$(grep -E '^FORGEJO_ADMIN_TOKEN=.+' "$ENV_FILE" 2>/dev/null | head -1 | cut -d= -f2-)"
   if [ -n "$FJ_TOK" ]; then
-    if curl -fsS -H "Authorization: token $FJ_TOK" \
+    if curl_auth "Authorization: token $FJ_TOK" -fsS \
          "$FORGEJO_URL/api/v1/users/$FORGEJO_ORG" >/dev/null 2>&1; then
       log "Forgejo org/user $FORGEJO_ORG already exists"
     else
       log "creating Forgejo organization $FORGEJO_ORG"
-      curl -fsS -X POST "$FORGEJO_URL/api/v1/orgs" \
-        -H "Authorization: token $FJ_TOK" -H "Content-Type: application/json" \
+      curl_auth "Authorization: token $FJ_TOK" -fsS -X POST "$FORGEJO_URL/api/v1/orgs" \
+        -H "Content-Type: application/json" \
         -d "$(printf '{"username":"%s","visibility":"private"}' "$FORGEJO_ORG")" \
         >/dev/null 2>&1 \
         || log "WARN: could not create Forgejo org $FORGEJO_ORG"
     fi
-    if ! curl -fsS -H "Authorization: token $FJ_TOK" \
+    if ! curl_auth "Authorization: token $FJ_TOK" -fsS \
          "$FORGEJO_URL/api/v1/repos/$FORGEJO_ORG/monorepo" >/dev/null 2>&1; then
       log "creating $FORGEJO_ORG/monorepo"
-      curl -fsS -X POST "$FORGEJO_URL/api/v1/admin/users/$FORGEJO_ORG/repos" \
-        -H "Authorization: token $FJ_TOK" -H "Content-Type: application/json" \
+      curl_auth "Authorization: token $FJ_TOK" -fsS -X POST \
+        "$FORGEJO_URL/api/v1/admin/users/$FORGEJO_ORG/repos" -H "Content-Type: application/json" \
         -d '{"name":"monorepo","private":true,"auto_init":true}' \
         >/dev/null 2>&1 \
         || log "WARN: could not create $FORGEJO_ORG/monorepo"
@@ -162,7 +203,8 @@ else
   fi
   log "registering Actions runner..."
   # The organization's runner: it never takes jobs of other owners' repositories.
-  fj forgejo forgejo-cli actions register --secret "$FORGEJO_RUNNER_REGISTRATION_TOKEN" --scope "$FORGEJO_ORG" >/dev/null 2>&1 \
+  printf '%s' "$FORGEJO_RUNNER_REGISTRATION_TOKEN" \
+    | fj_in forgejo forgejo-cli actions register --secret-stdin --scope "$FORGEJO_ORG" >/dev/null 2>&1 \
     || log "WARN: runner registration for $FORGEJO_ORG failed: CI does not run until the next start"
 fi
 
@@ -181,7 +223,7 @@ elif [ ! -f "$TEMPLATE_DIR/main.tf" ]; then
   fi
 fi
 if [ -n "${TEMPLATE_DIR:-}" ] && [ -f "$TEMPLATE_DIR/main.tf" ] && [ -n "$CODER_CID" ] && [ -n "$CODER_TOK" ]; then
-  TPL_COUNT="$(curl -fsS -H "Coder-Session-Token: $CODER_TOK" \
+  TPL_COUNT="$(curl_auth "Coder-Session-Token: $CODER_TOK" -fsS \
     "$CODER_URL/api/v2/templates" 2>/dev/null | jq 'length' 2>/dev/null || echo 0)"
   # The template's content, hashed: a changed template (its network, its
   # editor's address, ...) is pushed as a new version of abi-code-server.
@@ -199,7 +241,7 @@ if [ -n "${TEMPLATE_DIR:-}" ] && [ -f "$TEMPLATE_DIR/main.tf" ] && [ -n "$CODER_
     fi
     docker exec "$CODER_CID" rm -rf /tmp/template >/dev/null 2>&1 || true
     if docker cp "$TEMPLATE_DIR" "$CODER_CID:/tmp/template" >/dev/null 2>&1 \
-      && docker exec -e CODER_SESSION_TOKEN="$CODER_TOK" "$CODER_CID" \
+      && CODER_SESSION_TOKEN="$CODER_TOK" docker exec -e CODER_SESSION_TOKEN "$CODER_CID" \
            coder templates push abi-code-server -d /tmp/template --yes \
            --url http://127.0.0.1:7080 >/dev/null 2>&1; then
       log "Coder template abi-code-server pushed"
