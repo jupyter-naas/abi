@@ -23,11 +23,16 @@ from typing import Any
 from fastapi.concurrency import run_in_threadpool
 from naas_abi.apps.nexus.apps.api.app.services.coding_environment import agent_credentials
 from naas_abi_core import logger
+from naas_abi_core.services.coding_environment.CodingEnvironmentPorts import (
+    PHASE_ERROR,
+    PHASE_STOPPED,
+)
 
 
 @dataclass
 class _Rebind:
     row: Any
+    environment_id: str
     user_id: str
     old: str
     new: str
@@ -36,20 +41,26 @@ class _Rebind:
     async def complete(self, db: Any) -> None:
         """The build gave the container its new name: record it, then revoke
         the old key. Not recorded (the commit failed), the old key stays and
-        the next start moves it again."""
+        the next start moves it again: its mint revokes the key made here
+        (one key per sidecar URL, ``agent_credentials.mint_agent_key``)."""
+        environment = self.environment_id
         self.row.sidecar_base = self.new
         try:
             await db.commit()
         except Exception:  # noqa: BLE001 - the next start records it
             await db.rollback()
-            self.row.sidecar_base = self.old
+            try:
+                # A rollback expires the row: read it again before any use.
+                await db.refresh(self.row)
+            except Exception:  # noqa: BLE001 - a session that cannot: set it back
+                self.row.sidecar_base = self.old
             logger.warning(
-                f"Environment {self.row.id}: its new sidecar URL {self.new} was not "
+                f"Environment {environment}: its new sidecar URL {self.new} was not "
                 "recorded; the next start records it"
             )
             return
         await agent_credentials.arevoke_agent_keys(self.user_id, self.old)
-        logger.info(f"Environment {self.row.id}: sidecar moved from {self.old} to {self.new}")
+        logger.info(f"Environment {environment}: sidecar moved from {self.old} to {self.new}")
 
     async def abandon(self) -> None:
         """The start failed: the new key goes, the recorded URL and key stay."""
@@ -82,8 +93,25 @@ async def _prepare(
     if row.sidecar_secret:
         params["sidecar_secret"] = str(row.sidecar_secret)
     return _Rebind(
-        row=row, user_id=user_id, old=str(row.sidecar_base), new=expected_base, params=params
+        row=row,
+        environment_id=str(row.id),
+        user_id=user_id,
+        old=str(row.sidecar_base),
+        new=expected_base,
+        params=params,
     )
+
+
+async def _build_taken(coding: Any, environment_id: str) -> bool | None:
+    """Whether a start that raised had its build taken: the workspace is no
+    longer stopped or in error (a start builds from either). None when the
+    status cannot be read either: the new key then stays, unrecorded, and the
+    next move revokes it."""
+    try:
+        status = await run_in_threadpool(coding.get_status, workspace_id=environment_id)
+    except Exception:  # noqa: BLE001 - unknown: neither recorded nor revoked
+        return None
+    return status.phase not in (PHASE_STOPPED, PHASE_ERROR)
 
 
 async def start_rebinding(
@@ -109,11 +137,20 @@ async def start_rebinding(
         label=label,
     )
     merged = {**(params or {}), **(rebind.params if rebind else {})}
+    environment = str(row.id)
     try:
-        status = await run_in_threadpool(coding.start, workspace_id=row.id, params=merged or None)
+        status = await run_in_threadpool(
+            coding.start, workspace_id=environment, params=merged or None
+        )
     except BaseException:
         if rebind is not None:
-            await rebind.abandon()
+            taken = await _build_taken(coding, environment)
+            if taken is True:
+                # The build is queued with the new key (the start failed after
+                # it, reading the status): the container gets the new name.
+                await rebind.complete(db)
+            elif taken is False:
+                await rebind.abandon()
         raise
     if rebind is not None:
         await rebind.complete(db)

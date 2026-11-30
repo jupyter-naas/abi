@@ -88,7 +88,10 @@ def end_access(principal_id: str, *, source_control: Any | None = None) -> list[
     except NotImplementedError:
         # A source control that is not this engine's (over NATS): its owner
         # holds the forge, and ends its access there.
-        logger.info(f"Forge access of {principal_id} is not this engine's to end")
+        logger.warning(
+            f"Forge access of {principal_id} was not ended here: the source control "
+            "is another engine's (over NATS), whose forge keeps it"
+        )
         return []
     logger.info(f"Forge access of {principal_id} ended: account deactivated or deleted")
     return dropped

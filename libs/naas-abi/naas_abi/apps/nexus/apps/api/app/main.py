@@ -730,7 +730,7 @@ async def _startup(app: FastAPI) -> None:
     # may have changed users, workspaces and organizations).
     await asyncio.to_thread(_invalidate_settings_cache)
 
-    _start_housekeeping()
+    app.state.housekeeping = _start_housekeeping()
 
     try:
         start_chat_ingestion_consumer(app)
@@ -839,6 +839,8 @@ async def _shutdown(app: FastAPI) -> None:
     from naas_abi.apps.nexus.apps.api.app.services.analytics.jobs import stop_analytics_jobs
 
     stop_analytics_jobs()
+    for task in getattr(app.state, "housekeeping", None) or []:
+        task.cancel()
 
 
 async def _sweep_git_tokens() -> None:

@@ -239,7 +239,7 @@ resource "coder_agent" "main" {
     if [ -n "$REPO_URL" ] && [ -d "$HOME/project/.git" ]; then
       ORIGIN="$(git -C "$HOME/project" remote get-url origin 2>/dev/null || true)"
       case "$ORIGIN" in
-        *://*@*) git -C "$HOME/project" remote set-url origin "$REPO_URL" || true ;;
+        http://*@* | https://*@*) git -C "$HOME/project" remote set-url origin "$REPO_URL" || true ;;
       esac
     elif [ -n "$REPO_URL" ]; then
       for _ in $(seq 1 20); do

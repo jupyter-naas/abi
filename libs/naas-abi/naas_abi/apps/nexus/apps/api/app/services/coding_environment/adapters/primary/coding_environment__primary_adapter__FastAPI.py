@@ -79,6 +79,8 @@ from naas_abi.apps.nexus.apps.api.app.services.view_as.active import viewing
 from naas_abi_core import logger
 from naas_abi_core.engine.call_context import current_call_context, use_call_context
 from naas_abi_core.services.coding_environment.CodingEnvironmentPorts import (
+    PHASE_ERROR,
+    PHASE_STOPPED,
     AccessDeniedError,
     AgentNeverConnectedError,
     CodingEnvironmentError,
@@ -1486,7 +1488,7 @@ async def start_environment(
         await _orchestrator_user(service, current_user)
         row = await db.get(CodingEnvironmentModel, environment_id)
         current = await run_in_threadpool(service.get_status, workspace_id=environment_id)
-        if row is not None and row.sidecar_base and current.phase in ("stopped", "stopping"):
+        if row is not None and row.sidecar_base and current.phase in (PHASE_STOPPED, PHASE_ERROR):
             # The build names the container after the owner's account now: its
             # agent moves to that sidecar once the start succeeded.
             status = await start_rebinding(

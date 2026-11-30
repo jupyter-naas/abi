@@ -149,6 +149,15 @@ def is_shared_repo(repo_id: str) -> bool:
     return bool(settings.coding_repo_id) and repo_key(repo_id) == repo_key(settings.coding_repo_id)
 
 
+_PULL_REF = re.compile(r"^(?:refs/)?pull/\d+(?:/.*)?$|^#\d+$")
+
+
+def is_pull_ref(ref: str | None) -> bool:
+    """Whether ``ref`` names a pull request (``refs/pull/<n>/head``,
+    ``pull/<n>``, ``#<n>``), as a pull request's workflow run does."""
+    return bool(ref) and bool(_PULL_REF.match(ref or ""))
+
+
 def _branch_name(ref: str) -> str:
     """The branch a ref names, as git resolves a short or a full name:
     ``refs/heads/x``, ``heads/x``, ``refs/remotes/<remote>/x`` and

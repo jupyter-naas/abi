@@ -33,6 +33,7 @@ from naas_abi.apps.nexus.apps.api.app.services.coding_environment.adapters.prima
 from naas_abi.apps.nexus.apps.api.app.services.coding_environment.repo_access import (
     foreign_office_branch,
     grant_write,
+    is_pull_ref,
     is_shared_repo,
 )
 from naas_abi.apps.nexus.apps.api.app.services.iam import authz
@@ -353,10 +354,13 @@ async def _as_forge_user(
 
 
 def _forge_refusal(exc: SourceControlError, repo_id: str) -> HTTPException:
-    """A forge error of an operation made as the person. The shared repository
-    not found means the forge does not share it with them (no grant is made on
-    it): said plainly, not as a missing repository."""
-    if isinstance(exc, RepoNotFoundError) and is_shared_repo(repo_id):
+    """A forge error of an operation made as the person. On the shared
+    repository, not found (the repository, or a proposal or branch of it:
+    Forgejo answers 404 on ``/pulls`` for a repository it does not share)
+    means the forge does not share it with them (no grant is made on it): said
+    plainly, not as a missing resource."""
+    not_shared = (RepoNotFoundError, ProposalNotFoundError, BranchNotFoundError)
+    if isinstance(exc, not_shared) and is_shared_repo(repo_id):
         return HTTPException(
             status_code=403,
             detail=(
@@ -710,8 +714,12 @@ async def list_workflow_runs(
         runs = await run_in_threadpool(service.list_workflow_runs, repo_id=repo_id, limit=limit)
     except SourceControlError as exc:
         raise _http_error(exc) from exc
+    shared = is_shared_repo(repo_id)
     return [
         _to_workflow_run(r)
         for r in runs
         if not foreign_office_branch(repo_id, r.head_branch, workspace_id)
+        # A pull request's run names its pull ref, not the branch it came from:
+        # on the shared repository it may be another workspace's.
+        and not (shared and is_pull_ref(r.head_branch))
     ]
