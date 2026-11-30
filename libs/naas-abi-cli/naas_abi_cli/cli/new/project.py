@@ -15,12 +15,12 @@ from naas_abi_cli.cli.admin_credentials import (
     is_email_address,
     is_placeholder_address,
 )
+from naas_abi_cli.cli.bootstrap import trust_project
 from naas_abi_cli.cli.deploy.local import (
     LEGACY_EXTRAS,
     _build_hosts_from_domain,
     setup_local_deploy,
 )
-from naas_abi_cli.cli.bootstrap import trust_project
 from naas_abi_cli.cli.utils.Copier import Copier
 
 from .module import new_module

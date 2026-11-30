@@ -241,14 +241,12 @@ def test_a_trusted_project_runs_its_own_abi(
     monkeypatch.setattr(bootstrap.Path, "cwd", lambda: root / "src")
     (root / "src").mkdir()
     commands: list[list[str]] = []
-    monkeypatch.setattr(
-        bootstrap.subprocess,
-        "run",
-        lambda command, **kwargs: (
-            commands.append(command)
-            or subprocess.CompletedProcess(command, 0, stdout="1.0\n")
-        ),
-    )
+
+    def run(command: list[str], **kwargs) -> subprocess.CompletedProcess:
+        commands.append(command)
+        return subprocess.CompletedProcess(command, 0, stdout="1.0\n")
+
+    monkeypatch.setattr(bootstrap.subprocess, "run", run)
     monkeypatch.setattr(bootstrap, "_show_rerun_info", lambda *_: None)
 
     assert bootstrap.maybe_rerun_in_project_context(["module", "list"]) is True

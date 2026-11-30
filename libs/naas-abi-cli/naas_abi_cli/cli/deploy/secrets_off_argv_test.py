@@ -254,12 +254,12 @@ def test_the_coding_bootstrap_keeps_every_secret_off_the_command_line(
     )
     assert result.returncode == 0, result.stdout + result.stderr
 
-    calls = []
-    for args in sorted(log.glob("*.args"), key=lambda path: int(path.stem)):
+    calls: list[tuple[list[str], str]] = []
+    for recorded in sorted(log.glob("*.args"), key=lambda path: int(path.stem)):
         calls.append(
             (
-                args.read_text(encoding="utf-8").splitlines(),
-                args.with_suffix(".stdin").read_text(encoding="utf-8"),
+                recorded.read_text(encoding="utf-8").splitlines(),
+                recorded.with_suffix(".stdin").read_text(encoding="utf-8"),
             )
         )
     secrets = [
