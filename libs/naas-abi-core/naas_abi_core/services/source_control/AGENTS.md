@@ -27,8 +27,8 @@ removes a repository irreversibly (RepoNotFoundError when missing; Forgejo
 
 Forge access (see "Decision: forge access follows IAM" below):
 `remove_collaborator`, `list_user_repos` (what a forge user reaches as a
-collaborator), `revoke_git_tokens(user_id, label=None)`, `required_approvals(repo_id,
-branch)`; `mint_git_token(..., label="")` makes a short-lived token; `create_proposal`,
+collaborator), `revoke_git_tokens(user_id, label=None)`, `sweep_git_tokens()` (the
+expired tokens of every forge user), `required_approvals(repo_id, branch)`; `mint_git_token(..., label="")` makes a short-lived token; `create_proposal`,
 `add_comment`, `submit_review` and `merge` take `actor`, the forge username the
 operation is made as (None: the backend's own account).
 
@@ -118,7 +118,20 @@ Decision:
   dropped, revokes every token of the user (a token reaches every repository of its
   user). Both, and `revoke_git_tokens`, act for the call's principal only
   (`MintGitToken` on its own `forge_user`). Nexus calls `reconcile_forge_user` after
-  each membership or role change (its `coding_environment/forge_access.py`).
+  each membership or role change (its `coding_environment/forge_access.py`). IAM is
+  asked for the person, not for the credential of the call: a key narrowed to one
+  workspace keeps the person's collaborations of the others.
+- **Access that ends without a mint.** `end_forge_access(principal_id=...)` drops every
+  collaboration and token of a person whatever IAM answers (a deactivated or deleted
+  account), an admin action on their forge user (`EnsureUser`, held by `api`).
+  `sweep_git_tokens()` (`EnsureUser` on every forge user: the platform's) revokes the
+  expired tokens of every forge user bound to a principal: Forgejo's tokens do not
+  expire on their own, so their end is the sweep's (Nexus runs it each hour) or the
+  next mint's, whichever comes first.
+- **One password reset at a time.** Forgejo's token API takes basic auth only, so each
+  mint, revoke or sweep sets a throwaway password: the adapter holds a lock per forge
+  user for it, and tries a call refused with 401 once again (another process reset
+  the password in between).
 - **As the user.** The service passes the call's forge username as `actor`; Forgejo
   makes the request with the admin token and `Sudo: <actor>`, so the forge records and
   checks the real author, reviewer and merger. A call for a user with no forge user is
@@ -136,11 +149,13 @@ Consequences:
 - Minting resets the forge user's throwaway password and calls Forgejo's token API as
   the user (basic auth), as before; revoking does the same.
 - Over NATS: `actor` is the owner's to set (the client ignores it), a token minted over
-  NATS has no label, and `remove_collaborator`, `list_user_repos`, `revoke_git_tokens`
-  and `required_approvals` are not served (`UNIMPLEMENTED`): Nexus calls its engine's
+  NATS has no label, and `remove_collaborator`, `list_user_repos`, `revoke_git_tokens`,
+  `sweep_git_tokens` and `required_approvals` are not served (`UNIMPLEMENTED`): Nexus calls its engine's
   service in process.
 - Local git has no collaborators (nothing to drop) and no proposals; the in-memory
-  adapter keeps collaborators and tokens (`token_reaches`, for tests).
+  adapter keeps collaborators and tokens (`token_reaches`, for tests), and refuses
+  (not found) a proposal operation of an actor who is no collaborator, as Forgejo does
+  for a private repository: a caller grants write before it acts as the user.
 - Approvals the forge recorded before under its administrator still count in Forgejo's
   own check of a merge by someone other than the author.
 - Tests: `tests/source_control_forge_access_test.py`,

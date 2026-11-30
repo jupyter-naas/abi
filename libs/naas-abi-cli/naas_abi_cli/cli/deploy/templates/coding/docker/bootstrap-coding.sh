@@ -49,7 +49,6 @@ stack_container() {
   docker ps -q $NET_FILTER --filter "label=com.docker.compose.project=$_project" \
     --filter "label=com.docker.compose.service=$1" | head -1
 }
-FJ_CID="$(stack_container forgejo)"
 fj() { docker exec -u git "$FJ_CID" "$@"; }
 # The same, its stdin passed on: how a secret reaches Forgejo's CLI.
 fj_in() { docker exec -i -u git "$FJ_CID" "$@"; }
@@ -129,40 +128,58 @@ coder_token_current() {
   [ "$_left" -gt 864000 ] && [ "$_left" -le 2678400 ]
 }
 
-log "waiting for Coder..."
-if ! wait_url "$CODER_URL/api/v2/buildinfo"; then
-  log "WARN: Coder not reachable : skipping"
-elif coder_token_current "$(env_value CODER_ADMIN_TOKEN)"; then
-  log "CODER_ADMIN_TOKEN current : keeping"
-else
-  CODER_REPLACED="$(env_value CODER_ADMIN_TOKEN)"
-  # The owner exists before Coder starts (the coder-owner service). The
-  # password goes on curl's stdin, the session token in its config.
-  SESSION="$(printf '{"email":"%s","password":"%s"}' "$CODER_ADMIN_EMAIL" "$CODER_ADMIN_PASSWORD" \
-    | curl -fsS -X POST "$CODER_URL/api/v2/users/login" -H 'Content-Type: application/json' \
-        --data-binary @- 2>/dev/null | jq -r '.session_token // empty')"
-  if [ -n "$SESSION" ]; then
-    # 30 days in nanoseconds (CODER_MAX_ADMIN_TOKEN_LIFETIME=720h).
-    KEY="$(curl_auth "Coder-Session-Token: $SESSION" -fsS -X POST \
-      "$CODER_URL/api/v2/users/me/keys/tokens" -H 'Content-Type: application/json' \
-      -d "$(printf '{"token_name":"nexus-admin-%s","lifetime":2592000000000000}' "$TOKEN_SUFFIX")" \
-      2>/dev/null | jq -r '.key // empty')"
-    if [ -n "$KEY" ]; then
-      replace_env CODER_ADMIN_TOKEN "$KEY"
-      log "CODER_ADMIN_TOKEN written to $ENV_FILE"
-      if [ -n "$CODER_REPLACED" ]; then
-        log "  the token it replaces stays valid until its end: once abi has"
-        log "  restarted, delete it in Coder (the owner's tokens, nexus-admin-*)"
+# Mint a new Coder admin token when the stored one is not current. Token names
+# carry the time, so a renewal never takes a name in use. The password goes on
+# curl's stdin, a token in its config (curl_auth): never on a command line.
+renew_coder_token() {
+  TOKEN_SUFFIX="$(date -u +%Y%m%d%H%M%S)"
+  log "waiting for Coder..."
+  if ! wait_url "$CODER_URL/api/v2/buildinfo"; then
+    log "WARN: Coder not reachable : skipping"
+  elif coder_token_current "$(env_value CODER_ADMIN_TOKEN)"; then
+    log "CODER_ADMIN_TOKEN current : keeping"
+  else
+    CODER_REPLACED="$(env_value CODER_ADMIN_TOKEN)"
+    # The owner exists before Coder starts (the coder-owner service).
+    SESSION="$(printf '{"email":"%s","password":"%s"}' "$CODER_ADMIN_EMAIL" "$CODER_ADMIN_PASSWORD" \
+      | curl -fsS -X POST "$CODER_URL/api/v2/users/login" -H 'Content-Type: application/json' \
+          --data-binary @- 2>/dev/null | jq -r '.session_token // empty')"
+    if [ -n "$SESSION" ]; then
+      # 30 days in nanoseconds (CODER_MAX_ADMIN_TOKEN_LIFETIME=720h).
+      KEY="$(curl_auth "Coder-Session-Token: $SESSION" -fsS -X POST \
+        "$CODER_URL/api/v2/users/me/keys/tokens" -H 'Content-Type: application/json' \
+        -d "$(printf '{"token_name":"nexus-admin-%s","lifetime":2592000000000000}' "$TOKEN_SUFFIX")" \
+        2>/dev/null | jq -r '.key // empty')"
+      if [ -n "$KEY" ]; then
+        replace_env CODER_ADMIN_TOKEN "$KEY"
+        log "CODER_ADMIN_TOKEN written to $ENV_FILE"
+        if [ -n "$CODER_REPLACED" ]; then
+          log "  the token it replaces stays valid until its end: once abi has"
+          log "  restarted, delete it in Coder (the owner's tokens, nexus-admin-*)"
+        fi
+      else
+        log "WARN: Coder token mint failed"
       fi
     else
-      log "WARN: Coder token mint failed"
+      log "WARN: Coder login failed"
     fi
-  else
-    log "WARN: Coder login failed"
   fi
+}
+
+# `coding-token-renew`: abi reads the Coder token at its start, and this script
+# runs once at each `up`; the service runs it in this loop, which keeps the
+# stored token renewed (and touches nothing else: no Docker, no Forgejo).
+if [ "${CODING_RENEW_LOOP:-0}" = "1" ]; then
+  log "keeping the Coder admin token current (every ${CODING_RENEW_INTERVAL:-21600}s)"
+  while :; do
+    renew_coder_token
+    sleep "${CODING_RENEW_INTERVAL:-21600}" || exit 0
+  done
 fi
+renew_coder_token
 
 # ------------------------------------------------------------------- Forgejo
+FJ_CID="$(stack_container forgejo)"
 if [ -z "$FJ_CID" ]; then
   log "WARN: forgejo container not found : skipping Forgejo bootstrap"
 else

@@ -20,7 +20,10 @@ IAM; read their `AGENTS.md` first.
 - `agent_credentials.py`: the key an environment's agent holds (a `coding` key, bound
   to its sidecar, narrowed to its workspace).
 - `accounts.py`: the Coder and forge account name of a user.
-- `forge_access.py`: forge access that follows IAM after membership changes.
+- `forge_access.py`: forge access that follows IAM after membership changes, ends
+  with a deactivated or deleted account, and the hourly sweep of expired tokens.
+- `sidecar_binding.py`: the sidecar URL and the agent's key moved when a build renames
+  the workspace container.
 - `testing.py`: a real IAM and the kernel services for the route tests.
 
 ## Tests
@@ -39,18 +42,29 @@ Decision:
 - **No token in a clone URL.** `repo_url` (and every other template parameter) carries
   no credential, for the code section and the office runtimes (documents, sheets,
   slides). A Coder workspace's git calls its credential helper
-  (`~/.abi-git-credential`, set by the template) at each fetch and push. The helper
+  (`~/.abi-git-credential`, set by the template) at each fetch and push to the forge:
+  it is registered for the forge's URL alone (`credential.<forge URL>.helper`, the
+  global `credential.helper` is unset) and answers only the host it was given, so a
+  clone of any other host (a URL of the person's, a submodule) never gets the token. A
+  checkout of before gets its `origin` moved to the URL with no credential. The helper
   asks `POST /api/coding-environments/git-credential` with the environment's own key
   (`$ABI_TOKEN`). That path takes a `coding` key and nothing else
   (`auth/credentials.py`, `GIT_CREDENTIAL_PATH`). The route finds the environment by
-  the key's sidecar, checks the code section (`WriteCode`) and a write of the
+  the key's sidecar, checks the person's right to the environment (a code
+  environment: `WriteCode`; an office runtime, labelled `<kind>/<workspace>/<slug>`:
+  `EnsureProjectRuntime` on its project, as its runtime route does) and a write of the
   environment's repository as the person (`api` on their behalf, not narrowed to the
   key's scope), and answers a short-lived token labelled `env-<environment>` in git's
   credential format. A runtime that clones on the engine host
   (`CodingEnvironmentService.clones_with_token`) gets `git_username` and `git_token`
   apart from the URL. Deleting an environment revokes its `env-` tokens.
-- **Access ends with IAM's.** A refusal of the credential route runs
-  `reconcile_forge_user` for the person. After each membership or role change,
+- **Access ends with IAM's.** A refusal of the credential route for a code
+  environment runs `reconcile_forge_user` for the person (an office runtime's refusal
+  says nothing of the person's other access, and ends nothing). Deactivating or
+  deleting an account runs the accounts service's `ACCESS_ENDED_FOLLOWERS`:
+  `forge_access.end_access` ends every collaboration and token of the person. The API
+  runs `forge_access.sweep_forever`, which revokes expired tokens of every forge user
+  each hour. After each membership or role change,
   `Memberships` runs its `principal_followers` with the person's principal:
   `forge_access.follow_after_change` drops their collaborations IAM no longer allows
   and, when one is dropped, every git token of theirs. Each mint drops them too, and
@@ -64,22 +78,34 @@ Decision:
   could take first. The Coder username also names the workspace container
   (`coder-<account>-<environment>`), where Nexus reaches the exec sidecar.
 - **Code review as the person.** The code-review routes ensure the caller's forge
-  account before a proposal, a comment, a review or a merge, which the forge records
-  under it (`Sudo`).
+  account, a collaborator of the repository when IAM lets them write it
+  (`grant_write`, as provisioning does), before a proposal, a comment, a review or a
+  merge, which the forge records under it (`Sudo`) and checks as theirs.
+- **Sidecars follow the rename.** A start that builds a Coder workspace whose recorded
+  sidecar URL is not `coder-<account>-<workspace>` (one made before the accounts were
+  named after ids) moves the URL, gives the agent a key bound to the new one (the old
+  key is revoked) and hands it to the build (`abi_token`): the code section's start
+  route, and the office runtimes when they start a stopped workspace or bounce a dark
+  one. A running workspace keeps its container, and so its URL, until it is built.
 - **Values of the person's choosing are data.** The Coder templates
   (`.deploy/docker/coder_prototype/*/main.tf`) pass every value to the startup script
   base64-encoded inside single quotes; `/sandbox/runtime` checks its branch is a ref,
   as provisioning does.
 - **Office branches stay with their workspace.** In the shared repository
   (`coding_repo_id`), `documents/`, `sheets/`, `slides/`, `apps/` and `nexus-apps/`
-  branches are `<prefix>/<workspace segment>/<slug>`. The code routes answer 404 for
-  one of another workspace (or one with no workspace in its name), and list none.
+  branches are `<prefix>/<workspace segment>/<slug>`. The code and code-review routes
+  answer 404 for one of another workspace (or one with no workspace in its name), by
+  its short or its full name (`refs/heads/…`, `heads/…`, `refs/remotes/<r>/…`), for a
+  proposal from or into one, and list none.
 
 Consequences:
 
-- An environment made before this kept its token in `.git/config`: the token ends at
-  the first mint of its user (it has no end in its name). Rebuild the environment to
-  give its git the credential helper.
+- An environment made before this kept its token in `origin`: the token ends at the
+  first mint of its user or the next sweep (it has no end in its name). Its next start
+  moves `origin` to the URL with no credential and registers the helper.
+- A commit id reaches any commit of the shared repository through the code routes'
+  `ref`: the guard names branches, not commits. Finding another workspace's commit
+  ids needs a way in that the guard closes.
 - A person's laptop token lives a working day (`git_token_ttl_seconds`).
 - Known limit (B9, the forge side): Forgejo cannot limit reads by branch, so a person
   who is a collaborator of the shared repository (a Code environment opened on it)

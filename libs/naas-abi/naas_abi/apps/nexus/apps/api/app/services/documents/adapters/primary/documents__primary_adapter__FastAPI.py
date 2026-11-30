@@ -47,6 +47,9 @@ from naas_abi.apps.nexus.apps.api.app.services.coding_environment.accounts impor
 from naas_abi.apps.nexus.apps.api.app.services.coding_environment.repo_access import (
     ensure_shared_repo,
 )
+from naas_abi.apps.nexus.apps.api.app.services.coding_environment.sidecar_binding import (
+    rebind_before_build,
+)
 from naas_abi.apps.nexus.apps.api.app.services.iam import authz
 from naas_abi.apps.nexus.apps.api.app.services.iam.guards import declares
 from naas_abi.apps.nexus.apps.api.app.services.iam.office_guards import (
@@ -2521,10 +2524,21 @@ async def _ensure_runtime_impl(
                 )
                 start_params = _sidecar_start_params(existing.sidecar_secret)
                 if status.phase in ("stopped", "stopping"):
+                    # The build names the container after the owner's account
+                    # now: a workspace of before moves its sidecar URL.
+                    moved = await rebind_before_build(
+                        coding=coding,
+                        db=db,
+                        row=existing,
+                        user_id=current_user.id,
+                        workspace_id=workspace_id,
+                        expected_base=expected_base,
+                        label=label,
+                    )
                     status = await run_in_threadpool(
                         coding.start,
                         workspace_id=existing.id,
-                        params=start_params,
+                        params={**(start_params or {}), **moved} or None,
                     )
                 # The adapter is authoritative: a local runtime moves ports
                 # across restarts, so a stored base can be stale (or a Coder
@@ -2560,10 +2574,19 @@ async def _ensure_runtime_impl(
                             await run_in_threadpool(coding.stop, workspace_id=existing.id)
                         except CodingEnvironmentError:
                             pass
+                        moved = await rebind_before_build(
+                            coding=coding,
+                            db=db,
+                            row=existing,
+                            user_id=current_user.id,
+                            workspace_id=workspace_id,
+                            expected_base=expected_base,
+                            label=label,
+                        )
                         status = await run_in_threadpool(
                             coding.start,
                             workspace_id=existing.id,
-                            params=start_params,
+                            params={**(start_params or {}), **moved} or None,
                         )
                         sidecar_ready = await run_in_threadpool(
                             _wait_for_sidecar,

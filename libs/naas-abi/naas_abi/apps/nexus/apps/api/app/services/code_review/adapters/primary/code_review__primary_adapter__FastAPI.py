@@ -28,6 +28,12 @@ from naas_abi.apps.nexus.apps.api.app.services.coding_environment.adapters.prima
     KernelRoute,
     authorize_repo,
     get_iam,
+    require_own_branch,
+)
+from naas_abi.apps.nexus.apps.api.app.services.coding_environment.repo_access import (
+    foreign_office_branch,
+    grant_write,
+    is_shared_repo,
 )
 from naas_abi.apps.nexus.apps.api.app.services.iam import authz
 from naas_abi.apps.nexus.apps.api.app.services.iam.guards import declares, guard
@@ -316,18 +322,51 @@ async def _write_repo(user: User, body: _RepoBody, iam: IIAMService | None) -> N
     await authorize_repo(iam, body.repo_id, body.workspace_id, write=False)
 
 
-async def _as_forge_user(service: SourceControlService, user: User) -> None:
-    """Make sure the caller has their own forge account: the forge records (and
-    checks) a proposal, a comment, a review or a merge under it, never under its
-    administrator (C5)."""
+async def _as_forge_user(
+    service: SourceControlService, user: User, body: _RepoBody, iam: IIAMService | None
+) -> None:
+    """Make sure the caller has their own forge account, a collaborator of the
+    repository when IAM lets them write it: the forge records (and checks) a
+    proposal, a comment, a review or a merge under it, never under its
+    administrator (C5), and as the person it sees only what it shares with them.
+    Without write, the forge decides (a reader comments where it lets them)."""
+    username = account_username(user.id)
     try:
-        await run_in_threadpool(
-            service.ensure_user,
-            email=str(user.email),
-            username=account_username(user.id),
-        )
+        await run_in_threadpool(service.ensure_user, email=str(user.email), username=username)
     except SourceControlError as exc:
         raise _http_error(exc) from exc
+    try:
+        await authorize_repo(iam, body.repo_id, body.workspace_id, write=True)
+    except HTTPException:
+        return
+    try:
+        await run_in_threadpool(grant_write, service, body.repo_id, username)
+    except SourceControlError as exc:
+        raise _http_error(exc) from exc
+
+
+async def _own_proposal(
+    service: SourceControlService, repo_id: str, number: int, workspace_id: str
+) -> None:
+    """404 for a proposal of another workspace's office branches in the shared
+    repository (``repo_access.foreign_office_branch``)."""
+    if not is_shared_repo(repo_id):
+        return
+    try:
+        proposal = await run_in_threadpool(service.get_proposal, repo_id=repo_id, number=number)
+    except SourceControlError as exc:
+        raise _http_error(exc) from exc
+    for branch in (proposal.source_branch, proposal.target_branch):
+        require_own_branch(repo_id, branch, workspace_id)
+
+
+async def _readable_proposal(
+    workspace_id: str,
+    repo_id: str,
+    number: int,
+    service: SourceControlService = Depends(_get_source_control_service),
+) -> None:
+    await _own_proposal(service, repo_id, number, workspace_id)
 
 
 @router.get(
@@ -340,13 +379,16 @@ async def _as_forge_user(service: SourceControlService, user: User) -> None:
 )
 async def list_branches(
     repo_id: str,
+    workspace_id: str,
     service: SourceControlService = Depends(_get_source_control_service),
 ) -> list[BranchOut]:
     try:
         branches = await run_in_threadpool(service.list_branches, repo_id=repo_id)
     except SourceControlError as exc:
         raise _http_error(exc) from exc
-    return [_to_branch(b) for b in branches]
+    return [
+        _to_branch(b) for b in branches if not foreign_office_branch(repo_id, b.name, workspace_id)
+    ]
 
 
 @router.post(
@@ -360,6 +402,8 @@ async def create_branch(
     iam: IIAMService | None = Depends(get_iam),
 ) -> BranchOut:
     await _write_repo(current_user, body, iam)
+    require_own_branch(body.repo_id, body.name, body.workspace_id)
+    require_own_branch(body.repo_id, body.from_ref, body.workspace_id)
     try:
         branch = await run_in_threadpool(
             service.create_branch, repo_id=body.repo_id, name=body.name, from_ref=body.from_ref
@@ -379,6 +423,7 @@ async def create_branch(
 )
 async def list_proposals(
     repo_id: str,
+    workspace_id: str,
     state: str = "open",
     service: SourceControlService = Depends(_get_source_control_service),
 ) -> list[ProposalOut]:
@@ -386,7 +431,12 @@ async def list_proposals(
         proposals = await run_in_threadpool(service.list_proposals, repo_id=repo_id, state=state)
     except SourceControlError as exc:
         raise _http_error(exc) from exc
-    return [_to_proposal(p) for p in proposals]
+    return [
+        _to_proposal(p)
+        for p in proposals
+        if not foreign_office_branch(repo_id, p.source_branch, workspace_id)
+        and not foreign_office_branch(repo_id, p.target_branch, workspace_id)
+    ]
 
 
 @router.post(
@@ -400,7 +450,9 @@ async def create_proposal(
     iam: IIAMService | None = Depends(get_iam),
 ) -> ProposalOut:
     await _write_repo(current_user, body, iam)
-    await _as_forge_user(service, current_user)
+    require_own_branch(body.repo_id, body.source_branch, body.workspace_id)
+    require_own_branch(body.repo_id, body.target_branch, body.workspace_id)
+    await _as_forge_user(service, current_user, body, iam)
     try:
         proposal = await run_in_threadpool(
             service.create_proposal,
@@ -421,6 +473,7 @@ async def create_proposal(
         guard("ReadCode"),
         declares("source_control:GetProposal"),
         Depends(_own_repo),
+        Depends(_readable_proposal),
     ],
 )
 async def get_proposal(
@@ -441,6 +494,7 @@ async def get_proposal(
         guard("ReadCode"),
         declares("source_control:GetProposalDiff"),
         Depends(_own_repo),
+        Depends(_readable_proposal),
     ],
 )
 async def get_proposal_diff(
@@ -461,6 +515,7 @@ async def get_proposal_diff(
         guard("ReadCode"),
         declares("source_control:ListProposalCommits"),
         Depends(_own_repo),
+        Depends(_readable_proposal),
     ],
 )
 async def list_proposal_commits(
@@ -483,6 +538,7 @@ async def list_proposal_commits(
         guard("ReadCode"),
         declares("source_control:ListComments"),
         Depends(_own_repo),
+        Depends(_readable_proposal),
     ],
 )
 async def list_comments(
@@ -508,7 +564,8 @@ async def add_comment(
     iam: IIAMService | None = Depends(get_iam),
 ) -> CommentOut:
     await _write_repo(current_user, body, iam)
-    await _as_forge_user(service, current_user)
+    await _own_proposal(service, body.repo_id, body.number, body.workspace_id)
+    await _as_forge_user(service, current_user, body, iam)
     try:
         comment = await run_in_threadpool(
             service.add_comment,
@@ -529,6 +586,7 @@ async def add_comment(
         guard("ReadCode"),
         declares("source_control:ListReviews"),
         Depends(_own_repo),
+        Depends(_readable_proposal),
     ],
 )
 async def list_reviews(
@@ -554,7 +612,8 @@ async def submit_review(
     iam: IIAMService | None = Depends(get_iam),
 ) -> ReviewOut:
     await _write_repo(current_user, body, iam)
-    await _as_forge_user(service, current_user)
+    await _own_proposal(service, body.repo_id, body.number, body.workspace_id)
+    await _as_forge_user(service, current_user, body, iam)
     try:
         review = await run_in_threadpool(
             service.submit_review,
@@ -574,6 +633,7 @@ async def submit_review(
         guard("ReadCode"),
         declares("source_control:ListChecks"),
         Depends(_own_repo),
+        Depends(_readable_proposal),
     ],
 )
 async def list_checks(
@@ -599,7 +659,8 @@ async def merge_proposal(
     iam: IIAMService | None = Depends(get_iam),
 ) -> MergeOut:
     await _write_repo(current_user, body, iam)
-    await _as_forge_user(service, current_user)
+    await _own_proposal(service, body.repo_id, body.number, body.workspace_id)
+    await _as_forge_user(service, current_user, body, iam)
     try:
         result = await run_in_threadpool(
             service.merge, repo_id=body.repo_id, number=body.number, method=body.method

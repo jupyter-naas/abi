@@ -741,6 +741,9 @@ async def _startup(app: FastAPI) -> None:
         # The access move's report: who gains and loses what, compared from IAM as
         # it was before the move, while the API serves.
         asyncio.create_task(_complete_access_report())
+        # Forgejo's git tokens never expire on their own: the expired ones of
+        # every forge user are revoked each hour (coding_environment forge_access).
+        asyncio.create_task(_sweep_git_tokens())
 
     try:
         start_chat_ingestion_consumer(app)
@@ -852,6 +855,12 @@ async def _shutdown(app: FastAPI) -> None:
 
 
 @asynccontextmanager
+async def _sweep_git_tokens() -> None:
+    from naas_abi.apps.nexus.apps.api.app.services.coding_environment import forge_access
+
+    await forge_access.sweep_forever()
+
+
 async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     """Application lifespan handler."""
     await _startup(app)

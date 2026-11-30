@@ -70,6 +70,9 @@ from naas_abi.apps.nexus.apps.api.app.services.coding_environment.repo_access im
 from naas_abi.apps.nexus.apps.api.app.services.coding_environment.repo_access import (
     authorize_repo as authorize_repo_now,
 )
+from naas_abi.apps.nexus.apps.api.app.services.coding_environment.sidecar_binding import (
+    rebind_before_build,
+)
 from naas_abi.apps.nexus.apps.api.app.services.iam import authz
 from naas_abi.apps.nexus.apps.api.app.services.iam.guards import declares, guard
 from naas_abi.apps.nexus.apps.api.app.services.view_as.active import viewing
@@ -238,6 +241,19 @@ def _continue_agent_ids() -> list[str]:
         ids = []
     ordered = ([default] if default and default in ids else []) + [a for a in ids if a != default]
     return ordered or ([default] if default else ["AbiAgent"])
+
+
+OFFICE_KINDS = ("documents", "sheets", "slides")
+
+
+def office_project(label: str | None) -> tuple[str, str] | None:
+    """``(kind, slug)`` of an office runtime's environment, from the label its
+    service records (``<kind>/<workspace segment>/<slug>``, or ``<kind>/<slug>``
+    before workspaces); None for a code environment."""
+    parts = (label or "").split("/")
+    if parts[0] not in OFFICE_KINDS or len(parts) not in (2, 3) or not parts[-1]:
+        return None
+    return parts[0], parts[-1]
 
 
 def environment_token_label(environment_id: str) -> str:
@@ -776,24 +792,43 @@ async def git_credential(
         raise HTTPException(status_code=403, detail="An environment's own key is required.")
     # The key is narrowed to its workspace; the person's own rights decide.
     acting = forge_access.acting_for(caller.id)
+    office = office_project(row.label)
 
     def end_access() -> None:
-        with use_call_context(acting):
-            source_control.reconcile_forge_user()
+        # A code environment refused: what the person holds that IAM no longer
+        # gives ends too. An office runtime's refusal (its project's right) says
+        # nothing about the person's other access: nothing else ends.
+        if office is None:
+            with use_call_context(acting):
+                source_control.reconcile_forge_user()
 
     def mint() -> str:
         with use_call_context(acting):
             try:
                 authorize_repo_now(iam, str(row.repo_id), str(row.workspace_id), write=True)
             except (RepoNotInWorkspace, RepoAccessDenied):
-                source_control.reconcile_forge_user()
+                end_access()
                 raise
             return source_control.mint_git_token(label=environment_token_label(str(row.id)))
 
     try:
         try:
             with use_call_context(acting):
-                await authz.require("WriteCode", user=current_user, workspace=str(row.workspace_id))
+                if office is None:
+                    await authz.require(
+                        "WriteCode", user=current_user, workspace=str(row.workspace_id)
+                    )
+                else:
+                    # An office runtime (documents, sheets, slides): the right
+                    # its runtime route asks, on its project.
+                    kind, slug = office
+                    await authz.AUTHZ.require(
+                        "EnsureProjectRuntime",
+                        user=current_user,
+                        workspace=str(row.workspace_id),
+                        id=[kind, slug],
+                        feature=kind,
+                    )
         except Exception:
             await run_in_threadpool(end_access)
             raise
@@ -1443,12 +1478,32 @@ async def start_environment(
     workspace_id: str,
     current_user: User = Depends(get_current_user_required),
     service: CodingEnvironmentService = Depends(_get_coding_environment_service),
+    db: AsyncSession = Depends(get_db),
     iam: IIAMService | None = Depends(get_iam),
 ) -> EnvironmentResponse:
     await authorize_environment(iam, environment_id, workspace_id)
     try:
         await _orchestrator_user(service, current_user)
-        status = await run_in_threadpool(service.start, workspace_id=environment_id)
+        params: dict[str, str] = {}
+        row = await db.get(CodingEnvironmentModel, environment_id)
+        if row is not None and row.sidecar_base:
+            # The build names the container after the owner's account now.
+            current = await run_in_threadpool(service.get_status, workspace_id=environment_id)
+            params = await rebind_before_build(
+                coding=service,
+                db=db,
+                row=row,
+                user_id=current_user.id,
+                workspace_id=workspace_id,
+                expected_base=(
+                    f"http://coder-{account_username(current_user.id)}-"
+                    f"{current.name.lower()}:{_SIDECAR_PORT}"
+                ),
+                label=current.name,
+            )
+        status = await run_in_threadpool(
+            service.start, workspace_id=environment_id, params=params or None
+        )
     except CodingEnvironmentError as exc:
         raise _http_error(exc) from exc
     return _to_env(status)

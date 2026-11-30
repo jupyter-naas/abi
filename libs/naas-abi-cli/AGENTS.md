@@ -716,8 +716,11 @@ Decision:
 - Coder admin tokens live 30 days (`CODER_MAX_ADMIN_TOKEN_LIFETIME: "720h"`).
   `coding-init` mints a new one at each start when the stored one ends within ten
   days, Coder refuses it, or it has the one-year lifetime of before
-  (`coder_token_current`). The engine renews its own in the process before it ends
-  (core `coding_environment/AGENTS.md`).
+  (`coder_token_current`). `coding-token-renew` (both stacks) runs the same script in
+  its renewal loop (`CODING_RENEW_LOOP=1`, every six hours, no Docker socket, nothing
+  else), so the copy `abi` reads at its start stays current however long the stack
+  runs. The engine also renews its own in the process before it ends (core
+  `coding_environment/AGENTS.md`).
 
 Consequences:
 
@@ -726,7 +729,11 @@ Consequences:
   admin's applications, `nexus-*`). `coding-init` says so in its log.
 - `coding-init` waits for Coder at each start (it reads the token's end), up to three
   minutes when Coder is down.
-- Tests: `deploy/coding_stack_test.py` (scopes, lifetime, `coder_token_current`).
+- A project generated before has no `coding-token-renew`: `abi deploy local
+  --regenerate` (or a new `abi deploy dokploy`) adds it; until then, `abi deploy`
+  within 20 days of the token's end keeps it current.
+- Tests: `deploy/coding_stack_test.py` (scopes, lifetime, `coder_token_current`, the
+  renewal service and its loop).
 
 ## Decision: the platform administrator and the tailnet
 

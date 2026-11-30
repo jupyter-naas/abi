@@ -949,6 +949,26 @@ services:
       - .:/host
     networks:
       - abi-network
+
+  # Keeps the Coder admin token abi reads at its start current: coding-init runs
+  # once, and a token lives 30 days. The same script, its renewal alone, in a
+  # loop (CODING_RENEW_LOOP): no Docker socket, no Forgejo.
+  coding-token-renew:
+    image: docker:cli
+    restart: unless-stopped
+    depends_on:
+      coding-init:
+        condition: service_completed_successfully
+    environment:
+      CODING_RENEW_LOOP: "1"
+      CODER_ADMIN_EMAIL: "${CODER_ADMIN_EMAIL:-admin@example.com}"
+      CODER_ADMIN_PASSWORD: "${CODER_ADMIN_PASSWORD}"
+    entrypoint: ["/bin/sh", "/coding-bootstrap.sh"]
+    volumes:
+      - ./.deploy/docker/bootstrap-coding.sh:/coding-bootstrap.sh:ro
+      - .:/host
+    networks:
+      - abi-network
 {% endif %}
 
 {% if INCLUDE_HEADSCALE %}

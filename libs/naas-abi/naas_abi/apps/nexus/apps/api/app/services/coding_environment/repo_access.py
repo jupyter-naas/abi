@@ -144,18 +144,38 @@ def workspace_segment(workspace_id: str) -> str:
     return _SEGMENT.sub("-", (workspace_id or "").strip()).strip("-._")
 
 
+def is_shared_repo(repo_id: str) -> bool:
+    """Whether ``repo_id`` is the deployment's shared repository."""
+    return bool(settings.coding_repo_id) and repo_key(repo_id) == repo_key(settings.coding_repo_id)
+
+
+def _branch_name(ref: str) -> str:
+    """The branch a ref names, as git resolves a short or a full name:
+    ``refs/heads/x``, ``heads/x``, ``refs/remotes/<remote>/x`` and
+    ``remotes/<remote>/x`` are ``x``."""
+    name = ref.removeprefix("refs/")
+    first, _, rest = name.partition("/")
+    if first in ("heads", "tags") and rest:
+        return rest
+    if first == "remotes" and "/" in rest:
+        return rest.split("/", 1)[1]
+    return ref
+
+
 def foreign_office_branch(repo_id: str, ref: str | None, workspace_id: str) -> bool:
     """Whether ``ref`` is an office branch of the shared repository that is not
     ``workspace_id``'s (another workspace's, or one of before workspaces, with
-    no workspace in its name): the code section never serves it."""
-    if not ref or not settings.coding_repo_id:
+    no workspace in its name), by its short or its full name: the code section
+    never serves it."""
+    if not ref or not is_shared_repo(repo_id):
         return False
-    if repo_key(repo_id) != repo_key(settings.coding_repo_id):
-        return False
-    parts = ref.split("/")
-    if parts[0] not in OFFICE_BRANCH_PREFIXES:
-        return False
-    return len(parts) < 3 or parts[1] != workspace_segment(workspace_id)
+    for name in {ref, _branch_name(ref)}:
+        parts = name.split("/")
+        if parts[0] in OFFICE_BRANCH_PREFIXES and (
+            len(parts) < 3 or parts[1] != workspace_segment(workspace_id)
+        ):
+            return True
+    return False
 
 
 def grant_write(sc: SourceControlService, repo_id: str, username: str) -> None:

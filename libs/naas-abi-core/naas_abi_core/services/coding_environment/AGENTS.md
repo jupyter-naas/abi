@@ -116,7 +116,10 @@ CoderAdapter, CodeServerComposeAdapter, LocalDirectoryAdapter, InMemoryAdapter, 
   gives `git_username` and a short-lived `git_token`, which `local_directory` hands to
   that one `git clone` as an `http.extraHeader` in git's environment
   (`GIT_CONFIG_*`), never in its arguments. A Coder workspace gets none: its git asks
-  Nexus's credential helper (Nexus `coding_environment/AGENTS.md`).
+  Nexus's credential helper (Nexus `coding_environment/AGENTS.md`). Known limit: the
+  NATS client adapter has no `clones_with_token` (the wire does not carry it), so a
+  `local_directory` owner reached over NATS gets no token and clones only what it
+  reaches without one (a `file:` repository of its git root).
 Unsupported methods must explicitly raise `NotImplementedError`.
 
 ## Decision: the Coder adapter's tokens
@@ -150,12 +153,13 @@ Consequences:
 
 - The app URL token is in the iframe's URL, in its history and in Coder's access log,
   for its lifetime. A shorter lifetime ends the editor's session with it.
-- A process that runs past the deployment token's end keeps working; a restart after
-  that end needs `coding-init` to have run (`abi deploy`, or the stack's next `up`).
+- The deployment's copy, which the engine reads at its start, is kept current by the
+  `coding-token-renew` service (CLI `AGENTS.md`), so a restart after 30 days reads a
+  token Coder takes.
 - A workspace container is named `coder-<owner>-<name>`: after the rename, a workspace
-  made before gets a new container name at its next build, while Nexus reaches its exec
-  sidecar by the name it recorded at provision. Delete and provision such a workspace
-  again to give its agent its sidecar back.
+  made before gets a new container name at its next build. Nexus moves the recorded
+  sidecar URL and the agent's key at the start that builds it
+  (`sidecar_binding.rebind_before_build`, Nexus `coding_environment/AGENTS.md`).
 - Tests: `adapters/secondary/CoderAdapter_test.py`,
   `adapters/secondary/LocalDirectoryAdapter_test.py`.
 
