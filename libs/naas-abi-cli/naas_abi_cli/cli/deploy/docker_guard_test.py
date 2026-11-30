@@ -96,8 +96,12 @@ class FakeDaemon:
         if parts == ["_ping"]:
             return 200, "OK"
         if parts == ["containers", "create"] and method == "POST":
-            # The daemon merges the image's labels into the container's.
-            name = dict(parse_qsl(query)).get("name", f"anon{len(self.created)}")
+            # The daemon merges the image's labels into the container's. It
+            # names the container after the first name given, as Docker does.
+            name = next(
+                (v for k, v in parse_qsl(query) if k == "name"),
+                f"anon{len(self.created)}",
+            )
             self.created.append(body)
             # It resolves the image again: a tag another job moved since the
             # guard checked it gives another image (image_swap).

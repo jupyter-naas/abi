@@ -477,16 +477,17 @@ def test_workspace_template_keeps_the_system_trust_store(template: Path) -> None
 def test_workspace_template_answers_by_its_container_name(template: Path) -> None:
     """The API calls a workspace's sidecar by its container name: the guard
     refuses a hostname or alias that names anything else (#913's review: a
-    workspace named after another's container answered for it)."""
+    workspace named after another's container answered for it). The template
+    sets no hostname (Docker's is the short id): a hostname has 64 bytes at
+    most, and `coder-<owner>-<workspace>` can have 71."""
     text = template.read_text(encoding="utf-8")
     block = re.search(
         r'resource "docker_container" "workspace" \{(.*?)\n\}', text, re.DOTALL
     )
     assert block is not None
     name = re.search(r"^\s*name\s*=\s*(\S+)\s*$", block.group(1), re.MULTILINE)
-    hostname = re.search(r"^\s*hostname\s*=\s*(\S+)\s*$", block.group(1), re.MULTILINE)
-    assert name is not None and hostname is not None
-    assert hostname.group(1) == name.group(1) == "local.container_name"
+    assert name is not None and name.group(1) == "local.container_name"
+    assert not re.search(r"^\s*(hostname|domainname)\s*=", block.group(1), re.MULTILINE)
     assert "aliases" not in block.group(1)
     assert re.search(
         r'container_name\s*=\s*"coder-\$\{data\.coder_workspace_owner\.me\.name\}-'

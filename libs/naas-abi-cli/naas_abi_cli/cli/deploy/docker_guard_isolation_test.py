@@ -24,6 +24,7 @@ from naas_abi_cli.cli.deploy.docker_guard_test import (
     LABEL,
     FakeDaemon,
     _decide,
+    ci_policy,
     guard,
 )
 
@@ -145,9 +146,13 @@ class NetDaemon(FakeDaemon):
         if parts == ["containers", "create"] and method == "POST":
             status, made = super().call(method, path, body)
             if status == 201:
-                name = params.get("name", "")
+                # Docker names the container after the first name given.
+                name = next((v for k, v in parse_qsl(query) if k == "name"), "")
                 record = self.containers[made["Id"]]
                 record["Name"] = f"/{name}"
+                # Without one, the hostname is the short id.
+                record["Config"]["Hostname"] = body.get("Hostname") or made["Id"][:12]
+                record["Config"]["Domainname"] = body.get("Domainname") or ""
                 record["NetworkSettings"] = {"Networks": {}}
                 mode = (body.get("HostConfig") or {}).get("NetworkMode") or "bridge"
                 endpoints = (body.get("NetworkingConfig") or {}).get(
@@ -270,8 +275,8 @@ def _terraform_creates(policy, daemon: NetDaemon, name: str, **top: Any) -> str:
         "POST",
         f"/v1.47/containers/create?name={name}",
         {
+            # The template sets no hostname: Docker's is the short id.
             "Image": "codercom/enterprise-base:ubuntu",
-            "Hostname": name,
             "HostConfig": {"NetworkMode": "bridge", "CapDrop": ["CAP_NET_RAW"]},
             **top,
         },
@@ -545,6 +550,95 @@ def test_a_workspace_takes_no_alias_but_its_name() -> None:
         {"Container": full, "EndpointConfig": {"Aliases": ["coder-alice-x"]}},
     )
     assert daemon.networks_of(full) == {_own(full)}
+
+
+@pytest.mark.parametrize("policy", ["isolating", "ci"])
+@pytest.mark.parametrize("top", [{"Hostname": "coder-bob-ws1"}, {}])
+def test_a_create_names_its_container_once(policy: str, top: dict[str, str]) -> None:
+    """Review round 1: Docker names the container after the first `name`, and
+    the hostname and alias checks read another one. One name, or none."""
+    chosen = isolating_policy() if policy == "isolating" else ci_policy()
+    with pytest.raises(guard.Denied, match="one name"):
+        _decide(
+            chosen,
+            _daemon(),
+            "POST",
+            "/containers/create?name=coder-alice-x&name=coder-bob-ws1",
+            {"Image": "a", **top},
+        )
+
+
+def test_a_long_workspace_name_needs_no_hostname() -> None:
+    """A hostname has 64 bytes at most; `coder-<owner>-<workspace>` can have
+    71. The template sets none: the guard takes the short id Docker gives."""
+    daemon = _daemon()
+    name = "coder-" + "o" * 32 + "-" + "w" * 32
+    full = _terraform_creates(isolating_policy(), daemon, name)
+    assert daemon.networks_of(full) == {_own(full)}
+    assert daemon.containers[full]["Config"]["Hostname"] == full[:12]
+
+
+def _answering_for(daemon: NetDaemon, full: str, how: str) -> None:
+    """Make the container answer for coder-bob-ws1, as one made before the
+    stack checked names would (the old template's hostname)."""
+    record = daemon.containers[full]
+    if how == "hostname":
+        record["Config"]["Hostname"] = "coder-bob-ws1"
+    elif how == "domain":
+        record["Config"]["Domainname"] = "example"
+    else:
+        for endpoint in record["NetworkSettings"]["Networks"].values():
+            endpoint[how] = ["coder-bob-ws1"]
+
+
+@pytest.mark.parametrize("how", ["hostname", "domain", "Aliases", "DNSNames"])
+def test_a_container_answering_for_another_name_never_starts(how: str) -> None:
+    daemon = _daemon()
+    policy = isolating_policy()
+    full = _terraform_creates(policy, daemon, "coder-alice-main")
+    _answering_for(daemon, full, how)
+    for action in ("start", "restart"):
+        with pytest.raises(guard.Denied, match="answers for"):
+            _decide(policy, daemon, "POST", f"/containers/{full}/{action}")
+
+
+@pytest.mark.parametrize("how", ["hostname", "domain", "Aliases", "DNSNames"])
+def test_the_loop_leaves_a_container_answering_for_another_name(
+    how: str, capsys
+) -> None:
+    """Review round 1: a workspace made before (old template: hostname = its
+    workspace name) is not moved next to the API, and no hub joins it."""
+    daemon = _daemon()
+    policy = isolating_policy()
+    legacy = daemon.add_workspace("coder-alice-main", (CODING,))
+    _answering_for(daemon, legacy, how)
+    isolated = _terraform_creates(policy, daemon, "coder-carol-ws1")
+    _answering_for(daemon, isolated, how)
+    old_abi = daemon.containers["acme-abi-1"]["Id"]
+    daemon.call("DELETE", f"/containers/{old_abi}")
+    new_abi = daemon.add_hub("abi")
+    policy.reconcile(daemon)
+    assert daemon.networks_of(legacy) == {CODING}
+    assert not [n for n in daemon.nets if n == _own(legacy)]
+    assert _own(isolated) not in daemon.networks_of(new_abi)
+    logged = capsys.readouterr().err
+    assert "coder-alice-main" in logged and "answers for" in logged
+    # Once is enough: the next pass logs nothing new.
+    policy.reconcile(daemon)
+    assert capsys.readouterr().err == ""
+
+
+def test_the_loop_moves_a_container_that_answers_for_its_own_names() -> None:
+    daemon = _daemon()
+    legacy = daemon.add_workspace("coder-alice-main", (CODING,))
+    record = daemon.containers[legacy]
+    record["Config"]["Hostname"] = legacy[:12]
+    record["NetworkSettings"]["Networks"][CODING]["DNSNames"] = [
+        "coder-alice-main",
+        legacy[:12],
+    ]
+    isolating_policy().reconcile(daemon)
+    assert daemon.networks_of(legacy) == {_own(legacy)}
 
 
 def test_without_isolation_names_and_networks_stay_as_they_were() -> None:

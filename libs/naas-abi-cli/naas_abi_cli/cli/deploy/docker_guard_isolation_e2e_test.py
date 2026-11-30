@@ -115,8 +115,8 @@ class GuardClient:
             "POST",
             f"/v1.47/containers/create?name={name}",
             {
+                # As the template: no hostname, Docker's is the short id.
                 "Image": GUARD_IMAGE,
-                "Hostname": name,
                 "Cmd": ["python", "-c", SERVER, f"WS:{name}", "8378", "3000"],
                 "HostConfig": {"NetworkMode": "bridge", "CapDrop": ["CAP_NET_RAW"]},
                 **top,
@@ -321,6 +321,21 @@ def test_the_hubs_keep_their_own_default_route(stack: dict[str, Any]) -> None:
         ), routes
 
 
+def test_a_create_with_two_names_is_refused(
+    stack: dict[str, Any], workspaces: dict[str, str]
+) -> None:
+    """Review round 1: Docker names the container after the first `name`; a
+    guard that checked another let a hostname naming Bob's container through."""
+    first = f"{stack['name']}-alice-first"
+    status, answer = stack["isolating"].call(
+        "POST",
+        f"/v1.47/containers/create?name={first}&name={workspaces['bob']}",
+        {"Image": GUARD_IMAGE, "Hostname": workspaces["bob"]},
+    )
+    assert status == 403 and "one name" in answer["message"]
+    assert not _docker("ps", "-aq", "--filter", f"name={first}", check=False).strip()
+
+
 def test_a_workspace_named_after_another_is_refused(
     stack: dict[str, Any], workspaces: dict[str, str]
 ) -> None:
@@ -335,6 +350,35 @@ def test_a_workspace_named_after_another_is_refused(
     assert not _docker(
         "ps", "-aq", "--filter", f"name={stack['name']}-alice-x", check=False
     ).strip()
+
+
+def test_the_loop_moves_older_workspaces_unless_they_answer_for_another(
+    stack: dict[str, Any], workspaces: dict[str, str]
+) -> None:
+    """Review round 1: workspaces made before the upgrade sit on `coding`. The
+    loop moves each to its own network, but not one whose hostname (the old
+    template's: its workspace name) names another container: the API, on
+    every workspace network, would resolve Bob's sidecar to it."""
+    made = {}
+    for who, hostname in (("frank", None), ("grace", workspaces["bob"])):
+        container = f"{stack['name']}-{who}-old"
+        _docker(
+            "run", "-d", "--name", container, "--network", stack["coding"],
+            "--label", f"{LABEL}={stack['name']}-coder",
+            *(["--hostname", hostname] if hostname else []),
+            GUARD_IMAGE, "python", "-c", SERVER, f"WS:{container}", "8378",
+        )  # fmt: skip
+        made[who] = container
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline and stack["coding"] in _networks(made["frank"]):
+        time.sleep(1)
+    time.sleep(3)
+    (own,) = _networks(made["frank"])
+    assert own == f"{stack['name']}-coder-ws-{_id(made['frank'])[:12]}"
+    assert _networks(made["grace"]) == {stack["coding"]}
+    logs = _docker("logs", f"{stack['name']}-coder")
+    assert f"{made['grace']}" in logs and "answers for" in logs
+    _docker("rm", "-f", *made.values())
 
 
 def test_a_recreated_hub_rejoins_every_workspace(
@@ -391,7 +435,6 @@ resource "docker_image" "main" {
 resource "docker_container" "workspace" {
   image    = docker_image.main.name
   name     = local.container_name
-  hostname = local.container_name
   command  = ["python", "-c", %(server)s, "WS:%(name)s", "8378", "3000"]
   capabilities {
     drop = ["CAP_NET_RAW"]
@@ -414,7 +457,10 @@ def test_the_template_applies_through_the_guard_and_plans_no_change(
     """Terraform's Docker provider does not read networks_advanced back: the
     move to the workspace's own network plans no change, and the workspace
     is isolated as one made by hand."""
-    name = f"{stack['name']}-erin-ws1"
+    # 71 characters, as coder-<32-character owner>-<32-character workspace>:
+    # longer than a hostname may be (64), which the template sets no more.
+    name = f"{stack['name']}-erin-"
+    name += "w" * (71 - len(name))
     (tmp_path / "main.tf").write_text(
         TERRAFORM
         % {
