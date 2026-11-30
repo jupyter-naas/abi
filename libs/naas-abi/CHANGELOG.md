@@ -121,6 +121,15 @@
 
 <!-- version list -->
 
+## v7.9.1 (2026-11-30)
+
+### Bug Fixes
+
+- **nexus**: The top bar's Open panel opens the page's section, not Chat
+  ([#1665](https://github.com/jupyter-naas/abi/pull/1665),
+  [`8179bfe`](https://github.com/jupyter-naas/abi/commit/8179bfe155d47d9ba4a71778d3201cd8deeadb88))
+
+
 ## v7.9.0 (2026-11-30)
 
 ### Features
