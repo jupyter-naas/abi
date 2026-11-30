@@ -17,6 +17,7 @@ from __future__ import annotations
 import re
 import shlex
 import subprocess
+import sys
 from importlib.metadata import version
 from pathlib import Path
 
@@ -24,14 +25,17 @@ import jinja2
 import pytest
 import yaml
 
+from naas_abi_cli.cli.deploy import images as images_module
 from naas_abi_cli.cli.deploy.dokploy import setup_dokploy_deploy
 from naas_abi_cli.cli.deploy.images import (
     IMAGES_FILE,
     nexus_web_tag,
+    release_tag,
     stack_images,
 )
 from naas_abi_cli.cli.deploy.local import (
     DEFAULT_ENV_VALUES,
+    default_env_values,
     outdated_stack,
     setup_local_deploy,
 )
@@ -106,6 +110,7 @@ def rendered(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Path]:
         "dokploy": {},
         "dokploy-coding": {"include_coding": True},
         "dokploy-classic-coding": {"nats": False, "include_coding": True},
+        "dokploy-classic": {"nats": False},
     }.items():
         stacks[name] = _dokploy(tmp, name, **kwargs) / "docker-compose.dokploy.yml"
     stacks["root"] = REPO / "docker-compose.yml"
@@ -120,6 +125,7 @@ STACK_NAMES = [
     "dokploy",
     "dokploy-coding",
     "dokploy-classic-coding",
+    "dokploy-classic",
     "root",
     "nexus-dev",
 ]
@@ -174,8 +180,61 @@ def test_no_stack_asks_the_registry_again_at_every_start(
 
 
 def test_nexus_web_runs_the_release_the_cli_was_installed_with() -> None:
-    assert nexus_web_tag() == version("naas-abi")
-    assert DEFAULT_ENV_VALUES["NEXUS_WEB_TAG"] == version("naas-abi")
+    assert nexus_web_tag() == release_tag(version("naas-abi"))
+    assert default_env_values()["NEXUS_WEB_TAG"] == nexus_web_tag()
+    assert "NEXUS_WEB_TAG" not in DEFAULT_ENV_VALUES
+
+
+@pytest.mark.parametrize(
+    ("installed", "published"),
+    [
+        ("7.8.0", "7.8.0"),
+        # semantic-release tags the dev channel `naas-abi-v1.0.6-dev.1`; the
+        # package's metadata holds the PEP 440 form of it.
+        ("1.0.6.dev1", "1.0.6-dev.1"),
+        ("2.0.0rc2", "2.0.0-rc.2"),
+        ("2.0.0a1", "2.0.0-alpha.1"),
+        ("2.0.0b3", "2.0.0-beta.3"),
+    ],
+)
+def test_nexus_web_runs_the_tag_the_release_workflow_publishes(
+    installed: str, published: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The workflow tags the image with the git tag's version
+    (`${RELEASE_TAG#naas-abi-v}`), not the PEP 440 form."""
+    workflow = (REPO / ".github/workflows/build_nexus_web_container.yml").read_text(
+        encoding="utf-8"
+    )
+    assert 'VERSION="${RELEASE_TAG#naas-abi-v}"' in workflow
+    monkeypatch.setattr(images_module, "version", lambda _name: installed)
+    assert images_module.nexus_web_tag() == published
+
+
+def test_every_command_starts_without_the_naas_abi_metadata(tmp_path: Path) -> None:
+    """The web tag is read when a deploy needs it: without the metadata of
+    naas-abi, `abi --help` still works."""
+    script = (
+        "import importlib.metadata as metadata\n"
+        "real = metadata.version\n"
+        "def version(name):\n"
+        "    if name == 'naas-abi':\n"
+        "        raise metadata.PackageNotFoundError(name)\n"
+        "    return real(name)\n"
+        "metadata.version = version\n"
+        "from click.testing import CliRunner\n"
+        "from naas_abi_cli.cli import _main\n"
+        "result = CliRunner().invoke(_main, ['--help'])\n"
+        "assert result.exit_code == 0, result.output\n"
+        "print('ok')\n"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", script],
+        capture_output=True,
+        text=True,
+        check=False,
+        cwd=tmp_path,
+    )
+    assert result.stdout.strip() == "ok", result.stderr
 
 
 @pytest.mark.parametrize("stack", ["local", "dokploy"])
@@ -240,7 +299,48 @@ def test_an_older_stack_with_moving_tags_regenerates_first() -> None:
     assert outdated_stack(
         "services:\n  qdrant:\n    image: qdrant/qdrant:latest\n"
         "    environment:\n      - QDRANT__SERVICE__API_KEY=x\n"
-    ) == ["the stack pulls images by tags that move (no digest)"]
+        "  caddy:\n    image: caddy:2-alpine\n"
+    ) == [
+        "the stack pulls its images by tags that move "
+        "(qdrant/qdrant:latest, caddy:2-alpine)"
+    ]
+
+
+def test_a_service_the_user_added_keeps_the_stack_current(
+    rendered: dict[str, Path], tmp_path: Path
+) -> None:
+    """`--regenerate` would drop a service of the user's: an image the
+    templates never name is the user's to pin."""
+    compose = rendered["local"].read_text(encoding="utf-8")
+    compose = compose.replace(
+        "\nservices:\n",
+        "\nservices:\n  grafana:\n    image: grafana/grafana:11.2.0\n"
+        "  dashboards:\n    image: postgres:16\n",
+        1,
+    )
+    assert outdated_stack(compose) == [
+        "the stack pulls its images by tags that move (postgres:16)"
+    ]
+    assert outdated_stack(compose.replace("    image: postgres:16\n", "")) == []
+
+
+# Item 1: the headscale service `abi deploy local --with-headscale` adds to a
+# stack rendered without it.
+def test_the_headscale_service_added_later_is_pinned(tmp_path: Path) -> None:
+    project = _local(tmp_path, "later", nats=True)
+    setup_local_deploy(
+        str(project), base_domain="localhost", nats=True, include_headscale=True
+    )
+    services = _services(project / "docker-compose.yml")
+    headscale = services["headscale"]
+    assert _pinned(headscale["image"]) is None
+    assert headscale["image"] == stack_images()["headscale"]
+    assert "pull_policy" not in headscale
+    # The next run finds the stack current.
+    assert outdated_stack((project / "docker-compose.yml").read_text()) == []
+    setup_local_deploy(
+        str(project), base_domain="localhost", nats=True, include_headscale=True
+    )
 
 
 # ------------------------------------------------------------------ Fuseki
@@ -507,7 +607,12 @@ def test_the_jinja_renders_of_the_templates_name_every_image() -> None:
 PROJECT_DOCKERFILE = (
     REPO / "libs/naas-abi-cli/naas_abi_cli/cli/new/templates/project/Dockerfile"
 )
-DOKPLOY_STACKS = ["dokploy", "dokploy-coding", "dokploy-classic-coding"]
+DOKPLOY_STACKS = [
+    "dokploy",
+    "dokploy-coding",
+    "dokploy-classic-coding",
+    "dokploy-classic",
+]
 
 
 def _user(path: Path) -> str | None:

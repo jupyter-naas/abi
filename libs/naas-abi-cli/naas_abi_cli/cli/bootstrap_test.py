@@ -325,3 +325,63 @@ def test_the_projects_own_environment_runs_on_without_a_notice(
     assert bootstrap.maybe_rerun_in_project_context(["dev", "status"]) is False
     assert ran == []
     assert capsys.readouterr().err == ""
+
+
+def test_abi_trust_itself_runs_without_the_notice(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys
+) -> None:
+    root = _project(
+        tmp_path / "cloned",
+        '[project]\nname = "cloned"\ndependencies = ["naas-abi-cli"]\n',
+    )
+    _no_pytest_guard(monkeypatch)
+    monkeypatch.setattr(bootstrap.Path, "cwd", lambda: root)
+    ran: list = []
+    monkeypatch.setattr(bootstrap.subprocess, "run", lambda *a, **k: ran.append(a))
+
+    assert bootstrap.maybe_rerun_in_project_context(["trust"]) is False
+    assert ran == []
+    assert capsys.readouterr().err == ""
+
+
+def test_a_package_of_the_workspace_runs_on_in_the_workspace_environment(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys
+) -> None:
+    """`uv run abi` in `libs/<package>/` of a uv workspace: the running
+    environment is the workspace's (`<root>/.venv`), above the package."""
+    workspace = _project(
+        tmp_path / "repo",
+        '[project]\nname = "repo"\n[tool.uv.workspace]\nmembers = ["libs/*"]\n',
+    )
+    package = _project(
+        workspace / "libs" / "core",
+        '[project]\nname = "naas-abi-core"\ndependencies = []\n',
+    )
+    _no_pytest_guard(monkeypatch)
+    monkeypatch.setattr(bootstrap.Path, "cwd", lambda: package)
+    monkeypatch.setattr(bootstrap.sys, "prefix", str(workspace / ".venv"))
+    ran: list = []
+    monkeypatch.setattr(bootstrap.subprocess, "run", lambda *a, **k: ran.append(a))
+
+    assert bootstrap.maybe_rerun_in_project_context(["dev", "status"]) is False
+    assert ran == []
+    assert capsys.readouterr().err == ""
+
+
+def test_an_environment_above_a_project_that_is_no_workspace_is_not_its_own(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys
+) -> None:
+    """A `~/.venv` above a cloned repository is not that repository's."""
+    root = _project(
+        tmp_path / "cloned",
+        '[project]\nname = "cloned"\ndependencies = ["naas-abi-cli"]\n',
+    )
+    _no_pytest_guard(monkeypatch)
+    monkeypatch.setattr(bootstrap.Path, "cwd", lambda: root)
+    monkeypatch.setattr(bootstrap.sys, "prefix", str(tmp_path / ".venv"))
+    ran: list = []
+    monkeypatch.setattr(bootstrap.subprocess, "run", lambda *a, **k: ran.append(a))
+
+    assert bootstrap.maybe_rerun_in_project_context(["--help"]) is False
+    assert ran == []
+    assert f"abi trust {root}" in capsys.readouterr().err

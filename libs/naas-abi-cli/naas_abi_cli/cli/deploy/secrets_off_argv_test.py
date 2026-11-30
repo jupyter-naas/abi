@@ -197,7 +197,8 @@ FORGEJO_TOKEN = "fedcba9876543210fedcba9876543210fedcba98"
 RANDOM_PASSWORD = "Random-0f-the-test"
 
 # Records each call's arguments and stdin; answers as Coder, Forgejo and the
-# Docker CLI would.
+# Docker CLI would. FAIL_CREATE: Forgejo's admin exists; FAIL_PATCH: Forgejo
+# does not answer the API call that sets its password.
 CODING_STUB = """#!/bin/sh
 n=$(ls "$CALL_LOG" | wc -l)
 printf '%s\\n' "$(basename "$0")" "$@" > "$CALL_LOG/$n.args"
@@ -205,34 +206,37 @@ cat > "$CALL_LOG/$n.stdin"
 case "$(basename "$0") $*" in
   "docker inspect"*) echo '[{"Config":{"Labels":{"com.docker.compose.project":"acme"}}}]' ;;
   "docker ps"*) echo c0ffee ;;
-  *"admin user create"*) echo "generated random password is '__RANDOM__'"
-                        echo "New user 'abi-admin' has been successfully created!" ;;
+  *"admin user create"*)
+    if [ -n "$FAIL_CREATE" ]; then echo "user already exists [name: abi-admin]"; exit 1; fi
+    echo "generated random password is '__RANDOM__'"
+    echo "New user 'abi-admin' has been successfully created!" ;;
   *"generate-access-token"*) echo "__FORGEJO_TOKEN__" ;;
   *"/users/login"*) echo '{"session_token": "__SESSION__"}' ;;
   *"/keys/tokens"*) echo '{"key": "__CODER_KEY__"}' ;;
+  *PATCH*) [ -n "$FAIL_PATCH" ] && exit 22 ;;
 esac
 exit 0
 """
 
+Calls = list[tuple[list[str], str]]
 
-def test_the_coding_bootstrap_keeps_every_secret_off_the_command_line(
-    tmp_path: Path,
-) -> None:
+
+def _bootstrap(tmp_path: Path, run: str, **env: str) -> Calls:
+    """Run bootstrap-coding.sh once against the stand-ins: its calls."""
     bin_dir = tmp_path / "bin"
-    bin_dir.mkdir()
-    log = tmp_path / "calls"
+    if not bin_dir.exists():
+        bin_dir.mkdir()
+        stub = (
+            CODING_STUB.replace("__RANDOM__", RANDOM_PASSWORD)
+            .replace("__FORGEJO_TOKEN__", FORGEJO_TOKEN)
+            .replace("__SESSION__", SESSION)
+            .replace("__CODER_KEY__", CODER_KEY)
+        )
+        for name in ("docker", "curl"):
+            (bin_dir / name).write_text(stub, encoding="utf-8")
+            (bin_dir / name).chmod(0o755)
+    log = tmp_path / f"calls-{run}"
     log.mkdir()
-    stub = (
-        CODING_STUB.replace("__RANDOM__", RANDOM_PASSWORD)
-        .replace("__FORGEJO_TOKEN__", FORGEJO_TOKEN)
-        .replace("__SESSION__", SESSION)
-        .replace("__CODER_KEY__", CODER_KEY)
-    )
-    for name in ("docker", "curl"):
-        (bin_dir / name).write_text(stub, encoding="utf-8")
-        (bin_dir / name).chmod(0o755)
-    secrets_file = tmp_path / "coding.env"
-
     result = subprocess.run(
         ["sh", str(BOOTSTRAP)],
         env={
@@ -240,11 +244,12 @@ def test_the_coding_bootstrap_keeps_every_secret_off_the_command_line(
             "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
             "CALL_LOG": str(log),
             "HOSTNAME": "coding-init",
-            "CODING_SECRETS_FILE": str(secrets_file),
+            "CODING_SECRETS_FILE": str(tmp_path / "coding.env"),
             "CODER_ADMIN_EMAIL": "ops@acme.dev",
             "FORGEJO_ADMIN_USERNAME": "abi-admin",
             "FORGEJO_ADMIN_EMAIL": "ops@acme.dev",
             **CODING_SECRETS,
+            **env,
         },
         stdin=subprocess.DEVNULL,
         capture_output=True,
@@ -253,8 +258,7 @@ def test_the_coding_bootstrap_keeps_every_secret_off_the_command_line(
         check=False,
     )
     assert result.returncode == 0, result.stdout + result.stderr
-
-    calls: list[tuple[list[str], str]] = []
+    calls: Calls = []
     for recorded in sorted(log.glob("*.args"), key=lambda path: int(path.stem)):
         calls.append(
             (
@@ -262,6 +266,23 @@ def test_the_coding_bootstrap_keeps_every_secret_off_the_command_line(
                 recorded.with_suffix(".stdin").read_text(encoding="utf-8"),
             )
         )
+    return calls
+
+
+def _password_set(calls: Calls) -> list[str]:
+    """The stdin of each API call that sets the Forgejo admin's password."""
+    return [
+        stdin
+        for args, stdin in calls
+        if "PATCH" in args and args[-1].endswith("/api/v1/admin/users/abi-admin")
+    ]
+
+
+def test_the_coding_bootstrap_keeps_every_secret_off_the_command_line(
+    tmp_path: Path,
+) -> None:
+    calls = _bootstrap(tmp_path, "first")
+
     secrets = [
         *CODING_SECRETS.values(),
         SESSION,
@@ -279,13 +300,53 @@ def test_the_coding_bootstrap_keeps_every_secret_off_the_command_line(
     assert CODING_SECRETS["FORGEJO_RUNNER_REGISTRATION_TOKEN"] in stdins
     assert f"Coder-Session-Token: {SESSION}" in stdins
     assert f"Authorization: token {FORGEJO_TOKEN}" in stdins
-    # The admin's password is set through the API, as the admin made with a
-    # random password.
-    patch = [args for args, _ in calls if "PATCH" in args]
-    assert len(patch) == 1 and patch[0][-1].endswith("/api/v1/admin/users/abi-admin")
-    tokens = secrets_file.read_text(encoding="utf-8")
+    tokens = (tmp_path / "coding.env").read_text(encoding="utf-8")
     assert f"CODER_ADMIN_TOKEN={CODER_KEY}" in tokens
     assert f"FORGEJO_ADMIN_TOKEN={FORGEJO_TOKEN}" in tokens
+
+
+def test_the_forgejo_admin_gets_its_password_once(tmp_path: Path) -> None:
+    """The admin, made with a random password, gets FORGEJO_ADMIN_PASSWORD
+    through the API as the admin token; a later start leaves it as it is."""
+    (body,) = _password_set(_bootstrap(tmp_path, "first"))
+    assert f"Authorization: token {FORGEJO_TOKEN}" in body
+    assert CODING_SECRETS["FORGEJO_ADMIN_PASSWORD"] in body
+    assert "FORGEJO_ADMIN_PASSWORD_SET=1" in (tmp_path / "coding.env").read_text()
+
+    assert _password_set(_bootstrap(tmp_path, "second", FAIL_CREATE="1")) == []
+
+
+def test_an_existing_forgejo_admin_gets_the_password_of_the_stack(
+    tmp_path: Path,
+) -> None:
+    """A stack whose admin exists (made by an older bootstrap, or a run that
+    stopped before the password) sets FORGEJO_ADMIN_PASSWORD all the same."""
+    (body,) = _password_set(_bootstrap(tmp_path, "first", FAIL_CREATE="1"))
+    assert CODING_SECRETS["FORGEJO_ADMIN_PASSWORD"] in body
+    assert "FORGEJO_ADMIN_PASSWORD_SET=1" in (tmp_path / "coding.env").read_text()
+
+
+def test_a_password_forgejo_did_not_take_is_set_at_the_next_start(
+    tmp_path: Path,
+) -> None:
+    _bootstrap(tmp_path, "first", FAIL_PATCH="1")
+    assert "FORGEJO_ADMIN_PASSWORD_SET" not in (tmp_path / "coding.env").read_text()
+
+    (body,) = _password_set(_bootstrap(tmp_path, "second", FAIL_CREATE="1"))
+    assert CODING_SECRETS["FORGEJO_ADMIN_PASSWORD"] in body
+    assert "FORGEJO_ADMIN_PASSWORD_SET=1" in (tmp_path / "coding.env").read_text()
+
+
+def test_a_strict_bootstrap_fails_while_the_forgejo_password_is_not_set(
+    tmp_path: Path,
+) -> None:
+    """Dokploy runs it strict: the deploy fails visibly, a redeploy retries."""
+    try:
+        _bootstrap(tmp_path, "first", FAIL_PATCH="1", CODING_INIT_STRICT="1")
+    except AssertionError as error:
+        assert "FORGEJO_ADMIN_PASSWORD" in str(error)
+    else:
+        raise AssertionError("a strict run without the admin password succeeded")
 
 
 def test_the_coding_bootstrap_pushes_the_template_with_the_token_by_name() -> None:
