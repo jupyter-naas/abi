@@ -121,6 +121,21 @@
 
 <!-- version list -->
 
+## v7.8.0 (2026-11-30)
+
+### Bug Fixes
+
+- **nexus**: The view tabs' menus open over the page, not inside the tab strip
+  ([#1661](https://github.com/jupyter-naas/abi/pull/1661),
+  [`a75510c`](https://github.com/jupyter-naas/abi/commit/a75510c696d6d41bf44d43a07a7418f8728f1cf4))
+
+### Features
+
+- **nexus**: Category and module filters with search in the Apps sidebar, icon-only toolbar
+  ([#1661](https://github.com/jupyter-naas/abi/pull/1661),
+  [`be6b2e7`](https://github.com/jupyter-naas/abi/commit/be6b2e7a6f78f5635d8a9261de850393a519b5d3))
+
+
 ## v7.7.1 (2026-11-30)
 
 ### Bug Fixes
