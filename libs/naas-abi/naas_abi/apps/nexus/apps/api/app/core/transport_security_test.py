@@ -14,6 +14,7 @@ from unittest.mock import patch
 
 import pytest
 from fastapi import FastAPI
+from fastapi.responses import HTMLResponse
 from fastapi.testclient import TestClient
 from naas_abi import ABIModule, NexusConfig
 from naas_abi.apps.nexus.apps.api.app.core.transport_security import (
@@ -147,3 +148,70 @@ def test_abi_dev_keeps_any_localhost_origin(main_module, monkeypatch):
     answer = client.get("/api/auth/oidc/session", headers={"Origin": "http://localhost:13043"})
     assert answer.headers["access-control-allow-origin"] == "http://localhost:13043"
     assert "strict-transport-security" not in answer.headers
+
+
+LANDING_POLICY = "default-src 'none'; style-src 'sha256-abc='; img-src 'self'"
+
+
+def _pages_app(main, monkeypatch, *, environment: str) -> TestClient:
+    monkeypatch.setattr(main.settings, "environment", environment)
+    monkeypatch.setattr(main.settings, "frontend_url", FRONTEND)
+    monkeypatch.setattr(main.settings, "content_security_policy", None)
+    app = FastAPI()
+
+    @app.get("/")
+    def landing() -> HTMLResponse:
+        return HTMLResponse(
+            "<style>h1{}</style><h1>ABI</h1>",
+            headers={"Content-Security-Policy": LANDING_POLICY},
+        )
+
+    @app.get("/docs")
+    def docs() -> HTMLResponse:
+        return HTMLResponse("<script src='https://cdn.example/ui.js'></script>")
+
+    @app.get("/api/data")
+    def data() -> dict[str, str]:
+        return {}
+
+    app.add_middleware(main.SecurityHeadersMiddleware)
+    return TestClient(app)
+
+
+@pytest.mark.parametrize("environment", ["production", " Production "])
+def test_the_engine_pages_keep_their_own_policy_in_production(
+    main_module, monkeypatch, environment
+):
+    """Review of #914: the strict default CSP (no inline style) would leave the
+    engine's landing page unstyled. It keeps the policy it sends; the docs pages
+    (on only by ``api.docs_enabled`` in production) get no default policy."""
+    client = _pages_app(main_module, monkeypatch, environment=environment)
+
+    assert client.get("/").headers["content-security-policy"] == LANDING_POLICY
+    assert "content-security-policy" not in client.get("/docs").headers
+    # Every other answer still gets the default policy, whatever the case of
+    # ENVIRONMENT: the same rule as HSTS.
+    data = client.get("/api/data")
+    assert "default-src 'self'" in data.headers["content-security-policy"]
+    assert "strict-transport-security" in data.headers
+
+
+@pytest.mark.parametrize(
+    ("value", "production", "development"),
+    [
+        ("production", True, False),
+        (" Production ", True, False),
+        ("development", False, True),
+        ("DEVELOPMENT", False, True),
+        ("staging", False, False),
+        (None, False, False),
+    ],
+)
+def test_one_reading_of_environment(value, production, development):
+    from naas_abi.apps.nexus.apps.api.app.core.transport_security import (
+        is_development,
+        is_production,
+    )
+
+    assert is_production(value) is production
+    assert is_development(value) is development

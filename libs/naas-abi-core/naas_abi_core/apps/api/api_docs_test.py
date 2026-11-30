@@ -131,3 +131,23 @@ def test_the_reference_teaches_the_header_only():
     text = API_LANDING_HTML + "".join(tag["description"] for tag in TAGS_METADATA)
     assert "?token=<token>" not in text
     assert "Authorization: Bearer" in text
+
+
+def test_the_landing_page_carries_a_policy_that_allows_its_own_style():
+    """Review of #914: a deployed stack sends a strict CSP. The landing page's
+    own policy allows its inline style by hash, and no script."""
+    import base64
+    import hashlib
+    import re
+
+    from naas_abi_core.apps.api import api as api_module
+
+    response = TestClient(api_module.app).get("/")
+    assert response.status_code == 200
+    policy = response.headers["content-security-policy"]
+    style = re.search(r"<style>(.*?)</style>", response.text, re.DOTALL).group(1)
+    digest = base64.b64encode(hashlib.sha256(style.encode()).digest()).decode()
+    assert f"style-src 'sha256-{digest}'" in policy
+    assert "default-src 'none'" in policy
+    assert "script-src" not in policy or "script-src 'none'" in policy
+    assert "frame-ancestors 'none'" in policy

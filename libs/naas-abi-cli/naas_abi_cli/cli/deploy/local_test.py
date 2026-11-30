@@ -921,3 +921,25 @@ def test_an_older_config_loses_its_plain_http_origins(tmp_path: Path) -> None:
         '  public_api_host: "{{ secret.PUBLIC_API_HOST }}"\n'
     )
     assert local.upgrade_data_service_config(upgraded) == upgraded
+
+
+@pytest.mark.parametrize("weak", ["placeholder", "short-key"])
+def test_deploy_local_replaces_a_weak_api_key(tmp_path: Path, weak: str) -> None:
+    """H2 (review): the API refuses to start with a placeholder or a short
+    key, so `abi deploy local` replaces one an older .env holds."""
+    (tmp_path / ".env").write_text(f"ABI_API_KEY={weak}\n", encoding="utf-8")
+
+    setup_local_deploy(str(tmp_path), base_domain="example.com", nats=True)
+
+    key = _env_values(tmp_path / ".env")["ABI_API_KEY"]
+    assert key != weak and len(key) >= 32
+    assert (tmp_path / ".env").read_text().count("ABI_API_KEY=") == 1
+
+
+def test_deploy_local_keeps_a_strong_api_key(tmp_path: Path) -> None:
+    strong = "a-strong-deployment-key-4c7e1b9d2f8a6035e1"
+    (tmp_path / ".env").write_text(f"ABI_API_KEY={strong}\n", encoding="utf-8")
+
+    setup_local_deploy(str(tmp_path), base_domain="example.com", nats=True)
+
+    assert _env_values(tmp_path / ".env")["ABI_API_KEY"] == strong

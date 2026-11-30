@@ -122,6 +122,19 @@ def test_the_deployments_key_is_no_query_credential():
     assert answered.status_code == 200
 
 
+def test_the_key_in_a_web_host_link_opens_nothing():
+    """F7 (review): the web host's proxy sends ``?token=<key>`` upstream twice,
+    in the query and copied into ``Authorization: Bearer``. That bearer came
+    from the URL: refused, on the route and behind the middleware."""
+    bare = FastAPI()
+    module_app_routes.add_routes(bare)
+    copied = {"Authorization": f"Bearer {API_KEY}"}
+    for client in (_client(), TestClient(bare, follow_redirects=False)):
+        refused = client.get(f"/app-html/acme/ops/board/index.html?token={API_KEY}", headers=copied)
+        assert refused.status_code == 401, refused.text
+        assert "app.js" not in refused.text
+
+
 def test_a_grant_url_serves_the_app_sandboxed_from_its_own_path():
     grant = _link()
     client = _client()

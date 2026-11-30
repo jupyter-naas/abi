@@ -29,6 +29,9 @@ if TYPE_CHECKING:
     # executes, so the runtime shadowing described above still does not bite.
     from naas_abi_cli.cli.dev import ServiceSpec
 
+# A key the API accepts (32+ random characters): tests never fall back to .env.
+DEV_TEST_KEY = "dev-test-key-5d9a2e7c1b4f8063a9e2"
+
 
 PORTS = {"oxigraph": 7878, "api": 9879, "dagster": 11000, "nexus-web": 12000}
 
@@ -134,7 +137,8 @@ def test_api_env_defaults_abi_api_key(monkeypatch, tmp_path) -> None:
 
 def test_api_env_preserves_explicit_abi_api_key(monkeypatch) -> None:
     captured: dict = {}
-    monkeypatch.setenv("ABI_API_KEY", "custom-dev-key")
+    custom = "custom-dev-key-8e3b1d6f0a2c4975b7d1"
+    monkeypatch.setenv("ABI_API_KEY", custom)
     monkeypatch.setattr(
         dev,
         "_spawn",
@@ -143,7 +147,33 @@ def test_api_env_preserves_explicit_abi_api_key(monkeypatch) -> None:
 
     dev._launch_api(_spec("api", PORTS["api"]), PORTS)
 
-    assert captured["env"]["ABI_API_KEY"] == "custom-dev-key"
+    assert captured["env"]["ABI_API_KEY"] == custom
+
+
+@pytest.mark.parametrize("weak", ["dev-key", "placeholder"])
+def test_a_weak_exported_key_gives_way_to_the_env_file(
+    monkeypatch, tmp_path, capsys, weak: str
+) -> None:
+    """H2 (review): the API refuses a weak key. `abi dev up` stays usable: an
+    exported weak ABI_API_KEY is replaced by the project's .env key, with a
+    warning, in the CLI and in the api service it starts."""
+    captured: dict = {}
+    monkeypatch.setenv("ABI_API_KEY", weak)
+    monkeypatch.setattr(dev, "_project_root", lambda: tmp_path)
+    monkeypatch.setattr(
+        dev,
+        "_spawn",
+        lambda spec, cmd, cwd, env: captured.update(env=env) or 1234,
+    )
+
+    key = dev._ensure_default_api_key_env()
+    dev._launch_api(_spec("api", PORTS["api"]), PORTS)
+
+    assert key != weak and len(key) >= 32
+    assert os.environ["ABI_API_KEY"] == key
+    assert captured["env"]["ABI_API_KEY"] == key
+    assert f"ABI_API_KEY={key}" in (tmp_path / ".env").read_text()
+    assert "ABI_API_KEY" in capsys.readouterr().err
 
 
 def test_ensure_default_api_key_writes_env_when_missing(monkeypatch, tmp_path) -> None:
@@ -364,14 +394,14 @@ def test_api_and_dagster_default_to_debug(monkeypatch) -> None:
 
 
 def test_the_dev_api_reloads_on_edits(monkeypatch) -> None:
-    monkeypatch.setenv("ABI_API_KEY", "test-key")  # never touch a real .env
+    monkeypatch.setenv("ABI_API_KEY", DEV_TEST_KEY)  # never touch a real .env
     monkeypatch.delenv("ABI_API_RELOAD", raising=False)
 
     assert _captured_env(monkeypatch, dev._launch_api)["ABI_API_RELOAD"] == "true"
 
 
 def test_an_exported_abi_api_reload_wins(monkeypatch) -> None:
-    monkeypatch.setenv("ABI_API_KEY", "test-key")
+    monkeypatch.setenv("ABI_API_KEY", DEV_TEST_KEY)
     monkeypatch.setenv("ABI_API_RELOAD", "false")
 
     assert _captured_env(monkeypatch, dev._launch_api)["ABI_API_RELOAD"] == "false"
@@ -848,7 +878,7 @@ def test_the_nats_overlay_points_the_engine_at_the_dev_broker(
 
 def test_the_api_reads_the_overlay_only_in_nats_mode(monkeypatch, tmp_path) -> None:
     monkeypatch.delenv("ABI_CONFIG_OVERLAY", raising=False)
-    monkeypatch.setenv("ABI_API_KEY", "test-key")  # never touch a real .env
+    monkeypatch.setenv("ABI_API_KEY", DEV_TEST_KEY)  # never touch a real .env
     overlay = tmp_path / "nats.overlay.yaml"
 
     with_overlay = _captured_env(monkeypatch, dev._launch_api, config_overlay=overlay)

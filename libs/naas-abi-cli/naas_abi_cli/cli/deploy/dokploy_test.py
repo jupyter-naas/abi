@@ -1027,3 +1027,30 @@ def test_the_api_believes_forwarded_addresses_from_dokploys_traefik_only(
         "DOCKER_GUARD_RESERVED_NAMES"
     ]
     assert "dokploy-traefik" in reserved.split(",")
+
+
+@pytest.mark.parametrize("weak", ["placeholder", "short-key"])
+def test_a_weak_api_key_in_the_env_is_replaced(tmp_path: Path, weak: str) -> None:
+    """H2 (review): a rerun keeps the values of .env.dokploy, but never a
+    deployment key the API refuses to start with."""
+    project = _project(tmp_path, nats=True)
+    _deploy(project)
+    text = (project / ENV_FILE).read_text(encoding="utf-8")
+    first = _env(project)["ABI_API_KEY"]
+    (project / ENV_FILE).write_text(
+        text.replace(f"ABI_API_KEY={first}", f"ABI_API_KEY={weak}"), encoding="utf-8"
+    )
+
+    _deploy(project)
+
+    key = _env(project)["ABI_API_KEY"]
+    assert key != weak and len(key) >= 32
+    # The other values are kept.
+    assert (
+        _env(project)["POSTGRES_PASSWORD"]
+        == dict(
+            line.split("=", 1)
+            for line in text.splitlines()
+            if line.startswith("POSTGRES_PASSWORD=")
+        )["POSTGRES_PASSWORD"]
+    )

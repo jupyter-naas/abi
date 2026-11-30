@@ -482,3 +482,60 @@ def test_the_engine_routes_refuse_the_key_as_a_query_parameter(
         ).status_code
         == 200
     )
+
+
+def test_a_bearer_copied_from_the_query_is_a_query_credential(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """F7 (review): the web host's /app-html/ proxy copies ``?token=`` into
+    ``Authorization: Bearer`` and forwards the query too. A bearer equal to a
+    ``?token=`` of the same request came from the URL: it is never the key."""
+    from fastapi import Depends
+    from naas_abi_core.apps.api.abi_api_key_auth import extract_bearer_token
+    from naas_abi_core.apps.api.api import is_token_valid
+
+    monkeypatch.setenv("ABI_API_KEY", FRESH_KEY)
+    monkeypatch.setattr(
+        "naas_abi_core.apps.api.api._call_as_api_key_holder", lambda: None
+    )
+    copied = {"Authorization": f"Bearer {FRESH_KEY}"}
+
+    request = Request(
+        {
+            "type": "http",
+            "method": "GET",
+            "path": "/app-html/a/",
+            "headers": [(b"authorization", f"Bearer {FRESH_KEY}".encode())],
+            "query_string": f"v=1&token={FRESH_KEY}".encode(),
+        }
+    )
+    assert extract_bearer_token(request) is None
+
+    html = TestClient(_app_html_app())
+    assert (
+        html.get(f"/app-html/a/?token={FRESH_KEY}", headers=copied).status_code == 401
+    )
+    assert html.get("/app-html/a/", headers=copied).status_code == 200
+
+    app = FastAPI()
+
+    @app.post("/agents/abi/completion", dependencies=[Depends(is_token_valid)])
+    def _completion() -> dict[str, str]:
+        return {"ok": "1"}
+
+    engine = TestClient(app)
+    refused = engine.post(f"/agents/abi/completion?token={FRESH_KEY}", headers=copied)
+    assert refused.status_code == 401
+
+
+def test_a_link_copied_from_the_query_still_opens_its_app(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The copy changes nothing for a link: the validators still get it."""
+    monkeypatch.delenv("ABI_API_KEY", raising=False)
+    register_app_html_token_validator(lambda token, request: token == "link-ok")
+    client = TestClient(_app_html_app())
+    response = client.get(
+        "/app-html/a/?token=link-ok", headers={"Authorization": "Bearer link-ok"}
+    )
+    assert response.status_code == 200
