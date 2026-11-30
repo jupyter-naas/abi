@@ -221,7 +221,6 @@ def test_the_helper_is_registered_for_the_url_the_workspace_clones(
 ) -> None:
     """The rendered lines that register the helper, run with stub git."""
     import os
-    import re
     import subprocess
 
     body = _rendered_script(
