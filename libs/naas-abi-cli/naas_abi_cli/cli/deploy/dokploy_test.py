@@ -187,6 +187,28 @@ def test_the_stack_has_no_edge_of_its_own_and_publishes_no_port(
 
 
 @pytest.mark.parametrize("nats, coding", MODES)
+def test_the_broker_has_no_websocket_listener_on_dokploy(
+    tmp_path: Path, nats: bool, coding: bool
+) -> None:
+    """Traefik reaches only containers on dokploy-network: nats there would
+    open its client port to the server's other stacks. Enrolled machines reach
+    a Dokploy stack once it has a listener of its own."""
+    project = _project(tmp_path, nats=nats)
+    services = _deploy(project, include_coding=coding)["services"]
+
+    conf = (project / ".deploy/docker/nats/nats.conf").read_text(encoding="utf-8")
+    assert "websocket" not in conf
+    assert "8080" not in conf
+    assert "max_payload: 8MB" in conf
+    if nats:
+        assert "dokploy-network" not in services["nats"].get("networks", {})
+        labels = " ".join(services["nats"].get("labels", []))
+        assert "traefik" not in labels
+    for service in services.values():
+        assert "/nats" not in " ".join(service.get("labels", []))
+
+
+@pytest.mark.parametrize("nats, coding", MODES)
 def test_traefik_routes_each_host_to_its_service(
     tmp_path: Path, nats: bool, coding: bool
 ) -> None:
