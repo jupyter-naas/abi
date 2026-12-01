@@ -1168,24 +1168,30 @@ class _Socket:
     async def _finish(self) -> None:
         if self._watcher is not None:
             self._watcher.cancel()
-        if self.task is not None and not self.task.done():
-            self.task.cancel()
-            await asyncio.gather(self.task, return_exceptions=True)
-        if self.frames is not None:
-            await self.frames.stop()
-        # The app returned: its slot is free while Nexus takes the close.
-        self.host._sockets.discard(self)
-        if self.out is not None:
-            if not self.closed:
-                self._close_out(INTERNAL_ERROR, "")
-            # Nexus takes the close, then the source lingers for a repeated
-            # pull and stops by itself. A cancel (close()) stops it now.
-            lingers = False
-            try:
+        # A cancel anywhere below (close()) still closes the app's direction
+        # and stops its source.
+        lingers = False
+        try:
+            if self.task is not None and not self.task.done():
+                self.task.cancel()
+                await asyncio.gather(self.task, return_exceptions=True)
+            if self.frames is not None:
+                await self.frames.stop()
+            # The app returned: its slot is free while Nexus takes the close.
+            self.host._sockets.discard(self)
+            if self.out is not None:
+                if not self.closed:
+                    self._close_out(INTERNAL_ERROR, "")
+                # Nexus takes the close, then the source lingers for a
+                # repeated pull and stops by itself.
                 with contextlib.suppress(asyncio.TimeoutError):
                     await asyncio.wait_for(self.out.settled(), CLOSE_SECONDS)
                 lingers = self.out.done.is_set() and not self.host.closing
-            finally:
+        finally:
+            self.host._sockets.discard(self)
+            if self.out is not None:
+                if not self.closed:
+                    self._close_out(INTERNAL_ERROR, "")
                 if not lingers:
                     await self.out.stop()
 

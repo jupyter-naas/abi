@@ -441,7 +441,7 @@ def test_a_pull_cut_by_a_reconnect_is_sent_again_and_its_answer_read():
     asyncio.run(scenario())
 
 
-# -- review round 1 ------------------------------------------------------------------
+# -- ends and races ----------------------------------------------------------------
 
 
 class _Connection:
@@ -559,5 +559,80 @@ def test_a_reader_whose_queue_is_full_still_gets_the_close(broker):
             await source.stop()
             await holder.close()
             await reader.close()
+
+    asyncio.run(scenario())
+
+
+def test_a_lost_reply_sent_again_does_not_block_the_next_pull(monkeypatch):
+    """The reader asks for batch 0 again (its reply was lost in a reconnect);
+    the holder sends it again, and that publish waits for a flush. The
+    reader's next pull is in turn, not refused."""
+    answers: list[pb.FrameBatch] = []
+    flushed = asyncio.Event()
+
+    async def slow_reply(msg, data):
+        answers.append(pb.FrameBatch.FromString(data))
+        if len(answers) == 2:
+            await flushed.wait()  # the second answer (batch 0 again) waits
+
+    monkeypatch.setattr(app_frames, "reply", slow_reply)
+
+    async def scenario():
+        source = FrameSource(_Connection())
+        await source.send(b"first")
+        await source._on_pull(_pull_msg(0))
+        await asyncio.sleep(0.05)
+        await source._on_pull(_pull_msg(0))  # the same pull again
+        await asyncio.sleep(0.05)
+        assert [f.data for f in answers[1].frames] == [b"first"]
+        await source.send(b"second")
+        await source._on_pull(_pull_msg(1))
+        await asyncio.sleep(0.05)
+        assert answers[2].error.code == ""
+        assert [f.data for f in answers[2].frames] == [b"second"]
+        flushed.set()
+        await source.stop()
+
+    asyncio.run(scenario())
+
+
+def test_a_full_reader_takes_a_large_queue_and_its_close_well_within_15_s(
+    broker, monkeypatch
+):
+    """Messages of 300 KiB, the real keepalive (5 s): the reader is full,
+    the holder holds 900 KiB more, then the close. The reader holds once,
+    then takes the rest and the close at once, not one batch per keepalive."""
+    monkeypatch.setattr(app_frames, "KEEPALIVE_SECONDS", 5.0)
+    monkeypatch.setattr(app_frames, "PULL_TIMEOUT_SECONDS", 10.0)
+    size = 300 * 1024
+
+    async def scenario():
+        holder, reader, source = await _pair(broker)
+        frames = FrameReader(await reader.connect(), source.inbox, queue_bytes=size)
+        frames.start()
+        try:
+            for n in range(4):  # one in the reader, 900 KiB at the holder
+                await source.send(bytes([n]) * size)
+            await asyncio.sleep(0.5)
+            started = time.monotonic()
+            source.send_close(1000, "done")
+            await asyncio.wait_for(frames.ended.wait(), 15)
+            assert time.monotonic() - started < 7  # one keepalive, then at once
+            got = [await frames.receive() for _ in range(5)]
+            assert [len(m.data) for m in got[:4]] == [size] * 4
+            assert (got[4].closed, got[4].code) == (True, 1000)
+        finally:
+            await frames.stop()
+            await source.stop()
+            await holder.close()
+            await reader.close()
+
+    asyncio.run(scenario())
+
+
+def test_an_explicit_idle_time_is_kept_and_none_is_the_default():
+    async def scenario():
+        assert FrameSource(_Connection(), idle_seconds=0).idle_seconds == 0
+        assert FrameSource(_Connection()).idle_seconds == app_frames.IDLE_SECONDS
 
     asyncio.run(scenario())

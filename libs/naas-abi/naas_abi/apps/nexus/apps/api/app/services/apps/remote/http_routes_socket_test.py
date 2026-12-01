@@ -407,3 +407,56 @@ def test_a_grant_check_that_fails_is_tried_again_before_it_closes(monkeypatch, o
         with pytest.raises(WebSocketDisconnect) as closed:
             ws.receive_text()
         assert closed.value.code == 1011
+
+
+class StuckSocket(EchoSocket):
+    """A module whose queue is full: a send waits until the socket closes."""
+
+    def __init__(self, *args) -> None:
+        super().__init__(*args)
+        self.closed_when_send_ended: list[bool] = []
+        self.sending = threading.Event()
+
+    async def send(self, message: SocketMessage) -> None:
+        self.sending.set()
+        try:
+            await asyncio.Event().wait()
+        finally:
+            self.closed_when_send_ended.append(bool(self.closed_with))
+
+
+def test_the_module_gets_the_real_close_before_a_waiting_send_is_cut_off(monkeypatch):
+    """The grant is revoked while the browser's send waits at the module.
+    The module gets 1008 first; only then is the waiting send stopped (so it
+    adds no close of its own, such as 1011 "cut off")."""
+    tick = threading.Event()
+    sockets: list[StuckSocket] = []
+
+    async def clock(seconds: float) -> None:
+        if seconds != http.GRANT_RECHECK_SECONDS:
+            return
+        while not tick.is_set():
+            await asyncio.sleep(0.01)
+        tick.clear()
+
+    async def open_socket(request: SocketRequest) -> StuckSocket:
+        socket = StuckSocket(request, "", ())
+        sockets.append(socket)
+        return socket
+
+    monkeypatch.setattr(http, "_sleep", clock)
+    _directory(monkeypatch, open_socket)
+    grant = _grant(user_id="u-stuck")
+    with _client().websocket_connect(f"{_root(grant)}/ws") as ws:
+        ws.send_bytes(b"x" * 100)
+        _wait_for(sockets[0].sending.is_set)
+        with use_call_context(
+            CallContext(principal=service_account("api"), on_behalf_of=user("u-stuck"))
+        ):
+            IAM.revoke_key("u-stuck", grant.split("_")[2])
+        tick.set()
+        with pytest.raises(WebSocketDisconnect) as closed:
+            ws.receive_text()
+        assert closed.value.code == 1008
+    _wait_for(lambda: sockets[0].closed_when_send_ended == [True])
+    assert sockets[0].closed_with == [(1008, http._EXPIRED)]

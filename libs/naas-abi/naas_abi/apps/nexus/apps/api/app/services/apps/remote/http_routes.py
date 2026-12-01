@@ -886,19 +886,21 @@ _cleanups: set[asyncio.Task] = set()
 async def _end_relay(
     tasks: list[asyncio.Future], websocket: WebSocket, socket: RemoteSocket, end: _End
 ) -> None:
-    for task in tasks:
-        task.cancel()
-    await asyncio.gather(*tasks, return_exceptions=True)
-    await _close_both(websocket, socket, end)
-
-
-async def _close_both(websocket: WebSocket, socket: RemoteSocket, end: _End) -> None:
+    """The module's close first: a send that waits in the middle of a
+    message then ends without a close of its own (1011, "cut off"), and the
+    module gets the real code. Then the relay's tasks stop, and the browser
+    gets the close unless it ended the socket itself."""
     code, reason = _close_code(end.code), _close_reason(end.reason)
-    if end.side != "browser":
-        with contextlib.suppress(Exception):
-            await websocket.close(code=code, reason=reason)
-    # The module gets the browser's code; a socket the module ended is released.
-    await socket.close(code, reason)
+    try:
+        # The module gets the browser's code; a socket the module ended is released.
+        await socket.close(code, reason)
+    finally:
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        if end.side != "browser":
+            with contextlib.suppress(Exception):
+                await websocket.close(code=code, reason=reason)
 
 
 async def _browser_to_module(websocket: WebSocket, socket: RemoteSocket) -> _End:

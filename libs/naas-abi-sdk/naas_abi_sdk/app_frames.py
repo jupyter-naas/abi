@@ -146,7 +146,7 @@ class FrameSource:
         self.nc = nc
         # A stream inbox: no one but the reader can name it.
         self.inbox = stream_inbox(nc)
-        self.idle_seconds = idle_seconds or IDLE_SECONDS
+        self.idle_seconds = IDLE_SECONDS if idle_seconds is None else idle_seconds
         self.queue_bytes = queue_bytes
         self.gone = asyncio.Event()
         self.done = asyncio.Event()
@@ -351,14 +351,14 @@ class FrameSource:
     async def _serve(self, msg: Any, pull: pb.FramePull) -> None:
         last = self._last
         if last is not None and pull.sequence == last.sequence:
-            return await self._answer(msg, last)  # its reply was lost
+            return await self._answer_pull(msg, last)  # its reply was lost
         expected = 0 if last is None else last.sequence + 1
         if pull.sequence != expected or _final(last):
-            return await self._answer(
+            return await self._answer_pull(
                 msg, _error("INVALID_ARGUMENT", "Pull out of sequence")
             )
         if pull.hold and not self.ended:
-            return await self._answer(msg, pb.FrameBatch(sequence=pull.sequence))
+            return await self._answer_pull(msg, pb.FrameBatch(sequence=pull.sequence))
         # A hold once the direction ended takes the frames (the close among
         # them): a reader with a full queue still learns of the end.
         if not self._ready.is_set():
@@ -381,9 +381,14 @@ class FrameSource:
             self._last = batch
             if _final(batch):
                 self.done.set()
+        await self._answer_pull(msg, batch)
+        return None
+
+    async def _answer_pull(self, msg: Any, batch: pb.FrameBatch) -> None:
+        """The serving task's answer: from here it only answers, and the
+        reader's next pull is in turn (a publish can wait for a flush)."""
         self._answering = True
         await self._answer(msg, batch)
-        return None
 
     def _take(self, sequence: int) -> pb.FrameBatch:
         """The frames of the queue, up to one message's size; or the error."""
@@ -452,6 +457,8 @@ class FrameReader:
         self.ended = asyncio.Event()
         self._task: asyncio.Task | None = None
         self._finished = False  # the holder took our cancel or sent its end
+        # A hold brought frames: the holder's direction ended, take it all now.
+        self._ending = False
         self._sequence = 0
 
     def start(self) -> None:
@@ -550,12 +557,16 @@ class FrameReader:
         with frames (the holder's direction ended) returns them: the end
         reaches the consumer whatever it holds."""
         while self._held >= self.queue_bytes:
-            self._taken.clear()
-            with contextlib.suppress(asyncio.TimeoutError):
-                await asyncio.wait_for(self._taken.wait(), KEEPALIVE_SECONDS)
-                continue
+            if not self._ending:
+                self._taken.clear()
+                with contextlib.suppress(asyncio.TimeoutError):
+                    await asyncio.wait_for(self._taken.wait(), KEEPALIVE_SECONDS)
+                    continue
             batch = await self._pull(pb.FramePull(sequence=self._sequence, hold=True))
             if batch.frames:
+                # The holder's direction ended: hold again at once until the
+                # close comes, a batch at a time.
+                self._ending = True
                 return batch
         return None
 
