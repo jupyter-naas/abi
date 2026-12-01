@@ -121,6 +121,14 @@
 
 <!-- version list -->
 
+## v7.10.1 (2026-12-01)
+
+### Bug Fixes
+
+- **nexus**: Lucide-react 1.x, its brand icons gone and graph-star its own
+  ([`a945059`](https://github.com/jupyter-naas/abi/commit/a945059fcbcafb2a87faf3da847b055f4d389d4c))
+
+
 ## v7.10.0 (2026-12-01)
 
 ### Bug Fixes
