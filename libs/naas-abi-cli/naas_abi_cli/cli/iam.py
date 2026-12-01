@@ -12,6 +12,9 @@ it drops its cache at once instead of within a minute.
     abi iam key list ci/nightly
     abi iam key rotate ci/nightly <key id>   # new key, old one revoked
     abi iam key revoke ci/nightly <key id>
+    abi iam machine create ada-laptop [--owner usr_...] [--expires-in-days 30]
+    abi iam machine list
+    abi iam machine revoke ada-laptop [<key id>]
     abi iam module list --status pending
     abi iam module approve module/acme/people [--document narrowed.yaml]
     abi iam module reject module/acme/people --reason "too wide"
@@ -22,6 +25,12 @@ it drops its cache at once instead of within a minute.
     abi iam group unbind acme "Data readers" --workspace W --org O --role viewer
     abi iam group list
     abi iam migrate-access --dry-run [--json]
+
+``machine`` manages enrolled machines outside the host (a laptop, a devbox):
+the service account ``machine/<name>`` and its keys, which log in to the
+broker's WebSocket listener at ``wss://<PUBLIC_API_HOST>/nats``. ``create``
+prints the key once; ``revoke`` tells a running engine, which ends the
+machine's connections within seconds.
 
 ``invite`` and ``group`` act through the engine's services, like
 ``abi chat``: the running engine when there is one, as its own account. They
@@ -37,6 +46,7 @@ import asyncio
 import contextlib
 import importlib
 import json
+import os
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
@@ -275,7 +285,8 @@ def iam() -> None:
 
 @iam.group("service-account")
 def service_account() -> None:
-    """Accounts for modules (module/<project>/<id>), scripts and CI (ci/<name>)."""
+    """Accounts for modules (module/<project>/<id>), scripts and CI (ci/<name>),
+    enrolled machines (machine/<name>, also abi iam machine)."""
 
 
 @service_account.command("create")
@@ -328,7 +339,9 @@ def key() -> None:
 @click.argument("account")
 @click.option("--description", default="", help="What the key is for.")
 @click.option(
-    "--expires-in-days", type=click.IntRange(min=1), help="Default: never (ci/*: 90)."
+    "--expires-in-days",
+    type=click.IntRange(min=1),
+    help="Default: never (ci/* and machine/*: 90).",
 )
 @click.pass_context
 def key_create(
@@ -385,6 +398,142 @@ def key_rotate(ctx: click.Context, account: str, key_id: str) -> None:
         created = service.rotate_key(_account(service, account).id, key_id)
         click.echo(f"key {created.record.key_id} replaces {key_id}", err=True)
         _show_key(created.value)
+
+
+# -- enrolled machines -----------------------------------------------------------------
+
+
+def _machine_name(name: str) -> str:
+    """``machine/<name>`` from NAME, given with or without its prefix."""
+    from naas_abi_core.services.iam import machines
+
+    bare = name.removeprefix(machines.PREFIX)
+    try:
+        return machines.account_name(bare)
+    except ValueError as exc:
+        raise click.BadParameter(str(exc), param_hint="NAME") from exc
+
+
+def _key_state(found: Any, now: datetime) -> str:
+    if found.revoked_at:
+        return "revoked"
+    if found.expires_at is not None and found.expires_at <= now:
+        return "expired"
+    return "active"
+
+
+def broker_websocket_url() -> str:
+    """Where an enrolled machine connects: the API host of this project
+    (``PUBLIC_API_HOST``, from the environment or ``.env``)."""
+    host = os.environ.get("PUBLIC_API_HOST")
+    if not host and Path(".env").is_file():
+        for line in Path(".env").read_text(encoding="utf-8").splitlines():
+            name, sep, value = line.strip().partition("=")
+            if sep and name.strip() == "PUBLIC_API_HOST":
+                host = value.strip().strip("\"'")
+    return f"wss://{host or '<PUBLIC_API_HOST>'}/nats"
+
+
+@iam.group("machine")
+def machine() -> None:
+    """Enrolled machines (machine/<name>): their accounts and keys."""
+
+
+@machine.command("create")
+@click.argument("name")
+@click.option("--owner", help="The user who owns it (a usr_ id). Optional.")
+@click.option(
+    "--expires-in-days",
+    type=click.IntRange(min=1),
+    help="The key's life. Default: 90 days.",
+)
+@click.pass_context
+def machine_create(
+    ctx: click.Context, name: str, owner: str | None, expires_in_days: int | None
+) -> None:
+    """Create the machine NAME (machine/NAME) and one key, printed once."""
+    account = _machine_name(name)
+    expires_at = (
+        datetime.now(UTC) + timedelta(days=expires_in_days) if expires_in_days else None
+    )
+    with _iam(ctx, change=True) as service:
+        if owner is not None:
+            holder = service.get_principal(owner)
+            if holder.kind != "user":
+                raise click.BadParameter(
+                    f"{owner} is not a user", param_hint="--owner"
+                )
+        record = service.create_service_account(account, owner_id=owner)
+        created = service.create_key(
+            record.id, description="abi iam machine", expires_at=expires_at
+        )
+        click.echo(
+            f"{record.id}\t{record.name}\tkey {created.record.key_id}\t"
+            f"expires {_when(created.record.expires_at)}",
+            err=True,
+        )
+        click.echo(created.value)
+        click.echo(
+            "Shown once: store it now, as ABI_SERVICE_KEY on the machine, with "
+            f"ABI_NATS_URL={broker_websocket_url()}",
+            err=True,
+        )
+
+
+@machine.command("list")
+@click.pass_context
+def machine_list(ctx: click.Context) -> None:
+    """List the machines, their status and their keys (never a key's value)."""
+    from naas_abi_core.services.iam import machines
+
+    now = datetime.now(UTC)
+    with _iam(ctx) as service:
+        after = None
+        while True:
+            page = service.list_principals("service_account", limit=200, after=after)
+            for record in page.items:
+                if not machines.is_machine_account(record.name):
+                    continue
+                click.echo(
+                    f"{record.name}\t{record.id}\t{record.status}\t"
+                    f"owner {record.owner_id or '-'}"
+                )
+                for found in service.list_keys(record.id):
+                    click.echo(
+                        f"  {found.key_id}\t{_key_state(found, now)}\t"
+                        f"expires {_when(found.expires_at)}\t"
+                        f"used {_when(found.last_used_at)}"
+                    )
+            if page.next_after is None:
+                return
+            after = page.next_after
+
+
+@machine.command("revoke")
+@click.argument("name")
+@click.argument("key_id", required=False)
+@click.pass_context
+def machine_revoke(ctx: click.Context, name: str, key_id: str | None) -> None:
+    """Revoke KEY_ID of machine NAME, or every active key of it. A running
+    engine ends the machine's connections within seconds and refuses its
+    reconnects."""
+    account = _machine_name(name)
+    now = datetime.now(UTC)
+    with _iam(ctx, change=True) as service:
+        record = service.find_service_account(account)
+        if key_id is not None:
+            targets = [key_id]
+        else:
+            targets = [
+                found.key_id
+                for found in service.list_keys(record.id)
+                if _key_state(found, now) == "active"
+            ]
+            if not targets:
+                click.echo(f"{account} has no active key", err=True)
+        for target in targets:
+            revoked = service.revoke_key(record.id, target)
+            click.echo(f"{revoked.key_id}\trevoked {_when(revoked.revoked_at)}")
 
 
 # -- module manifests -------------------------------------------------------------------
