@@ -1,0 +1,124 @@
+/* Lineage: the module that publishes the namespace and its jobs. */
+.dataset-lineage {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.dataset-lineage-head {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-3);
+}
+
+.dataset-lineage-title {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.dataset-lineage-module {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+.dataset-lineage-open,
+.dataset-lineage-job-name {
+  color: var(--primary-hex, inherit);
+  text-decoration: none;
+}
+
+.dataset-lineage-open:hover,
+.dataset-lineage-job-name:hover {
+  text-decoration: underline;
+}
+
+.dataset-lineage-open {
+  margin-left: auto;
+  font-size: var(--font-size-xs, 12px);
+}
+
+.dataset-lineage-note,
+.dataset-lineage-muted,
+.dataset-lineage-job-meta,
+.dataset-lineage-job-next {
+  margin: 0;
+  font-size: var(--font-size-xs, 12px);
+  color: var(--muted-foreground-hex);
+}
+
+.dataset-lineage-jobs {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border: 1px solid var(--border-hex);
+}
+
+.dataset-lineage-job {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto minmax(0, 10rem);
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  border-top: 1px solid var(--border-hex);
+}
+
+.dataset-lineage-job:first-child {
+  border-top: 0;
+}
+
+.dataset-lineage-job-icon {
+  display: inline-flex;
+  color: var(--muted-foreground-hex);
+}
+
+.dataset-lineage-job-main {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.dataset-lineage-job-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.dataset-lineage-job-meta,
+.dataset-lineage-job-run {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.dataset-lineage-job-run {
+  font-size: var(--font-size-xs, 12px);
+}
+
+.dataset-lineage-job-duration {
+  font-variant-numeric: tabular-nums;
+  color: var(--muted-foreground-hex);
+}
+
+.dataset-lineage-job-next {
+  text-align: right;
+}
+
+@media (max-width: 767px) {
+  .dataset-lineage-job {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+}
+
+/* The namespace card's module badge: a link to its jobs. */
+.dataset-module-badge {
+  text-decoration: none;
+}
+
+.dataset-module-badge:hover {
+  text-decoration: underline;
+}

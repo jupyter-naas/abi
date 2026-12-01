@@ -11,6 +11,7 @@ import { Header } from '@/components/shell/header';
 import { DatasetTablePage, type DatasetTablePageProps } from '@/components/datasets/dataset-table-page';
 import { useHistoryTab } from '@/components/datasets/dataset-history';
 import { useNamespaceJobs } from '@/components/datasets/use-namespace-jobs';
+import { useLineageTab } from '@/components/datasets/dataset-lineage';
 import type { DatasetsApi } from '@/components/datasets/datasets-api';
 import { datasetsApiFor, useDatasetsStore } from '@/stores/datasets';
 import { useWorkspaceStore } from '@/stores/workspace';
@@ -80,8 +81,10 @@ function WorkspaceTablePage({
   workspaceId: string | null;
 }) {
   const history = useHistoryTab(api, props.namespace, props.name);
-  const { lineageFor } = useNamespaceJobs({ scope: 'workspace', workspaceId });
-  const extraTabs = useMemo(() => (history.tab ? [history.tab] : []), [history.tab]);
+  const namespaceJobs = useNamespaceJobs({ scope: 'workspace', workspaceId });
+  const { lineageFor } = namespaceJobs;
+  const lineage = useLineageTab(namespaceJobs, props.namespace, { scope: 'workspace', workspaceId });
+  const extraTabs = useMemo(() => [...(history.tab ? [history.tab] : []), lineage], [history.tab, lineage]);
   const stats = useMemo(
     () => (!props.listed?.updated_at && history.updatedAt ? { updatedAt: history.updatedAt } : undefined),
     [props.listed?.updated_at, history.updatedAt],
