@@ -2,6 +2,15 @@
 
 <!-- version list -->
 
+## v0.9.0 (2026-12-01)
+
+### Features
+
+- **nexus**: Pause an automation's schedules, from Orchestrations
+  ([#1667](https://github.com/jupyter-naas/abi/pull/1667),
+  [`e4bb24c`](https://github.com/jupyter-naas/abi/commit/e4bb24ca395649755054a3aa654912f22a8c058d))
+
+
 ## v0.8.2 (2026-11-30)
 
 ### Bug Fixes
