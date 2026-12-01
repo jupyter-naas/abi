@@ -51,9 +51,10 @@ class DocumentSecondaryAdapterNATSClient(NatsRPCClient):
                 response.HasField("failed_index")
             ):
                 error.index = response.failed_index  # type: ignore[attr-defined]
-                error.args = (
-                    f"Batch operation {response.failed_index}: {response.error.message}",
-                )
+                prefix = f"Batch operation {response.failed_index}: "
+                if not response.error.message.startswith(prefix):
+                    # Codes whose message is the code alone (VERSION_CONFLICT...).
+                    error.args = (prefix + response.error.message,)
             raise error
         return response
 

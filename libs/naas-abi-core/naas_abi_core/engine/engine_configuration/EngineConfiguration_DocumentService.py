@@ -106,7 +106,15 @@ class DocumentAdapterConfiguration(GenericLoader):
             )
         adapter = super().load()
         if not isinstance(adapter, IDocumentAdapter):
-            raise TypeError("Custom document adapter must implement IDocumentAdapter")
+            from naas_abi_core.services.document.DocumentPort import (
+                missing_adapter_methods,
+            )
+
+            missing = ", ".join(missing_adapter_methods(adapter)) or "unknown"
+            raise TypeError(
+                "Custom document adapter must implement IDocumentAdapter; "
+                f"missing: {missing}"
+            )
         return adapter
 
     def local_storage(self) -> str | None:

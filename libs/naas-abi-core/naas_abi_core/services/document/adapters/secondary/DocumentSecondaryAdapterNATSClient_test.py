@@ -62,6 +62,31 @@ class TestDocumentNATS(DocumentSecondaryAdapterContract):
         finally:
             backend.close()
 
+    def test_a_failed_batch_names_its_operation_once(self, adapter):
+        from naas_abi_core.services.document.DocumentPort import (
+            Put,
+            VersionConflict,
+        )
+
+        adapter.ensure_collection(
+            "module", CollectionSpec(name="tasks", partition_key="project")
+        )
+        adapter.ensure_collection("module", CollectionSpec(name="records"))
+        operations = [Put("tasks", "t1", {"project": "a"})]
+        with pytest.raises(ValueError) as invalid:
+            adapter.batch("module", "a", [*operations, Put("records", "r", {})], [])
+        with pytest.raises(VersionConflict) as conflict:
+            adapter.batch(
+                "module",
+                "a",
+                [*operations, Put("tasks", "t2", {"project": "a"}, 3)],
+                [],
+            )
+        for raised in (invalid.value, conflict.value):
+            assert raised.index == 1  # type: ignore[attr-defined]
+            assert str(raised).startswith("Batch operation 1: ")
+            assert str(raised).count("Batch operation") == 1
+
     @pytest.fixture
     def peer(self, document_host):
         client = DocumentSecondaryAdapterNATSClient(

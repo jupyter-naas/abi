@@ -382,6 +382,24 @@ class IDocumentAdapter(Protocol):
         ...
 
 
+# The methods every adapter implements (the boot check names the missing ones).
+ADAPTER_METHODS: tuple[str, ...] = tuple(
+    sorted(
+        name
+        for name, member in vars(IDocumentAdapter).items()
+        if callable(member) and not name.startswith("_")
+    )
+)
+
+
+def missing_adapter_methods(adapter: object) -> list[str]:
+    """The ``IDocumentAdapter`` methods ``adapter`` lacks (for example
+    ``batch``, for an adapter written before batches)."""
+    return [
+        name for name in ADAPTER_METHODS if not callable(getattr(adapter, name, None))
+    ]
+
+
 @dataclass(frozen=True)
 class Put:
     """A batch put: the meaning of ``put`` (``if_version`` None, 0 or a version)."""
