@@ -119,6 +119,17 @@
   module, the manifest's `catalog` for a remote one); see core
   `services/iam/AGENTS.md`, "Module scopes".
 
+## Next release: WebSockets for remote module apps
+
+- **apps**: A remote app's page opens a WebSocket at a relative URL below its grant
+  root (`/app-remote/<grant>/<module_id>/<app>/<path>`). Nexus checks the grant at the
+  handshake and every 60 seconds (1008 when IAM no longer honours it), refuses a link
+  made in a view (403), forwards the headers through the HTTP allow-lists, and relays
+  the frames over NATS once the module's app accepted the socket. 256 open sockets per
+  module per API worker, 1 MiB per message. uvicorn's WebSocket log lines hide the
+  grant. A module needs an SDK with WebSocket support: Nexus refuses the handshake to
+  an older one (503).
+
 <!-- version list -->
 
 ## v7.9.2 (2026-12-01)

@@ -119,7 +119,7 @@ class CallContext:
   `CallContext.container` is the container the call is made in: an input like any
   other, which IAM checks against its registry. `CallContext.workspace_id`, which SDK
   0.2 sets, is refused when set (`nats_identity.WorkspaceIdRefusedError`,
-  `INVALID_ARGUMENT`): this engine takes the container of a call instead. `HttpRequest.user_id`, `request.user_id` in
+  `INVALID_ARGUMENT`): this engine takes the container of a call instead. `HttpRequest.user_id`, `WebSocketOpen.user_id`, `request.user_id` in
   `source_control` and `coding_environment`, the prompt preamble Nexus prepends for
   agents and any `X-User-*` header are not identity.
 - **The `Abi-On-Behalf-Of` header is refused, not ignored.** A user is named by a
