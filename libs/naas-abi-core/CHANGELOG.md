@@ -24,6 +24,15 @@
 
 <!-- version list -->
 
+## v6.6.0 (2026-12-01)
+
+### Features
+
+- **nexus**: Orchestrations in a workspace, by module scope
+  ([#1669](https://github.com/jupyter-naas/abi/pull/1669),
+  [`55a85f2`](https://github.com/jupyter-naas/abi/commit/55a85f2794314da3c75cc4f2e8b4a79d68b8b98c))
+
+
 ## v6.5.2 (2026-12-01)
 
 ### Performance Improvements
