@@ -22,6 +22,7 @@ from naas_abi_core.services.coding_environment.adapters.secondary.OpenShellAdapt
 )
 from naas_abi_core.services.coding_environment.CodingEnvironmentPorts import (
     AccessDeniedError,
+    InvalidRequestError,
     ProvisionFailedError,
     WorkspaceNotFoundError,
 )
@@ -285,3 +286,64 @@ def test_a_sandbox_is_made_in_the_workspace_of_the_call(world):
     workspace = world.state.workspaces[env.split(".")[0]]
     assert dict(workspace.metadata.labels)["abi.workspace"] == "ws-1"
     assert dict(workspace.metadata.labels)["abi.org"] == "org-1"
+
+
+def test_without_a_forge_user_a_clone_is_refused_clearly_and_nothing_is_made(world):
+    alice = _owner(world, "alice")
+    with pytest.raises(InvalidRequestError, match="forge user"):
+        _provision(world, alice, repository="acme/proj")
+    assert world.state.sandboxes == {} and world.state.providers == {}
+
+
+def test_a_restart_finds_the_owner_and_revokes_its_token(world):
+    alice = _owner(world, "alice")
+    _forge_user(world, alice)
+    env = _provision(world, alice, repository="acme/proj")
+    # Another process: no cache of the owner.
+    again = wire(
+        CodingEnvironmentService(world.ce.adapter),
+        world.h.iam,
+        secret=world.secret,
+        source_control=world.ce.services.source_control,
+    )
+    with _for(world, alice):
+        again.delete(workspace_id=env)
+    assert world.forge.git_token_names("alice") == []
+    assert world.state.sandboxes == {}
+
+
+def test_an_administrator_delete_keeps_the_owners_token_and_names_it(world, log_lines):
+    alice = _owner(world, "alice")
+    _forge_user(world, alice)
+    env = _provision(world, alice, repository="acme/proj")
+    (token,) = world.forge.git_token_names("alice")
+    admin = world.h.user("admin")
+    world.h.grant(admin.id, statement("Allow", ["coding_environment:*"], ["*"]))
+    with _for(world, admin):
+        world.ce.delete(workspace_id=env)
+    assert world.state.sandboxes == {}
+    assert world.forge.git_token_names("alice") == [token]
+    assert any(token in line and "stay" in line for line in log_lines)
+
+
+def test_a_second_provision_adopts_only_in_its_own_workspace(world):
+    alice = _owner(world, "alice")
+    _forge_user(world, alice)
+    ws_1, ws_2 = world.h.register("ws-1"), world.h.register("ws-2")
+
+    def provision_in(container, **kw):
+        with (
+            _for(world, alice) as context,
+            use_call_context(replace(context, container=container)),
+        ):
+            world.ce.ensure_user(email="alice@example.com", username="alice")
+            return world.ce.provision(template_id="agents", name="dev", **kw).id
+
+    first = provision_in(ws_1, repository="acme/proj")
+    other = provision_in(ws_2)
+    assert other != first
+    tokens = world.forge.git_token_names("alice")
+    # The same place and name: the same sandbox, no new clone, no new token.
+    assert provision_in(ws_1, repository="acme/other") == first
+    assert len(world.state.clones) == 1
+    assert world.forge.git_token_names("alice") == tokens

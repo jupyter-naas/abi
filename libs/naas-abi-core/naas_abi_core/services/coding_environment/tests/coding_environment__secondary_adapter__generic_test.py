@@ -33,6 +33,7 @@ class GenericCodingEnvironmentSecondaryAdapterTest(ABC):
 SANDBOX_REQUIRED_METHODS = (
     "open_process",
     "provision_sandbox",
+    "find_sandbox",
     "grant_credential",
     "git_token_names",
 )

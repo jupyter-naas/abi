@@ -315,6 +315,11 @@ def _git_target(git_url: str | None) -> tuple[str, int, str] | None:
         raise InvalidRequestError("git_url is http(s)://host[:port]")
     if parts.username or parts.password:
         raise InvalidRequestError("git_url holds no credential")
+    if parts.path not in ("", "/") or parts.query or parts.fragment:
+        raise InvalidRequestError(
+            "git_url is the forge's root (http(s)://host[:port]): a forge on a "
+            "sub-path is not supported"
+        )
     port = parts.port or (443 if parts.scheme == "https" else 80)
     base = f"{parts.scheme}://{parts.hostname}" + (
         f":{parts.port}" if parts.port else ""
@@ -446,7 +451,8 @@ class OpenShellAdapter(ISandboxAdapter):
         self._aio_channel_factory = aio_channel_factory
         self._sleep = sleep
         self._channel: Any = None
-        self._channel_lock = threading.Lock()
+        self._tls: Any = None
+        self._channel_lock = threading.RLock()
         self._subject: str | None = None
         self._workspaces = _Workspaces()
         self._profiles = load_profiles(self._git)
@@ -480,11 +486,16 @@ class OpenShellAdapter(ISandboxAdapter):
         return text.encode()
 
     def _credentials(self) -> Any:
-        grpc = _openshell()[0]
-        ca, cert, key = (self._pem(name) for name in self._tls_keys)
-        return grpc.ssl_channel_credentials(
-            root_certificates=ca, private_key=key, certificate_chain=cert
-        )
+        """The channel credentials, read from the secrets once per adapter (a
+        new certificate needs a restart of the engine)."""
+        with self._channel_lock:
+            if self._tls is None:
+                grpc = _openshell()[0]
+                ca, cert, key = (self._pem(name) for name in self._tls_keys)
+                self._tls = grpc.ssl_channel_credentials(
+                    root_certificates=ca, private_key=key, certificate_chain=cert
+                )
+            return self._tls
 
     def _options(self) -> list[tuple[str, str]]:
         if self._server_name:
@@ -850,6 +861,19 @@ class OpenShellAdapter(ISandboxAdapter):
         found = self._sandbox(workspace, sandbox)
         if found is None:
             raise ProvisionFailedError(f"Sandbox {sandbox} disappeared")
+        return self._status(workspace, found)
+
+    def find_sandbox(self, request: SandboxRequest) -> WorkspaceStatus | None:
+        workspace = _short("w", request.organization, request.workspace)
+        sandbox = _short(
+            "e", request.organization, request.workspace, request.owner, request.name
+        )
+        found = self._sandbox(workspace, sandbox)
+        if (
+            found is None
+            or found.metadata.annotations.get(ANNOTATION_OWNER) != request.owner
+        ):
+            return None
         return self._status(workspace, found)
 
     def _wait_ready(self, workspace: str, sandbox: str) -> None:
@@ -1255,21 +1279,24 @@ class OpenShellAdapter(ISandboxAdapter):
             },
             scrub=value,
         )
+        # One provider per variable: the earlier one is detached first, and
+        # attached again if the new one does not apply.
+        detached: list[str] = []
         try:
             for old in earlier:
                 self._detach(workspace, sandbox, old)
-            self._rpc(
-                "AttachSandboxProvider",
-                pb.AttachSandboxProviderRequest(
-                    workspace_scope=self._selector(workspace),
-                    sandbox=sandbox,
-                    provider=provider,
-                ),
-                scrub=value,
-            )
-            self._wait_provider(workspace, sandbox, provider)
+                detached.append(old)
+            self._attach(workspace, sandbox, provider, scrub=value)
         except BaseException:
             self._delete_providers(workspace, [provider])
+            for old in detached:
+                try:
+                    self._attach(workspace, sandbox, old, scrub=value)
+                except Exception as exc:  # noqa: BLE001 - the first error matters
+                    logger.warning(
+                        f"coding_environment: provider {old} of {workspace_id} not "
+                        f"attached again: {type(exc).__name__}"
+                    )
             raise
         self._delete_providers(workspace, earlier)
         logger.info(
@@ -1282,6 +1309,21 @@ class OpenShellAdapter(ISandboxAdapter):
             profile=profile,
             env_vars=(env_var,),
         )
+
+    def _attach(
+        self, workspace: str, sandbox: str, provider: str, *, scrub: str
+    ) -> None:
+        pb = _openshell()[1]
+        self._rpc(
+            "AttachSandboxProvider",
+            pb.AttachSandboxProviderRequest(
+                workspace_scope=self._selector(workspace),
+                sandbox=sandbox,
+                provider=provider,
+            ),
+            scrub=scrub,
+        )
+        self._wait_provider(workspace, sandbox, provider)
 
     def _detach(self, workspace: str, sandbox: str, provider: str) -> None:
         pb = _openshell()[1]
@@ -1366,6 +1408,9 @@ class OpenShellAdapter(ISandboxAdapter):
             workdir=SANDBOX_HOME,
             no_login_shell=True,
         )
+        if self._aio_channel_factory is None:
+            # The secrets are read once, off the event loop.
+            await asyncio.to_thread(self._credentials)
         channel = self._aio_channel()
         return _OpenShellProcess(
             pb_grpc.OpenShellStub(channel), channel, pb, start, stop, self._timeout
@@ -1375,7 +1420,13 @@ class OpenShellAdapter(ISandboxAdapter):
 class _OpenShellProcess(SandboxProcess):
     """One ``ExecSandboxInteractive`` stream: the first message starts the
     process (under its wrapper), then stdin and resizes; stdin's end is the
-    stream's half-close."""
+    stream's half-close.
+
+    One pump task is the only reader of the gRPC stream: it puts the output
+    in a queue that ``read`` takes from. So a ``read`` that is cancelled (a
+    caller's timeout) loses nothing and does not stop the process, and ``kill``
+    from another task never reads the stream at the same time as a reader.
+    """
 
     def __init__(
         self, stub: Any, channel: Any, pb: Any, start: Any, stop: Any, timeout: float
@@ -1385,91 +1436,112 @@ class _OpenShellProcess(SandboxProcess):
         self._pb = pb
         self._stop = stop
         self._timeout = timeout
-        self._queue: asyncio.Queue[Any] = asyncio.Queue()
+        self._requests_queue: asyncio.Queue[Any] = asyncio.Queue()
+        self._output: asyncio.Queue[ProcessOutput | None] = asyncio.Queue()
         self._stdin_closed = False
-        self._ended = False
-        self._closed = False
+        self._read_all = False
         self._exit_code: int | None = None
+        self._done = asyncio.Event()
         self._call = stub.ExecSandboxInteractive(
             self._requests(pb.ExecSandboxInput(start=start))
         )
+        self._pump_task = asyncio.get_running_loop().create_task(self._pump())
 
     async def _requests(self, first: Any) -> Any:
         yield first
         while True:
-            item = await self._queue.get()
+            item = await self._requests_queue.get()
             if item is None:
                 return
             yield item
+
+    async def _pump(self) -> None:
+        grpc = _openshell()[0]
+        exited = False
+        try:
+            while True:
+                try:
+                    event = await self._call.read()
+                except grpc.aio.AioRpcError:
+                    break
+                except asyncio.CancelledError:
+                    if not self._call.cancelled():
+                        raise  # the pump itself is cancelled
+                    break  # kill cancelled the call
+                if event is grpc.aio.EOF:
+                    break
+                kind = event.WhichOneof("payload")
+                if kind == "stdout":
+                    await self._output.put(
+                        ProcessOutput("stdout", data=bytes(event.stdout.data))
+                    )
+                elif kind == "stderr":
+                    await self._output.put(
+                        ProcessOutput("stderr", data=bytes(event.stderr.data))
+                    )
+                elif kind == "exit":
+                    # The wrapper stopped every process the command left.
+                    self._exit_code = int(event.exit.exit_code)
+                    exited = True
+                    await self._output.put(
+                        ProcessOutput("exit", exit_code=self._exit_code)
+                    )
+                    break
+            if not exited:
+                # A lost stream: the wrapper, if it still runs, stops what is
+                # left (its guardian does it otherwise).
+                await self._signal_stop()
+        finally:
+            await self._output.put(None)
+            self._done.set()
+            await self._channel.close()
 
     @property
     def exit_code(self) -> int | None:
         return self._exit_code
 
     async def write(self, data: bytes) -> None:
-        if self._ended or self._stdin_closed:
+        if self._done.is_set() or self._stdin_closed:
             raise CodingEnvironmentError("The process's stdin is closed")
-        await self._queue.put(self._pb.ExecSandboxInput(stdin=bytes(data)))
+        await self._requests_queue.put(self._pb.ExecSandboxInput(stdin=bytes(data)))
 
     async def close_stdin(self) -> None:
         if not self._stdin_closed:
             self._stdin_closed = True
-            await self._queue.put(None)
+            await self._requests_queue.put(None)
 
     async def resize(self, cols: int, rows: int) -> None:
-        if self._ended or self._stdin_closed:
+        if self._done.is_set() or self._stdin_closed:
             raise CodingEnvironmentError("The process's stream is closed")
-        await self._queue.put(
+        await self._requests_queue.put(
             self._pb.ExecSandboxInput(
                 resize=self._pb.ExecSandboxWindowResize(cols=int(cols), rows=int(rows))
             )
         )
 
     async def read(self) -> ProcessOutput | None:
-        if self._ended:
-            await self._close()
+        """The next output item. Cancel it freely: nothing is lost."""
+        if self._read_all:
             return None
-        grpc = _openshell()[0]
-        try:
-            event = await self._call.read()
-        except (grpc.aio.AioRpcError, asyncio.CancelledError):
-            event = grpc.aio.EOF
-        if event is grpc.aio.EOF:
-            # A lost stream: the wrapper, if it still runs, stops what is left.
-            self._ended = True
-            await self._signal_stop()
-            await self._close()
-            return None
-        kind = event.WhichOneof("payload")
-        if kind == "stdout":
-            return ProcessOutput("stdout", data=bytes(event.stdout.data))
-        if kind == "stderr":
-            return ProcessOutput("stderr", data=bytes(event.stderr.data))
-        if kind == "exit":
-            # The wrapper stopped every process the command left.
-            self._exit_code = int(event.exit.exit_code)
-            self._ended = True
-            await self._close()
-            return ProcessOutput("exit", exit_code=self._exit_code)
-        return await self.read()
+        item = await self._output.get()
+        if item is None:
+            self._read_all = True
+        return item
 
     async def kill(self) -> None:
         """TERM to the wrapper (from another exec), which kills the command and
-        every process it left, then exits; the stream then ends. The output
-        that was not read is dropped."""
-        if self._ended:
-            await self._close()
+        every process it left, then exits; the stream then ends. A reader in
+        another task still gets the output that was not read, then ``exit``
+        (code 143 on TERM). Safe to call twice and from any task."""
+        if self._done.is_set():
             return
         await self._signal_stop()
         try:
             async with asyncio.timeout(self._timeout):
-                while not self._ended:
-                    await self.read()
+                await self._done.wait()
         except TimeoutError:
-            pass
-        self._ended = True
-        self._call.cancel()
-        await self._close()
+            self._call.cancel()
+            await self._done.wait()
 
     async def _signal_stop(self) -> None:
         try:
@@ -1482,19 +1554,16 @@ class _OpenShellProcess(SandboxProcess):
                 f"coding_environment: sandbox process stop failed: {type(exc).__name__}"
             )
 
-    async def _close(self) -> None:
-        if not self._closed:
-            self._closed = True
-            await self._channel.close()
-
 
 def _port_error(method: str, exc: Any, scrub: str | None) -> Exception:
     """A gRPC error as a port error, never with ``scrub`` in its text."""
     code = exc.code().name if hasattr(exc, "code") else "UNKNOWN"
     details = exc.details() if hasattr(exc, "details") else ""
-    details = str(details or "")[:300]
+    details = str(details or "")
     if scrub:
+        # The whole text first: a cut could split the value and keep its start.
         details = details.replace(scrub, "***")
+    details = details[:300]
     message = f"OpenShell {method}: {code} {details}".strip()
     if code == "NOT_FOUND":
         return WorkspaceNotFoundError(message, status=404)

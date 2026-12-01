@@ -56,6 +56,7 @@ class FakeState:
     clones: list[list[str]] = field(default_factory=list)
     clone_exit_code: int = 0
     fail_ready: bool = False
+    fail_next_attach: bool = False
     calls: list[str] = field(default_factory=list)
 
 
@@ -192,6 +193,9 @@ class FakeOpenShell(pb_grpc.OpenShellServicer):
             )
         if (ws, request.sandbox) not in self.s.sandboxes:
             await context.abort(grpc.StatusCode.NOT_FOUND, "sandbox not found")
+        if self.s.fail_next_attach:
+            self.s.fail_next_attach = False
+            await context.abort(grpc.StatusCode.UNAVAILABLE, "supervisor disconnected")
         self.s.attached.setdefault((ws, request.sandbox), []).append(request.provider)
         return pb.AttachSandboxProviderResponse(attached=True)
 

@@ -141,9 +141,10 @@ coding_environment_adapter:
 
 - **Identity.** One mTLS client certificate. The CA, the certificate and the
   key are read by name from the secret service, as the engine
-  (`CodingEnvironmentService.set_services` hands the adapter a reader). A value
-  is PEM, or base64 of PEM for a one-line `.env`. No value is in the
-  configuration, a log or an error.
+  (`CodingEnvironmentService.set_services` hands the adapter a reader), once
+  per adapter and off the event loop: a new certificate needs a restart. A
+  value is PEM, or base64 of PEM for a one-line `.env`. No value is in the
+  configuration, a log or an error (an error text is scrubbed before it is cut).
 - **Tenancy.** One OpenShell workspace per ABI workspace (from the container
   of the call), named by a hash (OpenShell names are DNS labels of at most 19
   characters), with labels `abi.managed`, `abi.org`, `abi.workspace`. The
@@ -154,9 +155,15 @@ coding_environment_adapter:
   `<OpenShell workspace>.<sandbox>`. Labels (`abi.owner`, `abi.environment`,
   ...; a value that is not label-safe becomes a hash) select, annotations keep
   the ABI values. Ownership and lists are read from the gateway: a restart or
-  another process finds them. `ensure_user` and `find_user` return the
-  principal id (no accounts in the gateway); `get_access` raises
-  `NotImplementedError` (no editor URL).
+  another process finds them; the service reads the owner of a sandbox from
+  the gateway too (`get_status`), not only from its cache. `ensure_user` and
+  `find_user` return the principal id (no accounts in the gateway);
+  `get_access` raises `NotImplementedError` (no editor URL).
+- **A second provision** of the same name, by the same owner, in the same ABI
+  workspace, gives the existing sandbox (`find_sandbox`), started if it was
+  stopped. A sandbox of another workspace is never adopted. The existing
+  sandbox keeps its clone: a `repository` asked again is not cloned, and no
+  token is minted.
 - **Images.** A template is an image pinned by digest
   (`<name>@sha256:<digest>`); a reference without a digest is refused, in the
   configuration and in the constructor. ABI's agent image is
@@ -182,19 +189,31 @@ coding_environment_adapter:
   `openshell:resolve:env:...`; the proxy puts the value in at the profile's
   endpoints only. A second grant of the same variable replaces the first. The
   value is never returned, logged or in an error (gRPC error texts are scrubbed).
-- **Git.** `provision(repository="<owner>/<name>")` mints a revocable token for
+- **Git.** `git_url` is the forge's root (`http(s)://host[:port]`; a sub-path
+  is refused). `provision(repository="<owner>/<name>")` needs the caller's forge
+  user (Nexus calls `source_control.ensure_user` first; else
+  `InvalidRequestError`, and nothing is made). It mints a revocable token for
   the call's principal (`source_control.mint_revocable_git_token`), puts it in
   an `abi-forgejo-git` provider of the sandbox (`ABI_GIT_TOKEN`), and clones into
   `/sandbox/<name>`. A credential helper in `~/.gitconfig` gives git the
   placeholder as the BASIC password; the proxy replaces it. No file holds the
   token or its placeholder. `delete` revokes the sandbox's tokens first, as the
-  call's principal (the owner); a delete by another principal leaves them,
-  named in a warning. A failed provision leaves no sandbox and no provider, and
+  call's principal, when it is the owner (read from the gateway, so a restart
+  changes nothing). A failed provision leaves no sandbox and no provider, and
   the service revokes its token.
+- **Limit: a delete by another principal** (an administrator) cannot revoke the
+  owner's tokens: `revoke_git_token` reaches the caller's own tokens only. The
+  sandbox and its git provider are deleted, and the token names are only in a
+  warning of the engine log (`... its git tokens <names> stay until their
+  owner revokes them`). The owner (or a forge administrator) revokes them in
+  the forge.
 - **Processes (`open_process`).** The service checks `Exec`, then the adapter
   starts the process over the gateway's interactive exec stream and returns a
   `SandboxProcess`: `write`, `close_stdin`, `read` (stdout, stderr, then one
-  `exit` item, then `None`), `resize` (with `tty`), `kill`. The environment is
+  `exit` item, then `None`), `resize` (with `tty`), `kill`. One task reads the
+  gRPC stream into a queue: a `read` that is cancelled (`asyncio.wait_for`)
+  loses nothing and does not stop the process, and `kill` may come from another
+  task while a reader waits; the reader then gets the `exit` item (143). The environment is
   `DEFAULT_PROCESS_ENVIRONMENT` (`TMPDIR=/tmp`, `DISABLE_AUTOUPDATER=1`), then
   the caller's values, then the sandbox's placeholders. **The image's `ENV`
   does not reach these processes**: give each setting in `env` (for Claude

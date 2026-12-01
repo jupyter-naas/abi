@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import time
 from collections.abc import Callable, Mapping, Sequence
+from dataclasses import replace
 from typing import TYPE_CHECKING
 
 from naas_abi_core import logger
@@ -48,6 +49,9 @@ from naas_abi_core.services.iam.guard import ServiceGuard
 from naas_abi_core.services.iam.listing import ResourceLister, named_lister
 from naas_abi_core.services.iam.names import UNRESOLVED, parse_container
 from naas_abi_core.services.ServiceBase import ServiceBase
+from naas_abi_core.services.source_control.SourceControlPorts import (
+    ValidationError as SourceControlValidationError,
+)
 
 if TYPE_CHECKING:
     from naas_abi_core.engine.IEngine import IEngine
@@ -168,6 +172,17 @@ class CodingEnvironmentService(ServiceBase):
         owner = self._owners.get(workspace_id)
         if owner is not None:
             return owner
+        if isinstance(self._adapter, ISandboxAdapter):
+            # A sandbox carries its owner (a gateway label): another process,
+            # or an administrator, finds it there.
+            try:
+                found = self._adapter.get_status(workspace_id=workspace_id).owner
+            except WorkspaceNotFoundError:
+                found = ""
+            if found:
+                self._owners[workspace_id] = found
+                return found
+            return UNKNOWN_OWNER
         principal = self._principal()
         user = self._adapter.find_user(external_id=principal)
         if user is not None:
@@ -282,6 +297,8 @@ class CodingEnvironmentService(ServiceBase):
                     params=params,
                 )
         except WorkspaceNameConflictError:
+            if isinstance(self._adapter, ISandboxAdapter):
+                raise  # adopted in its own place only (_provision_sandbox)
             # Idempotent ensure: adopt the existing workspace by name instead of
             # failing callers that re-open a deck / reopen an IDE session.
             status = self._adopt_existing(user_id=user_id or "", name=name)
@@ -320,32 +337,56 @@ class CodingEnvironmentService(ServiceBase):
         repository: str | None,
     ) -> WorkspaceStatus:
         organization, workspace = _placement()
+        request = SandboxRequest(
+            owner=owner,
+            organization=organization,
+            workspace=workspace,
+            template_id=template_id,
+            name=name,
+            repository=repository,
+        )
+        existing = adapter.find_sandbox(request)
+        if existing is not None:
+            # Idempotent ensure, in the call's own place: this owner's sandbox
+            # of this name in this ABI workspace. It keeps its clone: a
+            # repository asked now is not cloned into it.
+            return self._adopt_sandbox(existing)
         git = self._mint_git_credential() if repository is not None else None
         try:
-            return adapter.provision_sandbox(
-                SandboxRequest(
-                    owner=owner,
-                    organization=organization,
-                    workspace=workspace,
-                    template_id=template_id,
-                    name=name,
-                    repository=repository,
-                    git=git,
-                )
-            )
+            return adapter.provision_sandbox(replace(request, git=git))
+        except WorkspaceNameConflictError:
+            # Made meanwhile by another call: adopt it; this token goes.
+            if git is not None:
+                self._revoke_git_tokens([git.name], strict=False)
+            existing = adapter.find_sandbox(request)
+            if existing is None:
+                raise
+            return self._adopt_sandbox(existing)
         except BaseException:
             # The adapter left no sandbox and no provider: the token goes too.
-            # An existing sandbox (a name conflict) keeps its own token.
             if git is not None:
                 self._revoke_git_tokens([git.name], strict=False)
             raise
+
+    def _adopt_sandbox(self, existing: WorkspaceStatus) -> WorkspaceStatus:
+        if existing.phase in (PHASE_STOPPED, "stopping"):
+            return self.start(workspace_id=existing.id)
+        return self.get_status(workspace_id=existing.id)
 
     def _mint_git_credential(self) -> GitCredential:
         """A revocable git token of the call's principal (``source_control``
         checks ``MintGitToken`` on the principal's own forge user)."""
         if not self.services_wired or not self.services.source_control_available():
             raise InvalidRequestError("Cloning a repository needs source_control")
-        minted = self.services.source_control.mint_revocable_git_token()
+        try:
+            minted = self.services.source_control.mint_revocable_git_token()
+        except SourceControlValidationError as exc:
+            # The forge user is made with the user's email and name, which this
+            # service does not have: Nexus ensures it first.
+            raise InvalidRequestError(
+                "Cloning a repository needs the caller's forge user: call "
+                "source_control.ensure_user before provisioning"
+            ) from exc
         # Git sends the token as the password; the forge checks the token, not
         # the user name.
         return GitCredential(name=minted.name, username="abi", token=minted.token)
@@ -407,8 +448,11 @@ class CodingEnvironmentService(ServiceBase):
         self._check("Delete", workspace_id)
         owner = self._owners.get(workspace_id)
         if isinstance(self._adapter, ISandboxAdapter):
+            # The owner from the gateway, not only this process's cache.
+            if self._guard.enforcing:
+                owner = self._owner(workspace_id)
             tokens = self._adapter.git_token_names(workspace_id=workspace_id)
-            if tokens and self._guard.enforcing and owner not in (None, self._principal()):
+            if tokens and self._guard.enforcing and owner != self._principal():
                 logger.warning(
                     f"coding_environment: environment {workspace_id} is deleted by "
                     f"another principal than its owner; its git tokens "
@@ -417,9 +461,9 @@ class CodingEnvironmentService(ServiceBase):
             else:
                 self._revoke_git_tokens(tokens, strict=True)
         self._adapter.delete(workspace_id=workspace_id)
-        if owner is not None:
+        if owner is not None and owner != UNKNOWN_OWNER:
             self._guard.forget("environment", [owner, workspace_id])
-            del self._owners[workspace_id]
+            self._owners.pop(workspace_id, None)
         self.__publish_event(WorkspaceDeleted(workspace_id=workspace_id))
 
     def list_environments(self, *, user_id: str | None = None) -> list[WorkspaceStatus]:

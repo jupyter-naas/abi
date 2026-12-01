@@ -96,6 +96,11 @@ def test_the_tls_material_is_named_never_given():
         _adapter("127.0.0.1:1", ca_cert_secret="-----BEGIN CERTIFICATE-----\nMII")
 
 
+def test_a_forge_on_a_sub_path_is_refused():
+    with pytest.raises(InvalidRequestError, match="sub-path"):
+        _adapter("127.0.0.1:1", git_url="https://forge.example.com/git")
+
+
 def test_the_tls_material_is_read_from_secrets_by_name():
     read: list[str] = []
     pem = "-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----"
@@ -327,6 +332,23 @@ def test_a_second_grant_of_a_variable_replaces_the_first(gateway):
     assert (workspace, first.provider) not in state.providers
 
 
+def test_a_failed_re_grant_keeps_the_earlier_credential(gateway):
+    address, state = gateway
+    adapter = _adapter(address)
+    status = adapter.provision_sandbox(_request())
+    first = adapter.grant_credential(
+        workspace_id=status.id, profile="abi-claude-code", value="one", label="KEY"
+    )
+    state.fail_next_attach = True
+    with pytest.raises(CodingEnvironmentError):
+        adapter.grant_credential(
+            workspace_id=status.id, profile="abi-claude-code", value="two", label="KEY"
+        )
+    workspace, sandbox = status.id.split(".")
+    assert state.attached[(workspace, sandbox)] == [first.provider]
+    assert [name for (w, name) in state.providers if w == workspace] == [first.provider]
+
+
 def test_a_grant_names_a_known_profile_and_variable(gateway):
     address, _ = gateway
     adapter = _adapter(address)
@@ -371,6 +393,19 @@ def test_a_gateway_error_never_holds_the_value():
     error = _port_error("CreateProvider", Refused(), SECRET_VALUE)
     assert isinstance(error, InvalidRequestError)
     assert SECRET_VALUE not in str(error)
+
+
+def test_a_value_that_crosses_the_cut_of_an_error_text_leaves_no_part():
+    class Long(grpc.RpcError):
+        def code(self):
+            return grpc.StatusCode.INVALID_ARGUMENT
+
+        def details(self):
+            # The value starts at character 280 and crosses character 300.
+            return "x" * 280 + SECRET_VALUE + " y"
+
+    error = str(_port_error("CreateProvider", Long(), SECRET_VALUE))
+    assert SECRET_VALUE[:10] not in error and "***" in error
 
 
 # -- processes ---------------------------------------------------------------------------
@@ -553,3 +588,48 @@ def test_a_lost_stream_stops_the_children_left_behind(gateway):
     while _alive(child) and time.monotonic() < deadline:
         time.sleep(0.05)
     assert not _alive(child)
+
+
+def test_a_read_cancelled_by_a_timeout_keeps_the_process(gateway):
+    address, _ = gateway
+    adapter = _adapter(address)
+    status = adapter.provision_sandbox(_request())
+
+    async def run():
+        process = await adapter.open_process(
+            workspace_id=status.id, argv=["sh", "-c", 'read x; echo "got $x"']
+        )
+        with pytest.raises(TimeoutError):
+            await asyncio.wait_for(process.read(), 0.3)
+        await process.write(b"a\n")
+        return await _drain(process)
+
+    assert asyncio.run(run()) == (b"got a\n", b"", 0)
+
+
+def test_a_kill_from_another_task_leaves_the_exit_to_the_reader(gateway):
+    address, _ = gateway
+    adapter = _adapter(address)
+    status = adapter.provision_sandbox(_request())
+
+    async def run():
+        process = await adapter.open_process(
+            workspace_id=status.id, argv=["sh", "-c", "echo start; sleep 300"]
+        )
+        items = []
+        started = asyncio.Event()
+
+        async def reader():
+            while (item := await process.read()) is not None:
+                items.append(item)
+                started.set()
+
+        task = asyncio.create_task(reader())
+        await started.wait()
+        await process.kill()
+        await asyncio.wait_for(task, 10)
+        return items, process.exit_code
+
+    items, code = asyncio.run(run())
+    assert items[0].data == b"start\n"
+    assert items[-1].stream == "exit" and items[-1].exit_code == 143 == code

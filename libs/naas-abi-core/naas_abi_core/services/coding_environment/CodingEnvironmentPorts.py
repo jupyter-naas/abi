@@ -353,6 +353,11 @@ class ISandboxAdapter(ICodingEnvironmentAdapter, ISandboxProcessAdapter):
         name raises ``WorkspaceNameConflictError``."""
 
     @abstractmethod
+    def find_sandbox(self, request: SandboxRequest) -> WorkspaceStatus | None:
+        """The sandbox that ``provision_sandbox(request)`` would make, when it
+        exists: the same owner, ABI workspace and name. None otherwise."""
+
+    @abstractmethod
     def grant_credential(
         self,
         *,

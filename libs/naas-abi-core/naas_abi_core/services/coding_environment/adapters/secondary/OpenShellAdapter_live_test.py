@@ -237,7 +237,7 @@ def test_live_sandbox_clone_grant_egress_processes_and_delete() -> None:
     )
     as_alice = h.context(actor="api", on_behalf_of=alice)  # Nexus, for alice
     suffix = str(int(time.time()))[-6:]
-    username = f"t1051-alice-{suffix}"
+    username = f"ose-live-alice-{suffix}"
     with use_call_context(as_alice):
         source_control.ensure_user(email=f"{username}@example.com", username=username)
     forge.ensure_repo(owner=username, name="proj", private=True, auto_init=True)
