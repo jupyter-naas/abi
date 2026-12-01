@@ -1,4 +1,5 @@
 /** The datasets dashboard's figures: filters, groups, totals and how they read. */
+import { formatUpdated } from './dataset-table-model';
 import type { DatasetInfo, DatasetsFilters } from './datasets-types';
 
 /** The tables kept by the namespace picker (none picked: every namespace) and the search
@@ -97,12 +98,22 @@ export function namespaceSubtitle(tables: DatasetInfo[]): string {
   return rows === null ? plural(tables.length, 'table') : `${plural(tables.length, 'table')} · ${plural(rows, 'row')}`;
 }
 
-/** "12,480 rows · 6 cols" (a table card's subtitle); rows unknown: "6 cols". */
-export function tableSubtitle(table: DatasetInfo): string {
-  const cols = plural(table.columns.length, 'col');
+/**
+ * "12,480 rows · 6 cols · updated 2 h ago" (a table card's subtitle); what is unknown is left
+ * out ("6 cols"). An old change reads as its date, in `timeZone` (the organization's).
+ */
+export function tableSubtitle(table: DatasetInfo, now: number = Date.now(), timeZone?: string): string {
+  const parts: string[] = [];
   const rows = known(table.rows);
-  return rows === null ? cols : `${plural(rows, 'row')} · ${cols}`;
+  if (rows !== null) parts.push(plural(rows, 'row'));
+  parts.push(plural(table.columns.length, 'col'));
+  const updated = formatUpdated(table.updated_at, now, timeZone);
+  if (updated !== '—') parts.push(`updated ${updated}`);
+  return parts.join(' · ');
 }
+
+/** The Volume figure's caveat (the KPI strip and the table page). */
+export const VOLUME_NOTE = "Rows held in the catalog before their first flush aren't counted";
 
 /** The active filters in words, e.g. ["2 namespaces", "'invoice'"]; empty when none is. */
 export function filterParts(filters: DatasetsFilters): string[] {

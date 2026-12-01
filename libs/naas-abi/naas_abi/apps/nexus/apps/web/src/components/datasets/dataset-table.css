@@ -162,3 +162,51 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+/* History: the snapshots that changed the table, newest first. */
+.dataset-history {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border: 1px solid var(--border-hex);
+}
+
+.dataset-history-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border-top: 1px solid var(--border-hex);
+}
+
+.dataset-history-row:first-child {
+  border-top: 0;
+}
+
+.dataset-history-row[data-current] {
+  background: var(--muted-hex, rgba(127, 127, 127, 0.08));
+}
+
+.dataset-history-id {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 13px;
+}
+
+.dataset-history-date {
+  font-size: var(--font-size-xs, 12px);
+  color: var(--muted-foreground-hex);
+}
+
+.dataset-history-open {
+  margin-left: auto;
+}
+
+.dataset-table-updated {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}

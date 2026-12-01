@@ -2,10 +2,11 @@
 
 import { Folder, HardDrive, Rows3, Table2 } from 'lucide-react';
 import { KpiCard } from '@/components/ui/kpi-card';
-import { formatMo, formatRows, type DatasetsTotals } from './datasets-model';
+import { VOLUME_NOTE, formatMo, formatRows, type DatasetsTotals } from './datasets-model';
 import './datasets.css';
 
-/** Namespaces · Tables · Rows · Volume over the tables given (the filtered ones). */
+/** Namespaces · Tables · Rows · Volume over the tables given (the filtered ones). Volume is in
+ *  decimal Mo, from `size_bytes`; its hint says what it leaves out (`VOLUME_NOTE`). */
 export function DatasetsKpis({ totals }: { totals: DatasetsTotals }) {
   return (
     <div className="datasets-kpis" aria-label="Datasets figures">
@@ -21,7 +22,17 @@ export function DatasetsKpis({ totals }: { totals: DatasetsTotals }) {
         label="Volume"
         value={formatMo(totals.sizeBytes)}
         icon={HardDrive}
-        hint={totals.sizeBytes === null ? (totals.tables > 0 ? 'Not measured' : undefined) : totals.sizePartial ? 'Some tables not measured' : undefined}
+        hint={
+          <span data-volume-note="" title={VOLUME_NOTE}>
+            {totals.sizeBytes === null
+              ? totals.tables > 0
+                ? 'Not measured'
+                : VOLUME_NOTE
+              : totals.sizePartial
+                ? 'Some tables not measured'
+                : VOLUME_NOTE}
+          </span>
+        }
       />
     </div>
   );

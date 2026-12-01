@@ -31,7 +31,7 @@ import io
 import json
 import re
 from dataclasses import replace
-from datetime import date, datetime
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from typing import Any
 
@@ -48,6 +48,7 @@ from naas_abi.apps.nexus.apps.api.app.services.sysadmin.resources import (
     paginate,
     text_preview,
 )
+from naas_abi_core import logger
 from naas_abi_core.services.dataset.DatasetPort import (
     IDENTIFIER_PATTERN,
     ColumnSpec,
@@ -204,7 +205,11 @@ class DatasetResources:
         return int(result.rows[0]["n"]) if result.rows else 0
 
     @staticmethod
-    def _table_entry(info: DatasetInfo, attributes: dict[str, str] | None = None) -> ResourceEntry:
+    def _table_entry(
+        info: DatasetInfo,
+        attributes: dict[str, str] | None = None,
+        stats: Any = None,
+    ) -> ResourceEntry:
         facts = {"columns": str(len(info.columns))}
         if info.primary_key:
             facts["primary_key"] = ", ".join(info.primary_key)
@@ -213,13 +218,25 @@ class DatasetResources:
                 _partition(p.column, p.transform) for p in info.partitions
             )
         facts["summary"] = _names([c.name for c in info.columns], SUMMARY_COLUMNS)
+        updated = getattr(stats, "updated_at", None)
         return ResourceEntry(
             f"{info.namespace}/{info.name}",
             info.name,
             "item",
             TABLE_ACTIONS,
+            size=getattr(stats, "size_bytes", None),
+            modified=updated.astimezone(UTC).isoformat() if updated else None,
             attributes={**facts, **(attributes or {})},
         )
+
+    def _page_stats(self, namespace: str) -> dict[str, Any]:
+        """Each table's last change and size (``DatasetStats``) by name, best effort:
+        a backend without stats or a failure gives none and the listing answers."""
+        try:
+            return {s.name: s for s in self._datasets.stats(namespace=namespace)}
+        except Exception as exc:  # noqa: BLE001 - optional figures, never fail the list
+            logger.debug(f"datasets: no stats for {namespace} ({type(exc).__name__})")
+            return {}
 
     def _page_counts(self, namespace: str, infos: list[DatasetInfo]) -> dict[str, int] | None:
         """Rows per table of one page in a single query, or None when it fails."""
@@ -266,9 +283,12 @@ class DatasetResources:
         page = paginate(parent, stubs, cursor, limit)
         shown = [by_name[e.name] for e in page.entries]
         counts = self._page_counts(parent, shown)
+        stats = self._page_stats(parent)
         tables_shown = tuple(
             self._table_entry(
-                i, {"rows": str(counts.get(i.name, 0))} if counts is not None else None
+                i,
+                {"rows": str(counts.get(i.name, 0))} if counts is not None else None,
+                stats.get(i.name),
             )
             for i in shown
         )

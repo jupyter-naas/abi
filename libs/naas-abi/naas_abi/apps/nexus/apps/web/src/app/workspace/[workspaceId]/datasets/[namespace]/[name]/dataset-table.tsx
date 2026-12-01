@@ -2,13 +2,16 @@
 
 /**
  * A table of the workspace's datasets: the shared table page (`components/datasets`) over
- * the workspace's datasets API. Its row count (and size, updated) come from the store's
- * list, which the workspace's `describe` does not give.
+ * the workspace's datasets API. Its size and last change come from the store's list too (the
+ * history's last snapshot when the list has none); History and the freshness badge are #1687.
  */
 import { useEffect, useMemo } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import { Header } from '@/components/shell/header';
-import { DatasetTablePage } from '@/components/datasets/dataset-table-page';
+import { DatasetTablePage, type DatasetTablePageProps } from '@/components/datasets/dataset-table-page';
+import { useHistoryTab } from '@/components/datasets/dataset-history';
+import { useNamespaceJobs } from '@/components/datasets/use-namespace-jobs';
+import type { DatasetsApi } from '@/components/datasets/datasets-api';
 import { datasetsApiFor, useDatasetsStore } from '@/stores/datasets';
 import { useWorkspaceStore } from '@/stores/workspace';
 import { DatasetsMenuBar } from '../../components/datasets-menu-bar';
@@ -48,8 +51,9 @@ export default function DatasetTable() {
       </div>
       <div className="datasets-body">
         {api && namespace && name ? (
-          <DatasetTablePage
+          <WorkspaceTablePage
             api={api}
+            workspaceId={workspaceId}
             namespace={namespace}
             name={name}
             listed={listed}
@@ -59,5 +63,32 @@ export default function DatasetTable() {
         ) : null}
       </div>
     </div>
+  );
+}
+
+/** The table page with its History tab and its module's schedule (freshness). */
+function WorkspaceTablePage({
+  api,
+  workspaceId,
+  ...props
+}: Omit<DatasetTablePageProps, 'api' | 'extraTabs' | 'stats' | 'scheduleIntervals'> & {
+  api: DatasetsApi;
+  workspaceId: string | null;
+}) {
+  const history = useHistoryTab(api, props.namespace, props.name);
+  const { lineageFor } = useNamespaceJobs({ scope: 'workspace', workspaceId });
+  const extraTabs = useMemo(() => (history.tab ? [history.tab] : []), [history.tab]);
+  const stats = useMemo(
+    () => (!props.listed?.updated_at && history.updatedAt ? { updatedAt: history.updatedAt } : undefined),
+    [props.listed?.updated_at, history.updatedAt],
+  );
+  return (
+    <DatasetTablePage
+      api={api}
+      {...props}
+      extraTabs={extraTabs}
+      stats={stats}
+      scheduleIntervals={lineageFor(props.namespace).intervalsMs}
+    />
   );
 }

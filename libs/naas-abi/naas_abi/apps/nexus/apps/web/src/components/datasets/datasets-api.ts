@@ -8,7 +8,7 @@
 import { authFetch } from '@/stores/auth';
 import { createDataApi, type DataApi, type Fetch, type Result } from '@/app/settings/system/data/data-api';
 import type { ResourceDetail, ResourceEntry, ResourcePage } from '@/app/settings/system/data/data-types';
-import type { DatasetInfo, DatasetPartition, DatasetQueryResult, DatasetsScope } from './datasets-types';
+import type { DatasetInfo, DatasetPartition, DatasetQueryResult, DatasetSnapshot, DatasetsScope } from './datasets-types';
 
 export interface PreviewOptions {
   limit?: number;
@@ -29,6 +29,8 @@ export interface DatasetsApi {
   preview(namespace: string, name: string, options?: PreviewOptions, signal?: AbortSignal): Promise<DatasetQueryResult>;
   /** Read-only SQL in a namespace. */
   query(namespace: string, sql: string, options?: QueryOptions): Promise<DatasetQueryResult>;
+  /** The snapshots that changed the table, oldest first (501: this scope has none). */
+  history(namespace: string, name: string, signal?: AbortSignal): Promise<DatasetSnapshot[]>;
 }
 
 export class DatasetsApiError extends Error {
@@ -74,6 +76,8 @@ export function createWorkspaceDatasetsApi(workspaceId: string, fetcher: Fetch =
         { limit: String(options.limit ?? 100), ...snapshot(options.snapshotId) },
         signal,
       ),
+    history: async (namespace, name, signal) =>
+      (await get<{ snapshots?: DatasetSnapshot[] }>(`/${seg(namespace)}/${seg(name)}/history`, {}, signal)).snapshots ?? [],
     query: async (namespace, sql, options = {}) => {
       const response = await fetcher(`/api/datasets/${seg(namespace)}/query`, {
         method: 'POST',
@@ -143,6 +147,9 @@ export function tableFromEntry(namespace: string, entry: ResourceEntry): Dataset
     snapshot_id: 0,
     location: '',
     rows: rows === null || Number.isNaN(rows) ? null : rows,
+    // The listing's size and modified are the table's live bytes and last change.
+    size_bytes: typeof entry.size === 'number' ? entry.size : null,
+    updated_at: entry.modified ?? null,
   };
 }
 
@@ -201,6 +208,10 @@ export function createPlatformDatasetsApi(api: DataApi = createDataApi()): Datas
     },
     query: async () => {
       throw new DatasetsApiError('Free SQL runs in a workspace: open Datasets there.', 501);
+    },
+    // The resources API keeps no snapshots: the table page hides History here.
+    history: async () => {
+      throw new DatasetsApiError('The history of a table shows in a workspace.', 501);
     },
   };
 }

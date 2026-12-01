@@ -16,6 +16,7 @@ import { Button } from '@/components/ui/button';
 import { Notice } from '@/components/ui/notice';
 import { PageHeader } from '@/components/ui/page-header';
 import { Loading } from '@/components/ui/spinner';
+import { useNow } from '@/app/settings/system/data/data-ui';
 import { NamespaceCard, TableCard } from './dataset-cards';
 import { DatasetsKpis } from './datasets-kpis';
 import { datasetsTotals, filterDatasets, filterParts, groupByNamespace } from './datasets-model';
@@ -78,6 +79,8 @@ export function DatasetsDashboard({
     [tables, namespace, filters.namespaces, filters.query],
   );
   const totals = useMemo(() => datasetsTotals(shown), [shown]);
+  // "updated … ago" on the table cards stays true while the page is open.
+  const now = useNow(60_000);
   const groups = useMemo(() => groupByNamespace(shown), [shown]);
   const parts = filterParts(namespace ? { namespaces: [], query: filters.query } : filters);
   const filtered = parts.length > 0;
@@ -123,6 +126,7 @@ export function DatasetsDashboard({
             table={table}
             badges={tableBadges?.(table)}
             onOpen={() => onOpenTable(table)}
+            now={now}
           />
         ))}
       </div>

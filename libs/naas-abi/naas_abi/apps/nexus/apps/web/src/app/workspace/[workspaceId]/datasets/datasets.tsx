@@ -10,6 +10,8 @@ import { useEffect } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
 import { Header } from '@/components/shell/header';
 import { DatasetsDashboard } from '@/components/datasets/datasets-dashboard';
+import { useFreshnessBadges } from '@/components/datasets/use-freshness-badges';
+import { useNamespaceJobs } from '@/components/datasets/use-namespace-jobs';
 import { DatasetsMenuBar } from './components/datasets-menu-bar';
 import { useIsMobile } from '@/hooks/use-is-mobile';
 import { useDatasetsStore } from '@/stores/datasets';
@@ -35,6 +37,9 @@ export default function DatasetsCatalog() {
 
   // `/datasets/<namespace>`: that namespace's gallery alone.
   const { namespace } = parseDatasetsRoute(usePathname());
+  // The jobs behind the namespaces, read once for the page: Fresh / Stale badges.
+  const { lineageFor } = useNamespaceJobs({ scope: 'workspace', workspaceId: currentWorkspaceId });
+  const { namespaceBadges, tableBadges } = useFreshnessBadges(lineageFor);
 
   if (isMobile) return null;
 
@@ -54,6 +59,8 @@ export default function DatasetsCatalog() {
           onClearFilters={clearFilters}
           onOpenNamespace={(ns) => router.push(datasetsNamespacePath(currentWorkspaceId, ns))}
           onOpenTable={(table) => router.push(datasetsTablePath(currentWorkspaceId, table.namespace, table.name))}
+          namespaceBadges={namespaceBadges}
+          tableBadges={tableBadges}
         />
       </div>
     </div>

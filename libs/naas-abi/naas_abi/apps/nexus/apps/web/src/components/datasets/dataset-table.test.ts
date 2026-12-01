@@ -42,6 +42,7 @@ function fakeApi(overrides: Partial<DatasetsApi> = {}): DatasetsApi {
     describe: vi.fn(async () => INFO),
     preview: vi.fn(async () => result([{ id: 1, project: 'nexus' }, { id: 2, project: 'abi' }])),
     query: vi.fn(async () => result([{ id: 3, project: 'bob' }])),
+    history: vi.fn(async () => []),
     ...overrides,
   };
 }

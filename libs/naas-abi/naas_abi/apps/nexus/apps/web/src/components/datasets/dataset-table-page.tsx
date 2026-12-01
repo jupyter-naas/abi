@@ -25,6 +25,8 @@ import { DatasetSchemaList } from './dataset-schema';
 import { DatasetSqlEditor } from './dataset-sql-editor';
 import { CORE_TABS, resultGrid, tableStats, tabFromParams, withTab, type TableStats } from './dataset-table-model';
 import { DatasetTableStats } from './dataset-table-stats';
+import { freshness } from './dataset-freshness';
+import { useNow } from '@/app/settings/system/data/data-ui';
 import type { DatasetInfo, DatasetQueryResult } from './datasets-types';
 import './dataset-table.css';
 
@@ -70,6 +72,9 @@ export interface DatasetTablePageProps {
   actions?: ReactNode;
   /** More tabs, after Data · Schema · SQL, in the order given. */
   extraTabs?: DatasetTableTab[];
+  /** The schedule intervals (ms) of the jobs of the module that publishes the namespace
+   *  (`useNamespaceJobs`): Updated shows Fresh or Stale by them; none, no badge. */
+  scheduleIntervals?: readonly number[] | null;
 }
 
 function snapshotFrom(params: URLSearchParams): number | null {
@@ -132,6 +137,7 @@ export function DatasetTablePage({
   onOpenNamespace,
   actions,
   extraTabs = [],
+  scheduleIntervals = null,
 }: DatasetTablePageProps) {
   const router = useRouter();
   const pathname = usePathname();
@@ -205,6 +211,8 @@ export function DatasetTablePage({
   }, [api, namespace, name, snapshotId]);
 
   const stats = useMemo(() => ({ ...tableStats(info, listed), ...knownStats }), [info, listed, knownStats]);
+  const now = useNow(60_000);
+  const fresh = freshness(stats.updatedAt, scheduleIntervals, now);
   const context: DatasetTableContext = { api, namespace, name, info, stats, snapshotId, openTab, openSnapshot };
 
   const header = (
@@ -290,7 +298,7 @@ export function DatasetTablePage({
     <div className="dataset-table" data-scope={api.scope}>
       {header}
       {describeError ? <Notice tone="error">{describeError.message}</Notice> : null}
-      <DatasetTableStats stats={stats} />
+      <DatasetTableStats stats={stats} now={now} freshness={fresh} intervals={scheduleIntervals ?? undefined} />
       <Tabs items={items} value={tab} onChange={openTab} label="Table views" />
       <div className="dataset-table-panel" role="tabpanel" aria-label={String(tab)}>
         {panel}

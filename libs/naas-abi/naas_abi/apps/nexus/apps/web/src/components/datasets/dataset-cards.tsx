@@ -4,6 +4,8 @@ import type { KeyboardEvent, ReactNode } from 'react';
 import { Folder, KeyRound, Layers, Table2 } from 'lucide-react';
 import { DataCard } from '@/components/data-card';
 import { Badge } from '@/components/ui/badge';
+import { useOrgTimeZone } from '@/app/settings/system/orchestrations/time-zone';
+import { formatAbsolute } from './dataset-table-model';
 import { namespaceSubtitle, tableChips, tableSubtitle } from './datasets-model';
 import type { DatasetInfo, DatasetPartition } from './datasets-types';
 import './datasets.css';
@@ -86,18 +88,24 @@ export function NamespaceCard({
 }
 
 /**
- * A table: Table2, its name, "X rows · N cols", its key and partition badges and any others
+ * A table: Table2, its name, "X rows · N cols · updated 2 h ago" (the date in the
+ * organization's timezone in its tooltip), its key and partition badges and any others
  * (`badges`: freshness, #1687). A click opens the table's page.
  */
 export function TableCard({
   table,
   badges,
   onOpen,
+  now,
 }: {
   table: DatasetInfo;
   badges?: ReactNode;
   onOpen?: () => void;
+  /** The time "updated … ago" is counted from; now by default. */
+  now?: number;
 }) {
+  const timeZone = useOrgTimeZone();
+  const updated = formatAbsolute(table.updated_at, timeZone);
   const key = table.primary_key.length > 0;
   const partitioned = table.partitions.length > 0;
   return (
@@ -128,7 +136,9 @@ export function TableCard({
       }
       {...opener(onOpen)}
     >
-      <p className="datasets-card-subtitle">{tableSubtitle(table)}</p>
+      <p className="datasets-card-subtitle" title={updated ? `Updated ${updated}` : undefined}>
+        {tableSubtitle(table, now, timeZone)}
+      </p>
     </DataCard>
   );
 }
