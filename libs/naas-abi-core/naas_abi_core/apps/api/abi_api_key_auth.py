@@ -13,7 +13,7 @@ from typing import NamedTuple
 from fastapi import HTTPException, status
 from fastapi.security.utils import get_authorization_scheme_param
 from starlette.middleware.base import BaseHTTPMiddleware
-from starlette.requests import Request
+from starlette.requests import HTTPConnection, Request
 from starlette.responses import JSONResponse, Response
 
 logger = logging.getLogger(__name__)
@@ -25,11 +25,13 @@ APP_HTML_TOKEN_COOKIE = "abi_app_html_token"
 APP_HTML_TOKEN_COOKIE_MAX_AGE = 8 * 60 * 60
 
 # Extra validators (e.g. Nexus JWT) registered at startup. Signature:
-# ``(token, request) -> bool``.
-_EXTRA_APP_HTML_TOKEN_VALIDATORS: list[Callable[[str, Request], bool]] = []
+# ``(token, connection) -> bool``: a request, or a WebSocket's handshake.
+_EXTRA_APP_HTML_TOKEN_VALIDATORS: list[Callable[[str, HTTPConnection], bool]] = []
 
 
-def register_app_html_token_validator(validator: Callable[[str, Request], bool]) -> None:
+def register_app_html_token_validator(
+    validator: Callable[[str, HTTPConnection], bool],
+) -> None:
     """Register an additional ``/app-html/`` token checker (Nexus JWT, etc.)."""
     _EXTRA_APP_HTML_TOKEN_VALIDATORS.append(validator)
 
@@ -39,7 +41,7 @@ def clear_app_html_token_validators() -> None:
     _EXTRA_APP_HTML_TOKEN_VALIDATORS.clear()
 
 
-def routed_path(request: Request) -> str:
+def routed_path(request: HTTPConnection) -> str:
     """The path the router dispatches on (``scope["path"]``).
 
     Access checks decide on this, never on ``request.url``: the URL is rebuilt
@@ -47,7 +49,7 @@ def routed_path(request: Request) -> str:
     return str(request.scope.get("path") or "")
 
 
-def extract_abi_api_token(request: Request) -> str | None:
+def extract_abi_api_token(request: HTTPConnection) -> str | None:
     """Return bearer / ``?token=`` / scoped cookie credential (agent parity)."""
     authorization = request.headers.get("Authorization")
     if authorization:
@@ -122,11 +124,11 @@ class AppHtmlCheck(NamedTuple):
     stamp: bool
 
 
-def check_app_html_request(request: Request) -> AppHtmlCheck:
+def check_app_html_request(request: HTTPConnection) -> AppHtmlCheck:
     """Whether ``ABI_API_KEY`` matches or a registered validator accepts, and
     whether the credential is to be stamped into the cookie. The validators may
-    ask IAM: this runs once per request, and off the event loop when called from
-    the middleware."""
+    ask IAM: this runs once per request (or WebSocket handshake), and off the
+    event loop when called from the middleware."""
     token = extract_abi_api_token(request)
     if is_abi_api_token_valid(token):
         return AppHtmlCheck(token, True, False)

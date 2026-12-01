@@ -15,10 +15,10 @@ from naas_abi_core.apps.api.abi_api_key_auth import (
     routed_path,
 )
 from naas_abi_core.engine.nats_auth import APP_AUDIENCE, GRANT_KEY_PREFIX
-from starlette.requests import Request
+from starlette.requests import HTTPConnection
 
 
-def validate_app_html_jwt(token: str, request: Request) -> bool:
+def validate_app_html_jwt(token: str, request: HTTPConnection) -> bool:
     """Accept a link (an ``abi:delegated:app`` grant) that opens the requested
     path. Name kept: it validates what a request to ``/app-html/`` presents. A
     session is no credential here: the page's own link is, which the web app

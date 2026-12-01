@@ -488,3 +488,220 @@ def test_an_unknown_app_is_not_looked_up_again_for_5_seconds():
         assert answer.body == b"ok"
 
     asyncio.run(scenario())
+
+
+# -- WebSockets (open_socket) ------------------------------------------------------
+
+
+def _socket_directory(broker, open_socket, instances=("i-1",)):
+    from naas_abi_sdk.transport import Transport
+
+    transport = Transport(broker, "nexus-token")
+    directory = DiscoveryRemoteAppDirectory(
+        lambda: (
+            FakeDiscovery([_instance("acme.research", i, CONSOLE) for i in instances]),
+            transport,
+            transport,
+            "acme",
+        ),
+        open_socket=open_socket,
+    )
+    return directory, transport
+
+
+def _socket_request():
+    from naas_abi.apps.nexus.apps.api.app.services.apps.remote.port import SocketRequest
+
+    return SocketRequest(
+        path="/ws",
+        query="a=1",
+        headers=(("user-agent", "browser"),),
+        subprotocols=("v1", "v2"),
+        user_id="u-1",
+        workspace_id="ws-1",
+        container="abi:nexus:workspace/ws-1",
+        root_path="/app-remote/g/acme.research/console",
+    )
+
+
+@nats_server
+def test_a_socket_opens_on_a_ready_instance_and_relays_both_ways(broker):
+    """The module's side is played here: it pulls the browser's frames from the
+    inbox the open names, and holds the app's frames on its own."""
+    from naas_abi.apps.nexus.apps.api.app.services.apps.remote.port import SocketMessage
+    from naas_abi_sdk.app_frames import FrameReader, FrameSource
+
+    module: dict = {}
+
+    async def open_socket(transport, project, instance_id, request, *, service_account=""):
+        nc = await transport.connect()
+        module["request"], module["instance"] = request, (service_account, instance_id)
+        module["out"] = out = FrameSource(nc)
+        await out.start()
+        module["frames"] = FrameReader(nc, request.frames_inbox)
+        return pb.WebSocketAccepted(
+            accepted=True,
+            subprotocol="v2",
+            headers=[pb.Header(name="x-app", value="1")],
+            frames_inbox=out.inbox,
+        )
+
+    async def scenario():
+        directory, transport = _socket_directory(broker, open_socket)
+        try:
+            socket = await directory.open_socket("acme.research", "console", _socket_request())
+            sent = module["request"]
+            assert (sent.app, sent.path, sent.query, sent.root_path) == (
+                "console",
+                "/ws",
+                "a=1",
+                "/app-remote/g/acme.research/console",
+            )
+            assert (sent.user_id, sent.workspace_id, list(sent.subprotocols)) == (
+                "u-1",
+                "ws-1",
+                ["v1", "v2"],
+            )
+            assert sent.context.container == "abi:nexus:workspace/ws-1"
+            assert [(h.name, h.value) for h in sent.headers] == [("user-agent", "browser")]
+            assert (socket.subprotocol, socket.headers) == ("v2", (("x-app", "1"),))
+            await socket.send(SocketMessage(b"from the browser", text=True))
+            got = await module["frames"].receive()
+            assert (got.text, got.data) == (True, b"from the browser")
+            await module["out"].send(b"\x01\x02")
+            back = await socket.receive()
+            assert (back.text, back.data) == (False, b"\x01\x02")
+            await socket.close(4001, "tab closed")
+            end = await module["frames"].receive()
+            assert (end.closed, end.code, end.reason) == (True, 4001, "tab closed")
+            await asyncio.wait_for(module["out"].gone.wait(), 2)  # Nexus stopped pulling
+        finally:
+            await module["frames"].stop()
+            await module["out"].stop()
+            await transport.close()
+
+    asyncio.run(scenario())
+
+
+@nats_server
+@pytest.mark.parametrize(
+    "failure",
+    [
+        RPCError("MODULE_UNAVAILABLE", "Too many open sockets"),
+        RPCError("LEASE_EXPIRED", "x"),
+        RPCError("UNAVAILABLE", "x"),
+        NoRespondersError(),
+    ],
+)
+def test_a_socket_an_instance_refuses_before_its_app_ran_opens_elsewhere(broker, failure):
+    from naas_abi_sdk.app_frames import FrameSource
+
+    calls: list = []
+    sources: list = []
+
+    async def open_socket(transport, project, instance_id, request, *, service_account=""):
+        calls.append((instance_id, request.frames_inbox))
+        if len(calls) == 1:
+            raise failure
+        out = FrameSource(await transport.connect())
+        await out.start()
+        sources.append(out)
+        return pb.WebSocketAccepted(accepted=True, frames_inbox=out.inbox)
+
+    async def scenario():
+        directory, transport = _socket_directory(broker, open_socket, ("i-1", "i-2"))
+        try:
+            socket = await directory.open_socket("acme.research", "console", _socket_request())
+            assert {calls[0][0], calls[1][0]} == {"i-1", "i-2"}
+            assert calls[0][1] == calls[1][1]  # the same browser frames, still unread
+            await socket.close(1000)
+        finally:
+            for source in sources:
+                await source.stop()
+            await transport.close()
+
+    asyncio.run(scenario())
+
+
+@nats_server
+@pytest.mark.parametrize(
+    ("failure", "status"),
+    [
+        (RPCError("APP_ERROR", "App failed"), 502),
+        (RPCError("PERMISSION_DENIED", "x"), 502),
+        (RPCError("DEADLINE_EXCEEDED", "x"), 504),
+        (TimeoutError(), 504),
+        (RPCError("MODULE_UNAVAILABLE", "x"), 503),  # on both instances
+        (NoRespondersError(), 503),  # a module whose SDK has no WebSocket support
+    ],
+)
+def test_a_socket_no_instance_takes_is_an_http_status(broker, failure, status):
+    inboxes: list = []
+
+    async def open_socket(transport, project, instance_id, request, *, service_account=""):
+        inboxes.append(request.frames_inbox)
+        raise failure
+
+    async def scenario():
+        directory, transport = _socket_directory(broker, open_socket, ("i-1", "i-2"))
+        try:
+            with pytest.raises(RemoteAppUnavailable) as raised:
+                await directory.open_socket("acme.research", "console", _socket_request())
+            assert raised.value.status == status
+            # The browser's frames are not held any longer.
+            nc = await transport.connect()
+            with pytest.raises(NoRespondersError):
+                await nc.request(inboxes[0], pb.FramePull().SerializeToString(), timeout=1)
+        finally:
+            await transport.close()
+
+    asyncio.run(scenario())
+
+
+@nats_server
+def test_a_socket_the_app_refuses_is_not_opened_elsewhere(broker):
+    from naas_abi.apps.nexus.apps.api.app.services.apps.remote.port import RemoteSocketRefused
+
+    calls: list = []
+
+    async def open_socket(transport, project, instance_id, request, *, service_account=""):
+        calls.append(instance_id)
+        return pb.WebSocketAccepted(close_code=4403, close_reason="not for you")
+
+    async def scenario():
+        directory, transport = _socket_directory(broker, open_socket, ("i-1", "i-2"))
+        try:
+            with pytest.raises(RemoteSocketRefused) as refused:
+                await directory.open_socket("acme.research", "console", _socket_request())
+            assert (refused.value.code, refused.value.reason) == (4403, "not for you")
+            assert len(calls) == 1
+        finally:
+            await transport.close()
+
+    asyncio.run(scenario())
+
+
+@nats_server
+def test_a_socket_whose_frames_inbox_is_not_a_stream_inbox_is_502(broker):
+    async def open_socket(transport, project, instance_id, request, *, service_account=""):
+        return pb.WebSocketAccepted(accepted=True, frames_inbox="abi.svc.secret.v1.get")
+
+    async def scenario():
+        directory, transport = _socket_directory(broker, open_socket)
+        try:
+            with pytest.raises(RemoteAppUnavailable) as raised:
+                await directory.open_socket("acme.research", "console", _socket_request())
+            assert raised.value.status == 502
+        finally:
+            await transport.close()
+
+    asyncio.run(scenario())
+
+
+def test_an_internal_modules_app_opens_no_socket_without_its_account():
+    directory = _directory(FakeDiscovery([_instance("idp", "i-1", CONSOLE)]), [], [])
+
+    with pytest.raises(RemoteAppUnavailable) as raised:
+        asyncio.run(directory.open_socket("idp", "console", _socket_request()))
+
+    assert raised.value.status == 404

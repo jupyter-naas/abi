@@ -5,13 +5,14 @@ choice of route."""
 from __future__ import annotations
 
 import pytest
-from fastapi import APIRouter, FastAPI
+from fastapi import APIRouter, FastAPI, WebSocket
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.testclient import TestClient
 from naas_abi_core.apps.api import abi_api_key_auth
 from naas_abi_core.apps.api.module_routes import mount_module_apis
 from starlette.responses import PlainTextResponse
 from starlette.routing import Route
+from starlette.websockets import WebSocketDisconnect
 
 KEY = "deployment-key"
 ORIGIN = "https://app.example.test"
@@ -60,6 +61,17 @@ class SelfChecking:
         app.add_api_route("/api/own/{name}", lambda name: {"own": name})
 
 
+class Terminal:
+    """Mounts a WebSocket route, as a module's ``api(app)`` may."""
+
+    def api(self, app: FastAPI) -> None:
+        @app.websocket("/api/terminal/ws")
+        async def terminal(websocket: WebSocket) -> None:
+            await websocket.accept()
+            await websocket.send_text("ready")
+            await websocket.close()
+
+
 @pytest.fixture
 def c(monkeypatch: pytest.MonkeyPatch) -> TestClient:
     monkeypatch.setenv("ABI_API_KEY", KEY)
@@ -71,7 +83,7 @@ def c(monkeypatch: pytest.MonkeyPatch) -> TestClient:
     def health() -> dict:
         return {"ok": True}
 
-    mount_module_apis(app, [Datasets(), Logos(), SelfChecking()])
+    mount_module_apis(app, [Datasets(), Logos(), SelfChecking(), Terminal()])
     return TestClient(app)
 
 
@@ -139,3 +151,19 @@ def test_a_registered_validator_vouches_for_module_routes(
     )
 
     assert response.status_code == 200
+
+
+def test_a_module_websocket_route_opens_with_a_token_and_closes_without(
+    c: TestClient,
+) -> None:
+    # A page sends ``?token=``: the app-html cookie is on /app-html/ only.
+    with c.websocket_connect(f"/api/terminal/ws?token={KEY}") as ws:
+        assert ws.receive_text() == "ready"
+
+    for path in ("/api/terminal/ws", "/api/terminal/ws?token=wrong"):
+        with (
+            pytest.raises(WebSocketDisconnect) as closed,
+            c.websocket_connect(path) as ws,
+        ):
+            ws.receive_text()
+        assert closed.value.code == 1008

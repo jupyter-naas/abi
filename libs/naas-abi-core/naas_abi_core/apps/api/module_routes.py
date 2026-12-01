@@ -27,7 +27,7 @@ from typing import Any
 from fastapi import FastAPI, status
 from naas_abi_core.apps.api.abi_api_key_auth import check_app_html_request
 from starlette.middleware import Middleware
-from starlette.requests import Request
+from starlette.requests import HTTPConnection
 from starlette.responses import JSONResponse
 from starlette.routing import BaseRoute, Match, Router
 from starlette.types import ASGIApp, Receive, Scope, Send
@@ -92,7 +92,8 @@ class ModuleRouteGuardMiddleware:
         if route is None or id(route) not in self._guarded:
             await self.app(scope, receive, send)
             return
-        check = await asyncio.to_thread(check_app_html_request, Request(scope))
+        # A WebSocket's handshake too: a Request takes an HTTP scope only.
+        check = await asyncio.to_thread(check_app_html_request, HTTPConnection(scope))
         if check.authorized:
             await self.app(scope, receive, send)
             return

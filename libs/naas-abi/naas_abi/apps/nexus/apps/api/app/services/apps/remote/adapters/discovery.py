@@ -23,11 +23,17 @@ from typing import Any
 from naas_abi.apps.nexus.apps.api.app.services.apps.remote.port import (
     DEFAULT_MAX_UPLOAD_BYTES,
     INTERNAL_MODULES,
+    MAX_SOCKET_MESSAGE_BYTES,
     AppRequest,
     AppResponse,
     RemoteApp,
     RemoteAppStreamFailed,
     RemoteAppUnavailable,
+    RemoteSocket,
+    RemoteSocketClosed,
+    RemoteSocketRefused,
+    SocketMessage,
+    SocketRequest,
 )
 
 _log = logging.getLogger(__name__)
@@ -97,12 +103,14 @@ class DiscoveryRemoteAppDirectory:
         clock: Callable[[], float] | None = None,
         call_app: Callable[..., Any] | None = None,
         refresh_seconds: float = REFRESH_SECONDS,
+        open_socket: Callable[..., Any] | None = None,
     ) -> None:
         """``client_factory`` returns (DiscoveryClient, Transport for requests,
         Transport for uploads, discovery project)."""
         self._factory = client_factory
         self._clock = clock
         self._call_app = call_app
+        self._open_socket = open_socket
         self._refresh_seconds = refresh_seconds
         self._clients: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, _Client] = (
             weakref.WeakKeyDictionary()
@@ -214,24 +222,8 @@ class DiscoveryRemoteAppDirectory:
         from naas_abi_proto.app.v1 import app_pb2 as pb
         from naas_abi_sdk.app_streams import BodySource
 
-        if module_id in INTERNAL_MODULES and service_account is None:
-            raise RemoteAppUnavailable(404, "App not published by a ready module")
         client = self._client()
-        key = (module_id, app)
-        snapshot = await self._snapshot(client)
-        candidates = self._bound(snapshot, module_id, app, service_account)
-        missed = client.misses.get(key)
-        if not candidates and (missed is None or self._now() - missed >= MISS_SECONDS):
-            # Just started? Read discovery again before answering 404.
-            snapshot = await self._snapshot(client, max_age=MISS_SNAPSHOT_SECONDS)
-            candidates = self._bound(snapshot, module_id, app, service_account)
-            if not candidates:
-                if len(client.misses) >= MAX_MISSES:
-                    client.misses.clear()
-                client.misses[key] = self._now()
-        if not candidates:
-            raise RemoteAppUnavailable(404, "App not published by a ready module")
-        client.misses.pop(key, None)
+        candidates = await self._candidates(client, module_id, app, service_account)
         message = pb.HttpRequest(
             app=app,
             method=request.method,
@@ -277,6 +269,109 @@ class DiscoveryRemoteAppDirectory:
                 await asyncio.gather(pump, return_exceptions=True)
             if source is not None:
                 await source.close()
+
+    async def _candidates(
+        self, client: _Client, module_id: str, app: str, service_account: str | None
+    ) -> list[tuple[str, str]]:
+        """The READY instances serving the app; RemoteAppUnavailable(404) for none."""
+        if module_id in INTERNAL_MODULES and service_account is None:
+            raise RemoteAppUnavailable(404, "App not published by a ready module")
+        key = (module_id, app)
+        snapshot = await self._snapshot(client)
+        candidates = self._bound(snapshot, module_id, app, service_account)
+        missed = client.misses.get(key)
+        if not candidates and (missed is None or self._now() - missed >= MISS_SECONDS):
+            # Just started? Read discovery again before answering 404.
+            snapshot = await self._snapshot(client, max_age=MISS_SNAPSHOT_SECONDS)
+            candidates = self._bound(snapshot, module_id, app, service_account)
+            if not candidates:
+                if len(client.misses) >= MAX_MISSES:
+                    client.misses.clear()
+                client.misses[key] = self._now()
+        if not candidates:
+            raise RemoteAppUnavailable(404, "App not published by a ready module")
+        client.misses.pop(key, None)
+        return candidates
+
+    async def open_socket(
+        self,
+        module_id: str,
+        app: str,
+        request: SocketRequest,
+        *,
+        service_account: str | None = None,
+    ) -> RemoteSocket:
+        """Open the socket on a READY instance; on another one when the first
+        refuses before its app ran (draining, full, gone, no WebSocket
+        support). The browser's frames wait in a source of this process, which
+        the module pulls once its app accepted."""
+        from naas_abi_proto.app.v1 import app_pb2 as pb
+        from naas_abi_sdk.app_frames import FrameSource
+        from naas_abi_sdk.messages import is_stream_inbox
+
+        client = self._client()
+        candidates = await self._candidates(client, module_id, app, service_account)
+        message = pb.WebSocketOpen(
+            app=app,
+            path=request.path,
+            query=request.query,
+            root_path=request.root_path or RemoteApp(module_id, app).root_path,
+            user_id=request.user_id,
+            workspace_id=request.workspace_id,
+            subprotocols=list(request.subprotocols),
+        )
+        message.context.container = request.container
+        for name, value in request.headers:
+            message.headers.add(name=name, value=value)
+        nc = await client.transport.connect()
+        source: Any = FrameSource(nc)
+        await source.start()
+        message.frames_inbox = source.inbox
+        random.shuffle(candidates)
+        last = "No ready instance answered"
+        try:
+            for instance in candidates[:2]:  # one retry, elsewhere
+                try:
+                    answer = await self._open(client, instance, message)
+                except _Retry as exc:
+                    last = exc.reason
+                    client.snapshot = None  # that instance is gone or going
+                    continue
+                if not answer.accepted:
+                    raise RemoteSocketRefused(answer.close_code or 1000, answer.close_reason)
+                if not is_stream_inbox(answer.frames_inbox):
+                    raise RemoteAppUnavailable(502, "The app answered with an invalid inbox")
+                socket = _NatsSocket(nc, source, answer)
+                source = None  # the socket holds it now
+                return socket
+            raise RemoteAppUnavailable(503, last)
+        finally:
+            if source is not None:
+                await source.stop()
+
+    async def _open(self, client: _Client, instance: tuple[str, str], message: Any) -> Any:
+        from naas_abi_sdk.app_host import open_socket
+        from naas_abi_sdk.transport import RPCError
+        from nats.errors import NoRespondersError
+
+        call = self._open_socket or open_socket
+        service_account, instance_id = instance
+        try:
+            return await call(
+                client.transport,
+                client.project,
+                instance_id,
+                message,
+                service_account=service_account,
+            )
+        except RPCError as exc:
+            if exc.code in _RETRY_ELSEWHERE:
+                raise _Retry(str(exc)) from exc
+            raise RemoteAppUnavailable(_STATUS.get(exc.code, 502), str(exc)) from exc
+        except NoRespondersError as exc:  # stopped, or its SDK has no WebSocket support
+            raise _Retry("The app takes no WebSocket") from exc
+        except TimeoutError as exc:
+            raise RemoteAppUnavailable(504, "The app did not answer in time") from exc
 
     @staticmethod
     def _bound(
@@ -435,3 +530,59 @@ class _Pulled:
         else:
             self.started = True
             await cancel_body(self.nc, self.inbox)
+
+
+# How long the module has to take the close of a socket the browser left.
+CLOSE_NOTICE_SECONDS = 2.0
+
+
+class _NatsSocket:
+    """An open WebSocket to a module's app: the browser's frames wait in
+    ``source`` for the module to pull them; the app's frames are pulled from
+    the module's inbox, a queue ahead of the browser (naas_abi_sdk.app_frames)."""
+
+    def __init__(self, nc: Any, source: Any, answer: Any) -> None:
+        from naas_abi_sdk.app_frames import FrameReader
+
+        self.subprotocol: str = answer.subprotocol
+        self.headers = tuple((h.name, h.value) for h in answer.headers)
+        self._source = source
+        # The module pulls from now on: its idle time starts here.
+        source.touch()
+        self._frames = FrameReader(
+            nc, answer.frames_inbox, max_message_bytes=MAX_SOCKET_MESSAGE_BYTES
+        )
+        self._frames.start()
+        self._closed = False
+
+    async def receive(self) -> SocketMessage:
+        message = await self._frames.receive()
+        return SocketMessage(
+            data=message.data,
+            text=message.text,
+            closed=message.closed,
+            code=message.code,
+            reason=message.reason,
+        )
+
+    async def send(self, message: SocketMessage) -> None:
+        from naas_abi_sdk.app_frames import PeerGone
+
+        try:
+            await self._source.send(message.data, text=message.text)
+        except PeerGone as exc:
+            raise RemoteSocketClosed() from exc
+
+    async def close(self, code: int, reason: str = "") -> None:
+        """The close goes first, then the pulls stop: the module reads why the
+        socket ended before it learns that Nexus stopped reading."""
+        if self._closed:
+            return
+        self._closed = True
+        self._source.send_close(code, reason)
+        await self._frames.stop()
+        with contextlib.suppress(TimeoutError):
+            await asyncio.wait_for(self._source.settled(), CLOSE_NOTICE_SECONDS)
+        if not self._source.done.is_set():
+            await self._source.stop()
+        # Else it lingers for a repeated pull, then stops by itself.
