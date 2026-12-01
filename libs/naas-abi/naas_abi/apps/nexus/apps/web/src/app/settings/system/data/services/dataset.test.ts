@@ -60,11 +60,11 @@ describe('datasets view', () => {
     const text = mounted.host.textContent ?? '';
 
     expect(mounted.host.querySelector('.data-dataset-stats')?.textContent).toContain('2');
-    const columns = [...mounted.host.querySelectorAll('.data-dataset-column')].map((c) => c.textContent);
+    const columns = [...mounted.host.querySelectorAll('.datasets-schema-column')].map((c) => c.textContent);
     expect(columns[0]).toContain('key');
     expect(columns[1]).toContain('by month');
-    expect(mounted.host.querySelectorAll('.grid-table tbody tr')).toHaveLength(2);
-    expect(mounted.host.querySelector('.grid-null')).not.toBeNull();
+    expect(mounted.host.querySelectorAll('.data-grid-table tbody tr')).toHaveLength(2);
+    expect(mounted.host.querySelector('.data-grid-null')).not.toBeNull();
     expect(text).toContain('SELECT * FROM "commits" LIMIT 100');
   });
 
