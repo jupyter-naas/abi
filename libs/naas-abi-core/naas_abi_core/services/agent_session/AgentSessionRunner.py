@@ -149,6 +149,7 @@ class _Live:
     text_timer: asyncio.TimerHandle | None = None
     stopping: bool = False  # the runner stops it: its exit is expected
     fenced: bool = False
+    recovering: bool = False  # one recovery only, whatever failed first
 
 
 def _core_version() -> str:
@@ -384,6 +385,8 @@ class AcpRunner:
         self._loop: asyncio.AbstractEventLoop | None = None
         self._thread: threading.Thread | None = None
         self._idle_task: Future[None] | None = None
+        # Agents that still open (``_open``): stop() closes them too.
+        self._opening: set[asyncio.Future[AgentConnection]] = set()
 
     # -- life of the runner ------------------------------------------------------
 
@@ -617,49 +620,41 @@ class AcpRunner:
         turn_id: str | None = None,
         **changes: Any,
     ) -> SessionEvent:
-        if live.fenced:
+        if live.fenced or live.session.state in FINAL_STATES:
+            # After a final status, nothing more is written for the session.
+            live.fenced = True
             raise _Fenced()
         if kind != EventKind.TEXT:
             self._flush_text(live)
         now = self.clock.now()
-        data = fit_event_data(data, self.settings.max_event_bytes)
-        for attempt in (1, 2):
-            event = SessionEvent(
-                session_id=live.session.id,
-                seq=live.session.last_seq + 1,
-                at=now,
-                turn_id=turn_id,
-                kind=kind,
-                data=data,
-            )
-            try:
-                self.store.append_event(event)
-                break
-            except StoreConflict as exc:
-                # Our own event, stored by a write whose session move failed,
-                # is skipped; another runner's fences this one.
-                if attempt == 2 or not self._caught_up(live):
-                    live.fenced = True
-                    raise _Fenced() from exc
+        event = SessionEvent(
+            session_id=live.session.id,
+            seq=live.session.last_seq + 1,
+            at=now,
+            turn_id=turn_id,
+            kind=kind,
+            data=fit_event_data(data, self.settings.max_event_bytes),
+        )
+        try:
+            self.store.append_event(event)
+        except StoreConflict as exc:
+            # Another writer's event at this seq fences this runner; only this
+            # very event, stored by an earlier attempt, is not a loss.
+            if not self._is_stored(event):
+                live.fenced = True
+                raise _Fenced() from exc
         self._save(
             live, last_seq=event.seq, updated_at=now, last_activity_at=now, **changes
         )
         self.publisher.publish(event)
         return event
 
-    def _caught_up(self, live: _Live) -> bool:
-        """After a refused event: True when the session is still this runner's
-        and ``live.session`` now stands at its newest stored event."""
-        current = self.store.get_session(live.session.id)
-        if current.runner != live.session.runner or (
-            current.state in FINAL_STATES and live.session.state not in FINAL_STATES
-        ):
-            return False  # another runner took it, or cleaned it
-        newest = self.store.newest_seq(
-            current.but(last_seq=max(current.last_seq, live.session.last_seq))
+    def _is_stored(self, event: SessionEvent) -> bool:
+        """Whether the store holds this very event at its seq."""
+        stored = self.store.read_events(
+            event.session_id, after_seq=event.seq - 1, limit=1
         )
-        live.session = live.session.but(last_seq=newest, version=current.version)
-        return True
+        return bool(stored) and stored[0] == event
 
     def _save(self, live: _Live, **changes: Any) -> None:
         session = live.session.but(**changes)
@@ -739,15 +734,23 @@ class AcpRunner:
 
     def _fail_soon(self, live: _Live, exc: BaseException) -> None:
         """An unexpected error outside the live session's tasks (the merge
-        timer, a callback of the agent): recover in a task of its own."""
+        timer, a callback of the agent): recover in a task of the live session,
+        which a close or an interruption cancels. One recovery only."""
         logger.exception(f"agent_session {live.session.id}: {exc}")
+        if live.stopping or live.recovering:
+            return
 
         async def recover() -> None:
             with use_call_context(live.context):
                 await self._recover(live, exc)
 
-        if not live.stopping:
-            asyncio.ensure_future(recover())
+        self._spawn(live, recover())
+
+    def _spawn(self, live: _Live, coro: Coroutine[Any, Any, Any]) -> None:
+        """A background task of the live session: ``_halt`` cancels it."""
+        task = asyncio.ensure_future(coro)
+        live.tasks.add(task)
+        task.add_done_callback(live.tasks.discard)
 
     def _flush_text(self, live: _Live) -> None:
         if live.text_timer is not None:
@@ -951,6 +954,19 @@ class AcpRunner:
             self._forget(live)  # closed meanwhile: nothing to start
             return False
         try:
+            # A turn or requests that an earlier failure left open end first.
+            left = session.current_turn_id
+            if left is not None:
+                self._end_turn(
+                    live,
+                    left,
+                    StopReason.INTERRUPTED,
+                    state=SessionState.STOPPED,
+                    detail="turn left open",
+                    runner=None,
+                )
+            elif session.open_requests:
+                self._close_requests(live, SERVICE_ACTOR)
             self._status(
                 live,
                 SessionState.STARTING,
@@ -1036,14 +1052,16 @@ class AcpRunner:
         except _Fenced:
             raise
         except Exception as exc:  # noqa: BLE001 - written as an error event
-            live.replaying = False
             await self._fail_bring_up(live, exc, load=load)
+            live.replaying = False  # the agent is stopped: nothing more comes
             return False
 
     async def _open(self, spec: LaunchSpec) -> AgentConnection:
         """``transport.open``, safe to cancel: an agent that starts after a
         cancel (a close, an interruption) is stopped when it is there."""
         opening = asyncio.ensure_future(self.transport.open(spec))
+        self._opening.add(opening)
+        opening.add_done_callback(self._opening.discard)
         try:
             return await asyncio.shield(opening)
         except asyncio.CancelledError:
@@ -1126,21 +1144,21 @@ class AcpRunner:
                 finally:
                     self._forget(live)
 
-        task = asyncio.ensure_future(watch())
-        live.tasks.add(task)
-        task.add_done_callback(live.tasks.discard)
+        self._spawn(live, watch())
 
     async def _stop_connection(self, live: _Live) -> None:
         live.stopping = True
         live.ready = False
         client, live.client = live.client, None
         connection, live.connection = live.connection, None
-        if client is not None:
-            with contextlib.suppress(Exception):
-                await client.close()
-        if connection is not None:
-            with contextlib.suppress(Exception):
-                await connection.close()
+        closing = [
+            asyncio.ensure_future(target.close())
+            for target in (client, connection)
+            if target is not None
+        ]
+        if closing:
+            # A cancel of the caller does not stop the closes (no process stays).
+            await asyncio.shield(asyncio.gather(*closing, return_exceptions=True))
 
     def _forget(self, live: _Live) -> None:
         """Drop a live session that has stopped (its writes are done)."""
@@ -1148,6 +1166,9 @@ class AcpRunner:
             live.stopping = True
             if self._lives.get(live.session.id) is live:
                 del self._lives[live.session.id]
+        if live.text_timer is not None:
+            live.text_timer.cancel()
+            live.text_timer = None
         live.up.set()
         live.down.set()
 
@@ -1167,6 +1188,9 @@ class AcpRunner:
         """An unexpected error in a background task: the turn ends with
         ``error``, the agent stops, and the session is ``stopped``, so nothing
         stays locked in ``running``."""
+        if live.recovering:
+            return
+        live.recovering = True
         try:
             await self._halt(live)  # its other tasks write nothing more
             if live.fenced:
@@ -1196,7 +1220,10 @@ class AcpRunner:
                     runner=None,
                     current_turn_id=None,
                 )
+        except _Fenced:
+            pass  # closed meanwhile, or another runner's now
         except Exception as again:  # noqa: BLE001 - the store may be down too
+            # The store keeps the turn open: the next bring-up ends it.
             logger.warning(f"agent_session {live.session.id}: recovery failed: {again}")
         finally:
             self._forget(live)
@@ -1341,6 +1368,17 @@ class AcpRunner:
             self._forget(live)
 
     async def _cancel(self, live: _Live, by: str) -> bool:
+        try:
+            return await self._cancel_turn(live, by)
+        except _Fenced:
+            await self._drop(live)
+            return False
+
+    async def _cancel_turn(self, live: _Live, by: str) -> bool:
+        if live.predecessor is not None:
+            # A new agent that waits for the old one: the old one writes its
+            # last events first, and this one reads the store after them.
+            await self._settle(live)
         turn_id = live.turn_id
         if turn_id is None or live.stopping:
             return False
@@ -1384,6 +1422,14 @@ class AcpRunner:
         live.session = self._fresh(live.session.id)
 
     async def _close(self, session: Session, by: str) -> Session:
+        try:
+            return await self._close_session(session, by)
+        except _Fenced:
+            raise SessionClosedError(
+                f"Session {session.id} is closed, or held by another engine"
+            ) from None
+
+    async def _close_session(self, session: Session, by: str) -> Session:
         with self._lock:
             live = self._lives.get(session.id)
         if live is None:
@@ -1467,6 +1513,15 @@ class AcpRunner:
         with self._lock:
             lives = list(self._lives.values())
         await asyncio.gather(*(self._interrupt(live, detail) for live in lives))
+        # An agent that still opens has no live session to stop it: stop it here.
+        for opening in list(self._opening):
+            try:
+                connection = await asyncio.wait_for(
+                    asyncio.shield(opening), CLOSE_TIMEOUT
+                )
+                await connection.close()
+            except Exception as exc:  # noqa: BLE001 - shutdown goes on
+                logger.warning(f"agent_session: an opening agent did not stop: {exc}")
 
     async def _adopt_leftovers(self) -> None:
         """Sessions in a live state that no live runner holds (a crashed engine,
@@ -1476,9 +1531,12 @@ class AcpRunner:
             if session.runner == self.instance_id:
                 continue
             try:
-                newest = self.store.newest_seq(session)
+                # Claim it first: the runner it names, if it still runs, is
+                # fenced at its next write, before this one writes events.
+                claimed = self.store.put_session(session.but(runner=self.instance_id))
+                newest = self.store.newest_seq(claimed)
                 live = _Live(
-                    session=session.but(last_seq=newest), context=_current_context()
+                    session=claimed.but(last_seq=newest), context=_current_context()
                 )
                 live.turn_id = live.active_turn = session.current_turn_id
                 final = self._without_agent(live)

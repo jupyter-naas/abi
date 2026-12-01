@@ -37,6 +37,7 @@ from naas_abi_core.services.agent_session.tests.support import (
     events,
     kinds,
     of_kind,
+    turn_ended,
     wait_for,
     wait_state,
     wait_turn_end,
@@ -372,3 +373,164 @@ def test_a_runner_that_stops_with_the_store_down_holds_nothing_after(make):
     )
     turn = service.prompt(session.id, "mode")
     assert wait_turn_end(service, session.id, turn).data["stop_reason"] == "end_turn"
+
+
+# Review round 2 ------------------------------------------------------------------------
+
+
+def statuses(service, session_id: str) -> list[str | None]:
+    return [e.data.get("state") for e in of_kind(service, session_id, EventKind.STATUS)]
+
+
+def test_a_close_during_an_idle_stop_stays_closed(make, tmp_path):
+    clock = FakeClock()
+    service = make(
+        transport=SlowTransport(tmp_path / "agents", close_delay=0.6),
+        clock=clock,
+        settings=RunnerSettings(idle_check_seconds=0, idle_stop_seconds=60),
+    )
+    session = service.start(workspace_id="ws-1", profile_id="fake")
+    wait_state(service, session.id, "idle")
+    clock.advance(61)
+    stopping = threading.Thread(target=service.runner.check_idle)
+    stopping.start()
+    wait_for(lambda: service.runner._lives[session.id].stopping)
+    assert service.close(session.id).state == SessionState.CLOSED
+    stopping.join(5)
+    assert service.store.get_session(session.id).state == SessionState.CLOSED
+    assert statuses(service, session.id)[-1] == "closed"  # nothing after it
+    assert_numbered(service, session.id)
+
+
+def test_a_close_during_a_recovery_stays_closed(make, tmp_path):
+    store = FlakyStore()
+    service = make(
+        store=store, transport=SlowTransport(tmp_path / "agents", close_delay=0.6)
+    )
+    session = service.start(workspace_id="ws-1", profile_id="fake")
+    wait_state(service, session.id, "idle")
+    store.fail_append = lambda e: e.kind == EventKind.TOOL_CALL  # in a callback
+    service.prompt(session.id, "tool wait")
+    wait_for(lambda: store.fail_append is None, what="the failed tool_call")
+    time.sleep(0.15)  # the recovery stops the agent (a slow close)
+    assert service.close(session.id).state == SessionState.CLOSED
+    time.sleep(1.2)
+    assert service.store.get_session(session.id).state == SessionState.CLOSED
+    assert statuses(service, session.id)[-1] == "closed"
+    assert_numbered(service, session.id)
+
+
+def test_two_failures_give_one_recovery(make):
+    store = FlakyStore()
+    service = make(store=store)
+    session = service.start(workspace_id="ws-1", profile_id="fake")
+    wait_state(service, session.id, "idle")
+    # The text merge's flush fails, then a tool call in the same turn.
+    failures = {"n": 0}
+
+    def fail(event):
+        if event.kind in (EventKind.TEXT, EventKind.TOOL_CALL) and failures["n"] < 2:
+            failures["n"] += 1
+            store.fail_append = fail  # FlakyStore clears it: fail twice
+            return True
+        return False
+
+    store.fail_append = fail
+    turn = service.prompt(session.id, "text tool wait")
+    wait_turn_end(service, session.id, turn)
+    wait_state(service, session.id, "stopped")
+    time.sleep(0.3)
+    errors = [
+        e
+        for e in of_kind(service, session.id, EventKind.ERROR)
+        if e.data["code"] == "internal_error"
+    ]
+    assert len(errors) == 1
+    assert statuses(service, session.id).count("stopped") == 1
+    assert_numbered(service, session.id)
+
+
+def test_a_turn_left_open_by_a_store_outage_ends_at_the_next_start(make):
+    store = FlakyStore()
+    service = make(store=store)
+    session = service.start(workspace_id="ws-1", profile_id="fake")
+    wait_state(service, session.id, "idle")
+    first = service.prompt(session.id, "wait")
+    wait_state(service, session.id, "running")
+    store.down = True
+    service.cancel(session.id)  # its end and its recovery cannot be written
+    wait_for(lambda: not service.runner._lives, what="the live session to go")
+    store.down = False
+    assert service.get(session.id).current_turn_id == first
+    second = service.prompt(session.id, "text")
+    wait_turn_end(service, session.id, second)
+    ended = turn_ended(service, session.id, first)
+    assert ended is not None and ended.data["stop_reason"] == "interrupted"
+    starts = [e.seq for e in of_kind(service, session.id, EventKind.TURN_START)]
+    assert ended.seq < starts[-1]  # the old turn ends before the new one starts
+    assert_numbered(service, session.id)
+
+
+def test_a_stream_gets_the_final_events_written_while_it_reads(make):
+    service = make(stream_poll_seconds=0.05)
+    session = service.start(workspace_id="ws-1", profile_id="fake")
+    wait_state(service, session.id, "idle")
+    last = service.get(session.id).last_seq
+    original = service.store.read_events
+    armed = {"on": True}
+
+    def read_events(session_id, after_seq=0, limit=100):
+        found = original(session_id, after_seq=after_seq, limit=limit)
+        if armed["on"] and after_seq >= last and not found:
+            armed["on"] = False
+            service.close(session.id)  # between the empty read and the state check
+        return found
+
+    service.store.read_events = read_events
+    with service.stream(session.id, after_seq=last) as stream:
+        seen = [e.data.get("state") for e in stream]
+    assert seen and seen[-1] == "closed"
+
+
+def test_a_cancel_through_a_new_agent_waits_for_the_old_one(make, tmp_path):
+    clock = FakeClock()
+    service = make(
+        transport=SlowTransport(tmp_path / "agents", close_delay=0.5),
+        clock=clock,
+        settings=RunnerSettings(idle_check_seconds=0, idle_stop_seconds=60),
+    )
+    session = service.start(workspace_id="ws-1", profile_id="fake")
+    wait_state(service, session.id, "idle")
+    clock.advance(61)
+    stopping = threading.Thread(target=service.runner.check_idle)
+    stopping.start()
+    wait_for(lambda: service.runner._lives[session.id].stopping)
+    turn = service.prompt(session.id, "text")  # a new agent, waiting
+    assert service.cancel(session.id) is True  # no _Fenced, no error
+    stopping.join(5)
+    assert turn_of(service, session.id, turn) == [
+        "turn_start",
+        "user_message",
+        "turn_end",
+    ]
+    details = [e.data["detail"] for e in of_kind(service, session.id, EventKind.STATUS)]
+    # The old agent's last status comes before the cancelled turn.
+    assert details.index("idle") < [
+        e.turn_id for e in events(service, session.id)
+    ].index(turn)
+    wait_state(service, session.id, "idle")
+    assert_numbered(service, session.id)
+
+
+def test_stop_closes_an_agent_that_still_opens(make, tmp_path):
+    transport = SlowTransport(tmp_path / "agents", open_delay=0.5)
+    service = make(transport=transport)
+    session = service.start(workspace_id="ws-1", profile_id="fake")
+    time.sleep(0.05)
+    service.stop_runner()
+    wait_for(lambda: transport.inner.connections, what="the late agent")
+    wait_for(
+        lambda: transport.inner.connections[0].exit_status is not None,
+        what="the late agent to stop",
+    )
+    assert service.store.get_session(session.id).runner is None

@@ -148,8 +148,15 @@ class EventStream:
                 self._fill()
                 if self._backlog:
                     continue
-                # Nothing more stored: a closed or failed session has no more.
-                if self._final or self._session_ended():
+                if self._final:
+                    self.close()
+                    return None
+                if self._session_ended():
+                    # Its last events were stored before its state moved: read
+                    # them, then end after the final status.
+                    self._fill()
+                    if self._backlog:
+                        continue
                     self.close()
                     return None
             wait = self._poll

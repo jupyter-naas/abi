@@ -22,6 +22,7 @@ from naas_abi_core.services.agent_session.AgentSessionPorts import (
     EventKind,
     SessionState,
 )
+from naas_abi_core.services.agent_session.AgentSessionRunner import _Fenced
 from naas_abi_core.services.agent_session.tests.support import (
     assert_numbered,
     build,
@@ -168,3 +169,57 @@ def test_an_engine_that_lost_its_session_writes_nothing_more(shared):
     finally:
         first.stop_runner()
         second.stop_runner()
+
+
+def test_an_engine_still_running_is_fenced_by_the_adoption(shared):
+    """The engine that lost the lease still runs its runner: when the new
+    engine adopts its session, its next write is refused, never mixed in."""
+    first = engine(shared)
+    first.start_runner("engine-1")
+    session = first.start(workspace_id="ws-1", profile_id="fake", prompt="hold")
+    wait_state(first, session.id, "running")
+    held = first.runner._lives[session.id]
+    store = SessionStoreDocumentAdapter()
+    store.wire_services(SimpleNamespace(document=shared.root))
+    original = store.append_event
+    armed = {"on": True}
+
+    def append_event(event):
+        original(event)
+        if armed["on"] and event.kind == EventKind.TURN_END:
+            armed["on"] = False
+
+            async def late_write():
+                first.runner._emit(
+                    held,
+                    EventKind.TEXT,
+                    {"role": "agent", "text": "late"},
+                    turn_id=held.active_turn,
+                )
+
+            with pytest.raises(_Fenced):  # its write is refused
+                first.runner._call(late_write())
+
+    store.append_event = append_event
+    second = build(
+        shared.tmp_path,
+        store=store,
+        transport=AgentTransportInMemoryAdapter(
+            state_root=str(shared.tmp_path / "agents")
+        ),
+    )
+    second.start_runner("engine-2")  # adopts engine-1's session
+    try:
+        assert held.fenced
+        assert all(e.data.get("text") != "late" for e in events(second, session.id))
+        assert [e.kind.value for e in events(second, session.id)][-2:] == [
+            "turn_end",
+            "status",
+        ]
+        stored = second.store.get_session(session.id)
+        assert stored.state == SessionState.STOPPED and stored.runner is None
+        assert_numbered(second, session.id)
+    finally:
+        store.append_event = original
+        second.stop_runner()
+        first.stop_runner()

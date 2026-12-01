@@ -93,8 +93,9 @@ session but cannot act on it gets `PermissionDeniedError` (403).
 A live event past the next `seq` (a lost message) makes it read the store
 again, and so does `stream_poll_seconds` (15) with no live event: a lost last
 message is late, never lost. It ends right after the `status` event of `closed` or
-`failed`, and at once when the store has nothing after `after_seq` for a
-session that is closed or failed. `read(timeout)` returns None on a timeout
+`failed`. When the store has nothing more and the session is closed or
+failed, it reads the store once more (the last events are stored before the
+state moves), sends them, and ends. `read(timeout)` returns None on a timeout
 (for keep-alives).
 
 ## Events
@@ -148,12 +149,17 @@ effort; the store is the truth.
   client connection turns it on; the client still sends only stable methods.
   `usage_update` is used when the agent sends it; the service works without it.
 - **One writer.** While a session names this runner, only it writes the
-  session's events. A write that loses to another writer (the stored session
-  names another runner, or no runner while this one holds it) **fences** the
-  live session: the agent stops and nothing more is written. An event of its
-  own, stored by a write whose session move failed, is not a loss: the runner
-  reads past it by key and goes on. Each new live session starts from the
-  stored session at its newest stored event.
+  session's events. A write that loses to another writer **fences** the live
+  session: the agent stops and nothing more is written. An event is refused
+  when its `seq` holds another event (only that very event, stored by an
+  earlier attempt, is not a loss); a session write is refused when the stored
+  session names another runner, or no runner while this one holds it. A
+  failed session write keeps its change in memory, so the next event follows
+  the one stored. Each new live session starts from the stored session at its
+  newest stored event.
+- **Nothing after a final status.** Once a session's `closed` or `failed`
+  status is written, every later write for it is refused: an idle stop, a
+  recovery or an agent exit that ends after a close writes nothing.
 - **Turns wait for the agent.** A prompt reserves its turn at once
   (`TURN_RUNNING` from then), and the turn starts only when the agent is up.
   If the start (or the `session/load`) fails, or a cancel comes first, the
@@ -168,7 +174,11 @@ effort; the store is the truth.
 - **Unexpected errors** (a store error, a bug) in a turn, a callback of the
   agent or the text merge never leave a session `running`: the runner stops
   the session's tasks and agent, writes `error` (`internal_error`) and the
-  turn's end, and sets `stopped`.
+  turn's end, and sets `stopped`. One recovery per live session, as a task of
+  it (a close or an interruption cancels it). When the store cannot take
+  those writes either, the stored session keeps its turn open; the next
+  start of its agent ends that turn (`interrupted`) and closes its requests
+  first.
 - **No turn deadline.** **Idle stop:** an agent with no turn and no open
   request for `idle_stop_seconds` (1800) stops; the session becomes `stopped`
   (checked each `idle_check_seconds`, 30).
@@ -178,9 +188,11 @@ effort; the store is the truth.
   are answered `cancelled`, waits close, agents stop, `runner` is cleared; a
   session becomes `stopped` (or `failed` if it never had an ACP session).
 - **A new runner** treats each session in a live state that it does not hold
-  as a crash leftover: it reads past `last_seq` by key, ends the turn with
-  `interrupted`, closes the requests and the waits, and sets `stopped`, with
-  `if_version`, so two engines never both write it. The next prompt (or a
+  as a crash leftover. It first claims it (`runner` = its own id, with
+  `if_version`), so a runner of the old engine that still runs is fenced at
+  its next write; then it reads past `last_seq` by key, ends the turn with
+  `interrupted`, closes the requests and the waits, and sets `stopped`.
+  `stop()` also stops an agent that is still opening. The next prompt (or a
   resume) starts the agent again with `session/load`.
 - **Agent exit.** During a turn: `error` (`agent_exit`, exit status, stderr
   tail), `turn_end` with `error`, state `stopped`. While idle: `error`, then
@@ -380,9 +392,13 @@ uv run pytest libs/naas-abi-core/naas_abi_core/engine/engine_configuration/Engin
   cleans a crashed runner's session; the next prompt resumes; a fenced engine
   writes nothing.
 - `agent_session_races_test.py`: a prompt or a cancel during the start, the
-  resume or the idle stop; errors and failed writes in background work; a
-  close during the start (the late agent stops); streams of closed and failed
-  sessions; a runner stopped with its store down.
+  resume or the idle stop; errors and failed writes in background work (one
+  recovery); a close during the start, an idle stop or a recovery (it stays
+  closed); a turn left open by a store outage; streams of closed and failed
+  sessions, and the final events written while a stream reads; a runner
+  stopped with its store down, or with an agent still opening.
+- `agent_session_restart_test.py` also: an engine that still runs is fenced
+  by the adoption of its session.
 - `agent_session_authorization_test.py`: the `AuthorizationContract` in
   process, ownership, placement, the admin view.
 - Store and transport contracts: see "Ports".
