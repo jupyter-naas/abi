@@ -49,6 +49,12 @@ class OrchestrationsService:
         """Every orchestration (the caller's are picked by the adapter)."""
         return await self._jobs.overview()
 
+    async def definitions(self) -> list[Any]:
+        """Every orchestration the jobs catalogs declare (no runs read): Settings ›
+        Orchestrations lists them, offered by the workspace or not."""
+        found, _sources = await self._jobs.definitions()
+        return list(found)
+
     async def runs(
         self,
         keys: Collection[str],

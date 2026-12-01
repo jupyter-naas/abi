@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
-  Map as MapIcon, Search, MessageSquare, BrainCircuit, Waypoints, Files, Database, Code, Presentation, FileText, Table2, SquareKanban, Workflow, LayoutGrid, Store, Settings, Home, MoreHorizontal,
+  Map as MapIcon, Search, MessageSquare, BrainCircuit, Waypoints, Files, Database, Code, Presentation, FileText, Table2, SquareKanban, ChartGantt, LayoutGrid, Store, Settings, Home, MoreHorizontal,
 } from 'lucide-react';
 import { useRouter, usePathname } from 'next/navigation';
 import { cn } from '@/lib/utils';
@@ -58,7 +58,7 @@ const SECTIONS: SectionDef[] = [
   { id: 'documents',   icon: <FileText size={18} />,      label: 'Documents',   description: 'Create and edit rich documents',        href: '/documents',   feature: 'documents' },
   { id: 'sheets',      icon: <Table2 size={18} />,        label: 'Sheets',      description: 'Spreadsheets with HTML source and XLSX export', href: '/sheets', feature: 'sheets' },
   { id: 'tasks',       icon: <SquareKanban size={18} />,  label: 'Tasks',       description: 'Project tasks in weekly iterations',    href: '/tasks',       feature: 'tasks' },
-  { id: 'orchestrations', icon: <Workflow size={18} />,  label: 'Orchestrations', description: 'Jobs and workflows: schedules, runs and failures', href: '/orchestrations', feature: 'orchestrations' },
+  { id: 'orchestrations', icon: <ChartGantt size={18} />,  label: 'Orchestrations', description: 'Jobs and workflows: schedules, runs and failures', href: '/orchestrations', feature: 'orchestrations' },
   { id: 'code',        icon: <Code size={18} />,          label: 'Code',        description: 'Code editor and repositories',          href: '/code',        feature: 'code' },
   { id: 'marketplace', icon: <Store size={18} />,        label: 'Marketplace', description: 'Discover and install new apps',          href: '/marketplace', feature: 'marketplace' },
 ];

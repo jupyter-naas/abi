@@ -9,6 +9,7 @@ import {
   Users,
   Group,
   Workflow,
+  ChartGantt,
   Zap,
   Search,
   Map,
@@ -86,11 +87,12 @@ export const SETTINGS_GROUPS: SettingsNavGroup[] = [
       { href: '/settings/apps', label: 'Apps', icon: LayoutGrid, feature: 'apps', kinds: ['apps'] },
       // The dataset namespaces the workspace uses (its offer closes the others).
       { href: '/settings/datasets', label: 'Datasets', icon: Database, feature: 'datasets' },
-      // The jobs, workflows and pipelines it shows, of the modules it offers (Modules above).
+      // The jobs, workflows and pipelines it shows in Orchestrations, of the modules it offers.
       {
         href: '/settings/orchestrations',
         label: 'Orchestrations',
-        icon: Workflow,
+        icon: ChartGantt,
+        feature: 'orchestrations',
         kinds: ['workflows', 'pipelines', 'jobs'],
       },
       // Every kind of files: shown even when Workspace Files is off, which is turned on here.
@@ -102,6 +104,12 @@ export const SETTINGS_GROUPS: SettingsNavGroup[] = [
       { href: '/settings/ontologies', label: 'Ontologies', icon: BrainCircuit, feature: 'ontology' },
       { href: '/settings/search', label: 'Search', icon: Search, feature: 'search' },
       { href: '/settings/skills', label: 'Skills', icon: Zap, feature: 'skills' },
+      {
+        href: '/settings/workflows',
+        label: 'Workflows',
+        icon: Workflow,
+        kinds: ['workflows', 'pipelines'],
+      },
 
     ],
   },

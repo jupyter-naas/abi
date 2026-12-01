@@ -65,7 +65,7 @@ const LEVEL: SettingsLevel = {
         link('agents', 'Agents'),
         link('datasets', 'Datasets', Database),
         link('files', 'Files', Files),
-        link('orchestrations', 'Orchestrations', Workflow),
+        link('workflows', 'Workflows', Workflow),
       ],
     },
   ],
@@ -112,7 +112,7 @@ describe('the Policy picker of a workspace’s Settings column', () => {
       '/workspace/ws-1/settings/agents',
       '/workspace/ws-1/settings/datasets',
       '/workspace/ws-1/settings/files',
-      '/workspace/ws-1/settings/orchestrations',
+      '/workspace/ws-1/settings/workflows',
       '/workspace/ws-1/settings/modules',
     ]);
   });
@@ -135,8 +135,8 @@ describe('the Policy picker of a workspace’s Settings column', () => {
       '/workspace/ws-1/settings/users',
       '/workspace/ws-1/settings/features?policy=pol_g',
       '/workspace/ws-1/settings/datasets?policy=pol_g',
-      // Orchestrations shows no feature: module items, set in Access › Modules.
-      '/workspace/ws-1/settings/orchestrations?policy=pol_g',
+      // Workflows shows no feature: module items, set in Access › Modules.
+      '/workspace/ws-1/settings/workflows?policy=pol_g',
       '/workspace/ws-1/settings/modules?policy=pol_g',
     ]);
     // The page open stays marked, its link carrying the policy.

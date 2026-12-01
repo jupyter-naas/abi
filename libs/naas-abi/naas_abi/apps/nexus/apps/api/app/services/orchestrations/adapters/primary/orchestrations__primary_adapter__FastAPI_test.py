@@ -232,3 +232,14 @@ def test_the_feed_is_narrowed_by_module_and_job(world) -> None:
     assert client.get(f"{WS}/runs", params={"module": "acme.other"}).json()["runs"] == []
     runs = client.get(f"{WS}/runs", params={"module": "acme.jobs", "job": "nightly"}).json()["runs"]
     assert {r["job"] for r in runs} == {"nightly"}
+
+
+def test_settings_lists_every_orchestration_to_the_admins_alone(world) -> None:
+    found = world.client("admin").get(f"{WS}/settings")
+    assert found.status_code == 200, found.text
+    rows = {(o["module_id"], o["name"]): o for o in found.json()["orchestrations"]}
+    # Offered or not, granted or not: the page says which are enabled.
+    assert rows[("acme.jobs", "nightly")]["type"] == "job"
+    assert rows[("acme.jobs", "nightly")]["triggers"] == ["cron"]
+    assert rows[("acme.flows", "ingest")]["type"] == "workflow"
+    assert world.client("member").get(f"{WS}/settings").status_code == 403

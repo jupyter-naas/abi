@@ -184,6 +184,31 @@ async def overview(
     }
 
 
+@router.get("/settings", dependencies=[guard("ListWorkflowSettings", literal="-")])
+async def settings(
+    service: Any = Depends(get_orchestrations_service),
+) -> Any:
+    """Workspace settings › Orchestrations (its admins, as Settings › Workflows): every
+    job, workflow and pipeline the jobs catalogs declare, offered here or not; the page
+    keeps those of the modules the workspace offers, each enabled in its offer or not.
+    The workflows and pipelines an engine module's agents run as tools alone are
+    Settings › Workflows' (they have no run here)."""
+    found = await _call(service.definitions())
+    return {
+        "orchestrations": [
+            {
+                "type": _scope(d).type,
+                "module_id": d.module_id,
+                "name": d.name,
+                "display_name": d.name,
+                "description": d.description,
+                "triggers": [t.kind for t in d.triggers],
+            }
+            for d in sorted(found, key=lambda d: (d.module_id, d.name.lower()))
+        ]
+    }
+
+
 @router.get("/runs")
 async def runs(
     workspace_id: str,

@@ -26,6 +26,7 @@ import {
   Mail,
   MessagesSquare,
   Network,
+  ChartGantt,
   Package,
   PackageCheck,
   Palette,
@@ -41,7 +42,6 @@ import {
   Users,
   Group,
   Waypoints,
-  Workflow,
   Zap,
 } from 'lucide-react';
 import { PLATFORM_ACCESS_PATH, platformAccessPath } from '@/components/access/access-paths';
@@ -102,7 +102,7 @@ export const PLATFORM_SETTINGS_INDEX = '/settings';
 const SYSTEM_ICONS: Record<SystemView, LucideIcon> = {
   overview: Gauge,
   services: Server,
-  orchestrations: Workflow,
+  orchestrations: ChartGantt,
   agents: Bot,
   modules: Blocks,
   nats: Cable,

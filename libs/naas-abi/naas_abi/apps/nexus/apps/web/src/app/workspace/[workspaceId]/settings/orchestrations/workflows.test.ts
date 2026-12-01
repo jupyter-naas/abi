@@ -27,7 +27,7 @@ const ITEMS = [
   item({ module_id: 'acme.market', name: 'prices', display_name: 'Prices' }),
 ];
 
-describe('workflow settings', () => {
+describe('orchestration settings', () => {
   it('sorts by module then name', () => {
     expect(sortedWorkflows(ITEMS).map((i) => i.name)).toEqual(['prices', 'pipeline.import', 'sync']);
   });
@@ -44,20 +44,18 @@ describe('workflow settings', () => {
     expect(workflowExportRow(ITEMS[0])).toEqual(['Sync', 'sync', 'workflow', 'acme.people', 'Syncs the directory', 'Enabled']);
   });
 
-  it('lists every workflow and pipeline of the modules: those listed keep their row, the others get one', () => {
+  it('lists the orchestrations alone, each with its module item; an agent tool alone is left to Workflows', () => {
     const catalog: ModuleItem[] = [
-      { kind: 'workflows', module: 'acme.people', name: 'sync', label: 'sync', offered: true, grantable: true },
+      { kind: 'workflows', module: 'acme.people', name: 'sync', label: 'sync', offered: false, grantable: true },
+      // A workflow an agent runs as a tool alone: no orchestration, Settings › Workflows' row.
       { kind: 'pipelines', module: 'acme.people', name: 'pipeline.clean', label: 'Clean', offered: false, grantable: true },
       { kind: 'agents', module: 'acme.people', name: 'Coach', label: 'Coach', offered: true, grantable: true },
     ];
     const rows = workflowRows([ITEMS[0]], catalog);
     expect(rows.map((row) => [workflowKey(row), row.listed, row.item?.label])).toEqual([
-      ['pipeline/acme.people/pipeline.clean', false, 'Clean'],
       ['workflow/acme.people/sync', true, 'sync'],
     ]);
-    expect(rows[0].display_name).toBe('Clean');
     expect(workflowCellValues(rows[0], 'enabled')).toEqual(['Disabled']);
-    expect(workflowCellValues(rows[1], 'enabled')).toEqual(['Enabled']);
   });
 
   it('keys an item by its type, module and name', () => {
@@ -68,10 +66,10 @@ describe('workflow settings', () => {
     const calls: string[] = [];
     const ok = async (url: string) => {
       calls.push(url);
-      return new Response(JSON.stringify({ workflows: ITEMS }), { status: 200 });
+      return new Response(JSON.stringify({ orchestrations: ITEMS }), { status: 200 });
     };
     expect(await fetchWorkflowSettings('ws 1', ok)).toHaveLength(3);
-    expect(calls).toEqual(['/api/workspaces/ws%201/workflows/settings']);
+    expect(calls).toEqual(['/api/workspaces/ws%201/orchestrations/settings']);
     const refused = async () =>
       new Response(JSON.stringify({ detail: 'You do not have permission to do this' }), { status: 403 });
     await expect(fetchWorkflowSettings('ws-1', refused)).rejects.toThrow(

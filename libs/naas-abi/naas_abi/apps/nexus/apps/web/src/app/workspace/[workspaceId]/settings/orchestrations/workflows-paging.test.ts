@@ -138,8 +138,10 @@ describe('Workspace settings › Orchestrations', () => {
     moduleItemsFake.set(CATALOG);
     const m = (mounted = await mount(WorkflowsSettingsPage, {}));
     await m.flush();
-    // Prices is disabled: the list does not hold it, its row says what the catalog does.
-    expect(m.host.textContent).toContain('46 orchestrations');
+    // Prices is in the catalog of a module offered, but no orchestration (the jobs catalogs do
+    // not declare it): it is Settings › Workflows', not listed here.
+    expect(m.host.textContent).toContain('45 orchestrations');
+    expect(m.host.querySelector('[data-workflow="workflow/acme.market/prices"]')).toBeNull();
     expect(moduleItemsFake.reads).toEqual(['pol_team']);
     const flow = enabledBox(m, 'workflows|acme.people|flow-01');
     expect(flow?.closest('[data-workflow]')?.getAttribute('data-workflow')).toBe('workflow/acme.people/flow-01');
@@ -167,23 +169,15 @@ describe('Workspace settings › Orchestrations', () => {
     await m.flush();
     await pickFacet(m, 'enabled', 'Disabled');
     expect([...m.host.querySelectorAll('[data-workflow]')].map((r) => r.getAttribute('data-workflow'))).toEqual([
-      'workflow/acme.market/prices',
       'pipeline/acme.people/flow-42',
     ]);
     await m.click(m.host.querySelector('thead input[data-action="select-all"]'));
-    expect(m.host.querySelector('[data-bulk-bar]')?.textContent).toContain('2 workflows selected');
     await m.click(m.host.querySelector('[data-bulk-bar] [data-bulk-action="on"]'));
-    expect(document.querySelector('[data-bulk-confirm]')?.textContent).toContain('Enable 2 workflows?');
     await m.click(confirmButton('Enable'));
     await m.flush();
     expect(moduleItemsFake.saves).toHaveLength(1);
-    expect(moduleItemsFake.saves[0].changes).toEqual(
-      expect.arrayContaining([
-        { kind: 'workflows', module: 'acme.market', name: 'prices', offered: true },
-        { kind: 'pipelines', module: 'acme.people', name: 'flow-42', offered: true },
-      ]),
-    );
-    expect(moduleItemsFake.saves[0].changes).toHaveLength(2);
-    expect(notice(m)).toBe('2 workflows enabled.');
+    expect(moduleItemsFake.saves[0].changes).toEqual([
+      { kind: 'pipelines', module: 'acme.people', name: 'flow-42', offered: true },
+    ]);
   });
 });

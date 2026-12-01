@@ -152,16 +152,16 @@ export default function WorkflowsSettingsPage() {
             // No count above the search: the badge says how many, the pager how many are shown.
             meta={<SettingsTableClear table={table} />}
           />
-          <EnableBulkBar state={catalog} selection={selection} noun="workflow" />
+          <EnableBulkBar state={catalog} selection={selection} noun="orchestration" />
 
           <div className="org-settings-users-table-wrap">
             <table className="org-settings-users-table">
               <SettingsTableHead
                 table={table}
-                leading={<SelectAllCell selection={selection} keys={selectable} noun="workflow" disabled={locked} />}
+                leading={<SelectAllCell selection={selection} keys={selectable} noun="orchestration" disabled={locked} />}
               />
               <tbody>
-                {shown.length === 0 && <SettingsTableNoMatch colSpan={WORKFLOW_COLUMNS.length + 1} noun="workflows" />}
+                {shown.length === 0 && <SettingsTableNoMatch colSpan={WORKFLOW_COLUMNS.length + 1} noun="orchestrations" />}
                 {table.paged.pageRows.map((item) => (
                   <tr key={workflowKey(item)} data-workflow={workflowKey(item)}>
                     <SelectRowCell

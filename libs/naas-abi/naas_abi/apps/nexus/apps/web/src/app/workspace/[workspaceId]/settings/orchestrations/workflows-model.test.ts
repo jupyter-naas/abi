@@ -14,15 +14,12 @@ describe('Workspace settings › Workflows rows', () => {
     ]);
   });
 
-  it("lists a module's jobs beside its workflows, and leaves its agents out", () => {
+  it("lists the module's jobs the catalogs declare, and leaves its agents and other items out", () => {
     const rows = workflowRows(
       [{ type: 'job', module_id: 'acme.jobs', name: 'nightly', display_name: 'nightly', description: '' }],
       [item('jobs', 'nightly'), item('jobs', 'sync'), item('agents', 'Bot')],
     );
-    expect(rows.map((r) => [r.type, r.name, Boolean(r.item), r.listed])).toEqual([
-      ['job', 'nightly', true, true],
-      ['job', 'sync', true, false],
-    ]);
+    expect(rows.map((r) => [r.type, r.name, Boolean(r.item), r.listed])).toEqual([['job', 'nightly', true, true]]);
   });
 });
 

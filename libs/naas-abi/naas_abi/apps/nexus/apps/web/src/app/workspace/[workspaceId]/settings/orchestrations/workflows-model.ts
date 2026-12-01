@@ -33,8 +33,9 @@ const TYPE_OF_KIND: Partial<Record<OfferKind, WorkflowSetting['type']>> = {
 };
 
 /**
- * The rows, by module then name: the workflows and pipelines listed, then every module one
- * (`catalog`) none of them is.
+ * The rows, by module then name: each orchestration the jobs catalogs declare (`items`), with its
+ * module item (`catalog`, the Enabled checkbox). A module item that is no orchestration (a workflow
+ * an agent runs as a tool alone) is Settings › Workflows', not listed here.
  */
 export function workflowRows(items: WorkflowSetting[], catalog: readonly ModuleItem[] = []): WorkflowRow[] {
   const byKey = new Map(
@@ -48,16 +49,7 @@ export function workflowRows(items: WorkflowSetting[], catalog: readonly ModuleI
     byKey.delete(key);
     return { ...setting, item, listed: true };
   });
-  const unlisted: WorkflowRow[] = [...byKey.values()].map((item) => ({
-    type: TYPE_OF_KIND[item.kind] ?? 'workflow',
-    module_id: item.module,
-    name: item.name,
-    display_name: item.label,
-    description: '',
-    item,
-    listed: false,
-  }));
-  return sortedWorkflows([...listed, ...unlisted]);
+  return sortedWorkflows(listed);
 }
 
 /** The rows by module then name: the order rows that tie on the sorted column keep. */
@@ -101,7 +93,7 @@ export function workflowExportRow(item: WorkflowRow): string[] {
 type Fetcher = (url: string, init?: RequestInit) => Promise<Response>;
 
 const settingsUrl = (workspaceId: string) =>
-  `/api/workspaces/${encodeURIComponent(workspaceId)}/workflows/settings`;
+  `/api/workspaces/${encodeURIComponent(workspaceId)}/orchestrations/settings`;
 
 async function errorOf(response: Response, fallback: string): Promise<string> {
   try {
@@ -119,10 +111,10 @@ export async function fetchWorkflowSettings(
 ): Promise<WorkflowSetting[]> {
   const response = await fetcher(settingsUrl(workspaceId));
   if (!response.ok) {
-    throw new Error(await errorOf(response, `Could not load the workflows (HTTP ${response.status}).`));
+    throw new Error(await errorOf(response, `Could not load the orchestrations (HTTP ${response.status}).`));
   }
-  const body = (await response.json()) as { workflows?: WorkflowSetting[] };
-  return body.workflows ?? [];
+  const body = (await response.json()) as { orchestrations?: WorkflowSetting[] };
+  return body.orchestrations ?? [];
 }
 
 /**
