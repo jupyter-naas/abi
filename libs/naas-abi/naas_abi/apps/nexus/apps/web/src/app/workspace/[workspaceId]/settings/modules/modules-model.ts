@@ -5,7 +5,7 @@
  * `modules.tsx`; the offer is "<W> access" (`GET /api/workspaces/{id}/offer`), each change one
  * write of it as the caller (`PUT …/offer`).
  */
-import { draftKey, modulesOf } from '@/components/access/offer/offer-model';
+import { draftKey, modulesOf, ceilingWhole, type OfferCeiling } from '@/components/access/offer/offer-model';
 import {
   OFFER_KINDS,
   WHOLE_MODULE,
@@ -41,13 +41,19 @@ export type ModuleRow = {
   items: string[];
   /** IAM lets the caller give something of it here. */
   grantable: boolean;
+  /** The ceiling (the organization's offer) lets it be offered whole (#1690). */
+  wholeAllowed: boolean;
 };
 
 const KIND_LABELS = Object.fromEntries(OFFER_KINDS.map((k) => [k.kind, k.label])) as Record<OfferKind, string>;
 
 /** One row per module and kind: those IAM lets the caller give here, and those already offered. */
-export function moduleRows(publishers: PublishersView | null, offered: OfferState['offered']): ModuleRow[] {
-  return modulesOf(publishers, offered).flatMap(({ module, kinds, grantable }) =>
+export function moduleRows(
+  publishers: PublishersView | null,
+  offered: OfferState['offered'],
+  ceiling: OfferCeiling = null,
+): ModuleRow[] {
+  return modulesOf(publishers, offered, ceiling).flatMap(({ module, kinds, grantable }) =>
     kinds.map((kind) => {
       const listed = (offered[kind] ?? []).filter((item) => item.module === module);
       const whole = listed.some((item) => item.name === WHOLE_MODULE);
@@ -60,6 +66,7 @@ export function moduleRows(publishers: PublishersView | null, offered: OfferStat
         offer: whole ? 'whole' : items.length ? 'items' : 'none',
         items,
         grantable,
+        wholeAllowed: ceilingWhole(ceiling, kind, module),
       } satisfies ModuleRow;
     })
   );
@@ -112,14 +119,28 @@ export type ModuleGroup = {
   offer: ModuleGroupOffer;
   /** IAM lets the caller give something of it here. */
   grantable: boolean;
+  /** The ceiling lets every kind of it be offered whole (#1690). */
+  wholeAllowed: boolean;
 };
 
-export function moduleGroups(publishers: PublishersView | null, offered: OfferState['offered']): ModuleGroup[] {
+export function moduleGroups(
+  publishers: PublishersView | null,
+  offered: OfferState['offered'],
+  ceiling: OfferCeiling = null,
+): ModuleGroup[] {
   const groups = new Map<string, ModuleGroup>();
-  for (const row of moduleRows(publishers, offered)) {
-    const group = groups.get(row.module) ?? { key: row.module, module: row.module, kinds: [], offer: 'none', grantable: false };
+  for (const row of moduleRows(publishers, offered, ceiling)) {
+    const group = groups.get(row.module) ?? {
+      key: row.module,
+      module: row.module,
+      kinds: [],
+      offer: 'none',
+      grantable: false,
+      wholeAllowed: true,
+    };
     group.kinds.push(row);
     group.grantable = group.grantable || row.grantable;
+    group.wholeAllowed = group.wholeAllowed && row.wholeAllowed;
     groups.set(row.module, group);
   }
   for (const group of groups.values()) {

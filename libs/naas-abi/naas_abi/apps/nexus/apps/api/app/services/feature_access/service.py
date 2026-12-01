@@ -76,6 +76,7 @@ from naas_abi.apps.nexus.apps.api.app.services.iam.workspace_offer import (
     WHOLE_MODULE,
     Offer,
     OrgFiles,
+    ceiling_of,
     offer_of,
     with_offer,
 )
@@ -274,6 +275,28 @@ def _offer_json(offer: Offer) -> dict[str, Any]:
         },
         "search_sources": sorted(offer.search_sources),
     }
+
+
+def _ceiling_json(ceiling: Offer | None) -> dict[str, Any] | None:
+    """The ceiling as the settings read it: each kind's items allowed above (``*``: the
+    whole module); None when nothing bounds it."""
+    if ceiling is None:
+        return None
+    return {
+        kind: [{"module": m, "name": n} for m, n in sorted(ceiling.items(kind))]
+        for kind in SECTIONS
+    }
+
+
+def _with_ceilings(
+    rows: list[dict[str, Any]], ceilings: Mapping[str, str] | None
+) -> list[dict[str, Any]]:
+    """Each row with ``ceiling``: the highest level the policies above allow it (None:
+    nothing above caps it)."""
+    return [
+        {**row, "ceiling": None if ceilings is None else ceilings.get(row["key"], "admin")}
+        for row in rows
+    ]
 
 
 def models_json(offer: Offer, available: list[str] | None = None) -> dict[str, Any]:
@@ -703,6 +726,14 @@ class FeatureAccessService:
         )
         return [_ref(p) for p in ([access] if access is not None else []) + others]
 
+    def _above(self, access_id: str | None, target: Policy | None) -> list[Policy]:
+        """The policies bounding ``target`` (the policy edited): above "<W> access" for
+        the workspace's offer, "<W> access" and above it for another of its policies (the
+        ceiling Features shows, issue #1690)."""
+        chain = self._chain(access_id)
+        on_offer = target is None or not chain or target.id == chain[0].id
+        return chain[1:] if on_offer else chain
+
     def _chain(self, policy_id: str | None) -> list[Policy]:
         """The access policy and the policies above it, read as Nexus (the ceiling is
         shown to whoever may see the workspace's configuration)."""
@@ -1043,6 +1074,11 @@ class FeatureAccessService:
                 "editable": widen,
                 "whole_module": WHOLE_MODULE,
                 "offered": _offer_json(offer),
+                # What the policies above allow of the modules (None: nothing bounds it):
+                # a workspace's settings show and offer that alone (issue #1690).
+                "ceiling": _ceiling_json(
+                    ceiling_of([p.document for p in self._above(access_id, target)])
+                ),
                 "files": file_rows(
                     offer,
                     organization=org_of(container),
@@ -1601,7 +1637,12 @@ class FeatureAccessService:
                 "policies": self._choices(session, container, access),
                 "editable": editable,
                 "reason": reason,
-                "rows": access_levels.rows(document, mode, kind, keys),
+                "rows": _with_ceilings(
+                    access_levels.rows(document, mode, kind, keys),
+                    access_levels.ceiling_levels(
+                        p.document for p in self._above(access_id, target)
+                    ),
+                ),
             }
 
         return await run_in_threadpool(snapshot)
