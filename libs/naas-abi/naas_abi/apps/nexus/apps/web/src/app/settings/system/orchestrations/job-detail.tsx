@@ -12,7 +12,8 @@ import { JsonTree } from '../data/viewers/json-tree';
 import { FAILED, formatMs, health, isWorkflow, statusLabel } from './jobs-model';
 import type { JobView, RunSummary } from './jobs-types';
 import { Countdown, RunStrip } from './jobs-ui';
-import { RunsList, StatusSelect } from './runs-list';
+import { StatusSelect } from './runs-list';
+import { RunsTable } from './runs-table';
 
 const KIND_ICONS: Record<string, LucideIcon> = { cron: Clock, every: Clock, event: Radio };
 
@@ -174,7 +175,7 @@ export function JobDetail({
           <h3 className="job-card-title">Runs</h3>
           <StatusSelect value={statuses} onChange={onStatuses} />
         </div>
-        <RunsList runs={runs} selected={selectedRun} showJob={false} onOpen={onOpenRun} />
+        <RunsTable runs={runs} selected={selectedRun} showJob={false} onOpen={onOpenRun} />
       </section>
     </div>
   );

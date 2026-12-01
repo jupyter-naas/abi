@@ -48,14 +48,21 @@ import {
 import type { JobFailures, JobView, JobsOverview, JsonSchema, RunDetail, RunSummary } from './jobs-types';
 import { JobDetail } from './job-detail';
 import { JobsDashboard } from './jobs-dashboard';
+import { JobsGantt } from './jobs-gantt';
+import { DEFAULT_GANTT_WINDOW, runsSince, type GanttWindow } from './jobs-gantt-model';
+import { RunsTable } from './runs-table';
 import { JOB_EXPORT_HEADERS, JobsTable, jobExportRow, useJobsTable } from './jobs-table';
 import { CancelDialog, TriggerDialog } from './run-dialogs';
 import { RunPanel } from './run-panel';
-import { RunsList, StatusSelect } from './runs-list';
+import { StatusSelect } from './runs-list';
 import { systemTracePath } from '../system-tabs';
 import { usePoll } from '../use-poll';
 
 const OVERVIEW_MS = 5000;
+// The timeline: pages of runs read for it at most, their size, how often it is read again.
+const GANTT_PAGES = 5;
+const GANTT_PAGE = 200;
+const GANTT_MS = 30_000;
 const RUNS_MS = 5000;
 const LIVE_RUN_MS = 1500;
 const PAGE = 50;
@@ -71,6 +78,7 @@ interface TriggerRequest {
 }
 
 const VIEWS: { id: JobsLocation['view']; label: string }[] = [
+  { id: 'overview', label: 'Overview' },
   { id: 'jobs', label: 'Orchestrations' },
   { id: 'runs', label: 'Runs' },
 ];
@@ -134,9 +142,14 @@ export function JobsTab({
   const router = useRouter();
   const pathname = usePathname();
   const params = useSearchParams();
+  // The tab it opens on: a workspace's Overview, the platform's Orchestrations.
+  const defaultView: JobsLocation['view'] = dashboard ? 'overview' : 'jobs';
   const [location, setLocation] = useState<JobsLocation>(() =>
-    decodeJobsLocation(new URLSearchParams(params.toString())),
+    decodeJobsLocation(new URLSearchParams(params.toString()), defaultView),
   );
+  const [ganttWindow, setGanttWindow] = useState<GanttWindow>(DEFAULT_GANTT_WINDOW);
+  const [ganttRuns, setGanttRuns] = useState<RunSummary[]>([]);
+  const [ganttLoading, setGanttLoading] = useState(false);
   const [overview, setOverview] = useState<JobsOverview | null>(null);
   const [overviewFailure, setOverviewFailure] = useState<Failure | null>(null);
   const [runs, setRuns] = useState<RunSummary[] | null>(null);
@@ -151,17 +164,17 @@ export function JobsTab({
 
   // The location lives in the URL: a refresh or a shared link lands in the same place.
   useEffect(() => {
-    const encoded = encodeJobsLocation(location, new URLSearchParams(params.toString()));
+    const encoded = encodeJobsLocation(location, new URLSearchParams(params.toString()), defaultView);
     if (encoded.toString() !== params.toString()) router.replace(`${pathname}?${encoded.toString()}`, { scroll: false });
   }, [location]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // And it follows the URL: a link or a sidebar picker that changes it moves the page there.
   const query = params.toString();
   useEffect(() => {
-    const decoded = decodeJobsLocation(new URLSearchParams(query));
-    const key = (l: JobsLocation) => encodeJobsLocation(l, new URLSearchParams()).toString();
+    const decoded = decodeJobsLocation(new URLSearchParams(query), defaultView);
+    const key = (l: JobsLocation) => encodeJobsLocation(l, new URLSearchParams(), defaultView).toString();
     setLocation((current) => (key(current) === key(decoded) ? current : decoded));
-  }, [query]);
+  }, [query]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const go = useCallback((patch: Partial<JobsLocation>) => setLocation((l) => ({ ...l, ...patch })), []);
 
@@ -220,6 +233,31 @@ export function JobsTab({
     RUNS_MS,
     showRuns,
     [api, runFilter, nonce],
+  );
+
+  // The timeline's runs: the feed's pages back to the window's start, read again every 30 s.
+  usePoll(
+    async (signal) => {
+      const since = Date.now() - Number(ganttWindow) * 3_600_000;
+      setGanttLoading(true);
+      const found: RunSummary[] = [];
+      let before: string | null = null;
+      for (let page = 0; page < GANTT_PAGES; page++) {
+        const result = await api.runs({ before, limit: GANTT_PAGE }, signal);
+        if (signal.aborted || !result.ok) break;
+        found.push(...result.data.runs);
+        const last = result.data.runs[result.data.runs.length - 1];
+        const lastAt = last ? Date.parse(last.started_at ?? last.fired_at ?? '') : NaN;
+        if (!result.data.next || Number.isNaN(lastAt) || lastAt < since) break;
+        before = result.data.next;
+      }
+      if (signal.aborted) return;
+      setGanttRuns(runsSince(found, since));
+      setGanttLoading(false);
+    },
+    GANTT_MS,
+    location.view === 'overview' && !location.job,
+    [api, ganttWindow, nonce],
   );
 
   const loadMore = () => {
@@ -355,6 +393,26 @@ export function JobsTab({
 
   // What the person may do with each (a workspace says; the platform's page: everything).
   const mayRun = (j: JobView | null | undefined) => j?.can_run !== false;
+  // Only a schedule pauses; a workspace says who may (its platform admins).
+  const mayPause = (j: JobView) => triggerClass(j) === 'automation' && j.can_pause !== false;
+  const [pausing, setPausing] = useState<string | null>(null);
+  const togglePause = async (j: JobView) => {
+    setPausing(j.key);
+    const result = await api.pause(j.module_id, j.name, !j.paused);
+    setPausing(null);
+    if (!result.ok) {
+      toast({ tone: 'error', title: `Could not ${j.paused ? 'resume' : 'pause'} ${j.name}`, detail: result.reason });
+      return;
+    }
+    setOverview((current) =>
+      current && { ...current, jobs: current.jobs.map((x) => (x.key === j.key ? { ...x, paused: result.data.paused } : x)) },
+    );
+    toast({
+      tone: 'success',
+      title: result.data.paused ? `${j.name} paused` : `${j.name} resumed`,
+      detail: result.data.paused ? 'Its ticks are recorded skipped, for the whole platform' : 'Its schedule runs again',
+    });
+  };
   const runJob = summary ? (overview?.jobs.find((j) => j.key === `${summary.module_id}/${summary.job}`) ?? null) : null;
 
   const showFailures = () => {
@@ -433,82 +491,101 @@ export function JobsTab({
             )
           ) : (
             <>
-              {dashboard && location.view === 'jobs' && overview && (
-                <JobsDashboard
-                  jobs={picked}
-                  failures={failures}
-                  onOpenJob={(j) => go({ job: j.key, statuses: [] })}
-                  onOpenRun={openRun}
-                  onShowFailures={showFailures}
-                />
-              )}
-              <div className="orch-toolbar" role="toolbar" aria-label="Orchestrations toolbar">
-                {location.view === 'jobs' ? (
-                  <SearchBox
-                    ref={searchRef}
-                    className="orch-search"
-                    placeholder="Search orchestrations…"
-                    value={table.search}
-                    onChange={table.setSearch}
+              {/* The page's tabs, on top: Overview (a workspace's), Orchestrations, Runs. */}
+              <Tabs
+                label="Orchestrations views"
+                value={location.view}
+                onChange={(view) => go({ view })}
+                items={dashboard ? VIEWS : VIEWS.filter((v) => v.id !== 'overview')}
+              />
+              {location.view === 'overview' ? (
+                overview ? (
+                  <JobsDashboard
+                    jobs={picked}
+                    failures={failures}
+                    onOpenJob={(j) => go({ job: j.key, statuses: [] })}
+                    onShowFailures={showFailures}
+                    timeline={
+                      <JobsGantt
+                        jobs={picked}
+                        runs={ganttRuns}
+                        window={ganttWindow}
+                        loading={ganttLoading}
+                        onWindow={setGanttWindow}
+                        onOpenJob={(j) => go({ job: j.key, statuses: [] })}
+                        onOpenRun={openRun}
+                      />
+                    }
                   />
                 ) : (
-                  <span className="orch-search" />
-                )}
-                {/* The view beside the search, on its right, with the pickers. */}
-                <Tabs
-                  variant="segmented"
-                  label="Orchestrations views"
-                  value={location.view}
-                  onChange={(view) => go({ view })}
-                  items={VIEWS}
-                />
-                {pickers && (
-                  <>
-                    <SettingsFilterSelect
-                      label="Module"
-                      value={location.module ?? ''}
-                      onChange={(module) => go({ module: module || null })}
-                      options={modules}
-                    />
-                    <SettingsFilterSelect
-                      label="Type"
-                      value={location.type}
-                      onChange={(type) => go({ type: type as TypeFilter })}
-                      options={TYPE_FILTERS}
-                    />
-                  </>
-                )}
-                {location.view === 'runs' && (
-                  <StatusSelect value={location.statuses} onChange={(statuses) => go({ statuses })} />
-                )}
-              </div>
-              {location.view === 'jobs' && table.narrowed && (
-                <p className="-mt-2 text-xs">
-                  <SettingsTableClear table={table} />
-                </p>
-              )}
-              {location.view === 'runs' ? (
-                <div className="orch-runs">
-                  <RunsList runs={runs} selected={location.run} showJob onOpen={openRun} />
-                  {next && runs && (
-                    <div className="data-load-more">
-                      <Button variant="secondary" size="sm" onClick={loadMore}>
-                        Load older runs
-                      </Button>
-                    </div>
-                  )}
-                </div>
-              ) : overview ? (
-                <JobsTable
-                  table={table}
-                  total={jobs.length}
-                  onSelect={(j) => go({ job: j.key, statuses: [] })}
-                  onRun={startTrigger}
-                  onOpenRun={openRun}
-                  canRun={mayRun}
-                />
+                  <Loading label="Loading orchestrations…" />
+                )
               ) : (
-                <Loading label="Loading orchestrations…" />
+                <>
+                  <div className="orch-toolbar" role="toolbar" aria-label="Orchestrations toolbar">
+                    {location.view === 'jobs' ? (
+                      <SearchBox
+                        ref={searchRef}
+                        className="orch-search"
+                        placeholder="Search orchestrations…"
+                        value={table.search}
+                        onChange={table.setSearch}
+                      />
+                    ) : (
+                      <span className="orch-search" />
+                    )}
+                    {pickers && (
+                      <>
+                        <SettingsFilterSelect
+                          label="Module"
+                          value={location.module ?? ''}
+                          onChange={(module) => go({ module: module || null })}
+                          options={modules}
+                        />
+                        <SettingsFilterSelect
+                          label="Type"
+                          value={location.type}
+                          onChange={(type) => go({ type: type as TypeFilter })}
+                          options={TYPE_FILTERS}
+                        />
+                      </>
+                    )}
+                    {location.view === 'runs' && (
+                      <StatusSelect value={location.statuses} onChange={(statuses) => go({ statuses })} />
+                    )}
+                  </div>
+                  {location.view === 'jobs' && table.narrowed && (
+                    <p className="-mt-2 text-xs">
+                      <SettingsTableClear table={table} />
+                    </p>
+                  )}
+                  {location.view === 'runs' ? (
+                    <div className="space-y-4">
+                      <RunsTable runs={runs} selected={location.run} showJob onOpen={openRun} />
+                      {next && runs && (
+                        <div className="data-load-more">
+                          <Button variant="secondary" size="sm" onClick={loadMore}>
+                            Load older runs
+                          </Button>
+                        </div>
+                      )}
+                    </div>
+                  ) : overview ? (
+                    <JobsTable
+                      table={table}
+                      total={jobs.length}
+                      onSelect={(j) => go({ job: j.key, statuses: [] })}
+                      onRun={startTrigger}
+                      onOpenRun={openRun}
+                      canRun={mayRun}
+                      canPause={mayPause}
+                      pausing={pausing}
+                      onPause={(j) => void togglePause(j)}
+                    />
+                  ) : (
+                    <Loading label="Loading orchestrations…" />
+                  )}
+                </>
               )}
             </>
           )}

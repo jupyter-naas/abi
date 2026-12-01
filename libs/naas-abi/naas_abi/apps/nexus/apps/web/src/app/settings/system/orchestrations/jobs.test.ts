@@ -600,15 +600,47 @@ describe('JobsTab in a workspace', () => {
     return api;
   }
 
-  it('leaves the pickers to the sidebar and opens on the dashboard', async () => {
+  it('leaves the pickers to the sidebar and opens on the Overview: figures, timeline, next ticks', async () => {
     mounted = await mount(JobsTab, { api: workspaceApi(), tracesApi, pickers: false, dashboard: true, showTrace: false });
     await mounted.flush();
     await mounted.flush();
 
-    expect(q('select[aria-label="Module"]')).toBeNull();
-    expect(q('select[aria-label="Type"]')).toBeNull();
+    const views = '[role="tablist"][aria-label="Orchestrations views"]';
+    const tabs = [...document.querySelectorAll(`${views} [role="tab"]`)].map((tab) => tab.textContent);
+    expect(tabs).toEqual(['Overview', 'Orchestrations', 'Runs']);
+    expect(q(`${views} [aria-selected="true"]`)?.textContent).toBe('Overview');
     expect(q('[aria-label="Dashboard"]')?.textContent).toContain('Running now');
-    expect(q('[data-attention]')?.textContent).toContain('sync');
+    expect(q('[aria-label="Timeline"]')).not.toBeNull();
+    expect(q('[role="tablist"][aria-label="Timeline window"] [aria-selected="true"]')?.textContent).toBe('24 h');
+    // The Orchestrations tab: the table, without the sidebar's pickers.
+    await mounted.click(button('Orchestrations'));
+    expect(q('[data-job="ops.reports/digest"]')).not.toBeNull();
+    expect(q('select[aria-label="Module"]')).toBeNull();
+    expect(replace).toHaveBeenLastCalledWith(expect.stringContaining('view=jobs'), expect.anything());
+  });
+
+  it("pauses an automation's schedule from its switch, when the person may", async () => {
+    const api = workspaceApi();
+    const overview = await api.overview();
+    if (overview.ok) {
+      overview.data.jobs[0] = { ...overview.data.jobs[0], can_pause: true };
+      overview.data.jobs[1] = { ...overview.data.jobs[1], can_pause: false, triggers: [{ ...overview.data.jobs[0].triggers[0] }] };
+    }
+    api.overview = vi.fn(() => ok(overview.ok ? overview.data : { project: 'zen', jobs: [], sources: {} }));
+    api.pause = vi.fn(() => ok({ paused: true }));
+    search = 'view=jobs';
+    mounted = await mount(JobsTab, { api, tracesApi, pickers: false, dashboard: true });
+    await mounted.flush();
+    await mounted.flush();
+
+    const mine = q('[data-schedule-switch="ops.reports/digest"]') as HTMLButtonElement;
+    const theirs = q('[data-schedule-switch="ops.billing/sync"]') as HTMLButtonElement;
+    expect(mine.getAttribute('aria-checked')).toBe('true');
+    expect(theirs.disabled).toBe(true);
+    await mounted.click(mine);
+    await mounted.flush();
+    expect(api.pause).toHaveBeenCalledWith('ops.reports', 'digest', true);
+    expect(mine.getAttribute('aria-checked')).toBe('false');
   });
 
   it('offers Run now only on what the person may start, and says a restricted run is not theirs to read', async () => {

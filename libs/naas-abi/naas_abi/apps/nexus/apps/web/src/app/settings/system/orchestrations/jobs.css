@@ -996,3 +996,199 @@ button.jobs-strip-cell:hover {
   font: inherit;
   cursor: pointer;
 }
+
+/* An automation's schedule switch (Orchestrations table). */
+.jobs-switch-cell {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.jobs-switch {
+  position: relative;
+  flex: none;
+  width: 30px;
+  height: 17px;
+  padding: 0;
+  border: 1px solid var(--border-hex);
+  border-radius: 9999px;
+  background-color: var(--muted-bg-hex, #e5e7eb);
+  cursor: pointer;
+  transition: background-color 120ms ease;
+}
+
+.jobs-switch[data-on] {
+  border-color: var(--color-primary);
+  background-color: var(--color-primary);
+}
+
+.jobs-switch:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+.jobs-switch-knob {
+  position: absolute;
+  top: 1px;
+  left: 1px;
+  width: 13px;
+  height: 13px;
+  border-radius: 9999px;
+  background-color: #fff;
+  box-shadow: 0 1px 2px #0003;
+  transition: transform 120ms ease;
+}
+
+.jobs-switch[data-on] .jobs-switch-knob {
+  transform: translateX(13px);
+}
+
+.jobs-switch-label {
+  font-size: var(--font-size-xs);
+}
+
+/* Runs, as a Settings table: the run open is marked. */
+.runs-table-selected,
+.runs-table-selected:hover {
+  background-color: var(--data-selected);
+}
+
+/* Overview: the timeline of the orchestrations' runs. */
+.orch-gantt {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 16px;
+  border: 1px solid var(--border-hex);
+  background-color: var(--card-hex);
+}
+
+.orch-gantt-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.orch-gantt-grid {
+  display: flex;
+  flex-direction: column;
+  max-height: 420px;
+  overflow-y: auto;
+}
+
+.orch-gantt-axis,
+.orch-gantt-row {
+  display: grid;
+  grid-template-columns: minmax(140px, 220px) 1fr;
+  align-items: center;
+  gap: 12px;
+}
+
+.orch-gantt-axis {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  height: 22px;
+  background-color: var(--card-hex);
+}
+
+.orch-gantt-row {
+  min-height: 26px;
+}
+
+.orch-gantt-label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  font-size: var(--font-size-xs);
+}
+
+.orch-gantt-paused {
+  padding: 0 4px;
+  font-size: 10px;
+  color: var(--muted-foreground-hex);
+  border: 1px solid var(--border-hex);
+}
+
+.orch-gantt-track {
+  position: relative;
+  height: 18px;
+}
+
+.orch-gantt-axis .orch-gantt-track {
+  height: 22px;
+}
+
+.orch-gantt-mark {
+  position: absolute;
+  top: 4px;
+  font-size: 10px;
+  color: var(--muted-foreground-hex);
+  white-space: nowrap;
+  transform: translateX(-50%);
+}
+
+.orch-gantt-mark:first-child {
+  transform: none;
+}
+
+.orch-gantt-mark-now {
+  color: var(--color-primary);
+  font-weight: var(--font-weight-semibold);
+}
+
+.orch-gantt-rule,
+.orch-gantt-now {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background-color: var(--border-hex);
+}
+
+.orch-gantt-now {
+  background-color: var(--color-primary);
+}
+
+.orch-gantt-bar {
+  position: absolute;
+  top: 3px;
+  height: 12px;
+  min-width: 3px;
+  padding: 0;
+  border: none;
+  border-radius: 2px;
+  cursor: pointer;
+}
+
+.orch-gantt-tick {
+  position: absolute;
+  top: 3px;
+  width: 9px;
+  height: 12px;
+  margin-left: -4px;
+  border: 1px dashed var(--color-primary);
+  border-radius: 2px;
+}
+
+.orch-gantt-empty {
+  margin: 6px 0;
+  font-size: var(--font-size-xs);
+  color: var(--muted-foreground-hex);
+}
+
+/* A bar takes its status's colour (.jobs-strip-*); cancelled and skipped runs are grey. */
+.orch-gantt-bar.jobs-strip-cancelled,
+.orch-gantt-bar.jobs-strip-skipped {
+  background-color: var(--jobs-cancelled);
+}
+
+.runs-table td {
+  white-space: nowrap;
+}
+
+.runs-table .jobs-name-title {
+  white-space: normal;
+}

@@ -136,6 +136,32 @@ function StatusCell({ job }: { job: JobView }) {
   );
 }
 
+/** An automation's schedule: on (it ticks) or paused, for the whole platform. */
+function ScheduleSwitch({ job, disabled, onChange }: { job: JobView; disabled: boolean; onChange: () => void }) {
+  const on = !job.paused;
+  const label = on ? `Pause ${job.name}'s schedule` : `Resume ${job.name}'s schedule`;
+  return (
+    <Hint label={disabled ? (on ? 'Active: a platform admin pauses it' : 'Paused: a platform admin resumes it') : label}>
+      <span className="jobs-switch-cell">
+        <button
+          type="button"
+          role="switch"
+          aria-checked={on}
+          aria-label={label}
+          disabled={disabled}
+          className="jobs-switch"
+          data-on={on ? '' : undefined}
+          data-schedule-switch={job.key}
+          onClick={onChange}
+        >
+          <span className="jobs-switch-knob" />
+        </button>
+        <span className={on ? 'jobs-switch-label' : 'jobs-switch-label data-muted'}>{on ? 'Active' : 'Paused'}</span>
+      </span>
+    </Hint>
+  );
+}
+
 function JobIcon({ job }: { job: JobView }) {
   if (isWorkflow(job)) return <ListTree size={15} />;
   return job.location === 'remote' ? <Server size={15} /> : <Workflow size={15} />;
@@ -148,6 +174,9 @@ export function JobsTable({
   onRun,
   onOpenRun,
   canRun = true,
+  canPause,
+  pausing = null,
+  onPause,
 }: {
   table: SettingsTable<JobView, JobColumn>;
   /** How many orchestrations there are before the pickers: none at all is not "no match". */
@@ -157,6 +186,11 @@ export function JobsTable({
   onOpenRun: (run: RunSummary) => void;
   /** Whether Run now is offered (a workspace user may only read). */
   canRun?: boolean | ((job: JobView) => boolean);
+  /** Whether the person may pause or resume a job's schedules (an automation's alone). */
+  canPause?: (job: JobView) => boolean;
+  /** The job being paused or resumed (its switch waits). */
+  pausing?: string | null;
+  onPause?: (job: JobView) => void;
 }) {
   if (!total) {
     return (
@@ -173,9 +207,17 @@ export function JobsTable({
     <div className="space-y-4">
       <div className="org-settings-users-table-wrap">
         <table className="org-settings-users-table jobs-table" aria-label="Orchestrations">
-          <SettingsTableHead table={table} trailing={<th className="jobs-th-plain w-12"><span className="sr-only">Actions</span></th>} />
+          <SettingsTableHead
+            table={table}
+            trailing={
+              <>
+                <th className="jobs-th-plain">Schedule</th>
+                <th className="jobs-th-plain text-right">Run</th>
+              </>
+            }
+          />
           <tbody>
-            {table.shown.length === 0 && <SettingsTableNoMatch colSpan={JOB_COLUMNS.length + 1} noun="orchestrations" />}
+            {table.shown.length === 0 && <SettingsTableNoMatch colSpan={JOB_COLUMNS.length + 2} noun="orchestrations" />}
             {table.paged.pageRows.map((job) => (
               <tr key={job.key} data-job={job.key} className="jobs-row group" onClick={() => onSelect(job)}>
                 <td>
@@ -225,19 +267,24 @@ export function JobsTable({
                 <td>
                   <StatusCell job={job} />
                 </td>
+                <td onClick={(event) => event.stopPropagation()}>
+                  {triggerClass(job) === 'automation' ? (
+                    <ScheduleSwitch
+                      job={job}
+                      disabled={!onPause || !(canPause?.(job) ?? false) || pausing === job.key}
+                      onChange={() => onPause?.(job)}
+                    />
+                  ) : (
+                    <span className="data-muted">—</span>
+                  )}
+                </td>
                 <td className="text-right" onClick={(event) => event.stopPropagation()}>
-                  {runnable(job) && (
-                    <Hint label={`Run ${job.name} now`}>
-                      <Button
-                        variant="ghost"
-                        size="icon"
-                        className="jobs-row-run"
-                        onClick={() => onRun(job)}
-                        aria-label={`Run ${job.name} now`}
-                      >
-                        <Play size={14} aria-hidden="true" />
-                      </Button>
-                    </Hint>
+                  {runnable(job) ? (
+                    <Button variant="secondary" size="sm" onClick={() => onRun(job)} aria-label={`Run ${job.name} now`}>
+                      <Play size={13} aria-hidden="true" /> Run
+                    </Button>
+                  ) : (
+                    <span className="data-muted" title="You may not start it here">—</span>
                   )}
                 </td>
               </tr>

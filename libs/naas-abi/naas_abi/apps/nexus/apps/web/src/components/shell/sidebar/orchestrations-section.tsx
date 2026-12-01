@@ -154,11 +154,11 @@ export function OrchestrationsSection({ collapsed, detailOnly }: { collapsed: bo
     );
   }
 
-  const onDashboard = onPage && !openJob;
+  const onDashboard = onPage && !openJob && !params?.get('view');
   return (
     <div className="space-y-0.5" data-orchestrations-panel="">
       <Link
-        href={href(basePath, withFacets(search, facets))}
+        href={href(basePath, withFacets(search, facets, null, 'overview'))}
         aria-current={onDashboard ? 'page' : undefined}
         className="shell-sidebar-home"
       >

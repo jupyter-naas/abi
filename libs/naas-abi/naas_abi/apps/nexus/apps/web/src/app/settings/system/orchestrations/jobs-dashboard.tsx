@@ -1,16 +1,17 @@
 'use client';
 
 /**
- * The Orchestrations dashboard, above the table in a workspace: what runs now, what fails,
- * how the runs go, what runs next; then the orchestrations needing attention and the next
- * ticks. It reads what the page shows (the sidebar's pickers applied).
+ * The Overview tab of a workspace's Orchestrations: what runs now, what fails, how the runs go,
+ * what runs next; then the timeline (`timeline`) and the next ticks. It reads what the page
+ * shows (the sidebar's pickers applied).
  */
+import type { ReactNode } from 'react';
 import { AlertTriangle, Activity, CalendarClock, CheckCircle2 } from 'lucide-react';
 import { KpiCard } from '@/components/ui/kpi-card';
-import { RelativeTime, useNow } from '../data/data-ui';
+import { useNow } from '../data/data-ui';
 import { FAILED, formatMs, health, moduleLabel, triggerClass } from './jobs-model';
-import type { JobFailures, JobView, RunSummary } from './jobs-types';
-import { Countdown, RunStatus } from './jobs-ui';
+import type { JobFailures, JobView } from './jobs-types';
+import { Countdown } from './jobs-ui';
 
 const UP_NEXT = 5;
 
@@ -35,7 +36,7 @@ export interface DashboardFigures {
 /** The dashboard's figures over `jobs`. */
 export function dashboardFigures(jobs: JobView[]): DashboardFigures {
   const scheduled = jobs
-    .filter((j) => triggerClass(j) === 'automation' && j.next_at && !Number.isNaN(Date.parse(j.next_at)))
+    .filter((j) => triggerClass(j) === 'automation' && !j.paused && j.next_at && !Number.isNaN(Date.parse(j.next_at)))
     .sort((a, b) => Date.parse(a.next_at as string) - Date.parse(b.next_at as string));
   const overall = health(jobs.flatMap((j) => j.recent));
   return {
@@ -53,14 +54,15 @@ export function JobsDashboard({
   jobs,
   failures,
   onOpenJob,
-  onOpenRun,
   onShowFailures,
+  timeline,
 }: {
   jobs: JobView[];
   failures: JobFailures | null;
   onOpenJob: (job: JobView) => void;
-  onOpenRun: (run: RunSummary) => void;
   onShowFailures: () => void;
+  /** The timeline, between the figures and the next ticks. */
+  timeline?: ReactNode;
 }) {
   const now = useNow(30_000);
   const f = dashboardFigures(jobs);
@@ -97,49 +99,23 @@ export function JobsDashboard({
           hint={f.next ? f.next.name : 'Nothing scheduled'}
         />
       </div>
-      {(f.failing.length > 0 || f.upNext.length > 0) && (
-        <div className="orch-lists">
-          {f.failing.length > 0 && (
-            <div className="orch-list" data-attention="">
-              <h3 className="job-card-title">Needs attention</h3>
-              <ul>
-                {f.failing.map((job) => (
-                  <li key={job.key}>
-                    <button type="button" className="orch-list-name" onClick={() => onOpenJob(job)}>
-                      {job.name}
-                    </button>
-                    <span className="data-muted">{moduleLabel(job.module_id)}</span>
-                    <span className="orch-list-end">
-                      {job.last_run && (
-                        <button type="button" className="orch-list-run" onClick={() => job.last_run && onOpenRun(job.last_run)}>
-                          <RunStatus status={job.last_run.status} />
-                          <RelativeTime iso={job.last_run.started_at ?? job.last_run.fired_at} />
-                        </button>
-                      )}
-                    </span>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          )}
-          {f.upNext.length > 0 && (
-            <div className="orch-list" data-up-next="">
-              <h3 className="job-card-title">Up next</h3>
-              <ul>
-                {f.upNext.map((job) => (
-                  <li key={job.key}>
-                    <button type="button" className="orch-list-name" onClick={() => onOpenJob(job)}>
-                      {job.name}
-                    </button>
-                    <span className="data-muted">{job.triggers[0]?.summary}</span>
-                    <span className="orch-list-end">
-                      <Countdown iso={job.next_at} />
-                    </span>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          )}
+      {timeline}
+      {f.upNext.length > 0 && (
+        <div className="orch-list" data-up-next="">
+          <h3 className="job-card-title">Up next</h3>
+          <ul>
+            {f.upNext.map((job) => (
+              <li key={job.key}>
+                <button type="button" className="orch-list-name" onClick={() => onOpenJob(job)}>
+                  {job.name}
+                </button>
+                <span className="data-muted">{job.triggers[0]?.summary}</span>
+                <span className="orch-list-end">
+                  <Countdown iso={job.next_at} />
+                </span>
+              </li>
+            ))}
+          </ul>
         </div>
       )}
     </section>

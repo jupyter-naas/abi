@@ -9,6 +9,7 @@ import {
   moduleLabel,
   triggerClass,
   type JobFacets,
+  type JobsView,
   type TriggerClass,
 } from '@/app/settings/system/orchestrations/jobs-model';
 import type { JobView } from '@/app/settings/system/orchestrations/jobs-types';
@@ -28,17 +29,23 @@ export function parseOrchestrationsLayout(value: string | null | undefined): Orc
   return value === 'modules' || value === 'types' ? value : 'alphabetical';
 }
 
+/** The tab a workspace's Orchestrations opens on, left out of its URL. */
+const DEFAULT_VIEW: JobsView = 'overview';
+
 /** The pickers a URL holds (the page's own reading of it). */
 export function facetsOf(search: string): JobFacets {
-  const { module, type } = decodeJobsLocation(new URLSearchParams(search));
+  const { module, type } = decodeJobsLocation(new URLSearchParams(search), DEFAULT_VIEW);
   return { module, type };
 }
 
-/** `search` with the pickers set to `facets`; the open job and run dropped, unless `job`. */
-export function withFacets(search: string, facets: JobFacets, job: string | null = null): string {
-  const location = { ...decodeJobsLocation(new URLSearchParams(search)), ...facets, job, run: null };
-  // The sidebar opens the orchestrations, not the run feed.
-  return encodeJobsLocation({ ...location, view: 'jobs', statuses: [] }, new URLSearchParams()).toString();
+/**
+ * `search` with the pickers set to `facets`, the tab kept (or `view`), the open run dropped; the
+ * job `job` opened, or none.
+ */
+export function withFacets(search: string, facets: JobFacets, job: string | null = null, view?: JobsView): string {
+  const current = decodeJobsLocation(new URLSearchParams(search), DEFAULT_VIEW);
+  const location = { ...current, ...facets, job, run: null, view: view ?? current.view, statuses: [] };
+  return encodeJobsLocation(location, new URLSearchParams(), DEFAULT_VIEW).toString();
 }
 
 export function href(basePath: string, query: string): string {

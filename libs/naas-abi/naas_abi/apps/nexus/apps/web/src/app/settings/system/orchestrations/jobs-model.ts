@@ -191,7 +191,9 @@ export function moduleLabel(moduleId: string): string {
   return parts[parts.length - 1] || moduleId;
 }
 
-export type JobsView = 'jobs' | 'runs';
+/** The page's tabs: Overview (a workspace's landing), Orchestrations, Runs. */
+export type JobsView = 'overview' | 'jobs' | 'runs';
+const VIEWS: readonly JobsView[] = ['overview', 'jobs', 'runs'];
 
 export interface JobsLocation extends JobFacets {
   view: JobsView;
@@ -200,11 +202,17 @@ export interface JobsLocation extends JobFacets {
   statuses: string[];
 }
 
-export function encodeJobsLocation(location: JobsLocation, params: URLSearchParams): URLSearchParams {
+/** `defaultView`: the tab the page opens on, left out of the URL (Orchestrations, or Overview in a
+ *  workspace). */
+export function encodeJobsLocation(
+  location: JobsLocation,
+  params: URLSearchParams,
+  defaultView: JobsView = 'jobs',
+): URLSearchParams {
   const next = new URLSearchParams(params.toString());
   // `kind` was the job/workflow filter before the type picker: dropped from old links.
   for (const key of ['view', 'job', 'run', 'status', 'kind', 'module', 'type']) next.delete(key);
-  if (location.view !== 'jobs') next.set('view', location.view);
+  if (location.view !== defaultView) next.set('view', location.view);
   if (location.module) next.set('module', location.module);
   if (location.type !== 'all') next.set('type', location.type);
   if (location.job) next.set('job', location.job);
@@ -213,8 +221,9 @@ export function encodeJobsLocation(location: JobsLocation, params: URLSearchPara
   return next;
 }
 
-export function decodeJobsLocation(params: URLSearchParams): JobsLocation {
-  const view = params.get('view') === 'runs' ? 'runs' : 'jobs';
+export function decodeJobsLocation(params: URLSearchParams, defaultView: JobsView = 'jobs'): JobsLocation {
+  const asked = params.get('view');
+  const view = VIEWS.find((v) => v === asked) ?? defaultView;
   const statuses = (params.get('status') ?? '').split(',').filter(Boolean);
   const type = params.get('type');
   return {

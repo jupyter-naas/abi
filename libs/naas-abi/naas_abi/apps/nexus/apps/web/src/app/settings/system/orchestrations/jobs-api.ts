@@ -25,6 +25,8 @@ export interface JobsApi {
   run(moduleId: string, runId: string, signal?: AbortSignal): Promise<Result<RunDetail>>;
   trigger(moduleId: string, job: string, payload: Record<string, unknown>): Promise<Result<{ run_id: string; key: string }>>;
   cancel(moduleId: string, runId: string): Promise<Result<{ ok: boolean }>>;
+  /** Pause (or resume) a job's schedules: their ticks are recorded skipped, not run. */
+  pause(moduleId: string, job: string, paused: boolean): Promise<Result<{ paused: boolean }>>;
   /** Runs that failed since ``since`` (ISO); the last day without one. */
   failures(since?: string | null, signal?: AbortSignal): Promise<Result<JobFailures>>;
 }
@@ -91,6 +93,12 @@ export function createJobsApi(fetcher: Fetch = authFetch, base: string = JOBS_AP
         body: JSON.stringify({ payload }),
       }),
     cancel: (moduleId, runId) => call(fetcher, `/runs/${seg(moduleId)}/${seg(runId)}/cancel`, { method: 'POST' }),
+    pause: (moduleId, job, paused) =>
+      call(fetcher, `/${seg(moduleId)}/${seg(job)}/pause`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ paused }),
+      }),
     failures: (since, signal) => call(fetcher, `/failures${query({ since })}`, { signal }),
   };
 }
