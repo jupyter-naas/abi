@@ -3,7 +3,11 @@ from datetime import UTC, datetime
 
 import pytest
 
-from naas_abi_core.services.document.DocumentPort import FieldSpec, UniqueViolation, VersionConflict
+from naas_abi_core.services.document.DocumentPort import (
+    FieldSpec,
+    UniqueViolation,
+    VersionConflict,
+)
 from naas_abi_core.services.work.store.documents import (
     COUNTERS,
     Collection,
@@ -14,19 +18,34 @@ from naas_abi_core.services.work.store.documents import (
 
 pytestmark = pytest.mark.anyio
 
-NOTES = Collection("notes", "project", (FieldSpec(name="key", type="string", unique=True),))
+NOTES = Collection(
+    "notes", "project", (FieldSpec(name="key", type="string", unique=True),)
+)
 T0 = datetime(2026, 12, 1, 9, 0, tzinfo=UTC)
 
 
 def test_each_partition_kind_gives_its_named_field_and_one_value():
     assert Partition.project(42).fields() == {"project": 42, "_partition": "project:42"}
-    assert Partition.workspace("w1").fields() == {"workspace": "w1", "_partition": "workspace:w1"}
-    assert Partition.organisation("o1").fields() == {"organisation": "o1", "_partition": "organisation:o1"}
+    assert Partition.workspace("w1").fields() == {
+        "workspace": "w1",
+        "_partition": "workspace:w1",
+    }
+    assert Partition.organisation("o1").fields() == {
+        "organisation": "o1",
+        "_partition": "organisation:o1",
+    }
     assert Partition.platform().fields() == {"_partition": "platform"}
 
 
 @pytest.mark.parametrize(
-    ("kind", "key"), [("project", "42"), ("project", True), ("workspace", ""), ("workspace", "a/b"), ("platform", "x")]
+    ("kind", "key"),
+    [
+        ("project", "42"),
+        ("project", True),
+        ("workspace", ""),
+        ("workspace", "a/b"),
+        ("platform", "x"),
+    ],
 )
 def test_a_partition_refuses_a_key_of_the_wrong_kind(kind, key):
     with pytest.raises(ValueError):
@@ -40,7 +59,11 @@ def test_a_document_lives_in_the_partition_kind_of_its_collection():
         NOTES.stored(Partition.project(1), {"_schema": 3})
     with pytest.raises(ValueError, match="another project"):
         NOTES.stored(Partition.project(1), {"project": 2})
-    assert NOTES.stored(Partition.project(1), {"project": 1}) == {"project": 1, "_partition": "project:1", "_schema": 1}
+    assert NOTES.stored(Partition.project(1), {"project": 1}) == {
+        "project": 1,
+        "_partition": "project:1",
+        "_schema": 1,
+    }
 
 
 def test_a_collection_needs_an_upcast_from_every_older_shape():
@@ -49,11 +72,17 @@ def test_a_collection_needs_an_upcast_from_every_older_shape():
 
 
 async def test_a_document_comes_back_without_the_store_s_fields(work_store):
-    version = await work_store.put(NOTES, "n1", Partition.project(7), {"text": "hello", "at": T0})
+    version = await work_store.put(
+        NOTES, "n1", Partition.project(7), {"text": "hello", "at": T0}
+    )
 
     stored = await work_store.get(NOTES, "n1")
 
-    assert (stored.id, stored.version, stored.data) == ("n1", version, {"text": "hello", "at": T0, "project": 7})
+    assert (stored.id, stored.version, stored.data) == (
+        "n1",
+        version,
+        {"text": "hello", "at": T0, "project": 7},
+    )
     assert await work_store.get(NOTES, "gone") is None
 
 
@@ -63,7 +92,9 @@ def _text_to_body(data):
     return body
 
 
-async def test_an_older_shape_is_upcast_when_it_is_read_and_a_newer_one_is_refused(work_store):
+async def test_an_older_shape_is_upcast_when_it_is_read_and_a_newer_one_is_refused(
+    work_store,
+):
     await work_store.put(NOTES, "n1", Partition.project(7), {"text": "hello"})
     renamed = Collection("notes", "project", schema=2, upcasts={1: _text_to_body})
 
@@ -75,18 +106,28 @@ async def test_an_older_shape_is_upcast_when_it_is_read_and_a_newer_one_is_refus
 
 
 async def test_create_only_and_cas_writes_refuse_a_changed_document(work_store):
-    first = await work_store.put(NOTES, "n1", Partition.project(7), {"text": "a"}, if_version=0)
+    first = await work_store.put(
+        NOTES, "n1", Partition.project(7), {"text": "a"}, if_version=0
+    )
 
     with pytest.raises(VersionConflict):
-        await work_store.put(NOTES, "n1", Partition.project(7), {"text": "b"}, if_version=0)
-    second = await work_store.put(NOTES, "n1", Partition.project(7), {"text": "b"}, if_version=first)
+        await work_store.put(
+            NOTES, "n1", Partition.project(7), {"text": "b"}, if_version=0
+        )
+    second = await work_store.put(
+        NOTES, "n1", Partition.project(7), {"text": "b"}, if_version=first
+    )
     with pytest.raises(VersionConflict):
-        await work_store.put(NOTES, "n1", Partition.project(7), {"text": "c"}, if_version=first)
+        await work_store.put(
+            NOTES, "n1", Partition.project(7), {"text": "c"}, if_version=first
+        )
 
     assert (await work_store.get(NOTES, "n1")).version == second
 
 
-async def test_a_sparse_unique_field_refuses_a_second_document_with_the_value(work_store):
+async def test_a_sparse_unique_field_refuses_a_second_document_with_the_value(
+    work_store,
+):
     await work_store.put(NOTES, "n1", Partition.project(7), {"key": "fire-1"})
     await work_store.put(NOTES, "n2", Partition.project(7), {})
     await work_store.put(NOTES, "n3", Partition.project(8), {})
@@ -97,11 +138,25 @@ async def test_a_sparse_unique_field_refuses_a_second_document_with_the_value(wo
 
 async def test_finds_read_one_partition_by_its_named_field_page_by_page(work_store):
     for number in range(5):
-        await work_store.put(NOTES, f"n{number}", Partition.project(7 if number % 2 else 8), {"rank": number})
+        await work_store.put(
+            NOTES,
+            f"n{number}",
+            Partition.project(7 if number % 2 else 8),
+            {"rank": number},
+        )
 
-    seven = await work_store.all(NOTES, [("project", "eq", 7)], order_by=("rank", "desc"))
-    page, cursor = await work_store.find(NOTES, [("_partition", "eq", "project:8")], order_by=("rank", "asc"), limit=2)
-    rest, end = await work_store.find(NOTES, [("_partition", "eq", "project:8")], order_by=("rank", "asc"), cursor=cursor)
+    seven = await work_store.all(
+        NOTES, [("project", "eq", 7)], order_by=("rank", "desc")
+    )
+    page, cursor = await work_store.find(
+        NOTES, [("_partition", "eq", "project:8")], order_by=("rank", "asc"), limit=2
+    )
+    rest, end = await work_store.find(
+        NOTES,
+        [("_partition", "eq", "project:8")],
+        order_by=("rank", "asc"),
+        cursor=cursor,
+    )
 
     assert [stored.id for stored in seven] == ["n3", "n1"]
     assert [stored.id for stored in page + rest] == ["n0", "n2", "n4"]
@@ -121,7 +176,9 @@ async def test_deleting_without_a_version_is_safe_to_repeat(work_store):
 async def test_a_counter_gives_each_caller_its_own_number_from_one(work_store):
     tasks = Partition.project(7)
 
-    numbers = await asyncio.gather(*(work_store.next_number(tasks, "tasks") for _ in range(8)))
+    numbers = await asyncio.gather(
+        *(work_store.next_number(tasks, "tasks") for _ in range(8))
+    )
 
     assert sorted(numbers) == list(range(1, 9))
     assert await work_store.next_number(Partition.project(8), "tasks") == 1
@@ -135,7 +192,10 @@ async def test_a_counter_is_raised_never_lowered(work_store):
     assert await work_store.raise_number(workflows, "workflows", 2) == 2
     assert await work_store.raise_number(workflows, "workflows", 1) == 2
     assert await work_store.next_number(workflows, "workflows") == 3
-    assert work_store.documents.get(COUNTERS, "workspace:w1:workflows").data["workspace"] == "w1"
+    assert (
+        work_store.documents.get(COUNTERS, "workspace:w1:workflows").data["workspace"]
+        == "w1"
+    )
 
 
 async def test_the_store_on_the_engine_root_uses_the_work_namespace(document_root):

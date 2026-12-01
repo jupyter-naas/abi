@@ -11,12 +11,26 @@ class InMemoryRecipeCheck:
         self._listed = listed or set()
 
     def check(self, recipe: Recipe, saved: Recipe | None = None) -> Recipe:
-        provider, model, effort = recipe.provider.strip(), (recipe.model or "").strip() or None, (recipe.effort or "").strip() or None
+        provider, model, effort = (
+            recipe.provider.strip(),
+            (recipe.model or "").strip() or None,
+            (recipe.effort or "").strip() or None,
+        )
         if provider not in PROVIDERS:
-            raise InvalidWorkflow(f"Unknown provider {provider!r}; choose one of {', '.join(PROVIDERS)}.")
+            raise InvalidWorkflow(
+                f"Unknown provider {provider!r}; choose one of {', '.join(PROVIDERS)}."
+            )
         prompt = recipe.prompt.strip()
         if len(prompt) > MAX_PROMPT:
-            raise InvalidWorkflow(f"A recipe's prompt is limited to {MAX_PROMPT} characters.")
-        if model is not None and (saved is None or (saved.provider, saved.model) != (provider, model)) and (provider, model) not in self._listed:
-            raise InvalidWorkflow(f"{model!r} isn't a model offered for {provider}. Choose one of its models, or the harness default.")
+            raise InvalidWorkflow(
+                f"A recipe's prompt is limited to {MAX_PROMPT} characters."
+            )
+        if (
+            model is not None
+            and (saved is None or (saved.provider, saved.model) != (provider, model))
+            and (provider, model) not in self._listed
+        ):
+            raise InvalidWorkflow(
+                f"{model!r} isn't a model offered for {provider}. Choose one of its models, or the harness default."
+            )
         return Recipe(provider, model, effort, prompt)

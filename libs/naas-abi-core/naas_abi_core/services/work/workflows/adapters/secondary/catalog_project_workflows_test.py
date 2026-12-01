@@ -1,9 +1,15 @@
 import pytest
 
-from naas_abi_core.services.work.projects.adapters.secondary.in_memory_project_repository import InMemoryProjectRepository
+from naas_abi_core.services.work.projects.adapters.secondary.in_memory_project_repository import (
+    InMemoryProjectRepository,
+)
 from naas_abi_core.services.work.projects.domain.catalog import ProjectCatalog
-from naas_abi_core.services.work.workflows.adapters.contracts.project_workflows_contract import ProjectWorkflowsContract
-from naas_abi_core.services.work.workflows.adapters.secondary.catalog_project_workflows import CatalogProjectWorkflows
+from naas_abi_core.services.work.workflows.adapters.contracts.project_workflows_contract import (
+    ProjectWorkflowsContract,
+)
+from naas_abi_core.services.work.workflows.adapters.secondary.catalog_project_workflows import (
+    CatalogProjectWorkflows,
+)
 
 pytestmark = pytest.mark.anyio
 

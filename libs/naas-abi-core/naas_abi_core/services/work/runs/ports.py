@@ -3,7 +3,11 @@ shared tests in `adapters/contracts/`. The ports of the stage engine and of land
 
 from typing import Protocol
 
-from naas_abi_core.services.work.runs.domain.models import PullRequestRecord, Run, TaskLanding
+from naas_abi_core.services.work.runs.domain.models import (
+    PullRequestRecord,
+    Run,
+    TaskLanding,
+)
 
 
 class RunRepository(Protocol):

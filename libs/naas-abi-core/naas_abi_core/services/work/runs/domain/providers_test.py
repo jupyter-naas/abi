@@ -22,7 +22,9 @@ def test_the_four_providers_and_their_executables():
 
 
 def test_presets_are_validated_against_what_each_agent_supports():
-    assert validate_preset("claude", " opus ", "max") == AgentPreset("claude", "opus", "max")
+    assert validate_preset("claude", " opus ", "max") == AgentPreset(
+        "claude", "opus", "max"
+    )
     assert validate_preset("codex", "", None) == AgentPreset("codex", None, None)
     for provider, model, effort, reason in [
         ("gemini", None, None, "provider"),
@@ -35,7 +37,10 @@ def test_presets_are_validated_against_what_each_agent_supports():
             validate_preset(provider, model, effort)
 
 
-@pytest.mark.parametrize("session_id", ["", None, "--dangerously-skip-permissions", "a b", "x" * 200, "id;rm"])
+@pytest.mark.parametrize(
+    "session_id",
+    ["", None, "--dangerously-skip-permissions", "a b", "x" * 200, "id;rm"],
+)
 def test_only_plain_session_ids_are_used(session_id):
     """Session IDs come from the agents and can end up as arguments: never a flag, never anything odd."""
     assert not usable_session_id(session_id)

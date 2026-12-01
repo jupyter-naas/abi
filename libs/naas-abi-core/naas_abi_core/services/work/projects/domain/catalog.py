@@ -4,7 +4,11 @@ import logging
 from collections.abc import Callable
 from datetime import UTC, datetime
 
-from naas_abi_core.services.work.branches import KNOWN_REMOTES, choosable_branch, target_refusal
+from naas_abi_core.services.work.branches import (
+    KNOWN_REMOTES,
+    choosable_branch,
+    target_refusal,
+)
 from naas_abi_core.services.work.projects.domain.models import (
     Branch,
     BranchChoice,
@@ -41,13 +45,17 @@ def _name(value: str) -> str:
 
 def _instructions(value: str) -> str:
     if len(value) > MAX_INSTRUCTIONS:
-        raise InvalidProject(f"Instructions are limited to {MAX_INSTRUCTIONS} characters.")
+        raise InvalidProject(
+            f"Instructions are limited to {MAX_INSTRUCTIONS} characters."
+        )
     return value
 
 
 def _setup(value: str) -> str:
     if len(value) > MAX_SETUP:
-        raise InvalidProject(f"The sandbox setup command is limited to {MAX_SETUP} characters.")
+        raise InvalidProject(
+            f"The sandbox setup command is limited to {MAX_SETUP} characters."
+        )
     return value.strip()
 
 
@@ -71,15 +79,28 @@ def _branch_order(branch: Branch) -> tuple[bool, bool, str]:
     return not branch.checked_out, branch.remote is not None, branch.name
 
 
-def instruction_layers(project: Project, workspace: WorkspaceSettings, workspace_name: str, organisation_text: str) -> list[InstructionLayer]:
+def instruction_layers(
+    project: Project,
+    workspace: WorkspaceSettings,
+    workspace_name: str,
+    organisation_text: str,
+) -> list[InstructionLayer]:
     """The levels of instructions the project's agents get, most general first; empty or turned-off ones are left out.
     A project gets the organisation's level only if neither it nor its workspace turned it off."""
     layers = []
     if project.use_organisation and workspace.use_organisation:
-        layers.append(InstructionLayer(InstructionLevel.ORGANISATION, "", organisation_text))
+        layers.append(
+            InstructionLayer(InstructionLevel.ORGANISATION, "", organisation_text)
+        )
     if project.use_workspace:
-        layers.append(InstructionLayer(InstructionLevel.WORKSPACE, workspace_name, workspace.instructions))
-    layers.append(InstructionLayer(InstructionLevel.PROJECT, project.name, project.instructions))
+        layers.append(
+            InstructionLayer(
+                InstructionLevel.WORKSPACE, workspace_name, workspace.instructions
+            )
+        )
+    layers.append(
+        InstructionLayer(InstructionLevel.PROJECT, project.name, project.instructions)
+    )
     return [layer for layer in layers if layer.text.strip()]
 
 
@@ -113,8 +134,12 @@ class ProjectCatalog:
         self._workspace_name = workspace_name
         self._listeners: list[Callable[[], None]] = []
         self._update_listeners: list[Callable[[Project, Project], None]] = []
-        self._detecting: dict[int, asyncio.Task] = {}  # the projects whose forge is being detected now
-        self._again: dict[int, bool] = {}  # projects to detect once more when their detection under way ends
+        self._detecting: dict[
+            int, asyncio.Task
+        ] = {}  # the projects whose forge is being detected now
+        self._again: dict[
+            int, bool
+        ] = {}  # projects to detect once more when their detection under way ends
 
     def on_change(self, listener: Callable[[], None]) -> None:
         self._listeners.append(listener)
@@ -139,12 +164,18 @@ class ProjectCatalog:
     async def workspace_settings(self) -> WorkspaceSettings:
         return await self._repository.workspace_settings()
 
-    async def update_workspace(self, *, instructions: str | None = None, use_organisation: bool | None = None) -> WorkspaceSettings:
+    async def update_workspace(
+        self, *, instructions: str | None = None, use_organisation: bool | None = None
+    ) -> WorkspaceSettings:
         current = await self._repository.workspace_settings()
         updated = WorkspaceSettings(
             current.workspace,
-            instructions=current.instructions if instructions is None else _instructions(instructions),
-            use_organisation=current.use_organisation if use_organisation is None else use_organisation,
+            instructions=current.instructions
+            if instructions is None
+            else _instructions(instructions),
+            use_organisation=current.use_organisation
+            if use_organisation is None
+            else use_organisation,
         )
         if updated == current:
             return current
@@ -186,10 +217,16 @@ class ProjectCatalog:
         default_branch: str | None = None,
     ) -> Project:
         """`default_branch`: where its tasks with no branch chosen land; none, the remote's default."""
-        name, instructions, setup = _name(name), _instructions(instructions), _setup(setup)
+        name, instructions, setup = (
+            _name(name),
+            _instructions(instructions),
+            _setup(setup),
+        )
         default_branch = _default_branch(default_branch)
         await self._ensure_unique(name)
-        workflow_id = await self._workflows.default_workflow() if self._workflows else None
+        workflow_id = (
+            await self._workflows.default_workflow() if self._workflows else None
+        )
         project = await self._repository.add_project(
             name,
             instructions,
@@ -226,18 +263,30 @@ class ProjectCatalog:
         updated = dataclasses.replace(
             current,
             name=current.name if name is None else _name(name),
-            instructions=current.instructions if instructions is None else _instructions(instructions),
+            instructions=current.instructions
+            if instructions is None
+            else _instructions(instructions),
             setup=current.setup if setup is None else _setup(setup),
-            use_workspace=current.use_workspace if use_workspace is None else use_workspace,
-            use_organisation=current.use_organisation if use_organisation is None else use_organisation,
+            use_workspace=current.use_workspace
+            if use_workspace is None
+            else use_workspace,
+            use_organisation=current.use_organisation
+            if use_organisation is None
+            else use_organisation,
             workflow_id=current.workflow_id if workflow_id is None else workflow_id,
-            pull_requests=current.pull_requests if pull_requests is None else pull_requests,
+            pull_requests=current.pull_requests
+            if pull_requests is None
+            else pull_requests,
             issues=current.issues if issues is None else issues,
-            default_branch=current.default_branch if default_branch is None else _default_branch(default_branch),
+            default_branch=current.default_branch
+            if default_branch is None
+            else _default_branch(default_branch),
         )
         if confirm_forge is True:
             if current.forge is None:
-                raise InvalidProject("No forge was detected for this project: detect it, then confirm its host.")
+                raise InvalidProject(
+                    "No forge was detected for this project: detect it, then confirm its host."
+                )
             updated = dataclasses.replace(updated, forge_trusted=current.forge.origin)
         elif confirm_forge is False:
             updated = dataclasses.replace(updated, forge_trusted=None)
@@ -265,11 +314,21 @@ class ProjectCatalog:
         if self._forges is None:
             return
         if project_id in self._detecting:
-            self._again[project_id] = trust or self._again.get(project_id, False)  # once the one under way is done
+            self._again[project_id] = trust or self._again.get(
+                project_id, False
+            )  # once the one under way is done
             return
-        task = asyncio.get_running_loop().create_task(self._detect_quietly(project_id, trust))
+        task = asyncio.get_running_loop().create_task(
+            self._detect_quietly(project_id, trust)
+        )
         self._detecting[project_id] = task
-        task.add_done_callback(lambda done: self._detecting.pop(project_id, None) if self._detecting.get(project_id) is done else None)
+        task.add_done_callback(
+            lambda done: (
+                self._detecting.pop(project_id, None)
+                if self._detecting.get(project_id) is done
+                else None
+            )
+        )
 
     async def _detect_quietly(self, project_id: int, trust: bool) -> None:
         while True:
@@ -294,7 +353,9 @@ class ProjectCatalog:
             forge=found.forge,
             forge_reason=found.reason,
             forge_detected_at=self._clock() if answered else None,
-            forge_trusted=found.forge.origin if trust and found.forge is not None else latest.forge_trusted,
+            forge_trusted=found.forge.origin
+            if trust and found.forge is not None
+            else latest.forge_trusted,
         )
         if updated != latest:
             updated = await self._repository.update_project(updated)
@@ -318,7 +379,9 @@ class ProjectCatalog:
             return BranchChoice((), f"The repository of {project.name} did not answer.")
         except BranchesUnavailable as unavailable:
             return BranchChoice((), str(unavailable))
-        return BranchChoice(tuple(sorted(filter(_choosable, listed), key=_branch_order)))
+        return BranchChoice(
+            tuple(sorted(filter(_choosable, listed), key=_branch_order))
+        )
 
     async def branches(self, project_id: int) -> BranchChoice:
         """The branches the project's tasks can land on, as its repository has them: the one its checkout has checked
@@ -348,7 +411,9 @@ class ProjectCatalog:
     async def _ensure_unique(self, name: str, ignore: int | None = None) -> None:
         for project in await self._repository.projects():
             if project.name.lower() == name.lower() and project.id != ignore:
-                raise InvalidProject(f"A project named {name} already exists in this workspace.")
+                raise InvalidProject(
+                    f"A project named {name} already exists in this workspace."
+                )
 
     def _changed(self) -> None:
         for listener in self._listeners:

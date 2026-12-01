@@ -11,8 +11,12 @@ from dataclasses import replace
 from datetime import datetime
 from typing import Any
 
-from naas_abi_core.services.document.DocumentPort import FieldSpec, UniqueViolation, VersionConflict
-from naas_abi_core.services.work.store.documents import Collection, Partition, Stored, WorkStore
+from naas_abi_core.services.document.DocumentPort import (
+    FieldSpec,
+    UniqueViolation,
+    Value,
+    VersionConflict,
+)
 from naas_abi_core.services.work.projects.domain.models import (
     InvalidProject,
     Project,
@@ -20,6 +24,12 @@ from naas_abi_core.services.work.projects.domain.models import (
     ProjectForge,
     ProjectNotFound,
     WorkspaceSettings,
+)
+from naas_abi_core.services.work.store.documents import (
+    Collection,
+    Partition,
+    Stored,
+    WorkStore,
 )
 
 PROJECTS = Collection(
@@ -47,11 +57,23 @@ class DocumentProjectRepository:
         stored = await self._store.get(WORKSPACE_SETTINGS, self._workspace)
         if stored is None:
             return WorkspaceSettings(self._workspace)
-        return WorkspaceSettings(self._workspace, stored.data["instructions"], stored.data["use_organisation"])
+        return WorkspaceSettings(
+            self._workspace,
+            stored.data["instructions"],
+            stored.data["use_organisation"],
+        )
 
     async def update_workspace_settings(self, settings: WorkspaceSettings) -> None:
-        data = {"instructions": settings.instructions, "use_organisation": settings.use_organisation}
-        await self._store.put(WORKSPACE_SETTINGS, self._workspace, Partition.workspace(self._workspace), data)
+        data: dict[str, Value] = {
+            "instructions": settings.instructions,
+            "use_organisation": settings.use_organisation,
+        }
+        await self._store.put(
+            WORKSPACE_SETTINGS,
+            self._workspace,
+            Partition.workspace(self._workspace),
+            data,
+        )
 
     async def add_project(
         self,
@@ -66,25 +88,47 @@ class DocumentProjectRepository:
     ) -> Project:
         project_id = await self._store.next_number(Partition.platform(), COUNTER)
         project = Project(
-            project_id, self._workspace, name, instructions, setup, use_workspace, use_organisation, workflow_id,
-            pull_requests, default_branch=default_branch,
+            project_id,
+            self._workspace,
+            name,
+            instructions,
+            setup,
+            use_workspace,
+            use_organisation,
+            workflow_id,
+            pull_requests,
+            default_branch=default_branch,
         )
         return await self._put(project, if_version=0)
 
     async def update_project(self, project: Project) -> Project:
         there = await self._store.get(PROJECTS, str(project.id))
-        if there is None or there.data["workspace"] != self._workspace or project.workspace != self._workspace:
+        if (
+            there is None
+            or there.data["workspace"] != self._workspace
+            or project.workspace != self._workspace
+        ):
             raise ProjectNotFound(project.id)
         if project.version and project.version != there.version:
-            raise ProjectChanged(f"{project.name} was saved since it was read: read it again.")
+            raise ProjectChanged(
+                f"{project.name} was saved since it was read: read it again."
+            )
         return await self._put(project, if_version=project.version or there.version)
 
     async def project(self, project_id: int) -> Project | None:
         stored = await self._store.get(PROJECTS, str(project_id))
-        return _project(stored) if stored is not None and stored.data["workspace"] == self._workspace else None
+        return (
+            _project(stored)
+            if stored is not None and stored.data["workspace"] == self._workspace
+            else None
+        )
 
     async def projects(self) -> list[Project]:
-        stored = await self._store.all(PROJECTS, [("workspace", "eq", self._workspace)], order_by=("project", "asc"))
+        stored = await self._store.all(
+            PROJECTS,
+            [("workspace", "eq", self._workspace)],
+            order_by=("project", "asc"),
+        )
         return [_project(document) for document in stored]
 
     async def organisation_instructions(self) -> str:
@@ -93,17 +137,27 @@ class DocumentProjectRepository:
 
     async def set_organisation_instructions(self, text: str) -> None:
         partition = Partition.organisation(self._organisation)
-        await self._store.put(ORGANISATION_SETTINGS, self._organisation, partition, {"instructions": text})
+        await self._store.put(
+            ORGANISATION_SETTINGS, self._organisation, partition, {"instructions": text}
+        )
 
     async def _put(self, project: Project, if_version: int) -> Project:
         try:
             version = await self._store.put(
-                PROJECTS, str(project.id), Partition.project(project.id), _data(project), if_version=if_version
+                PROJECTS,
+                str(project.id),
+                Partition.project(project.id),
+                _data(project),
+                if_version=if_version,
             )
         except VersionConflict as conflict:
-            raise ProjectChanged(f"{project.name} was saved since it was read: read it again.") from conflict
+            raise ProjectChanged(
+                f"{project.name} was saved since it was read: read it again."
+            ) from conflict
         except UniqueViolation as taken:
-            raise InvalidProject(f"A project named {project.name} already exists in this workspace.") from taken
+            raise InvalidProject(
+                f"A project named {project.name} already exists in this workspace."
+            ) from taken
         return replace(project, version=version)
 
 
@@ -121,7 +175,13 @@ def _data(project: Project) -> dict[str, Any]:
         "pull_requests": project.pull_requests,
         "forge": None
         if forge is None
-        else {"kind": forge.kind, "host": forge.host, "owner": forge.owner, "repo": forge.repo, "scheme": forge.scheme},
+        else {
+            "kind": forge.kind,
+            "host": forge.host,
+            "owner": forge.owner,
+            "repo": forge.repo,
+            "scheme": forge.scheme,
+        },
         "forge_reason": project.forge_reason,
         "forge_detected_at": project.forge_detected_at,
         "forge_trusted": project.forge_trusted,

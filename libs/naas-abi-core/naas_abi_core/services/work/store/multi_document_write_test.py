@@ -4,7 +4,13 @@ completes the work without writing anything twice."""
 import pytest
 
 from naas_abi_core.services.document.DocumentPort import VersionConflict
-from naas_abi_core.services.work.store.documents import Collection, Delete, Partition, Put, WorkStore
+from naas_abi_core.services.work.store.documents import (
+    Collection,
+    Delete,
+    Partition,
+    Put,
+    WorkStore,
+)
 
 pytestmark = pytest.mark.anyio
 
@@ -51,12 +57,17 @@ def new_task() -> list:
 
 async def _state(store: WorkStore) -> dict:
     return {
-        collection.name: {stored.id: (stored.data, stored.version) for stored in await store.all(collection)}
+        collection.name: {
+            stored.id: (stored.data, stored.version)
+            for stored in await store.all(collection)
+        }
         for collection in (BODIES, CARDS)
     }
 
 
-async def test_the_writes_go_in_the_order_given_and_give_each_put_its_version(work_store):
+async def test_the_writes_go_in_the_order_given_and_give_each_put_its_version(
+    work_store,
+):
     await work_store.put(CARDS, "t0", P, {"title": "Old"})
 
     versions = await work_store.write(new_task())
@@ -69,7 +80,9 @@ async def test_the_writes_go_in_the_order_given_and_give_each_put_its_version(wo
 
 
 @pytest.mark.parametrize("stop_after", [0, 1, 2])
-async def test_a_repeat_after_a_stop_between_two_writes_completes_the_work_once(work_store, stop_after):
+async def test_a_repeat_after_a_stop_between_two_writes_completes_the_work_once(
+    work_store, stop_after
+):
     await work_store.put(CARDS, "t0", P, {"title": "Old"})
     stopping = WorkStore(StopsAfter(work_store.documents, stop_after))
 
@@ -91,7 +104,10 @@ async def test_a_repeat_after_a_stop_between_two_writes_completes_the_work_once(
 
 async def test_a_cas_write_repeated_after_it_went_through_counts_as_done(work_store):
     version = await work_store.put(CARDS, "t1", P, {"stage": "ready"})
-    move = [Put(CARDS, "t1", P, {"stage": "review"}, if_version=version), Put(BODIES, "t1", P, {"moves": 1})]
+    move = [
+        Put(CARDS, "t1", P, {"stage": "review"}, if_version=version),
+        Put(BODIES, "t1", P, {"moves": 1}),
+    ]
 
     first = await work_store.write(move)
     again = await work_store.write(move)
@@ -127,6 +143,13 @@ async def test_a_move_to_another_partition_is_a_create_then_a_delete(work_store)
     await work_store.put(CARDS, "t1", P, {"title": "Login"})
     there = Partition.project(8)
 
-    await work_store.write([Put(CARDS, "t1-moved", there, {"title": "Login"}, if_version=0), Delete(CARDS, "t1")])
+    await work_store.write(
+        [
+            Put(CARDS, "t1-moved", there, {"title": "Login"}, if_version=0),
+            Delete(CARDS, "t1"),
+        ]
+    )
 
-    assert [stored.data for stored in await work_store.all(CARDS)] == [{"title": "Login", "project": 8}]
+    assert [stored.data for stored in await work_store.all(CARDS)] == [
+        {"title": "Login", "project": 8}
+    ]

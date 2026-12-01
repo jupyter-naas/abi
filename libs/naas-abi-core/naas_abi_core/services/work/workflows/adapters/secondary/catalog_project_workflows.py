@@ -8,7 +8,10 @@ class CatalogProjectWorkflows:
         self._catalog = catalog
 
     async def workflow_ids(self) -> dict[int, int | None]:
-        return {project.id: project.workflow_id for project in await self._catalog.projects()}
+        return {
+            project.id: project.workflow_id
+            for project in await self._catalog.projects()
+        }
 
     async def assign(self, project_id: int, workflow_id: int) -> None:
         await self._catalog.update_project(project_id, workflow_id=workflow_id)

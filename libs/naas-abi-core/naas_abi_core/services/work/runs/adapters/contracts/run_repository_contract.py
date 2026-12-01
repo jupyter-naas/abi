@@ -10,7 +10,16 @@ T0 = datetime(2026, 10, 12, 9, 0, tzinfo=UTC)
 
 
 def run(id: str, task_id: int, at: datetime = T0, **changes) -> Run:
-    base = Run(id, task_id, Role.BUILDS, AgentPreset("claude", "opus", "high"), RunStatus.STARTING, at, "in_progress", "build")
+    base = Run(
+        id,
+        task_id,
+        Role.BUILDS,
+        AgentPreset("claude", "opus", "high"),
+        RunStatus.STARTING,
+        at,
+        "in_progress",
+        "build",
+    )
     return dataclasses.replace(base, **changes)
 
 
@@ -43,7 +52,13 @@ class RunRepositoryContract:
     async def test_saving_again_updates_every_field_but_its_identity(self, repository):
         await repository.save(run("r1", 12))
         changed = dataclasses.replace(
-            ENDED, preset=AgentPreset("codex"), role=Role.REVIEWS, column="perf", agent="perf", origin=Origin.LINKED, base="develop"
+            ENDED,
+            preset=AgentPreset("codex"),
+            role=Role.REVIEWS,
+            column="perf",
+            agent="perf",
+            origin=Origin.LINKED,
+            base="develop",
         )
 
         await repository.save(changed)
@@ -52,7 +67,9 @@ class RunRepositoryContract:
 
     async def test_a_session_comes_back_to_life_when_resumed(self, repository):
         await repository.save(ENDED)
-        resumed = dataclasses.replace(ENDED, status=RunStatus.RUNNING, ended_at=None, end_reason=None)
+        resumed = dataclasses.replace(
+            ENDED, status=RunStatus.RUNNING, ended_at=None, end_reason=None
+        )
 
         await repository.save(resumed)
 
@@ -75,7 +92,11 @@ class RunRepositoryContract:
         for status in (RunStatus.FAILED, RunStatus.STOPPED, RunStatus.EXITED):
             await repository.save(run(status.value, 7, status=status))
 
-        assert {r.id for r in await repository.live()} == {"starting", "running", "needs-you"}
+        assert {r.id for r in await repository.live()} == {
+            "starting",
+            "running",
+            "needs-you",
+        }
 
     async def test_sessions_can_be_forgotten(self, repository):
         await repository.save(run("r1", 12))

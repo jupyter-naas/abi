@@ -14,8 +14,19 @@ from collections.abc import Sequence
 from dataclasses import replace
 from typing import Any
 
-from naas_abi_core.services.document.DocumentPort import FieldSpec, UniqueViolation, VersionConflict
-from naas_abi_core.services.work.store.documents import Collection, Delete, Partition, Put, Stored, WorkStore
+from naas_abi_core.services.document.DocumentPort import (
+    FieldSpec,
+    UniqueViolation,
+    VersionConflict,
+)
+from naas_abi_core.services.work.store.documents import (
+    Collection,
+    Delete,
+    Partition,
+    Put,
+    Stored,
+    WorkStore,
+)
 from naas_abi_core.services.work.workflows.adapters.workflow_codec import decode, encode
 from naas_abi_core.services.work.workflows.domain.models import (
     InvalidWorkflow,
@@ -27,7 +38,10 @@ from naas_abi_core.services.work.workflows.domain.models import (
 WORKFLOWS = Collection(
     "workflows",
     "workspace",
-    (FieldSpec(name="number", type="int", indexed=True), FieldSpec(name="name_lower", type="string")),
+    (
+        FieldSpec(name="number", type="int", indexed=True),
+        FieldSpec(name="name_lower", type="string"),
+    ),
     unique_together=(("workspace", "name_lower"),),
 )
 WORKSPACE_WORKFLOWS = Collection("workspace_workflows", "workspace")
@@ -41,34 +55,64 @@ class DocumentWorkflowRepository:
         self._partition = Partition.workspace(workspace)
 
     async def workflows(self) -> list[Workflow]:
-        stored = await self._store.all(WORKFLOWS, [("workspace", "eq", self._workspace)], order_by=("number", "asc"))
+        stored = await self._store.all(
+            WORKFLOWS,
+            [("workspace", "eq", self._workspace)],
+            order_by=("number", "asc"),
+        )
         default = (await self._settings()).get("default")
         return [self._decoded(document, default) for document in stored]
 
     async def workflow(self, workflow_id: int) -> Workflow | None:
         document = await self._store.get(WORKFLOWS, self._id(workflow_id))
-        return self._decoded(document, (await self._settings()).get("default")) if document else None
+        return (
+            self._decoded(document, (await self._settings()).get("default"))
+            if document
+            else None
+        )
 
     async def add(self, workflow: Workflow) -> Workflow:
         number = await self._store.next_number(self._partition, COUNTER)
         workflow = replace(workflow, id=number)
-        writes: list[Put | Delete] = [Put(WORKFLOWS, self._id(number), self._partition, _data(workflow), if_version=0)]
+        writes: list[Put | Delete] = [
+            Put(
+                WORKFLOWS,
+                self._id(number),
+                self._partition,
+                _data(workflow),
+                if_version=0,
+            )
+        ]
         if workflow.default:
             writes.append(await self._settings_put(default=number))
         versions = await self._write(writes)
         return replace(workflow, version=versions[0] or 0)
 
     async def save(self, workflows: Sequence[Workflow]) -> None:
-        stored = {document.data["number"]: document for document in await self._stored()}
+        stored = {
+            document.data["number"]: document for document in await self._stored()
+        }
         if missing := [w.id for w in workflows if w.id not in stored]:
             raise LookupError(f"no workflow {missing[0]}")
-        if changed := [w for w in workflows if w.version and w.version != stored[w.id].version]:
-            raise WorkflowChanged(f"{changed[0].name} was saved since it was read: read it again.")
+        if changed := [
+            w for w in workflows if w.version and w.version != stored[w.id].version
+        ]:
+            raise WorkflowChanged(
+                f"{changed[0].name} was saved since it was read: read it again."
+            )
         writes: list[Put | Delete] = []
         for workflow in workflows:
             data, there = _data(workflow), stored[workflow.id]
             if data != _without_partition(there.data):
-                writes.append(Put(WORKFLOWS, self._id(workflow.id), self._partition, data, if_version=workflow.version or there.version))
+                writes.append(
+                    Put(
+                        WORKFLOWS,
+                        self._id(workflow.id),
+                        self._partition,
+                        data,
+                        if_version=workflow.version or there.version,
+                    )
+                )
         settings = await self._settings()
         default = settings.get("default")
         if defaults := [w.id for w in workflows if w.default]:
@@ -91,39 +135,63 @@ class DocumentWorkflowRepository:
     async def seed(self, workflows: Sequence[Workflow]) -> bool:
         if await self.seeded():
             return False
-        await self._store.raise_number(self._partition, COUNTER, max((w.id for w in workflows), default=0))
+        await self._store.raise_number(
+            self._partition, COUNTER, max((w.id for w in workflows), default=0)
+        )
         writes: list[Put | Delete] = [
-            Put(WORKFLOWS, self._id(w.id), self._partition, _data(w), if_version=0) for w in workflows
+            Put(WORKFLOWS, self._id(w.id), self._partition, _data(w), if_version=0)
+            for w in workflows
         ]
         default = next((w.id for w in workflows if w.default), None)
         writes.append(await self._settings_put(default=default, seeded=True))
         try:
             await self._store.write(writes)
         except (VersionConflict, UniqueViolation) as taken:
-            raise WorkflowError("Another workflow holds an id or a name of the seed: seed before adding workflows.") from taken
+            raise WorkflowError(
+                "Another workflow holds an id or a name of the seed: seed before adding workflows."
+            ) from taken
         return True
 
     async def _write(self, writes: list[Put | Delete]) -> list[int | None]:
         try:
             return await self._store.write(writes)
         except VersionConflict as conflict:
-            raise WorkflowChanged("A workflow was saved since it was read: read it again.") from conflict
+            raise WorkflowChanged(
+                "A workflow was saved since it was read: read it again."
+            ) from conflict
         except UniqueViolation as taken:
-            raise InvalidWorkflow("A workflow with that name already exists: choose another name.") from taken
+            raise InvalidWorkflow(
+                "A workflow with that name already exists: choose another name."
+            ) from taken
 
     async def _stored(self) -> list[Stored]:
         return await self._store.all(WORKFLOWS, [("workspace", "eq", self._workspace)])
 
     async def _settings(self) -> dict[str, Any]:
         document = await self._store.get(WORKSPACE_WORKFLOWS, self._workspace)
-        return {**document.data, "_version": document.version} if document else {"_version": 0}
+        return (
+            {**document.data, "_version": document.version}
+            if document
+            else {"_version": 0}
+        )
 
-    async def _settings_put(self, *, default: int | None, seeded: bool | None = None) -> Put:
+    async def _settings_put(
+        self, *, default: int | None, seeded: bool | None = None
+    ) -> Put:
         """The workspace document with `default`, and the marker kept unless `seeded` sets it, written with CAS on the
         version read now."""
         settings = await self._settings()
-        data = {"default": default, "seeded": bool(settings.get("seeded")) if seeded is None else seeded}
-        return Put(WORKSPACE_WORKFLOWS, self._workspace, self._partition, data, if_version=settings["_version"])
+        data = {
+            "default": default,
+            "seeded": bool(settings.get("seeded")) if seeded is None else seeded,
+        }
+        return Put(
+            WORKSPACE_WORKFLOWS,
+            self._workspace,
+            self._partition,
+            data,
+            if_version=settings["_version"],
+        )
 
     def _id(self, workflow_id: int) -> str:
         return f"{self._workspace}:{workflow_id}"
@@ -131,7 +199,12 @@ class DocumentWorkflowRepository:
     def _decoded(self, document: Stored, default: int | None) -> Workflow:
         data = document.data
         workflow = decode(data, data["number"])
-        return replace(workflow, default=data["number"] == default, owner_id=data.get("owner_id"), version=document.version)
+        return replace(
+            workflow,
+            default=data["number"] == default,
+            owner_id=data.get("owner_id"),
+            version=document.version,
+        )
 
 
 def _data(workflow: Workflow) -> dict[str, Any]:

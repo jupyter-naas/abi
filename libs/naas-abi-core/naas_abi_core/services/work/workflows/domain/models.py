@@ -6,7 +6,9 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 
 MAX_COLUMNS = 15
-MAX_AGENTS_PER_COLUMN = 4  # they run side by side: a forward move takes every started one's vote
+MAX_AGENTS_PER_COLUMN = (
+    4  # they run side by side: a forward move takes every started one's vote
+)
 DEFAULT_SEND_BACK_LIMIT = 5
 DEFAULT_LANDING_REFUSAL_LIMIT = 3
 
@@ -26,7 +28,9 @@ class Start(StrEnum):
 
     ON_ENTRY = "on_entry"  # when a task enters its column, unless the task is held or was created with an agent linked
     BY_HAND = "by_hand"  # only when you start it
-    ON_LANDING_REFUSAL = "on_landing_refusal"  # when git refuses the landing; lands agents only
+    ON_LANDING_REFUSAL = (
+        "on_landing_refusal"  # when git refuses the landing; lands agents only
+    )
 
 
 class By(StrEnum):
@@ -75,9 +79,13 @@ class Edge:
     source: str
     target: str
     by: By = By.AGENTS
-    note: bool = False  # the agent must have written a note since the task entered the column
+    note: bool = (
+        False  # the agent must have written a note since the task entered the column
+    )
     approves: bool = False  # forward only: taking it records an approval
-    limit: int | None = None  # the work service holds the task after the edge was taken this many times
+    limit: int | None = (
+        None  # the work service holds the task after the edge was taken this many times
+    )
 
 
 @dataclass(frozen=True)
@@ -87,10 +95,14 @@ class Workflow:
     columns: tuple[Column, ...]
     edges: tuple[Edge, ...] = ()
     send_back_limit: int = DEFAULT_SEND_BACK_LIMIT  # backward moves in total before the work service holds the task
-    subtasks: int | None = None  # the workflow its subtasks follow; without one, its tasks can't be split
+    subtasks: int | None = (
+        None  # the workflow its subtasks follow; without one, its tasks can't be split
+    )
     go: str | None = None  # entering this column releases a parent's subtasks
     final_review: str | None = None  # where a parent goes once every subtask has landed
-    start: str | None = None  # as a subtask workflow: released subtasks move into this column
+    start: str | None = (
+        None  # as a subtask workflow: released subtasks move into this column
+    )
     default: bool = False  # the one new projects get
     # The principal id of its creator, who changes it with the admins, or of who got it when they left; None for one the
     # work service seeded (Standard), until an admin gets it.
@@ -122,7 +134,9 @@ class PlacedTask:
     workflow_id: int
     column: str
     project_id: int | None = None
-    parent_id: int | None = None  # a subtask's parent: it follows its parent workflow's subtask workflow
+    parent_id: int | None = (
+        None  # a subtask's parent: it follows its parent workflow's subtask workflow
+    )
     archived: bool = False
 
 
@@ -175,7 +189,9 @@ class DefaultNotYours(WorkflowError):
     """Making a workflow the default is an admin's: every new project of the workspace gets it."""
 
     def __init__(self) -> None:
-        super().__init__("Only admins choose the default workflow: every new project gets it.")
+        super().__init__(
+            "Only admins choose the default workflow: every new project gets it."
+        )
 
 
 class WorkflowChanged(WorkflowError):

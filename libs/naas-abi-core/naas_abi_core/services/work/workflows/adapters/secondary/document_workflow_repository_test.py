@@ -43,10 +43,16 @@ class StopsAfter:
 
 
 @pytest.mark.parametrize("puts", [1, 2, 3])
-async def test_a_seed_that_stopped_before_its_marker_is_written_again_the_same(work_store, puts):
-    stopping = DocumentWorkflowRepository(WorkStore(StopsAfter(work_store.documents, puts)), "w1")
+async def test_a_seed_that_stopped_before_its_marker_is_written_again_the_same(
+    work_store, puts
+):
+    stopping = DocumentWorkflowRepository(
+        WorkStore(StopsAfter(work_store.documents, puts)), "w1"
+    )
     with pytest.raises(ConnectionError):
-        await stopping.seed([STANDARD, SUBTASKS])  # the counter, then Standard, then its subtasks, then the marker
+        await stopping.seed(
+            [STANDARD, SUBTASKS]
+        )  # the counter, then Standard, then its subtasks, then the marker
 
     repository = DocumentWorkflowRepository(work_store, "w1")
     assert await repository.seeded() is False
@@ -56,14 +62,21 @@ async def test_a_seed_that_stopped_before_its_marker_is_written_again_the_same(w
     assert (await repository.add(Workflow(0, "Lean", STANDARD.columns[-1:]))).id == 3
 
 
-async def test_taking_the_default_over_is_one_write_of_the_workspace_document(work_store):
+async def test_taking_the_default_over_is_one_write_of_the_workspace_document(
+    work_store,
+):
     repository = DocumentWorkflowRepository(work_store, "w1")
     await repository.seed([STANDARD, SUBTASKS])
     before = {doc.id: doc.version for doc in await work_store.all(WORKFLOWS)}
     settings = (await work_store.get(WORKSPACE_WORKFLOWS, "w1")).version
 
     standard, subtasks = await repository.workflows()
-    await repository.save([subtasks.__class__(**{**subtasks.__dict__, "default": True}), standard.__class__(**{**standard.__dict__, "default": False})])
+    await repository.save(
+        [
+            subtasks.__class__(**{**subtasks.__dict__, "default": True}),
+            standard.__class__(**{**standard.__dict__, "default": False}),
+        ]
+    )
 
     assert {doc.id: doc.version for doc in await work_store.all(WORKFLOWS)} == before
     assert (await work_store.get(WORKSPACE_WORKFLOWS, "w1")).version == settings + 1

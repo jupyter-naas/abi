@@ -21,7 +21,11 @@ class InMemoryRunRepository:
         return list(self._runs.values())
 
     async def of_task(self, task_id: int) -> list[Run]:
-        return sorted((r for r in self._runs.values() if r.task_id == task_id), key=lambda r: r.started_at, reverse=True)
+        return sorted(
+            (r for r in self._runs.values() if r.task_id == task_id),
+            key=lambda r: r.started_at,
+            reverse=True,
+        )
 
     async def live(self) -> list[Run]:
         return [r for r in self._runs.values() if r.live]

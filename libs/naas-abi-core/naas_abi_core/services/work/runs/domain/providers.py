@@ -24,9 +24,17 @@ class Provider:
 PROVIDERS: dict[str, Provider] = {
     p.id: p
     for p in (
-        Provider("claude", "Claude", "claude", ("low", "medium", "high", "xhigh", "max")),
+        Provider(
+            "claude", "Claude", "claude", ("low", "medium", "high", "xhigh", "max")
+        ),
         Provider("codex", "Codex", "codex", ("low", "medium", "high")),
-        Provider("cursor", "Cursor", "cursor-agent", ("low", "medium", "high"), effort_needs_model=True),
+        Provider(
+            "cursor",
+            "Cursor",
+            "cursor-agent",
+            ("low", "medium", "high"),
+            effort_needs_model=True,
+        ),
         Provider("opencode", "OpenCode", "opencode", ()),
     )
 }
@@ -53,9 +61,13 @@ class AgentPreset:
     effort: str | None = None
 
 
-def validate_preset(provider: str, model: str | None, effort: str | None) -> AgentPreset:
+def validate_preset(
+    provider: str, model: str | None, effort: str | None
+) -> AgentPreset:
     if provider not in PROVIDERS:
-        raise InvalidPreset(f"Unknown provider {provider!r}; choose one of {', '.join(PROVIDERS)}.")
+        raise InvalidPreset(
+            f"Unknown provider {provider!r}; choose one of {', '.join(PROVIDERS)}."
+        )
     spec = PROVIDERS[provider]
     model = (model or "").strip() or None
     effort = (effort or "").strip() or None
@@ -65,11 +77,15 @@ def validate_preset(provider: str, model: str | None, effort: str | None) -> Age
         if not spec.efforts:
             raise InvalidPreset(f"{spec.label} has no effort setting.")
         if effort not in spec.efforts:
-            raise InvalidPreset(f"{spec.label} effort must be one of {', '.join(spec.efforts)}.")
+            raise InvalidPreset(
+                f"{spec.label} effort must be one of {', '.join(spec.efforts)}."
+            )
         if spec.effort_needs_model and model is None:
-            raise InvalidPreset(f"{spec.label} sets the effort through the model: choose a model too.")
+            raise InvalidPreset(
+                f"{spec.label} sets the effort through the model: choose a model too."
+            )
     return AgentPreset(provider, model, effort)
 
 
 def usable_session_id(session_id: str | None) -> bool:
-    return bool(session_id) and SESSION_ID.match(session_id) is not None
+    return session_id is not None and SESSION_ID.match(session_id) is not None

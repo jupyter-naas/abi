@@ -9,6 +9,10 @@ def human_size(size: int) -> str:
     for unit, scale in (("MB", MB), ("KB", KB)):
         if size >= scale:
             value = size / scale
-            text = f"{value:.1f}" if value < 10 or unit == "MB" and value < 100 else f"{value:.0f}"
+            text = (
+                f"{value:.1f}"
+                if value < 10 or unit == "MB" and value < 100
+                else f"{value:.0f}"
+            )
             return f"{text.removesuffix('.0')} {unit}"
     return f"{size} B"

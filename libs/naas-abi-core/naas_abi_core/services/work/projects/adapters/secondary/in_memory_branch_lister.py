@@ -1,6 +1,11 @@
 from collections.abc import Collection, Mapping
 
-from naas_abi_core.services.work.projects.domain.models import Branch, BranchesUnavailable, Project, RepositoryUnreachable
+from naas_abi_core.services.work.projects.domain.models import (
+    Branch,
+    BranchesUnavailable,
+    Project,
+    RepositoryUnreachable,
+)
 
 
 class InMemoryBranchLister:
@@ -31,6 +36,9 @@ class InMemoryBranchLister:
         if project.id in self.unreachable:
             raise RepositoryUnreachable(project.id)
         self.fetches.append(project.id)
-        self.listed[project.id] = (*self.listed.get(project.id, ()), *self.fetched.pop(project.id, ()))
+        self.listed[project.id] = (
+            *self.listed.get(project.id, ()),
+            *self.fetched.pop(project.id, ()),
+        )
         if project.id in self.failing:
             raise BranchesUnavailable(self.failing[project.id])

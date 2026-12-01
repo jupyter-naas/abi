@@ -42,8 +42,12 @@ class WorkspaceSettings:
     """What every project of a workspace gets."""
 
     workspace: str
-    instructions: str = ""  # Markdown for the agents started on every project of this workspace
-    use_organisation: bool = True  # False: its projects never get the instructions of the organisation
+    instructions: str = (
+        ""  # Markdown for the agents started on every project of this workspace
+    )
+    use_organisation: bool = (
+        True  # False: its projects never get the instructions of the organisation
+    )
 
 
 @dataclass(frozen=True)
@@ -54,10 +58,14 @@ class Project:
     workspace: str
     name: str
     instructions: str = ""  # Markdown for the agents started on this project
-    setup: str = ""  # shell command run in each new task sandbox before its agent starts
+    setup: str = (
+        ""  # shell command run in each new task sandbox before its agent starts
+    )
     use_workspace: bool = True  # whether its agents get its workspace's instructions
     use_organisation: bool = True  # whether they get the organisation's (unless the workspace turned them off)
-    workflow_id: int | None = None  # the workflow of its workspace its new tasks follow; None before one is seeded
+    workflow_id: int | None = (
+        None  # the workflow of its workspace its new tasks follow; None before one is seeded
+    )
     # Its tasks get a pull request on the forge its repository is on (`forge`, as detected, or why none was found),
     # unless turned off. `forge_trusted` is the origin (`https://gitea.example.com`) the owner confirmed the forge's token
     # may go to; github.com and gitlab.com need none.
@@ -96,9 +104,13 @@ class Branch:
     """A branch a project's tasks can land on, as its repository has it."""
 
     name: str  # `main`, or `origin/release-2.3` for a branch only a remote has
-    remote: str | None = None  # the remote, when only it has the branch: a build on it first makes a local one tracking it
+    remote: str | None = (
+        None  # the remote, when only it has the branch: a build on it first makes a local one tracking it
+    )
     checked_out: bool = False  # the project's checkout has it checked out
-    local_only: bool = False  # a local branch that tracks no remote: landings on it aren't pushed
+    local_only: bool = (
+        False  # a local branch that tracks no remote: landings on it aren't pushed
+    )
     # For a local-only branch, the remote `git push -u` would put it on (`origin`); None when the repository has none.
     push_to: str | None = None
     # The remote's default branch, where `refs/remotes/<origin, else the only remote>/HEAD` points: the local branch of

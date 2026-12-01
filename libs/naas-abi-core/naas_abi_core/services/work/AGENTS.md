@@ -1,0 +1,122 @@
+# Work Service - AGENTS.md
+
+## Purpose
+
+ABI's one task system: projects, workflows and their stages, the board (tasks, events, notes, files, links), runs as a
+stage engine, landing, schedules and coordinators. A run starts an agent session of the `agent_session` service; the
+work service keeps what the board shows and moves tasks from stage to stage.
+
+Concepts:
+
+| Concept | In the work service |
+|---|---|
+| Organisation | The top scope: its instructions reach every project, its coordinator spans its workspaces |
+| Workspace | A group of projects: its workflows, its settings, its coordinator |
+| Project | A `work:project` in a workspace, and the partition of its documents |
+| Actor | Who did something by hand: an ABI principal id and the name it had then (`actor.py`) |
+| Run | One agent session of a stage on a task |
+| Sandbox | One per task, holding its checkout |
+
+Nothing is wired yet: no engine service, configuration key, feature key, IAM catalog, route, NATS subject or SDK
+client uses this folder.
+
+## Layout
+
+Each domain is hexagonal:
+
+```
+<domain>/
+  domain/                  rules and services; no ABI service import
+  ports.py                 the domain's ports (Protocol classes)
+  adapters/secondary/      in_memory_*, document_* and adapters that join two domains
+  adapters/contracts/      generic contract tests of each port
+```
+
+| Path | What |
+|---|---|
+| `actor.py`, `branches.py`, `sizes.py` | Shared kernel: the actor, task branch names (`work/<number>-<slug>`), file sizes |
+| `store/documents.py` | `WorkStore`: the work service's documents on the document service |
+| `store/ops.py` | Op ids of the stage-change protocol |
+| `workflows/` | Workflows of a workspace, the seeded Standard workflows, validation |
+| `projects/` | Projects of a workspace, their instructions, branches and forge |
+| `runs/` | The runs models and the run, landing and pull request repositories that the board shares |
+| `conftest.py` | Test fixtures: document roots on SQLite and PostgreSQL, object storage on the file system |
+
+## Storage rules
+
+- **Only ABI services.** Documents in the document service, file bytes in object storage. No SQL, no `sqlite3` or
+  `psycopg` import, no Nexus migration, no new dependency.
+- **Domain code imports no ABI service.** Only `store/` and the `document_*` secondary adapters import the document
+  service.
+- **One namespace,** `naas_abi_core.services.work`, used as the service itself (`WorkStore.on(root)`). The service
+  checks its own `work:*` actions before it reads or writes.
+- **Async.** The document service is sync: `WorkStore` calls it with `asyncio.to_thread`, which keeps the
+  `CallContext`.
+- **The partition.** Each document holds its partition, set at create and never changed (`Partition`): its project,
+  else its workspace, else its organisation, else the platform. It holds the named field (`project`, `workspace`,
+  `organisation`) that finds filter on, and `_partition`. A move to another partition is a create, then a delete.
+- **Schemas.** Each document holds `_schema`. A collection names its current shape and the upcasts from older shapes
+  (`Collection.upcasts`); reads upcast at the adapter boundary. A new field needs no migration.
+- **CAS replaces locks.** Writes use `if_version` (0: create-only). A model read from a store carries the version it
+  was read at (`version`, ignored by equality); a save of something changed since is refused.
+- **Counters.** One document per partition and name, moved by CAS (`WorkStore.next_number`). Workflow ids count per
+  workspace; project ids count on the platform; task numbers count per project.
+- **Idempotency keys.** A task made by a schedule fire, a proposal or a coordinator carries a key with a sparse
+  `unique`: a repeat finds the task.
+- **Unique names.** A copied `name_lower` field, unique together with its scope (`workspace`).
+- **Files.** Bytes go to object storage first, then the metadata document. A sweep removes orphan bytes.
+- **Large fields** that a list view does not need are documents of their own (a task's body, a coordinator's output).
+
+## The multi-document write
+
+`WorkStore.write(writes)` is the one function through which every write of more than one document goes. The
+document port commits each document alone, so it writes one document at a time, in the order given, and stops at the
+first refusal. The caller orders the writes so that each prefix is a state that readers accept, and every write is
+safe to repeat:
+
+- a put without a version replaces what is there;
+- a put with a version whose check fails counts as done when the document holds exactly that data;
+- a delete of a document that is gone counts as done.
+
+So a repeat of the same writes after a stop completes them. When the document port has an atomic batch per
+partition, this function writes the batch, all or none, and its callers do not change.
+
+**The stage-change protocol** (until the batch): a change gets an op id (`store/ops.py`) and keeps its chosen target.
+It writes the event, then the run (create-only, ids from the task, the card version and the op), then the card with
+CAS and `<op>@<version>` added to `stage_ops` (the last 16), then marks the event and the run real. Readers take an
+event or a run as real only when it is marked real or its entry is in the card's `stage_ops`; a sweep removes the
+others after a lease.
+
+**Seeding** writes fixed ids, then a marker last, and checks the marker only.
+
+## Tests
+
+```bash
+make test-work-core
+DOCUMENT_TEST_POSTGRES_DSN='postgresql://localhost/test' make test-work-core
+```
+
+- Async tests run on asyncio through anyio's pytest plugin: each test module sets `pytestmark = pytest.mark.anyio`.
+- Each contract runs against the in-memory adapter and against the document adapter. A test that asks for
+  `work_store` (or `document_root`) runs once on SQLite (a temporary file) and once on PostgreSQL
+  (`DOCUMENT_TEST_POSTGRES_DSN`: a throwaway schema, removed after; skipped when the variable is not set; failed when
+  it is set but the database does not answer).
+- To bind a contract: subclass it, and give its fixture from an in-memory adapter in one test class and from
+  `work_store` in another.
+- Domain tests use the in-memory adapters.
+- PR CI runs `make test-work-core` on Python 3.11 and 3.12 with a PostgreSQL 17 service.
+
+## In-memory only
+
+These ports have an in-memory adapter and no ABI binding yet:
+
+| Port | Bound by |
+|---|---|
+| `workflows.RecipeCheck` | The offered models of the workspace (the offer readers) |
+| `workflows.ProjectWorkflows` | `CatalogProjectWorkflows` joins it to the projects catalog; the composition comes with the API |
+| `workflows.TaskPlaces` | The board's adapter (its `still()` is in one process until then) |
+| `workflows.SchedulePlaces` | The schedules' adapter |
+| `workflows.SeedSource` | Workspace settings, with the API |
+| `projects.BranchLister`, `projects.ForgeDetector` | `source_control` adapters |
+| `projects.WorkflowDefaults` | `CatalogWorkflowDefaults` joins it to the workflows catalog; the composition comes with the API |
+| `runs.RunRepository`, `runs.LandingRepository`, `runs.PullRequestRepository` | Their document adapters, with the stage engine and landing |

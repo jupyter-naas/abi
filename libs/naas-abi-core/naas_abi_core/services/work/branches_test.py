@@ -22,17 +22,39 @@ from naas_abi_core.services.work.branches import (
 CASES = json.loads(Path(__file__).with_name("branch_cases.json").read_text())
 
 
-@pytest.mark.parametrize("name", ["main", "release/2.3", "origin/release-2.3", "v1.2_rc-3", "a" * MAX_BRANCH])
+@pytest.mark.parametrize(
+    "name", ["main", "release/2.3", "origin/release-2.3", "v1.2_rc-3", "a" * MAX_BRANCH]
+)
 def test_plain_names_are_taken_as_they_are(name):
     assert plain_branch(name)
 
 
-@pytest.mark.parametrize("name", ["", "-f", ".hidden", "a..b", "a b", "x/", "x.", "x.lock", "a.lock/b", "a//b", "a/.b", "@{u}", "ma~in", "a" * (MAX_BRANCH + 1)])
+@pytest.mark.parametrize(
+    "name",
+    [
+        "",
+        "-f",
+        ".hidden",
+        "a..b",
+        "a b",
+        "x/",
+        "x.",
+        "x.lock",
+        "a.lock/b",
+        "a//b",
+        "a/.b",
+        "@{u}",
+        "ma~in",
+        "a" * (MAX_BRANCH + 1),
+    ],
+)
 def test_names_git_would_need_quoting_for_are_not(name):
     assert not plain_branch(name)
 
 
-@pytest.mark.parametrize("name", ["work/4-fix-login", "origin/work/7-docs", "upstream/work/7-docs"])
+@pytest.mark.parametrize(
+    "name", ["work/4-fix-login", "origin/work/7-docs", "upstream/work/7-docs"]
+)
 def test_branches_made_for_tasks_and_their_remote_copies_are_task_branches(name):
     assert task_branch(name)
     assert not choosable_branch(name)
@@ -50,7 +72,9 @@ def test_a_remote_s_copy_of_a_task_branch_is_one_for_the_remotes_named():
 
 
 def test_a_task_s_branch_is_named_after_its_number_and_title():
-    assert branch_name(12, "Fix the login redirect!") == "work/12-fix-the-login-redirect"
+    assert (
+        branch_name(12, "Fix the login redirect!") == "work/12-fix-the-login-redirect"
+    )
     assert branch_name(3, "Écrire la doc — v2") == "work/3-ecrire-la-doc-v2"
     assert branch_name(4, "!!!") == "work/4-task"
     assert len(slug("x" * 100)) <= 40
@@ -70,7 +94,9 @@ def test_a_title_s_slug(case):
     assert slug(case["title"]) == case["expected"]
 
 
-@pytest.mark.parametrize("case", CASES["new_branch_name"], ids=lambda case: case["name"])
+@pytest.mark.parametrize(
+    "case", CASES["new_branch_name"], ids=lambda case: case["name"]
+)
 def test_a_new_branch_left_unnamed_is_named_after_the_task_s_number_and_title(case):
     assert new_branch_name(case["number"], case["title"]) == case["expected"]
 
@@ -104,5 +130,11 @@ def test_the_remote_whose_default_branch_tasks_land_on_is_origin_else_the_only_o
 def test_a_branch_a_task_lands_on_is_plain_and_no_task_s():
     assert target_refusal("release/2.3") is None
     assert target_refusal("origin/main") is None
-    assert target_refusal("a b") == "'a b' isn't a branch a task can land on: use letters, digits, '.', '_', '/' and '-'."
-    assert target_refusal("work/4-fix") == "work/4-fix belongs to a task, and goes when that task lands: choose another branch to land on."
+    assert (
+        target_refusal("a b")
+        == "'a b' isn't a branch a task can land on: use letters, digits, '.', '_', '/' and '-'."
+    )
+    assert (
+        target_refusal("work/4-fix")
+        == "work/4-fix belongs to a task, and goes when that task lands: choose another branch to land on."
+    )

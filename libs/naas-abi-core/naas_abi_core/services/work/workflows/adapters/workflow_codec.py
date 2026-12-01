@@ -83,9 +83,17 @@ def decode(data: Any, workflow_id: int) -> Workflow:
     return Workflow(
         workflow_id,
         _get(data, "name", _string, where),
-        tuple(_column(column, index) for index, column in enumerate(_get(data, "columns", _list, where), 1)),
-        tuple(_edge(edge, index) for index, edge in enumerate(_get(data, "edges", _list, where, []), 1)),
-        send_back_limit=_get(data, "send_back_limit", _integer, where, DEFAULT_SEND_BACK_LIMIT),
+        tuple(
+            _column(column, index)
+            for index, column in enumerate(_get(data, "columns", _list, where), 1)
+        ),
+        tuple(
+            _edge(edge, index)
+            for index, edge in enumerate(_get(data, "edges", _list, where, []), 1)
+        ),
+        send_back_limit=_get(
+            data, "send_back_limit", _integer, where, DEFAULT_SEND_BACK_LIMIT
+        ),
         subtasks=_get(data, "subtasks", _optional(_integer), where, None),
         go=_get(data, "go", _optional(_string), where, None),
         final_review=_get(data, "final_review", _optional(_string), where, None),
@@ -100,11 +108,20 @@ def _column(data: Any, index: int) -> Column:
     return Column(
         _get(data, "id", _string, where),
         _get(data, "label", _string, where),
-        tuple(_agent(agent, f"{where}, agent {number}") for number, agent in enumerate(_get(data, "agents", _list, where, []), 1)),
+        tuple(
+            _agent(agent, f"{where}, agent {number}")
+            for number, agent in enumerate(_get(data, "agents", _list, where, []), 1)
+        ),
         lands=_get(data, "lands", _boolean, where, False),
         final=_get(data, "final", _boolean, where, False),
         split=_get(data, "split", _boolean, where, False),
-        landing_refusal_limit=_get(data, "landing_refusal_limit", _integer, where, DEFAULT_LANDING_REFUSAL_LIMIT),
+        landing_refusal_limit=_get(
+            data,
+            "landing_refusal_limit",
+            _integer,
+            where,
+            DEFAULT_LANDING_REFUSAL_LIMIT,
+        ),
         pull_request=_get(data, "pull_request", _boolean, where, False),
         incoming=_get(data, "incoming", _boolean, where, False),
     )
@@ -112,7 +129,9 @@ def _column(data: Any, index: int) -> Column:
 
 def _agent(data: Any, where: str) -> Agent:
     data = _object(data, where)
-    recipe = _object(_get(data, "recipe", lambda value, _: value, where), f"{where}'s recipe")
+    recipe = _object(
+        _get(data, "recipe", lambda value, _: value, where), f"{where}'s recipe"
+    )
     return Agent(
         _get(data, "id", _string, where),
         _get(data, "label", _string, where),
@@ -140,7 +159,13 @@ def _edge(data: Any, index: int) -> Edge:
     )
 
 
-def _get(data: dict, key: str, read: Callable[[Any, str], T], where: str, default: Any = _REQUIRED) -> T:
+def _get(
+    data: dict,
+    key: str,
+    read: Callable[[Any, str], T],
+    where: str,
+    default: Any = _REQUIRED,
+) -> T:
     if key not in data:
         if default is _REQUIRED:
             raise InvalidWorkflow(f"{where} needs {key}.")
@@ -186,7 +211,9 @@ def _choice(kind: type[E]) -> Callable[[Any, str], E]:
     def read(value: Any, where: str) -> E:
         choices = [choice.value for choice in kind]
         if value not in choices:
-            raise InvalidWorkflow(f"{where} must be {', '.join(choices[:-1])} or {choices[-1]}.")
+            raise InvalidWorkflow(
+                f"{where} must be {', '.join(choices[:-1])} or {choices[-1]}."
+            )
         return kind(value)
 
     return read

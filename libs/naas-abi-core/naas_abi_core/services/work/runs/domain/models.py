@@ -20,7 +20,9 @@ class Phase(StrEnum):
     QA = "qa"  # a reviewer that works with you where the task's result is
     LANDING = "landing"
     MASTER = "master"  # works on no task, with the work service's tools for its scope
-    COORDINATOR = "coordinator"  # works on no task, for a project, a workspace or an organisation
+    COORDINATOR = (
+        "coordinator"  # works on no task, for a project, a workspace or an organisation
+    )
 
 
 @dataclass(frozen=True)
@@ -99,7 +101,9 @@ class Column:
     agents: tuple[StageAgent, ...] = ()  # none: the column waits for you
     lands: bool = False  # entering it lands the task's branch
     final: bool = False
-    split: bool = False  # a task here can be split, on a workflow that names one for subtasks
+    split: bool = (
+        False  # a task here can be split, on a workflow that names one for subtasks
+    )
     pull_request: bool = False  # entering it opens or updates the task's pull request
 
 
@@ -110,7 +114,9 @@ class Edge:
     source: str
     target: str
     by: By = By.AGENTS
-    note: bool = False  # the agent must have written a note since the task entered `source`
+    note: bool = (
+        False  # the agent must have written a note since the task entered `source`
+    )
     approves: bool = False  # taking it records an approval
 
 
@@ -120,8 +126,12 @@ class Workflow:
     name: str
     columns: tuple[Column, ...]
     edges: tuple[Edge, ...] = ()
-    subtasks: int | None = None  # the workflow its subtasks follow; without one, its tasks can't be split
-    go: str | None = None  # entering this column releases a parent's subtasks; a late subtask takes the task back to it
+    subtasks: int | None = (
+        None  # the workflow its subtasks follow; without one, its tasks can't be split
+    )
+    go: str | None = (
+        None  # entering this column releases a parent's subtasks; a late subtask takes the task back to it
+    )
     final_review: str | None = None  # where a parent goes once every subtask has landed
 
     def column(self, column_id: str) -> Column | None:
@@ -134,14 +144,29 @@ class Workflow:
 
     def index(self, column_id: str) -> int:
         """Where the column sits from the left; past the last column for one the workflow doesn't have."""
-        return next((index for index, column in enumerate(self.columns) if column.id == column_id), len(self.columns))
+        return next(
+            (
+                index
+                for index, column in enumerate(self.columns)
+                if column.id == column_id
+            ),
+            len(self.columns),
+        )
 
     def agents_in(self, column_id: str) -> tuple[StageAgent, ...]:
         column = self.column(column_id)
         return column.agents if column else ()
 
     def agent(self, agent_id: str) -> StageAgent | None:
-        return next((agent for column in self.columns for agent in column.agents if agent.id == agent_id), None)
+        return next(
+            (
+                agent
+                for column in self.columns
+                for agent in column.agents
+                if agent.id == agent_id
+            ),
+            None,
+        )
 
     def named(self, name: str) -> StageAgent | None:
         """The agent `name` means: the agent with that id, or the first agent of the column with that id."""
@@ -158,13 +183,27 @@ class Workflow:
 
     def column_of(self, agent_id: str) -> Column | None:
         """The column the agent works in."""
-        return next((column for column in self.columns if any(agent.id == agent_id for agent in column.agents)), None)
+        return next(
+            (
+                column
+                for column in self.columns
+                if any(agent.id == agent_id for agent in column.agents)
+            ),
+            None,
+        )
 
     def edges_from(self, column_id: str) -> tuple[Edge, ...]:
         return tuple(edge for edge in self.edges if edge.source == column_id)
 
     def edge(self, source: str, target: str) -> Edge | None:
-        return next((edge for edge in self.edges if (edge.source, edge.target) == (source, target)), None)
+        return next(
+            (
+                edge
+                for edge in self.edges
+                if (edge.source, edge.target) == (source, target)
+            ),
+            None,
+        )
 
     def backward(self, edge: Edge) -> bool:
         return self.index(edge.target) < self.index(edge.source)
@@ -190,21 +229,29 @@ class Workflow:
 
     @property
     def stages(self) -> str:
-        """"Scoping → Ready → In progress → …": its columns, in order."""
+        """ "Scoping → Ready → In progress → …": its columns, in order."""
         return " → ".join(column.label for column in self.columns)
 
     def through(self, source: str, target: str) -> tuple[str, ...]:
         """The columns a task goes through, moved on by agents, from `source` until it comes back to `target`: the
         shortest way, `source` and `target` aside. Empty when agents never bring it back."""
-        before: dict[str, tuple[str, ...]] = {source: ()}  # the columns gone through to reach each one
+        before: dict[str, tuple[str, ...]] = {
+            source: ()
+        }  # the columns gone through to reach each one
         queue = [source]
         while queue:
             current = queue.pop(0)
             for edge in self.edges_from(current):
-                if edge.by is not By.AGENTS or self.backward(edge) or edge.target in before:
+                if (
+                    edge.by is not By.AGENTS
+                    or self.backward(edge)
+                    or edge.target in before
+                ):
                     continue
                 if edge.target == target:
-                    return before[current][1:] + ((current,) if current != source else ())
+                    return before[current][1:] + (
+                        (current,) if current != source else ()
+                    )
                 before[edge.target] = (*before[current], current)
                 queue.append(edge.target)
         return ()
@@ -247,18 +294,26 @@ class Run:
     agent: str  # the id of its agent in the task's workflow; empty for an agent you linked in a column without one
     branch: str | None = None
     worktree: str | None = None  # the task's checkout, in its sandbox
-    error: str | None = None  # why it failed, or why the last stop or resume didn't work
+    error: str | None = (
+        None  # why it failed, or why the last stop or resume didn't work
+    )
     origin: Origin = Origin.STARTED
     session_id: str | None = None  # its agent session: what resuming needs
     folder: str | None = None  # where it runs, in its sandbox
     ended_at: datetime | None = None
     end_reason: str | None = None  # how it ended, in a few words
-    base: str | None = None  # the branch its worktree was cut from: where the task lands once done
+    base: str | None = (
+        None  # the branch its worktree was cut from: where the task lands once done
+    )
     # The remote branch of `base` the worktree was cut from instead, `origin/main`: what its changes are compared with.
     # None when it was cut from the local branch.
     base_remote: str | None = None
-    asked_at: datetime | None = None  # when it was last started or resumed: the stay its agent works on began by then
-    reminded_at: datetime | None = None  # when it was last reminded to move or approve its task; cleared on resume
+    asked_at: datetime | None = (
+        None  # when it was last started or resumed: the stay its agent works on began by then
+    )
+    reminded_at: datetime | None = (
+        None  # when it was last reminded to move or approve its task; cleared on resume
+    )
 
     @property
     def live(self) -> bool:
@@ -274,7 +329,9 @@ class LandingStatus(StrEnum):
     LANDING = "landing"
     LANDED = "landed"
     FAILED = "failed"  # the task stays in Done with the reason, and can be retried
-    CONFLICT = "conflict"  # the rebase hit a conflict: the task went back to In progress
+    CONFLICT = (
+        "conflict"  # the rebase hit a conflict: the task went back to In progress
+    )
     NOT_LANDED = "not_landed"  # its landing is off: Done keeps its worktree and branch until you discard them
     DISCARDING = "discarding"
     DISCARDED = "discarded"  # its worktree and branch are gone, without landing
@@ -354,7 +411,9 @@ def checks_standing(checks: Iterable[PullCheck]) -> str:
     for state, word, named in CHECK_WORDS:
         names = [check.name for check in checks if check.state is state]
         if names:
-            parts.append(f"{len(names)} {word}" + (f" ({', '.join(names)})" if named else ""))
+            parts.append(
+                f"{len(names)} {word}" + (f" ({', '.join(names)})" if named else "")
+            )
     return ", ".join(parts)
 
 
@@ -465,16 +524,24 @@ class TaskInfo:
     title: str
     description: str
     agents: tuple[str, ...]  # the agent sessions linked to it, live
-    choices: dict[str, AgentPreset]  # what it runs instead of each agent's recipe, by agent id
+    choices: dict[
+        str, AgentPreset
+    ]  # what it runs instead of each agent's recipe, by agent id
     stage: str = ""  # the id of a column of its workflow
-    held: str | None = None  # why agents no longer start on it by themselves (sent back too often)
+    held: str | None = (
+        None  # why agents no longer start on it by themselves (sent back too often)
+    )
     archived: bool = False  # off the board: nothing starts, resumes or lands on it until you unarchive it
     stage_since: datetime | None = None
     parent_id: int | None = None  # the task it is a subtask of
     subtasks: tuple[int, ...] = ()  # its subtasks, in the order they were added
     after: tuple[int, ...] = ()  # the siblings it comes after
-    target: str | None = None  # effective target, resolved by the board: the parent's for a subtask
-    base: str | None = None  # effective fixed base, resolved by the board for the whole family: a subtask's family branch
+    target: str | None = (
+        None  # effective target, resolved by the board: the parent's for a subtask
+    )
+    base: str | None = (
+        None  # effective fixed base, resolved by the board for the whole family: a subtask's family branch
+    )
     # The remote branch of `base` its work was cut from, `origin/main`; None for a family branch, and for work cut from
     # the local branch.
     base_remote: str | None = None
@@ -489,7 +556,9 @@ class TaskInfo:
     lands: bool = True  # False: its work never lands
     landed: bool = False  # its branch landed
     workflow: Workflow = NO_WORKFLOW  # the one it follows, fixed when it was created
-    summary: Summary | None = None  # what its agents say they did; None while there is none
+    summary: Summary | None = (
+        None  # what its agents say they did; None while there is none
+    )
     # Its workflow can still change: its build hasn't started. Read when a task is read on its own, for briefs.
     workflow_open: bool = False
     # The votes of its column's agents in this stay, by agent id: the column each voted for.
@@ -525,7 +594,9 @@ class NoteInfo:
     author: str
     body: str
     created_at: datetime
-    from_task_id: int | None = None  # the task whose session added it, for a note from a sibling or a subtask
+    from_task_id: int | None = (
+        None  # the task whose session added it, for a note from a sibling or a subtask
+    )
     comments: tuple[CommentInfo, ...] = ()
     by: str | None = None  # the name of who wrote a note signed "you"
 
@@ -537,7 +608,9 @@ class FileInfo:
     name: str
     size: int  # bytes
     added_at: datetime
-    added_by: str = "you"  # or the agent of the workflow that attached it: `build`, `review`…
+    added_by: str = (
+        "you"  # or the agent of the workflow that attached it: `build`, `review`…
+    )
 
 
 class InstructionLevel(StrEnum):
@@ -560,7 +633,9 @@ class ProjectInfo:
     id: int
     name: str
     workspace: str  # the workspace's name
-    instructions: tuple[InstructionLayer, ...]  # the levels that apply, most general first
+    instructions: tuple[
+        InstructionLayer, ...
+    ]  # the levels that apply, most general first
     setup: str = ""
     # The workflow its new tasks follow: what its tasks' agents run, until a task chooses otherwise.
     workflow_id: int | None = None

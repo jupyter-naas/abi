@@ -6,7 +6,9 @@ import asyncio
 
 
 class SchedulePlacesContract:
-    async def test_every_schedule_with_its_workflow_and_start_column_paused_ones_included(self, places):
+    async def test_every_schedule_with_its_workflow_and_start_column_paused_ones_included(
+        self, places
+    ):
         schedules = await (await places()).schedules()
 
         assert sorted((s.title, s.workflow_id, s.column) for s in schedules) == [

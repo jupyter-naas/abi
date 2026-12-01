@@ -1,10 +1,26 @@
-from naas_abi_core.services.work.workflows.domain.models import Agent, Column, Limits, Recipe, Role, Start, Workflow
+from naas_abi_core.services.work.workflows.domain.models import (
+    Agent,
+    Column,
+    Limits,
+    Recipe,
+    Role,
+    Start,
+    Workflow,
+)
 
 
 def test_a_workflow_finds_its_columns_and_lists_its_agents_left_to_right():
     build = Agent("build", "Build", Role.BUILDS)
     landing = Agent("landing", "Landing", Role.LANDS, Start.ON_LANDING_REFUSAL)
-    workflow = Workflow(1, "Lean", (Column("todo", "To do"), Column("doing", "Doing", (build,)), Column("done", "Done", (landing,))))
+    workflow = Workflow(
+        1,
+        "Lean",
+        (
+            Column("todo", "To do"),
+            Column("doing", "Doing", (build,)),
+            Column("done", "Done", (landing,)),
+        ),
+    )
 
     assert workflow.column("doing") == Column("doing", "Doing", (build,))
     assert workflow.column("qa") is None

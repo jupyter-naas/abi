@@ -7,7 +7,9 @@ import asyncio
 
 
 class TaskPlacesContract:
-    async def test_every_task_with_its_workflow_and_column_archived_ones_included(self, places):
+    async def test_every_task_with_its_workflow_and_column_archived_ones_included(
+        self, places
+    ):
         tasks = await (await places()).tasks()
 
         assert sorted((t.title, t.workflow_id, t.column) for t in tasks) == [
@@ -21,8 +23,16 @@ class TaskPlacesContract:
     async def test_each_task_says_its_project_and_parent(self, places):
         tasks = {t.title: t for t in await (await places()).tasks()}
 
-        assert {title: t.project_id for title, t in tasks.items()} == {"Fix login": 3, "Old": 3, "Split": 4, "Part": 4}
-        assert (tasks["Part"].parent_id, tasks["Split"].parent_id) == (tasks["Split"].id, None)
+        assert {title: t.project_id for title, t in tasks.items()} == {
+            "Fix login": 3,
+            "Old": 3,
+            "Split": 4,
+            "Part": 4,
+        }
+        assert (tasks["Part"].parent_id, tasks["Split"].parent_id) == (
+            tasks["Split"].id,
+            None,
+        )
 
     async def test_changes_wait_while_tasks_are_held_still(self, places):
         adapter = await places()

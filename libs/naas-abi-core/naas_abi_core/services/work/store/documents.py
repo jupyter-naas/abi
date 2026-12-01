@@ -44,7 +44,11 @@ COUNTERS = "counters"
 MAX_ATTEMPTS = 20  # CAS attempts of a counter before it gives up
 
 PartitionKind = Literal["project", "workspace", "organisation", "platform"]
-_KEY_TYPES: dict[str, Literal["int", "string"]] = {"project": "int", "workspace": "string", "organisation": "string"}
+_KEY_TYPES: dict[str, Literal["int", "string"]] = {
+    "project": "int",
+    "workspace": "string",
+    "organisation": "string",
+}
 
 
 class DocumentShapeError(RuntimeError):
@@ -84,9 +88,18 @@ class Partition:
                 raise ValueError("The platform partition has no key.")
         elif self.kind == "project":
             if isinstance(self.key, bool) or not isinstance(self.key, int):
-                raise ValueError("A project partition's key is the project's number id.")
-        elif not isinstance(self.key, str) or not self.key or "/" in self.key or "\\" in self.key:
-            raise ValueError(f"A {self.kind} partition's key is a nonempty id without '/' or '\\'.")
+                raise ValueError(
+                    "A project partition's key is the project's number id."
+                )
+        elif (
+            not isinstance(self.key, str)
+            or not self.key
+            or "/" in self.key
+            or "\\" in self.key
+        ):
+            raise ValueError(
+                f"A {self.kind} partition's key is a nonempty id without '/' or '\\'."
+            )
 
     @property
     def value(self) -> str:
@@ -108,7 +121,9 @@ class Collection:
     fields: tuple[FieldSpec, ...] = ()
     unique_together: tuple[tuple[str, ...], ...] = ()
     schema: int = 1
-    upcasts: Mapping[int, Callable[[dict[str, Any]], dict[str, Any]]] = field(default_factory=dict)
+    upcasts: Mapping[int, Callable[[dict[str, Any]], dict[str, Any]]] = field(
+        default_factory=dict
+    )
 
     def __post_init__(self) -> None:
         if self.schema < 1:
@@ -119,30 +134,51 @@ class Collection:
     @property
     def spec(self) -> CollectionSpec:
         declared = {spec.name for spec in self.fields}
-        own = [FieldSpec(name=PARTITION, type="string", indexed=True), FieldSpec(name=SCHEMA, type="int")]
+        own = [
+            FieldSpec(name=PARTITION, type="string", indexed=True),
+            FieldSpec(name=SCHEMA, type="int"),
+        ]
         if self.partition in _KEY_TYPES:
-            own.append(FieldSpec(name=self.partition, type=_KEY_TYPES[self.partition], indexed=True))
+            own.append(
+                FieldSpec(
+                    name=self.partition, type=_KEY_TYPES[self.partition], indexed=True
+                )
+            )
         return CollectionSpec(
             name=self.name,
             fields=(*self.fields, *(spec for spec in own if spec.name not in declared)),
             unique_together=self.unique_together,
         )
 
-    def stored(self, partition: Partition, data: Mapping[str, Value]) -> dict[str, Value]:
+    def stored(
+        self, partition: Partition, data: Mapping[str, Value]
+    ) -> dict[str, Value]:
         """The data as it is written: with its shape number and partition fields."""
         if self.partition is not None and partition.kind != self.partition:
-            raise ValueError(f"{self.name} documents live in a {self.partition} partition, not {partition.value}.")
+            raise ValueError(
+                f"{self.name} documents live in a {self.partition} partition, not {partition.value}."
+            )
         if taken := [key for key in STORE_FIELDS if key in data]:
-            raise ValueError(f"{self.name} data names {taken[0]}, which the store sets.")
-        if partition.key is not None and partition.kind in data and data[partition.kind] != partition.key:
-            raise ValueError(f"{self.name} data names another {partition.kind} than its partition, {partition.value}.")
+            raise ValueError(
+                f"{self.name} data names {taken[0]}, which the store sets."
+            )
+        if (
+            partition.key is not None
+            and partition.kind in data
+            and data[partition.kind] != partition.key
+        ):
+            raise ValueError(
+                f"{self.name} data names another {partition.kind} than its partition, {partition.value}."
+            )
         return {**data, **partition.fields(), SCHEMA: self.schema}
 
     def upcast(self, document_id: str, data: Mapping[str, Value]) -> dict[str, Any]:
         """The data in the current shape, without the store's own fields."""
         shape = data.get(SCHEMA, 1)
         if not isinstance(shape, int) or isinstance(shape, bool) or shape < 1:
-            raise DocumentShapeError(f"{self.name}/{document_id} has no readable {SCHEMA}.")
+            raise DocumentShapeError(
+                f"{self.name}/{document_id} has no readable {SCHEMA}."
+            )
         if shape > self.schema:
             raise DocumentShapeError(
                 f"{self.name}/{document_id} has shape {shape}, newer than this code's {self.schema}: update the service."
@@ -230,11 +266,17 @@ class WorkStore:
     ) -> int:
         """The new version. Raises `VersionConflict` when `if_version` does not match, `UniqueViolation` when a unique
         field is taken."""
-        return await asyncio.to_thread(self._put, Put(collection, document_id, partition, data, if_version))
+        return await asyncio.to_thread(
+            self._put, Put(collection, document_id, partition, data, if_version)
+        )
 
-    async def delete(self, collection: Collection, document_id: str, *, if_version: int | None = None) -> None:
+    async def delete(
+        self, collection: Collection, document_id: str, *, if_version: int | None = None
+    ) -> None:
         """Without a version, deleting a document that is gone does nothing."""
-        await asyncio.to_thread(self._delete, Delete(collection, document_id, if_version))
+        await asyncio.to_thread(
+            self._delete, Delete(collection, document_id, if_version)
+        )
 
     # Many documents
 
@@ -248,15 +290,23 @@ class WorkStore:
         cursor: str | None = None,
     ) -> tuple[list[Stored], str | None]:
         """One page and the cursor of the next one (None: the last page)."""
-        return await asyncio.to_thread(self._find, collection, tuple(where), order_by, limit, cursor)
+        return await asyncio.to_thread(
+            self._find, collection, tuple(where), order_by, limit, cursor
+        )
 
     async def all(
-        self, collection: Collection, where: Sequence[Predicate] = (), *, order_by: OrderBy = None
+        self,
+        collection: Collection,
+        where: Sequence[Predicate] = (),
+        *,
+        order_by: OrderBy = None,
     ) -> list[Stored]:
         """Every matching document, read page by page."""
         return await asyncio.to_thread(self._all, collection, tuple(where), order_by)
 
-    async def count(self, collection: Collection, where: Sequence[Predicate] = ()) -> int:
+    async def count(
+        self, collection: Collection, where: Sequence[Predicate] = ()
+    ) -> int:
         return await asyncio.to_thread(self._count, collection, tuple(where))
 
     async def write(self, writes: Sequence[Write]) -> list[int | None]:
@@ -288,11 +338,15 @@ class WorkStore:
 
     async def next_number(self, partition: Partition, name: str) -> int:
         """The counter's next value, from 1: each call gets its own, across processes."""
-        return await asyncio.to_thread(self._move_counter, partition, name, lambda value: value + 1)
+        return await asyncio.to_thread(
+            self._move_counter, partition, name, lambda value: value + 1
+        )
 
     async def raise_number(self, partition: Partition, name: str, at_least: int) -> int:
         """Moves the counter to `at_least` when it is lower (never down): the value it has then."""
-        return await asyncio.to_thread(self._move_counter, partition, name, lambda value: max(value, at_least))
+        return await asyncio.to_thread(
+            self._move_counter, partition, name, lambda value: max(value, at_least)
+        )
 
     # In the thread
 
@@ -314,22 +368,37 @@ class WorkStore:
     def _put(self, put: Put) -> int:
         self._ensure((put.collection,))
         data = put.collection.stored(put.partition, put.data)
-        return self._documents.put(put.collection.name, put.id, data, if_version=put.if_version).version
+        return self._documents.put(
+            put.collection.name, put.id, data, if_version=put.if_version
+        ).version
 
     def _delete(self, delete: Delete) -> None:
         self._ensure((delete.collection,))
-        self._documents.delete(delete.collection.name, delete.id, if_version=delete.if_version)
+        self._documents.delete(
+            delete.collection.name, delete.id, if_version=delete.if_version
+        )
 
     def _find(
-        self, collection: Collection, where: tuple[Predicate, ...], order_by: OrderBy, limit: int, cursor: str | None
+        self,
+        collection: Collection,
+        where: tuple[Predicate, ...],
+        order_by: OrderBy,
+        limit: int,
+        cursor: str | None,
     ) -> tuple[list[Stored], str | None]:
         self._ensure((collection,))
-        page = self._documents.find(collection.name, where=where, order_by=order_by, limit=limit, cursor=cursor)
+        page = self._documents.find(
+            collection.name, where=where, order_by=order_by, limit=limit, cursor=cursor
+        )
         return [_stored(collection, document) for document in page.items], page.cursor
 
-    def _all(self, collection: Collection, where: tuple[Predicate, ...], order_by: OrderBy) -> list[Stored]:
+    def _all(
+        self, collection: Collection, where: tuple[Predicate, ...], order_by: OrderBy
+    ) -> list[Stored]:
         self._ensure((collection,))
-        documents = self._documents.iterate(collection.name, where=where, order_by=order_by)
+        documents = self._documents.iterate(
+            collection.name, where=where, order_by=order_by
+        )
         return [_stored(collection, document) for document in documents]
 
     def _count(self, collection: Collection, where: tuple[Predicate, ...]) -> int:
@@ -341,7 +410,8 @@ class WorkStore:
         versions: list[int | None] = []
         for write in writes:
             if isinstance(write, Delete):
-                versions.append(self._delete_once(write))
+                self._delete_once(write)
+                versions.append(None)
             else:
                 versions.append(self._put_once(write))
         return versions
@@ -349,25 +419,32 @@ class WorkStore:
     def _put_once(self, put: Put) -> int:
         data = put.collection.stored(put.partition, put.data)
         try:
-            return self._documents.put(put.collection.name, put.id, data, if_version=put.if_version).version
+            return self._documents.put(
+                put.collection.name, put.id, data, if_version=put.if_version
+            ).version
         except VersionConflict:
             try:
                 there = self._documents.get(put.collection.name, put.id)
             except DocumentNotFound:
-                raise VersionConflict(f"{put.collection.name}/{put.id} is gone") from None
+                raise VersionConflict(
+                    f"{put.collection.name}/{put.id} is gone"
+                ) from None
             if there.data == data:
                 return there.version
             raise
 
     def _delete_once(self, delete: Delete) -> None:
         try:
-            self._documents.delete(delete.collection.name, delete.id, if_version=delete.if_version)
+            self._documents.delete(
+                delete.collection.name, delete.id, if_version=delete.if_version
+            )
         except VersionConflict:
             if self._documents.exists(delete.collection.name, delete.id):
                 raise
-        return None
 
-    def _move_counter(self, partition: Partition, name: str, move: Callable[[int], int]) -> int:
+    def _move_counter(
+        self, partition: Partition, name: str, move: Callable[[int], int]
+    ) -> int:
         self._ensure((COUNTER,))
         document_id = _counter_id(partition, name)
         for _ in range(MAX_ATTEMPTS):
@@ -376,16 +453,26 @@ class WorkStore:
             except DocumentNotFound:
                 value, version = 0, 0
             else:
-                value, version = int(_stored(COUNTER, there).data["value"]), there.version
+                value, version = (
+                    int(_stored(COUNTER, there).data["value"]),
+                    there.version,
+                )
             moved = move(value)
             if moved == value and version:
                 return value
             try:
-                self._documents.put(COUNTERS, document_id, COUNTER.stored(partition, {"value": moved}), if_version=version)
+                self._documents.put(
+                    COUNTERS,
+                    document_id,
+                    COUNTER.stored(partition, {"value": moved}),
+                    if_version=version,
+                )
             except VersionConflict:
                 continue
             return moved
-        raise CounterBusy(f"The counter {document_id} changed {MAX_ATTEMPTS} times while it was moved: try again.")
+        raise CounterBusy(
+            f"The counter {document_id} changed {MAX_ATTEMPTS} times while it was moved: try again."
+        )
 
 
 def _counter_id(partition: Partition, name: str) -> str:

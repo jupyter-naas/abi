@@ -25,11 +25,10 @@ def throwaway_postgres_adapter(prefix: str = "document_test_") -> Iterator:
     if not dsn:
         pytest.skip(f"Set {DSN_VARIABLE} to run on PostgreSQL documents")
     import psycopg
-    from psycopg import sql
-
     from naas_abi_core.services.document.adapters.secondary.DocumentSecondaryAdapterPostgreSQL import (
         DocumentSecondaryAdapterPostgreSQL,
     )
+    from psycopg import sql
 
     schema = prefix + uuid4().hex
     adapter = DocumentSecondaryAdapterPostgreSQL(dsn=dsn, schema=schema)
@@ -38,4 +37,8 @@ def throwaway_postgres_adapter(prefix: str = "document_test_") -> Iterator:
     finally:
         adapter.close()
         with psycopg.connect(dsn) as connection:
-            connection.execute(sql.SQL("DROP SCHEMA IF EXISTS {} CASCADE").format(sql.Identifier(schema)))
+            connection.execute(
+                sql.SQL("DROP SCHEMA IF EXISTS {} CASCADE").format(
+                    sql.Identifier(schema)
+                )
+            )

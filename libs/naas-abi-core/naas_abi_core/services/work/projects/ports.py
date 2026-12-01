@@ -2,7 +2,12 @@
 
 from typing import Protocol
 
-from naas_abi_core.services.work.projects.domain.models import Branch, ForgeDetected, Project, WorkspaceSettings
+from naas_abi_core.services.work.projects.domain.models import (
+    Branch,
+    ForgeDetected,
+    Project,
+    WorkspaceSettings,
+)
 
 
 class ProjectRepository(Protocol):

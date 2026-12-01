@@ -54,7 +54,9 @@ def op_document_id(task: int | str, version: int, op: str, suffix: str = "") -> 
     return f"{task}:{version}:{op}" + (f":{suffix}" if suffix else "")
 
 
-def kept_stage_ops(entries: Sequence[str], entry: str) -> tuple[tuple[str, ...], tuple[str, ...]]:
+def kept_stage_ops(
+    entries: Sequence[str], entry: str
+) -> tuple[tuple[str, ...], tuple[str, ...]]:
     """`stage_ops` with `entry` added, the last `STAGE_OPS_KEPT` only, and the entries that leave it, oldest first:
     mark their events and runs real before the card is written."""
     added = (*entries, entry) if entry not in entries else tuple(entries)

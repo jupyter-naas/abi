@@ -1,7 +1,12 @@
 import pytest
 
-from naas_abi_core.services.work.projects.adapters.contracts.branch_lister_contract import PROJECT, BranchListerContract
-from naas_abi_core.services.work.projects.adapters.secondary.in_memory_branch_lister import InMemoryBranchLister
+from naas_abi_core.services.work.projects.adapters.contracts.branch_lister_contract import (
+    PROJECT,
+    BranchListerContract,
+)
+from naas_abi_core.services.work.projects.adapters.secondary.in_memory_branch_lister import (
+    InMemoryBranchLister,
+)
 
 pytestmark = pytest.mark.anyio
 

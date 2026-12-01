@@ -12,7 +12,10 @@ from naas_abi_core.services.work.projects.domain.models import (
 )
 
 PROJECT = Project(7, "w1", "web")
-BRANCHES = (Branch("main", checked_out=True, default=True), Branch("origin/release", remote="origin"))
+BRANCHES = (
+    Branch("main", checked_out=True, default=True),
+    Branch("origin/release", remote="origin"),
+)
 
 
 class BranchListerContract:

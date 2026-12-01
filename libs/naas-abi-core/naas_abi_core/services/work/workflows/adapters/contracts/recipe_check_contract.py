@@ -10,7 +10,9 @@ LISTED = ("claude", "claude-opus-5-5")
 
 class RecipeCheckContract:
     def test_a_recipe_comes_back_trimmed(self, check):
-        assert check.check(Recipe(" claude ", " claude-opus-5-5 ", "high", "  Be terse.\n")) == Recipe("claude", "claude-opus-5-5", "high", "Be terse.")
+        assert check.check(
+            Recipe(" claude ", " claude-opus-5-5 ", "high", "  Be terse.\n")
+        ) == Recipe("claude", "claude-opus-5-5", "high", "Be terse.")
         assert check.check(Recipe("codex", " ", "", "")) == Recipe("codex")
 
     def test_an_unknown_provider_is_refused(self, check):
@@ -26,11 +28,16 @@ class RecipeCheckContract:
         with pytest.raises(InvalidWorkflow, match="'claude-gone'"):
             check.check(Recipe("claude", "claude-gone"))
         with pytest.raises(InvalidWorkflow, match="'claude-gone'"):
-            check.check(Recipe("claude", "claude-gone"), saved=Recipe("claude", "claude-opus-5-5"))
+            check.check(
+                Recipe("claude", "claude-gone"),
+                saved=Recipe("claude", "claude-opus-5-5"),
+            )
 
     def test_the_model_already_saved_is_not_checked_again(self, check):
         saved = Recipe("claude", "claude-gone", None, "Old prompt.")
 
-        assert check.check(Recipe("claude", "claude-gone", None, "New prompt."), saved) == Recipe("claude", "claude-gone", None, "New prompt.")
+        assert check.check(
+            Recipe("claude", "claude-gone", None, "New prompt."), saved
+        ) == Recipe("claude", "claude-gone", None, "New prompt.")
         with pytest.raises(InvalidWorkflow):
             check.check(Recipe("codex", "claude-gone"), saved)

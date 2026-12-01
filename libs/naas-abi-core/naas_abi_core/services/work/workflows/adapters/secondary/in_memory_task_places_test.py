@@ -1,10 +1,15 @@
 import pytest
 
-from naas_abi_core.services.work.workflows.adapters.contracts.task_places_contract import TaskPlacesContract
-from naas_abi_core.services.work.workflows.adapters.secondary.in_memory_task_places import InMemoryTaskPlaces
+from naas_abi_core.services.work.workflows.adapters.contracts.task_places_contract import (
+    TaskPlacesContract,
+)
+from naas_abi_core.services.work.workflows.adapters.secondary.in_memory_task_places import (
+    InMemoryTaskPlaces,
+)
 from naas_abi_core.services.work.workflows.domain.models import PlacedTask
 
 pytestmark = pytest.mark.anyio
+
 
 class TestInMemoryTaskPlaces(TaskPlacesContract):
     @pytest.fixture

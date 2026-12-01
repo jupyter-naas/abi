@@ -19,11 +19,15 @@ from naas_abi_core.services.document.adapters.secondary.DocumentSecondaryAdapter
     DocumentSecondaryAdapterSQLite,
 )
 from naas_abi_core.services.document.DocumentService import DocumentService
-from naas_abi_core.services.document.tests.postgres_schema import throwaway_postgres_adapter
+from naas_abi_core.services.document.tests.postgres_schema import (
+    throwaway_postgres_adapter,
+)
 from naas_abi_core.services.object_storage.adapters.secondary.ObjectStorageSecondaryAdapterFS import (
     ObjectStorageSecondaryAdapterFS,
 )
-from naas_abi_core.services.object_storage.ObjectStorageService import ObjectStorageService
+from naas_abi_core.services.object_storage.ObjectStorageService import (
+    ObjectStorageService,
+)
 from naas_abi_core.services.work.store.documents import NAMESPACE, WorkStore
 
 
@@ -52,4 +56,6 @@ def work_store(document_root) -> WorkStore:
 
 @pytest.fixture
 def object_storage(tmp_path) -> ObjectStorageService:
-    return ObjectStorageService(ObjectStorageSecondaryAdapterFS(str(tmp_path / "objects")))
+    return ObjectStorageService(
+        ObjectStorageSecondaryAdapterFS(str(tmp_path / "objects"))
+    )

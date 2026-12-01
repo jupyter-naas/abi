@@ -12,7 +12,9 @@ from collections.abc import Iterable
 
 MAX_BRANCH = 200
 # Plain names only: they reach git as arguments, and the landing agent's allowed commands, as they are.
-PLAIN = re.compile(r"^(?!.*(?:\.\.|//|/\.|\.lock/))[A-Za-z0-9_][A-Za-z0-9_./-]*(?<![./])$")
+PLAIN = re.compile(
+    r"^(?!.*(?:\.\.|//|/\.|\.lock/))[A-Za-z0-9_][A-Za-z0-9_./-]*(?<![./])$"
+)
 # The branches the work service makes for tasks: they go when their task lands.
 TASK_BRANCHES = "work/"
 # Remotes known without asking a repository which it has: a repository's listing names its own.
@@ -29,13 +31,19 @@ PULL_REQUEST = "work-pull-request"
 
 
 def plain_branch(name: str) -> bool:
-    return len(name) <= MAX_BRANCH and bool(PLAIN.match(name)) and not name.endswith(".lock")
+    return (
+        len(name) <= MAX_BRANCH
+        and bool(PLAIN.match(name))
+        and not name.endswith(".lock")
+    )
 
 
 def task_branch(name: str, remotes: Iterable[str] = KNOWN_REMOTES) -> bool:
     """A branch the work service made for a task, or the copy one of `remotes` has (`origin/work/…`). `team/work/infra`
     is no task's."""
-    return name.startswith(TASK_BRANCHES) or any(name.startswith(f"{remote}/{TASK_BRANCHES}") for remote in remotes)
+    return name.startswith(TASK_BRANCHES) or any(
+        name.startswith(f"{remote}/{TASK_BRANCHES}") for remote in remotes
+    )
 
 
 def choosable_branch(name: str, remotes: Iterable[str] = KNOWN_REMOTES) -> bool:
@@ -46,7 +54,11 @@ def choosable_branch(name: str, remotes: Iterable[str] = KNOWN_REMOTES) -> bool:
 def remote_of(name: str, remotes: Iterable[str] = KNOWN_REMOTES) -> str | None:
     """The remote `name` starts with, then a slash (`origin` for `origin/release`), the longest when several do; None
     when it starts with none."""
-    return max((remote for remote in remotes if name.startswith(f"{remote}/")), key=len, default=None)
+    return max(
+        (remote for remote in remotes if name.startswith(f"{remote}/")),
+        key=len,
+        default=None,
+    )
 
 
 def target_refusal(name: str) -> str | None:
@@ -89,7 +101,9 @@ def new_branch_refusal(name: str, remotes: Iterable[str] = KNOWN_REMOTES) -> str
 
 
 def slug(title: str, limit: int = 40) -> str:
-    ascii_title = unicodedata.normalize("NFKD", title).encode("ascii", "ignore").decode()
+    ascii_title = (
+        unicodedata.normalize("NFKD", title).encode("ascii", "ignore").decode()
+    )
     words = re.sub(r"[^a-z0-9]+", "-", ascii_title.lower()).strip("-")
     return words[:limit].rstrip("-") or "task"
 

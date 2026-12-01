@@ -15,7 +15,11 @@ class InMemoryPullRequestRepository:
         return sorted(self._records.values(), key=lambda record: record.task_id)
 
     async def open_pulls(self) -> list[PullRequestRecord]:
-        return [record for record in await self.all() if record.state is PullState.OPEN and record.number is not None]
+        return [
+            record
+            for record in await self.all()
+            if record.state is PullState.OPEN and record.number is not None
+        ]
 
     async def delete(self, task_id: int) -> None:
         self._records.pop(task_id, None)

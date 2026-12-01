@@ -7,7 +7,13 @@ from collections.abc import Sequence
 from contextlib import AbstractAsyncContextManager
 from typing import Protocol
 
-from naas_abi_core.services.work.workflows.domain.models import PlacedSchedule, PlacedTask, Recipe, SeedData, Workflow
+from naas_abi_core.services.work.workflows.domain.models import (
+    PlacedSchedule,
+    PlacedTask,
+    Recipe,
+    SeedData,
+    Workflow,
+)
 
 
 class WorkflowRepository(Protocol):
