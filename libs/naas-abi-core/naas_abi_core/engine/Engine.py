@@ -778,6 +778,19 @@ class Engine(IEngine):
                 self.__agent_checkpointer,  # type: ignore[arg-type]
                 self.__services,
             )
+        from naas_abi_core.services.notification.NotificationService import (
+            NotificationService,
+        )
+
+        for service in self.__services.all:
+            if isinstance(service, NotificationService):
+                from naas_abi_core.services.notification.NotificationJobs import (
+                    NOTIFICATION_JOBS_OWNER,
+                    NotificationJobs,
+                )
+
+                # The owner's email and cleanup jobs (a facade has none).
+                owners[NOTIFICATION_JOBS_OWNER] = NotificationJobs(service)
         # A service's adapter may host its own maintenance jobs (the PostgreSQL
         # event log archives itself into the Dataset Service).
         for service in self.__services.all:
@@ -786,6 +799,26 @@ class Engine(IEngine):
             if offer is not None:
                 owners.update(offer(adapter, self.services))
         return owners
+
+    def configure_notifications(
+        self,
+        *,
+        gate: Any = None,
+        base_url: str | None = None,
+        vapid_subject: str | None = None,
+    ) -> bool:
+        """Set the notification service's gate (an object with ``enabled()``:
+        whether the platform offers notifications) and the web app's base URL
+        for the links in its email. Nexus calls this at start.
+
+        Only this engine's own service is configured: a client engine has
+        none (False), and the serving engine's Nexus configures its own.
+        """
+        owner = self.__services.notification_owner()
+        if owner is None:
+            return False
+        owner.configure(gate=gate, base_url=base_url, vapid_subject=vapid_subject)
+        return True
 
     def on_initialized(self):
         for module in self.__modules.values():
