@@ -1,0 +1,374 @@
+"""The runner's races: a prompt or a cancel during the agent's bring-up or its
+idle stop, errors in background work, failed writes, streams of closed
+sessions, the runner's stop and restart."""
+
+from __future__ import annotations
+
+import asyncio
+import threading
+import time
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from naas_abi_core.services.agent_session.adapters.secondary.AgentTransportInMemoryAdapter import (
+    AgentTransportInMemoryAdapter,
+)
+from naas_abi_core.services.agent_session.adapters.secondary.SessionStoreInMemoryAdapter import (
+    SessionStoreInMemoryAdapter,
+)
+from naas_abi_core.services.agent_session.adapters.secondary.StaticAdapters import (
+    FakeClock,
+)
+from naas_abi_core.services.agent_session.AgentSessionPorts import (
+    AgentConnection,
+    AgentTransport,
+    EventKind,
+    LaunchSpec,
+    SessionEvent,
+    SessionState,
+    TurnRunningError,
+)
+from naas_abi_core.services.agent_session.AgentSessionRunner import RunnerSettings
+from naas_abi_core.services.agent_session.tests.support import (
+    assert_numbered,
+    build,
+    events,
+    kinds,
+    of_kind,
+    wait_for,
+    wait_state,
+    wait_turn_end,
+)
+
+
+class SlowConnection(AgentConnection):
+    def __init__(self, inner: AgentConnection, close_delay: float) -> None:
+        self.inner, self.close_delay = inner, close_delay
+
+    @property
+    def cwd(self) -> str:
+        return self.inner.cwd
+
+    async def read(self) -> bytes:
+        return await self.inner.read()
+
+    async def write(self, data: bytes) -> None:
+        await self.inner.write(data)
+
+    def stderr_tail(self) -> str:
+        return self.inner.stderr_tail()
+
+    @property
+    def exit_status(self) -> int | None:
+        return self.inner.exit_status
+
+    async def wait(self) -> int:
+        return await self.inner.wait()
+
+    async def close(self) -> None:
+        await asyncio.sleep(self.close_delay)
+        await self.inner.close()
+
+
+class SlowTransport(AgentTransport):
+    """The in-memory agents, slow to start or to stop."""
+
+    def __init__(self, state_root: Path, open_delay: float = 0, close_delay: float = 0):
+        self.inner = AgentTransportInMemoryAdapter(state_root=str(state_root))
+        self.open_delay, self.close_delay = open_delay, close_delay
+        self.connections: list[SlowConnection] = []
+
+    async def open(self, spec: LaunchSpec) -> AgentConnection:
+        await asyncio.sleep(self.open_delay)
+        connection = SlowConnection(await self.inner.open(spec), self.close_delay)
+        self.connections.append(connection)
+        return connection
+
+
+class FlakyStore(SessionStoreInMemoryAdapter):
+    """Fails one write when asked to, or all of them while ``down``."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.down = False
+        self.fail_append: Any = None  # (event) -> bool, once
+        self.fail_put: Any = None  # (session) -> bool, once
+        self.last_kind: EventKind | None = None
+
+    def append_event(self, event: SessionEvent) -> None:
+        if self.down or (self.fail_append and self.fail_append(event)):
+            self.fail_append = None
+            raise RuntimeError("the store is down")
+        super().append_event(event)
+        self.last_kind = event.kind
+
+    def put_session(self, session):
+        if self.down or (self.fail_put and self.fail_put(session)):
+            self.fail_put = None
+            raise RuntimeError("the store is down")
+        return super().put_session(session)
+
+
+@pytest.fixture
+def make(tmp_path):
+    made = []
+
+    def make_service(**kwargs):
+        kwargs.setdefault("settings", RunnerSettings(idle_check_seconds=0))
+        service = build(tmp_path, **kwargs)
+        service.start_runner("engine-1")
+        made.append(service)
+        return service
+
+    yield make_service
+    for service in made:
+        service.stop_runner()
+
+
+def turn_of(service, session_id: str, turn_id: str) -> list[str]:
+    return [e.kind.value for e in events(service, session_id) if e.turn_id == turn_id]
+
+
+# 1 -----------------------------------------------------------------------------------
+
+
+def test_a_prompt_during_the_start_waits_for_the_agent(make, tmp_path):
+    service = make(transport=SlowTransport(tmp_path / "agents", open_delay=0.5))
+    session = service.start(workspace_id="ws-1", profile_id="fake")
+    time.sleep(0.05)
+    turn = service.prompt(session.id, "text")
+    end = wait_turn_end(service, session.id, turn)
+    assert end.data["stop_reason"] == "end_turn"
+    assert kinds(service, session.id)[:4] == ["status", "mode", "status", "turn_start"]
+    wait_state(service, session.id, "idle")
+    assert service.prompt(session.id, "mode")  # no turn left reserved
+    assert_numbered(service, session.id)
+
+
+def test_a_prompt_during_a_resume_waits_for_the_load(make, tmp_path):
+    clock = FakeClock()
+    service = make(
+        transport=SlowTransport(tmp_path / "agents", open_delay=0.3),
+        clock=clock,
+        settings=RunnerSettings(idle_check_seconds=0, idle_stop_seconds=60),
+    )
+    session = service.start(workspace_id="ws-1", profile_id="fake", prompt="text")
+    wait_state(service, session.id, "idle")
+    wait_for(lambda: of_kind(service, session.id, EventKind.TURN_END))
+    clock.advance(61)
+    service.runner.check_idle()
+    texts = len(of_kind(service, session.id, EventKind.TEXT))
+    service.resume(session.id)
+    time.sleep(0.05)
+    turn = service.prompt(session.id, "mode")
+    assert wait_turn_end(service, session.id, turn).data["stop_reason"] == "end_turn"
+    # The history that session/load sent again is not stored twice.
+    assert len(of_kind(service, session.id, EventKind.TEXT)) == texts + 1
+    assert service.runner._lives[session.id].replaying is False
+    assert_numbered(service, session.id)
+
+
+# 2 -----------------------------------------------------------------------------------
+
+
+def test_an_error_in_a_turn_ends_it_and_stops_the_session(make):
+    store = FlakyStore()
+    service = make(store=store)
+    session = service.start(workspace_id="ws-1", profile_id="fake")
+    wait_state(service, session.id, "idle")
+    store.fail_append = lambda event: event.kind == EventKind.USER_MESSAGE
+    turn = service.prompt(session.id, "text")
+    end = wait_turn_end(service, session.id, turn)
+    assert end.data["stop_reason"] == "error"
+    error = of_kind(service, session.id, EventKind.ERROR)[-1]
+    assert error.data["code"] == "internal_error"
+    wait_state(service, session.id, "stopped")
+    assert not service.runner.is_live(session.id)
+    assert service.cancel(session.id) is False  # nothing left running
+    turn = service.prompt(session.id, "mode")  # resumes
+    assert wait_turn_end(service, session.id, turn).data["stop_reason"] == "end_turn"
+    assert_numbered(service, session.id)
+
+
+# 3 -----------------------------------------------------------------------------------
+
+
+def test_a_prompt_during_an_idle_stop_starts_a_new_agent(make, tmp_path):
+    clock = FakeClock()
+    transport = SlowTransport(tmp_path / "agents", close_delay=0.5)
+    service = make(
+        transport=transport,
+        clock=clock,
+        settings=RunnerSettings(idle_check_seconds=0, idle_stop_seconds=60),
+    )
+    session = service.start(workspace_id="ws-1", profile_id="fake")
+    wait_state(service, session.id, "idle")
+    clock.advance(61)
+    stopping = threading.Thread(target=service.runner.check_idle)
+    stopping.start()
+    wait_for(lambda: service.runner._lives[session.id].stopping, what="the idle stop")
+    turn = service.prompt(session.id, "text")
+    stopping.join(5)
+    assert wait_turn_end(service, session.id, turn).data["stop_reason"] == "end_turn"
+    wait_state(service, session.id, "idle")
+    details = [e.data["detail"] for e in of_kind(service, session.id, EventKind.STATUS)]
+    assert "idle" in details and "resume" in details
+    assert details.index("idle") < details.index("resume")
+    assert len(transport.connections) == 2
+    assert_numbered(service, session.id)
+
+
+# 4 -----------------------------------------------------------------------------------
+
+
+def test_a_failed_session_write_does_not_fence_the_runner(make):
+    store = FlakyStore()
+    service = make(store=store)
+    session = service.start(workspace_id="ws-1", profile_id="fake")
+    wait_state(service, session.id, "idle")
+    # The text event is stored, then the session's move fails.
+    store.fail_put = lambda s: store.last_kind == EventKind.TEXT
+    turn = service.prompt(session.id, "text")
+    wait_turn_end(service, session.id, turn)
+    wait_state(service, session.id, "stopped")
+    turn = service.prompt(session.id, "mode")
+    assert wait_turn_end(service, session.id, turn).data["stop_reason"] == "end_turn"
+    assert_numbered(service, session.id)
+
+
+def test_a_new_agent_starts_from_the_newest_stored_event(make):
+    clock = FakeClock()
+    service = make(
+        clock=clock, settings=RunnerSettings(idle_check_seconds=0, idle_stop_seconds=60)
+    )
+    session = service.start(workspace_id="ws-1", profile_id="fake")
+    wait_state(service, session.id, "idle")
+    clock.advance(61)
+    service.runner.check_idle()
+    stored = service.store.get_session(session.id)
+    # An event stored by a write whose session move was lost.
+    service.store.append_event(
+        SessionEvent(
+            session_id=session.id,
+            seq=stored.last_seq + 1,
+            at=clock.now(),
+            kind=EventKind.STATUS,
+            data={"state": "stopped", "detail": "lagging"},
+        )
+    )
+    turn = service.prompt(session.id, "text")
+    assert wait_turn_end(service, session.id, turn).data["stop_reason"] == "end_turn"
+    assert_numbered(service, session.id)
+
+
+# 5 -----------------------------------------------------------------------------------
+
+
+def test_a_stream_of_a_closed_session_ends_at_once(make):
+    service = make(stream_poll_seconds=15)
+    session = service.start(workspace_id="ws-1", profile_id="fake")
+    wait_state(service, session.id, "idle")
+    service.close(session.id)
+    last = service.get(session.id).last_seq
+    started = time.monotonic()
+    with service.stream(session.id, after_seq=last) as stream:
+        assert list(stream) == []
+    with service.stream(session.id, after_seq=0) as stream:
+        seen = [e.seq for e in stream]
+    assert seen == list(range(1, last + 1))
+    assert time.monotonic() - started < 3  # no 15 s poll
+
+
+def test_a_failed_session_s_stream_ends(make, tmp_path):
+    async def broken(spec, end):
+        raise RuntimeError("no such agent")
+
+    service = make(transport=AgentTransportInMemoryAdapter(broken))
+    session = service.start(workspace_id="ws-1", profile_id="fake", prompt="text")
+    wait_state(service, session.id, "failed")
+    started = time.monotonic()
+    with service.stream(session.id) as stream:
+        seen = [e.kind.value for e in stream]
+    assert seen[-1] == "status" and time.monotonic() - started < 3
+    # The first prompt's turn is whole, before the final status.
+    assert seen[-4:-1] == ["turn_start", "user_message", "turn_end"]
+
+
+# 6, 7 --------------------------------------------------------------------------------
+
+
+def test_a_cancel_during_the_start_cancels_the_turn_only(make, tmp_path):
+    service = make(transport=SlowTransport(tmp_path / "agents", open_delay=0.5))
+    session = service.start(workspace_id="ws-1", profile_id="fake", prompt="text")
+    turn = wait_for(lambda: service.runner._lives[session.id].turn_id)
+    assert service.cancel(session.id) is True
+    assert turn_of(service, session.id, turn) == [
+        "turn_start",
+        "user_message",
+        "turn_end",
+    ]
+    assert (
+        of_kind(service, session.id, EventKind.TURN_END)[-1].data["stop_reason"]
+        == "cancelled"
+    )
+    wait_state(service, session.id, "idle")  # the agent came up: not failed
+    assert not of_kind(service, session.id, EventKind.TEXT)  # never sent
+    turn = service.prompt(session.id, "text")
+    assert wait_turn_end(service, session.id, turn).data["stop_reason"] == "end_turn"
+    assert_numbered(service, session.id)
+
+
+def test_a_close_during_the_start_stops_the_agent_that_starts_late(make, tmp_path):
+    transport = SlowTransport(tmp_path / "agents", open_delay=0.3)
+    service = make(transport=transport)
+    session = service.start(workspace_id="ws-1", profile_id="fake", prompt="text")
+    time.sleep(0.05)
+    assert service.close(session.id).state == SessionState.CLOSED
+    wait_for(lambda: transport.inner.connections, what="the late agent")
+    wait_for(
+        lambda: transport.inner.connections[0].exit_status is not None,
+        what="the late agent to stop",
+    )
+    assert kinds(service, session.id)[-1] == "status"
+    assert service.get(session.id).state == SessionState.CLOSED
+    assert_numbered(service, session.id)
+
+
+def test_a_cancel_just_after_a_prompt_is_not_lost(make):
+    service = make()
+    session = service.start(workspace_id="ws-1", profile_id="fake")
+    wait_state(service, session.id, "idle")
+    turn = service.prompt(session.id, "wait")
+    assert service.cancel(session.id) is True
+    end = wait_turn_end(service, session.id, turn, timeout=10)
+    assert end.data["stop_reason"] == "cancelled"
+    wait_state(service, session.id, "idle")
+    turn = service.prompt(session.id, "wait")
+    with pytest.raises(TurnRunningError):
+        service.prompt(session.id, "text")
+    service.cancel(session.id)
+    assert wait_turn_end(service, session.id, turn).data["stop_reason"] == "cancelled"
+
+
+# 8 -----------------------------------------------------------------------------------
+
+
+def test_a_runner_that_stops_with_the_store_down_holds_nothing_after(make):
+    store = FlakyStore()
+    service = make(store=store)
+    session = service.start(workspace_id="ws-1", profile_id="fake", prompt="hold")
+    wait_state(service, session.id, "running")
+    store.down = True
+    service.stop_runner()  # does not raise
+    assert service.runner._lives == {}
+    store.down = False
+    service.start_runner("engine-2")  # its cleanup ends the turn
+    wait_state(service, session.id, "stopped")
+    assert (
+        of_kind(service, session.id, EventKind.TURN_END)[-1].data["stop_reason"]
+        == "interrupted"
+    )
+    turn = service.prompt(session.id, "mode")
+    assert wait_turn_end(service, session.id, turn).data["stop_reason"] == "end_turn"

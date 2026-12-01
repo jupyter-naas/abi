@@ -267,6 +267,9 @@ class Engine(IEngine):
         # A standby or client engine hosts none: the serving engine does.
         if self.__configuration.nats is None or claim is Claim.SERVING:
             self.__start_jobs()
+        # Agents run in one process only: under the lease in NATS mode; without
+        # NATS, in the process that serves (``serve_agent_sessions``).
+        if claim is Claim.SERVING:
             self.__start_agent_sessions()
         if self.__ownership is not None and claim is Claim.SERVING:
             self.__ownership.keep(
@@ -693,6 +696,15 @@ class Engine(IEngine):
         self.__serve()
         self.__start_jobs()
         self.__start_agent_sessions()
+
+    def serve_agent_sessions(self) -> None:
+        """Without NATS, the process that serves (the API) runs the agents of
+        ``services.agent_session``. Other processes that load the engine with
+        the same configuration (a CLI command, a script) never start a runner:
+        a second runner would take the first one's sessions for a crash's.
+        With NATS, the lease decides, and this does nothing."""
+        if self.__configuration.nats is None:
+            self.__start_agent_sessions()
 
     def __start_agent_sessions(self) -> None:
         """Run agent sessions on this serving engine: a crashed runner's sessions

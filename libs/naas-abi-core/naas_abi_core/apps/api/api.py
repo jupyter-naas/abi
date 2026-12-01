@@ -71,6 +71,8 @@ class LazyEngine:
         if self._engine is None:
             runtime_engine = Engine()
             runtime_engine.load()
+            # The API serves: without NATS, it is the process that runs agents.
+            runtime_engine.serve_agent_sessions()
             self._engine = runtime_engine
         return self._engine
 

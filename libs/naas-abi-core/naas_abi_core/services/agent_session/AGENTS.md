@@ -73,7 +73,7 @@ its agent, or none), created, updated and last-activity times.
 | `start(workspace_id, profile_id, title?, prompt?)` | Checks the profile and the live-agent limit, writes the session (`starting`) and returns at once. In the background: open the transport, `initialize`, `session/new`, `session/set_mode` if the profile names a mode, then the first prompt if given. |
 | `prompt(session, content)` | Returns the turn id at once; the turn runs in the background. On `stopped`, it resumes first. A turn running: `TURN_RUNNING`. |
 | `answer(session, request_id, Answer)` | A permission takes an offered `option_id`; a question takes `action` (`accept` with `content`, `decline`, `cancel`). Not open: `REQUEST_NOT_OPEN`; an option not offered: `INVALID_ANSWER`. |
-| `cancel(session)` | Sends `session/cancel` and answers each open request with `cancelled`, as ACP requires. The turn ends with the agent's `cancelled`. No turn: nothing (returns False). |
+| `cancel(session)` | Sends `session/cancel` and answers each open request with `cancelled`, as ACP requires. The turn ends with the agent's `cancelled`. A turn not sent to the agent yet ends at once with `cancelled`. No turn: nothing (returns False). |
 | `resume(session)` | On `stopped`: open the transport, `initialize`, `session/load`. The updates that `session/load` sends again are dropped (they are stored). No `loadSession`: `RESUME_UNSUPPORTED`, the session stays `stopped` and readable. A live agent: nothing. |
 | `close(session)` | Ends a running turn (`cancelled`), closes the waits, stops the agent, state `closed`. Can be done again. |
 | `list(workspace_id?, state?, cursor, limit)`, `list_all(...)`, `get(session)` | The caller's own sessions, newest first; `list_all` is every user's (admin). |
@@ -92,8 +92,10 @@ session but cannot act on it gets `PermissionDeniedError` (403).
 `after_seq`, then takes live events in `seq` order and drops a `seq` it sent.
 A live event past the next `seq` (a lost message) makes it read the store
 again, and so does `stream_poll_seconds` (15) with no live event: a lost last
-message is late, never lost. It ends after the `status` event of `closed` or
-`failed`. `read(timeout)` returns None on a timeout (for keep-alives).
+message is late, never lost. It ends right after the `status` event of `closed` or
+`failed`, and at once when the store has nothing after `after_seq` for a
+session that is closed or failed. `read(timeout)` returns None on a timeout
+(for keep-alives).
 
 ## Events
 
@@ -116,7 +118,7 @@ effort; the store is the truth.
 | `usage` | `context` (`used`, `size`) and `cost` (`amount`, `currency`), or `tokens` (`input`, `output`, `total`, `thought`, `cache_read`, `cache_write`) | `usage_update`, or the prompt answer's `usage` |
 | `mode` | `mode` | `current_mode_update` |
 | `turn_start` / `turn_end` | `turn_id` / `turn_id`, `stop_reason`: ACP's `end_turn`, `max_tokens`, `max_turn_requests`, `refusal`, `cancelled`, or the service's `interrupted`, `error` | `session/prompt` and its answer |
-| `error` | `code` (`start_failed`, `resume_failed`, `agent_exit`, `acp_error`), `message`, `stderr` (a short tail) | the service |
+| `error` | `code` (`start_failed`, `resume_failed`, `agent_exit`, `acp_error`, `internal_error`), `message`, `stderr` (a short tail) | the service |
 
 - `by` is the principal that answered, or `service` for what the service
   closed itself (a turn's end, a restart).
@@ -127,10 +129,14 @@ effort; the store is the truth.
 
 ## Runner (`AgentSessionRunner.py`)
 
-- Its own asyncio loop thread, in the **serving engine** only. The engine
-  starts it (`start_runner(instance_id)`) when it serves (at load, or after a
-  handover), and stops it (`stop_runner()`) in `Engine.shutdown` **before** the
-  lease release.
+- Its own asyncio loop thread, in **one process** only. In NATS mode, the
+  engine that holds the lease starts it (`start_runner(instance_id)`, at load
+  or after a handover) and stops it (`stop_runner()`) in `Engine.shutdown`
+  **before** the lease release. **Without NATS**, `Engine.load` starts no
+  runner: the API process asks for it (`Engine.serve_agent_sessions()`, in
+  `apps/api/api.py`). A CLI command or a script that loads the engine with the
+  same configuration has no runner (its calls give `UNAVAILABLE`): a second
+  runner would take the first one's sessions for a crash's leftovers.
 - **ACP methods.** To the agent, stable methods only: `initialize`,
   `session/new`, `session/load`, `session/set_mode`, `session/prompt`,
   `session/cancel`. From the agent: `session/update`,
@@ -142,9 +148,27 @@ effort; the store is the truth.
   client connection turns it on; the client still sends only stable methods.
   `usage_update` is used when the agent sends it; the service works without it.
 - **One writer.** While a session names this runner, only it writes the
-  session's events. A write that loses (an event `seq` stored already, or the
-  session at another version naming another runner) **fences** the live
-  session: the agent stops and nothing more is written.
+  session's events. A write that loses to another writer (the stored session
+  names another runner, or no runner while this one holds it) **fences** the
+  live session: the agent stops and nothing more is written. An event of its
+  own, stored by a write whose session move failed, is not a loss: the runner
+  reads past it by key and goes on. Each new live session starts from the
+  stored session at its newest stored event.
+- **Turns wait for the agent.** A prompt reserves its turn at once
+  (`TURN_RUNNING` from then), and the turn starts only when the agent is up.
+  If the start (or the `session/load`) fails, or a cancel comes first, the
+  turn is written whole (`turn_start`, `user_message`, `turn_end` with `error`
+  or `cancelled`) and never reaches the agent; a cancel then leaves the agent
+  to come up. The replayed updates of `session/load` are dropped until the
+  load ends, not later.
+- **A live session that stops is never reused.** An idle stop, an agent exit,
+  a failed start or an error marks it as stopping before it awaits anything; a
+  prompt or a resume then starts a new agent, which waits until the old one
+  has written its last event.
+- **Unexpected errors** (a store error, a bug) in a turn, a callback of the
+  agent or the text merge never leave a session `running`: the runner stops
+  the session's tasks and agent, writes `error` (`internal_error`) and the
+  turn's end, and sets `stopped`.
 - **No turn deadline.** **Idle stop:** an agent with no turn and no open
   request for `idle_stop_seconds` (1800) stops; the session becomes `stopped`
   (checked each `idle_check_seconds`, 30).
@@ -355,6 +379,10 @@ uv run pytest libs/naas-abi-core/naas_abi_core/engine/engine_configuration/Engin
 - `agent_session_restart_test.py`: shutdown → `interrupted`; a new engine
   cleans a crashed runner's session; the next prompt resumes; a fenced engine
   writes nothing.
+- `agent_session_races_test.py`: a prompt or a cancel during the start, the
+  resume or the idle stop; errors and failed writes in background work; a
+  close during the start (the late agent stops); streams of closed and failed
+  sessions; a runner stopped with its store down.
 - `agent_session_authorization_test.py`: the `AuthorizationContract` in
   process, ownership, placement, the admin view.
 - Store and transport contracts: see "Ports".

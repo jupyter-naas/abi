@@ -101,3 +101,46 @@ def test_shutdown_interrupts_agent_turns_before_the_lease_goes():
     engine.shutdown()
 
     assert calls == ["stop_runner", "release"]
+
+
+def _bare_engine(nats: object) -> Engine:
+    engine = Engine.__new__(Engine)
+    engine._Engine__configuration = MagicMock(nats=nats)  # type: ignore[attr-defined]
+    engine._Engine__instance_id = "engine-1"  # type: ignore[attr-defined]
+    engine._Engine__nats_dependencies = None  # type: ignore[attr-defined]
+    services = MagicMock()
+    services.agent_session_available.return_value = True
+    engine._Engine__services = services  # type: ignore[attr-defined]
+    return engine
+
+
+def test_without_nats_only_the_serving_process_runs_agents():
+    # Engine.load starts no runner without NATS (no lease says who serves): the
+    # API asks for it, and a CLI command or a script that loads the engine
+    # with the same configuration never does.
+    engine = _bare_engine(nats=None)
+    engine.serve_agent_sessions()
+    engine.services.agent_session.start_runner.assert_called_once_with("engine-1")
+
+
+def test_with_nats_the_lease_decides():
+    engine = _bare_engine(nats=MagicMock())
+    engine.serve_agent_sessions()
+    engine.services.agent_session.start_runner.assert_not_called()
+
+
+def test_the_api_process_serves_agent_sessions(monkeypatch):
+    from naas_abi_core.apps.api import api
+
+    calls: list[str] = []
+
+    class FakeEngine:
+        def load(self) -> None:
+            calls.append("load")
+
+        def serve_agent_sessions(self) -> None:
+            calls.append("serve_agent_sessions")
+
+    monkeypatch.setattr(api, "Engine", FakeEngine)
+    api.LazyEngine().get()
+    assert calls == ["load", "serve_agent_sessions"]

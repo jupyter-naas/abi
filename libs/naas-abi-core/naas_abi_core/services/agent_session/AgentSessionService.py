@@ -87,7 +87,9 @@ class EventStream:
     It subscribes first, reads the store, then takes live events in ``seq``
     order. A live event past the next ``seq`` (a lost message) makes it read
     the store again; so does ``poll_seconds`` with no live event (a lost last
-    message). It ends after the ``status`` event of ``closed`` or ``failed``.
+    message). It ends after the ``status`` event of ``closed`` or ``failed``,
+    and at once when the store has nothing more for a session that is closed or
+    failed (a stream that starts after its last event).
     """
 
     PAGE = 500
@@ -101,6 +103,9 @@ class EventStream:
         poll_seconds: float,
     ) -> None:
         self._store, self._session_id = store, session_id
+        self._session_ended = lambda: (
+            store.get_session(session_id).state in FINAL_STATES
+        )
         self._poll = max(0.05, poll_seconds)
         self._live: queue.SimpleQueue[SessionEvent] = queue.SimpleQueue()
         self._subscription = publisher.subscribe(session_id, self._live.put)
@@ -137,12 +142,14 @@ class EventStream:
                     s.value for s in FINAL_STATES
                 }:
                     self._final = True
+                    self._read_store = True  # the next read ends it at once
                 return event
             if self._read_store:
                 self._fill()
                 if self._backlog:
                     continue
-                if self._final:
+                # Nothing more stored: a closed or failed session has no more.
+                if self._final or self._session_ended():
                     self.close()
                     return None
             wait = self._poll
