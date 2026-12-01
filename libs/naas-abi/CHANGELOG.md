@@ -121,6 +121,15 @@
 
 <!-- version list -->
 
+## v7.10.3 (2026-12-01)
+
+### Bug Fixes
+
+- **nexus**: An offer save takes up to 1,000 changes, every module offered at once
+  ([#1702](https://github.com/jupyter-naas/abi/pull/1702),
+  [`a0ca136`](https://github.com/jupyter-naas/abi/commit/a0ca136f06f324c4c40e503c436651af7730a7d0))
+
+
 ## v7.10.2 (2026-12-01)
 
 ### Bug Fixes
