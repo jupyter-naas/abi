@@ -35,6 +35,7 @@ from naas_abi_core.services.object_storage.ObjectStorageService import (
 from naas_abi_core.services.work.board.domain.models import (
     AgentLink,
     FileUpload,
+    InvalidTask,
     StagedFile,
     TaskFile,
     Upload,
@@ -65,6 +66,7 @@ UPLOADS = Collection(
 COUNTER = "files"
 LEASE = timedelta(seconds=60)
 CAS_ATTEMPTS = 10
+READ_STEP = 1024 * 1024  # bytes skipped at a time on a stream that doesn't seek
 
 
 def file_prefix(project_id: int) -> str:
@@ -201,10 +203,9 @@ class DocumentTaskFileRepository:
         stored = await self._store.get(FILES, str(file_id))
         if stored is None:
             return None
-        data = await self._get_object(file_prefix(stored.data["project"]), str(file_id))
-        if data is None:
-            return None
-        return data[offset:] if size is None else data[offset : offset + size]
+        return await self._read_range(
+            file_prefix(stored.data["project"]), str(file_id), offset, size
+        )
 
     async def delete(self, file_id: int) -> None:
         stored = await self._store.get(FILES, str(file_id))
@@ -322,15 +323,17 @@ class DocumentTaskFileRepository:
         now: datetime,
         by: str,
     ) -> list[TaskFile] | None:
-        stored = await self._planned(upload_id, len(names), now)
+        stored = await self._planned(upload_id, names, replacing, now, by)
         if stored is None:
             return None
+        # A repeat commits what the first attempt planned: the same ids, names, time and signer, and it forgets the
+        # files that attempt replaced, never one the attempt attached itself.
         plan = stored.data["commit"]
         project_id = stored.data["project"]
         partition = Partition.project(project_id)
         added = []
         for index, (file, name, file_id) in enumerate(
-            zip(stored.data["files"], names, plan["ids"], strict=True)
+            zip(stored.data["files"], plan["names"], plan["ids"], strict=True)
         ):
             # Its parts stay until the upload is gone: a repeat reads them again.
             data = await self.read_staged(upload_id, index, 0, file["size"])
@@ -346,15 +349,16 @@ class DocumentTaskFileRepository:
                     file["size"],
                     file["sha256"],
                     plan["at"],
-                    by,
+                    plan["by"],
                 )
             )
         writes: list[Write] = [
             Put(FILES, str(f.id), partition, file_data(f), if_version=0) for f in added
         ]
         await self._store.write(writes)
-        for file_id in replacing:
-            await self.delete(file_id)
+        for file_id in plan["replacing"]:
+            if file_id not in plan["ids"]:
+                await self.delete(file_id)
         # The upload goes last, then what it staged.
         await self._store.delete(UPLOADS, upload_id)
         await self._drop_parts(project_id, upload_id, stored.data["files"])
@@ -381,6 +385,14 @@ class DocumentTaskFileRepository:
         known = {
             str(stored.data["number"])
             for stored in await self._store.all(FILES, [("project", "eq", project_id)])
+        }
+        # The bytes of a commit under way are written before their metadata.
+        known |= {
+            str(file_id)
+            for stored in await self._store.all(
+                UPLOADS, [("project", "eq", project_id)]
+            )
+            for file_id in (stored.data["commit"] or {}).get("ids", ())
         }
         for path in await self._list(file_prefix(project_id)):
             key = path.rsplit("/", 1)[-1]
@@ -409,18 +421,30 @@ class DocumentTaskFileRepository:
     # Inside
 
     async def _planned(
-        self, upload_id: str, count: int, now: datetime
+        self,
+        upload_id: str,
+        names: Sequence[str],
+        replacing: Sequence[int],
+        now: datetime,
+        by: str,
     ) -> Stored | None:
-        """The upload with its commit's file ids and time: recorded once, by CAS, so a repeat commits the same files."""
+        """The upload with its commit's plan: the file ids, their names, the files they replace, the time and the
+        signer, recorded once, by CAS, so a repeat commits the same files. None for an upload that is gone."""
         for _ in range(CAS_ATTEMPTS):
             stored = await self._store.get(UPLOADS, upload_id)
             if stored is None or stored.data["commit"] is not None:
                 return stored
             ids: list[Value] = [
                 await self._store.next_number(Partition.platform(), COUNTER)
-                for _ in range(count)
+                for _ in names
             ]
-            plan: dict[str, Value] = {"ids": ids, "at": now}
+            plan: dict[str, Value] = {
+                "ids": ids,
+                "names": list(names),
+                "replacing": list(replacing),
+                "at": now,
+                "by": by,
+            }
             try:
                 await self._store.put(
                     UPLOADS,
@@ -431,7 +455,9 @@ class DocumentTaskFileRepository:
                 )
             except VersionConflict:
                 continue
-        return await self._store.get(UPLOADS, upload_id)
+        raise InvalidTask(
+            f"The upload {upload_id} kept changing while its files were attached: nothing was attached, try again."
+        )
 
     async def _forget(self, project_id: int, file_ids: Sequence[int]) -> None:
         """The metadata, then the bytes."""
@@ -448,6 +474,28 @@ class DocumentTaskFileRepository:
 
     async def _put_object(self, prefix: str, key: str, data: bytes) -> None:
         await asyncio.to_thread(self._objects.put_object, prefix, key, data)
+
+    async def _read_range(
+        self, prefix: str, key: str, offset: int, size: int | None
+    ) -> bytes | None:
+        """`size` bytes of an object from `offset` (all of the rest without `size`), read from its stream: a stream that
+        seeks starts at `offset`; one that doesn't (S3) is read from the start and skipped up to it. The object storage
+        port has no ranged read."""
+
+        def read() -> bytes:
+            with self._objects.get_object_stream(prefix, key) as stream:
+                if stream.seekable():
+                    stream.seek(offset)
+                else:
+                    left = offset
+                    while left > 0 and (skipped := stream.read(min(left, READ_STEP))):
+                        left -= len(skipped)
+                return stream.read() if size is None else stream.read(size)
+
+        try:
+            return await asyncio.to_thread(read)
+        except Exceptions.ObjectNotFound:
+            return None
 
     async def _get_object(self, prefix: str, key: str) -> bytes | None:
         try:

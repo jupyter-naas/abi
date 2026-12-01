@@ -1,6 +1,7 @@
 """The task repository on the document service (SQLite and PostgreSQL): the contract, the documents it writes, and what
 readers see of a family change stopped after each of its writes."""
 
+import asyncio
 import dataclasses
 from datetime import UTC, datetime, timedelta
 from typing import cast
@@ -20,6 +21,7 @@ from naas_abi_core.services.work.board.adapters.secondary.document_task_reposito
 )
 from naas_abi_core.services.work.board.domain.models import (
     AgentLink,
+    InvalidTask,
     SubtaskDraft,
     TaskChanged,
 )
@@ -148,17 +150,25 @@ async def test_a_save_stopped_half_way_leaves_the_task_as_it_was_or_as_saved(
     assert len(await work_store.all(BODIES)) == 1
 
 
-async def test_a_reservation_left_by_a_stopped_add_is_taken_over(work_store):
+async def test_a_reservation_left_by_a_stopped_add_is_taken_over_after_the_lease(
+    work_store,
+):
     agent = AgentLink("s1")
     with pytest.raises(Stopped):
         await stopping(work_store, 2).add(
             7, "t", "", (), "ready", 1.0, T0, agent
         )  # its number, its reservation
-    repository = DocumentTaskRepository(work_store)
+    now = datetime.now(UTC)
 
-    task = await repository.add(7, "u", "", (), "ready", 1.0, T0, agent)
+    # Within the lease, its task may still be writing its card: the agent is not taken.
+    with pytest.raises(InvalidTask, match="being linked to task"):
+        await DocumentTaskRepository(work_store, lambda: now).add(
+            7, "u", "", (), "ready", 1.0, T0, agent
+        )
+    later = DocumentTaskRepository(work_store, lambda: now + LEASE * 2)
+    task = await later.add(7, "u", "", (), "ready", 1.0, T0, agent)
 
-    assert (await repository.of_agent(agent)).id == task.id
+    assert (await later.of_agent(agent)).id == task.id
 
 
 async def test_a_reservation_no_card_names_is_no_task_of_the_agent(work_store):
@@ -297,3 +307,142 @@ async def test_a_committed_family_change_reads_the_same_before_and_after_it_is_s
     assert await repository.sweep(7) == 2
     assert await shown(repository, parent.id) == staged
     assert all("staged" not in card.data for card in await work_store.all(CARDS))
+
+
+class Paused(DocumentTaskRepository):
+    """A writer that stops between its reservations and its card, until `go` is set."""
+
+    def __init__(self, store, reserved, go) -> None:
+        super().__init__(store)
+        self._reserved, self._go = reserved, go
+
+    async def _reserve(self, task, agents, saving=None):
+        made = await super()._reserve(task, agents, saving)
+        self._reserved.set()
+        await self._go.wait()
+        return made
+
+
+async def test_two_writers_never_put_one_agent_on_two_tasks(work_store):
+    agent = AgentLink("s1")
+    reserved, go = asyncio.Event(), asyncio.Event()
+    first = asyncio.ensure_future(
+        Paused(work_store, reserved, go).add(7, "A", "", (), "ready", 1.0, T0, agent)
+    )
+    await reserved.wait()  # A holds the reservation; its card is not written
+
+    with pytest.raises(InvalidTask, match="being linked to task"):
+        await DocumentTaskRepository(work_store).add(
+            7, "B", "", (), "ready", 2.0, T0, agent
+        )
+    go.set()
+    a = await first
+
+    repository = DocumentTaskRepository(work_store)
+    assert [t.title for t in await repository.of_project(7) if agent in t.agents] == [
+        "A"
+    ]
+    assert (await repository.of_agent(agent)).id == a.id
+
+
+async def test_a_refused_save_undoes_only_its_own_reservation(work_store):
+    repository = DocumentTaskRepository(work_store)
+    agent = AgentLink("s1")
+    task = await repository.add(7, "t", "", (), "ready", 1.0, T0)
+    await repository.save_many(
+        [dataclasses.replace(task, rank=2.0)]
+    )  # `task` is stale now
+
+    with pytest.raises(TaskChanged):
+        await repository.save_many([dataclasses.replace(task, agents=(agent,))])
+    other = await repository.add(7, "u", "", (), "ready", 2.0, T0, agent)
+
+    assert (await repository.of_agent(agent)).id == other.id
+
+
+async def test_a_family_change_keeps_an_earlier_committed_change_that_is_not_settled(
+    work_store,
+):
+    repository = DocumentTaskRepository(work_store)
+    parent, a, _ = await family(repository)
+    parent, a = await repository.get(parent.id), await repository.get(a.id)
+    # Change 1 renames A: staged, then committed on the parent, then stopped before A is settled.
+    with pytest.raises(Stopped):
+        await stopping(work_store, 2).save_many(
+            [
+                dataclasses.replace(parent, title="Big job 2"),
+                dataclasses.replace(a, title="A2"),
+            ]
+        )
+    assert (await repository.get(a.id)).title == "A2"
+    parent, a = await repository.get(parent.id), await repository.get(a.id)
+    # Change 2 archives A: staged from change 1's state, then stopped before its commit.
+    with pytest.raises(Stopped):
+        await stopping(work_store, 1).save_many(
+            [parent, dataclasses.replace(a, archived_at=T0, archived_by="you")]
+        )
+
+    seen = await repository.get(a.id)
+    assert (seen.title, seen.archived) == ("A2", False)
+    # Change 2 is an orphan once the lease is over: the sweep drops it, and change 1 stays.
+    await repository.sweep(7, datetime.now(UTC) + LEASE * 2)
+    seen = await repository.get(a.id)
+    assert (seen.title, seen.archived) == ("A2", False)
+
+
+class SavedMeanwhile:
+    """A document service where a subtask is saved from its committed state just after its parent's commit."""
+
+    def __init__(self, documents, parent_id: int, subtask_id: int) -> None:
+        self._documents = documents
+        self._parent, self._subtask = str(parent_id), str(subtask_id)
+        self.done = False
+
+    def __getattr__(self, name):
+        return getattr(self._documents, name)
+
+    def put(self, collection, document_id, data, if_version=None):
+        stored = self._documents.put(
+            collection, document_id, data, if_version=if_version
+        )
+        if (
+            collection == CARDS.name
+            and document_id == self._parent
+            and not self.done
+            and "family_ops" in data
+        ):
+            self.done = True
+            card = self._documents.get(CARDS.name, self._subtask)
+            state = {k: v for k, v in card.data["staged"]["state"].items()}
+            state.update(
+                project=card.data["project"],
+                _partition=card.data["_partition"],
+                _schema=card.data["_schema"],
+            )
+            self._documents.put(
+                CARDS.name, self._subtask, state, if_version=card.version
+            )
+        return stored
+
+
+async def test_a_committed_family_change_is_done_even_when_a_subtask_is_saved_before_it_is_settled(
+    work_store,
+):
+    repository = DocumentTaskRepository(work_store)
+    parent, a, _ = await family(repository)
+    a = await repository.get(a.id)
+    meanwhile = SavedMeanwhile(work_store.documents, parent.id, a.id)
+    writer = DocumentTaskRepository(WorkStore(cast(DocumentService, meanwhile)))
+    agent = AgentLink("s9")
+
+    saved = await writer.save_many(
+        [
+            dataclasses.replace(parent, title="Big job 2", agents=(agent,)),
+            dataclasses.replace(a, title="A2"),
+        ]
+    )
+
+    assert meanwhile.done
+    assert [t.title for t in saved] == ["Big job 2", "A2"]
+    assert (await repository.get(a.id)).title == "A2"
+    assert (await repository.of_agent(agent)).id == parent.id  # its reservation stays

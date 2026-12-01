@@ -2852,8 +2852,13 @@ class TaskBoard:
         if added is None:
             return None
         self._changed()
+        # A repeat of a commit that stopped half way finds the files it attached: none replaces itself.
         return [
-            Attached(file, p.replaces) for file, p in zip(added, placed, strict=True)
+            Attached(
+                file,
+                p.replaces if p.replaces is None or p.replaces.id != file.id else None,
+            )
+            for file, p in zip(added, placed, strict=True)
         ]
 
     async def _attaching(self, agent: AgentLink) -> tuple[Task, str, list[TaskFile]]:

@@ -227,6 +227,15 @@ def task_of(
 
 
 @dataclasses.dataclass(frozen=True)
+class _Reservation:
+    """A reservation this writer made: undone only while it is still this one (its nonce)."""
+
+    agent: AgentLink
+    version: int
+    nonce: str
+
+
+@dataclasses.dataclass(frozen=True)
 class _Read:
     """A card as stored, and what a reader sees of it: `effect` is its state in effect (None: hidden), `staged` says
     whether a change of its family is under way (`in_flight`) or done but not settled (`committed`)."""
@@ -373,12 +382,8 @@ class DocumentTaskRepository:
                 ]
             )
         except UniqueViolation:
-            await self._store.write(
-                [
-                    Delete(BODIES, body),
-                    *(Delete(AGENTS, a.session_id) for a in reserved),
-                ]
-            )
+            await self._store.delete(BODIES, body)
+            await self._release(reserved)
             if (
                 made := await self._made(idempotency_key, schedule_id, scheduled_for)
             ) is not None:
@@ -499,8 +504,8 @@ class DocumentTaskRepository:
                 bodies.add(state["body"])
             writes: list[Write] = [Delete(CARDS, str(task_id))]
             writes += [Delete(BODIES, body) for body in sorted(bodies)]
-            writes += [Delete(AGENTS, agent) for agent in card["agents"]]
             await self._store.write(writes)
+            await self._free(task_id, set(card["agents"]))
         # The tasks that came after them don't any more.
         for project_id in projects:
             for task in await self.of_project(project_id):
@@ -639,12 +644,10 @@ class DocumentTaskRepository:
         if new_body:
             writes.append(Delete(BODIES, effect["body"]))
         freed = stored_agents - {a.session_id for a in task.agents}
-        writes += [Delete(AGENTS, agent) for agent in sorted(freed)]
         try:
             versions = await self._store.write(writes)
         except VersionConflict:
-            for agent in reserved:
-                await self._store.delete(AGENTS, agent.session_id)
+            await self._release(reserved)
             again = await self._read(task.id)
             won = None
             if again is not None and again.effect is not None:
@@ -654,6 +657,7 @@ class DocumentTaskRepository:
             raise TaskChanged(
                 f"#{task.id} changed since it was read: read it again.", won
             ) from None
+        await self._free(task.id, freed)
         version = versions[1 if new_body else 0]
         assert version is not None
         return dataclasses.replace(task, version=version, stage_ops=stage_ops)
@@ -683,7 +687,12 @@ class DocumentTaskRepository:
         reads: Mapping[int, _Read] | None = None,
     ) -> dict[int, int]:
         """One family change: each subtask's change staged, then the parent's card takes the family op (the commit,
-        with the parent's own change when it is saved too), then each subtask settled. The version of each task saved."""
+        with the parent's own change when it is saved too), then each subtask settled. The version of each task saved.
+
+        Staging and the commit are one multi-document write: a conflict there fails the change, and what it staged is
+        an orphan. After the commit the change is done: each subtask is settled and each old body and reservation
+        cleaned on its own, and a conflict there (a subtask saved meanwhile from its committed state) is left to the
+        sweep. A subtask whose earlier family change is committed but not settled is staged from that change's state."""
         family_op = new_op_id()
         partition = Partition.project(project_id)
         reads = dict(reads or {})
@@ -693,157 +702,186 @@ class DocumentTaskRepository:
         parent_version = parent_read.card.version
         at = self._clock()
         staging: list[Write] = []
-        settling: list[Write] = []
-        cleaning: list[Write] = []
-        expected: dict[int, int] = {}
-        reserved: list[AgentLink] = []
+        settling: list[tuple[int, Write]] = []  # with the task each settles
+        old_bodies: list[str] = []
+        freed: list[tuple[int, set[str]]] = []
+        expected: dict[int, int] = {}  # the version each task has once staged
+        reserved: list[_Reservation] = []
         saving = {t.id for t in [*added, *changed]} | {parent_id}
-        for task in added:
-            body = _body_id(task.id)
-            state = card_data(task, body, (), ())
-            staging.append(Put(BODIES, body, partition, body_data(task), if_version=0))
-            staged: dict[str, Value] = {
+
+        def staged(state: dict[str, Value] | None) -> dict[str, Value]:
+            return {
                 "op": family_op,
                 "parent_version": parent_version,
                 "at": at,
                 "state": state,
             }
-            staging.append(
-                Put(
-                    CARDS,
-                    str(task.id),
-                    partition,
-                    {**state, "pending": True, "staged": staged},
-                    if_version=0,
-                )
-            )
-            settling.append(Put(CARDS, str(task.id), partition, state, if_version=1))
-            expected[task.id] = 2
-        for task in changed:
-            read = reads.get(task.id) or await self._read(task.id)
-            if read is None or read.effect is None:
-                raise TaskNotFound(task.id)
-            self._check_fresh(task, read)
-            effect = read.effect
-            reserved += await self._reserve(
-                task,
-                [a for a in task.agents if a.session_id not in effect["agents"]],
-                saving,
-            )
-            body, new_body = await self._body_for(task, effect)
-            stage_ops = tuple(effect["stage_ops"])
-            if op is not None:
-                stage_ops, _ = kept_stage_ops(
-                    stage_ops, stage_op(op, task.version or read.card.version)
-                )
-            state = card_data(task, body, stage_ops, effect.get("family_ops", ()))
-            if new_body:
+
+        try:
+            for task in added:
+                body = _body_id(task.id)
+                state = card_data(task, body, (), ())
                 staging.append(
                     Put(BODIES, body, partition, body_data(task), if_version=0)
                 )
-                cleaning.append(Delete(BODIES, effect["body"]))
-            staged = {
-                "op": family_op,
-                "parent_version": parent_version,
-                "at": at,
-                "state": state,
-            }
-            staging.append(
-                Put(
-                    CARDS,
-                    str(task.id),
-                    partition,
-                    {**_current(read.card.data), "staged": staged},
-                    if_version=read.card.version,
-                )
-            )
-            settling.append(
-                Put(
-                    CARDS,
-                    str(task.id),
-                    partition,
-                    state,
-                    if_version=read.card.version + 1,
-                )
-            )
-            freed = set(effect["agents"]) - {a.session_id for a in task.agents}
-            cleaning += [Delete(AGENTS, agent) for agent in sorted(freed)]
-            expected[task.id] = read.card.version + 2
-        for task_id in deleted:
-            read = reads.get(task_id) or await self._read(task_id)
-            if read is None:
-                continue
-            staged = {
-                "op": family_op,
-                "parent_version": parent_version,
-                "at": at,
-                "state": None,
-            }
-            staging.append(
-                Put(
-                    CARDS,
-                    str(task_id),
-                    partition,
-                    {**_current(read.card.data), "staged": staged},
-                    if_version=read.card.version,
-                )
-            )
-            settling.append(
-                Delete(CARDS, str(task_id), if_version=read.card.version + 1)
-            )
-            cleaning += [Delete(BODIES, body) for body in [read.card.data["body"]]]
-            cleaning += [Delete(AGENTS, agent) for agent in read.card.data["agents"]]
-        # The commit: the parent's card with the family op, by CAS.
-        parent_effect = parent_read.effect
-        family_ops, leaving = kept_stage_ops(
-            parent_effect.get("family_ops", ()), family_op
-        )
-        for old in leaving:
-            await self._settle_children(parent_id, project_id, old)
-        if parent_task is not None:
-            reserved += await self._reserve(
-                parent_task,
-                [
-                    a
-                    for a in parent_task.agents
-                    if a.session_id not in parent_effect["agents"]
-                ],
-                saving,
-            )
-            body, new_body = await self._body_for(parent_task, parent_effect)
-            stage_ops = tuple(parent_effect["stage_ops"])
-            if op is not None:
-                stage_ops, _ = kept_stage_ops(
-                    stage_ops, stage_op(op, parent_task.version or parent_version)
-                )
-            commit_card = card_data(parent_task, body, stage_ops, family_ops)
-            if new_body:
                 staging.append(
-                    Put(BODIES, body, partition, body_data(parent_task), if_version=0)
+                    Put(
+                        CARDS,
+                        str(task.id),
+                        partition,
+                        {**state, "pending": True, "staged": staged(state)},
+                        if_version=0,
+                    )
                 )
-                cleaning.append(Delete(BODIES, parent_effect["body"]))
-            freed = set(parent_effect["agents"]) - {
-                a.session_id for a in parent_task.agents
-            }
-            cleaning += [Delete(AGENTS, agent) for agent in sorted(freed)]
-        else:
-            commit_card = {
-                **_current(parent_read.card.data),
-                "family_ops": list(family_ops),
-            }
-        commit = Put(
-            CARDS, str(parent_id), partition, commit_card, if_version=parent_version
-        )
-        try:
-            await self._store.write([*staging, commit, *settling, *cleaning])
+                settling.append(
+                    (task.id, Put(CARDS, str(task.id), partition, state, if_version=1))
+                )
+                expected[task.id] = 1
+            for task in changed:
+                read = reads.get(task.id) or await self._read(task.id)
+                if read is None or read.effect is None:
+                    raise TaskNotFound(task.id)
+                self._check_fresh(task, read)
+                effect = read.effect
+                reserved += await self._reserve(
+                    task,
+                    [a for a in task.agents if a.session_id not in effect["agents"]],
+                    saving,
+                )
+                body, new_body = await self._body_for(task, effect)
+                stage_ops = tuple(effect["stage_ops"])
+                if op is not None:
+                    stage_ops, _ = kept_stage_ops(
+                        stage_ops, stage_op(op, task.version or read.card.version)
+                    )
+                state = card_data(task, body, stage_ops, effect.get("family_ops", ()))
+                if new_body:
+                    staging.append(
+                        Put(BODIES, body, partition, body_data(task), if_version=0)
+                    )
+                    old_bodies.append(effect["body"])
+                staging.append(
+                    Put(
+                        CARDS,
+                        str(task.id),
+                        partition,
+                        {**_current(effect), "staged": staged(state)},
+                        if_version=read.card.version,
+                    )
+                )
+                settling.append(
+                    (
+                        task.id,
+                        Put(
+                            CARDS,
+                            str(task.id),
+                            partition,
+                            state,
+                            if_version=read.card.version + 1,
+                        ),
+                    )
+                )
+                freed.append(
+                    (
+                        task.id,
+                        set(effect["agents"]) - {a.session_id for a in task.agents},
+                    )
+                )
+                expected[task.id] = read.card.version + 1
+            for task_id in deleted:
+                read = reads.get(task_id) or await self._read(task_id)
+                if read is None or read.effect is None:
+                    continue
+                staging.append(
+                    Put(
+                        CARDS,
+                        str(task_id),
+                        partition,
+                        {**_current(read.effect), "staged": staged(None)},
+                        if_version=read.card.version,
+                    )
+                )
+                settling.append(
+                    (
+                        task_id,
+                        Delete(CARDS, str(task_id), if_version=read.card.version + 1),
+                    )
+                )
+                old_bodies.append(read.effect["body"])
+                freed.append((task_id, set(read.effect["agents"])))
+            # The commit: the parent's card with the family op, by CAS.
+            parent_effect = parent_read.effect
+            family_ops, leaving = kept_stage_ops(
+                parent_effect.get("family_ops", ()), family_op
+            )
+            for old in leaving:
+                await self._settle_children(parent_id, project_id, old)
+            if parent_task is not None:
+                reserved += await self._reserve(
+                    parent_task,
+                    [
+                        a
+                        for a in parent_task.agents
+                        if a.session_id not in parent_effect["agents"]
+                    ],
+                    saving,
+                )
+                body, new_body = await self._body_for(parent_task, parent_effect)
+                stage_ops = tuple(parent_effect["stage_ops"])
+                if op is not None:
+                    stage_ops, _ = kept_stage_ops(
+                        stage_ops, stage_op(op, parent_task.version or parent_version)
+                    )
+                commit_card = card_data(parent_task, body, stage_ops, family_ops)
+                if new_body:
+                    staging.append(
+                        Put(
+                            BODIES,
+                            body,
+                            partition,
+                            body_data(parent_task),
+                            if_version=0,
+                        )
+                    )
+                    old_bodies.append(parent_effect["body"])
+                freed.append(
+                    (
+                        parent_id,
+                        set(parent_effect["agents"])
+                        - {a.session_id for a in parent_task.agents},
+                    )
+                )
+            else:
+                commit_card = {
+                    **_current(parent_read.card.data),
+                    "family_ops": list(family_ops),
+                }
+            commit = Put(
+                CARDS, str(parent_id), partition, commit_card, if_version=parent_version
+            )
+            await self._store.write([*staging, commit])
         except VersionConflict:
-            for agent in reserved:
-                await self._store.delete(AGENTS, agent.session_id)
+            await self._release(reserved)
             # Staged changes whose commit failed are orphans: readers ignore them, and the next writer drops them.
             raise TaskChanged(
                 f"#{parent_id}'s family changed since it was read: read it again."
             ) from None
+        except BaseException:
+            await self._release(reserved)
+            raise
         expected[parent_id] = parent_version + 1
+        # Done for every reader: settle and clean, each on its own; the sweep takes what conflicts.
+        for task_id, write in settling:
+            try:
+                [version] = await self._store.write([write])
+            except VersionConflict:
+                continue
+            if version is not None:
+                expected[task_id] = version
+        for body in old_bodies:
+            await self._store.delete(BODIES, body)
+        for task_id, agents in freed:
+            await self._free(task_id, agents)
         return expected
 
     async def _settle(self, task_id: int, op: str) -> int:
@@ -859,9 +897,9 @@ class DocumentTaskRepository:
                         [
                             Delete(CARDS, str(task_id), if_version=card.version),
                             Delete(BODIES, card.data["body"]),
-                            *(Delete(AGENTS, agent) for agent in card.data["agents"]),
                         ]
                     )
+                    await self._free(task_id, set(card.data["agents"]))
                 else:
                     partition = Partition.project(card.data["project"])
                     await self._store.put(
@@ -931,20 +969,20 @@ class DocumentTaskRepository:
 
     async def _reserve(
         self, task: Task, agents: Iterable[AgentLink], saving: set[int] | None = None
-    ) -> list[AgentLink]:
-        """Reserves each agent for the task, create-only: refused while another task's card names it (unless that task
-        is being saved too, giving it up), taken over from a task that no longer names it. The agents reserved."""
-        reserved = []
+    ) -> list[_Reservation]:
+        """Reserves each agent for the task, create-only. Refused while another task's card names the agent, unless that
+        task is saved in the same call and gives it up. A reservation whose task's card does not name the agent is
+        taken over only once `LEASE` has passed: until then, its task may be writing its card. The reservations made."""
+        reserved: list[_Reservation] = []
         partition = Partition.project(task.project_id)
         for agent in agents:
-            data: dict[str, Value] = {"task": task.id}
+            nonce = uuid4().hex
+            data: dict[str, Value] = {"task": task.id, "nonce": nonce}
             for _ in range(SETTLE_ATTEMPTS):
                 try:
-                    await self._store.put(
+                    version = await self._store.put(
                         AGENTS, agent.session_id, partition, data, if_version=0
                     )
-                    reserved.append(agent)
-                    break
                 except VersionConflict:
                     there = await self._store.get(AGENTS, agent.session_id)
                     if there is None:
@@ -952,27 +990,57 @@ class DocumentTaskRepository:
                     holder = there.data["task"]
                     if holder == task.id:
                         break
-                    other = await self.get(holder)
-                    if (
-                        other is not None
-                        and agent in other.agents
-                        and holder not in (saving or set())
-                    ):
-                        raise InvalidTask(
-                            f"That agent already works on task #{holder}."
-                        ) from None
+                    if holder not in (saving or set()):
+                        other = await self.get(holder)
+                        if other is not None and agent in other.agents:
+                            await self._release(reserved)
+                            raise InvalidTask(
+                                f"That agent already works on task #{holder}."
+                            ) from None
+                        if self._clock() - there.updated_at <= LEASE:
+                            await self._release(reserved)
+                            raise InvalidTask(
+                                f"That agent is being linked to task #{holder} right now: try again in a moment."
+                            ) from None
                     try:
-                        # A stale reservation, or one the tasks saved with it give up: taken over.
-                        await self._store.write(
-                            [Delete(AGENTS, agent.session_id, if_version=there.version)]
+                        # A stale reservation, or one a task saved in the same call gives up: taken over.
+                        await self._store.delete(
+                            AGENTS, agent.session_id, if_version=there.version
                         )
                     except VersionConflict:
                         pass
+                    continue
+                reserved.append(_Reservation(agent, version, nonce))
+                break
             else:
+                await self._release(reserved)
                 raise TaskChanged(
                     f"The reservation of an agent of #{task.id} kept changing: try again."
                 )
         return reserved
+
+    async def _release(self, reserved: Iterable[_Reservation]) -> None:
+        """Undoes reservations this writer made, each only while it is still this writer's (its nonce)."""
+        for reservation in reserved:
+            there = await self._store.get(AGENTS, reservation.agent.session_id)
+            if there is None or there.data.get("nonce") != reservation.nonce:
+                continue
+            try:
+                await self._store.delete(AGENTS, there.id, if_version=there.version)
+            except VersionConflict:
+                pass
+
+    async def _free(self, task_id: int, agents: Iterable[str]) -> None:
+        """Deletes the reservations of agents a task no longer names, each only while it is still that task's: another
+        task may have taken the agent over in the same call."""
+        for agent in sorted(agents):
+            there = await self._store.get(AGENTS, agent)
+            if there is None or there.data["task"] != task_id:
+                continue
+            try:
+                await self._store.delete(AGENTS, agent, if_version=there.version)
+            except VersionConflict:
+                pass
 
     async def _made(
         self, key: str | None, schedule_id: int | None, scheduled_for: datetime | None

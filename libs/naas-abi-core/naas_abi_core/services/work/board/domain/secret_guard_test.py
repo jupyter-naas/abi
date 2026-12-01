@@ -47,7 +47,9 @@ def test_several_values_are_named_together():
         str(refused.value)
         == "That plan holds the values of STRIPE_KEY and PEM_KEY: refer to them by name."
     )
-    assert "fake-stripe-value" not in str(refused.value) and PEM_LINE not in str(refused.value)
+    assert "fake-stripe-value" not in str(refused.value) and PEM_LINE not in str(
+        refused.value
+    )
 
 
 # Files agents attach: their bytes, scanned a piece at a time.

@@ -63,7 +63,7 @@ Each domain is hexagonal:
   projects, workspace settings and organisation settings (`WorkflowChanged`, `ProjectChanged`, `SettingsChanged`). A
   domain that writes for no one (a forge detection) reads again and writes again on a conflict.
 - **Counters.** One document per partition and name, moved by CAS (`WorkStore.next_number`). Workflow ids count per
-  workspace; project ids count on the platform; task numbers count per project.
+  workspace; project, task and file ids count on the platform; note ids count per project.
 - **Idempotency keys.** A task made by a schedule fire, a proposal or a coordinator carries a key with a sparse
   `unique`: a repeat finds the task.
 - **Unique names.** A copied `name_lower` field, unique together with its scope (`workspace`).
@@ -80,7 +80,7 @@ ids count per project.
 |---|---|---|
 | `task_cards` | `<task>` | What the board shows, about 1 KB: stage, rank, title, agents, `stage_ops`, `family_ops`, the body it names. Its version is the task's version. Unique: `idempotency_key`, and `schedule_id` with `scheduled_for` |
 | `task_bodies` | `<task>:<nonce>` | Description, summary, choices, `after`, stays, edge counts, votes. Never changed: a save writes a new body, then the card naming it, then deletes the old one |
-| `task_agents` | `<agent session>` | The task an agent works on. Written before the card that names the agent; counts only while that card names it |
+| `task_agents` | `<agent session>` | The task an agent works on. Written before the card that names the agent; counts while that card names it, and for `LEASE` (60 s) after it was written, since its card may be on the way. Only the writer that made it undoes it (its nonce) |
 | `task_events` | `<task>:<seq>`, or `<task>:<version>:<op>:e<n>` | A task's history. An event of a change is written create-only and marked real after the card |
 | `task_notes`, `task_note_comments` | `<project>:<note>`, then `:<n>` | A note with its comments; above 1.5 MB, the comments are documents of their own, written first |
 | `task_files`, `task_uploads` | `<file>`, `<upload>` | File metadata; an agent's upload. Bytes in object storage: `work/files/<project>/<file>`, parts `work/uploads/<project>/<upload>/…` |
@@ -96,6 +96,16 @@ ids count per project.
 - **Access.** A task, a file or an upload is read by its id, in any project: links reach tasks of other workspaces, and
   the board reads them to name them. The board checks that a file belongs to the task asked for; the API checks the
   caller's `work:*` action on each task it reads or changes, and takes a workspace from the call, never from a request.
+- **A family change is done once committed.** After the parent's CAS, each subtask is settled and each old body and
+  reservation cleaned on its own; a conflict there (a subtask saved from its committed state) is left to the sweep.
+  A subtask whose earlier family change is committed but not settled is staged from that change's state.
+- **A commit of an upload** records its plan first (file ids, names, the files it replaces, time, signer): a repeat
+  commits the same files and never forgets one the first attempt attached. The bytes of a planned commit are not
+  orphans for the sweep.
+- **Reads of file bytes.** The object storage port has no ranged read: a read of a chunk opens the object's stream
+  and seeks to its offset; on a store whose stream doesn't seek (S3), it reads and skips the bytes before it. An agent
+  that reads a 25 MB file in 512 KiB chunks then downloads about 625 MB from such a store. A ranged read in the port
+  (or a read of the whole file per agent request) fixes this.
 - **Sweep rules** of the document adapters: `DocumentTaskRepository.sweep` (staged family changes, orphan bodies and
   reservations) and `DocumentTaskFileRepository.sweep` (idle uploads, bytes and parts no document names). A loop that
   runs them comes with the API.
@@ -153,6 +163,7 @@ These ports have an in-memory adapter and no ABI binding yet:
 | `workflows.RecipeCheck` | The offered models of the workspace (the offer readers) |
 | `workflows.ProjectWorkflows` | `CatalogProjectWorkflows` joins it to the projects catalog; the composition comes with the API |
 | `workflows.TaskPlaces` | `BoardTaskPlaces` joins it to the board; its `still()` holds one process only |
+| `board.WorkflowSource` cache | `CatalogWorkflowSource` keeps the workflows it read until its own process's catalog changes them: another process's change is not seen until then, the same limit as `still()`. The API's composition shares or clears it across processes |
 | `workflows.SchedulePlaces` | The schedules' adapter |
 | `workflows.SeedSource` | Workspace settings, with the API |
 | `projects.BranchLister`, `projects.ForgeDetector` | `source_control` adapters |
