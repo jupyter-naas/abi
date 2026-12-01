@@ -106,3 +106,53 @@ def test_query_rejects_oversized_in_lists(operator):
 @pytest.mark.parametrize("operator", ["in", "nin"])
 def test_query_accepts_in_list_at_the_size_limit(operator):
     validate_query([("x", operator, list(range(MAX_IN_VALUES)))])
+
+
+def test_outbox_routes_are_one_safe_segment_and_one_to_one():
+    from naas_abi_core.services.document.DocumentPort import outbox_route
+
+    topic, key = outbox_route("naas_abi_core.services.agent", "proj 1/é.~*>#")
+    assert topic == "abi.document.outbox.naas_abi_core~2Eservices~2Eagent"
+    assert key == "proj~201~2F~C3~A9~2E~7E~2A~3E~23"
+    long_topic, long_key = outbox_route("module", "p" * 1024)
+    assert long_topic == "abi.document.outbox.module"
+    assert long_key.startswith("~~") and len(long_key) == 66
+    keys = {outbox_route("m", value)[1] for value in ("a.b", "a~2Eb", "a_b", "a-b")}
+    assert len(keys) == 4
+    for value in ("a.b", "x" * 300, "é"):
+        assert all(c not in outbox_route("m", value)[1] for c in ".*># ")
+
+
+def test_an_outbox_envelope_round_trips_with_tagged_values():
+    from datetime import UTC, datetime
+
+    from naas_abi_core.services.document.DocumentPort import OutboxEvent
+
+    event = OutboxEvent(
+        namespace="module",
+        partition="a",
+        seq=7,
+        type="task.moved",
+        payload={"id": "t1", "at": datetime(2026, 1, 1, tzinfo=UTC), "raw": b"\x00"},
+        delivery="enqueue",
+        created_at=datetime(2026, 1, 2, tzinfo=UTC),
+    )
+    assert OutboxEvent.from_envelope(event.envelope()) == event
+
+
+def test_a_partition_key_field_must_be_a_string():
+    import pytest
+    from naas_abi_core.services.document.DocumentPort import (
+        CollectionSpec,
+        FieldSpec,
+        spec_json,
+    )
+
+    with pytest.raises(ValueError):
+        CollectionSpec(
+            name="c", partition_key="p", fields=(FieldSpec(name="p", type="int"),)
+        )
+    # A collection without a partition key keeps its catalog form.
+    assert spec_json(CollectionSpec(name="c")) == (
+        '{"name":"c","fields":[],"unique_together":[]}'
+    )

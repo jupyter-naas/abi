@@ -1,10 +1,15 @@
-"""Portable document storage: top-level AND predicates and per-document atomicity."""
+"""Portable document storage: top-level AND predicates, per-document atomicity,
+and atomic batches inside one partition."""
 
 from __future__ import annotations
 
+import hashlib
+import json
 import math
-from collections.abc import Iterable, Sequence
+import re
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
+from dataclasses import field as dataclass_field
 from datetime import datetime
 from typing import Literal, Protocol, TypeAlias, runtime_checkable
 
@@ -28,22 +33,50 @@ Predicate: TypeAlias = tuple[str, Operator, Value]
 OrderBy: TypeAlias = tuple[str, Literal["asc", "desc"]] | None
 MAX_PAGE_SIZE = 1000
 MAX_IN_VALUES = 500
+# A partition value: a nonempty string of at most this many UTF-8 bytes.
+MAX_PARTITION_BYTES = 1024
+# A batch: one partition, at most this many entries (operations and events
+# together) and this many bytes of UTF-8 JSON (ids, documents, event types
+# and payloads). The limits are those of the strictest supported backend
+# (a transactional batch in one partition key), so a batch that passes here
+# passes there too.
+MAX_BATCH_ENTRIES = 100
+MAX_BATCH_BYTES = 2 * 1024 * 1024
+MAX_EVENT_TYPE_LENGTH = 200
+MAX_EVENT_PAYLOAD_BYTES = 64 * 1024
 
 
-class DocumentNotFound(Exception):
+class DocumentError(Exception):
+    """A domain failure. ``index`` is the position of the failed operation
+    when it comes from a batch, else None."""
+
+    index: int | None = None
+
+    def __init__(self, *args: object, index: int | None = None):
+        super().__init__(*args)
+        self.index = index
+
+
+class DocumentNotFound(DocumentError):
     pass
 
 
-class CollectionNotFound(Exception):
+class CollectionNotFound(DocumentError):
     pass
 
 
-class VersionConflict(Exception):
+class VersionConflict(DocumentError):
     pass
 
 
-class UniqueViolation(Exception):
+class UniqueViolation(DocumentError):
     pass
+
+
+class PartitionMismatch(DocumentError):
+    """A write would move a document to another partition, or a batch names a
+    document of another partition. A document never changes partition: a
+    move is a create in the new partition and a delete in the old one."""
 
 
 class DocumentStorageError(RuntimeError):
@@ -64,6 +97,20 @@ def validate_name(value: str) -> str:
     if not isinstance(value, str) or not value or "\x00" in value:
         raise ValueError("Names must be nonempty strings without NUL characters")
     value.encode("utf-8")
+    return value
+
+
+def validate_partition(value: object) -> str:
+    """A partition value: a nonempty string of at most 1,024 UTF-8 bytes."""
+    if (
+        not isinstance(value, str)
+        or not value
+        or "\x00" in value
+        or len(value.encode("utf-8")) > MAX_PARTITION_BYTES
+    ):
+        raise ValueError(
+            f"A partition value must be a nonempty string of at most {MAX_PARTITION_BYTES} UTF-8 bytes"
+        )
     return value
 
 
@@ -89,17 +136,30 @@ class CollectionSpec(BaseModel):
     name: str
     fields: tuple[FieldSpec, ...] = ()
     unique_together: tuple[tuple[str, ...], ...] = ()
+    # The data field that holds each document's partition value. Set only
+    # when ensure_collection creates the collection; it never changes.
+    partition_key: str | None = None
 
     @field_validator("name")
     @classmethod
     def valid_name(cls, value: str) -> str:
         return validate_name(value)
 
+    @field_validator("partition_key")
+    @classmethod
+    def valid_partition_key(cls, value: str | None) -> str | None:
+        return None if value is None else validate_name(value)
+
     @model_validator(mode="after")
     def valid_fields(self) -> CollectionSpec:
         names = [field.name for field in self.fields]
         if len(names) != len(set(names)):
             raise ValueError("Duplicate field declarations")
+        for declared in self.fields:
+            if declared.name == self.partition_key and declared.type != "string":
+                raise ValueError(
+                    f"The partition key {declared.name!r} must have type string"
+                )
         for group in self.unique_together:
             if not group or len(group) != len(set(group)):
                 raise ValueError(
@@ -108,6 +168,12 @@ class CollectionSpec(BaseModel):
             for name in group:
                 validate_name(name)
         return self
+
+
+def spec_json(spec: CollectionSpec) -> str:
+    """The catalog form of a spec. A collection without a partition key keeps
+    the form it had before partition keys existed."""
+    return spec.model_dump_json(exclude_none=True)
 
 
 @dataclass(frozen=True)
@@ -179,6 +245,21 @@ def validate_data(data: dict[str, Value], spec: CollectionSpec | None = None) ->
             and type(value) not in types[field.type]
         ):
             raise ValueError(f"Field {field.name!r} must have type {field.type}")
+
+
+def partition_of(data: dict[str, Value], spec: CollectionSpec) -> str:
+    """The partition of ``data`` in a collection of ``spec``: '' when the
+    collection has no partition key. ``ValueError`` when the value is missing
+    or invalid."""
+    if spec.partition_key is None:
+        return ""
+    value = data.get(spec.partition_key)
+    try:
+        return validate_partition(value)
+    except ValueError as exc:
+        raise ValueError(
+            f"Field {spec.partition_key!r} holds the partition of {spec.name!r}: {exc}"
+        ) from None
 
 
 def validate_version(version: int | None) -> None:
@@ -285,3 +366,252 @@ class IDocumentAdapter(Protocol):
     def count(
         self, namespace: str, collection: str, where: Sequence[Predicate]
     ) -> int: ...
+
+    def batch(
+        self,
+        namespace: str,
+        partition: str,
+        operations: Sequence[BatchOperation],
+        events: Sequence[Event],
+    ) -> list[Document | None]:
+        """Apply ``operations`` and append ``events`` to the outbox, all or
+        none, in one partition (see ``validate_batch``). The result is in the
+        order of the operations: a ``Document`` for a put, None for a delete.
+        A failure has the single call's type and names the operation
+        (``index``)."""
+        ...
+
+
+@dataclass(frozen=True)
+class Put:
+    """A batch put: the meaning of ``put`` (``if_version`` None, 0 or a version)."""
+
+    collection: str
+    id: str
+    data: dict[str, Value]
+    if_version: int | None = None
+
+
+@dataclass(frozen=True)
+class Delete:
+    """A batch delete: the meaning of ``delete``. Without a version, a missing
+    document is no error."""
+
+    collection: str
+    id: str
+    if_version: int | None = None
+
+
+BatchOperation: TypeAlias = Put | Delete
+Delivery = Literal["publish", "enqueue"]
+
+
+@dataclass(frozen=True)
+class Event:
+    """A change event written to the outbox in the batch's transaction.
+
+    ``payload`` reaches every subscriber of the namespace's outbox topic, and
+    the bus checks no permission: hold ids, versions and small facts there,
+    never document content or secret values. ``delivery`` is ``publish``
+    (fan-out to live subscribers) or ``enqueue`` (durable, one consumer).
+    """
+
+    type: str
+    payload: dict[str, Value] = dataclass_field(default_factory=dict)
+    delivery: Delivery = "publish"
+
+
+def _json_size(value: Value) -> int:
+    from naas_abi_core.services.document.adapters.secondary.document_codec import (
+        encode,
+    )
+
+    return len(
+        json.dumps(
+            encode(value), ensure_ascii=False, separators=(",", ":"), allow_nan=False
+        ).encode("utf-8")
+    )
+
+
+def validate_event(event: Event) -> Event:
+    if not isinstance(event, Event):
+        raise ValueError("Batch events must be Event values")  # noqa: TRY004 - uniform payload validation error
+    if (
+        not isinstance(event.type, str)
+        or not event.type
+        or len(event.type) > MAX_EVENT_TYPE_LENGTH
+        or "\x00" in event.type
+    ):
+        raise ValueError(
+            f"An event type must be a nonempty string of at most {MAX_EVENT_TYPE_LENGTH} characters"
+        )
+    validate_data(event.payload)
+    if _json_size(event.payload) > MAX_EVENT_PAYLOAD_BYTES:
+        raise ValueError(
+            f"An event payload cannot exceed {MAX_EVENT_PAYLOAD_BYTES} bytes of JSON"
+        )
+    if event.delivery not in ("publish", "enqueue"):
+        raise ValueError("An event delivery must be 'publish' or 'enqueue'")
+    return event
+
+
+def validate_batch(
+    partition: str,
+    operations: Iterable[BatchOperation],
+    events: Iterable[Event] = (),
+) -> tuple[tuple[BatchOperation, ...], tuple[Event, ...]]:
+    """The checks a batch passes before any I/O; a validated snapshot.
+
+    At least one document operation; at most ``MAX_BATCH_ENTRIES`` entries
+    (operations and events) and ``MAX_BATCH_BYTES`` of JSON; each document
+    (collection, id) at most once. The partition key of each collection, and
+    the partition of each document, are checked in the transaction.
+    """
+    validate_partition(partition)
+    operations = tuple(operations)
+    events = tuple(events)
+    if not operations:
+        raise ValueError("A batch needs at least one document operation")
+    if len(operations) + len(events) > MAX_BATCH_ENTRIES:
+        raise ValueError(
+            f"A batch holds at most {MAX_BATCH_ENTRIES} entries (operations and events)"
+        )
+    seen: set[tuple[str, str]] = set()
+    size = 0
+    for index, operation in enumerate(operations):
+        if not isinstance(operation, (Put, Delete)):
+            raise ValueError(f"Batch operation {index} must be a Put or a Delete")  # noqa: TRY004 - uniform payload validation error
+        validate_name(operation.collection)
+        validate_name(operation.id)
+        validate_version(operation.if_version)
+        key = (operation.collection, operation.id)
+        if key in seen:
+            raise ValueError(
+                f"Batch operation {index}: document {operation.collection}/{operation.id} appears more than once"
+            )
+        seen.add(key)
+        size += len(operation.collection.encode()) + len(operation.id.encode())
+        if isinstance(operation, Put):
+            validate_data(operation.data)
+            size += _json_size(operation.data)
+    for event in events:
+        validate_event(event)
+        size += len(event.type.encode()) + _json_size(event.payload)
+    if size > MAX_BATCH_BYTES:
+        raise ValueError(f"A batch cannot exceed {MAX_BATCH_BYTES} bytes of JSON")
+    return operations, events
+
+
+# --- Outbox --------------------------------------------------------------------
+
+OUTBOX_TOPIC_PREFIX = "abi.document.outbox"
+_ROUTE_SAFE = re.compile(r"[A-Za-z0-9_-]")
+_MAX_ROUTE_TOKEN = 100
+
+
+def _route_token(value: str) -> str:
+    """One topic/routing-key segment that every bus adapter accepts: no '.',
+    no wildcard, no whitespace, at most 100 ASCII characters. Other bytes
+    become ``~XX``; a longer result becomes ``~~`` and its SHA-256. The
+    mapping is one-to-one (``~`` itself is escaped)."""
+    token = "".join(
+        char
+        if _ROUTE_SAFE.fullmatch(char)
+        else "".join(f"~{byte:02X}" for byte in char.encode("utf-8"))
+        for char in value
+    )
+    if len(token) > _MAX_ROUTE_TOKEN:
+        return "~~" + hashlib.sha256(value.encode("utf-8")).hexdigest()
+    return token
+
+
+def outbox_topic(namespace: str) -> str:
+    """The bus topic of a namespace's change events. Subscribe with routing
+    key ``#`` for every partition, or ``outbox_route(ns, p)[1]`` for one."""
+    return f"{OUTBOX_TOPIC_PREFIX}.{_route_token(validate_name(namespace))}"
+
+
+def outbox_route(namespace: str, partition: str) -> tuple[str, str]:
+    """``(topic, routing_key)`` of a partition's change events."""
+    return outbox_topic(namespace), _route_token(validate_partition(partition))
+
+
+@dataclass(frozen=True)
+class OutboxEvent:
+    """An event in the outbox, and the envelope the relay sends on the bus.
+    ``seq`` increases strictly, in commit order, per (namespace, partition)."""
+
+    namespace: str
+    partition: str
+    seq: int
+    type: str
+    payload: dict[str, Value]
+    delivery: Delivery
+    created_at: datetime
+
+    def envelope(self) -> bytes:
+        """The bus payload: the document codec's tagged JSON."""
+        from naas_abi_core.services.document.adapters.secondary.document_codec import (
+            dumps,
+            encode,
+        )
+
+        return dumps(
+            encode(
+                {
+                    "namespace": self.namespace,
+                    "partition": self.partition,
+                    "seq": self.seq,
+                    "type": self.type,
+                    "payload": self.payload,
+                    "delivery": self.delivery,
+                    "created_at": self.created_at,
+                }
+            )
+        ).encode("ascii")
+
+    @classmethod
+    def from_envelope(cls, payload: bytes) -> OutboxEvent:
+        """Read a bus payload the relay sent (subscribers use it)."""
+        from naas_abi_core.services.document.adapters.secondary.document_codec import (
+            decode,
+        )
+
+        data = decode(json.loads(payload))
+        assert isinstance(data, dict)
+        return cls(
+            namespace=data["namespace"],  # type: ignore[arg-type]
+            partition=data["partition"],  # type: ignore[arg-type]
+            seq=data["seq"],  # type: ignore[arg-type]
+            type=data["type"],  # type: ignore[arg-type]
+            payload=data["payload"],  # type: ignore[arg-type]
+            delivery=data["delivery"],  # type: ignore[arg-type]
+            created_at=data["created_at"],  # type: ignore[arg-type]
+        )
+
+
+@runtime_checkable
+class IDocumentOutbox(Protocol):
+    """The storage side of the outbox, for the relay only: an adapter that
+    owns the storage implements it (not a remote client). It is not part of
+    the module-facing port, and the outbox is not a collection."""
+
+    def outbox_partitions(self, limit: int) -> list[tuple[str, str]]:
+        """At most ``limit`` (namespace, partition) pairs holding events."""
+        ...
+
+    def outbox_events(
+        self, namespace: str, partition: str, limit: int
+    ) -> list[OutboxEvent]:
+        """The partition's oldest ``limit`` events, in ``seq`` order."""
+        ...
+
+    def delete_outbox_events(
+        self, namespace: str, partition: str, through_seq: int
+    ) -> None:
+        """Delete the partition's events up to ``through_seq`` (sent)."""
+        ...
+
+    def add_outbox_listener(self, callback: Callable[[], None]) -> None:
+        """Call ``callback`` after each batch with events commits here."""
+        ...

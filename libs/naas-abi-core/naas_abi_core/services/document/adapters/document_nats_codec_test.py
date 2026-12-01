@@ -108,3 +108,33 @@ def test_predicates_and_order_round_trip():
     assert decode_where(decoded.where) == where
     assert decode_order(decoded) == ("n", "desc")
     assert decode_order(pb.FindRequest()) is None
+
+
+def test_partition_keys_and_batch_entries_round_trip():
+    from naas_abi_core.services.document.adapters.document_nats_codec import (
+        decode_event,
+        decode_operation,
+        decode_spec,
+        encode_event,
+        encode_operation,
+        encode_spec,
+    )
+    from naas_abi_core.services.document.DocumentPort import (
+        CollectionSpec,
+        Delete,
+        Event,
+        Put,
+    )
+
+    for spec in (CollectionSpec(name="c"), CollectionSpec(name="c", partition_key="p")):
+        assert decode_spec(encode_spec(spec)) == spec
+    for operation in (
+        Put("c", "1", {"p": "a"}),
+        Put("c", "1", {"p": "a"}, 0),
+        Put("c", "1", {"p": "a"}, 3),
+        Delete("c", "1"),
+        Delete("c", "1", 0),
+    ):
+        assert decode_operation(encode_operation(operation)) == operation
+    event = Event("t", {"n": 1}, "enqueue")
+    assert decode_event(encode_event(event)) == event

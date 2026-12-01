@@ -35,9 +35,15 @@ BROKER_8_MIB = pytest.mark.parametrize("broker", [8 * 1024 * 1024], indirect=Tru
 
 
 @pytest.fixture
-def document_host(broker, tmp_path):  # noqa: F811 - imported pytest fixture
+def document_backend(tmp_path):
+    """The storage adapter the NATS primary serves (its outbox stays there)."""
+    return DocumentSecondaryAdapterSQLite(str(tmp_path / "documents.sqlite"))
+
+
+@pytest.fixture
+def document_host(broker, document_backend):  # noqa: F811 - imported pytest fixture
     url, _ = broker
-    backend = DocumentSecondaryAdapterSQLite(str(tmp_path / "documents.sqlite"))
+    backend = document_backend
     # Not wired into an engine: the adapter contract runs without IAM.
     primary = DocumentPrimaryAdapterNATS(DocumentService._for_engine(backend), SECRET)
     connection = nats_runtime.get_connection(url)
@@ -53,6 +59,10 @@ def document_host(broker, tmp_path):  # noqa: F811 - imported pytest fixture
 
 @BROKER_8_MIB
 class TestDocumentNATS(DocumentSecondaryAdapterContract):
+    @pytest.fixture
+    def outbox(self, document_backend):
+        return document_backend
+
     @pytest.fixture
     def peer(self, document_host):
         client = DocumentSecondaryAdapterNATSClient(

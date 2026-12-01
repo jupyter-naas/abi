@@ -15,10 +15,13 @@ from naas_abi_core.services.document.DocumentPort import (
 )
 from naas_abi_core.services.document.tests.document__secondary_adapter__generic_test import (
     DocumentSecondaryAdapterContract,
+    SQLPartitionIdentity,
 )
 
 
-class TestDocumentSecondaryAdapterSQLite(DocumentSecondaryAdapterContract):
+class TestDocumentSecondaryAdapterSQLite(
+    SQLPartitionIdentity, DocumentSecondaryAdapterContract
+):
     @pytest.mark.parametrize("duplicates", [False, True])
     def test_numeric_index_upgrade_rebuilds_legacy_equality_keys(
         self, docs, duplicates
@@ -347,3 +350,85 @@ class TestConnectionPool:
 def test_negative_pool_size_is_refused(tmp_path):
     with pytest.raises(ValueError, match="pool_size"):
         DocumentSecondaryAdapterSQLite(str(tmp_path / "x.sqlite"), pool_size=-1)
+
+
+# The boot DDL of the adapter before partitions, outbox and statistics.
+LEGACY_DDL = (
+    "CREATE TABLE abi_document_collections (namespace TEXT NOT NULL, name TEXT NOT NULL, spec TEXT NOT NULL, PRIMARY KEY (namespace, name))",
+    "CREATE TABLE abi_documents (namespace TEXT NOT NULL, collection TEXT NOT NULL, id TEXT NOT NULL, data TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, version INTEGER NOT NULL, PRIMARY KEY (namespace, collection, id))",
+)
+PEOPLE = CollectionSpec(
+    name="people",
+    fields=(
+        FieldSpec(name="email", type="string", unique=True),
+        FieldSpec(name="age", type="int", indexed=True),
+    ),
+    unique_together=(("first", "last"),),
+)
+
+
+def test_a_store_made_before_partitions_boots_with_its_indexes_and_documents(
+    tmp_path,
+):
+    from naas_abi_core.services.document.adapters.secondary.document_codec import (
+        dumps,
+        encode,
+    )
+
+    path = str(tmp_path / "documents.sqlite")
+    legacy = DocumentSecondaryAdapterSQLite.__new__(DocumentSecondaryAdapterSQLite)
+    legacy._path, legacy._timeout = path, 5.0
+    connection = legacy._connect()
+    for statement in LEGACY_DDL:
+        connection.execute(statement)
+    connection.execute(
+        "INSERT INTO abi_document_collections VALUES ('module', 'people', ?)",
+        (PEOPLE.model_dump_json(exclude={"partition_key"}),),
+    )
+    # The index SQL of a collection without a partition key is unchanged.
+    compiler = DocumentSecondaryAdapterSQLite.__new__(DocumentSecondaryAdapterSQLite)
+    compiler.pg, compiler.p = False, "?"
+    compiler.documents_table = "abi_documents"
+    for _, statement in compiler.index_statements("module", PEOPLE):
+        connection.execute(statement)
+    connection.execute(
+        "INSERT INTO abi_documents VALUES ('module', 'people', 'p1', ?, '2026-01-01T00:00:00+00:00', '2026-01-02T00:00:00+00:00', 3)",
+        (dumps(encode({"email": "a@example.com", "age": 7})),),
+    )
+    connection.commit()
+
+    def state():
+        with sqlite3.connect(path) as reader:
+            return (
+                reader.execute(
+                    "SELECT name, sql, rootpage FROM sqlite_master WHERE name GLOB 'abi_doc_*' ORDER BY name"
+                ).fetchall(),
+                reader.execute("SELECT * FROM abi_document_collections").fetchall(),
+                reader.execute(
+                    "SELECT namespace, collection, id, data, created_at, updated_at, version FROM abi_documents"
+                ).fetchall(),
+            )
+
+    before = state()
+    connection.close()
+    adapter = DocumentSecondaryAdapterSQLite(path)
+    try:
+        adapter.ensure_collection("module", PEOPLE)
+        after = state()
+        assert after[0] == before[0]  # indexes: same SQL, not rebuilt
+        assert after[1] == before[1]  # catalog
+        assert after[2] == before[2]  # documents
+        assert len(before[0]) == 4
+        document = adapter.get("module", "people", "p1")
+        assert (document.data, document.version) == (
+            {"email": "a@example.com", "age": 7},
+            3,
+        )
+        with pytest.raises(UniqueViolation):
+            adapter.put("module", "people", "p2", {"email": "a@example.com"}, None)
+        with adapter.transaction() as reader:
+            assert reader.execute("SELECT partition FROM abi_documents").fetchall() == [
+                ("",)
+            ]
+    finally:
+        adapter.close()

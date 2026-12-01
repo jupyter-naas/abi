@@ -3,15 +3,19 @@ from collections.abc import Callable, Iterable, Iterator, Mapping
 from typing import Any
 
 from naas_abi_core.services.document.DocumentPort import (
+    BatchOperation,
     CollectionNotFound,
     CollectionSpec,
     Document,
     DocumentNotFound,
+    Event,
     IDocumentAdapter,
     OrderBy,
     Page,
     Predicate,
+    Put,
     Value,
+    validate_batch,
     validate_data,
     validate_max_bytes,
     validate_name,
@@ -49,6 +53,7 @@ class DocumentService(ServiceBase):
     put replaces the complete document. if_version=None is unconditional,
     zero is create-only, and a positive version is compare-and-swap. Bulk
     helpers can commit a prefix before an error; they are not transactions.
+    ``batch`` is: all or none, inside one partition.
 
     Two adapter-specific caveats do not change results but can change timing
     or query plans across backends: the PostgreSQL adapter takes a catalog
@@ -303,6 +308,35 @@ class DocumentService(ServiceBase):
         where = validate_query(where)
         self.__collection("Count", validate_name(collection))
         return self.__adapter.count(self.namespace, validate_name(collection), where)
+
+    def batch(
+        self,
+        partition: str,
+        operations: Iterable[BatchOperation],
+        *,
+        events: Iterable[Event] = (),
+    ) -> list[Document | None]:
+        """Apply ``Put`` and ``Delete`` operations and append ``events`` to
+        the outbox, all or none, in one partition of this namespace.
+
+        Every collection must declare a partition key, and every put's
+        partition field must equal ``partition`` (else ``PartitionMismatch``).
+        At most 100 entries (operations and events) and 2 MB of JSON; each
+        document at most once. A failure raises the single call's exception
+        (``VersionConflict``, ``UniqueViolation``, ``PartitionMismatch``,
+        ``CollectionNotFound``) with ``index``, the failed operation. Each
+        operation is authorized as its ``Put`` or ``Delete``. The result is
+        in the order of the operations: a ``Document`` for a put, None for a
+        delete.
+        """
+        checked, checked_events = validate_batch(partition, operations, events)
+        for operation in checked:
+            self.__document(
+                "Put" if isinstance(operation, Put) else "Delete",
+                operation.collection,
+                operation.id,
+            )
+        return self.__adapter.batch(self.namespace, partition, checked, checked_events)
 
     def put_many(
         self, collection: str, items: Mapping[str, dict[str, Value]]

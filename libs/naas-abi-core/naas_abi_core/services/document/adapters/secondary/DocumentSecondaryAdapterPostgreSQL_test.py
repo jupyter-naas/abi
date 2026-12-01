@@ -15,11 +15,14 @@ from naas_abi_core.services.document.DocumentPort import (
 )
 from naas_abi_core.services.document.tests.document__secondary_adapter__generic_test import (
     DocumentSecondaryAdapterContract,
+    SQLPartitionIdentity,
 )
 
 
 @pytest.mark.integration
-class TestDocumentSecondaryAdapterPostgreSQL(DocumentSecondaryAdapterContract):
+class TestDocumentSecondaryAdapterPostgreSQL(
+    SQLPartitionIdentity, DocumentSecondaryAdapterContract
+):
     def test_optional_index_upgrade_replaces_unbounded_text_key(self, docs):
         spec = CollectionSpec(
             name="records", fields=(FieldSpec(name="x", type="string", indexed=True),)
@@ -187,3 +190,108 @@ def test_pool_is_closed_when_initialization_fails():
         with pytest.raises(RuntimeError, match="unavailable"):
             DocumentSecondaryAdapterPostgreSQL("dbname=unused")
         pool.return_value.close.assert_called_once()
+
+
+@pytest.mark.integration
+def test_a_store_made_before_partitions_boots_with_its_indexes_and_documents():
+    """The boot DDL of the adapter before partitions, then a collection, its
+    indexes and a document: a new adapter adds the partition column in place
+    and rebuilds no index."""
+    import psycopg
+    from naas_abi_core.services.document.adapters.secondary.document_codec import (
+        dumps,
+        encode,
+    )
+    from naas_abi_core.services.document.adapters.secondary.document_sql import (
+        DocumentSQL,
+    )
+    from psycopg import sql
+
+    dsn = os.environ.get("DOCUMENT_TEST_POSTGRES_DSN")
+    if not dsn:
+        pytest.skip("Set DOCUMENT_TEST_POSTGRES_DSN to run the PostgreSQL contract")
+    schema = "document_test_" + uuid4().hex
+    people = CollectionSpec(
+        name="people",
+        fields=(
+            FieldSpec(name="email", type="string", unique=True),
+            FieldSpec(name="age", type="int", indexed=True),
+        ),
+        unique_together=(("first", "last"),),
+    )
+
+    class Compiler(DocumentSQL):
+        def transaction(self, *, write=False):
+            raise AssertionError("no database access")
+
+    compiler = Compiler(
+        postgres=True,
+        documents=f'"{schema}".abi_documents',
+        collections=f'"{schema}".abi_document_collections',
+    )
+    with psycopg.connect(dsn) as connection:
+        connection.execute(f'CREATE SCHEMA "{schema}"')
+        connection.execute(
+            f'CREATE TABLE "{schema}".abi_document_collections (namespace TEXT COLLATE "C" NOT NULL, name TEXT COLLATE "C" NOT NULL, spec TEXT NOT NULL, PRIMARY KEY (namespace, name))'
+        )
+        connection.execute(
+            f'CREATE TABLE "{schema}".abi_documents (namespace TEXT COLLATE "C" NOT NULL, collection TEXT COLLATE "C" NOT NULL, id TEXT COLLATE "C" NOT NULL, data JSONB NOT NULL, created_at TIMESTAMPTZ NOT NULL, updated_at TIMESTAMPTZ NOT NULL, version BIGINT NOT NULL, PRIMARY KEY (namespace, collection, id))'
+        )
+        connection.execute(
+            f'INSERT INTO "{schema}".abi_document_collections VALUES (%s, %s, %s)',  # nosec B608 - a random test schema
+            ("module", "people", people.model_dump_json(exclude={"partition_key"})),
+        )
+        for name, statement in compiler.index_statements("module", people):
+            connection.execute(statement.replace("%%", "%"))
+            fingerprint = (
+                "abi-document-index:" + hashlib.sha256(statement.encode()).hexdigest()
+            )
+            connection.execute(
+                f"COMMENT ON INDEX \"{schema}\".{name} IS '{fingerprint}'"
+            )
+        connection.execute(
+            f"INSERT INTO \"{schema}\".abi_documents VALUES ('module', 'people', 'p1', %s, '2026-01-01T00:00:00Z', '2026-01-02T00:00:00Z', 3)",  # nosec B608 - a random test schema
+            (dumps(encode({"email": "a@example.com", "age": 7})),),
+        )
+
+    def state():
+        with psycopg.connect(dsn) as reader:
+            return (
+                reader.execute(
+                    "SELECT c.relname, c.oid, pg_get_indexdef(c.oid), obj_description(c.oid, 'pg_class') FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = %s AND c.relname LIKE 'abi\\_doc\\_%%' ORDER BY c.relname",
+                    (schema,),
+                ).fetchall(),
+                reader.execute(
+                    f'SELECT * FROM "{schema}".abi_document_collections'  # nosec B608 - a random test schema
+                ).fetchall(),
+                reader.execute(
+                    f'SELECT namespace, collection, id, data, created_at, updated_at, version FROM "{schema}".abi_documents'  # nosec B608 - a random test schema
+                ).fetchall(),
+            )
+
+    before = state()
+    adapter = DocumentSecondaryAdapterPostgreSQL(dsn, schema=schema)
+    try:
+        adapter.ensure_collection("module", people)
+        after = state()
+        assert after[0] == before[0]  # indexes: same SQL, not rebuilt
+        assert after[1] == before[1]  # catalog
+        assert after[2] == before[2]  # documents
+        assert len(before[0]) == 3
+        document = adapter.get("module", "people", "p1")
+        assert (document.data, document.version) == (
+            {"email": "a@example.com", "age": 7},
+            3,
+        )
+        with pytest.raises(UniqueViolation):
+            adapter.put("module", "people", "p2", {"email": "a@example.com"}, None)
+        with adapter.transaction() as reader:
+            assert reader.execute(
+                f'SELECT partition FROM "{schema}".abi_documents'  # nosec B608 - a random test schema
+            ).fetchall() == [("",)]
+    finally:
+        adapter.close()
+        with psycopg.connect(dsn) as connection:
+            connection.execute(
+                sql.SQL("DROP SCHEMA {} CASCADE").format(sql.Identifier(schema))
+            )

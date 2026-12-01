@@ -40,6 +40,8 @@ class DocumentSecondaryAdapterSQLite(DocumentSQL):
             postgres=False,
             documents="abi_documents",
             collections="abi_document_collections",
+            outbox="abi_document_outbox",
+            sequences="abi_document_outbox_sequences",
         )
         if not path or timeout <= 0 or not math.isfinite(timeout):
             raise ValueError("path must be nonempty and timeout must be positive")
@@ -69,6 +71,25 @@ class DocumentSecondaryAdapterSQLite(DocumentSQL):
                 )
                 connection.execute(
                     "CREATE TABLE IF NOT EXISTS abi_documents (namespace TEXT NOT NULL, collection TEXT NOT NULL, id TEXT NOT NULL, data TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, version INTEGER NOT NULL, PRIMARY KEY (namespace, collection, id))"
+                )
+                # Partitions: a column added in place (no rewrite: existing
+                # rows read the default, the one partition '').
+                columns = {
+                    row[1]
+                    for row in connection.execute("PRAGMA table_info(abi_documents)")
+                }
+                if "partition" not in columns:
+                    connection.execute(
+                        "ALTER TABLE abi_documents ADD COLUMN partition TEXT NOT NULL DEFAULT ''"
+                    )
+                connection.execute(
+                    "CREATE INDEX IF NOT EXISTS abi_documents_partition ON abi_documents (namespace, collection, partition, id)"
+                )
+                connection.execute(
+                    "CREATE TABLE IF NOT EXISTS abi_document_outbox (namespace TEXT NOT NULL, partition TEXT NOT NULL, seq INTEGER NOT NULL, type TEXT NOT NULL, payload TEXT NOT NULL, delivery TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (namespace, partition, seq))"
+                )
+                connection.execute(
+                    "CREATE TABLE IF NOT EXISTS abi_document_outbox_sequences (namespace TEXT NOT NULL, partition TEXT NOT NULL, seq INTEGER NOT NULL, PRIMARY KEY (namespace, partition))"
                 )
         except sqlite3.Error as exc:
             self.close()
