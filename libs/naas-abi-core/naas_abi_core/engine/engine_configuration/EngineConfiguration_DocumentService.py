@@ -123,6 +123,9 @@ class DocumentServiceConfiguration(BaseModel):
     document_adapter: DocumentAdapterConfiguration = Field(
         default_factory=lambda: DocumentAdapterConfiguration(adapter="sqlite")
     )
+    # Seconds between two reads of the outbox by the relay, for batches that
+    # other processes commit (a local batch wakes it at once).
+    outbox_poll_interval: float = Field(default=1.0, gt=0, le=60, allow_inf_nan=False)
 
     def load(self) -> DocumentService:
         # Module proxies bind the module's full dotted name at the composition root.

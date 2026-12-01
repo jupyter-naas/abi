@@ -504,7 +504,10 @@ def validate_batch(
 
 # --- Outbox --------------------------------------------------------------------
 
+# One topic prefix per delivery: on NATS a work queue (JetStream) and fan-out
+# (Core NATS) on the same subjects would each also receive the other's.
 OUTBOX_TOPIC_PREFIX = "abi.document.outbox"
+OUTBOX_QUEUE_TOPIC_PREFIX = "abi.document.outbox_queue"
 _ROUTE_SAFE = re.compile(r"[A-Za-z0-9_-]")
 _MAX_ROUTE_TOKEN = 100
 
@@ -525,15 +528,22 @@ def _route_token(value: str) -> str:
     return token
 
 
-def outbox_topic(namespace: str) -> str:
-    """The bus topic of a namespace's change events. Subscribe with routing
-    key ``#`` for every partition, or ``outbox_route(ns, p)[1]`` for one."""
-    return f"{OUTBOX_TOPIC_PREFIX}.{_route_token(validate_name(namespace))}"
+def outbox_topic(namespace: str, delivery: Delivery = "publish") -> str:
+    """The bus topic of a namespace's change events of one delivery:
+    ``subscribe`` to the ``publish`` topic, ``dequeue`` from the ``enqueue``
+    one. Use routing key ``#`` for every partition, or
+    ``outbox_route(ns, p)[1]`` for one."""
+    prefix = OUTBOX_QUEUE_TOPIC_PREFIX if delivery == "enqueue" else OUTBOX_TOPIC_PREFIX
+    return f"{prefix}.{_route_token(validate_name(namespace))}"
 
 
-def outbox_route(namespace: str, partition: str) -> tuple[str, str]:
+def outbox_route(
+    namespace: str, partition: str, delivery: Delivery = "publish"
+) -> tuple[str, str]:
     """``(topic, routing_key)`` of a partition's change events."""
-    return outbox_topic(namespace), _route_token(validate_partition(partition))
+    return outbox_topic(namespace, delivery), _route_token(
+        validate_partition(partition)
+    )
 
 
 @dataclass(frozen=True)

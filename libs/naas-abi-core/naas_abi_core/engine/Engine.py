@@ -58,6 +58,8 @@ def _builtin_idp_manifest() -> dict[str, Any] | None:
 
 class Engine(IEngine):
     __nats_dependencies: EngineNATSDependencies | None
+    # The document outbox relay, where this engine owns the storage adapter.
+    __outbox_relay: Any = None
     __configuration: EngineConfiguration
     __engine_module_loader: EngineModuleLoader
     __engine_service_loader: EngineServiceLoader
@@ -125,6 +127,7 @@ class Engine(IEngine):
         self.__nats_primary_adapters = []
         self.__nats_runtime_started = False
         self.__job_loader = None
+        self.__outbox_relay = None
         self.__ownership = None
         self.__serving_lock = threading.RLock()
         self.__job_loader_lock = threading.Lock()
@@ -266,6 +269,7 @@ class Engine(IEngine):
         # Module jobs start last: their handlers may use anything initialized above.
         # A standby or client engine hosts none: the serving engine does.
         if self.__configuration.nats is None or claim is Claim.SERVING:
+            self.__start_outbox_relay()
             self.__start_jobs()
         if self.__ownership is not None and claim is Claim.SERVING:
             self.__ownership.keep(
@@ -671,6 +675,33 @@ class Engine(IEngine):
             self.job_owners(), document_available=self.__services.document_available()
         )
 
+    def __start_outbox_relay(self) -> None:
+        """Send the document outbox's change events on the bus, where the
+        storage adapter is (not on a client engine, whose adapter is remote),
+        as the engine. One relay per database is active (a lease)."""
+        if (
+            self.__outbox_relay is not None
+            or not self.__services.document_available()
+            or not self.__services.bus_available()
+        ):
+            return
+        from naas_abi_core.services.document.DocumentOutboxRelay import (
+            DocumentOutboxRelay,
+        )
+        from naas_abi_core.services.document.DocumentPort import IDocumentOutbox
+
+        adapter = self.__services.document.adapter
+        if not isinstance(adapter, IDocumentOutbox):
+            return
+        relay = DocumentOutboxRelay(
+            adapter,
+            adapter,
+            self.__services.bus,
+            poll_interval=self.__configuration.services.document.outbox_poll_interval,
+        )
+        relay.start()
+        self.__outbox_relay = relay
+
     def __ensure_job_loader(self) -> EngineJobLoader:
         """The one loader, made on first use: jobs start on the engine's own (or a
         take-over) thread while request threads may already ask for workflows."""
@@ -690,6 +721,8 @@ class Engine(IEngine):
     def __serve_after_handover(self) -> None:
         """A standby took the lease: serve, then host the jobs."""
         self.__serve()
+        with as_service_account("engine"):
+            self.__start_outbox_relay()
         self.__start_jobs()
 
     def __bind_agent_memory(self) -> None:
@@ -833,6 +866,10 @@ class Engine(IEngine):
             job_loader, self.__job_loader = self.__job_loader, None
         if job_loader is not None:
             job_loader.stop()
+        # Before the bus and the storage close.
+        relay, self.__outbox_relay = self.__outbox_relay, None
+        if relay is not None:
+            relay.stop()
         # Agents built from now on must not reach storage this engine releases.
         memory, self.__agent_checkpointer = self.__agent_checkpointer, None
         if memory is not None and get_default_agent_checkpointer() is memory:

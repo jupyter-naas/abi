@@ -114,6 +114,10 @@ def test_outbox_routes_are_one_safe_segment_and_one_to_one():
     topic, key = outbox_route("naas_abi_core.services.agent", "proj 1/é.~*>#")
     assert topic == "abi.document.outbox.naas_abi_core~2Eservices~2Eagent"
     assert key == "proj~201~2F~C3~A9~2E~7E~2A~3E~23"
+    assert outbox_route("module", "a", "enqueue") == (
+        "abi.document.outbox_queue.module",
+        "a",
+    )
     long_topic, long_key = outbox_route("module", "p" * 1024)
     assert long_topic == "abi.document.outbox.module"
     assert long_key.startswith("~~") and len(long_key) == 66

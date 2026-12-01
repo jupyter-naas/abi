@@ -203,3 +203,18 @@ def test_nats_adapter_configuration_and_client_lifetime():
     adapter.close()
     with pytest.raises(DocumentStorageError, match="closed"):
         adapter.collections("module")
+
+
+def test_the_outbox_poll_interval_has_a_bounded_default():
+    from naas_abi_core.engine.engine_configuration.EngineConfiguration_DocumentService import (
+        DocumentServiceConfiguration,
+    )
+
+    assert DocumentServiceConfiguration().outbox_poll_interval == 1.0
+    assert (
+        DocumentServiceConfiguration(outbox_poll_interval=0.25).outbox_poll_interval
+        == 0.25
+    )
+    for invalid in (0, -1, 61, float("inf")):
+        with pytest.raises(ValueError):
+            DocumentServiceConfiguration(outbox_poll_interval=invalid)

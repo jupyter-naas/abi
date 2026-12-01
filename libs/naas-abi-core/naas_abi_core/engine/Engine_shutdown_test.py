@@ -13,6 +13,7 @@ since it's a private field) need to exist.
 from __future__ import annotations
 
 import threading
+import time
 from unittest.mock import AsyncMock, MagicMock
 
 from naas_abi_core.engine.Engine import Engine
@@ -149,3 +150,64 @@ def test_shutdown_stops_module_jobs_before_the_nats_primaries(monkeypatch):
     engine.shutdown()
 
     assert order == ["stop_jobs", "stop_primary"]
+
+
+def _engine_with_document_services(adapter, bus) -> Engine:
+    engine = _bare_engine([])
+    services = MagicMock()
+    services.document_available.return_value = True
+    services.bus_available.return_value = True
+    services.document.adapter = adapter
+    services.bus = bus
+    engine._Engine__services = services  # type: ignore[attr-defined]
+    configuration = MagicMock()
+    configuration.services.document.outbox_poll_interval = 0.1
+    engine._Engine__configuration = configuration  # type: ignore[attr-defined]
+    return engine
+
+
+def test_the_outbox_relay_runs_where_the_storage_adapter_is_and_stops_at_shutdown(
+    tmp_path,
+):
+    from naas_abi_core.services.document.adapters.secondary.DocumentSecondaryAdapterSQLite import (
+        DocumentSecondaryAdapterSQLite,
+    )
+    from naas_abi_core.services.document.DocumentPort import (
+        CollectionSpec,
+        Event,
+        Put,
+    )
+
+    adapter = DocumentSecondaryAdapterSQLite(str(tmp_path / "documents.sqlite"))
+    bus = MagicMock()
+    engine = _engine_with_document_services(adapter, bus)
+    try:
+        engine._Engine__start_outbox_relay()  # type: ignore[attr-defined]
+        relay = engine._Engine__outbox_relay  # type: ignore[attr-defined]
+        assert relay is not None
+        adapter.ensure_collection(
+            "module", CollectionSpec(name="tasks", partition_key="project")
+        )
+        adapter.batch(
+            "module", "a", [Put("tasks", "t1", {"project": "a"})], [Event("created")]
+        )
+        deadline = time.monotonic() + 5
+        while not bus.publish.called and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert bus.publish.call_args.args[:2] == ("abi.document.outbox.module", "a")
+        engine.shutdown()
+        assert engine._Engine__outbox_relay is None  # type: ignore[attr-defined]
+        assert not relay.holds_lease
+    finally:
+        adapter.close()
+
+
+def test_a_client_engine_runs_no_outbox_relay():
+    from naas_abi_core.services.document.adapters.secondary.DocumentSecondaryAdapterNATSClient import (
+        DocumentSecondaryAdapterNATSClient,
+    )
+
+    remote = MagicMock(spec=DocumentSecondaryAdapterNATSClient)
+    engine = _engine_with_document_services(remote, MagicMock())
+    engine._Engine__start_outbox_relay()  # type: ignore[attr-defined]
+    assert engine._Engine__outbox_relay is None  # type: ignore[attr-defined]
