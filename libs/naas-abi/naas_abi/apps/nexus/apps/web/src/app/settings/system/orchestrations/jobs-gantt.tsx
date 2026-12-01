@@ -1,79 +1,144 @@
 'use client';
 
 /**
- * The Overview's timeline: one row per orchestration (jobs and automations alike) with its runs
- * of the window as bars coloured by their status, its next tick ahead of now, and a mark for
- * now. The window: the last 1, 6, 12, 24 (default) or 48 hours.
+ * The Runs tab's timeline: one row per orchestration (jobs and automations alike) with its runs
+ * of the frame as bars coloured by their status, its next tick, and a mark for now. The frame
+ * (`axis`) is the page's: its window and where it was moved to (`RunsFrameBar`).
  */
+import { ChevronLeft, ChevronRight } from 'lucide-react';
+import { Button } from '@/components/ui/button';
 import { Tabs } from '@/components/ui/tabs';
 import { absoluteTime } from '../data/data-model';
-import { Hint, useNow } from '../data/data-ui';
+import { Hint } from '../data/data-ui';
 import { formatMs, runDuration, statusLabel } from './jobs-model';
+import { KindIcon } from './jobs-table';
 import type { JobView, RunSummary } from './jobs-types';
 import {
   GANTT_WINDOWS,
-  ganttAxis,
+  RUN_KIND_FILTERS,
   ganttRows,
   markLabel,
+  type GanttAxis,
   type GanttWindow,
+  type RunKindFilter,
 } from './jobs-gantt-model';
+
+/**
+ * Above the timeline: which runs (All, Jobs, Automations) on the left; on the right, the frame's
+ * width, then back a window, Now, forward a window (never past now).
+ */
+export function RunsFrameBar({
+  kind,
+  onKind,
+  window,
+  onWindow,
+  offset,
+  onOffset,
+}: {
+  kind: RunKindFilter;
+  onKind: (kind: RunKindFilter) => void;
+  window: GanttWindow;
+  onWindow: (window: GanttWindow) => void;
+  /** How many windows back the frame is (0: it ends now). */
+  offset: number;
+  onOffset: (offset: number) => void;
+}) {
+  return (
+    <div className="orch-frame-bar" role="toolbar" aria-label="Runs frame">
+      <Tabs variant="segmented" label="Runs kind" value={kind} onChange={onKind} items={RUN_KIND_FILTERS} />
+      <span className="orch-frame-controls">
+        <Tabs
+          variant="segmented"
+          label="Timeline window"
+          value={window}
+          onChange={onWindow}
+          items={GANTT_WINDOWS.map((w) => ({ id: w.value, label: w.label }))}
+        />
+        <Hint label="Back one window">
+          <Button variant="secondary" size="icon" aria-label="Back one window" onClick={() => onOffset(offset + 1)}>
+            <ChevronLeft size={15} aria-hidden="true" />
+          </Button>
+        </Hint>
+        <Button variant="secondary" size="sm" aria-pressed={offset === 0} disabled={offset === 0} onClick={() => onOffset(0)}>
+          Now
+        </Button>
+        <Hint label="Forward one window">
+          <Button
+            variant="secondary"
+            size="icon"
+            aria-label="Forward one window"
+            disabled={offset === 0}
+            onClick={() => onOffset(Math.max(0, offset - 1))}
+          >
+            <ChevronRight size={15} aria-hidden="true" />
+          </Button>
+        </Hint>
+      </span>
+    </div>
+  );
+}
 
 export function JobsGantt({
   jobs,
   runs,
-  window,
+  axis,
+  hours,
+  now,
   loading,
-  onWindow,
   onOpenJob,
   onOpenRun,
 }: {
   jobs: JobView[];
-  /** The runs read for the window (any orchestration's). */
+  /** The runs read for the frame (any orchestration's). */
   runs: RunSummary[];
-  window: GanttWindow;
+  axis: GanttAxis;
+  hours: number;
+  now: number;
   loading: boolean;
-  onWindow: (window: GanttWindow) => void;
   onOpenJob: (job: JobView) => void;
   onOpenRun: (run: RunSummary) => void;
 }) {
-  const now = useNow(30_000);
-  const hours = Number(window);
-  const axis = ganttAxis(hours, now);
   const rows = ganttRows(jobs, runs, axis, now);
+  const nowShown = axis.now >= 0 && axis.now <= 100;
   return (
     <section className="orch-gantt" aria-label="Timeline">
       <header className="orch-gantt-head">
         <h3 className="job-card-title">Timeline</h3>
-        <Tabs variant="segmented" label="Timeline window" value={window} onChange={onWindow} items={GANTT_WINDOWS.map((w) => ({ id: w.value, label: w.label }))} />
       </header>
       <div className="orch-gantt-grid">
         <div className="orch-gantt-axis" aria-hidden="true">
           <span className="orch-gantt-label" />
           <span className="orch-gantt-track">
-            {axis.marks.map((mark) => (
-              <span key={mark.at} className="orch-gantt-mark" style={{ left: `${mark.left}%` }}>
-                {markLabel(mark.at, hours)}
+            {/* An hour's label right by now's would overlap it: now's is shown. */}
+            {axis.marks
+              .filter((mark) => !nowShown || Math.abs(mark.left - axis.now) >= 4)
+              .map((mark) => (
+                <span key={mark.at} className="orch-gantt-mark" style={{ left: `${mark.left}%` }}>
+                  {markLabel(mark.at, hours)}
+                </span>
+              ))}
+            {nowShown && (
+              <span className="orch-gantt-mark orch-gantt-mark-now" style={{ left: `${axis.now}%` }}>
+                now
               </span>
-            ))}
-            <span className="orch-gantt-mark orch-gantt-mark-now" style={{ left: `${axis.now}%` }}>
-              now
-            </span>
+            )}
           </span>
         </div>
         {rows.length === 0 && (
-          <p className="orch-gantt-empty">{loading ? 'Loading the runs…' : 'No run and no tick in this window.'}</p>
+          <p className="orch-gantt-empty">{loading ? 'Loading the runs…' : 'No run and no tick in this frame.'}</p>
         )}
         {rows.map(({ job, bars, next }) => (
           <div key={job.key} className="orch-gantt-row" data-gantt-row={job.key}>
-            <button type="button" className="orch-gantt-label orch-list-name" title={job.module_id} onClick={() => onOpenJob(job)}>
-              {job.name}
+            <button type="button" className="orch-gantt-label orch-list-name" title={`${job.name} · ${job.module_id}`} onClick={() => onOpenJob(job)}>
+              <KindIcon job={job} />
+              <span className="orch-gantt-name">{job.name}</span>
               {job.paused && <span className="orch-gantt-paused">paused</span>}
             </button>
             <span className="orch-gantt-track">
               {axis.marks.map((mark) => (
                 <span key={mark.at} className="orch-gantt-rule" style={{ left: `${mark.left}%` }} aria-hidden="true" />
               ))}
-              <span className="orch-gantt-now" style={{ left: `${axis.now}%` }} aria-hidden="true" />
+              {nowShown && <span className="orch-gantt-now" style={{ left: `${axis.now}%` }} aria-hidden="true" />}
               {bars.map(({ run, left, width }) => (
                 <Hint
                   key={run.key}

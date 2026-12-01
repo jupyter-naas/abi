@@ -51,21 +51,31 @@ export interface GanttAxis {
 
 const ms = (iso: string | null | undefined) => (iso ? Date.parse(iso) : NaN);
 
-/** The axis of a window of `hours` ending at `now`, with a little of what comes next. */
-export function ganttAxis(hours: number, now: number, marks = 6): GanttAxis {
-  const start = now - hours * HOUR;
-  const end = now + hours * HOUR * AHEAD;
+/** Hours between two marks of a window: full hours only, a handful of them. */
+export function markStep(hours: number): number {
+  if (hours <= 6) return 1;
+  if (hours <= 12) return 2;
+  if (hours <= 24) return 4;
+  return 8;
+}
+
+/**
+ * The axis of a window of `hours` ending at `anchor` (now, unless the frame was moved back by
+ * `frameAnchor`), with a little of what comes after it. Its marks fall on full hours.
+ */
+export function ganttAxis(hours: number, now: number, _marks = 6, anchor: number = now): GanttAxis {
+  const start = anchor - hours * HOUR;
+  const end = anchor + hours * HOUR * AHEAD;
   const span = end - start;
-  const step = (hours * HOUR) / marks;
-  return {
-    start,
-    end,
-    now: ((now - start) / span) * 100,
-    marks: Array.from({ length: marks }, (_, i) => {
-      const at = start + i * step;
-      return { left: ((at - start) / span) * 100, at };
-    }),
-  };
+  const step = markStep(hours) * HOUR;
+  // The first full hour (local time) on a step boundary at or after the start.
+  const first = new Date(start);
+  first.setMinutes(0, 0, 0);
+  let at = first.getTime() < start ? first.getTime() + HOUR : first.getTime();
+  while (new Date(at).getHours() % markStep(hours) !== 0) at += HOUR;
+  const marks: { left: number; at: number }[] = [];
+  for (; at <= end; at += step) marks.push({ left: ((at - start) / span) * 100, at });
+  return { start, end, now: ((now - start) / span) * 100, marks };
 }
 
 /** Where `run` spans on `axis`, or null when it ended before the window opened. */
@@ -113,17 +123,90 @@ export function ganttRows(jobs: JobView[], runs: RunSummary[], axis: GanttAxis, 
   return rows.sort((a, b) => last(b) - last(a) || a.job.name.localeCompare(b.job.name));
 }
 
-/** The runs a timeline needs: those started since `since` (the feed is newest first). */
-export function runsSince(runs: RunSummary[], since: number): RunSummary[] {
+/** The runs of a frame: those that started before its end and had not ended by its start. */
+export function runsWithin(runs: RunSummary[], start: number, end: number): RunSummary[] {
+  const seen = new Set<string>();
   return runs.filter((run) => {
-    const at = ms(run.started_at ?? run.fired_at);
-    return Number.isNaN(at) || at >= since - HOUR;
+    if (seen.has(run.key)) return false;
+    seen.add(run.key);
+    const began = ms(run.started_at ?? run.fired_at);
+    if (Number.isNaN(began)) return true;
+    const ended = ms(run.finished_at);
+    return began <= end && (Number.isNaN(ended) ? began >= start - HOUR : ended >= start);
   });
 }
 
-/** "14:00", or "Mon 14:00" for a window over a day. */
+/** "14:00", or "Mon 14:00" for a window over a day: a full hour. */
 export function markLabel(at: number, hours: number): string {
   const date = new Date(at);
-  const time = date.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
+  const time = date.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', hour12: false });
   return hours > 24 ? `${date.toLocaleDateString(undefined, { weekday: 'short' })} ${time}` : time;
+}
+
+/** Where a frame moved `offset` windows back from now ends (0: now; a later frame is not shown). */
+export function frameAnchor(hours: number, offset: number, now: number): number {
+  return now - Math.max(0, offset) * hours * HOUR;
+}
+
+/** The time span the runs of a frame are read for: its window, and what comes after it. */
+export function frameSpan(hours: number, offset: number, now: number): { start: number; end: number } {
+  const anchor = frameAnchor(hours, offset, now);
+  return { start: anchor - hours * HOUR, end: anchor + hours * HOUR * AHEAD };
+}
+
+/** The runs of the Runs tab: All, Jobs (by hand or on events), or Automations (scheduled). */
+export type RunKindFilter = 'all' | 'jobs' | 'automations';
+export const RUN_KIND_FILTERS: { id: RunKindFilter; label: string }[] = [
+  { id: 'all', label: 'All' },
+  { id: 'jobs', label: 'Jobs' },
+  { id: 'automations', label: 'Automations' },
+];
+
+/**
+ * The runs read so far for the Runs tab, kept between reads: each run once (by key), and the time
+ * back to which every run was read (`from`). A run that ended does not change any more, so a new
+ * read only goes back to the oldest run still in progress (or the newest known), not to the
+ * frame's start again. `filters` (status, module asked) name what was read: other filters, a new
+ * cache.
+ */
+export interface RunsCache {
+  filters: string;
+  runs: Map<string, RunSummary>;
+  /** Every run that started since this time (ms) was read; null: nothing yet. */
+  from: number | null;
+}
+
+export function emptyRunsCache(filters: string): RunsCache {
+  return { filters, runs: new Map(), from: null };
+}
+
+/**
+ * How far back a read for `span` must go with `cache`: its start when the cache does not cover
+ * it; else the oldest run still in progress, or the newest run known (a minute earlier, for the
+ * runs that started meanwhile); null when the frame ended in the past and is read already.
+ */
+export function readBackTo(cache: RunsCache, span: { start: number; end: number }, now: number): number | null {
+  if (cache.from === null || cache.from > span.start) return span.start;
+  let cutoff = -Infinity;
+  let pending = Infinity;
+  for (const run of cache.runs.values()) {
+    const at = ms(run.started_at ?? run.fired_at);
+    if (Number.isNaN(at)) continue;
+    cutoff = Math.max(cutoff, at);
+    if (isActive(run.status)) pending = Math.min(pending, at);
+  }
+  if (span.end < now - HOUR && pending === Infinity) return null;
+  const back = Math.min(pending, cutoff === -Infinity ? span.start : cutoff) - 60_000;
+  return Math.max(back, span.start);
+}
+
+/**
+ * The cache with `runs` read back to `to` merged in (a run read again replaces its old copy);
+ * `to` null: a read that stopped short, which covers nothing more.
+ */
+export function mergeRuns(cache: RunsCache, runs: RunSummary[], to: number | null): RunsCache {
+  const merged = new Map(cache.runs);
+  for (const run of runs) merged.set(run.key, run);
+  const from = to === null ? cache.from : cache.from === null ? to : Math.min(cache.from, to);
+  return { ...cache, runs: merged, from };
 }

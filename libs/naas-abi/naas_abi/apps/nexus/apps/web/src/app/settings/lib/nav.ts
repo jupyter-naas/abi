@@ -26,7 +26,7 @@ import {
   Mail,
   MessagesSquare,
   Network,
-  ChartGantt,
+  ListTree,
   Workflow,
   Package,
   PackageCheck,
@@ -104,7 +104,7 @@ export const PLATFORM_SETTINGS_INDEX = '/settings';
 const SYSTEM_ICONS: Record<SystemView, LucideIcon> = {
   overview: Gauge,
   services: Server,
-  orchestrations: ChartGantt,
+  orchestrations: ListTree,
   agents: Bot,
   modules: Blocks,
   nats: Cable,

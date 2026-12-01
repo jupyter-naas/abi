@@ -4,14 +4,21 @@ One collection per project (``job_pauses_collection(project)``) in each module's
 namespace, one document per paused job (its name): what the SDK's ``JobHost`` reads
 before running a schedule's tick. Written through the platform document root
 (``document_admin``); resuming deletes the document.
+
+Reads and writes run on the store's own threads, as the run store's do: on the default
+executor they queue behind other work (maintenance jobs, triple store calls), and the
+Orchestrations overview waits for them.
 """
 
 from __future__ import annotations
 
 import asyncio
+import contextvars
+import functools
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, TypeVar
 
 from naas_abi.apps.nexus.apps.api.app.services.sysadmin.port import SourceUnavailable
 from naas_abi_core.services.document.DocumentPort import (
@@ -20,13 +27,27 @@ from naas_abi_core.services.document.DocumentPort import (
     DocumentNotFound,
 )
 
+T = TypeVar("T")
+# Threads reading and writing pauses: at most this many at once per API process.
+THREADS = 4
+
 
 class DocumentJobPauses:
-    def __init__(self, documents: Callable[[], Any], project: str) -> None:
+    def __init__(
+        self, documents: Callable[[], Any], project: str, *, threads: int = THREADS
+    ) -> None:
         from naas_abi_sdk.jobs import job_pauses_collection
 
         self._documents = documents
         self.collection = job_pauses_collection(project)
+        self._executor = ThreadPoolExecutor(max_workers=threads, thread_name_prefix="job-pauses")
+
+    async def _call(self, fn: Callable[..., T], *args: Any) -> T:
+        # Like asyncio.to_thread (context variables included), on the store's threads.
+        context = contextvars.copy_context()
+        return await asyncio.get_running_loop().run_in_executor(
+            self._executor, functools.partial(context.run, fn, *args)
+        )
 
     def _view(self, module_id: str) -> Any:
         try:
@@ -45,7 +66,7 @@ class DocumentJobPauses:
         return {doc.id for doc in page.items if (doc.data or {}).get("paused")}
 
     async def paused(self, module_id: str) -> set[str]:
-        return await asyncio.to_thread(self._paused, module_id)
+        return await self._call(self._paused, module_id)
 
     def _set(self, module_id: str, job: str, paused: bool, by: str) -> None:
         view = self._view(module_id)
@@ -66,4 +87,4 @@ class DocumentJobPauses:
             raise SourceUnavailable("pauses", f"{type(exc).__name__}: {exc}") from exc
 
     async def set_paused(self, module_id: str, job: str, paused: bool, *, by: str) -> None:
-        await asyncio.to_thread(self._set, module_id, job, paused, by)
+        await self._call(self._set, module_id, job, paused, by)

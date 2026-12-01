@@ -57,6 +57,7 @@ export function useSettingsTable<T, C extends string>({
   searchTexts,
   sortValue,
   initialSort,
+  initialSortDir = 'asc',
   initialSearch = '',
   initialFilters = {},
 }: {
@@ -69,6 +70,8 @@ export function useSettingsTable<T, C extends string>({
   /** What a column sorts on; its cell values joined by default. */
   sortValue?: (row: T, column: C) => string | number;
   initialSort: C;
+  /** The direction it opens sorted in (newest first: `desc` on a date). */
+  initialSortDir?: SortDir;
   /** The search and the filters the table opens with (read once). */
   initialSearch?: string;
   initialFilters?: Partial<Record<C, ColumnFilterState>>;
@@ -76,7 +79,7 @@ export function useSettingsTable<T, C extends string>({
   const [search, setSearch] = useState(initialSearch);
   const [filters, setFilters] = useState<Partial<Record<C, ColumnFilterState>>>(initialFilters);
   const [sortKey, setSortKey] = useState<C>(initialSort);
-  const [sortDir, setSortDir] = useState<SortDir>('asc');
+  const [sortDir, setSortDir] = useState<SortDir>(initialSortDir);
 
   const shown = useMemo(() => {
     const kept = rows.filter(

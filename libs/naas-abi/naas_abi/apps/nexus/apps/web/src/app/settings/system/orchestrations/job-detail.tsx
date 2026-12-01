@@ -12,7 +12,6 @@ import { JsonTree } from '../data/viewers/json-tree';
 import { FAILED, formatMs, health, isWorkflow, statusLabel } from './jobs-model';
 import type { JobView, RunSummary } from './jobs-types';
 import { Countdown, RunStrip } from './jobs-ui';
-import { StatusSelect } from './runs-list';
 import { RunsTable } from './runs-table';
 
 const KIND_ICONS: Record<string, LucideIcon> = { cron: Clock, every: Clock, event: Radio };
@@ -37,16 +36,12 @@ function Stat({ label, value, title }: { label: string; value: React.ReactNode; 
 export function JobDetail({
   job,
   runs,
-  statuses,
   selectedRun,
-  onStatuses,
   onOpenRun,
 }: {
   job: JobView;
   runs: RunSummary[] | null;
-  statuses: string[];
   selectedRun: string | null;
-  onStatuses: (statuses: string[]) => void;
   onOpenRun: (run: RunSummary) => void;
 }) {
   const h = health(job.recent);
@@ -173,7 +168,6 @@ export function JobDetail({
       <section className="job-runs" aria-label="Runs">
         <div className="job-runs-head">
           <h3 className="job-card-title">Runs</h3>
-          <StatusSelect value={statuses} onChange={onStatuses} />
         </div>
         <RunsTable runs={runs} selected={selectedRun} showJob={false} onOpen={onOpenRun} />
       </section>

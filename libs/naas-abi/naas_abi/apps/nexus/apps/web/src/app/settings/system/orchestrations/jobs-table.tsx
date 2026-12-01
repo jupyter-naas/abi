@@ -5,7 +5,7 @@
  * export), the ones needing attention first. The page holds the table state
  * (`useJobsTable`): its toolbar searches it.
  */
-import { ListTree, Play, Server, Workflow } from 'lucide-react';
+import { CalendarClock, ListTree, Play, Workflow } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { EmptyState } from '@/components/ui/empty-state';
@@ -21,6 +21,7 @@ import { absoluteTime } from '../data/data-model';
 import { Hint } from '../data/data-ui';
 import {
   FAILED,
+  KIND_LABELS,
   TYPE_LABELS,
   attentionValue,
   isWorkflow,
@@ -58,7 +59,7 @@ export function jobCellValues(job: JobView, column: JobColumn): string[] {
     case 'module':
       return [moduleLabel(job.module_id)];
     case 'kind':
-      return [jobKind(job)];
+      return [KIND_LABELS[jobKind(job)]];
     case 'type':
       return [TYPE_LABELS[triggerClass(job)]];
     case 'status':
@@ -93,7 +94,7 @@ export function jobExportRow(job: JobView): string[] {
   return [
     job.name,
     job.module_id,
-    jobKind(job),
+    KIND_LABELS[jobKind(job)],
     TYPE_LABELS[triggerClass(job)],
     job.triggers.map((t) => t.summary).join('; '),
     job.next_at ? absoluteTime(job.next_at) : '',
@@ -162,9 +163,20 @@ function ScheduleSwitch({ job, disabled, onChange }: { job: JobView; disabled: b
   );
 }
 
-function JobIcon({ job }: { job: JobView }) {
-  if (isWorkflow(job)) return <ListTree size={15} />;
-  return job.location === 'remote' ? <Server size={15} /> : <Workflow size={15} />;
+/** A workflow or a pipeline: steps (the workflow icon); an automation: a calendar and a clock;
+ *  another job: a list. */
+export function JobIcon({ job, size = 15 }: { job: JobView; size?: number }) {
+  if (isWorkflow(job)) return <Workflow size={size} />;
+  return triggerClass(job) === 'automation' ? <CalendarClock size={size} /> : <ListTree size={size} />;
+}
+
+/** The icon of an orchestration's kind, in its box (timeline, up next). */
+export function KindIcon({ job }: { job: JobView }) {
+  return (
+    <span className="orch-kind-icon" aria-hidden="true" title={jobKind(job)}>
+      <JobIcon job={job} size={12} />
+    </span>
+  );
 }
 
 export function JobsTable({
@@ -250,7 +262,7 @@ export function JobsTable({
                 </td>
                 <td>
                   <span className="flex flex-wrap items-center gap-1">
-                    <Badge>{jobKind(job)}</Badge>
+                    <Badge>{KIND_LABELS[jobKind(job)]}</Badge>
                     {job.location === 'remote' && (
                       <Badge variant="info" title={`${job.instances} live instance(s)`}>
                         remote{job.instances > 1 ? ` ×${job.instances}` : ''}

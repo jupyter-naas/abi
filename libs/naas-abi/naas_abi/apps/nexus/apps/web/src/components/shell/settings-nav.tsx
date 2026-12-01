@@ -8,18 +8,18 @@ import {
   KeyRound,
   Users,
   Group,
-  ChartGantt,
+  ListTree,
   Zap,
   Search,
   Map,
   LayoutGrid,
   Files,
-  Waypoints,
   type LucideIcon,
   Package,
   Database,
   ServerCog,
 } from 'lucide-react';
+import { GraphStar } from '@/components/icons/graph-star';
 import { opensSection, type AccessSection } from '@/components/access/access-sections';
 import type { AccessView } from '@/lib/iam-admin/types';
 import type { ResourceKind, WorkspaceResources } from '@/lib/workspace-resources';
@@ -90,13 +90,13 @@ export const SETTINGS_GROUPS: SettingsNavGroup[] = [
       {
         href: '/settings/orchestrations',
         label: 'Orchestrations',
-        icon: ChartGantt,
+        icon: ListTree,
         feature: 'orchestrations',
         kinds: ['workflows', 'pipelines', 'jobs'],
       },
       // Every kind of files: shown even when Workspace Files is off, which is turned on here.
       { href: '/settings/files', label: 'Files', icon: Files },
-      { href: '/settings/graphs', label: 'Graphs', icon: Waypoints, feature: 'graph' },
+      { href: '/settings/graphs', label: 'Graphs', icon: GraphStar, feature: 'graph' },
       { href: '/settings/maps', label: 'Maps', icon: Map, feature: 'maps' },
       // The chat's models: gone with the chat (Access None).
       { href: '/settings/models', label: 'Models', icon: Cpu, feature: 'chat' },

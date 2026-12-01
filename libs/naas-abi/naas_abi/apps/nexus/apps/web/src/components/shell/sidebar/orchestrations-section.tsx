@@ -8,11 +8,11 @@
 import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
-import { ChevronRight, LayoutDashboard, ListTree, ChartGantt, Search, Server, Workflow } from 'lucide-react';
+import { CalendarClock, ChevronRight, LayoutDashboard, ListTree, Search, Workflow } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { useWorkspaceStore } from '@/stores/workspace';
 import { useWorkspaceOrchestrations } from '@/components/orchestrations/workspace-orchestrations';
-import { FAILED, isActive, isWorkflow, statusLabel } from '@/app/settings/system/orchestrations/jobs-model';
+import { FAILED, isActive, isWorkflow, statusLabel, triggerClass } from '@/app/settings/system/orchestrations/jobs-model';
 import type { JobView } from '@/app/settings/system/orchestrations/jobs-types';
 import {
   ORCHESTRATIONS_LAYOUTS,
@@ -43,9 +43,10 @@ function dotClass(job: JobView): string {
   return 'bg-muted-foreground/50';
 }
 
-/** The row's icon, as the table draws it: a workflow, a remote job, a job; its last run on its corner. */
+/** The row's icon, as the table draws it (a workflow or pipeline, or a plain job); its last run on
+ *  its corner. */
 function JobMark({ job }: { job: JobView }) {
-  const Icon = isWorkflow(job) ? ListTree : job.location === 'remote' ? Server : Workflow;
+  const Icon = isWorkflow(job) ? Workflow : triggerClass(job) === 'automation' ? CalendarClock : ListTree;
   return (
     <span className="relative flex h-5 w-5 shrink-0 items-center justify-center rounded border border-workspace-accent/40 bg-workspace-accent-10 text-workspace-accent">
       <Icon size={11} aria-hidden="true" />
@@ -143,7 +144,7 @@ export function OrchestrationsSection({ collapsed, detailOnly }: { collapsed: bo
     return (
       <CollapsibleSection
         id="orchestrations"
-        icon={<ChartGantt size={18} />}
+        icon={<ListTree size={18} />}
         label="Orchestrations"
         description="Jobs and workflows of the workspace's modules"
         href={basePath}
@@ -158,7 +159,7 @@ export function OrchestrationsSection({ collapsed, detailOnly }: { collapsed: bo
   return (
     <div className="space-y-0.5" data-orchestrations-panel="">
       <Link
-        href={href(basePath, withFacets(search, facets, null, 'overview'))}
+        href={href(basePath, withFacets(search, facets, null, 'jobs'))}
         aria-current={onDashboard ? 'page' : undefined}
         className="shell-sidebar-home"
       >

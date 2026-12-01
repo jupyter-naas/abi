@@ -26,10 +26,12 @@ import { UsersExportMenu } from '@/components/settings/users-table/users-table-a
 import { downloadTableExport, type UsersExportFormat } from '@/components/settings/users-table/users-table-export';
 import type { Failure } from '../data/data-api';
 import { absoluteTime, plural } from '../data/data-model';
+import { useNow } from '../data/data-ui';
 import { createTracesApi, type TracesApi } from '../traces/traces-api';
 import { createJobsApi, type JobsApi } from './jobs-api';
 import {
   FAILED,
+  KIND_LABELS,
   RUN_TRIGGER_OF,
   TYPE_FILTERS,
   TYPE_LABELS,
@@ -41,26 +43,38 @@ import {
   jobKind,
   jobModules,
   splitKey,
+  statusLabel,
   triggerClass,
   type JobsLocation,
   type TypeFilter,
 } from './jobs-model';
 import type { JobFailures, JobView, JobsOverview, JsonSchema, RunDetail, RunSummary } from './jobs-types';
 import { JobDetail } from './job-detail';
-import { JobsDashboard } from './jobs-dashboard';
-import { JobsGantt } from './jobs-gantt';
-import { DEFAULT_GANTT_WINDOW, runsSince, type GanttWindow } from './jobs-gantt-model';
+import { JobsKpis, JobsUpNext } from './jobs-dashboard';
+import { JobsGantt, RunsFrameBar } from './jobs-gantt';
+import {
+  DEFAULT_GANTT_WINDOW,
+  emptyRunsCache,
+  frameAnchor,
+  frameSpan,
+  ganttAxis,
+  mergeRuns,
+  readBackTo,
+  runsWithin,
+  type GanttWindow,
+  type RunsCache,
+  type RunKindFilter,
+} from './jobs-gantt-model';
 import { RunsTable } from './runs-table';
 import { JOB_EXPORT_HEADERS, JobsTable, jobExportRow, useJobsTable } from './jobs-table';
 import { CancelDialog, TriggerDialog } from './run-dialogs';
 import { RunPanel } from './run-panel';
-import { StatusSelect } from './runs-list';
 import { systemTracePath } from '../system-tabs';
 import { usePoll } from '../use-poll';
 
 const OVERVIEW_MS = 5000;
 // The timeline: pages of runs read for it at most, their size, how often it is read again.
-const GANTT_PAGES = 5;
+const GANTT_PAGES = 10;
 const GANTT_PAGE = 200;
 const GANTT_MS = 30_000;
 const RUNS_MS = 5000;
@@ -77,8 +91,12 @@ interface TriggerRequest {
   workflow: boolean;
 }
 
+const VIEW_DESCRIPTIONS: Record<JobsLocation['view'], string> = {
+  jobs: 'The jobs and workflows of the modules: their schedules, runs and failures',
+  runs: 'Every run, newest first: open one for its timeline, logs and result',
+};
+
 const VIEWS: { id: JobsLocation['view']; label: string }[] = [
-  { id: 'overview', label: 'Overview' },
   { id: 'jobs', label: 'Orchestrations' },
   { id: 'runs', label: 'Runs' },
 ];
@@ -130,7 +148,8 @@ export function JobsTab({
   onFailuresSeen?: () => void;
   /** The Module and Type pickers in the toolbar (a workspace's sidebar holds them). */
   pickers?: boolean;
-  /** The dashboard above the table (a workspace's landing). */
+  /** A workspace's glance: the figures above the table; the timeline and what runs next above
+   *  the runs. */
   dashboard?: boolean;
   /** A run's Trace tab (the platform's traces: Platform Settings only). */
   showTrace?: boolean;
@@ -142,13 +161,19 @@ export function JobsTab({
   const router = useRouter();
   const pathname = usePathname();
   const params = useSearchParams();
-  // The tab it opens on: a workspace's Overview, the platform's Orchestrations.
-  const defaultView: JobsLocation['view'] = dashboard ? 'overview' : 'jobs';
+  // The tab it opens on: Orchestrations.
+  const defaultView: JobsLocation['view'] = 'jobs';
   const [location, setLocation] = useState<JobsLocation>(() =>
     decodeJobsLocation(new URLSearchParams(params.toString()), defaultView),
   );
   const [ganttWindow, setGanttWindow] = useState<GanttWindow>(DEFAULT_GANTT_WINDOW);
-  const [ganttRuns, setGanttRuns] = useState<RunSummary[]>([]);
+  // The Runs tab's frame: how many windows back it is (0: it ends now), and which runs.
+  const [frameOffset, setFrameOffset] = useState(0);
+  const [runKind, setRunKind] = useState<RunKindFilter>('all');
+  // Now, often: the frame slides with it (its marks on full hours, now at its right).
+  const now = useNow(5_000);
+  const runsCache = useRef<RunsCache>(emptyRunsCache(''));
+  const [runsRead, setRunsRead] = useState(0);
   const [ganttLoading, setGanttLoading] = useState(false);
   const [overview, setOverview] = useState<JobsOverview | null>(null);
   const [overviewFailure, setOverviewFailure] = useState<Failure | null>(null);
@@ -209,7 +234,8 @@ export function JobsTab({
       statuses: location.statuses,
     };
   }, [location.job, location.module, location.type, location.statuses]);
-  const showRuns = location.view === 'runs' || Boolean(location.job);
+  // The feed: a job's runs (the Runs tab reads its frame's instead).
+  const showRuns = Boolean(location.job);
 
   useEffect(() => {
     setRuns(null);
@@ -235,29 +261,45 @@ export function JobsTab({
     [api, runFilter, nonce],
   );
 
-  // The timeline's runs: the feed's pages back to the window's start, read again every 30 s.
+  // The Runs tab's runs, kept in a cache between reads: the frame's first read goes back to its
+  // start, then a read (every 30 s while the frame ends now) only goes back to the oldest run
+  // still in progress; a past frame already held is not read again. Other filters: a new cache.
   usePoll(
     async (signal) => {
-      const since = Date.now() - Number(ganttWindow) * 3_600_000;
-      setGanttLoading(true);
+      const filters = `${location.statuses.join(',')}|${location.module ?? ''}`;
+      if (runsCache.current.filters !== filters) runsCache.current = emptyRunsCache(filters);
+      const span = frameSpan(Number(ganttWindow), frameOffset, Date.now());
+      const to = readBackTo(runsCache.current, span, Date.now());
+      if (to === null) return;
+      const first = runsCache.current.from === null || runsCache.current.from > span.start;
+      if (first) setGanttLoading(true);
       const found: RunSummary[] = [];
-      let before: string | null = null;
+      let before: string | null = new Date(span.end).toISOString();
+      let complete = false;
       for (let page = 0; page < GANTT_PAGES; page++) {
-        const result = await api.runs({ before, limit: GANTT_PAGE }, signal);
+        const result = await api.runs(
+          { before, limit: first ? GANTT_PAGE : GANTT_PAGE / 4, statuses: location.statuses, module: location.module },
+          signal,
+        );
         if (signal.aborted || !result.ok) break;
         found.push(...result.data.runs);
         const last = result.data.runs[result.data.runs.length - 1];
         const lastAt = last ? Date.parse(last.started_at ?? last.fired_at ?? '') : NaN;
-        if (!result.data.next || Number.isNaN(lastAt) || lastAt < since) break;
+        if (!result.data.next || Number.isNaN(lastAt) || lastAt < to) {
+          complete = true;
+          break;
+        }
         before = result.data.next;
       }
       if (signal.aborted) return;
-      setGanttRuns(runsSince(found, since));
+      // An unfinished read (pages exhausted, an error) keeps what it found, not a claim to cover.
+      runsCache.current = mergeRuns(runsCache.current, found, complete ? to : null);
+      setRunsRead((n) => n + 1);
       setGanttLoading(false);
     },
-    GANTT_MS,
-    location.view === 'overview' && !location.job,
-    [api, ganttWindow, nonce],
+    frameOffset === 0 ? GANTT_MS : 600_000,
+    location.view === 'runs' && !location.job,
+    [api, ganttWindow, frameOffset, nonce, location.statuses.join(','), location.module],
   );
 
   const loadMore = () => {
@@ -425,11 +467,44 @@ export function JobsTab({
     downloadTableExport(JOB_EXPORT_HEADERS, table.shown.map(jobExportRow), format, `orchestrations_${date}`, 'Orchestrations');
   };
 
+  // The Runs tab: the orchestrations of the kind picked, their runs in the frame, its axis.
+  const kindJobs = picked.filter((j) =>
+    runKind === 'all' ? true : runKind === 'automations' ? triggerClass(j) === 'automation' : triggerClass(j) !== 'automation',
+  );
+  const kindKeys = new Set(kindJobs.map((j) => j.key));
+  const narrowed = runKind !== 'all' || picked.length !== jobs.length;
+  const shownSpan = frameSpan(Number(ganttWindow), frameOffset, now);
+  const ganttRuns = useMemo(
+    () => runsWithin([...runsCache.current.runs.values()], shownSpan.start, shownSpan.end),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `runsRead` counts the cache's reads
+    [runsRead, shownSpan.start, shownSpan.end],
+  );
+  const frameRuns = narrowed ? ganttRuns.filter((r) => kindKeys.has(`${r.module_id}/${r.job}`)) : ganttRuns;
+  const frameAxis = ganttAxis(Number(ganttWindow), now, 6, frameAnchor(Number(ganttWindow), frameOffset, now));
+
+  // The Module and Type pickers (Platform settings; a workspace's sidebar holds them).
+  const pickerSelects = pickers ? (
+    <>
+      <SettingsFilterSelect
+        label="Module"
+        value={location.module ?? ''}
+        onChange={(module) => go({ module: module || null })}
+        options={modules}
+      />
+      <SettingsFilterSelect
+        label="Type"
+        value={location.type}
+        onChange={(type) => go({ type: type as TypeFilter })}
+        options={TYPE_FILTERS}
+      />
+    </>
+  ) : null;
+
   const header = location.job ? (
     <PageHeader
       leading={<SettingsBackButton label={title} onClick={() => go({ job: null })} />}
       title={job?.name ?? splitKey(location.job)[1]}
-      badge={job ? `${jobKind(job)} · ${TYPE_LABELS[triggerClass(job)].toLowerCase()}` : undefined}
+      badge={job ? `${KIND_LABELS[jobKind(job)]} · ${TYPE_LABELS[triggerClass(job)].toLowerCase()}` : undefined}
       description={
         job ? (
           <>
@@ -450,10 +525,11 @@ export function JobsTab({
     />
   ) : (
     <PageHeader
-      title={title}
+      // The tab's own title, under the tabs (the page is named by the shell and the sidebar).
+      title={VIEWS.find((v) => v.id === location.view)?.label ?? title}
       // One count: the orchestrations the pickers and the search keep, of all of them.
-      badge={overview ? countLabel(table.shown.length, jobs.length, 'orchestration') : undefined}
-      description={description}
+      badge={overview && location.view !== 'runs' ? countLabel(table.shown.length, jobs.length, 'orchestration') : undefined}
+      description={location.view === 'jobs' ? description : VIEW_DESCRIPTIONS[location.view]}
       actions={
         location.view === 'jobs' && overview ? (
           <UsersExportMenu onExport={exportShown} disabled={table.shown.length === 0} />
@@ -466,6 +542,15 @@ export function JobsTab({
     <Tooltip.Provider>
       <div className="data-explorer jobs-root orch-root">
         <section className="orch-main" aria-label={title}>
+          {/* The tabs on top, the tab's title under them; a job's page has its own header. */}
+          {!location.job && (
+            <Tabs
+              label="Orchestrations views"
+              value={location.view}
+              onChange={(view) => go({ view })}
+              items={VIEWS}
+            />
+          )}
           {header}
           {failures && failures.count > 0 && <FailuresNotice failures={failures} onShow={showFailures} />}
           {overviewFailure && <Notice tone="error">{overviewFailure.reason}</Notice>}
@@ -479,9 +564,7 @@ export function JobsTab({
               <JobDetail
                 job={job}
                 runs={runs}
-                statuses={location.statuses}
                 selectedRun={location.run}
-                onStatuses={(statuses) => go({ statuses })}
                 onOpenRun={openRun}
               />
             ) : overview ? (
@@ -491,86 +574,27 @@ export function JobsTab({
             )
           ) : (
             <>
-              {/* The page's tabs, on top: Overview (a workspace's), Orchestrations, Runs. */}
-              <Tabs
-                label="Orchestrations views"
-                value={location.view}
-                onChange={(view) => go({ view })}
-                items={dashboard ? VIEWS : VIEWS.filter((v) => v.id !== 'overview')}
-              />
-              {location.view === 'overview' ? (
-                overview ? (
-                  <JobsDashboard
-                    jobs={picked}
-                    failures={failures}
-                    onOpenJob={(j) => go({ job: j.key, statuses: [] })}
-                    onShowFailures={showFailures}
-                    timeline={
-                      <JobsGantt
-                        jobs={picked}
-                        runs={ganttRuns}
-                        window={ganttWindow}
-                        loading={ganttLoading}
-                        onWindow={setGanttWindow}
-                        onOpenJob={(j) => go({ job: j.key, statuses: [] })}
-                        onOpenRun={openRun}
-                      />
-                    }
-                  />
-                ) : (
-                  <Loading label="Loading orchestrations…" />
-                )
-              ) : (
+              {dashboard && location.view === 'jobs' && overview && (
+                <JobsKpis jobs={picked} failures={failures} onShowFailures={showFailures} />
+              )}
+              {location.view === 'jobs' ? (
                 <>
                   <div className="orch-toolbar" role="toolbar" aria-label="Orchestrations toolbar">
-                    {location.view === 'jobs' ? (
-                      <SearchBox
-                        ref={searchRef}
-                        className="orch-search"
-                        placeholder="Search orchestrations…"
-                        value={table.search}
-                        onChange={table.setSearch}
-                      />
-                    ) : (
-                      <span className="orch-search" />
-                    )}
-                    {pickers && (
-                      <>
-                        <SettingsFilterSelect
-                          label="Module"
-                          value={location.module ?? ''}
-                          onChange={(module) => go({ module: module || null })}
-                          options={modules}
-                        />
-                        <SettingsFilterSelect
-                          label="Type"
-                          value={location.type}
-                          onChange={(type) => go({ type: type as TypeFilter })}
-                          options={TYPE_FILTERS}
-                        />
-                      </>
-                    )}
-                    {location.view === 'runs' && (
-                      <StatusSelect value={location.statuses} onChange={(statuses) => go({ statuses })} />
-                    )}
+                    <SearchBox
+                      ref={searchRef}
+                      className="orch-search"
+                      placeholder="Search orchestrations…"
+                      value={table.search}
+                      onChange={table.setSearch}
+                    />
+                    {pickerSelects}
                   </div>
-                  {location.view === 'jobs' && table.narrowed && (
+                  {table.narrowed && (
                     <p className="-mt-2 text-xs">
                       <SettingsTableClear table={table} />
                     </p>
                   )}
-                  {location.view === 'runs' ? (
-                    <div className="space-y-4">
-                      <RunsTable runs={runs} selected={location.run} showJob onOpen={openRun} />
-                      {next && runs && (
-                        <div className="data-load-more">
-                          <Button variant="secondary" size="sm" onClick={loadMore}>
-                            Load older runs
-                          </Button>
-                        </div>
-                      )}
-                    </div>
-                  ) : overview ? (
+                  {overview ? (
                     <JobsTable
                       table={table}
                       total={jobs.length}
@@ -586,6 +610,46 @@ export function JobsTab({
                     <Loading label="Loading orchestrations…" />
                   )}
                 </>
+              ) : (
+                <div className="space-y-4">
+                  <RunsFrameBar
+                    kind={runKind}
+                    onKind={setRunKind}
+                    window={ganttWindow}
+                    onWindow={(w) => {
+                      setGanttWindow(w);
+                      setFrameOffset(0);
+                    }}
+                    offset={frameOffset}
+                    onOffset={setFrameOffset}
+                  />
+                  {pickers && (
+                    <div className="orch-toolbar" role="toolbar" aria-label="Runs toolbar">
+                      <span className="orch-search" />
+                      {pickerSelects}
+                    </div>
+                  )}
+                  {location.statuses.length > 0 && (
+                    <p className="text-xs text-muted-foreground" data-run-statuses="">
+                      Only the {location.statuses.map((s) => statusLabel(s).toLowerCase()).join(' and ')} runs.{' '}
+                      <button type="button" className="data-text-button" onClick={() => go({ statuses: [] })}>
+                        Show every run
+                      </button>
+                    </p>
+                  )}
+                  <JobsGantt
+                    jobs={kindJobs}
+                    runs={frameRuns}
+                    axis={frameAxis}
+                    hours={Number(ganttWindow)}
+                    now={now}
+                    loading={ganttLoading}
+                    onOpenJob={(j) => go({ job: j.key, statuses: [] })}
+                    onOpenRun={openRun}
+                  />
+                  {frameOffset === 0 && <JobsUpNext jobs={kindJobs} onOpenJob={(j) => go({ job: j.key, statuses: [] })} />}
+                  <RunsTable runs={ganttLoading && runsCache.current.from === null ? null : frameRuns} selected={location.run} showJob onOpen={openRun} />
+                </div>
               )}
             </>
           )}

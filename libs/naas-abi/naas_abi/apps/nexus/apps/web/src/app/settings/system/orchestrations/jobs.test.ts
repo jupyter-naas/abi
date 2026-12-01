@@ -8,7 +8,7 @@ import { badgeVariant, mount, type Mounted } from '../system-render';
 import type { JobsApi } from './jobs-api';
 import { INGEST_SCHEMA, job, run, step, workflowJob } from './jobs-fixtures';
 import type { Failure } from '../data/data-api';
-import type { JobsOverview, JobView, RunDetail, RunStep } from './jobs-types';
+import type { JobsOverview, JobView, RunDetail, RunStep, RunSummary } from './jobs-types';
 import { JobsTab } from './jobs';
 
 // Toasts go to the app's one stack (ui/toast): the test checks what was announced.
@@ -165,15 +165,14 @@ describe('JobsTab', () => {
     expect(rows()).toHaveLength(2);
   });
 
-  it('passes the pickers to the run feed: a module, and a type as its run trigger', async () => {
+  it('reads the runs of the frame from its end, with the module picked', async () => {
     search = 'view=runs&module=ops.billing&type=automation';
     const { api } = fakeApi();
     await open(api);
 
-    expect(api.runs).toHaveBeenLastCalledWith(
-      expect.objectContaining({ module: 'ops.billing', trigger: 'schedule' }),
-      expect.any(AbortSignal),
-    );
+    const [filters] = (api.runs as ReturnType<typeof vi.fn>).mock.calls.at(-1) ?? [];
+    expect(filters).toMatchObject({ module: 'ops.billing', limit: 200 });
+    expect(Date.parse(filters.before)).toBeGreaterThan(Date.now());
   });
 
   it('opens a job with its triggers, health and runs', async () => {
@@ -249,17 +248,28 @@ describe('JobsTab', () => {
     expect(toast).toHaveBeenCalledWith(expect.objectContaining({ title: expect.stringContaining('Cancellation sent') }));
   });
 
-  it('filters the run feed by status', async () => {
+  it('lists the runs of the frame as a table that searches, sorts and filters, the status last', async () => {
     const { api } = fakeApi();
+    const recent = new Date(Date.now() - 60_000).toISOString();
+    const fresh = (r: RunSummary) => ({ ...r, fired_at: recent, started_at: recent, finished_at: recent });
+    api.runs = vi.fn(() =>
+      ok({ runs: [fresh(job().recent[0]), fresh(run({ key: 'ops.billing/sync:4', module_id: 'ops.billing', job: 'sync', run_id: 'sync:4', status: 'FAILED' }))], next: null }),
+    );
     await open(api);
 
     await mounted!.click(button('Runs'));
     await mounted!.flush();
-    expect(document.querySelectorAll('[data-run]')).toHaveLength(2);
-
-    await mounted!.select(q('select[aria-label="Status"]'), 'failed');
     await mounted!.flush();
-    expect(api.runs).toHaveBeenLastCalledWith(expect.objectContaining({ statuses: ['FAILED', 'TIMED_OUT'] }), expect.any(AbortSignal));
+    expect(document.querySelectorAll('[data-run]')).toHaveLength(2);
+    expect(q('select[aria-label="Status"]')).toBeNull();
+    const heads = [...document.querySelectorAll('table[aria-label="Runs"] thead th')].map((th) => th.textContent);
+    expect(heads[heads.length - 1]).toBe('Status');
+    expect(q('[role="toolbar"][aria-label="Runs frame"]')).not.toBeNull();
+    await mounted!.type(q('input[placeholder="Search runs..."]'), 'sync');
+    expect([...document.querySelectorAll('[data-run]')].map((r) => r.getAttribute('data-run'))).toEqual(['ops.billing/sync:4']);
+    // Jobs (not scheduled) leaves out the automations' runs: both are scheduled here.
+    await mounted!.click(button('Jobs', q('[aria-label="Runs kind"]') as HTMLElement));
+    expect(document.querySelectorAll('[data-run]')).toHaveLength(0);
   });
 });
 
@@ -360,7 +370,7 @@ describe('JobsTab workflows', () => {
     expect(kind('ops.flows/ingest')?.textContent).toBe('workflow');
     expect(badgeVariant(kind('ops.flows/ingest'))).toBe('neutral');
     expect(kind('ops.flows/pipeline.sales')?.textContent).toBe('pipeline');
-    expect(kind('ops.reports/digest')?.textContent).toBe('job');
+    expect(kind('ops.reports/digest')?.textContent).toBe('orchestration');
   });
 
   it('launches a workflow from a form made of its input schema', async () => {
@@ -600,23 +610,27 @@ describe('JobsTab in a workspace', () => {
     return api;
   }
 
-  it('leaves the pickers to the sidebar and opens on the Overview: figures, timeline, next ticks', async () => {
+  it('leaves the pickers to the sidebar: figures above the table, the timeline and next ticks above the runs', async () => {
     mounted = await mount(JobsTab, { api: workspaceApi(), tracesApi, pickers: false, dashboard: true, showTrace: false });
     await mounted.flush();
     await mounted.flush();
 
     const views = '[role="tablist"][aria-label="Orchestrations views"]';
     const tabs = [...document.querySelectorAll(`${views} [role="tab"]`)].map((tab) => tab.textContent);
-    expect(tabs).toEqual(['Overview', 'Orchestrations', 'Runs']);
-    expect(q(`${views} [aria-selected="true"]`)?.textContent).toBe('Overview');
-    expect(q('[aria-label="Dashboard"]')?.textContent).toContain('Running now');
-    expect(q('[aria-label="Timeline"]')).not.toBeNull();
-    expect(q('[role="tablist"][aria-label="Timeline window"] [aria-selected="true"]')?.textContent).toBe('24 h');
-    // The Orchestrations tab: the table, without the sidebar's pickers.
-    await mounted.click(button('Orchestrations'));
+    expect(tabs).toEqual(['Orchestrations', 'Runs']);
+    expect(q('h2')?.textContent).toBe('Orchestrations');
+    expect(q('[aria-label="Figures"]')?.textContent).toContain('Running now');
     expect(q('[data-job="ops.reports/digest"]')).not.toBeNull();
     expect(q('select[aria-label="Module"]')).toBeNull();
-    expect(replace).toHaveBeenLastCalledWith(expect.stringContaining('view=jobs'), expect.anything());
+    expect(q('[aria-label="Timeline"]')).toBeNull();
+
+    await mounted.click(button('Runs'));
+    await mounted.flush();
+    expect(q('h2')?.textContent).toBe('Runs');
+    expect(q('[aria-label="Figures"]')).toBeNull();
+    expect(q('[aria-label="Timeline"]')).not.toBeNull();
+    expect(q('[role="tablist"][aria-label="Timeline window"] [aria-selected="true"]')?.textContent).toBe('24 h');
+    expect(replace).toHaveBeenLastCalledWith(expect.stringContaining('view=runs'), expect.anything());
   });
 
   it("pauses an automation's schedule from its switch, when the person may", async () => {
@@ -628,7 +642,6 @@ describe('JobsTab in a workspace', () => {
     }
     api.overview = vi.fn(() => ok(overview.ok ? overview.data : { project: 'zen', jobs: [], sources: {} }));
     api.pause = vi.fn(() => ok({ paused: true }));
-    search = 'view=jobs';
     mounted = await mount(JobsTab, { api, tracesApi, pickers: false, dashboard: true });
     await mounted.flush();
     await mounted.flush();

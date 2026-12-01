@@ -26,8 +26,8 @@ describe('Orchestrations sidebar', () => {
     expect(withFacets('view=runs&run=a%2Fb%3A1&module=x', { module: 'ops.flows', type: 'automation' })).toBe(
       'view=runs&module=ops.flows&type=automation',
     );
-    // The Dashboard: the Overview, the workspace's default tab, left out of the URL.
-    expect(withFacets('view=runs&module=x', { module: 'x', type: 'all' }, null, 'overview')).toBe('module=x');
+    // The Dashboard: Orchestrations, the default tab, left out of the URL.
+    expect(withFacets('view=runs&module=x', { module: 'x', type: 'all' }, null, 'jobs')).toBe('module=x');
     expect(withFacets('', { module: null, type: 'all' }, 'ops.flows/ingest')).toBe('job=ops.flows%2Fingest');
   });
 

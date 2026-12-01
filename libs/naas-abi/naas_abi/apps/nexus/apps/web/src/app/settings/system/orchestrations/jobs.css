@@ -176,11 +176,11 @@ button.jobs-strip-cell:hover {
   justify-content: center;
   width: 28px;
   height: 28px;
-  /* Drawn on every row, in light and dark: the accent, not the table's rule. */
-  border: 1px solid color-mix(in srgb, var(--color-primary) 45%, transparent);
+  /* Drawn on every row, in the workspace's colour (the platform's primary in its settings). */
+  border: 1px solid color-mix(in srgb, var(--workspace-accent, var(--color-primary)) 45%, transparent);
   border-radius: var(--org-border-radius, 0px);
-  color: var(--color-primary);
-  background-color: var(--color-primary-subtle, #34D3991A);
+  color: var(--workspace-accent, var(--color-primary));
+  background-color: color-mix(in srgb, var(--workspace-accent, var(--color-primary)) 10%, transparent);
 }
 
 .jobs-name-text {
@@ -1011,15 +1011,15 @@ button.jobs-strip-cell:hover {
   height: 17px;
   padding: 0;
   border: 1px solid var(--border-hex);
-  border-radius: 9999px;
+  border-radius: 0;
   background-color: var(--muted-bg-hex, #e5e7eb);
   cursor: pointer;
   transition: background-color 120ms ease;
 }
 
 .jobs-switch[data-on] {
-  border-color: var(--color-primary);
-  background-color: var(--color-primary);
+  border-color: var(--workspace-accent, var(--color-primary));
+  background-color: var(--workspace-accent, var(--color-primary));
 }
 
 .jobs-switch:disabled {
@@ -1033,7 +1033,7 @@ button.jobs-strip-cell:hover {
   left: 1px;
   width: 13px;
   height: 13px;
-  border-radius: 9999px;
+  border-radius: 0;
   background-color: #fff;
   box-shadow: 0 1px 2px #0003;
   transition: transform 120ms ease;
@@ -1130,9 +1130,6 @@ button.jobs-strip-cell:hover {
   transform: translateX(-50%);
 }
 
-.orch-gantt-mark:first-child {
-  transform: none;
-}
 
 .orch-gantt-mark-now {
   color: var(--color-primary);
@@ -1185,10 +1182,99 @@ button.jobs-strip-cell:hover {
   background-color: var(--jobs-cancelled);
 }
 
+/* Runs: one line a row; a long value is cut (its whole text on hover, the column widened by
+   dragging its header's edge). */
+.runs-table {
+  table-layout: fixed;
+}
+
+.runs-table th {
+  overflow: hidden;
+  resize: horizontal;
+  min-width: 70px;
+}
+
 .runs-table td {
+  overflow: hidden;
+  max-width: 0;
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.runs-table .jobs-name-title {
-  white-space: normal;
+.runs-table .runs-cell-text {
+  display: block;
+  overflow: hidden;
+  max-width: 100%;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Runs: which runs on the left, the frame on the right (back, Now, forward, width). */
+.orch-frame-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.orch-frame-controls {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+/* The timeline as a grid: a rule above and below each orchestration's row, and one at each edge
+   of each time slot (the marks, and the frame's two ends). */
+.orch-gantt-row {
+  align-items: stretch;
+  min-height: 28px;
+  border-bottom: 1px solid var(--border-hex);
+}
+
+.orch-gantt-axis + .orch-gantt-row,
+.orch-gantt-axis + .orch-gantt-empty + .orch-gantt-row {
+  border-top: 1px solid var(--border-hex);
+}
+
+.orch-gantt-row .orch-gantt-label {
+  align-self: center;
+}
+
+.orch-gantt-row .orch-gantt-track {
+  height: auto;
+  min-height: 27px;
+  border-right: 1px solid var(--border-hex);
+  border-left: 1px solid var(--border-hex);
+}
+
+.orch-gantt-row .orch-gantt-bar,
+.orch-gantt-row .orch-gantt-tick {
+  top: 50%;
+  transform: translateY(-50%);
+}
+
+/* A type's icon before a name (timeline, up next): the table's, smaller. */
+.orch-kind-icon {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border: 1px solid color-mix(in srgb, var(--workspace-accent, var(--color-primary)) 45%, transparent);
+  color: var(--workspace-accent, var(--color-primary));
+  background-color: color-mix(in srgb, var(--workspace-accent, var(--color-primary)) 10%, transparent);
+}
+
+.orch-gantt-label,
+.orch-list li {
+  min-width: 0;
+}
+
+.orch-gantt-label > .orch-gantt-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }

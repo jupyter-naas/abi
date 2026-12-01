@@ -1,6 +1,17 @@
 import { describe, expect, it } from 'vitest';
 import { job, run } from './jobs-fixtures';
-import { ganttAxis, ganttBar, ganttRows, parseGanttWindow, runsSince } from './jobs-gantt-model';
+import {
+  emptyRunsCache,
+  frameAnchor,
+  frameSpan,
+  ganttAxis,
+  ganttBar,
+  ganttRows,
+  mergeRuns,
+  parseGanttWindow,
+  readBackTo,
+  runsWithin,
+} from './jobs-gantt-model';
 
 const NOW = Date.parse('2026-10-02T12:00:00Z');
 const at = (iso: string) => ({ started_at: iso, fired_at: iso });
@@ -11,7 +22,14 @@ describe('the Overview timeline', () => {
     expect(axis.start).toBe(NOW - 24 * 3_600_000);
     expect(axis.end).toBe(NOW + 6 * 3_600_000);
     expect(axis.now).toBeCloseTo(80);
-    expect(axis.marks).toHaveLength(6);
+    // Marks on full hours only, every 4 h over a day; one moved back a frame, too.
+    expect(axis.marks.length).toBeGreaterThanOrEqual(7);
+    for (const anchor of [NOW, NOW - 90 * 60_000 - 17_000]) {
+      for (const mark of ganttAxis(24, NOW, 6, anchor).marks) {
+        expect(new Date(mark.at).getMinutes()).toBe(0);
+        expect(new Date(mark.at).getHours() % 4).toBe(0);
+      }
+    }
     expect([parseGanttWindow('6'), parseGanttWindow('7'), parseGanttWindow(null)]).toEqual(['6', '24', '24']);
   });
 
@@ -42,9 +60,42 @@ describe('the Overview timeline', () => {
     expect(rows[2].next).not.toBeNull();
   });
 
-  it('keeps the runs of the window, read from the newest', () => {
-    const since = NOW - 3_600_000;
-    const kept = runsSince([run(at('2026-10-02T11:30:00Z')), run(at('2026-10-01T00:00:00Z'))], since);
-    expect(kept).toHaveLength(1);
+  it('keeps the runs of the frame, each once', () => {
+    const start = NOW - 3_600_000;
+    const recent = run({ key: 'a/x:1', ...at('2026-10-02T11:30:00Z'), finished_at: '2026-10-02T11:31:00Z' });
+    const old = run({ key: 'a/x:2', ...at('2026-10-01T00:00:00Z'), finished_at: '2026-10-01T00:01:00Z' });
+    expect(runsWithin([recent, old, recent], start, NOW).map((r) => r.key)).toEqual(['a/x:1']);
+  });
+
+  it('moves the frame back a window at a time, never past now', () => {
+    expect(frameAnchor(6, 0, NOW)).toBe(NOW);
+    expect(frameAnchor(6, 2, NOW)).toBe(NOW - 12 * 3_600_000);
+    expect(frameAnchor(6, -1, NOW)).toBe(NOW);
+    expect(frameSpan(4, 1, NOW)).toEqual({ start: NOW - 8 * 3_600_000, end: NOW - 3 * 3_600_000 });
+    // A frame moved back leaves now off its axis.
+    expect(ganttAxis(1, NOW, 6, frameAnchor(1, 3, NOW)).now).toBeGreaterThan(100);
+  });
+});
+
+describe('the runs cache', () => {
+  const span = { start: NOW - 24 * 3_600_000, end: NOW };
+  const done = (key: string, iso: string) => run({ key, ...at(iso), status: 'SUCCEEDED', finished_at: iso });
+
+  it('reads the whole frame first, then only back to the oldest run in progress', () => {
+    const cache = emptyRunsCache('');
+    expect(readBackTo(cache, span, NOW)).toBe(span.start);
+    const pending = run({ key: 'a/x:2', ...at('2026-10-02T10:00:00Z'), status: 'RUNNING', finished_at: null });
+    const read = mergeRuns(cache, [done('a/x:1', '2026-10-02T11:00:00Z'), pending], span.start);
+    expect(readBackTo(read, span, NOW)).toBe(Date.parse('2026-10-02T10:00:00Z') - 60_000);
+    const settled = mergeRuns(read, [{ ...pending, status: 'SUCCEEDED', finished_at: '2026-10-02T10:05:00Z' }], NOW);
+    expect(settled.runs.size).toBe(2);
+    expect(readBackTo(settled, span, NOW)).toBe(Date.parse('2026-10-02T11:00:00Z') - 60_000);
+  });
+
+  it('does not read a past frame it already holds', () => {
+    const past = { start: NOW - 48 * 3_600_000, end: NOW - 24 * 3_600_000 };
+    const cache = mergeRuns(emptyRunsCache(''), [done('a/x:1', '2026-10-01T00:00:00Z')], past.start);
+    expect(readBackTo(cache, past, NOW)).toBeNull();
+    expect(readBackTo(cache, { start: past.start - 3_600_000, end: past.end }, NOW)).toBe(past.start - 3_600_000);
   });
 });

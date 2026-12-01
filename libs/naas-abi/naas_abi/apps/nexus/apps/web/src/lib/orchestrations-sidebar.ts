@@ -30,7 +30,7 @@ export function parseOrchestrationsLayout(value: string | null | undefined): Orc
 }
 
 /** The tab a workspace's Orchestrations opens on, left out of its URL. */
-const DEFAULT_VIEW: JobsView = 'overview';
+const DEFAULT_VIEW: JobsView = 'jobs';
 
 /** The pickers a URL holds (the page's own reading of it). */
 export function facetsOf(search: string): JobFacets {

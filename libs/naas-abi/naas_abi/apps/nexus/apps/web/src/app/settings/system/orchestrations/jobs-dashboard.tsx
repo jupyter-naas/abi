@@ -1,16 +1,16 @@
 'use client';
 
 /**
- * The Overview tab of a workspace's Orchestrations: what runs now, what fails, how the runs go,
- * what runs next; then the timeline (`timeline`) and the next ticks. It reads what the page
- * shows (the sidebar's pickers applied).
+ * A workspace's Orchestrations at a glance: the figures above its table (`JobsKpis`), and what
+ * runs next under the Runs tab's timeline (`JobsUpNext`). Both read what the page shows (the
+ * sidebar's pickers applied).
  */
-import type { ReactNode } from 'react';
 import { AlertTriangle, Activity, CalendarClock, CheckCircle2 } from 'lucide-react';
 import { KpiCard } from '@/components/ui/kpi-card';
 import { useNow } from '../data/data-ui';
-import { FAILED, formatMs, health, moduleLabel, triggerClass } from './jobs-model';
+import { FAILED, formatMs, health, triggerClass } from './jobs-model';
 import type { JobFailures, JobView } from './jobs-types';
+import { KindIcon } from './jobs-table';
 import { Countdown } from './jobs-ui';
 
 const UP_NEXT = 5;
@@ -50,74 +50,74 @@ export function dashboardFigures(jobs: JobView[]): DashboardFigures {
   };
 }
 
-export function JobsDashboard({
+/** The figures, above the Orchestrations table: running, failing, success rate, next run. */
+export function JobsKpis({
   jobs,
   failures,
-  onOpenJob,
   onShowFailures,
-  timeline,
 }: {
   jobs: JobView[];
   failures: JobFailures | null;
-  onOpenJob: (job: JobView) => void;
   onShowFailures: () => void;
-  /** The timeline, between the figures and the next ticks. */
-  timeline?: ReactNode;
 }) {
   const now = useNow(30_000);
   const f = dashboardFigures(jobs);
   const unseen = failures?.count ?? 0;
   return (
-    <section className="orch-dashboard" aria-label="Dashboard">
-      <div className="orch-kpis">
-        <KpiCard label="Running now" value={f.running} icon={Activity} hint={f.queued ? `${f.queued} queued` : 'Nothing queued'} />
-        <KpiCard
-          label="Failing"
-          value={f.failing.length}
-          icon={AlertTriangle}
-          hint={
-            unseen ? (
-              <button type="button" className="data-text-button" onClick={onShowFailures}>
-                {unseen}
-                {failures?.more ? '+' : ''} failed runs not seen
-              </button>
-            ) : (
-              'Last run failed'
-            )
-          }
-        />
-        <KpiCard
-          label="Success rate"
-          value={f.rate === null ? '—' : `${Math.round(f.rate * 100)}%`}
-          icon={CheckCircle2}
-          hint={f.finished ? `Over the last ${f.finished} finished runs` : 'No finished run yet'}
-        />
-        <KpiCard
-          label="Next run"
-          value={untilText(f.next?.next_at ?? null, now)}
-          icon={CalendarClock}
-          hint={f.next ? f.next.name : 'Nothing scheduled'}
-        />
-      </div>
-      {timeline}
-      {f.upNext.length > 0 && (
-        <div className="orch-list" data-up-next="">
-          <h3 className="job-card-title">Up next</h3>
-          <ul>
-            {f.upNext.map((job) => (
-              <li key={job.key}>
-                <button type="button" className="orch-list-name" onClick={() => onOpenJob(job)}>
-                  {job.name}
-                </button>
-                <span className="data-muted">{job.triggers[0]?.summary}</span>
-                <span className="orch-list-end">
-                  <Countdown iso={job.next_at} />
-                </span>
-              </li>
-            ))}
-          </ul>
-        </div>
-      )}
+    <section className="orch-kpis" aria-label="Figures">
+      <KpiCard label="Running now" value={f.running} icon={Activity} hint={f.queued ? `${f.queued} queued` : 'Nothing queued'} />
+      <KpiCard
+        label="Failing"
+        value={f.failing.length}
+        icon={AlertTriangle}
+        hint={
+          unseen ? (
+            <button type="button" className="data-text-button" onClick={onShowFailures}>
+              {unseen}
+              {failures?.more ? '+' : ''} failed runs not seen
+            </button>
+          ) : (
+            'Last run failed'
+          )
+        }
+      />
+      <KpiCard
+        label="Success rate"
+        value={f.rate === null ? '—' : `${Math.round(f.rate * 100)}%`}
+        icon={CheckCircle2}
+        hint={f.finished ? `Over the last ${f.finished} finished runs` : 'No finished run yet'}
+      />
+      <KpiCard
+        label="Next run"
+        value={untilText(f.next?.next_at ?? null, now)}
+        icon={CalendarClock}
+        hint={f.next ? f.next.name : 'Nothing scheduled'}
+      />
     </section>
+  );
+}
+
+/** What runs next, under the timeline of the Runs tab. */
+export function JobsUpNext({ jobs, onOpenJob }: { jobs: JobView[]; onOpenJob: (job: JobView) => void }) {
+  const { upNext } = dashboardFigures(jobs);
+  if (!upNext.length) return null;
+  return (
+    <div className="orch-list" data-up-next="">
+      <h3 className="job-card-title">Up next</h3>
+      <ul>
+        {upNext.map((job) => (
+          <li key={job.key}>
+            <KindIcon job={job} />
+            <button type="button" className="orch-list-name" onClick={() => onOpenJob(job)}>
+              {job.name}
+            </button>
+            <span className="data-muted">{job.triggers[0]?.summary}</span>
+            <span className="orch-list-end">
+              <Countdown iso={job.next_at} />
+            </span>
+          </li>
+        ))}
+      </ul>
+    </div>
   );
 }

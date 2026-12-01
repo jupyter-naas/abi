@@ -114,6 +114,13 @@ export const isWorkflow = (job: Pick<JobView, 'kind'>) => job.kind === 'workflow
 /** What an orchestration is: a plain job, a workflow, or a pipeline (a workflow named `pipeline.<slug>`). */
 export type JobKind = 'job' | 'workflow' | 'pipeline';
 
+/** What the Kind column and a job's page say of it: a plain job is an "orchestration". */
+export const KIND_LABELS: Record<JobKind, string> = {
+  job: 'orchestration',
+  workflow: 'workflow',
+  pipeline: 'pipeline',
+};
+
 export function jobKind(job: Pick<JobView, 'kind' | 'name'>): JobKind {
   if (!isWorkflow(job)) return 'job';
   return job.name.startsWith('pipeline.') ? 'pipeline' : 'workflow';
@@ -191,9 +198,9 @@ export function moduleLabel(moduleId: string): string {
   return parts[parts.length - 1] || moduleId;
 }
 
-/** The page's tabs: Overview (a workspace's landing), Orchestrations, Runs. */
-export type JobsView = 'overview' | 'jobs' | 'runs';
-const VIEWS: readonly JobsView[] = ['overview', 'jobs', 'runs'];
+/** The page's tabs: Orchestrations, Runs. An old link's `view=overview` opens Orchestrations. */
+export type JobsView = 'jobs' | 'runs';
+const VIEWS: readonly JobsView[] = ['jobs', 'runs'];
 
 export interface JobsLocation extends JobFacets {
   view: JobsView;
