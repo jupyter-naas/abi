@@ -882,6 +882,29 @@ def test_the_websocket_listener_is_served_by_the_edge_and_on_no_host_port(
         assert "@api_routes path /api/*" in api
 
 
+@pytest.mark.parametrize("nats", [True, False])
+def test_the_static_users_log_in_on_the_client_port_only(
+    tmp_path: Path, nats: bool
+) -> None:
+    """engine, auth and sys skip the auth callout, whose listener rule keeps
+    every other key but a machine's off the WebSocket listener: nats.conf
+    keeps them off it."""
+    setup_local_deploy(str(tmp_path), base_domain="localhost", nats=nats)
+    repo_root = Path(__file__).resolve().parents[5]
+
+    for root in (repo_root, tmp_path):
+        conf = (root / ".deploy/docker/nats/nats.conf").read_text(encoding="utf-8")
+        users = re.findall(r"^\s*\{ user: (\w+), .*\}\s*$", conf, re.MULTILINE)
+        assert sorted(users) == sorted(NATS_USERS)
+        for user in NATS_USERS:
+            (line,) = [
+                found
+                for found in conf.splitlines()
+                if found.strip().startswith(f"{{ user: {user},")
+            ]
+            assert 'allowed_connection_types: ["STANDARD"]' in line, line
+
+
 def test_a_classic_stack_serves_no_broker_websocket(tmp_path: Path) -> None:
     setup_local_deploy(str(tmp_path), base_domain="localhost", nats=False)
     caddyfile = (tmp_path / ".deploy/docker/Caddyfile").read_text(encoding="utf-8")

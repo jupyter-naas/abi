@@ -1,9 +1,10 @@
 """Enrolled machines over the broker's TLS WebSocket listener.
 
-A real ``nats-server`` with ``auth_callout`` and a ``websocket`` listener with
-TLS (a certificate made here stands for the deployment's edge, which ends TLS
-in front of a ``no_tls`` listener), the engine's responder, connection warden
-and IAM in this process, and clients logging in through the SDK transport.
+A real ``nats-server`` on ABI's own ``.deploy/docker/nats/nats.conf`` (its
+static users, its auth callout, its ``websocket`` listener), with TLS on the
+listener: a certificate made here stands for the deployment's edge, which ends
+TLS in front of the ``no_tls`` listener. The engine's responder, connection
+warden and IAM run in this process; clients log in through the SDK transport.
 """
 
 from __future__ import annotations
@@ -19,6 +20,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import nats
+import nats.aio.client
 import pytest
 from naas_abi_core.engine.call_context import as_service_account
 from naas_abi_core.engine.nats_auth_callout import AuthCallout
@@ -44,6 +46,11 @@ pytestmark = pytest.mark.skipif(
 
 # A kernel service subject: a machine holds no grant to it.
 SECRET_GET = "abi.svc.secret.v1.get"
+# The broker configuration the deployments ship (``abi deploy local`` renders
+# the same text).
+NATS_CONF = Path(__file__).resolve().parents[4] / ".deploy/docker/nats/nats.conf"
+MONITORING_LINE = 'http: "nats-monitor:8222"\n'
+LISTENER = "  port: 8080\n  no_tls: true\n"
 # How long a revoked machine may stay connected: the warden reads the store's
 # revision every 2 s (its default), as for any change another process makes.
 CUT_OFF_SECONDS = 6.0
@@ -144,31 +151,29 @@ def _certificates(directory: Path) -> tuple[Path, Path, Path]:
 
 
 @pytest.fixture
-def stack(tmp_path):
+def stack(tmp_path, monkeypatch):
     """The broker of a deployment, with its listener for enrolled machines."""
-    engine_pw, auth_pw = secrets.token_urlsafe(16), secrets.token_urlsafe(16)
-    sys_pw = secrets.token_urlsafe(16)
+    # As `abi deploy` makes them (admin_credentials.generate_nats_password):
+    # nats.conf reads $VAR as a config value, which must not start with a
+    # digit or "-".
+    engine_pw, auth_pw, sys_pw = (f"nats-{secrets.token_urlsafe(16)}" for _ in range(3))
     issuer = KeyPair.create()
     ca_file, cert_file, key_file = _certificates(tmp_path)
     ws_port = _free_port()
-    config = (
-        "authorization {\n  users = [\n"
-        f'    {{ user: engine, password: "{engine_pw}", permissions: '
-        '{ publish: { deny: ["$SYS.>"] }, subscribe: { deny: ["$SYS.>"] } } }\n'
-        f'    {{ user: auth, password: "{auth_pw}", permissions: '
-        '{ subscribe: "$SYS.REQ.USER.AUTH", allow_responses: true } }\n'
-        "  ]\n"
-        f"  auth_callout {{ issuer: {issuer.public_key}, auth_users: [engine, auth, sys] }}\n"
-        "}\n"
-        f'accounts {{ SYS: {{ users: [ {{ user: sys, password: "{sys_pw}" }} ] }} }}\n'
-        "system_account: SYS\n"
-        "websocket {\n"
-        "  host: 127.0.0.1\n"
-        f"  port: {ws_port}\n"
-        f'  tls {{ cert_file: "{cert_file}", key_file: "{key_file}" }}\n'
-        '  handshake_timeout: "5s"\n'
-        "}\n"
+    shipped = NATS_CONF.read_text(encoding="utf-8")
+    assert MONITORING_LINE in shipped and LISTENER in shipped
+    # As shipped, but for the monitoring address (a compose network alias) and
+    # the edge's TLS, which the listener holds itself here.
+    config = shipped.replace(MONITORING_LINE, "").replace(
+        LISTENER,
+        f"  host: 127.0.0.1\n  port: {ws_port}\n"
+        f'  tls {{ cert_file: "{cert_file}", key_file: "{key_file}" }}\n',
     )
+    # nats.conf reads them from the environment (nats-server inherits it).
+    monkeypatch.setenv("NATS_ENGINE_PASSWORD", engine_pw)
+    monkeypatch.setenv("NATS_AUTH_PASSWORD", auth_pw)
+    monkeypatch.setenv("NATS_SYSTEM_PASSWORD", sys_pw)
+    monkeypatch.setenv("NATS_AUTH_CALLOUT_ISSUER", issuer.public_key)
     with native_nats_server(tmp_path, config=config) as url:
         deadline = time.monotonic() + 5
         while True:  # the WebSocket listener starts with the client port
@@ -189,6 +194,7 @@ def stack(tmp_path):
             "engine": f"nats://engine:{engine_pw}@{host}",
             "auth": f"nats://auth:{auth_pw}@{host}",
             "sys": f"nats://sys:{sys_pw}@{host}",
+            "passwords": {"engine": engine_pw, "auth": auth_pw, "sys": sys_pw},
             "issuer": issuer,
             "iam": iam,
             "store": store,
@@ -400,3 +406,36 @@ def test_a_machine_also_logs_in_on_the_client_port(stack):
             await transport.close()
 
     run(stack, scenario)
+
+
+@pytest.mark.parametrize("user", ["engine", "auth", "sys"])
+def test_the_static_users_log_in_on_the_client_port_only(stack, user):
+    """They skip the callout, so its listener rule cannot hold them: nats.conf
+    keeps them off the WebSocket listener (allowed_connection_types)."""
+    password = stack["passwords"][user]
+
+    async def scenario():
+        refused = nats.aio.client.Client()
+        try:
+            with pytest.raises(Exception, match="(?i)authorization"):
+                await refused.connect(
+                    stack["wss"],
+                    user=user,
+                    password=password,
+                    tls=stack["tls"],
+                    allow_reconnect=False,
+                    max_reconnect_attempts=0,
+                    connect_timeout=2,
+                )
+        finally:
+            await refused.close()  # its aiohttp session too
+        nc = await nats.connect(
+            stack["url"],
+            user=user,
+            password=password,
+            allow_reconnect=False,
+            connect_timeout=2,
+        )
+        await nc.close()
+
+    asyncio.run(scenario())

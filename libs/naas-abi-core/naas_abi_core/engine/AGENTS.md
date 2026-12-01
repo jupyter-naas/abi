@@ -206,7 +206,10 @@ login, and `auth`, the callout responder's. There is no shared `abi` or `module`
   to the broker's `websocket` listener (`no_tls`, on the stack's network only, never published
   on the host; `nats.conf` says why). `abi dev up` has no listener. NATS-native TLS (`websocket { tls { ... } }`) is an
   option for Kubernetes or bare installs, not a default. The `abi deploy dokploy` render has
-  no listener. **The listener rule:** the callout reads `client_info.type` from the request;
+  no listener. **Static users stay off it:** `engine`, `auth` and `sys` skip the callout, so
+  `nats.conf` gives each `allowed_connection_types: ["STANDARD"]`: they log in on the client
+  port only, and their passwords are of no use on the listener. The engine, its callout
+  responder and its warden connect at `nats://nats:4222`. **The listener rule:** the callout reads `client_info.type` from the request;
   a `websocket` connection is admitted for a `machine/` account only, and every other key is
   refused there (logged with the account and the connection type, never the key), so a
   leaked module key is of no use from the internet. The client port (`nats`) admits every
