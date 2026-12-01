@@ -32,29 +32,38 @@ import {
   triggerClass,
 } from './jobs-model';
 import type { JobView, RunSummary } from './jobs-types';
-import { Countdown, RunStatus, RunStrip } from './jobs-ui';
+import { RunStrip } from './jobs-ui';
+import { useTimeZone } from './time-zone';
 
-export type JobColumn = 'name' | 'module' | 'kind' | 'type' | 'recent' | 'last' | 'status';
+export type JobColumn = 'name' | 'module' | 'kind' | 'type' | 'recent' | 'last' | 'next' | 'status';
 
+// Module and Status are not columns (the search still finds a module; Stop says it runs).
 export const JOB_COLUMNS: SettingsColumn<JobColumn>[] = [
   { id: 'name', label: 'Orchestration' },
-  { id: 'module', label: 'Module' },
   { id: 'kind', label: 'Kind' },
-  { id: 'type', label: 'Type' },
+  { id: 'type', label: 'Schedules/Sensors' },
   { id: 'recent', label: 'Recent runs', sortable: false, className: 'jobs-th-plain' },
   { id: 'last', label: 'Last run' },
-  { id: 'status', label: 'Status' },
+  { id: 'next', label: 'Next run' },
 ];
 
 /** "Dec 1, 13:20": a date and time short enough for a table cell (the full one on hover). */
-export function shortTime(at: number): string {
+export function shortTime(at: number, timeZone?: string): string {
   return new Date(at).toLocaleString(undefined, {
     month: 'short',
     day: 'numeric',
     hour: '2-digit',
     minute: '2-digit',
     hour12: false,
+    timeZone,
   });
+}
+
+/** When an automation ticks next, in ms; null for any other job, or a paused one. */
+export function nextRunAt(job: JobView): number | null {
+  if (triggerClass(job) !== 'automation' || job.paused || !job.next_at) return null;
+  const at = Date.parse(job.next_at);
+  return Number.isNaN(at) ? null : at;
 }
 
 /** When its last run started (or fired, queued), in ms; null when it never ran. */
@@ -80,9 +89,14 @@ export function jobCellValues(job: JobView, column: JobColumn): string[] {
     case 'kind':
       return [KIND_LABELS[jobKind(job)]];
     case 'type':
-      return [TYPE_LABELS[triggerClass(job)]];
+      // Each schedule (cron, every) and sensor (event) it has, filtered one by one.
+      return job.triggers.length ? job.triggers.map((t) => t.summary) : ['None'];
     case 'status':
       return [jobState(job)];
+    case 'next': {
+      const at = nextRunAt(job);
+      return [at === null ? 'None' : new Date(at).toLocaleDateString()];
+    }
     case 'last': {
       // Filtered by day (the cell shows the time too).
       const at = lastRunAt(job);
@@ -100,6 +114,8 @@ function jobSortValue(job: JobView, column: JobColumn): string | number {
   if (column === 'status') return attentionValue(job);
   // Never run sorts as the oldest.
   if (column === 'last') return lastRunAt(job) ?? 0;
+  // None ticking sorts after every tick.
+  if (column === 'next') return nextRunAt(job) ?? Number.MAX_SAFE_INTEGER;
   return jobCellValues(job, column).join(', ');
 }
 
@@ -118,49 +134,39 @@ export function useJobsTable(jobs: JobView[]): SettingsTable<JobView, JobColumn>
 
 export const JOB_EXPORT_HEADERS = ['Orchestration', 'Module', 'Kind', 'Type', 'Schedule', 'Next run', 'Status', 'Last run', 'Last run status'];
 
-export function jobExportRow(job: JobView): string[] {
+export function jobExportRow(job: JobView, tz?: string): string[] {
   return [
     job.name,
     job.module_id,
     KIND_LABELS[jobKind(job)],
     TYPE_LABELS[triggerClass(job)],
     job.triggers.map((t) => t.summary).join('; '),
-    job.next_at ? absoluteTime(job.next_at) : '',
+    job.next_at ? absoluteTime(job.next_at, tz) : '',
     jobState(job),
-    job.last_run ? absoluteTime(job.last_run.started_at ?? job.last_run.fired_at) : '',
+    job.last_run ? absoluteTime(job.last_run.started_at ?? job.last_run.fired_at, tz) : '',
     job.last_run ? statusLabel(job.last_run.status) : '',
   ];
 }
 
-function TypeCell({ job }: { job: JobView }) {
-  const type = triggerClass(job);
-  const [first, ...rest] = job.triggers;
+/** What starts it on its own: its schedules ("Every 2 minutes", "Cron 0 0 11,23 * * *") and
+ *  sensors (an event it listens to), one a line; none (started by hand or by another job): —.
+ *  The whole of each (its spec, its time zone) on hover. */
+function TriggersCell({ job }: { job: JobView }) {
+  if (!job.triggers.length) return <span className="data-muted">—</span>;
+  const shown = job.triggers.slice(0, 2);
+  const more = job.triggers.length - shown.length;
   return (
-    <span className="jobs-schedule">
-      <span className="jobs-schedule-summary">{TYPE_LABELS[type]}</span>
-      {first && (
-        <span className="jobs-schedule-detail data-muted" title={first.spec}>
-          {first.summary}
-          {rest.length > 0 && ` +${rest.length}`}
-          {type === 'automation' && job.next_at && (
-            <>
-              {' · '}
-              <Countdown iso={job.next_at} />
-            </>
-          )}
+    <span className="jobs-schedule" data-triggers="">
+      {shown.map((t, i) => (
+        <span
+          key={`${t.kind}-${i}`}
+          className={i === 0 ? 'jobs-schedule-summary' : 'jobs-schedule-detail data-muted'}
+          title={[t.spec, t.time_zone].filter(Boolean).join(' · ')}
+        >
+          {t.summary}
+          {i === shown.length - 1 && more > 0 && <span className="data-muted"> +{more}</span>}
         </span>
-      )}
-    </span>
-  );
-}
-
-function StatusCell({ job }: { job: JobView }) {
-  // Idle says nothing: the cell stays empty.
-  return (
-    <span className="jobs-now">
-      {job.running > 0 && <Badge variant="info">{job.running} running</Badge>}
-      {(job.queued ?? 0) > 0 && <Badge variant="warning">{job.queued} queued</Badge>}
-      {job.running === 0 && job.last_run && FAILED.includes(job.last_run.status) && <RunStatus status={job.last_run.status} />}
+      ))}
     </span>
   );
 }
@@ -242,6 +248,7 @@ export function JobsTable({
   /** Stop its run in progress (Run turns into Stop while it runs). */
   onStop?: (run: RunSummary) => void;
 }) {
+  const tz = useTimeZone();
   if (!total) {
     return (
       <EmptyState
@@ -270,7 +277,7 @@ export function JobsTable({
             {table.shown.length === 0 && <SettingsTableNoMatch colSpan={JOB_COLUMNS.length + 2} noun="orchestrations" />}
             {table.paged.pageRows.map((job) => (
               <tr key={job.key} data-job={job.key} className="jobs-row group" onClick={() => onSelect(job)}>
-                <td>
+                <td className="jobs-name-cell">
                   <span className="jobs-name">
                     <span className="jobs-name-icon" aria-hidden="true">
                       <JobIcon job={job} />
@@ -292,9 +299,6 @@ export function JobsTable({
                     </span>
                   </span>
                 </td>
-                <td className="text-muted-foreground" title={job.module_id}>
-                  {moduleLabel(job.module_id)}
-                </td>
                 <td>
                   <span className="flex flex-wrap items-center gap-1">
                     <Badge>{KIND_LABELS[jobKind(job)]}</Badge>
@@ -306,20 +310,20 @@ export function JobsTable({
                   </span>
                 </td>
                 <td>
-                  <TypeCell job={job} />
+                  <TriggersCell job={job} />
                 </td>
                 <td>
                   <RunStrip runs={job.recent} slots={10} onOpen={onOpenRun} />
                 </td>
-                <td className="jobs-last-run" title={lastRunAt(job) === null ? undefined : absoluteTime(job.last_run?.started_at ?? job.last_run?.fired_at)}>
+                <td className="jobs-last-run" title={lastRunAt(job) === null ? undefined : absoluteTime(job.last_run?.started_at ?? job.last_run?.fired_at, tz)}>
                   {lastRunAt(job) === null ? (
                     <span className="data-muted">Never</span>
                   ) : (
-                    shortTime(lastRunAt(job)!)
+                    shortTime(lastRunAt(job)!, tz)
                   )}
                 </td>
-                <td>
-                  <StatusCell job={job} />
+                <td className="jobs-last-run" data-next-run="" title={nextRunAt(job) === null ? undefined : absoluteTime(job.next_at, tz)}>
+                  {nextRunAt(job) === null ? '' : shortTime(nextRunAt(job)!, tz)}
                 </td>
                 <td onClick={(event) => event.stopPropagation()}>
                   {triggerClass(job) === 'automation' ? (

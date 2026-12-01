@@ -10,6 +10,7 @@ import { INGEST_SCHEMA, job, run, step, workflowJob } from './jobs-fixtures';
 import type { Failure } from '../data/data-api';
 import type { JobsOverview, JobView, RunDetail, RunStep, RunSummary } from './jobs-types';
 import { JobsTab } from './jobs';
+import { nextRunAt } from './jobs-table';
 
 // Toasts go to the app's one stack (ui/toast): the test checks what was announced.
 const toast = vi.hoisted(() => Object.assign(vi.fn(), { success: vi.fn(), error: vi.fn() }));
@@ -146,7 +147,20 @@ describe('JobsTab', () => {
     expect(heads).toContain('Last run');
     expect(text()).toContain('Every day at 06:00 UTC');
     expect(text()).toContain('Every 10 minutes');
-    expect(q('[data-job="ops.billing/sync"]')?.textContent).toContain('Failed');
+    // No Module nor Status column; its failed run shows in its recent runs.
+    const columns = [...document.querySelectorAll('table[aria-label="Orchestrations"] thead th')].map((th) => th.textContent);
+    expect(columns).not.toContain('Module');
+    expect(columns).not.toContain('Status');
+    // Schedules/Sensors: what starts it on its own, in words (its spec on hover).
+    expect(columns).toContain('Schedules/Sensors');
+    expect(columns).not.toContain('Type');
+    expect(q('[data-job="ops.reports/digest"] [data-triggers]')?.textContent).toBe('Every 10 minutes');
+    // Next run: an automation's next tick, as a date and time.
+    expect(columns).toContain('Next run');
+    expect(q('[data-job="ops.reports/digest"] [data-next-run]')?.textContent).toMatch(/\d{2}:\d{2}/);
+    expect(q('[data-job="ops.billing/sync"] .jobs-strip-failed')).not.toBeNull();
+    // The Type says how it starts, without a countdown.
+    expect(q('[data-job="ops.billing/sync"]')?.textContent).not.toMatch(/\bin \d|due now/);
     // Idle says nothing.
     expect(q('[data-job="ops.reports/digest"]')?.textContent).not.toContain('idle');
   });
@@ -372,6 +386,13 @@ describe('JobsTab', () => {
     expect(q('select[aria-label="Status"]')).toBeNull();
     const heads = [...document.querySelectorAll('table[aria-label="Runs"] thead th')].map((th) => th.textContent);
     expect(heads[heads.length - 1]).toBe('Status');
+    // No Module nor Run id; the trigger is the run's Type, in words; Started a date and time.
+    expect(heads).toEqual(['Orchestration', 'Type', 'Started', 'Duration', 'Attempt', 'Status']);
+    // The title's badge counts the rows the table shows.
+    expect(q('h2')?.parentElement?.textContent).toContain('2 runs');
+    const row = q('[data-run="ops.billing/sync:4"]') as HTMLElement;
+    expect(row.querySelector('td:nth-child(2) svg')).toBeNull();
+    expect(row.querySelector('.runs-when')?.textContent).toMatch(/\d{2}:\d{2}/);
     // Title, subtitle, search and table alone: the frame's bar and timeline are the Overview's.
     expect(q('[role="toolbar"][aria-label="Runs frame"]')).toBeNull();
     expect(q('[aria-label="Timeline"]')).toBeNull();
@@ -474,11 +495,16 @@ describe('JobsTab workflows', () => {
     const { api } = flowsApi({ jobs: [job(), workflowJob(), workflowJob({ key: 'ops.flows/pipeline.sales', name: 'pipeline.sales' })] });
     await open(api);
 
-    const kind = (key: string) => q(`[data-job="${key}"] td:nth-child(3) span span`);
+    // Orchestration, Kind, Type...: Module and Status are not columns.
+    const kind = (key: string) => q(`[data-job="${key}"] td:nth-child(2) span span`);
     expect(kind('ops.flows/ingest')?.textContent).toBe('workflow');
     expect(badgeVariant(kind('ops.flows/ingest'))).toBe('neutral');
     expect(kind('ops.flows/pipeline.sales')?.textContent).toBe('pipeline');
     expect(kind('ops.reports/digest')?.textContent).toBe('orchestration');
+    // A job started by hand, or a paused automation, never ticks: its Next run is empty.
+    expect(nextRunAt(job({ triggers: [] }))).toBeNull();
+    expect(nextRunAt(job({ paused: true }))).toBeNull();
+    expect(nextRunAt(job())).not.toBeNull();
   });
 
   it('launches a workflow from a form made of its input schema', async () => {

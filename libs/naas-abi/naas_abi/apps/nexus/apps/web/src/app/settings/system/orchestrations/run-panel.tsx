@@ -19,6 +19,7 @@ import { formatMs, isActive, moduleLabel, startDelay, truncatedResult, type Trun
 import type { RunDetail, RunSummary } from './jobs-types';
 import { StepTimeline } from './run-steps';
 import { RunDuration, RunStatus, TriggerTag } from './jobs-ui';
+import { useTimeZone } from './time-zone';
 
 type Tab = 'steps' | 'logs' | 'payload' | 'result' | 'trace';
 
@@ -29,6 +30,7 @@ function isEmpty(value: unknown): boolean {
 }
 
 function Timeline({ run }: { run: RunSummary }) {
+  const tz = useTimeZone();
   const delay = startDelay(run);
   const live = isActive(run.status);
   return (
@@ -42,7 +44,7 @@ function Timeline({ run }: { run: RunSummary }) {
           <p className="run-step-meta">
             {run.fired_at ? (
               <>
-                {absoluteTime(run.fired_at)} · <RelativeTime iso={run.fired_at} />
+                {absoluteTime(run.fired_at, tz)} · <RelativeTime iso={run.fired_at} />
               </>
             ) : (
               'Time not recorded'
@@ -62,7 +64,7 @@ function Timeline({ run }: { run: RunSummary }) {
             Started{run.attempt > 1 ? ` · attempt ${run.attempt} of ${run.max_attempts}` : ''}
           </p>
           <p className="run-step-meta">
-            {run.started_at ? absoluteTime(run.started_at) : 'Waiting for a host'}
+            {run.started_at ? absoluteTime(run.started_at, tz) : 'Waiting for a host'}
             {delay !== null && <> · waited {formatMs(delay)}</>}
             {run.instance && (
               <span className="data-mono run-step-scheduler" title={run.instance}>
@@ -79,7 +81,7 @@ function Timeline({ run }: { run: RunSummary }) {
             {live ? 'Running for ' : 'Finished · '}
             <RunDuration run={run} />
           </p>
-          <p className="run-step-meta">{run.finished_at ? absoluteTime(run.finished_at) : live ? 'Still running' : '—'}</p>
+          <p className="run-step-meta">{run.finished_at ? absoluteTime(run.finished_at, tz) : live ? 'Still running' : '—'}</p>
         </div>
       </li>
     </ol>

@@ -10,6 +10,7 @@ import { useNow } from '../data/data-ui';
 import { formatMs, isActive, stepBars } from './jobs-model';
 import type { RunSummary, WorkflowDetail } from './jobs-types';
 import { RunStatus } from './jobs-ui';
+import { useTimeZone } from './time-zone';
 
 export function StepTimeline({
   run,
@@ -21,6 +22,7 @@ export function StepTimeline({
   /** Open a child run (its ``<module>/<run id>`` key). */
   onOpenChild: (key: string) => void;
 }) {
+  const tz = useTimeZone();
   const live = isActive(run.status) || workflow.steps.some((s) => s.status === 'RUNNING');
   const now = useNow(live ? 1000 : 60_000);
   if (!workflow.steps.length) {
@@ -55,7 +57,7 @@ export function StepTimeline({
                 </Badge>
               )}
               {step.attempt > 1 && <Badge variant="warning">attempt {step.attempt}</Badge>}
-              <span className="step-time data-num" title={step.started_at ? absoluteTime(step.started_at) : undefined}>
+              <span className="step-time data-num" title={step.started_at ? absoluteTime(step.started_at, tz) : undefined}>
                 {offsetMs === null ? '—' : `+${formatMs(offsetMs)}`} · {formatMs(durationMs)}
               </span>
             </div>

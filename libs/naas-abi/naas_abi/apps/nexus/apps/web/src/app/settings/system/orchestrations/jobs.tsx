@@ -51,6 +51,7 @@ import {
 import type { JobFailures, JobView, JobsOverview, JsonSchema, RunDetail, RunSummary } from './jobs-types';
 import { JobDetail } from './job-detail';
 import { JobsLastRuns, JobsUpNext, OverviewKpis } from './jobs-overview';
+import { OrchestrationsTimeZone, useOrgTimeZone, useTimeZone } from './time-zone';
 import { JobsGantt, RunsFrameBar } from './jobs-gantt';
 import {
   DEFAULT_GANTT_WINDOW,
@@ -108,6 +109,7 @@ const VIEWS: { id: JobsLocation['view']; label: string }[] = [
 
 /** Runs that failed since the admin last looked: the page's notification, one way to act on it. */
 function FailuresNotice({ failures, onShow }: { failures: JobFailures; onShow: () => void }) {
+  const tz = useTimeZone();
   const jobs = [...new Set(failures.runs.map((r) => r.job))];
   const named = jobs.slice(0, 3).join(', ') + (jobs.length > 3 ? ` and ${jobs.length - 3} more` : '');
   const count = `${failures.count}${failures.more ? '+' : ''}`;
@@ -117,7 +119,7 @@ function FailuresNotice({ failures, onShow }: { failures: JobFailures; onShow: (
         <div className="flex flex-wrap items-center gap-2">
           <span className="flex-1">
             {plural(failures.count, 'run', 'runs')}
-            {failures.more ? '+' : ''} failed{failures.since ? ` since ${absoluteTime(failures.since)}` : ''} · {named}
+            {failures.more ? '+' : ''} failed{failures.since ? ` since ${absoluteTime(failures.since, tz)}` : ''} · {named}
           </span>
           <Button variant="secondary" size="sm" onClick={onShow}>
             Show {count} failed {failures.count === 1 && !failures.more ? 'run' : 'runs'}
@@ -176,6 +178,10 @@ export function JobsTab({
   const [frameOffset, setFrameOffset] = useState(0);
   // Now, often: the frame slides with it (its marks on full hours, now at its right).
   const now = useNow(5_000);
+  // Dates and times in the organization's timezone (the browser's outside one).
+  const tz = useOrgTimeZone();
+  // The Runs tab's badge: the rows its table shows (search and column filters applied), of all.
+  const [runsCount, setRunsCount] = useState<{ shown: number; total: number } | null>(null);
   const runsCache = useRef<RunsCache>(emptyRunsCache(''));
   const [runsRead, setRunsRead] = useState(0);
   const [ganttLoading, setGanttLoading] = useState(false);
@@ -479,7 +485,7 @@ export function JobsTab({
 
   const exportShown = (format: UsersExportFormat) => {
     const date = new Date().toISOString().slice(0, 10);
-    downloadTableExport(JOB_EXPORT_HEADERS, table.shown.map(jobExportRow), format, `orchestrations_${date}`, 'Orchestrations');
+    downloadTableExport(JOB_EXPORT_HEADERS, table.shown.map((j) => jobExportRow(j, tz)), format, `orchestrations_${date}`, 'Orchestrations');
   };
 
   // The Runs tab: the orchestrations of the kind picked, their runs in the frame, its axis.
@@ -506,7 +512,7 @@ export function JobsTab({
   // Every tick of the frame (the timeline), and its runs that did something (figures, last runs).
   const frameTicks = narrowed ? ganttRuns.filter((r) => kindKeys.has(`${r.module_id}/${r.job}`)) : ganttRuns;
   const frameRuns = frameTicks.filter((r) => r.status !== 'SKIPPED');
-  const frameAxis = ganttAxis(Number(ganttWindow), now, 6, frameAnchor(Number(ganttWindow), frameOffset, now));
+  const frameAxis = ganttAxis(Number(ganttWindow), now, 6, frameAnchor(Number(ganttWindow), frameOffset, now), tz);
 
   // The timeline and the bar above it: the Runs tab's, and the Overview's.
   const frameBar = (
@@ -586,7 +592,13 @@ export function JobsTab({
       // The tab's own title, under the tabs (the page is named by the shell and the sidebar).
       title={VIEWS.find((v) => v.id === location.view)?.label ?? title}
       // One count: the orchestrations the pickers and the search keep, of all of them.
-      badge={overview && location.view !== 'runs' ? countLabel(table.shown.length, jobs.length, 'orchestration') : undefined}
+      badge={
+        location.view === 'runs'
+          ? runsCount && countLabel(runsCount.shown, runsCount.total, 'run')
+          : overview
+            ? countLabel(table.shown.length, jobs.length, 'orchestration')
+            : undefined
+      }
       description={
         location.view === 'jobs'
           ? description
@@ -603,6 +615,7 @@ export function JobsTab({
   );
 
   return (
+    <OrchestrationsTimeZone value={tz}>
     <Tooltip.Provider>
       <div className="data-explorer jobs-root orch-root">
         <section className="orch-main" aria-label={title}>
@@ -708,6 +721,7 @@ export function JobsTab({
                     showJob
                     onOpen={openRun}
                     jobs={jobs}
+                    onCount={(shown, total) => setRunsCount({ shown, total })}
                   />
                 </div>
               )}
@@ -749,5 +763,6 @@ export function JobsTab({
         {cancelling && <CancelDialog run={cancelling} onConfirm={submitCancel} onClose={() => setCancelling(null)} />}
       </div>
     </Tooltip.Provider>
+    </OrchestrationsTimeZone>
   );
 }

@@ -7,6 +7,8 @@ import {
   ganttAxis,
   ganttBar,
   ganttDays,
+  markLabel,
+  zonedTime,
   ganttRows,
   mergeRuns,
   parseGanttWindow,
@@ -113,5 +115,21 @@ describe('the days above the hours', () => {
       expect(new Date(day.at).getHours()).toBe(0);
       expect(new Date(day.at).getMinutes()).toBe(0);
     }
+  });
+});
+
+describe("the organization's timezone", () => {
+  it('marks the full hours and the midnights of that timezone', () => {
+    // Asia/Kolkata is UTC+5:30: its full hours fall on the half hours of UTC.
+    const axis = ganttAxis(24, NOW, 6, NOW, 'Asia/Kolkata');
+    expect(axis.marks.length).toBeGreaterThan(0);
+    for (const mark of axis.marks) {
+      expect(zonedTime(mark.at, 'Asia/Kolkata')).toMatchObject({ minute: 0 });
+      expect(zonedTime(mark.at, 'Asia/Kolkata').hour % 4).toBe(0);
+      expect(new Date(mark.at).getUTCMinutes()).toBe(30);
+    }
+    const days = ganttDays(ganttAxis(48, NOW, 6, NOW, 'Asia/Kolkata'), 'Asia/Kolkata');
+    for (const day of days.slice(1)) expect(zonedTime(day.at, 'Asia/Kolkata')).toEqual({ hour: 0, minute: 0 });
+    expect(markLabel(Date.parse('2026-10-02T06:30:00Z'), 24, 'Asia/Kolkata')).toBe('12:00');
   });
 });

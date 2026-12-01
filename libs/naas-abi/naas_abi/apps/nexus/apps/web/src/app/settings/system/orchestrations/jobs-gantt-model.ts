@@ -50,6 +50,19 @@ export interface GanttAxis {
 }
 
 const ms = (iso: string | null | undefined) => (iso ? Date.parse(iso) : NaN);
+const QUARTER = 15 * 60_000;
+
+/** The hour and minute of ``at`` in ``timeZone`` (an IANA name; the browser's when left out). */
+export function zonedTime(at: number, timeZone?: string): { hour: number; minute: number } {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    hour: 'numeric',
+    minute: 'numeric',
+    hourCycle: 'h23',
+    timeZone,
+  }).formatToParts(new Date(at));
+  const part = (type: string) => Number(parts.find((p) => p.type === type)?.value ?? 0);
+  return { hour: part('hour') % 24, minute: part('minute') };
+}
 
 /** Hours between two marks of a window: full hours only, a handful of them. */
 export function markStep(hours: number): number {
@@ -63,18 +76,24 @@ export function markStep(hours: number): number {
  * The axis of a window of `hours` ending at `anchor` (now, unless the frame was moved back by
  * `frameAnchor`), with a little of what comes after it. Its marks fall on full hours.
  */
-export function ganttAxis(hours: number, now: number, _marks = 6, anchor: number = now): GanttAxis {
+export function ganttAxis(
+  hours: number,
+  now: number,
+  _marks = 6,
+  anchor: number = now,
+  timeZone?: string,
+): GanttAxis {
   const start = anchor - hours * HOUR;
   const end = anchor + hours * HOUR * AHEAD;
   const span = end - start;
-  const step = markStep(hours) * HOUR;
-  // The first full hour (local time) on a step boundary at or after the start.
-  const first = new Date(start);
-  first.setMinutes(0, 0, 0);
-  let at = first.getTime() < start ? first.getTime() + HOUR : first.getTime();
-  while (new Date(at).getHours() % markStep(hours) !== 0) at += HOUR;
+  const every = markStep(hours);
+  // Every full hour of ``timeZone`` on a step boundary (an offset may be a half or a quarter
+  // of an hour, and a change of offset moves the hours: each quarter is asked).
   const marks: { left: number; at: number }[] = [];
-  for (; at <= end; at += step) marks.push({ left: ((at - start) / span) * 100, at });
+  for (let at = Math.ceil(start / QUARTER) * QUARTER; at <= end; at += QUARTER) {
+    const { hour, minute } = zonedTime(at, timeZone);
+    if (minute === 0 && hour % every === 0) marks.push({ left: ((at - start) / span) * 100, at });
+  }
   return { start, end, now: ((now - start) / span) * 100, marks };
 }
 
@@ -137,8 +156,8 @@ export function runsWithin(runs: RunSummary[], start: number, end: number): RunS
 }
 
 /** "14:00": a full hour (a window of a day or more names its days in a row above). */
-export function markLabel(at: number, _hours?: number): string {
-  return new Date(at).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', hour12: false });
+export function markLabel(at: number, _hours?: number, timeZone?: string): string {
+  return new Date(at).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', hour12: false, timeZone });
 }
 
 /** Where a frame moved `offset` windows back from now ends (0: now; a later frame is not shown). */
@@ -213,26 +232,26 @@ export interface GanttDay {
 export const DAYS_FROM_HOURS = 24;
 
 /**
- * The days `axis` crosses (local midnights), each clipped to the axis: "Mon 1 Dec". The header
- * row above the hours of a 24 or 48 h window.
+ * The days `axis` crosses (the midnights of ``timeZone``), each clipped to the axis:
+ * "Mon, Dec 1". The header row above the hours of a 24 or 48 h window.
  */
-export function ganttDays(axis: GanttAxis): GanttDay[] {
+export function ganttDays(axis: GanttAxis, timeZone?: string): GanttDay[] {
   const span = axis.end - axis.start;
-  const days: GanttDay[] = [];
-  const first = new Date(axis.start);
-  first.setHours(0, 0, 0, 0);
-  for (let day = first; day.getTime() < axis.end; ) {
-    const next = new Date(day);
-    next.setDate(next.getDate() + 1);
-    const from = Math.max(day.getTime(), axis.start);
-    const to = Math.min(next.getTime(), axis.end);
-    days.push({
-      at: day.getTime(),
+  const label = (at: number) =>
+    new Date(at).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short', timeZone });
+  // Where each day starts: the axis' start, then each midnight on it.
+  const starts = [axis.start];
+  for (let at = Math.ceil(axis.start / QUARTER) * QUARTER; at < axis.end; at += QUARTER) {
+    const { hour, minute } = zonedTime(at, timeZone);
+    if (hour === 0 && minute === 0 && at > axis.start) starts.push(at);
+  }
+  return starts.map((from, i) => {
+    const to = starts[i + 1] ?? axis.end;
+    return {
+      at: from,
       left: ((from - axis.start) / span) * 100,
       width: ((to - from) / span) * 100,
-      label: day.toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' }),
-    });
-    day = next;
-  }
-  return days;
+      label: label(from),
+    };
+  });
 }

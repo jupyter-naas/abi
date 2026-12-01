@@ -1429,9 +1429,24 @@ button.jobs-strip-cell:hover {
 
 .jobs-table:not(.runs-table) .jobs-name-title {
   display: block;
-  max-width: 240px;
+  max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   word-break: normal;
+}
+
+/* Jobs fits the screen: the table takes the page's width, the name column whatever the
+   others (on one line, at their natural width) leave, its names cut to it. */
+.jobs-table:not(.runs-table) {
+  width: 100%;
+}
+
+.jobs-table:not(.runs-table) td.jobs-name-cell {
+  width: 100%;
+  max-width: 0;
+}
+
+.jobs-table:not(.runs-table) .jobs-name {
+  min-width: 0;
 }

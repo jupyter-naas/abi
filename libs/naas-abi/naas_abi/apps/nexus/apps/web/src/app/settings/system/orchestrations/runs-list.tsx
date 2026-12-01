@@ -10,6 +10,7 @@ import { RelativeTime } from '../data/data-ui';
 import { moduleLabel, startDelay, formatMs } from './jobs-model';
 import type { RunSummary } from './jobs-types';
 import { RunDuration, RunStatus, TriggerTag } from './jobs-ui';
+import { useTimeZone } from './time-zone';
 
 export const STATUS_FILTERS: { id: string; label: string; statuses: string[] }[] = [
   { id: 'all', label: 'All statuses', statuses: [] },
@@ -47,6 +48,7 @@ export function RunsList({
   loading?: boolean;
   onOpen: (run: RunSummary) => void;
 }) {
+  const tz = useTimeZone();
   if (runs === null) return <Loading />;
   if (!runs.length) {
     return (
@@ -97,7 +99,7 @@ export function RunsList({
             <span>
               <TriggerTag kind={run.trigger.kind} />
             </span>
-            <span className="runs-when" title={absoluteTime(run.started_at ?? run.fired_at)}>
+            <span className="runs-when" title={absoluteTime(run.started_at ?? run.fired_at, tz)}>
               <RelativeTime iso={run.started_at ?? run.fired_at} />
               {delay !== null && delay >= 1000 && <span className="data-muted"> · waited {formatMs(delay)}</span>}
             </span>

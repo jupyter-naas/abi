@@ -6,6 +6,7 @@ import { absoluteTime, formatDuration } from '../data/data-model';
 import { Hint, StatusPill, useNow } from '../data/data-ui';
 import { formatMs, isActive, runDuration, statusLabel, statusTone, triggerLabel } from './jobs-model';
 import type { RunSummary } from './jobs-types';
+import { useTimeZone } from './time-zone';
 
 export function RunStatus({ status }: { status: string }) {
   return <StatusPill tone={statusTone(status)} label={statusLabel(status)} pulse={isActive(status)} />;
@@ -25,6 +26,7 @@ export function TriggerTag({ kind }: { kind: string }) {
 
 /** "in 4 min 12 s", "due now", or a date for far ticks; re-renders every second. */
 export function Countdown({ iso }: { iso: string | null }) {
+  const tz = useTimeZone();
   const now = useNow(1000);
   if (!iso) return <span className="data-muted">—</span>;
   const seconds = Math.round((Date.parse(iso) - now) / 1000);
@@ -36,7 +38,7 @@ export function Countdown({ iso }: { iso: string | null }) {
         ? `in ${Math.floor(seconds / 60)} min ${String(seconds % 60).padStart(2, '0')} s`
         : `in ${formatDuration(seconds)}`;
   return (
-    <time className={seconds <= 60 ? 'jobs-countdown jobs-countdown-soon' : 'jobs-countdown'} dateTime={iso} title={absoluteTime(iso)}>
+    <time className={seconds <= 60 ? 'jobs-countdown jobs-countdown-soon' : 'jobs-countdown'} dateTime={iso} title={absoluteTime(iso, tz)}>
       {text}
     </time>
   );
@@ -58,6 +60,7 @@ export function RunStrip({
   slots?: number;
   onOpen?: (run: RunSummary) => void;
 }) {
+  const tz = useTimeZone();
   const shown = runs.slice(0, slots).reverse();
   const empty = Math.max(0, slots - shown.length);
   return (
@@ -68,7 +71,7 @@ export function RunStrip({
       {shown.map((run) => (
         <Hint
           key={run.key}
-          label={`${statusLabel(run.status)} · ${absoluteTime(run.started_at ?? run.fired_at)} · ${formatMs(runDuration(run))}`}
+          label={`${statusLabel(run.status)} · ${absoluteTime(run.started_at ?? run.fired_at, tz)} · ${formatMs(runDuration(run))}`}
         >
           <button
             type="button"

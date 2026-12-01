@@ -22,6 +22,7 @@ import {
   type GanttAxis,
   type GanttWindow,
 } from './jobs-gantt-model';
+import { useTimeZone } from './time-zone';
 
 /**
  * Above the timeline: which runs (All jobs, Automations, Events, Manual: the sidebar's Type) on the left; on the right, the frame's
@@ -105,10 +106,11 @@ export function JobsGantt({
   onOpenJob: (job: JobView) => void;
   onOpenRun: (run: RunSummary) => void;
 }) {
+  const tz = useTimeZone();
   const rows = ganttRows(jobs, runs, axis, now);
   const nowShown = axis.now >= 0 && axis.now <= 100;
   // A day or more: a row of days above the hours, as Dagster's.
-  const days = hours >= DAYS_FROM_HOURS ? ganttDays(axis) : null;
+  const days = hours >= DAYS_FROM_HOURS ? ganttDays(axis, tz) : null;
   return (
     <section className="orch-gantt" aria-label="Timeline">
       <header className="orch-gantt-head">
@@ -133,7 +135,7 @@ export function JobsGantt({
               .filter((mark) => !nowShown || Math.abs(mark.left - axis.now) >= 4)
               .map((mark) => (
                 <span key={mark.at} className="orch-gantt-mark" style={{ left: `${mark.left}%` }}>
-                  {markLabel(mark.at, hours)}
+                  {markLabel(mark.at, hours, tz)}
                 </span>
               ))}
             {nowShown && (
@@ -162,7 +164,7 @@ export function JobsGantt({
               {bars.map(({ run, left, width }) => (
                 <Hint
                   key={run.key}
-                  label={`${statusLabel(run.status)} · ${absoluteTime(run.started_at ?? run.fired_at)} · ${formatMs(runDuration(run))}`}
+                  label={`${statusLabel(run.status)} · ${absoluteTime(run.started_at ?? run.fired_at, tz)} · ${formatMs(runDuration(run))}`}
                 >
                   <button
                     type="button"
@@ -175,7 +177,7 @@ export function JobsGantt({
                 </Hint>
               ))}
               {next !== null && (
-                <Hint label={`Next tick · ${absoluteTime(job.next_at)}`}>
+                <Hint label={`Next tick · ${absoluteTime(job.next_at, tz)}`}>
                   <span className="orch-gantt-tick" style={{ left: `${next}%` }} data-gantt-next={job.key} />
                 </Hint>
               )}

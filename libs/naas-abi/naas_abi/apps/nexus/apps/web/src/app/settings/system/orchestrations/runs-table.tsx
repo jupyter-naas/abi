@@ -5,6 +5,7 @@
  * pages of 20; newest first, the status last. A row opens its run. The table holds the runs read
  * so far (Load older runs reads more from the server).
  */
+import { useCallback, useEffect } from 'react';
 import { ListChecks } from 'lucide-react';
 import { EmptyState } from '@/components/ui/empty-state';
 import { Loading } from '@/components/ui/spinner';
@@ -20,34 +21,39 @@ import {
 import { TablePager } from '@/components/settings/users-table/table-pager';
 import '@/app/organizations/[orgId]/settings/users/users.css';
 import { absoluteTime } from '../data/data-model';
-import { RelativeTime } from '../data/data-ui';
 import { formatMs, moduleLabel, runDuration, startDelay, statusLabel, triggerLabel } from './jobs-model';
-import { JobIcon } from './jobs-table';
+import { JobIcon, shortTime } from './jobs-table';
 import type { JobView, RunSummary } from './jobs-types';
-import { RunDuration, RunStatus, TriggerTag } from './jobs-ui';
+import { RunDuration, RunStatus } from './jobs-ui';
+import { useTimeZone } from './time-zone';
 
 export type RunColumn = 'job' | 'module' | 'run' | 'trigger' | 'started' | 'duration' | 'attempt' | 'status';
 
 // Starting widths (the table's layout is fixed: a column is widened by dragging its header).
+// No Module nor Run (id) column: the search still finds both, a run opens on a click.
 const ALL_COLUMNS: SettingsColumn<RunColumn>[] = [
-  { id: 'job', label: 'Orchestration', className: 'w-[24%]' },
-  { id: 'module', label: 'Module', className: 'w-[11%]' },
-  { id: 'run', label: 'Run', className: 'w-[16%]' },
-  { id: 'trigger', label: 'Trigger', className: 'w-[10%]' },
-  { id: 'started', label: 'Started', className: 'w-[11%]' },
-  { id: 'duration', label: 'Duration', className: 'w-[9%]' },
-  { id: 'attempt', label: 'Attempt', className: 'w-[8%]' },
-  { id: 'status', label: 'Status', className: 'w-[11%]' },
+  { id: 'job', label: 'Orchestration', className: 'w-[36%]' },
+  { id: 'trigger', label: 'Type', className: 'w-[12%]' },
+  { id: 'started', label: 'Started', className: 'w-[16%]' },
+  { id: 'duration', label: 'Duration', className: 'w-[12%]' },
+  { id: 'attempt', label: 'Attempt', className: 'w-[10%]' },
+  { id: 'status', label: 'Status', className: 'w-[14%]' },
 ];
 
-/** The columns: the orchestration's and its module's only where runs of several are listed. */
+/** The columns: the orchestration's only where runs of several are listed. */
 export function runColumns(showJob: boolean): SettingsColumn<RunColumn>[] {
-  return showJob ? ALL_COLUMNS : ALL_COLUMNS.filter((c) => c.id !== 'job' && c.id !== 'module');
+  return showJob ? ALL_COLUMNS : ALL_COLUMNS.filter((c) => c.id !== 'job');
 }
 
 const at = (run: RunSummary) => Date.parse(run.started_at ?? run.fired_at ?? '') || 0;
 
-export function runCellValues(run: RunSummary, column: RunColumn): string[] {
+/** When it started (or fired, queued), as a date and time ("Dec 1, 13:20"); — before. */
+function startedText(run: RunSummary, tz?: string): string {
+  const when = at(run);
+  return when ? shortTime(when, tz) : '—';
+}
+
+export function runCellValues(run: RunSummary, column: RunColumn, tz?: string): string[] {
   switch (column) {
     case 'job':
       return [run.job];
@@ -58,7 +64,7 @@ export function runCellValues(run: RunSummary, column: RunColumn): string[] {
     case 'trigger':
       return [triggerLabel(run.trigger.kind)];
     case 'started':
-      return [absoluteTime(run.started_at ?? run.fired_at)];
+      return [absoluteTime(run.started_at ?? run.fired_at, tz)];
     case 'duration':
       return [formatMs(runDuration(run))];
     case 'attempt':
@@ -78,11 +84,17 @@ function runSortValue(run: RunSummary, column: RunColumn): string | number {
 const runSearchTexts = (run: RunSummary) => [run.job, run.module_id, run.run_id, statusLabel(run.status), run.error];
 
 /** The table state over the runs read: the newest first. */
-export function useRunsTable(runs: RunSummary[] | null, showJob: boolean): SettingsTable<RunSummary, RunColumn> {
+export function useRunsTable(
+  runs: RunSummary[] | null,
+  showJob: boolean,
+  tz?: string,
+): SettingsTable<RunSummary, RunColumn> {
+  // Facets in the page's timezone (the Started column's dates).
+  const cellValues = useCallback((run: RunSummary, column: RunColumn) => runCellValues(run, column, tz), [tz]);
   return useSettingsTable({
     rows: runs ?? [],
     columns: runColumns(showJob),
-    cellValues: runCellValues,
+    cellValues,
     searchTexts: runSearchTexts,
     sortValue: runSortValue,
     initialSort: 'started',
@@ -96,6 +108,7 @@ export function RunsTable({
   showJob,
   onOpen,
   jobs = [],
+  onCount,
 }: {
   runs: RunSummary[] | null;
   selected: string | null;
@@ -103,8 +116,18 @@ export function RunsTable({
   onOpen: (run: RunSummary) => void;
   /** The orchestrations the runs are of: each name wears its kind's icon, as in Jobs. */
   jobs?: JobView[];
+  /** Told the rows the table shows (search and filters applied) and how many runs there are. */
+  onCount?: (shown: number, total: number) => void;
 }) {
-  const table = useRunsTable(runs, showJob);
+  const tz = useTimeZone();
+  const table = useRunsTable(runs, showJob, tz);
+  // The page's count: the rows the search and the column filters keep, of all the runs.
+  const shown = table.shown.length;
+  const total = runs?.length ?? 0;
+  useEffect(() => {
+    if (runs !== null) onCount?.(shown, total);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- a callback the page remakes each render
+  }, [shown, total, runs === null]);
   const byKey = new Map(jobs.map((j) => [j.key, j]));
   if (runs === null) return <Loading />;
   if (!runs.length) {
@@ -164,20 +187,12 @@ export function RunsTable({
                       </span>
                     </td>
                   )}
-                  {showJob && (
-                    <td className="text-muted-foreground" title={run.module_id}>
-                      {moduleLabel(run.module_id)}
-                    </td>
-                  )}
-                  <td className="data-mono runs-id" title={run.run_id}>
-                    {run.run_id}
-                  </td>
-                  <td>
-                    <TriggerTag kind={run.trigger.kind} />
-                  </td>
-                  <td className="runs-when" title={absoluteTime(run.started_at ?? run.fired_at)}>
-                    <RelativeTime iso={run.started_at ?? run.fired_at} />
-                    {delay !== null && delay >= 1000 && <span className="data-muted"> · waited {formatMs(delay)}</span>}
+                  <td>{triggerLabel(run.trigger.kind)}</td>
+                  <td
+                    className="runs-when"
+                    title={`${absoluteTime(run.started_at ?? run.fired_at, tz)}${delay !== null && delay >= 1000 ? ` · waited ${formatMs(delay)}` : ''}`}
+                  >
+                    {startedText(run, tz)}
                   </td>
                   <td>
                     <RunDuration run={run} />
