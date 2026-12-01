@@ -634,3 +634,46 @@ def test_an_overview_started_before_a_trigger_is_not_kept_or_joined():
 
     assert after is not first and cached is after
     assert len(store.module_reads) == 4
+
+
+# --- paused schedules ---------------------------------------------------------------------
+
+
+def test_pausing_a_schedule_is_audited_and_the_overview_says_so():
+    from naas_abi.apps.nexus.apps.api.app.services.sysadmin.adapters.secondary.in_memory_jobs import (  # noqa: E501
+        InMemoryJobPauses,
+    )
+
+    pauses, audit = InMemoryJobPauses(), InMemoryAuditLog()
+    service = _service(pauses=pauses, audit=audit, overview_ttl=0)
+    run(service.set_paused("u1", "acme.jobs", "nightly", True))
+
+    assert pauses.paused_jobs == {"acme.jobs": {"nightly"}}
+    action = AdminAction("u1", "jobs", "pause", "acme.jobs/nightly")
+    assert audit.records == [AuditRecord(action, "requested"), AuditRecord(action, "succeeded")]
+    jobs = {j.definition.key: j for j in run(service.overview()).jobs}
+    assert jobs["acme.jobs/nightly"].paused is True
+    assert jobs["acme.jobs/sync"].paused is False
+
+    run(service.set_paused("u1", "acme.jobs", "nightly", False))
+    assert pauses.paused_jobs == {"acme.jobs": set()}
+    assert audit.records[-1].action.operation == "resume"
+
+
+def test_only_a_schedule_is_paused():
+    from naas_abi.apps.nexus.apps.api.app.services.sysadmin.adapters.secondary.in_memory_jobs import (  # noqa: E501
+        InMemoryJobPauses,
+    )
+    from naas_abi.apps.nexus.apps.api.app.services.sysadmin.jobs import NotScheduled
+
+    service = _service(pauses=InMemoryJobPauses())
+    # report: an event job, no schedule.
+    with pytest.raises(NotScheduled):
+        run(service.set_paused("u1", "acme.other", "report", True))
+
+
+def test_without_a_pause_store_nothing_is_paused_and_pausing_says_so():
+    service = _service(overview_ttl=0)
+    assert not any(j.paused for j in run(service.overview()).jobs)
+    with pytest.raises(SourceUnavailable):
+        run(service.set_paused("u1", "acme.jobs", "nightly", True))

@@ -243,3 +243,32 @@ def test_settings_lists_every_orchestration_to_the_admins_alone(world) -> None:
     assert rows[("acme.jobs", "nightly")]["triggers"] == ["cron"]
     assert rows[("acme.flows", "ingest")]["type"] == "workflow"
     assert world.client("member").get(f"{WS}/settings").status_code == 403
+
+
+def test_a_platform_admin_alone_pauses_a_schedule_from_a_workspace(world, monkeypatch) -> None:
+    from naas_abi.apps.nexus.apps.api.app.services.orchestrations.adapters.primary import (
+        orchestrations__primary_adapter__FastAPI as routes,
+    )
+    from naas_abi.apps.nexus.apps.api.app.services.sysadmin.adapters.secondary.in_memory_jobs import (  # noqa: E501
+        InMemoryJobPauses,
+    )
+
+    pauses = InMemoryJobPauses()
+    world.service._jobs._pauses = pauses
+    world.service._jobs._overview_ttl = 0
+    world.iam.allow_scope("member", NIGHTLY, world.scope)
+    admins = {"root"}
+
+    async def is_platform_admin(user_id: str) -> bool:
+        return user_id in admins
+
+    monkeypatch.setattr(routes, "is_platform_admin", is_platform_admin)
+    member = world.client("member")
+    assert _listed(member)["acme.jobs/nightly"]["can_pause"] is False
+    assert member.post(f"{WS}/acme.jobs/nightly/pause", json={"paused": True}).status_code == 403
+
+    admins.add("member")
+    assert _listed(member)["acme.jobs/nightly"]["can_pause"] is True
+    assert member.post(f"{WS}/acme.jobs/nightly/pause", json={"paused": True}).status_code == 200
+    assert pauses.paused_jobs == {"acme.jobs": {"nightly"}}
+    assert _listed(member)["acme.jobs/nightly"]["paused"] is True

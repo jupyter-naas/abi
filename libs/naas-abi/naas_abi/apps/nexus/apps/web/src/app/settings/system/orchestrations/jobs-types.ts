@@ -95,6 +95,10 @@ export interface JobView {
   type?: 'job' | 'workflow' | 'pipeline';
   can_run?: boolean;
   can_read_runs?: boolean;
+  /** Its schedules are paused: their ticks are recorded skipped, not run. */
+  paused?: boolean;
+  /** In a workspace: whether the person may pause it (a platform admin, a scheduled job). */
+  can_pause?: boolean;
 }
 
 export interface SourceStatus {

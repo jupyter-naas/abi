@@ -32,6 +32,7 @@ from naas_abi_sdk.jobs import (
     INPUT_HASH_HEADER,
     MAX_TRIGGER_INPUT_BYTES,
     MAX_TRIGGERS,
+    PAUSED_REASON,
     SEAL_HEADER,
     TERMINAL_STATUSES,
     TRIGGER_HEADER,
@@ -48,6 +49,7 @@ from naas_abi_sdk.jobs import (
     OnEvent,
     go_duration_seconds,
     input_key,
+    job_pauses_collection,
     job_subjects,
     run_key,
     running_inputs_collection,
@@ -56,7 +58,11 @@ from naas_abi_sdk.jobs import (
     stream_name,
     trigger_reserve,
 )
-from naas_abi_sdk.services.errors import DocumentNotFound, VersionConflict
+from naas_abi_sdk.services.errors import (
+    CollectionNotFound,
+    DocumentNotFound,
+    VersionConflict,
+)
 from naas_abi_sdk.services.models import CollectionSpec, FieldSpec
 from naas_abi_sdk.telemetry import current_trace_id, record_error, server_span
 from naas_abi_sdk.workflows import (
@@ -389,6 +395,10 @@ async def remove_schedules(js: Any, subjects: Any, keep: int) -> None:
         )
 
 
+# How long a host trusts what it read of a job's pause: a pause or resume is seen then.
+PAUSE_TTL_SECONDS = 5.0
+
+
 class InputClaimContended(RuntimeError):
     """``skip_if_running`` could not settle who holds a run's input after a few
     attempts (claims changing hands meanwhile): the delivery is retried later,
@@ -455,6 +465,9 @@ class JobHost:
         self.control = control
         self.collection = runs_collection(project)
         self.inputs_collection = running_inputs_collection(project)
+        self.pauses_collection = job_pauses_collection(project)
+        # Whether each job's schedule is paused, read at most every PAUSE_TTL_SECONDS.
+        self._pauses: dict[str, tuple[float, bool]] = {}
         # What workflow runs need: their journal's store, and how to read the runs
         # of other modules (``module_documents(module_id)``; None: over the transport).
         self.workflow_poll_seconds = workflow_poll_seconds
@@ -1017,7 +1030,7 @@ class JobHost:
             sealed = await self._sealed(
                 getattr(msg, "subject", ""), "cancel", msg.data, msg.headers
             )
-        except Exception:  # noqa: BLE001 - a cancel is best effort
+        except Exception:
             logger.warning("Could not check a cancel's seal; ignored", exc_info=True)
             return
         if not sealed:
@@ -1280,6 +1293,26 @@ class JobHost:
         await self._notify(descriptor, run_id, "FAILED")
         return "FAILED"
 
+    async def _paused(self, job: str) -> bool:
+        """Whether ``job``'s schedule is paused (``job_pauses_collection``), read at most
+        every ``PAUSE_TTL_SECONDS``. Unreadable: not paused (a schedule runs as before)."""
+        loop = asyncio.get_running_loop()
+        cached = self._pauses.get(job)
+        if cached is not None and loop.time() - cached[0] < PAUSE_TTL_SECONDS:
+            return cached[1]
+        try:
+            found = await self.documents.get(self.pauses_collection, job)
+            paused = bool((found.data or {}).get("paused"))
+        except (DocumentNotFound, CollectionNotFound):
+            paused = False
+        except Exception:
+            logger.warning(
+                "Job %s: could not read whether it is paused", job, exc_info=True
+            )
+            paused = False
+        self._pauses[job] = (loop.time(), paused)
+        return paused
+
     async def _holder_active(self, holder: str, claimed_at: str) -> bool:
         """Whether the run holding an input claim still runs: RUNNING with live
         heartbeats, RETRYING, or not saved yet but claimed recently (a holder
@@ -1492,6 +1525,12 @@ class JobHost:
             reason = f"{running_with_input} with the same input is still running"
 
             async def handler(context: JobContext, reason: str = reason) -> None:
+                context.skip(reason)
+
+        elif trigger["kind"] == "schedule" and await self._paused(descriptor.name):
+            # A paused schedule's tick: recorded, never run (a manual trigger still runs).
+
+            async def handler(context: JobContext, reason: str = PAUSED_REASON) -> None:
                 context.skip(reason)
 
         if run_as is None:

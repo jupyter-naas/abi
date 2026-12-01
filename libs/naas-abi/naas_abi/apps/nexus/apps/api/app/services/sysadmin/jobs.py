@@ -284,6 +284,24 @@ class JobControl(Protocol):
         ...
 
 
+class JobPauses(Protocol):
+    """Which jobs' schedules are paused (the SDK's ``job_pauses_collection``): a
+    paused schedule's tick is recorded SKIPPED, never run; a manual trigger runs."""
+
+    async def paused(self, module_id: str) -> set[str]:
+        """The jobs of ``module_id`` whose schedules are paused."""
+        ...
+
+    async def set_paused(self, module_id: str, job: str, paused: bool, *, by: str) -> None: ...
+
+
+class NotScheduled(Exception):
+    """Only a job with a schedule (Cron, Every) is paused or resumed."""
+
+    def __init__(self, module_id: str, job: str) -> None:
+        super().__init__(f"{module_id}/{job} has no schedule to pause")
+
+
 class JobQueue(Protocol):
     async def depth(self, module_id: str, job: str) -> tuple[int, int] | None:
         """(queued, in flight) of the job's consumer, or None when it does not exist."""
@@ -312,6 +330,8 @@ class JobView:
     recent: tuple[JobRun, ...]
     # The latest run that had nothing to do (not in ``recent``).
     last_skipped: JobRun | None = None
+    # Its schedule is paused: its ticks are recorded SKIPPED, not run.
+    paused: bool = False
 
 
 @dataclass(frozen=True)

@@ -145,6 +145,11 @@ class OrchestrationsService:
         )
         return run_id
 
+    async def set_paused(
+        self, user_id: str, module_id: str, job: str, paused: bool, *, via: str = "user"
+    ) -> None:
+        await self._jobs.set_paused(user_id, module_id, job, paused, via=via)
+
     async def cancel(self, user_id: str, module_id: str, run_id: str, *, via: str = "user") -> None:
         await self._jobs.cancel(user_id, module_id, run_id, via=via)
 

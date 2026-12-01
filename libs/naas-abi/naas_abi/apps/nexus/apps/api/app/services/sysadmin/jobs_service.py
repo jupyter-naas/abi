@@ -18,7 +18,7 @@ import time
 from collections.abc import Awaitable, Callable, Iterable, Sequence
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
-from typing import Any, TypeVar
+from typing import Any, Literal, TypeVar
 
 from naas_abi.apps.nexus.apps.api.app.services.sysadmin.jobs import (
     ACTIVE_STATUSES,
@@ -31,12 +31,14 @@ from naas_abi.apps.nexus.apps.api.app.services.sysadmin.jobs import (
     JobControl,
     JobDefinition,
     JobNotFound,
+    JobPauses,
     JobQueue,
     JobRun,
     JobRunStore,
     JobsOverview,
     JobView,
     ModuleRuns,
+    NotScheduled,
     RunNotCancellable,
     RunNotFound,
     RunsPage,
@@ -64,6 +66,14 @@ from naas_abi.apps.nexus.apps.api.app.services.sysadmin.resources_service import
 )
 
 RECENT_RUNS = 20
+# The triggers a pause suspends: the schedules (an event still starts its runs).
+SCHEDULED_KINDS = ("cron", "every")
+
+
+def _scheduled(definition: JobDefinition) -> bool:
+    return any(t.kind in SCHEDULED_KINDS for t in definition.triggers)
+
+
 # A workflow run's result as the Jobs tab shows it: above this many bytes of JSON
 # it is cut to a text preview (the run record keeps all of it).
 RESULT_PREVIEW_BYTES = 16 * 1024
@@ -122,6 +132,7 @@ class JobsAdminService:
         steps: StepStore | SourceUnavailable | None = None,
         validator: InputValidator | None = None,
         overview_ttl: float = OVERVIEW_TTL_SECONDS,
+        pauses: JobPauses | SourceUnavailable | None = None,
     ) -> None:
         self._catalogs = list(catalogs)
         self._runs = runs
@@ -133,6 +144,7 @@ class JobsAdminService:
         self._clock = clock
         self._steps = steps
         self._validator = validator
+        self._pauses = pauses
         # (module, job) -> (is a workflow, or None: no catalog lists it; expiry)
         self._kinds: dict[tuple[str, str], tuple[bool | None, float]] = {}
         self._overview_ttl = overview_ttl
@@ -294,6 +306,7 @@ class JobsAdminService:
             except SourceUnavailable as exc:
                 sources["queue"] = SourceStatus(False, exc.reason)
 
+        paused = await self._paused_jobs(definitions, sources)
         views = []
         for definition in definitions:
             runs = recent[definition.key]
@@ -311,12 +324,66 @@ class JobsAdminService:
                     last_run=runs[0] if runs else None,
                     recent=tuple(runs),
                     last_skipped=skipped[definition.key],
+                    paused=definition.key in paused,
                 )
             )
         overview = JobsOverview(self.project, tuple(views), sources)
         if self._overview_ttl > 0 and generation == self._overview_generation:
             self._overview_cache = (time.monotonic() + self._overview_ttl, overview)
         return overview
+
+    async def _paused_jobs(
+        self, definitions: Sequence[JobDefinition], sources: dict[str, SourceStatus]
+    ) -> set[str]:
+        """The keys of the jobs whose schedules are paused (none when unknown)."""
+        if self._pauses is None:
+            return set()
+        if isinstance(self._pauses, SourceUnavailable):
+            sources["pauses"] = SourceStatus(False, self._pauses.reason)
+            return set()
+        store = self._pauses
+        modules = sorted({d.module_id for d in definitions if _scheduled(d)})
+
+        def read(module_id: str) -> Callable[[], Awaitable[set[str]]]:
+            return lambda: store.paused(module_id)
+
+        try:
+            found = await _bounded((read(m) for m in modules), OVERVIEW_CONCURRENCY)
+        except SourceUnavailable as exc:
+            sources["pauses"] = SourceStatus(False, exc.reason)
+            return set()
+        sources["pauses"] = SourceStatus(True)
+        return {f"{m}/{job}" for m, jobs in zip(modules, found, strict=True) for job in jobs}
+
+    async def set_paused(
+        self,
+        actor_id: str,
+        module_id: str,
+        job: str,
+        paused: bool,
+        *,
+        via: Literal["user", "api_key"] = "user",
+    ) -> None:
+        """Pause or resume a job's schedules (audited first). A paused schedule's ticks
+        are recorded SKIPPED by its hosts, never run; a manual trigger still runs.
+        ``NotScheduled`` for a job with no Cron or Every trigger."""
+        definition = await self._find(module_id, job)
+        if not _scheduled(definition):
+            raise NotScheduled(module_id, job)
+        if self._pauses is None:
+            raise SourceUnavailable("pauses", "Pausing schedules is not configured")
+        if isinstance(self._pauses, SourceUnavailable):
+            raise self._pauses
+        store = self._pauses
+        action = AdminAction(
+            actor_id, "jobs", "pause" if paused else "resume", f"{module_id}/{job}", via=via
+        )
+        try:
+            await run_audited(
+                self._audit, action, lambda: store.set_paused(module_id, job, paused, by=actor_id)
+            )
+        finally:
+            self._forget_overview()
 
     # --- runs ----------------------------------------------------------------------------
 

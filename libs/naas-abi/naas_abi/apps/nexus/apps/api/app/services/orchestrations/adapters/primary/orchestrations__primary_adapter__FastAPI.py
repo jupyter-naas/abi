@@ -30,6 +30,7 @@ from typing import Any, TypeVar
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request
 from naas_abi.apps.nexus.apps.api.app.services.auth.adapters.primary.auth__primary_adapter__dependencies import (  # noqa: E501
     get_current_user_required,
+    is_platform_admin,
 )
 from naas_abi.apps.nexus.apps.api.app.services.auth.adapters.primary.auth__primary_adapter__schemas import (  # noqa: E501
     User,
@@ -49,6 +50,7 @@ from naas_abi.apps.nexus.apps.api.app.services.orchestrations.factory import (
 )
 from naas_abi.apps.nexus.apps.api.app.services.orchestrations.service import run_key
 from naas_abi.apps.nexus.apps.api.app.services.sysadmin.adapters.primary.sysadmin__primary_adapter__jobs import (  # noqa: E501
+    PauseRequest,
     TriggerRequest,
     invalid_input,
     job_view,
@@ -60,6 +62,7 @@ from naas_abi.apps.nexus.apps.api.app.services.sysadmin.jobs import (
     JobDefinition,
     JobNotFound,
     JobRun,
+    NotScheduled,
     RunNotCancellable,
     RunNotFound,
 )
@@ -97,7 +100,7 @@ async def _call(call: Awaitable[T]) -> T:
         raise _error(404, "orchestrations", str(exc)) from exc
     except InvalidInput as exc:
         raise invalid_input(exc, "orchestrations") from exc
-    except RunNotCancellable as exc:
+    except (RunNotCancellable, NotScheduled) as exc:
         raise _error(409, "orchestrations", str(exc)) from exc
     except AuditUnavailable as exc:
         raise _error(503, "audit", f"No change made: {exc.reason}") from exc
@@ -154,6 +157,8 @@ async def overview(
     service: Any = Depends(get_orchestrations_service),
 ) -> Any:
     found, visible = await _visible(service, user, workspace_id)
+    # A schedule runs for the whole platform: its platform admins alone pause it.
+    platform_admin = await is_platform_admin(user.id)
     jobs = []
     for view in found.jobs:
         access = visible.get(view.definition.key)
@@ -172,6 +177,8 @@ async def overview(
                 "type": _scope(view.definition).type,
                 "can_run": access.can_run,
                 "can_read_runs": access.can_read_runs,
+                "can_pause": platform_admin
+                and any(t.kind in ("cron", "every") for t in view.definition.triggers),
             }
         )
     return {
@@ -295,6 +302,28 @@ async def cancel(
         raise _error(403, "orchestrations", "You may not cancel this run here")
     await _call(service.cancel(user.id, module_id, run_id, via=_via(request)))
     return {"ok": True}
+
+
+@router.post("/{module_id}/{job}/pause")
+async def pause(
+    workspace_id: str,
+    module_id: str,
+    job: str,
+    body: PauseRequest,
+    request: Request,
+    user: User = Depends(get_current_user_required),
+    service: Any = Depends(get_orchestrations_service),
+) -> Any:
+    """Pause (or resume) an automation's schedules, for the whole platform: its
+    platform admins alone (``nexus:ManageSystem``), from a workspace where they see it.
+    Audited by the jobs admin."""
+    if not await is_platform_admin(user.id):
+        raise _error(403, "orchestrations", "Only a platform admin pauses a schedule")
+    _, visible = await _visible(service, user, workspace_id)
+    if f"{module_id}/{job}" not in visible:
+        raise _error(404, "orchestrations", f"No orchestration {module_id}/{job}")
+    await _call(service.set_paused(user.id, module_id, job, body.paused, via=_via(request)))
+    return {"paused": body.paused}
 
 
 @router.post("/{module_id}/{job}/trigger", status_code=202)
