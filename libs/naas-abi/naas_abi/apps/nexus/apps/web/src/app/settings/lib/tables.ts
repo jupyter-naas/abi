@@ -72,7 +72,9 @@ export const LEGACY_WORKSPACE_SETTINGS_SLUGS: readonly string[] = [
   // Workspace settings › Drives, gone: its page redirects (Platform Settings' own is /settings/drives).
   'drives',
   'infrastructure',
+  // Settings › Workflows, now Settings › Orchestrations: its page redirects there.
   'workflows',
+  'orchestrations',
   // Roles & permissions of the workspace, gone: its page redirects to Policies.
   'permissions',
   // Analytics of the workspace (new, but `getWorkspacePath(null, ...)` yields it too).

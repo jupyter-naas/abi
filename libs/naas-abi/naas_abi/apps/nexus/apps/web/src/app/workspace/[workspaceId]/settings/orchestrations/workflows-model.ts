@@ -1,6 +1,6 @@
 import { authFetch } from '@/stores/auth';
 import { enabledLabel, type ModuleItem } from '@/components/settings/module-items-model';
-import type { OfferKind } from '@/lib/access-model/workspace-offer';
+import { OFFER_KINDS, type OfferKind, type OfferState } from '@/lib/access-model/workspace-offer';
 
 /** A workflow, pipeline or job of the workspace's modules, as Settings › Workflows lists it. */
 export interface WorkflowSetting {
@@ -123,4 +123,23 @@ export async function fetchWorkflowSettings(
   }
   const body = (await response.json()) as { workflows?: WorkflowSetting[] };
   return body.workflows ?? [];
+}
+
+/**
+ * The modules the workspace offers something of (Settings › Modules: a whole module, or some of
+ * its items, of any kind): the orchestrations listed are theirs alone. Null while the offer is
+ * not read (nothing is filtered then).
+ */
+export function offeredModules(offered: OfferState['offered'] | null | undefined): Set<string> | null {
+  if (!offered) return null;
+  const found = new Set<string>();
+  for (const { kind } of OFFER_KINDS) {
+    for (const item of offered[kind] ?? []) found.add(item.module);
+  }
+  return found;
+}
+
+/** The rows of the modules offered (all of them while the offer is not read). */
+export function rowsOfModules<T extends Pick<WorkflowSetting, 'module_id'>>(rows: T[], modules: Set<string> | null): T[] {
+  return modules ? rows.filter((row) => modules.has(row.module_id)) : rows;
 }

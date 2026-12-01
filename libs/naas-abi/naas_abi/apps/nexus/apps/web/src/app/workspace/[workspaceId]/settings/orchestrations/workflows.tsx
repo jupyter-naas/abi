@@ -2,6 +2,7 @@
 
 import { WORKSPACE_PAGE_DESCRIPTIONS } from '@/components/settings/settings-page-descriptions';
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import Link from 'next/link';
 import { useParams, useSearchParams } from 'next/navigation';
 import { Workflow } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
@@ -34,6 +35,8 @@ import {
   workflowExportRow,
   workflowKey,
   workflowSearchTexts,
+  offeredModules,
+  rowsOfModules,
   type WorkflowSetting,
 } from './workflows-model';
 
@@ -77,7 +80,11 @@ export default function WorkflowsSettingsPage() {
   });
 
   // By module then name: rows that tie on the sorted column keep that order.
-  const all = useMemo(() => workflowRows(items ?? [], catalog.items), [items, catalog.items]);
+  // The modules the workspace offers (Settings › Modules): only their orchestrations are listed.
+  const modules = useMemo(() => offeredModules(catalog.offer?.offered), [catalog.offer]);
+  const every = useMemo(() => workflowRows(items ?? [], catalog.items), [items, catalog.items]);
+  const all = useMemo(() => rowsOfModules(every, modules), [every, modules]);
+  const hidden = every.length - all.length;
   const table = useSettingsTable({
     rows: all,
     columns: WORKFLOW_COLUMNS,
@@ -100,38 +107,48 @@ export default function WorkflowsSettingsPage() {
       WORKFLOW_EXPORT_HEADERS,
       shown.map(workflowExportRow),
       format,
-      `workflows_${date}`,
-      'Workflows'
+      `orchestrations_${date}`,
+      'Orchestrations'
     );
   };
 
   return (
     <div className="space-y-6">
       <SettingsPageHeader
-        title="Workflows"
-        // One total: workflows and pipelines alike.
-        badge={items ? `${all.length} workflow${all.length === 1 ? '' : 's'}` : undefined}
-        description={WORKSPACE_PAGE_DESCRIPTIONS['/settings/workflows']}
+        title="Orchestrations"
+        // One total: jobs, workflows and pipelines alike, of the modules offered.
+        badge={items ? `${all.length} orchestration${all.length === 1 ? '' : 's'}` : undefined}
+        description={WORKSPACE_PAGE_DESCRIPTIONS['/settings/orchestrations']}
         actions={<UsersExportMenu onExport={exportShown} disabled={shown.length === 0} />}
       />
 
       {error && <Notice tone="error">{error}</Notice>}
       <ModuleItemsStatus state={catalog} />
+      {hidden > 0 && (
+        <p className="text-xs text-muted-foreground" data-hidden-modules={hidden}>
+          Only the modules this workspace offers are listed: {hidden} more{' '}
+          {hidden === 1 ? 'orchestration belongs' : 'orchestrations belong'} to others.{' '}
+          <Link className="underline" href={`/workspace/${encodeURIComponent(workspaceId ?? '')}/settings/modules`}>
+            Offer a module in Modules
+          </Link>
+        </p>
+      )}
 
-      {items === null ? (
-        <Loading label="Loading workflows…" />
+      {/* Until the offer is read, the modules it offers are not known: nothing to filter by. */}
+      {items === null || !catalog.ready ? (
+        <Loading label="Loading orchestrations…" />
       ) : all.length === 0 ? (
         <EmptyState framed
           icon={<Workflow size={40} className="opacity-40" />}
-          title="No workflows in this workspace"
-          description="The modules of this workspace run no workflow or pipeline."
+          title="No orchestrations in this workspace"
+          description="The modules this workspace offers run no job, workflow or pipeline."
         />
       ) : (
         <div className="space-y-4">
           <SettingsTableToolbar
             search={table.search}
             onSearchChange={table.setSearch}
-            searchPlaceholder="Search workflows..."
+            searchPlaceholder="Search orchestrations..."
             // No count above the search: the badge says how many, the pager how many are shown.
             meta={<SettingsTableClear table={table} />}
           />

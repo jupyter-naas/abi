@@ -23,7 +23,7 @@ vi.mock('next/navigation', () => ({
   // `usePolicyHref` and the Enabled column read the policy picked from the URL.
   useSearchParams: () => new URLSearchParams(URL_SEARCH.current),
   useParams: () => ({ workspaceId: 'ws-1' }),
-  usePathname: () => '/workspace/ws-1/settings/workflows',
+  usePathname: () => '/workspace/ws-1/settings/orchestrations',
 }));
 vi.mock('./workflows-model', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./workflows-model')>()),
@@ -54,26 +54,42 @@ const notice = (m: Mounted) => m.host.querySelector('[data-module-items-notice]'
 const confirmButton = (label: string) =>
   [...document.querySelectorAll<HTMLButtonElement>('[data-bulk-confirm] button')].find((b) => b.textContent === label)!;
 
-/** acme.people's workflows offered whole, its pipeline not; acme.market's Prices not offered. */
+/**
+ * acme.people's workflows offered whole, its pipeline not; acme.market's Prices not offered (the
+ * module is, by one of its agents: Settings › Modules lists it).
+ */
 const CATALOG = {
   modules: {
     'acme.people': { workflow: [{ name: 'flow-01' }, { name: 'flow-02' }], pipeline: [{ name: 'flow-42' }] },
     'acme.market': { workflow: [{ name: 'prices', label: 'Prices' }] },
   },
-  offered: { workflows: [{ module: 'acme.people', name: '*' }] },
+  offered: {
+    workflows: [{ module: 'acme.people', name: '*' }],
+    agents: [{ module: 'acme.market', name: 'Analyst' }],
+  },
 };
 
 let mounted: Mounted | null = null;
 beforeEach(() => {
   URL_SEARCH.current = '';
-  moduleItemsFake.set({});
+  // The workspace offers acme.people (Settings › Modules): its orchestrations are listed.
+  moduleItemsFake.set({ offered: { agents: [{ module: 'acme.people', name: '*' }] } });
 });
 afterEach(async () => {
   await mounted?.unmount();
   mounted = null;
 });
 
-describe('Workspace settings › Workflows', () => {
+describe('Workspace settings › Orchestrations', () => {
+  it('lists the orchestrations of the modules the workspace offers alone, and says how to offer more', async () => {
+    moduleItemsFake.set({ offered: { agents: [{ module: 'acme.other', name: '*' }] } });
+    const m = (mounted = await mount(WorkflowsSettingsPage, {}));
+    await m.flush();
+    expect(m.host.querySelectorAll('[data-workflow]')).toHaveLength(0);
+    expect(m.host.querySelector('[data-hidden-modules]')?.getAttribute('data-hidden-modules')).toBe('45');
+    expect(m.host.querySelector('[data-hidden-modules] a')?.getAttribute('href')).toBe('/workspace/ws-1/settings/modules');
+  });
+
   it('shows 20 items a page, searches and filters all of them from the columns, back to the first page', async () => {
     const m = (mounted = await mount(WorkflowsSettingsPage, {}));
     await m.flush();
@@ -92,11 +108,11 @@ describe('Workspace settings › Workflows', () => {
     await m.select(q('[data-field="page-size"]'), '20');
 
     // The search reaches every row, not only the page shown.
-    await m.type(q('input[placeholder="Search workflows..."]'), 'zebra');
+    await m.type(q('input[placeholder="Search orchestrations..."]'), 'zebra');
     expect(rows()).toEqual(['workflow/acme.people/flow-37']);
     // No count above the search: the badge says how many workflows, the pager how many are shown.
     expect(m.host.textContent).not.toContain('1 of 45');
-    await m.type(q('input[placeholder="Search workflows..."]'), '');
+    await m.type(q('input[placeholder="Search orchestrations..."]'), '');
 
     // The Type column filters, and goes back to the first page.
     await m.click(q('[data-action="next-page"]'));
@@ -111,7 +127,7 @@ describe('Workspace settings › Workflows', () => {
   it("says one total, and links each item's module to its row in Access › Modules", async () => {
     const m = (mounted = await mount(WorkflowsSettingsPage, {}));
     await m.flush();
-    expect(m.host.textContent).toContain('45 workflows');
+    expect(m.host.textContent).toContain('45 orchestrations');
     expect(m.host.textContent).not.toContain('45 items');
     const link = m.host.querySelector('[data-workflow="workflow/acme.people/flow-01"] a[data-module-link]');
     expect(link?.getAttribute('href')).toBe('/workspace/ws-1/settings/modules?module=acme.people');
@@ -123,7 +139,7 @@ describe('Workspace settings › Workflows', () => {
     const m = (mounted = await mount(WorkflowsSettingsPage, {}));
     await m.flush();
     // Prices is disabled: the list does not hold it, its row says what the catalog does.
-    expect(m.host.textContent).toContain('46 workflows');
+    expect(m.host.textContent).toContain('46 orchestrations');
     expect(moduleItemsFake.reads).toEqual(['pol_team']);
     const flow = enabledBox(m, 'workflows|acme.people|flow-01');
     expect(flow?.closest('[data-workflow]')?.getAttribute('data-workflow')).toBe('workflow/acme.people/flow-01');

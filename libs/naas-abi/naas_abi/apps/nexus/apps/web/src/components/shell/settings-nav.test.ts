@@ -118,32 +118,32 @@ describe('workspace settings nav', () => {
     expect(shown).toContain('Files');
   });
 
-  it('hides Apps and Workflows when the caller may use none of theirs', () => {
+  it('hides Apps and Orchestrations when the caller may use none of theirs', () => {
     const none = { agents: 0, apps: 0, workflows: 0, pipelines: 0 };
     const shown = labels(visibleSettingsGroups(resources({ totals: none })));
     expect(shown).not.toContain('Apps');
-    expect(shown).not.toContain('Workflows');
+    expect(shown).not.toContain('Orchestrations');
     // Agents the workspace builds itself stay manageable.
     expect(shown).toContain('Agents');
     const pipelines = labels(visibleSettingsGroups(resources({ totals: { ...none, pipelines: 2 } })));
-    expect(pipelines).toContain('Workflows');
+    expect(pipelines).toContain('Orchestrations');
   });
 
   it('never hides an entry for a kind whose source did not answer', () => {
     const none = { agents: 0, apps: 0, workflows: 0, pipelines: 0 };
     const down = resources({ totals: none, unavailable: ['workflows', 'pipelines'] });
     const shown = labels(visibleSettingsGroups(down));
-    // The jobs did not answer: Workflows stays; Apps, answered with none, does not.
-    expect(shown).toContain('Workflows');
+    // The jobs did not answer: Orchestrations stays; Apps, answered with none, does not.
+    expect(shown).toContain('Orchestrations');
     expect(shown).not.toContain('Apps');
-    expect(settingsItemShown(settingsItemFor('/workspace/ws-1/settings/workflows')!, down)).toBe(true);
+    expect(settingsItemShown(settingsItemFor('/workspace/ws-1/settings/orchestrations')!, down)).toBe(true);
   });
 
   it('follows the caller flags while the resources are unknown', () => {
     const shown = labels(visibleSettingsGroups(null, { apps: false, maps: true }));
     expect(shown).not.toContain('Apps');
     expect(shown).toContain('Maps');
-    expect(shown).toContain('Workflows');
+    expect(shown).toContain('Orchestrations');
   });
 
   it('finds the entry of a path, nested pages included', () => {

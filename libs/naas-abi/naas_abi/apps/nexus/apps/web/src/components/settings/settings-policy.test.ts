@@ -5,7 +5,7 @@ const link = (page: string) => ({ href: `/workspace/ws-1/settings/${page}`, labe
 
 describe('the policy the Features and Access pages set (`?policy=`)', () => {
   it('drives Access › Features, Core Services, Modules and every page under Features, nothing else', () => {
-    for (const page of ['features', 'core-services', 'modules', 'agents', 'datasets', 'files', 'workflows'])
+    for (const page of ['features', 'core-services', 'modules', 'agents', 'datasets', 'files', 'orchestrations'])
       expect(policyDriven(link(page).href)).toBe(true);
     for (const page of ['general', 'users', 'policies', 'groups'])
       expect(policyDriven(link(page).href)).toBe(false);
@@ -22,8 +22,8 @@ describe('the policy the Features and Access pages set (`?policy=`)', () => {
   });
 
   it('with another policy picked, keeps the pages of the features it grants (Files by its feature)', () => {
-    const links = ['agents', 'datasets', 'files', 'graphs', 'workflows'].map(link);
-    expect(grantedLinks(links, new Set(['agents', 'files'])).map((l) => l.label)).toEqual(['agents', 'files', 'workflows']);
+    const links = ['agents', 'datasets', 'files', 'graphs', 'orchestrations'].map(link);
+    expect(grantedLinks(links, new Set(['agents', 'files'])).map((l) => l.label)).toEqual(['agents', 'files', 'orchestrations']);
     // "<W> access": what the workspace offers, as the nav already shows it.
     expect(grantedLinks(links, null)).toEqual(links);
   });
