@@ -96,6 +96,92 @@ Chat streaming receives three wire formats (OpenAI JSON-per-line, Anthropic type
 
 Event types: `token | thinking | tool_call | link | file | error | done`. See `docs/ESSENTIALS.md` for protocol examples.
 
+## Agent sessions (`/api/agent-sessions`)
+
+The routes of the core `agent_session` service (ABI's one agent system: agents that speak the Agent Client Protocol, turns with no time limit, typed events stored in the document store). The service, its events, its states and its errors: `libs/naas-abi-core/naas_abi_core/services/agent_session/AGENTS.md`. The routes: `apps/api/app/services/agent_sessions/adapters/primary/` (`..._FastAPI.py` for the routes, `..._streaming.py` for SSE).
+
+**Off by default.** Every route is a 404 (the same body as a session that does not exist) unless both are true:
+
+- the engine has the service: `services.agent_session` is configured (the API process runs its runner);
+- the caller may use the feature `agent_session` in the session's workspace (`nexus:UseFeature`). The key is in `KNOWN_FEATURE_KEYS` and not in the default `enabled_features`: the platform admin offers it in Platform settings › Access › Features, then the organization and the workspace offer it, as any feature. A workspace admin then uses it; a Member or a Viewer uses it only when the deployment's `level_features` names it (or a policy grants it).
+
+A list and a start name the workspace; the other routes read the session's own `workspace_id`.
+
+| Route | Operation | Answer |
+|---|---|---|
+| `POST /api/agent-sessions` (`workspace_id`, `profile_id`, `title?`, `prompt?`) | start | 201, the session (`starting`); the agent starts in the background |
+| `GET /api/agent-sessions?workspace_id=&state=&cursor=&limit=` | list | the caller's own sessions in the workspace, newest first: `{items, cursor}` |
+| `GET /api/agent-sessions/{id}` | get | the session |
+| `POST /api/agent-sessions/{id}/prompt` (`content`: text, or text blocks) | prompt | 202, `{turn_id}`; the turn runs in the background; a `stopped` session resumes first |
+| `POST /api/agent-sessions/{id}/answers/{request_id}` (`option_id`, or `action` and `content`) | answer | 204 |
+| `POST /api/agent-sessions/{id}/cancel` | cancel | `{cancelled}` (false when no turn runs) |
+| `POST /api/agent-sessions/{id}/resume` | resume | `{state}` |
+| `POST /api/agent-sessions/{id}/close` | close | the session (`closed`); can be done again |
+| `GET /api/agent-sessions/{id}/events?after_seq=&limit=` | a page of stored events | `{items}`, in `seq` order |
+| `GET /api/agent-sessions/{id}/stream?after_seq=` | the events as SSE | `text/event-stream` (below) |
+
+- **Who.** A session is personal: only its owner acts on it; a platform admin reads it (and lists every session through the service). A session the caller cannot see is a 404, one the caller sees but may not act on a 403. The routes declare the service's actions (`agent_session:*`); the service checks them. The owner is the signed-in user, never a request field. A start runs in the container of the workspace that its body names (not the query's), so the session is placed in that workspace.
+- **In a view** (`view_as`): the person's sessions are private. The list is empty and a session is a 404.
+- **Errors.** A service error keeps its code: `{"detail": {"code", "message"}}`. 409 `TURN_RUNNING`, `REQUEST_NOT_OPEN`, `RESUME_UNSUPPORTED`, `SESSION_CLOSED`; 422 `INVALID_ANSWER`, `INVALID_REQUEST` (and FastAPI's own 422 for a body or a query that is not valid); 404 `PROFILE_NOT_FOUND`; 503 `CAPACITY` (too many live agents, or too many open streams) and `UNAVAILABLE` (this process does not run the runner).
+- **Threads.** The service is synchronous: each call runs in `run_in_threadpool`. The stream reads in a thread of its own (one at a time, for at most 1 s), never in the event loop and never in the shared pool.
+- **Activity log.** No route keeps its body: a prompt is not recorded.
+
+**SSE.** Each event is one message:
+
+```
+id: 42
+event: tool_call
+data: {"session_id":"...","seq":42,"at":"2026-12-01T10:00:00+00:00","kind":"tool_call","turn_id":"...","data":{...}}
+```
+
+- The stream starts after `Last-Event-ID` (the header that `EventSource` sends when it connects again), else after `after_seq`, else at the first event. It sends the stored events, then the live ones, with no gap and no duplicate (the core `EventStream`).
+- The first line is the comment `: open`. With no event for 15 s, the comment `: keep-alive`. The server sets no time limit.
+- Headers `Cache-Control: no-cache, no-transform` and `X-Accel-Buffering: no` stop proxy buffering: the events arrive one by one.
+- It ends after the last event of a closed (or failed) session: the `status` event of that state.
+- A client that goes away closes its stream only. The turn goes on; the client comes back with `Last-Event-ID` and gets every later event.
+- At most 256 open streams in each API process (`MAX_OPEN_STREAMS`); over it, 503 `CAPACITY`.
+
+**The session page** is `/workspace/<workspace id>/agent-sessions/<session id>`. Waits (a permission, a question) link to it.
+
+**Try it on a development stack.** Configure the service in the engine configuration, with the local-process transport (development only) and the fake ACP agent:
+
+```yaml
+services:
+  agent_session:
+    transport:
+      adapter: local_process
+      config:
+        root: storage/agent_sessions
+        single_user_development: true
+    profiles:
+      - id: fake
+        command: python
+        args: ["-m", "naas_abi_core.services.agent_session.testing.fake_acp_agent"]
+        mode: default
+```
+
+Start the stack, sign in as the platform admin, offer "Agent sessions" in Platform settings › Access › Features (and in the organization's and the workspace's features), and make an API key. Then, with `API=https://api.localhost`, `KEY` the key and `WS` a workspace id:
+
+```bash
+H="Authorization: Bearer $KEY"
+S=$(curl -s -H "$H" -H 'Content-Type: application/json' "$API/api/agent-sessions" \
+  -d "{\"workspace_id\":\"$WS\",\"profile_id\":\"fake\",\"title\":\"Try\"}" | jq -r .id)
+curl -N -H "$H" "$API/api/agent-sessions/$S/stream" &          # the events, live
+curl -s -H "$H" -H 'Content-Type: application/json' "$API/api/agent-sessions/$S/prompt" \
+  -d '{"content":"text tool diff plan usage permission"}'
+curl -s -H "$H" "$API/api/agent-sessions/$S" | jq .open_requests  # the permission's request_id
+curl -s -H "$H" -H 'Content-Type: application/json' \
+  "$API/api/agent-sessions/$S/answers/<request_id>" -d '{"option_id":"allow"}'
+curl -s -H "$H" -H 'Content-Type: application/json' "$API/api/agent-sessions/$S/prompt" \
+  -d '{"content":"wait"}' && curl -s -X POST -H "$H" "$API/api/agent-sessions/$S/cancel"
+curl -N -H "$H" -H 'Last-Event-ID: 10' "$API/api/agent-sessions/$S/stream"  # after event 10
+curl -s -X POST -H "$H" "$API/api/agent-sessions/$S/close"
+```
+
+The fake agent's words (`text`, `tool`, `diff`, `plan`, `permission`, `question`, `usage`, `wait`, `exit`, ...) are in the core service's `AGENTS.md`. A restart of the API during a turn ends the turn with `interrupted`; the next prompt resumes the session with `session/load`.
+
+Tests: `agent_sessions__primary_adapter__FastAPI_test.py` serves the routes with `uvicorn` on a local port (the test client cannot show a stream event by event, or a client that goes away) over the fake agent and the document store (SQLite; PostgreSQL too with `DOCUMENT_TEST_POSTGRES_DSN`): a whole session (each event kind, a permission answered, a cancel, a client that goes away and comes back with `Last-Event-ID`, an engine restart, a resume with `session/load`, close), then the 404s (feature not offered, a level without it, service off, another user), the 403 of a platform admin, the 422s, a view.
+
 ## Multi-tenancy and IAM
 
 Everything below `organizations` is scoped to `workspace_id`: agents, conversations, secrets, graph nodes, inference servers.

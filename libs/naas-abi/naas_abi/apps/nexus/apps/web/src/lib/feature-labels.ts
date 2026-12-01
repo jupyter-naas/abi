@@ -18,6 +18,7 @@ export const FEATURE_LABELS: Record<string, string> = {
   sheets: 'Sheets',
   tasks: 'Tasks',
   orchestrations: 'Orchestrations',
+  agent_session: 'Agent sessions',
 };
 
 export function featureLabel(feature: string): string {

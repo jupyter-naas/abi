@@ -1,0 +1,386 @@
+"""Agent sessions over HTTP: ``/api/agent-sessions``.
+
+The routes of the core ``agent_session`` service (``naas_abi_core.services.
+agent_session``): start, list, get, prompt, answer, cancel, resume, close, a page
+of stored events, and the events as Server-Sent Events
+(``agent_sessions__primary_adapter__streaming``).
+
+Off unless both are true; else every route is a 404, as for a session that does
+not exist:
+
+* the engine has the service (``services.agent_session`` is configured);
+* the caller may use the feature ``agent_session`` in the session's workspace
+  (IAM's ``nexus:UseFeature``: the platform, the organization and the workspace
+  offer it, and the caller's level uses it). A list and a start name the
+  workspace; the other routes read the session's own.
+
+The service decides who sees and acts on a session (``agent_session:*``, checked
+inside it as ``api`` for the signed-in user): a session it does not show the
+caller is a 404 (``SessionNotFoundError``), one the caller sees but may not act
+on a 403. A session is personal: only its owner acts; a platform admin reads.
+A start runs in the container of the workspace it names (never the request's
+other values), so the session is placed there and its ``workspace_id`` is that
+workspace. In a view (``view_as``), the person's sessions are private: the list
+is empty and a session is a 404.
+
+Errors of the service keep their code: ``{"detail": {"code": ..., "message":
+...}}`` with its status (``TURN_RUNNING`` and ``REQUEST_NOT_OPEN`` 409,
+``INVALID_ANSWER`` and ``INVALID_REQUEST`` 422, ``CAPACITY`` 503, ...).
+
+The service is synchronous: each call runs in a worker thread
+(``run_in_threadpool``), and the stream reads in threads of its own.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from dataclasses import replace
+from typing import Any, Literal, TypeVar
+
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response
+from fastapi.concurrency import run_in_threadpool
+from fastapi.responses import StreamingResponse
+from naas_abi.apps.nexus.apps.api.app.api.endpoints.auth import (
+    User,
+    get_current_user_required,
+)
+from naas_abi.apps.nexus.apps.api.app.services.agent_sessions.adapters.primary import (
+    agent_sessions__primary_adapter__streaming as sse,
+)
+from naas_abi.apps.nexus.apps.api.app.services.coding_environment.adapters.primary.coding_environment__primary_adapter__guard import (  # noqa: E501
+    KernelRoute,
+)
+from naas_abi.apps.nexus.apps.api.app.services.iam import authz
+from naas_abi.apps.nexus.apps.api.app.services.iam.guards import declares
+from naas_abi.apps.nexus.apps.api.app.services.view_as.active import viewing
+from naas_abi_core.engine.call_context import current_call_context, use_call_context
+from naas_abi_core.services.agent_session.AgentSessionPorts import (
+    AgentSessionError,
+    Answer,
+    Session,
+    SessionNotFoundError,
+    SessionState,
+)
+from naas_abi_core.services.agent_session.AgentSessionService import AgentSessionService
+from pydantic import BaseModel, ConfigDict, Field
+
+FEATURE = "agent_session"
+T = TypeVar("T")
+
+router = APIRouter(dependencies=[Depends(get_current_user_required)], route_class=KernelRoute)
+
+# What every 404 says: a session that does not exist, one the caller may not see,
+# a feature that is not offered and a service that is off look the same.
+NOT_FOUND = "Not found"
+
+
+def _not_found() -> HTTPException:
+    return HTTPException(status_code=404, detail=NOT_FOUND)
+
+
+# -- the service -------------------------------------------------------------------
+
+
+def get_agent_session_service(request: Request) -> AgentSessionService | None:
+    """The engine's ``agent_session`` service, or None when it is not configured."""
+    service = getattr(request.app.state, "agent_session", None)
+    if service is not None:
+        return service
+    try:
+        from naas_abi import ABIModule  # noqa: PLC0415
+
+        services = ABIModule.get_instance().engine.services
+        service = services.agent_session if services.agent_session_available() else None
+    except Exception:
+        return None
+    if service is not None:
+        request.app.state.agent_session = service
+    return service
+
+
+def _service(
+    service: AgentSessionService | None = Depends(get_agent_session_service),
+) -> AgentSessionService:
+    if service is None:
+        raise _not_found()
+    return service
+
+
+async def _call(fn: Callable[..., T], *args: Any, **kwargs: Any) -> T:
+    """A call of the service in a worker thread, its errors as HTTP."""
+    try:
+        return await run_in_threadpool(fn, *args, **kwargs)
+    except SessionNotFoundError as exc:
+        raise _not_found() from exc
+    except AgentSessionError as exc:
+        raise HTTPException(
+            status_code=exc.status, detail={"code": exc.code, "message": str(exc)}
+        ) from exc
+
+
+async def _require_feature(user: User, workspace_id: str) -> None:
+    """The caller may use ``agent_session`` in ``workspace_id``, or 404."""
+    if not await authz.AUTHZ.allowed("UseFeature", user=user, workspace=workspace_id, id=FEATURE):
+        raise _not_found()
+
+
+async def _session(service: AgentSessionService, user: User, session_id: str) -> Session:
+    """The session, if the caller sees it and may use the feature in its workspace."""
+    if viewing():
+        raise _not_found()  # the person's sessions are private to them
+    session = await _call(service.get, session_id)
+    await _require_feature(user, session.workspace_id)
+    return session
+
+
+# -- shapes ------------------------------------------------------------------------
+
+
+def session_json(session: Session) -> dict[str, Any]:
+    agent = session.agent
+    return {
+        "id": session.id,
+        "owner": session.owner,
+        "workspace_id": session.workspace_id,
+        "profile_id": session.profile_id,
+        "title": session.title,
+        "state": session.state.value,
+        "mode": session.mode,
+        "agent": None
+        if agent is None
+        else {
+            "name": agent.name,
+            "version": agent.version,
+            "protocol_version": agent.protocol_version,
+            "load_session": agent.load_session,
+        },
+        "current_turn_id": session.current_turn_id,
+        "open_requests": [
+            {"request_id": request_id, "kind": kind} for request_id, kind in session.open_requests
+        ],
+        "last_seq": session.last_seq,
+        "created_at": session.created_at.isoformat(),
+        "updated_at": session.updated_at.isoformat(),
+        "last_activity_at": session.last_activity_at.isoformat(),
+    }
+
+
+class TextBlock(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    type: Literal["text"] = "text"
+    text: str
+
+
+Content = str | list[TextBlock]
+
+
+def _content(content: Content) -> str | list[dict[str, Any]]:
+    if isinstance(content, str):
+        return content
+    return [block.model_dump() for block in content]
+
+
+class StartRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    workspace_id: str = Field(min_length=1, max_length=256)
+    profile_id: str = Field(min_length=1, max_length=256)
+    title: str | None = Field(default=None, max_length=512)
+    prompt: Content | None = None
+
+
+class PromptRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    content: Content
+
+
+class AnswerRequest(BaseModel):
+    """A permission takes ``option_id``; a question takes ``action`` (and, on
+    ``accept``, ``content``, the form's values)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    option_id: str | None = Field(default=None, min_length=1, max_length=256)
+    action: Literal["accept", "decline", "cancel"] | None = None
+    content: dict[str, Any] | None = None
+
+
+# -- routes ------------------------------------------------------------------------
+
+
+@router.post("", status_code=201, dependencies=[declares("agent_session:StartSession")])
+async def start_session(
+    body: StartRequest,
+    user: User = Depends(get_current_user_required),
+    service: AgentSessionService = Depends(_service),
+) -> dict[str, Any]:
+    """Start a session in ``workspace_id``; it is ``starting`` and the agent starts
+    in the background, then takes ``prompt`` if given."""
+    container = await authz.AUTHZ.container_of(body.workspace_id)
+    if container is None:
+        raise _not_found()
+    await _require_feature(user, body.workspace_id)
+    prompt = _content(body.prompt) if body.prompt is not None else None
+
+    def start() -> Session:
+        # In the named workspace's container (the body carries it, which the identity
+        # middleware does not read): the session is placed there, and its
+        # ``workspace_id`` is the workspace of that container.
+        with use_call_context(replace(current_call_context(), container=container)):
+            return service.start(
+                workspace_id=body.workspace_id,
+                profile_id=body.profile_id,
+                title=body.title,
+                prompt=prompt,
+            )
+
+    return session_json(await _call(start))
+
+
+@router.get("", dependencies=[declares("agent_session:ListSessions")])
+async def list_sessions(
+    workspace_id: str = Query(min_length=1, max_length=256),
+    state: SessionState | None = None,
+    cursor: str | None = Query(default=None, max_length=4096),
+    limit: int = Query(default=50, ge=1, le=200),
+    user: User = Depends(get_current_user_required),
+    service: AgentSessionService = Depends(_service),
+) -> dict[str, Any]:
+    """The caller's own sessions in ``workspace_id``, newest first."""
+    await _require_feature(user, workspace_id)
+    if viewing():
+        return {"items": [], "cursor": None}
+    try:
+        page = await _call(
+            service.list, workspace_id=workspace_id, state=state, cursor=cursor, limit=limit
+        )
+    except ValueError as exc:  # a cursor of another query, or none at all
+        raise HTTPException(status_code=422, detail="Invalid cursor") from exc
+    return {"items": [session_json(s) for s in page.items], "cursor": page.cursor}
+
+
+@router.get("/{session_id}", dependencies=[declares("agent_session:GetSession")])
+async def get_session(
+    session_id: str,
+    user: User = Depends(get_current_user_required),
+    service: AgentSessionService = Depends(_service),
+) -> dict[str, Any]:
+    return session_json(await _session(service, user, session_id))
+
+
+@router.post(
+    "/{session_id}/prompt", status_code=202, dependencies=[declares("agent_session:Prompt")]
+)
+async def prompt_session(
+    session_id: str,
+    body: PromptRequest,
+    user: User = Depends(get_current_user_required),
+    service: AgentSessionService = Depends(_service),
+) -> dict[str, str]:
+    """Start a turn; its id at once. A ``stopped`` session resumes first."""
+    await _session(service, user, session_id)
+    return {"turn_id": await _call(service.prompt, session_id, _content(body.content))}
+
+
+@router.post(
+    "/{session_id}/answers/{request_id}",
+    status_code=204,
+    dependencies=[declares("agent_session:Answer")],
+)
+async def answer_request(
+    session_id: str,
+    request_id: str,
+    body: AnswerRequest,
+    user: User = Depends(get_current_user_required),
+    service: AgentSessionService = Depends(_service),
+) -> Response:
+    """Answer an open permission (``option_id``) or question (``action``)."""
+    if (body.option_id is None) == (body.action is None):
+        raise HTTPException(status_code=422, detail="Give option_id or action, not both")
+    if body.content is not None and body.action != "accept":
+        raise HTTPException(status_code=422, detail="Only an accept has content")
+    await _session(service, user, session_id)
+    answer = Answer(option_id=body.option_id, action=body.action, content=body.content)
+    await _call(service.answer, session_id, request_id, answer)
+    return Response(status_code=204)
+
+
+@router.post("/{session_id}/cancel", dependencies=[declares("agent_session:Cancel")])
+async def cancel_turn(
+    session_id: str,
+    user: User = Depends(get_current_user_required),
+    service: AgentSessionService = Depends(_service),
+) -> dict[str, bool]:
+    """Cancel the running turn; ``cancelled`` is false when none runs."""
+    await _session(service, user, session_id)
+    return {"cancelled": await _call(service.cancel, session_id)}
+
+
+@router.post("/{session_id}/resume", dependencies=[declares("agent_session:Resume")])
+async def resume_session(
+    session_id: str,
+    user: User = Depends(get_current_user_required),
+    service: AgentSessionService = Depends(_service),
+) -> dict[str, str]:
+    """Start the agent of a ``stopped`` session again (``session/load``)."""
+    await _session(service, user, session_id)
+    state = await _call(service.resume, session_id)
+    return {"state": state.value}
+
+
+@router.post("/{session_id}/close", dependencies=[declares("agent_session:CloseSession")])
+async def close_session(
+    session_id: str,
+    user: User = Depends(get_current_user_required),
+    service: AgentSessionService = Depends(_service),
+) -> dict[str, Any]:
+    """Stop the agent and close the session (read only from then). Can be done again."""
+    await _session(service, user, session_id)
+    return session_json(await _call(service.close, session_id))
+
+
+@router.get("/{session_id}/events", dependencies=[declares("agent_session:ReadEvents")])
+async def list_events(
+    session_id: str,
+    after_seq: int = Query(default=0, ge=0, le=sse.MAX_SEQ),
+    limit: int = Query(default=100, ge=1, le=500),
+    user: User = Depends(get_current_user_required),
+    service: AgentSessionService = Depends(_service),
+) -> dict[str, Any]:
+    """A page of stored events after ``after_seq``, in ``seq`` order."""
+    await _session(service, user, session_id)
+    events = await _call(service.events, session_id, after_seq=after_seq, limit=limit)
+    return {"items": [sse.event_json(e) for e in events]}
+
+
+@router.get("/{session_id}/stream", dependencies=[declares("agent_session:ReadEvents")])
+async def stream_events(
+    session_id: str,
+    after_seq: int | None = Query(default=None, ge=0, le=sse.MAX_SEQ),
+    last_event_id: str | None = Header(default=None, alias="Last-Event-ID", max_length=32),
+    user: User = Depends(get_current_user_required),
+    service: AgentSessionService = Depends(_service),
+) -> StreamingResponse:
+    """The events after ``Last-Event-ID`` (else ``after_seq``, else 0) as SSE: the
+    stored ones, then the live ones. It ends after the last event of a closed
+    session; a client that goes away changes nothing in the turn."""
+    await _session(service, user, session_id)
+    start = sse.start_seq(last_event_id, after_seq)
+    if not sse.OPEN_STREAMS.take(sse.MAX_OPEN_STREAMS):
+        raise HTTPException(
+            status_code=503,
+            detail={"code": "CAPACITY", "message": "Too many open event streams"},
+        )
+    try:
+        stream = await _call(service.stream, session_id, after_seq=start)
+    except BaseException:
+        sse.OPEN_STREAMS.give_back()
+        raise
+    return StreamingResponse(
+        sse.SseBody(stream).events(), media_type="text/event-stream", headers=sse.SSE_HEADERS
+    )
+
+
+__all__ = ["router", "get_agent_session_service"]

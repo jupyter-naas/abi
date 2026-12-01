@@ -269,6 +269,7 @@ FeatureKey = Literal[
     "sheets",
     "tasks",
     "orchestrations",
+    "agent_session",
 ]
 
 

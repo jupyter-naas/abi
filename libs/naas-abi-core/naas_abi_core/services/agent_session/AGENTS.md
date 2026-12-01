@@ -316,6 +316,15 @@ IAM; the guard is described in [`services/iam/AGENTS.md`](../iam/AGENTS.md).
   act for (`roles.py`); the group `service:agent_session` shows on Access ›
   Services.
 
+## Nexus routes
+
+Nexus serves the operations under `/api/agent-sessions`, behind the feature
+key `agent_session` (off until the platform offers it), with the events as
+Server-Sent Events (`GET /api/agent-sessions/{id}/stream`: `id` = `seq`,
+`event` = kind, resume from `Last-Event-ID`). The session page is
+`/workspace/<workspace id>/agent-sessions/<session id>`. See the "Agent
+sessions" section of `libs/naas-abi/naas_abi/apps/nexus/AGENTS.md`.
+
 ## Engine configuration
 
 Off unless `services.agent_session` is set
