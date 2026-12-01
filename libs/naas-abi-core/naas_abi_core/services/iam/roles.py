@@ -610,6 +610,14 @@ def api_policy(registry: CatalogRegistry | None = None) -> Policy:
             resources=("abi:secret:secret/*",),
             sid="ConfiguredSeedCredentials",
         ),
+        # coding_environment hands a secret to one sandbox for the user it acts
+        # for, unread (the user's own Use bounds it), wherever the key is placed.
+        Statement(
+            effect="Allow",
+            actions=("secret:Use",),
+            resources=("*",),
+            sid="SandboxCredentialsForUsers",
+        ),
         Statement(
             effect="Allow",
             actions=(
