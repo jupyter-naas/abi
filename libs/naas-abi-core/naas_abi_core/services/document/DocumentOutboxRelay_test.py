@@ -138,6 +138,15 @@ def documents(storage):
     return adapter
 
 
+def run_until(relay, received: Received, count: int, timeout: float = 10.0):
+    """Passes of ``relay`` until ``count`` events arrive (backoffs end)."""
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline and len(received.events) < count:
+        relay.run_once()
+        received.wait(count, timeout=0.1)
+    return received.wait(count, timeout=1.0)
+
+
 def write(adapter, partition: str, id: str, *events: Event) -> None:
     adapter.batch(
         "module", partition, [Put("tasks", id, {"project": partition})], events
@@ -280,8 +289,11 @@ class FlakyBus:
 
     def __init__(self, bus, routing_key: str) -> None:
         self.bus, self.routing_key, self.failing = bus, routing_key, True
+        self.attempts = 0
 
     def publish(self, topic, routing_key, payload):
+        if routing_key == self.routing_key:
+            self.attempts += 1
         if self.failing and routing_key == self.routing_key:
             raise ConnectionError("bus unavailable")
         self.bus.publish(topic, routing_key, payload)
@@ -292,7 +304,7 @@ class FlakyBus:
 
 def test_a_failed_send_keeps_the_order_and_is_tried_again(documents, bus, subscribed):
     flaky = FlakyBus(bus, "a")
-    relay = DocumentOutboxRelay(documents, documents, flaky, poll_interval=0.1)
+    relay = DocumentOutboxRelay(documents, documents, flaky, poll_interval=1.0)
     for index in range(3):
         write(documents, "a", f"a{index}", Event(f"a{index}"))
     write(documents, "b", "b0", Event("b0"))
@@ -300,11 +312,11 @@ def test_a_failed_send_keeps_the_order_and_is_tried_again(documents, bus, subscr
     # Partition b goes on; partition a waits, with its events kept.
     assert [e.type for e in subscribed.wait(1)] == ["b0"]
     assert [e.seq for e in documents.outbox_events("module", "a", 10)] == [1, 2, 3]
-    relay.run_once()  # within the backoff: not tried
+    assert flaky.attempts == 1  # its first event only: the others wait behind it
+    relay.run_once()  # within the 1-second backoff: not tried
+    assert flaky.attempts == 1
     flaky.failing = False
-    time.sleep(0.15)
-    relay.run_once()
-    events = subscribed.wait(4)
+    events = run_until(relay, subscribed, 4)
     assert [e.type for e in events] == ["b0", "a0", "a1", "a2"]
     assert subscribed.by_partition()["a"] == [1, 2, 3]
 
@@ -345,9 +357,7 @@ def test_a_partition_whose_read_or_delete_fails_waits_while_the_others_go_on(
     assert documents.outbox_events("module", "c", 10) == []
     failing.read.clear()
     failing.delete.clear()
-    time.sleep(0.15)
-    relay.run_once()
-    events = subscribed.wait(4)
+    events = run_until(relay, subscribed, 4)
     # b is sent again (at least once), a for the first time.
     assert sorted((e.partition, e.seq) for e in events) == [
         ("a", 1),
