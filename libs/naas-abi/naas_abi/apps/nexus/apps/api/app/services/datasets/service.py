@@ -9,8 +9,17 @@ from concurrent.futures import TimeoutError as FuturesTimeout
 from datetime import UTC
 from typing import Any
 
+from naas_abi.apps.nexus.apps.api.app.services.datasets.csv_tables import (
+    MAX_CSV_BYTES,
+    CsvError,
+    create_from_csv,
+    parse_csv,
+    typed_rows,
+)
 from naas_abi.apps.nexus.apps.api.app.services.datasets.datasets__schema import (
     DatasetColumnData,
+    DatasetCsvError,
+    DatasetCsvTooLargeError,
     DatasetInfoData,
     DatasetPartitionData,
     DatasetQueryResultData,
@@ -32,8 +41,12 @@ from naas_abi.apps.nexus.apps.api.app.services.datasets.sql_safe import (
 )
 from naas_abi_core.services.dataset.DatasetPort import (
     IDENTIFIER_PATTERN,
+    DatasetAlreadyExistsError,
     DatasetInfo,
+    DatasetNotFoundError,
+    DatasetSchemaError,
     DatasetStats,
+    WriteMode,
 )
 from naas_abi_core.services.dataset.DatasetService import DatasetService
 
@@ -44,7 +57,10 @@ logger = logging.getLogger(__name__)
 
 
 class DatasetsService:
-    """Read-only catalog + SQL over engine DatasetService."""
+    """The catalog, SQL and CSV writes over the engine's DatasetService.
+
+    Writes go through the kernel service in the caller's call context, so the
+    kernel's IAM decides them too (``dataset:Create``, ``Write``, ``Drop``)."""
 
     def __init__(self, dataset: DatasetService | None):
         self._dataset = dataset
@@ -91,6 +107,68 @@ class DatasetsService:
             )
             for item in dataset.history(name, namespace=namespace)
         ]
+
+    def create_from_csv(self, name: str, *, namespace: str, content: bytes) -> DatasetInfoData:
+        """A new table ``namespace.name`` from CSV: one text column per header
+        column, then the rows. ``DatasetAlreadyExistsError`` if it exists."""
+        dataset = self._require_dataset()
+        self._require_identifier("name", name)
+        self._require_identifier("namespace", namespace)
+        header, body = self._parse(content)
+        bad = [h for h in header if not _IDENTIFIER.fullmatch(h)]
+        if bad:
+            raise DatasetCsvError(
+                f"Column {bad[0]!r} must start with a letter, then letters, digits or underscores"
+            )
+        if self._exists(dataset, name, namespace):
+            raise DatasetAlreadyExistsError(name, namespace)
+        try:
+            create_from_csv(dataset, namespace, name, header, body)
+        except (DatasetSchemaError, ValueError) as exc:  # pydantic errors are ValueErrors
+            raise DatasetCsvError(str(exc)) from exc
+        return self.describe(name, namespace=namespace)
+
+    def upload_csv(
+        self, name: str, *, namespace: str, content: bytes, mode: WriteMode
+    ) -> DatasetInfoData:
+        """CSV rows into the existing table ``namespace.name``: added after its
+        rows (``append``) or in their place (``replace``). Header columns must be
+        the table's; cells are converted to the column types."""
+        dataset = self._require_dataset()
+        self._require_identifier("name", name)
+        self._require_identifier("namespace", namespace)
+        header, body = self._parse(content)
+        info = dataset.describe(name, namespace=namespace)
+        try:
+            rows = typed_rows(info, header, body)
+            dataset.write(name, rows, namespace=namespace, mode=mode)
+        except (CsvError, DatasetSchemaError, ValueError) as exc:
+            raise DatasetCsvError(str(exc)) from exc
+        return self.describe(name, namespace=namespace)
+
+    def drop(self, name: str, *, namespace: str) -> None:
+        """Drop ``namespace.name``: ``DatasetNotFoundError`` if there is none."""
+        dataset = self._require_dataset()
+        self._require_identifier("name", name)
+        self._require_identifier("namespace", namespace)
+        dataset.drop(name, namespace=namespace)
+
+    @staticmethod
+    def _parse(content: bytes) -> tuple[list[str], list[list[str]]]:
+        if len(content) > MAX_CSV_BYTES:
+            raise DatasetCsvTooLargeError(len(content), MAX_CSV_BYTES)
+        try:
+            return parse_csv(content)
+        except CsvError as exc:
+            raise DatasetCsvError(str(exc)) from exc
+
+    @staticmethod
+    def _exists(dataset: DatasetService, name: str, namespace: str) -> bool:
+        try:
+            dataset.describe(name, namespace=namespace)
+        except DatasetNotFoundError:
+            return False
+        return True
 
     def _with_stats(
         self, infos: list[DatasetInfoData], *, namespace: str | None

@@ -10,7 +10,11 @@ import type { ResourceDetail, ResourceEntry } from '../data-types';
 import { Badge } from '@/components/ui/badge';
 import { CopyButton } from '../data-ui';
 import { DataGrid } from '@/components/datasets/data-grid';
+import { csvDropName, csvProblem } from '@/components/datasets/dataset-csv';
 import type { ServiceView } from './types';
+
+// Shared with a workspace's Datasets (`components/datasets/dataset-csv`).
+export { csvProblem };
 
 // Mirrors the dataset port's identifiers: a table, or namespace/table at the top level.
 const TABLE_NAME = /^([A-Za-z][A-Za-z0-9_]*\/)?[A-Za-z][A-Za-z0-9_]*$/;
@@ -41,21 +45,6 @@ export function splitNames(summary: string | undefined): { names: string[]; more
   const last = parts[parts.length - 1];
   if (last.startsWith('+')) return { names: parts.slice(0, -1), more: last };
   return { names: parts, more: null };
-}
-
-/** An error for CSV the adapter would refuse, or null. Comment lines (#) are skipped. */
-export function csvProblem(text: string): string | null {
-  const lines = text.split(/\r?\n/).filter((line) => !line.startsWith('#'));
-  const header = lines.find((line) => line.trim() !== '');
-  if (!header) return 'Start with a header row naming the columns, e.g. id,name.';
-  const columns = header.split(',').map((c) => c.trim().replace(/^"|"$/g, ''));
-  if (columns.some((c) => c === '')) return 'The header row has an empty column name.';
-  const seen = new Set<string>();
-  for (const column of columns) {
-    if (seen.has(column)) return `The column "${column}" appears twice in the header.`;
-    seen.add(column);
-  }
-  return null;
 }
 
 function NamespaceCard({ entry }: { entry: ResourceEntry }) {
@@ -198,10 +187,7 @@ export const datasetView: ServiceView = {
   preview: (detail) => (tableView(detail) ? <TablePreview detail={detail} /> : null),
   createLabel: 'New table',
   acceptsDrops: true,
-  dropName: (file) => {
-    const match = file.name.match(/^([A-Za-z_][A-Za-z0-9_]*)\.csv$/i);
-    return match ? match[1] : null;
-  },
+  dropName: csvDropName,
   dropHint: 'Drop CSV files named after a table, e.g. orders.csv, inside a namespace.',
   inspectorWidth: 640,
   editor: {

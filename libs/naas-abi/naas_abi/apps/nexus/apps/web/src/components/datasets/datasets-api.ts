@@ -3,7 +3,8 @@
  * workspace's over `/api/datasets` (what IAM lets the person read there) and Platform's over
  * the super admin's resources API (`/api/admin/system/resources`, every namespace).
  *
- * Every call resolves with the data or rejects with a `DatasetsApiError`.
+ * Every call resolves with the data or rejects with a `DatasetsApiError`. The writes (`create`,
+ * `upload`, `drop`) are a workspace's owners' and admins' (the API decides, 403 otherwise).
  */
 import { authFetch } from '@/stores/auth';
 import { createDataApi, type DataApi, type Fetch, type Result } from '@/app/settings/system/data/data-api';
@@ -21,6 +22,12 @@ export interface QueryOptions {
   snapshotId?: number | null;
 }
 
+/** How an upload meets the rows already there: after them, or in their place. */
+export type UploadMode = 'append' | 'replace';
+
+/** CSV text, or a file read as it is. */
+export type CsvBody = string | Blob;
+
 export interface DatasetsApi {
   readonly scope: DatasetsScope;
   /** Every table the scope may list, with its row count when it could be counted. */
@@ -31,6 +38,12 @@ export interface DatasetsApi {
   query(namespace: string, sql: string, options?: QueryOptions): Promise<DatasetQueryResult>;
   /** The snapshots that changed the table, oldest first (501: this scope has none). */
   history(namespace: string, name: string, signal?: AbortSignal): Promise<DatasetSnapshot[]>;
+  /** A new table from CSV: one text column per header column. */
+  create(namespace: string, name: string, csv: CsvBody): Promise<DatasetInfo>;
+  /** CSV rows into an existing table, after its rows or in their place. */
+  upload(namespace: string, name: string, csv: CsvBody, mode: UploadMode): Promise<DatasetInfo>;
+  /** Drops the table and its rows. */
+  drop(namespace: string, name: string): Promise<void>;
 }
 
 export class DatasetsApiError extends Error {
@@ -66,6 +79,16 @@ export function createWorkspaceDatasetsApi(workspaceId: string, fetcher: Fetch =
   };
   const snapshot = (id: number | null | undefined): Record<string, string> =>
     id === null || id === undefined ? {} : { snapshot_id: String(id) };
+  const sendCsv = async (path: string, params: Record<string, string>, csv: CsvBody): Promise<DatasetInfo> => {
+    const search = new URLSearchParams({ workspace_id: workspaceId, ...params });
+    const response = await fetcher(`/api/datasets${path}?${search}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/csv' },
+      body: csv,
+    });
+    if (!response.ok) throw new DatasetsApiError(await readError(response), response.status);
+    return (await response.json()) as DatasetInfo;
+  };
   return {
     scope: 'workspace',
     list: async (signal) => (await get<{ datasets?: DatasetInfo[] }>('/', {}, signal)).datasets ?? [],
@@ -91,6 +114,13 @@ export function createWorkspaceDatasetsApi(workspaceId: string, fetcher: Fetch =
       });
       if (!response.ok) throw new DatasetsApiError(await readError(response), response.status);
       return (await response.json()) as DatasetQueryResult;
+    },
+    create: (namespace, name, csv) => sendCsv(`/${seg(namespace)}/${seg(name)}`, {}, csv),
+    upload: (namespace, name, csv, mode) => sendCsv(`/${seg(namespace)}/${seg(name)}/rows`, { mode }, csv),
+    drop: async (namespace, name) => {
+      const search = new URLSearchParams({ workspace_id: workspaceId });
+      const response = await fetcher(`/api/datasets/${seg(namespace)}/${seg(name)}?${search}`, { method: 'DELETE' });
+      if (!response.ok) throw new DatasetsApiError(await readError(response), response.status);
     },
   };
 }
@@ -168,11 +198,15 @@ function tableView(detail: ResourceDetail): TableView {
   return view;
 }
 
-/** Every table of the platform, over the resources API (platform super admins). */
+/**
+ * Every table of the platform, over the resources API (platform super admins). Its writes map
+ * onto the resources API's: a write to a new id creates the table, to an existing one replaces
+ * its rows (confirmed with the id), a delete drops it. It can't append.
+ */
 export function createPlatformDatasetsApi(api: DataApi = createDataApi()): DatasetsApi {
   const read = async (namespace: string, name: string) =>
     unwrap(await api.read(SERVICE, `${namespace}/${name}`));
-  return {
+  const self: DatasetsApi = {
     scope: 'platform',
     list: async () => {
       const namespaces = await listAll(api, '');
@@ -213,5 +247,20 @@ export function createPlatformDatasetsApi(api: DataApi = createDataApi()): Datas
     history: async () => {
       throw new DatasetsApiError('The history of a table shows in a workspace.', 501);
     },
+    create: async (namespace, name, csv) => {
+      unwrap(await api.write(SERVICE, `${namespace}/${name}`, csv));
+      return self.describe(namespace, name);
+    },
+    upload: async (namespace, name, csv, mode) => {
+      if (mode === 'append') throw new DatasetsApiError('Platform replaces a table\'s rows; it can\'t append.', 501);
+      const id = `${namespace}/${name}`;
+      unwrap(await api.write(SERVICE, id, csv, id));
+      return self.describe(namespace, name);
+    },
+    drop: async (namespace, name) => {
+      const id = `${namespace}/${name}`;
+      unwrap(await api.remove(SERVICE, id, id));
+    },
   };
+  return self;
 }

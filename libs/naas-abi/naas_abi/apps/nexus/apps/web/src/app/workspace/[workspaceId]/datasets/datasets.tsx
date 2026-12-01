@@ -4,7 +4,8 @@
  * Datasets in a workspace: the shared dashboard (`components/datasets`) over the workspace's
  * tables (the store) and the sidebar's filters. `/datasets` shows the namespaces,
  * `/datasets/{namespace}` that namespace's tables. Platform Settings › Data › Datasets
- * renders the same dashboard over every namespace.
+ * renders the same dashboard over every namespace. A namespace's gallery takes a dropped CSV
+ * from the workspace's owners and admins (`DatasetsDropZone`).
  */
 import { useEffect } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
@@ -13,6 +14,7 @@ import { DatasetsDashboard } from '@/components/datasets/datasets-dashboard';
 import { useFreshnessBadges } from '@/components/datasets/use-freshness-badges';
 import { useNamespaceJobs } from '@/components/datasets/use-namespace-jobs';
 import { DatasetsMenuBar } from './components/datasets-menu-bar';
+import { DatasetsDropZone } from './components/datasets-drop-zone';
 import { useIsMobile } from '@/hooks/use-is-mobile';
 import { useDatasetsStore } from '@/stores/datasets';
 import { useWorkspaceStore } from '@/stores/workspace';
@@ -49,19 +51,21 @@ export default function DatasetsCatalog() {
         <Header title="Datasets" nav={<DatasetsMenuBar />} />
       </div>
       <div className="datasets-body">
-        <DatasetsDashboard
-          scope="workspace"
-          tables={datasets}
-          loading={loading}
-          error={error}
-          namespace={namespace}
-          filters={{ namespaces, query }}
-          onClearFilters={clearFilters}
-          onOpenNamespace={(ns) => router.push(datasetsNamespacePath(currentWorkspaceId, ns))}
-          onOpenTable={(table) => router.push(datasetsTablePath(currentWorkspaceId, table.namespace, table.name))}
-          namespaceBadges={namespaceBadges}
-          tableBadges={tableBadges}
-        />
+        <DatasetsDropZone namespace={namespace}>
+          <DatasetsDashboard
+            scope="workspace"
+            tables={datasets}
+            loading={loading}
+            error={error}
+            namespace={namespace}
+            filters={{ namespaces, query }}
+            onClearFilters={clearFilters}
+            onOpenNamespace={(ns) => router.push(datasetsNamespacePath(currentWorkspaceId, ns))}
+            onOpenTable={(table) => router.push(datasetsTablePath(currentWorkspaceId, table.namespace, table.name))}
+            namespaceBadges={namespaceBadges}
+            tableBadges={tableBadges}
+          />
+        </DatasetsDropZone>
       </div>
     </div>
   );
