@@ -717,6 +717,8 @@ async def open_remote_app(module_id: str, app: str, request: Request, path: str 
 # While a socket is open, its grant is read again this often: a grant revoked or
 # expired, or of a user now suspended, ends the socket with 1008.
 GRANT_RECHECK_SECONDS = 60.0
+# Checks of an open socket's grant that may fail in a row before it closes.
+GRANT_CHECK_FAILURES = 3
 # The re-check's clock (a test replaces it).
 _sleep = asyncio.sleep
 _sockets = _Slots(MAX_SOCKETS_PER_MODULE, "Too many open sockets to this app")
@@ -862,12 +864,32 @@ async def _relay(
     end = _End("nexus", _GOING_AWAY, "")  # Nexus stops (the relay is cancelled)
     try:
         done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
-        end = next(task for task in tasks if task in done).result()
+        first = next(task for task in tasks if task in done)
+        if first.exception() is not None:
+            _log.warning("A remote app's socket relay failed", exc_info=first.exception())
+            end = _End("nexus", _ERROR, "")
+        else:
+            end = first.result()
     finally:
-        for task in tasks:
-            task.cancel()
-        await asyncio.gather(*tasks, return_exceptions=True)
-        await asyncio.shield(_close_both(websocket, socket, end))
+        # One unit, shielded: a cancel of this handler (the server, or the
+        # browser gone) never stops the clean-up halfway, and the module
+        # always gets the close.
+        cleanup = asyncio.ensure_future(_end_relay(tasks, websocket, socket, end))
+        _cleanups.add(cleanup)
+        cleanup.add_done_callback(_cleanups.discard)
+        await asyncio.shield(cleanup)
+
+
+_cleanups: set[asyncio.Task] = set()
+
+
+async def _end_relay(
+    tasks: list[asyncio.Future], websocket: WebSocket, socket: RemoteSocket, end: _End
+) -> None:
+    for task in tasks:
+        task.cancel()
+    await asyncio.gather(*tasks, return_exceptions=True)
+    await _close_both(websocket, socket, end)
 
 
 async def _close_both(websocket: WebSocket, socket: RemoteSocket, end: _End) -> None:
@@ -923,14 +945,24 @@ async def _module_to_browser(websocket: WebSocket, socket: RemoteSocket) -> _End
 
 async def _watch_grant(grant: str, module_id: str, app: str) -> _End:
     """The grant, read again every GRANT_RECHECK_SECONDS: revoked, expired, or
-    of a suspended user, it ends the socket."""
+    of a suspended user, it ends the socket (1008). A check that fails (IAM
+    not there) is tried again at the next tick: only GRANT_CHECK_FAILURES in
+    a row end it (1011), so that one IAM error does not close every socket of
+    the worker at once."""
+    failures = 0
     while True:
         await _sleep(GRANT_RECHECK_SECONDS)
         try:
             granted = await asyncio.to_thread(read_remote_app_grant, grant)
         except Exception:
-            _log.warning("A remote app's grant could not be checked", exc_info=True)
-            return _End("nexus", _ERROR, "The app link could not be checked")
+            failures += 1
+            _log.warning(
+                "A remote app's grant could not be checked (%d in a row)", failures, exc_info=True
+            )
+            if failures >= GRANT_CHECK_FAILURES:
+                return _End("nexus", _ERROR, "The app link could not be checked")
+            continue
+        failures = 0
         if (
             granted is None
             or (granted.module_id, granted.app) != (module_id, app)

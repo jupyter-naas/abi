@@ -365,3 +365,45 @@ def test_the_filters_are_on_the_loggers_uvicorn_writes_to(monkeypatch):
         "uvicorn.error", logging.INFO, __file__, 1, "Started server process [%d]", (42,), None
     )
     assert http.RedactWebSocketGrantFilter().filter(record) and record.args == (42,)
+
+
+def test_a_grant_check_that_fails_is_tried_again_before_it_closes(monkeypatch, opened):
+    """IAM errors at two ticks keep the socket open; three in a row close it
+    with 1011. One IAM error never closes every socket of a worker at once."""
+    tick = threading.Event()
+    checks: list[str] = []
+    real = http.read_remote_app_grant
+    answers = iter(["fail", "fail", "ok", "fail", "fail", "fail"])
+
+    async def clock(seconds: float) -> None:
+        if seconds != http.GRANT_RECHECK_SECONDS:
+            return
+        while not tick.is_set():
+            await asyncio.sleep(0.01)
+        tick.clear()
+
+    def flaky(grant: str):
+        answer = next(answers)
+        checks.append(answer)
+        if answer == "fail":
+            raise RuntimeError("IAM is not there")
+        return real(grant)
+
+    monkeypatch.setattr(http, "_sleep", clock)
+    grant = _grant()
+    with _client().websocket_connect(f"{_root(grant)}/ws") as ws:
+        monkeypatch.setattr(http, "read_remote_app_grant", flaky)
+        for count in (1, 2, 3):  # fail, fail, ok
+            tick.set()
+            _wait_for(lambda count=count: len(checks) == count)
+        ws.send_text("a")
+        assert ws.receive_text() == "A"
+        for count in (4, 5):  # fail, fail: still open
+            tick.set()
+            _wait_for(lambda count=count: len(checks) == count)
+        ws.send_text("b")
+        assert ws.receive_text() == "B"
+        tick.set()  # the third failure in a row
+        with pytest.raises(WebSocketDisconnect) as closed:
+            ws.receive_text()
+        assert closed.value.code == 1011

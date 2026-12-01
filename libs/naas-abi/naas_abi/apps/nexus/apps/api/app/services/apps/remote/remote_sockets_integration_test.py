@@ -67,9 +67,7 @@ def _module_app() -> FastAPI:
     @api.websocket("/ws/echo")
     async def echo(websocket: WebSocket) -> None:
         await websocket.accept(subprotocol="term.v1")
-        await websocket.send_json(
-            {"abi": websocket.scope["abi"], "path": websocket.scope["path"]}
-        )
+        await websocket.send_json({"abi": websocket.scope["abi"], "path": websocket.scope["path"]})
         try:
             while True:
                 message = await websocket.receive()
@@ -196,9 +194,7 @@ def test_a_module_app_opens_a_websocket_through_nexus(broker, tmp_path, monkeypa
             async with connect(url, subprotocols=["term.v1"], open_timeout=10) as ws:
                 assert ws.subprotocol == "term.v1"
                 hello = json.loads(await asyncio.wait_for(ws.recv(), 10))
-                assert hello["path"] == (
-                    f"/app-remote/{grant}/acme.research/console/ws/echo"
-                )
+                assert hello["path"] == (f"/app-remote/{grant}/acme.research/console/ws/echo")
                 assert hello["abi"]["user_id"] == "u-42"
                 assert hello["abi"]["principal"] == {
                     "id": "sa_api",
