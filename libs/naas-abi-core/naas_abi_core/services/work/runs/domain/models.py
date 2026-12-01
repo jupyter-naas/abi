@@ -282,30 +282,36 @@ class Origin(StrEnum):
 @dataclass(frozen=True)
 class Run:
     """One agent session on a task, by one agent of the task's workflow, for its column. Live, or kept as history once
-    ended."""
+    ended. It lives in its task's project (`project_id`, never changed).
+
+    A run that starts with a move of its task (you start an agent of the next column from a column waiting for you)
+    is written by the stage-change protocol (`store.ops`): with the move's `op` and the task card's version it was
+    written on (`task_version`), not `real` until the card is saved. Readers take it as real only when it is marked real
+    or its `<op>@<task_version>` is in its task card's `stage_ops` (`is_real_run`). Every other run is real at once."""
 
     id: str
     task_id: int
+    project_id: int
     role: Role  # what its agent was started as: where it works, and what it may run
     preset: AgentPreset
     status: RunStatus
     started_at: datetime
     column: str  # the column of the task's workflow it works for: leaving it stops the session
     agent: str  # the id of its agent in the task's workflow; empty for an agent you linked in a column without one
-    branch: str | None = None
-    worktree: str | None = None  # the task's checkout, in its sandbox
+    branch: str | None = None  # the task's branch it works on, in the task's sandbox
     error: str | None = (
         None  # why it failed, or why the last stop or resume didn't work
     )
     origin: Origin = Origin.STARTED
-    session_id: str | None = None  # its agent session: what resuming needs
-    folder: str | None = None  # where it runs, in its sandbox
+    session_id: str | None = (
+        None  # its agent session: what prompting, stopping and resuming it need
+    )
     ended_at: datetime | None = None
     end_reason: str | None = None  # how it ended, in a few words
     base: str | None = (
-        None  # the branch its worktree was cut from: where the task lands once done
+        None  # the branch its work was cut from: where the task lands once done
     )
-    # The remote branch of `base` the worktree was cut from instead, `origin/main`: what its changes are compared with.
+    # The remote branch of `base` its work was cut from instead, `origin/main`: what its changes are compared with.
     # None when it was cut from the local branch.
     base_remote: str | None = None
     asked_at: datetime | None = (
@@ -314,6 +320,14 @@ class Run:
     reminded_at: datetime | None = (
         None  # when it was last reminded to move or approve its task; cleared on resume
     )
+    op: str | None = None  # the stage change it was written with, if any
+    task_version: int | None = (
+        None  # the task card's version that change was written on
+    )
+    real: bool = True
+    version: int = field(
+        default=0, compare=False
+    )  # the stored version it was read at; 0: never saved
 
     @property
     def live(self) -> bool:
@@ -323,6 +337,173 @@ class Run:
     def phase(self) -> Phase:
         """What it was started as."""
         return PHASE_OF_ROLE[self.role]
+
+
+class SessionState(StrEnum):
+    """An agent session's state, as the `agent_session` service reports it."""
+
+    STARTING = "starting"
+    READY = "ready"
+    RUNNING = "running"  # a turn is in progress
+    WAITING = "waiting"  # an open request: a permission, an access or a question waits for an answer
+    IDLE = "idle"  # its turn ended: it takes a prompt
+    RESUMING = "resuming"
+    CLOSED = "closed"
+    FAILED = "failed"
+
+    @property
+    def ended(self) -> bool:
+        return self in (SessionState.CLOSED, SessionState.FAILED)
+
+
+@dataclass(frozen=True)
+class SessionStart:
+    """What the stage engine asks the agent session service for: one agent session on a task, in the task's sandbox.
+    `run_id` is the idempotency key: a repeat of the same start gives the same session. `branch` is the task's branch
+    it works on (None: the project's checkout as it is); a build cuts it from `base` (None: the remote's default
+    branch), or makes it from `new_from` when `new_branch`; a subtask's build cuts it from its `family` branch, itself
+    cut from `base`. `brief` is its first prompt; `instructions` the instructions of its organisation, workspace and
+    project."""
+
+    run_id: str
+    workspace_id: str | None
+    project_id: int
+    task_id: int
+    agent: str
+    phase: Phase
+    preset: AgentPreset
+    label: str
+    brief: str
+    instructions: str = ""
+    branch: str | None = None
+    base: str | None = None
+    base_fixed: bool = (
+        False  # the task's base is recorded: the sandbox cuts from it or fails
+    )
+    base_remote: str | None = None
+    new_branch: bool = False
+    new_from: str | None = None
+    family: str | None = None
+    parent_id: int | None = None
+    setup: str = ""  # the project's setup, run once in a new checkout
+
+
+@dataclass(frozen=True)
+class SessionStarted:
+    """An agent session started or resumed. `waiting`: it stopped at a request before it took its prompt. For a build,
+    the branch its sandbox cut the task's branch from (`base`, and `base_remote` when it was the remote's), the family
+    branch's (`family_base`), and the branch a new branch was made from (`made_from`)."""
+
+    session_id: str
+    waiting: bool = False
+    base: str | None = None
+    base_remote: str | None = None
+    family_base: str | None = None
+    family_base_remote: str | None = None
+    made_from: str | None = None
+
+
+def is_real_run(run: Run, stage_ops: Iterable[str]) -> bool:
+    """The rule for readers of the stage-change protocol: a run is real when it is marked real, or when its
+    `<op>@<task_version>` is in its task card's `stage_ops`."""
+    if run.real:
+        return True
+    if run.op is None or run.task_version is None:
+        return False
+    return f"{run.op}@{run.task_version}" in tuple(stage_ops)
+
+
+class Availability(StrEnum):
+    """Whether an agent linked to a task can take a prompt now, as its agent session last reported it."""
+
+    READY = "ready"  # idle: its turn ended
+    WORKING = "working"  # a turn is in progress
+    BLOCKED = "blocked"  # stopped at a request (a permission, an access, a question)
+    UNKNOWN = "unknown"  # starting or resuming: the session can't tell yet
+    GONE = "gone"  # its session is closed, failed, or unknown
+
+
+AVAILABILITY = {
+    SessionState.IDLE: Availability.READY,
+    SessionState.READY: Availability.READY,
+    SessionState.RUNNING: Availability.WORKING,
+    SessionState.WAITING: Availability.BLOCKED,
+    SessionState.STARTING: Availability.UNKNOWN,
+    SessionState.RESUMING: Availability.UNKNOWN,
+    SessionState.CLOSED: Availability.GONE,
+    SessionState.FAILED: Availability.GONE,
+}
+
+
+def availability(state: SessionState | None) -> Availability:
+    """Whether the agent of a session can take a prompt, from its state (None: an unknown session)."""
+    return AVAILABILITY[state] if state is not None else Availability.GONE
+
+
+class BriefStatus(StrEnum):
+    WAITING = "waiting"  # the agent was busy: it goes out once the agent's turn ends
+    SENDING = "sending"  # the agent session is being prompted: it is never sent again
+    SENT = "sent"
+    FAILED = "failed"
+
+
+@dataclass(frozen=True)
+class Brief:
+    """Telling a running agent about the work service and the task it is linked to: the join brief. Each agent session
+    of a task keeps its latest one. It lives in its task's project."""
+
+    task_id: int
+    project_id: int
+    session_id: str
+    status: BriefStatus
+    requested_at: datetime
+    sent_at: datetime | None = None
+    error: str | None = None
+    version: int = field(default=0, compare=False)
+
+
+class OverrideMode(StrEnum):
+    """A project turns an agent off by following a workflow without it, not with a mode."""
+
+    INHERIT = "inherit"  # the workflow agent's recipe
+    CUSTOM = "custom"  # a recipe of the project's own
+
+
+@dataclass(frozen=True)
+class StageOverride:
+    """What a project's tasks run for one agent of its workflow, instead of the agent's own recipe."""
+
+    mode: OverrideMode
+    recipe: StageRecipe | None = None  # custom only
+
+
+@dataclass(frozen=True)
+class OfferedModel:
+    """A model the workspace's offer gives an agent: its provider (`claude`, `codex`…), its id, and its name."""
+
+    provider: str
+    model: str
+    label: str = ""
+
+
+@dataclass(frozen=True)
+class SecretInfo:
+    """A secret the agents of a task's project may use, as briefs tell them about it: its name, never its value. The
+    grant of a secret to one sandbox is the agent session service's."""
+
+    name: str
+    level: str  # "organisation" (every project), "workspace" or "project": the narrowest of its name wins
+    description: str
+    added_at: datetime
+
+
+@dataclass(frozen=True)
+class ChangesPlace:
+    """Where a task's changes are: its branch in the task's sandbox, and the branch it was cut from (its remote branch,
+    `origin/main`, when it was cut from that)."""
+
+    branch: str
+    base: str
 
 
 class LandingStatus(StrEnum):
@@ -573,6 +754,9 @@ class TaskInfo:
     lands_after: str | None = None
     linked: tuple[LinkInfo, ...] = ()
     linked_before: tuple[LinkInfo, ...] = ()
+    # Its card's version and the last stage changes saved on it: what the rule for readers of runs reads.
+    version: int = 0
+    stage_ops: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -653,37 +837,6 @@ class RunError(Exception):
     pass
 
 
-class LaunchFailed(RunError):
-    """Confirmed work left by a failed start. Missing metadata never implies a worktree was cut."""
-
-    def __init__(
-        self,
-        *args: object,
-        base: str | None = None,
-        branch: str | None = None,
-        worktree: str | None = None,
-        family_base: str | None = None,
-        made_from: str | None = None,
-        base_remote: str | None = None,
-        family_base_remote: str | None = None,
-    ) -> None:
-        super().__init__(*args)
-        self.base = base
-        # The remote branch the worktree was cut from, and the family branch's.
-        self.base_remote = base_remote
-        self.family_base_remote = family_base_remote
-        # The task's new branch is there, made from this branch, whatever became of its worktree.
-        self.made_from = made_from
-        # A subtask's family branch is there, cut from this branch, whatever became of its own worktree.
-        self.family_base = family_base
-        self.branch = branch
-        self.worktree = worktree
-
-
-class AgentBlocked(LaunchFailed):
-    """The agent is stopped at a prompt (approval, question): it takes no prompt until someone answers it."""
-
-
 class RunRefused(RunError, ValueError):
     """The run cannot start, stop or resume (a session of that agent is live, the agent isn't offered, …)."""
 
@@ -695,6 +848,48 @@ class TaskChanged(RunRefused):
 
 class RunNotFound(RunError, LookupError):
     pass
+
+
+class RunChanged(RunError):
+    """A run was saved since it was read (CAS): read it again."""
+
+
+class SessionFailed(RunError):
+    """The agent session service refused, or failed, to start, resume, prompt or stop a session: the message says why.
+    A build that failed after its sandbox cut the task's branch says what it left there: the branch it was cut from
+    (`base`, `base_remote`), its family branch's (`family_base`, `family_base_remote`), and the branch a new branch was
+    made from (`made_from`). Missing metadata never means that a branch was cut."""
+
+    def __init__(
+        self,
+        *args: object,
+        base: str | None = None,
+        base_remote: str | None = None,
+        family_base: str | None = None,
+        family_base_remote: str | None = None,
+        made_from: str | None = None,
+    ) -> None:
+        super().__init__(*args)
+        self.base = base
+        self.base_remote = base_remote
+        self.family_base = family_base
+        self.family_base_remote = family_base_remote
+        self.made_from = made_from
+
+
+class SessionBlocked(SessionFailed):
+    """The agent session waits for an answer to a request: it takes no prompt until someone answers it."""
+
+
+class NoChanges(RunRefused):
+    """A task has no changes to show: `kind` says why (`nothing` built yet, `landed` with its `commit`, `gone` work)."""
+
+    def __init__(
+        self, message: str, kind: str = "nothing", commit: str | None = None
+    ) -> None:
+        super().__init__(message)
+        self.kind = kind
+        self.commit = commit
 
 
 class LandingFailed(RunError):
