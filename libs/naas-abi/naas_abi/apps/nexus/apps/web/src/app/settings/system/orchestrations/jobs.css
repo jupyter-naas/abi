@@ -1407,3 +1407,31 @@ button.jobs-strip-cell:hover {
   background-color: var(--muted-foreground-hex);
   opacity: 0.25;
 }
+
+/* Runs: the orchestration's icon, then its name cut to the column. */
+.runs-table .runs-name {
+  min-width: 0;
+}
+
+.runs-table .runs-name .jobs-name-icon {
+  flex: none;
+}
+
+/* Jobs: every cell on one line; a long name is cut (whole on hover). */
+.jobs-table:not(.runs-table) th,
+.jobs-table:not(.runs-table) td {
+  white-space: nowrap;
+}
+
+.jobs-table:not(.runs-table) .jobs-name-text {
+  min-width: 0;
+}
+
+.jobs-table:not(.runs-table) .jobs-name-title {
+  display: block;
+  max-width: 240px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  word-break: normal;
+}

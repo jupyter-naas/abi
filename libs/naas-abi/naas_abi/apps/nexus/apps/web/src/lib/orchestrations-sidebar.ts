@@ -95,10 +95,11 @@ export function moduleOptions(jobs: JobView[]): { value: string; label: string; 
     .sort((a, b) => a.label.localeCompare(b.label, undefined, { sensitivity: 'base' }) || a.value.localeCompare(b.value));
 }
 
-export const TYPE_OPTIONS: { value: TriggerClass; label: string }[] = TYPE_ORDER.map((value) => ({
-  value,
-  label: TYPE_GROUP_LABELS[value],
-}));
+// The Type picker's choices: Events left out for now (a job another job starts reads
+// "manual"; #1678 records such runs as job-triggered). The Types grouping keeps it.
+export const TYPE_OPTIONS: { value: TriggerClass; label: string }[] = TYPE_ORDER.filter((value) => value !== 'event').map(
+  (value) => ({ value, label: TYPE_GROUP_LABELS[value] }),
+);
 
 /** The picker's label: its choice, or All. */
 export function pickerLabel(kind: 'module' | 'type', facets: JobFacets): string {

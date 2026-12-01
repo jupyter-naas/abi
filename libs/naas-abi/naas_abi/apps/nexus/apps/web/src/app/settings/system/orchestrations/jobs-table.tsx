@@ -46,6 +46,17 @@ export const JOB_COLUMNS: SettingsColumn<JobColumn>[] = [
   { id: 'status', label: 'Status' },
 ];
 
+/** "Dec 1, 13:20": a date and time short enough for a table cell (the full one on hover). */
+export function shortTime(at: number): string {
+  return new Date(at).toLocaleString(undefined, {
+    month: 'short',
+    day: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  });
+}
+
 /** When its last run started (or fired, queued), in ms; null when it never ran. */
 export function lastRunAt(job: Pick<JobView, 'last_run'>): number | null {
   const at = job.last_run ? Date.parse(job.last_run.started_at ?? job.last_run.fired_at ?? '') : NaN;
@@ -266,9 +277,11 @@ export function JobsTable({
                     </span>
                     <span className="jobs-name-text">
                       {/* The row opens on a click; the name is its keyboard way in. */}
+                      {/* The name alone: the description shows on its page (and on hover). */}
                       <button
                         type="button"
                         className="jobs-name-title"
+                        title={job.description ? `${job.name}\n${job.description}` : job.name}
                         onClick={(event) => {
                           event.stopPropagation();
                           onSelect(job);
@@ -276,11 +289,6 @@ export function JobsTable({
                       >
                         {job.name}
                       </button>
-                      {job.description && (
-                        <span className="jobs-name-description" title={job.description}>
-                          {job.description}
-                        </span>
-                      )}
                     </span>
                   </span>
                 </td>
@@ -307,7 +315,7 @@ export function JobsTable({
                   {lastRunAt(job) === null ? (
                     <span className="data-muted">Never</span>
                   ) : (
-                    absoluteTime(job.last_run?.started_at ?? job.last_run?.fired_at)
+                    shortTime(lastRunAt(job)!)
                   )}
                 </td>
                 <td>

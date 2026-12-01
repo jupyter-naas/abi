@@ -22,7 +22,8 @@ import '@/app/organizations/[orgId]/settings/users/users.css';
 import { absoluteTime } from '../data/data-model';
 import { RelativeTime } from '../data/data-ui';
 import { formatMs, moduleLabel, runDuration, startDelay, statusLabel, triggerLabel } from './jobs-model';
-import type { RunSummary } from './jobs-types';
+import { JobIcon } from './jobs-table';
+import type { JobView, RunSummary } from './jobs-types';
 import { RunDuration, RunStatus, TriggerTag } from './jobs-ui';
 
 export type RunColumn = 'job' | 'module' | 'run' | 'trigger' | 'started' | 'duration' | 'attempt' | 'status';
@@ -94,13 +95,17 @@ export function RunsTable({
   selected,
   showJob,
   onOpen,
+  jobs = [],
 }: {
   runs: RunSummary[] | null;
   selected: string | null;
   showJob: boolean;
   onOpen: (run: RunSummary) => void;
+  /** The orchestrations the runs are of: each name wears its kind's icon, as in Jobs. */
+  jobs?: JobView[];
 }) {
   const table = useRunsTable(runs, showJob);
+  const byKey = new Map(jobs.map((j) => [j.key, j]));
   if (runs === null) return <Loading />;
   if (!runs.length) {
     return (
@@ -139,17 +144,24 @@ export function RunsTable({
                 >
                   {showJob && (
                     <td>
-                      <button
-                        type="button"
-                        className="jobs-name-title runs-cell-text"
-                        title={run.job}
-                        onClick={(event) => {
-                          event.stopPropagation();
-                          onOpen(run);
-                        }}
-                      >
-                        {run.job}
-                      </button>
+                      <span className="jobs-name runs-name">
+                        {byKey.has(`${run.module_id}/${run.job}`) && (
+                          <span className="jobs-name-icon" aria-hidden="true" data-run-icon="">
+                            <JobIcon job={byKey.get(`${run.module_id}/${run.job}`)!} />
+                          </span>
+                        )}
+                        <button
+                          type="button"
+                          className="jobs-name-title runs-cell-text"
+                          title={run.job}
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            onOpen(run);
+                          }}
+                        >
+                          {run.job}
+                        </button>
+                      </span>
                     </td>
                   )}
                   {showJob && (

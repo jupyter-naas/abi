@@ -182,6 +182,8 @@ describe('JobsTab', () => {
   it('opens a job with its triggers, health and runs', async () => {
     const { api } = fakeApi();
     await open(api);
+    // The table shows the name alone: the description is the page's.
+    expect(q('[data-job="ops.reports/digest"]')?.textContent).not.toContain('Counts runs.');
 
     await mounted!.click(q('[data-job="ops.billing/sync"]'));
     await mounted!.flush();
@@ -291,6 +293,8 @@ describe('JobsTab', () => {
     const listed = () => [...document.querySelectorAll('[data-run]')].map((r) => r.getAttribute('data-run'));
     expect(listed()).toEqual(['ops.reports/digest:9', 'ops.reports/digest:8']);
     expect(text()).toContain('last 7 days');
+    // Each name wears its orchestration's icon, as in Jobs.
+    expect(q('[data-run="ops.reports/digest:9"] [data-run-icon] svg')).not.toBeNull();
 
     await mounted!.click(button('Overview'));
     await mounted!.flush();
@@ -741,9 +745,9 @@ describe('JobsTab in a workspace', () => {
     expect(q('[role="tablist"][aria-label="Timeline window"] [aria-selected="true"]')?.textContent).toBe('24 h');
     // Its type buttons are the sidebar's Type facet, kept in the URL.
     const kinds = q('[aria-label="Runs kind"]') as HTMLElement;
-    expect([...kinds.querySelectorAll('[role="tab"]')].map((b) => b.textContent)).toEqual(['All jobs', 'Automations', 'Events', 'Manual']);
-    await mounted.click(button('Events', kinds));
-    expect(replace).toHaveBeenLastCalledWith(expect.stringContaining('type=event'), expect.anything());
+    expect([...kinds.querySelectorAll('[role="tab"]')].map((b) => b.textContent)).toEqual(['All jobs', 'Automations', 'Manual']);
+    await mounted.click(button('Manual', kinds));
+    expect(replace).toHaveBeenLastCalledWith(expect.stringContaining('type=manual'), expect.anything());
   });
 
   it("pauses an automation's schedule from its switch, when the person may", async () => {

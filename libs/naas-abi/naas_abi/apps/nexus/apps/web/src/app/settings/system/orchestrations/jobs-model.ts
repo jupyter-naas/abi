@@ -147,10 +147,11 @@ export const TYPE_LABELS: Record<TriggerClass, string> = {
   manual: 'Manual',
 };
 
+// Events is not offered as a filter for now: jobs started by another job read "manual"
+// (#1678: record a job-triggered run as such). A `?type=event` link still reads.
 export const TYPE_FILTERS: { value: TypeFilter; label: string }[] = [
   { value: 'all', label: 'All jobs' },
   { value: 'automation', label: 'Automations' },
-  { value: 'event', label: 'Events' },
   { value: 'manual', label: 'Manual' },
 ];
 

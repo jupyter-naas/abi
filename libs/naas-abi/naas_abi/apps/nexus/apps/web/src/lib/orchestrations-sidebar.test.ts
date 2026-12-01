@@ -8,8 +8,7 @@ import {
   orchestrationsCount,
   pickerLabel,
   shownJobs,
-  withFacets,
-} from './orchestrations-sidebar';
+  withFacets, TYPE_OPTIONS } from './orchestrations-sidebar';
 
 const manual = job({ key: 'ops.billing/rebuild', module_id: 'ops.billing', name: 'rebuild', triggers: [] });
 const onEvent = job({
@@ -54,6 +53,10 @@ describe('Orchestrations sidebar', () => {
       ['Events', ['on_invoice']],
       ['Manual', ['rebuild']],
     ]);
+  });
+
+  it('offers Automations and Manual as types, not Events for now', () => {
+    expect(TYPE_OPTIONS.map((o) => o.label)).toEqual(['Automations', 'Manual']);
   });
 
   it('offers each module once and says what each picker holds', () => {

@@ -702,7 +702,13 @@ export function JobsTab({
                       </button>
                     </p>
                   )}
-                  <RunsTable runs={ganttLoading && runsCache.current.from === null ? null : weekRuns} selected={location.run} showJob onOpen={openRun} />
+                  <RunsTable
+                    runs={ganttLoading && runsCache.current.from === null ? null : weekRuns}
+                    selected={location.run}
+                    showJob
+                    onOpen={openRun}
+                    jobs={jobs}
+                  />
                 </div>
               )}
             </>
