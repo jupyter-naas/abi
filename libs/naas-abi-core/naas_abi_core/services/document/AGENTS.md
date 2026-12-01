@@ -3,8 +3,10 @@
 ## Purpose
 
 Portable mutable application state in namespace-bound collections. A document is
-the unit of atomicity: no joins, foreign keys, multi-document transactions, raw
-SQL, projection, or analytical snapshots. Dataset and key-value services retain
+the unit of atomicity, and so is a batch of documents inside one partition: no
+joins, foreign keys, transactions across partitions, raw SQL, projection, or
+analytical snapshots. Change events leave through an outbox, written with the
+batch and sent on the bus by a relay. Dataset and key-value services retain
 their existing responsibilities.
 
 ## Files
@@ -14,6 +16,7 @@ their existing responsibilities.
 | `DocumentPort.py` | `IDocumentAdapter`, value/spec/result types, validation, exceptions |
 | `DocumentService.py` | Namespace-bound API and bulk/paging conveniences |
 | `DocumentFactory.py` | SQLite and PostgreSQL composition helpers |
+| `DocumentOutboxRelay.py` | Sends the outbox's change events on the bus (lease, order per partition, backoff) |
 | `adapters/secondary/DocumentSecondaryAdapterSQLite.py` | SQLite connections and transactions |
 | `adapters/secondary/DocumentSecondaryAdapterPostgreSQL.py` | psycopg connections, JSONB and boot provisioning |
 | `adapters/secondary/document_sql.py` | Shared SQL compilation and storage operations |
@@ -26,12 +29,14 @@ their existing responsibilities.
 
 `IDocumentAdapter` is a runtime-checkable protocol with `ensure_collection`,
 `drop_collection`, `collections`, `namespaces`, `put`, `get`, `delete`, `find`, `count`,
-and `close`. Every storage operation takes an explicit namespace; `namespaces()` lists
+`batch`, and `close`. Every storage operation takes an explicit namespace; `namespaces()` lists
 the namespaces holding at least one collection (sorted, platform administration);
 `close` releases resources. Custom adapters without `namespaces` fail the boot check.
 Every adapter must implement every
 method. Domain exceptions are `CollectionNotFound`, `DocumentNotFound`,
-`VersionConflict`, and `UniqueViolation`. Driver, locking, and pool failures
+`VersionConflict`, `UniqueViolation`, and `PartitionMismatch`; all are
+`DocumentError`s, whose `index` names the failed operation of a batch (None
+otherwise). Driver, locking, and pool failures
 surface as `DocumentStorageError`, with the original exception as its cause.
 A failed write may have an unknown outcome; this exception does not authorize
 automatic replay. A backend rejecting adapter-generated SQL as malformed
@@ -74,6 +79,123 @@ signed 64 bits; reads normalize values where binary-to-integer conversion would
 otherwise change the decimal value. Expanded JSONB
 numbers outside that range are restored to floats so reads remain valid portable
 values and cursor paging can continue. Dates and bytes retain their types.
+
+## Partitions, batches and change events
+
+These features exist so that a domain can change several documents together
+(a task and its subtasks, an event and the record it describes) and tell other
+processes about it. Each one is limited to what SQL Server (or Azure SQL) and
+Cosmos DB for NoSQL can also do, so a module that uses them stays portable. The
+limits below are port rules: every adapter enforces them, even one that could
+do more.
+
+**Partition key.** `CollectionSpec(partition_key="project")` names a data field
+that holds each document's partition: a nonempty string of at most 1,024 UTF-8
+bytes. A `FieldSpec` for it is optional and must have type `string`.
+
+- The key is set when `ensure_collection` creates the collection. A later
+  declaration that omits it keeps it; one that changes it, or adds it to an
+  existing collection, raises `ValueError`. (Cosmos DB sets the partition key
+  when it creates a container and never changes it.)
+- A put without a valid partition value raises `ValueError`. A document never
+  changes partition: a move is a create in the new partition and a delete in
+  the old one, in that order. (Cosmos DB cannot change a partition key value.)
+- Ids must be unique across the partitions of a collection **by construction**:
+  random ids, or ids that start with the partition. (Cosmos DB ids are unique per
+  partition only.) The SQL adapters keep `(namespace, collection, id)` as the
+  identity, so `get` and `delete` by id do not name the partition, and a write of
+  an id held by another partition is refused: `PartitionMismatch` for an upsert
+  or an update, `VersionConflict` for a create-only put.
+- An `eq` find or count on the partition field with a string reads only that
+  partition, through the `partition` column and its index.
+- `unique` and `unique_together` of a partitioned collection apply per partition.
+  (Cosmos DB has no unique constraint across partitions; a reservation document
+  in the same batch gives one per partition.) Collections without a partition
+  key keep their constraints per collection and their index SQL unchanged.
+- Keep a partition below 20 GB (the size of a Cosmos DB logical partition).
+
+**Atomic batch.** `DocumentService.batch(partition, operations, *, events=())`
+applies `Put(collection, id, data, if_version=None)` and
+`Delete(collection, id, if_version=None)` all or none, with the meaning of the
+single calls (`if_version` None, 0 or a version; a delete without a version of a
+missing document does nothing).
+
+- One namespace (the view's), one partition, and only collections that declare a
+  partition key. Each put's partition field must equal `partition`, else
+  `PartitionMismatch`; a delete of a document of another partition is
+  `PartitionMismatch` too. (A transaction of SQL Server can span any rows, but a
+  Cosmos DB transactional batch takes one partition key.)
+- At most 100 entries (operations and events together) and 2 MB of UTF-8 JSON
+  (ids, documents, event types and payloads); each document at most once; at
+  least one document operation. These are refused with `ValueError` before any
+  I/O. (A Cosmos DB transactional batch takes at most 100 operations and 2 MB,
+  and must finish in 5 seconds: keep batches small.)
+- A failed operation rolls back the whole batch. The exception has the single
+  call's type (`VersionConflict`, `UniqueViolation`, `PartitionMismatch`,
+  `CollectionNotFound`), its `index` names the operation, and its message starts
+  with "Batch operation <index>"; over NATS too.
+- The result is in the order of the operations: a `Document` for a put, None for
+  a delete.
+- A counter (a task number per project) is a document of the partition changed
+  by CAS in the batch: no counter primitive.
+- `put_many` and `delete_many` are still one document at a time.
+
+**Change events (outbox).** `Event(type, payload, delivery="publish")` entries in
+a batch are written to an adapter-owned outbox table in the batch's transaction:
+a rolled-back batch writes no event. The adapter writes no automatic change
+record; the events are the caller's.
+
+- `type`: 1 to 200 characters. `payload`: a document value (a dict) of at most
+  64 KB of JSON. `delivery`: `publish` (fan-out to live subscribers) or
+  `enqueue` (durable, one consumer).
+- `seq` starts at 1 and increases strictly, in commit order, per
+  (namespace, partition), also with concurrent batches in several threads or
+  processes: a counter row per partition is updated in the same transaction.
+  Order is promised per partition only, not across partitions, and without a
+  promise of no gaps. (The Cosmos DB change feed and an outbox in SQL Server
+  give order per partition key only.)
+- The bus has no IAM: every subscriber of a namespace's topic sees every payload.
+  A payload holds only ids, versions and small facts that each of them may see,
+  never document content or secret values. A consumer reads the documents again
+  through the document service, which checks it.
+- The outbox is not a collection: `find`, `collections` and `drop_collection`
+  do not see it. There is no native change feed in the port.
+
+**Relay.** `DocumentOutboxRelay` reads the outbox through `IDocumentOutbox`
+(`outbox_partitions`, `outbox_events`, `delete_outbox_events`,
+`add_outbox_listener`), a storage-side protocol separate from `IDocumentAdapter`:
+the SQLite and PostgreSQL adapters implement it, the NATS client does not.
+
+- The engine that owns the storage adapter starts it, as the engine, when it has
+  a bus service (`Engine.__start_outbox_relay`, with the module jobs; a client
+  engine does not). It stops at engine shutdown and gives its lease up.
+- One relay per database is active: it holds a lease document
+  (`naas_abi_core.services.document` / `outbox_relay` / `lease`, sealed to the
+  engine with the core's namespaces), taken and renewed by CAS, expiring after
+  10 seconds. It takes the lease only while the outbox holds events. Another
+  relay waits for the lease to expire.
+- For each partition it sends the events in `seq` order: `publish` on
+  `outbox_route(namespace, partition)` (topic `abi.document.outbox.<namespace>`)
+  and `enqueue` on `outbox_route(namespace, partition, "enqueue")` (topic
+  `abi.document.outbox_queue.<namespace>`), routing key `<partition>`. Each name
+  is one segment that every bus adapter accepts: other characters become `~XX`,
+  a segment longer than 100 characters becomes `~~` and its SHA-256. Subscribers
+  call `outbox_topic(namespace)` (routing key `#`, or one partition's key)
+  instead of repeating the rule. Each delivery has its own topic because, on
+  NATS, a work queue and fan-out on the same subjects would each receive the
+  other's messages.
+- The envelope is the document codec's tagged JSON of namespace, partition, seq,
+  type, payload, delivery and created_at (`OutboxEvent.envelope()`, read with
+  `OutboxEvent.from_envelope`).
+- Sent events are deleted. A failed send stops its partition, which is tried
+  again after a backoff (doubling from the poll interval, at most 30 s) while the
+  other partitions go on. A crash between a send and its delete sends the event
+  again: delivery is **at least once**, and a consumer must accept a repeat
+  (`seq` tells it which events it has seen).
+- A local batch with events wakes the relay at once; it polls for other
+  processes' batches every `outbox_poll_interval` seconds (default 1).
+- A relay that pauses longer than its lease (GC, a stopped VM) can overlap with
+  its successor for one send; order and at-least-once still hold per relay.
 
 ## Service API
 
@@ -148,6 +270,8 @@ documents.ensure_collection(
   opaque continuation tokens, not encrypted credentials. An inserted document
   before the cursor does not shift the next page. Paging is not a snapshot;
   changing sort values during iteration can repeat or omit documents.
+- `batch(partition, operations, *, events=())`: all or none inside one
+  partition (see "Partitions, batches and change events").
 - `put_many` and `delete_many` commit per document and stop on an error, leaving
   an already committed prefix. `delete_many` checks each observed version so it
   cannot silently delete a concurrently changed document. `iterate(batch=500)`
@@ -157,7 +281,8 @@ documents.ensure_collection(
 
 Unique constraints are sparse: missing or null fields do not conflict. For a
 compound constraint, any missing/null component exempts that document. Constraints
-are scoped to a collection and namespace and enforced by database indexes.
+are scoped to a collection and namespace (and to a partition, in a partitioned
+collection) and enforced by database indexes.
 
 ## Adapters
 
@@ -179,6 +304,31 @@ rolls back the repair. Both adapters expose `close()` and reject subsequent use.
 An in-flight SQLite file transaction releases its own connection when it ends.
 Use the service adapter when
 writing the file because expression indexes use its registered SQLite functions.
+
+SQLite chooses among indexes with the statistics that only `ANALYZE` writes;
+without them, an `eq` find on an indexed field can read every document of the
+collection through the primary key. The adapter runs a full `ANALYZE
+abi_documents` at the first `ensure_collection`, then at most once every 10
+minutes: after `ensure_collection`, or after 1,000 committed writes of the
+adapter, in a background thread (no writer waits). Between two,
+`ensure_collection` analyzes only the collection's own indexes. The statistics
+are exact: sampled ones (`analysis_limit`) underestimate the rows of one
+collection and make the planner prefer the primary key again. `ANALYZE` changes
+the schema cookie, so the other connections read the new statistics at their
+next statement. The SQLite adapter is for one writer process (local use, tests):
+with several writer processes, writes wait on the 5-second busy timeout and can
+fail with `DocumentStorageError`.
+
+Both SQL adapters store each document's partition in a `partition` column
+(`''` in a collection without a partition key), indexed as
+`(namespace, collection, partition, id)`. The primary key stays
+`(namespace, collection, id)`, so `get` and `delete` by id do not change. At boot
+an older store gets the column with `ALTER TABLE ... ADD COLUMN ... NOT NULL
+DEFAULT ''` (no data is rewritten; on PostgreSQL under the boot DDL lock, after
+a catalog check so a boot never waits for `ALTER TABLE`'s lock), its index, and
+the outbox tables `abi_document_outbox` (namespace, partition, seq, type,
+payload, delivery, created_at) and `abi_document_outbox_sequences` (namespace,
+partition, seq). Building the partition index reads the documents table once.
 
 PostgreSQL uses the existing psycopg pool dependency, leasing a connection and
 transaction per operation, and one documents table plus a collection catalog in the configured
@@ -234,6 +384,7 @@ services:
       config:
         path: storage/documents.sqlite
         timeout: 5.0
+    outbox_poll_interval: 1.0  # seconds, at most 60 (the relay's poll)
 ```
 
 ```yaml
@@ -265,7 +416,8 @@ upcasting at the module's secondary adapter boundary. Use idempotent resumable
 backfills with version checks when retiring old shapes. Index changes remain
 migrations; adding uniqueness scans/validates existing state and can lock writers.
 
-Back up the documents table and collection catalog together. For SQLite, use a
+Back up the documents table, the collection catalog and the outbox tables
+together. For SQLite, use a
 SQLite-aware backup or stop writers and capture the file with its WAL; copying
 only an active main file can lose committed writes. PostgreSQL uses ordinary
 database backup/restore. Switching adapter configuration does not migrate data.
@@ -296,8 +448,12 @@ containers) and `document/<ns>/<c>/<id>`.
 | `Get` | read | `document/<ns>/<c>/<id>` | `get` |
 | `Find` | read | `collection/<ns>/<c>`, checked once | `find` |
 | `Count` | read | `collection/<ns>/<c>` | `count` |
-| `Put` | write | `document/<ns>/<c>/<id>` | `put` |
-| `Delete` | write | `document/<ns>/<c>/<id>` | `delete` |
+| `Put` | write | `document/<ns>/<c>/<id>` | `put`, `batch` |
+| `Delete` | write | `document/<ns>/<c>/<id>` | `delete`, `batch` |
+
+A batch has no action of its own: each operation is checked as its `Put` or
+`Delete` on its document, before any write, so a batch never allows what the
+same single calls do not. Either action reaches the `batch` subject.
 
 * The namespace a view is bound to (`for_namespace`, the SDK's module binding)
   or a NATS request names is authorized like any other name; the request's
@@ -342,6 +498,20 @@ uv run pytest libs/naas-abi-core/naas_abi_core/services/document libs/naas-abi-c
 DOCUMENT_TEST_POSTGRES_DSN='postgresql://localhost/test' uv run pytest libs/naas-abi-core/naas_abi_core/services/document -q
 ```
 
+The generic contract covers partitions, unique per partition, the batch (all or
+none, limits, order of results) and the events (in the outbox after a commit,
+none after a failure, `seq` in commit order with concurrent writers); its
+`outbox` fixture reads the storage adapter's outbox (the one behind the NATS
+primary for the client). `SQLPartitionIdentity` (SQLite, PostgreSQL) covers ids
+held by another partition, which a portable adapter need not see.
+`DocumentOutboxRelay_test.py` runs the relay on SQLite and PostgreSQL storage
+over the PythonQueue bus and, with `nats-server` on PATH, the NATS bus:
+publish and enqueue, order per partition, delivery within 2 seconds of the
+commit, a send repeated after a crash, one active relay, and a failed send
+retried in order. The adapter tests also boot a store made before partitions
+and check that no index is rebuilt, and that SQLite uses a field's equality
+index after `ensure_collection`.
+
 The PostgreSQL fixture creates a random test schema and removes it afterward. It
 requires an existing test database and schema-creation permission; without the
 environment variable its integration tests explicitly skip. A configured but
@@ -352,8 +522,9 @@ covering both backends, direct port/codec/compiler tests, and engine configurati
 
 ## Adding a new adapter
 
-Implement every protocol method, including transactional CAS and sparse
-uniqueness. Subclass `DocumentSecondaryAdapterContract` and provide its `adapter`
+Implement every protocol method, including transactional CAS, sparse
+uniqueness, partition keys with unique per partition, and the atomic batch with
+its events. A storage adapter also implements `IDocumentOutbox` for the relay. Subclass `DocumentSecondaryAdapterContract` and provide its `adapter`
 fixture. Run the full contract against a real backend. Add factory/configuration
 wiring, adapter-specific lifecycle tests, and update this guide. Do not introduce
 backend-specific methods into the module-facing port.
@@ -375,7 +546,10 @@ domain service authorizes the caller on the namespace a request names, like any
 other name (see Authorization). `namespaces` lists what the caller's policies
 cover; no identity is an administrator by name. Outcomes travel as
 `PERMISSION_DENIED` (`PermissionDeniedError` on the client) or the service's own
-`COLLECTION_NOT_FOUND`/`DOCUMENT_NOT_FOUND`. Server domain validation is
+`COLLECTION_NOT_FOUND`/`DOCUMENT_NOT_FOUND`/`VERSION_CONFLICT`/`UNIQUE_VIOLATION`/
+`PARTITION_MISMATCH`. A failed `batch` also sets `failed_index`, which the client
+puts on the exception's `index`. The client checks the batch limits before it
+sends. Server domain validation is
 authoritative. Never silently replay storage failures. Engine-owned backend
 resources must not be closed by a remote client.
 
