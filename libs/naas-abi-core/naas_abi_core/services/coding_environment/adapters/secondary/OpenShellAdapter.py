@@ -71,7 +71,7 @@ PROFILES_DIR = Path(__file__).with_name("openshell_profiles")
 GIT_PROFILE = "abi-forgejo-git"
 GIT_TOKEN_ENV = "ABI_GIT_TOKEN"
 #: Every process that ``open_process`` starts, and its children, carry this
-#: variable with a value of their own: the reaper finds them by it.
+#: variable with a value of their own: its wrapper finds them by it.
 PROCESS_MARKER_ENV = "ABI_PROCESS_ID"
 SANDBOX_HOME = "/sandbox"
 
@@ -103,17 +103,60 @@ _LABEL_VALUE = re.compile(r"[A-Za-z0-9]([A-Za-z0-9._-]{0,61}[A-Za-z0-9])?")
 _HOST = re.compile(r"[A-Za-z0-9.-]{1,253}")
 _GIT_USER = re.compile(r"[A-Za-z0-9._-]{1,64}")
 
-# Kills every process of the sandbox whose environment holds the marker of
-# one process ($1), except itself. Processes of other users are not readable,
-# so they are not touched.
-_REAP_SCRIPT = r"""m="ABI_PROCESS_ID=$1"
-for d in /proc/[0-9]*; do
-  p=${d#/proc/}
-  [ "$p" = "$$" ] && continue
-  if tr '\0' '\n' < "$d/environ" 2>/dev/null | grep -qxF "$m"; then
-    kill -KILL "$p" 2>/dev/null
-  fi
-done
+# Every process runs under this wrapper, in the same exec: a process of one
+# exec cannot read the environment of another exec's processes (it can signal
+# them). The wrapper marks the command and its children with
+# ABI_PROCESS_ID=<marker> and kills every marked process when the command
+# ends, and on TERM, HUP or INT. A child that left the process group (setsid)
+# carries the mark too. When the stream is lost, the gateway kills the
+# wrapper's process group with no warning: a guardian in a session of its own,
+# started by the wrapper (so it may read the marks), waits for the wrapper to
+# end and then kills what is left. The pid file lets another exec send the
+# wrapper TERM (kill).
+_REAP = r"""reap() {
+  for d in /proc/[0-9]*; do
+    p=${d#/proc/}
+    [ "$p" = "$$" ] && continue
+    if tr '\0' '\n' < "$d/environ" | grep -qxF "ABI_PROCESS_ID=$marker"; then
+      kill -KILL "$p"
+    fi
+  done 2>/dev/null
+  rm -f "/tmp/.abi-process-$marker"
+}
+"""
+_GUARD_SCRIPT = (
+    r"""marker=$1; wrapper=$2
+trap '' HUP INT TERM
+"""
+    + _REAP
+    + r"""while kill -0 "$wrapper" 2>/dev/null; do sleep 1; done
+reap
+"""
+)
+_RUN_SCRIPT = (
+    r"""marker=$1; guard=$2; shift 2
+"""
+    + _REAP
+    + r"""trap 'reap; exit 143' TERM HUP INT
+echo "$$" > "/tmp/.abi-process-$marker"
+if command -v setsid >/dev/null 2>&1; then
+  setsid sh -c "$guard" abi-guard "$marker" "$$" </dev/null >/dev/null 2>&1 &
+else
+  sh -c "$guard" abi-guard "$marker" "$$" </dev/null >/dev/null 2>&1 &
+fi
+exec 3<&0
+ABI_PROCESS_ID=$marker "$@" <&3 &
+child=$!
+exec 3<&-
+wait "$child"
+code=$?
+reap
+exit "$code"
+"""
+)
+
+# Sends TERM to the wrapper of one process (its marker is $1).
+_STOP_SCRIPT = r"""p=$(cat "/tmp/.abi-process-$1" 2>/dev/null) && kill -TERM "$p" 2>/dev/null
 exit 0
 """
 
@@ -123,7 +166,8 @@ exit 0
 _CLONE_SCRIPT = r"""set -e
 git config --global "credential.$1.helper" "$2"
 git config --global "credential.$1.useHttpPath" false
-git clone --quiet -- "$3" "$4"
+# A link that stays silent for a minute fails the clone.
+git -c http.lowSpeedLimit=1 -c http.lowSpeedTime=60 clone --quiet -- "$3" "$4"
 """
 
 _PHASES = {
@@ -1292,7 +1336,6 @@ class OpenShellAdapter(ISandboxAdapter):
                 raise InvalidRequestError(f"Bad environment variable {key!r}")
             environment[key] = value
         marker = uuid.uuid4().hex
-        environment[PROCESS_MARKER_ENV] = marker
         if not 0 <= cols < 10000 or not 0 <= rows < 10000:
             raise InvalidRequestError("Bad terminal size")
         _grpc, pb, pb_grpc, d, _s = _openshell()
@@ -1300,7 +1343,15 @@ class OpenShellAdapter(ISandboxAdapter):
         start = pb.ExecSandboxRequest(
             workspace_scope=selector,
             sandbox=sandbox,
-            command=command,
+            command=[
+                "sh",
+                "-c",
+                _RUN_SCRIPT,
+                "abi-run",
+                marker,
+                _GUARD_SCRIPT,
+                *command,
+            ],
             environment=environment,
             workdir=workdir or SANDBOX_HOME,
             tty=tty,
@@ -1308,35 +1359,36 @@ class OpenShellAdapter(ISandboxAdapter):
             rows=rows,
             no_login_shell=True,
         )
-        reap = pb.ExecSandboxRequest(
+        stop = pb.ExecSandboxRequest(
             workspace_scope=selector,
             sandbox=sandbox,
-            command=["sh", "-c", _REAP_SCRIPT, "abi-reap", marker],
+            command=["sh", "-c", _STOP_SCRIPT, "abi-stop", marker],
             workdir=SANDBOX_HOME,
             no_login_shell=True,
         )
         channel = self._aio_channel()
         return _OpenShellProcess(
-            pb_grpc.OpenShellStub(channel), channel, pb, start, reap, self._timeout
+            pb_grpc.OpenShellStub(channel), channel, pb, start, stop, self._timeout
         )
 
 
 class _OpenShellProcess(SandboxProcess):
     """One ``ExecSandboxInteractive`` stream: the first message starts the
-    process, then stdin and resizes; stdin's end is the stream's half-close."""
+    process (under its wrapper), then stdin and resizes; stdin's end is the
+    stream's half-close."""
 
     def __init__(
-        self, stub: Any, channel: Any, pb: Any, start: Any, reap: Any, timeout: float
+        self, stub: Any, channel: Any, pb: Any, start: Any, stop: Any, timeout: float
     ) -> None:
         self._stub = stub
         self._channel = channel
         self._pb = pb
-        self._reap = reap
+        self._stop = stop
         self._timeout = timeout
         self._queue: asyncio.Queue[Any] = asyncio.Queue()
         self._stdin_closed = False
         self._ended = False
-        self._finished = False
+        self._closed = False
         self._exit_code: int | None = None
         self._call = stub.ExecSandboxInteractive(
             self._requests(pb.ExecSandboxInput(start=start))
@@ -1375,7 +1427,7 @@ class _OpenShellProcess(SandboxProcess):
 
     async def read(self) -> ProcessOutput | None:
         if self._ended:
-            await self._finish()
+            await self._close()
             return None
         grpc = _openshell()[0]
         try:
@@ -1383,8 +1435,10 @@ class _OpenShellProcess(SandboxProcess):
         except (grpc.aio.AioRpcError, asyncio.CancelledError):
             event = grpc.aio.EOF
         if event is grpc.aio.EOF:
+            # A lost stream: the wrapper, if it still runs, stops what is left.
             self._ended = True
-            await self._finish()
+            await self._signal_stop()
+            await self._close()
             return None
         kind = event.WhichOneof("payload")
         if kind == "stdout":
@@ -1392,31 +1446,45 @@ class _OpenShellProcess(SandboxProcess):
         if kind == "stderr":
             return ProcessOutput("stderr", data=bytes(event.stderr.data))
         if kind == "exit":
+            # The wrapper stopped every process the command left.
             self._exit_code = int(event.exit.exit_code)
             self._ended = True
-            await self._finish()
+            await self._close()
             return ProcessOutput("exit", exit_code=self._exit_code)
         return await self.read()
 
     async def kill(self) -> None:
+        """TERM to the wrapper (from another exec), which kills the command and
+        every process it left, then exits; the stream then ends. The output
+        that was not read is dropped."""
+        if self._ended:
+            await self._close()
+            return
+        await self._signal_stop()
+        try:
+            async with asyncio.timeout(self._timeout):
+                while not self._ended:
+                    await self.read()
+        except TimeoutError:
+            pass
         self._ended = True
         self._call.cancel()
-        await self._finish()
+        await self._close()
 
-    async def _finish(self) -> None:
-        """Once: kill what the process left (its marker), then close."""
-        if self._finished:
-            return
-        self._finished = True
+    async def _signal_stop(self) -> None:
         try:
-            call = self._stub.ExecSandbox(self._reap, timeout=self._timeout)
-            async for _event in call:
+            async for _event in self._stub.ExecSandbox(
+                self._stop, timeout=self._timeout
+            ):
                 pass
         except Exception as exc:  # noqa: BLE001 - the stream is over either way
             logger.warning(
-                f"coding_environment: sandbox reaper failed: {type(exc).__name__}"
+                f"coding_environment: sandbox process stop failed: {type(exc).__name__}"
             )
-        finally:
+
+    async def _close(self) -> None:
+        if not self._closed:
+            self._closed = True
             await self._channel.close()
 
 

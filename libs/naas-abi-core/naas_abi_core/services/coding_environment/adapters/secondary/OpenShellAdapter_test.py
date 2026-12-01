@@ -529,3 +529,27 @@ def test_an_exec_of_an_unknown_sandbox_ends_with_no_exit(gateway):
         assert process.exit_code is None
 
     asyncio.run(run())
+
+
+def test_a_lost_stream_stops_the_children_left_behind(gateway):
+    address, _ = gateway
+    adapter = _adapter(address)
+    status = adapter.provision_sandbox(_request())
+
+    async def run() -> int:
+        process = await adapter.open_process(
+            workspace_id=status.id, argv=["sh", "-c", _LEAVE_A_CHILD + "; sleep 300"]
+        )
+        item = await process.read()
+        assert item is not None
+        child = int(item.data.decode().split()[0])
+        assert _alive(child)
+        process._call.cancel()  # type: ignore[attr-defined]  # a client gone away
+        assert await process.read() is None
+        return child
+
+    child = asyncio.run(run())
+    deadline = time.monotonic() + 5
+    while _alive(child) and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert not _alive(child)

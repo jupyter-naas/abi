@@ -199,11 +199,17 @@ coding_environment_adapter:
   the caller's values, then the sandbox's placeholders. **The image's `ENV`
   does not reach these processes**: give each setting in `env` (for Claude
   Code's ACP adapter, `CLAUDE_CODE_EXECUTABLE=/usr/local/bin/claude`). `HOME`
-  is `/sandbox`. Each process carries `ABI_PROCESS_ID`; `kill` and the end of
-  the stream run a reaper that kills every process of the sandbox with that
-  value, so a child that left the process group goes too. `resize` needs stdin
-  open. A background child that keeps stdout open makes the gateway end the
-  exec with code 74.
+  is `/sandbox`. A process of one exec cannot read the environment of another
+  exec's processes (it can signal them), so each process runs under a small
+  `sh` wrapper in its own exec: the wrapper marks the command and its children
+  with `ABI_PROCESS_ID=<random>` and kills every marked process when the command
+  ends, and on `TERM`. `kill` sends `TERM` to the wrapper from another exec
+  (a pid file in `/tmp`). A lost stream makes the gateway kill the wrapper's
+  process group at once; a guardian that the wrapper starts in a session of its
+  own then kills what is left. So a child that left the process group (`setsid`)
+  goes too, in all three cases. A command that clears its environment escapes
+  the mark. `resize` needs stdin open. A background child that keeps stdout open
+  makes the gateway end the exec with code 74.
 - **In process only.** `open_process` and `grant_secret` have no NATS subject:
   the NATS client and a service on another adapter raise
   `NotImplementedError`. An agent session service runs in the engine that owns
@@ -211,7 +217,13 @@ coding_environment_adapter:
 - **Tests.** `adapters/secondary/OpenShellAdapter_test.py` runs against
   `openshell_fake_gateway.py`, a gRPC servicer in the test process (local
   processes stand for the sandbox's): no Docker. The generic contract is
-  `GenericSandboxAdapterTest`.
+  `GenericSandboxAdapterTest`. `OpenShellAdapter_live_test.py` runs the whole
+  path against a real gateway and a real Forgejo when `OPENSHELL_LIVE_TEST=1`
+  (its docstring lists the settings): a private clone, the leak checks (from
+  the host, so no value enters the sandbox), egress, a granted key, processes
+  and delete with the token revoked.
+- **Networks.** With the Docker driver, the supervisor (the sandbox's proxy)
+  uses the host network: `host.openshell.internal` is the host's loopback there.
 
 ## Factory
 
