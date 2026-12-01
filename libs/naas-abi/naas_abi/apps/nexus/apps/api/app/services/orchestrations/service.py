@@ -8,6 +8,7 @@ told which orchestrations the caller sees (``keys``) and answers within them.
 
 from __future__ import annotations
 
+import time
 from collections.abc import Callable, Collection, Iterable, Sequence
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -28,6 +29,10 @@ from naas_abi.apps.nexus.apps.api.app.services.workflows.port import RunOwner, R
 MAX_PAGES = 5
 # A start's record fires a little after it; a run id the stream reuses names an older run.
 CLOCK_SKEW = timedelta(seconds=30)
+# How long what a caller sees in a workspace (IAM's answer, orchestration by orchestration)
+# is reused: the page, the sidebar and the rail's badge ask it again and again; a grant
+# changed meanwhile shows within this time.
+ACCESS_TTL_SECONDS = 30.0
 
 
 def run_key(run: JobRun) -> str:
@@ -57,10 +62,30 @@ class OrchestrationsService:
         owners: RunOwnersPort,
         *,
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+        access_ttl: float = ACCESS_TTL_SECONDS,
     ) -> None:
         self._jobs = jobs
         self._owners = owners
         self._clock = clock
+        self._access_ttl = access_ttl
+        # (user id, workspace id) -> (expiry, what they see there); see ``remembered``.
+        self._access: dict[tuple[str, str], tuple[float, Any]] = {}
+
+    def remembered(self, user_id: str, workspace_id: str) -> Any | None:
+        """What ``user_id`` was found to see in ``workspace_id`` within the TTL, or None."""
+        found = self._access.get((user_id, workspace_id))
+        if found is None or found[0] <= time.monotonic():
+            return None
+        return found[1]
+
+    def remember(self, user_id: str, workspace_id: str, access: Any) -> None:
+        if self._access_ttl <= 0:
+            return
+        now = time.monotonic()
+        # Expired entries go as new ones come: the map stays the size of the callers.
+        for key in [k for k, (expiry, _) in self._access.items() if expiry <= now]:
+            del self._access[key]
+        self._access[(user_id, workspace_id)] = (now + self._access_ttl, access)
 
     async def overview(self) -> JobsOverview:
         """Every orchestration (the caller's are picked by the adapter)."""
@@ -82,6 +107,7 @@ class OrchestrationsService:
         trigger_kind: str | None = None,
         before: str | None = None,
         limit: int = 50,
+        include_skipped: bool = False,
     ) -> RunsPage:
         """The runs of the orchestrations ``keys`` names (``<module>/<job>``), newest
         first: up to ``MAX_PAGES`` pages of the feed are read to fill ``limit``; ``next``
@@ -103,6 +129,7 @@ class OrchestrationsService:
                 trigger_kind=trigger_kind,
                 before=cursor,
                 limit=limit,
+                include_skipped=include_skipped,
             )
             found += [r for r in page.runs if run_key(r) in keys]
             cursor = page.next

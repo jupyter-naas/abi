@@ -324,3 +324,40 @@ def test_the_starter_reads_their_run_whole_whatever_they_hold(world) -> None:
     detail = world.client("member").get(f"{WS}/runs/acme.flows/map_item:2").json()
     assert detail.get("restricted") is not True
     assert detail["error"] == "ValueError: bad item"
+
+
+def _count_overviews(world: World) -> list[int]:
+    """Count the overviews the jobs admin builds (a spy on the service's)."""
+    calls = [0]
+    jobs = world.service._jobs
+    built = jobs.overview
+
+    async def overview():
+        calls[0] += 1
+        return await built()
+
+    jobs.overview = overview
+    return calls
+
+
+def test_the_badge_and_the_runs_reuse_what_the_caller_sees_for_a_while(world) -> None:
+    world.iam.allow_scope("member", NIGHTLY, world.scope)
+    built = _count_overviews(world)
+    client = world.client("member")
+
+    assert client.get(f"{WS}/failures").status_code == 200
+    assert client.get(f"{WS}/failures").status_code == 200
+    assert client.get(f"{WS}/runs").status_code == 200
+    # IAM was asked once: the overview built once, then reused (ACCESS_TTL_SECONDS).
+    assert built[0] == 1
+
+
+def test_what_the_caller_sees_is_asked_again_once_it_expires(world) -> None:
+    world.service._access_ttl = 0
+    world.iam.allow_scope("member", NIGHTLY, world.scope)
+    built = _count_overviews(world)
+    client = world.client("member")
+
+    client.get(f"{WS}/failures")
+    client.get(f"{WS}/failures")
+    assert built[0] == 2

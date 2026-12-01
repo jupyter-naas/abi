@@ -8,7 +8,7 @@ caller in the workspace, orchestration by orchestration (``access.py``):
   on, each with ``type`` (``job``, ``workflow``, ``pipeline``), ``can_run`` and
   ``can_read_runs``; their recent runs without error or trace unless ``can_read_runs``.
 - ``GET /runs``: their runs (``module``, ``job``, ``status``, ``trigger``, ``before``,
-  ``limit``), likewise.
+  ``limit``, ``include_skipped``: the ticks that had nothing to do too), likewise.
 - ``GET /failures``: their runs that failed since ``since`` (the workspace's
   notification).
 - ``GET /runs/{module_id}/{run_id}``: one run, whole for whoever started it here, or
@@ -140,10 +140,26 @@ async def _access(
     return {d.key: Access(d.key in run, d.key in read) for d in found}
 
 
+async def _seen(
+    service: Any, user: User, workspace_id: str, overview: Any | None = None
+) -> dict[str, Access]:
+    """The orchestrations the caller sees in the workspace, by key: IAM's answer, reused
+    for ``ACCESS_TTL_SECONDS`` (``service.remembered``) so the runs, the failures (the
+    rail's badge) and a run's page do not rebuild the overview to ask it again."""
+    found = service.remembered(user.id, workspace_id)
+    if found is not None:
+        return found
+    built = overview if overview is not None else await _call(service.overview())
+    access = await _access((v.definition for v in built.jobs), user, workspace_id)
+    seen = {k: a for k, a in access.items() if a.visible}
+    service.remember(user.id, workspace_id, seen)
+    return seen
+
+
 async def _visible(service: Any, user: User, workspace_id: str) -> tuple[Any, dict[str, Access]]:
+    """The overview, and what the caller sees of it."""
     overview = await _call(service.overview())
-    access = await _access((v.definition for v in overview.jobs), user, workspace_id)
-    return overview, {k: a for k, a in access.items() if a.visible}
+    return overview, await _seen(service, user, workspace_id, overview)
 
 
 def _whole(access: Access, origin: str | None, workspace_id: str) -> bool:
@@ -269,10 +285,13 @@ async def runs(
     trigger: str | None = None,
     before: str | None = None,
     limit: int = Query(50, ge=1, le=200),
+    include_skipped: bool = Query(
+        False, description="Without status: also the ticks that had nothing to do (SKIPPED)"
+    ),
     user: User = Depends(get_current_user_required),
     service: Any = Depends(get_orchestrations_service),
 ) -> Any:
-    _, visible = await _visible(service, user, workspace_id)
+    visible = await _seen(service, user, workspace_id)
     keys = set(visible)
     if module and job:
         keys &= {f"{module}/{job}"}
@@ -286,6 +305,7 @@ async def runs(
             trigger_kind=trigger or None,
             before=before or None,
             limit=limit,
+            include_skipped=include_skipped,
         )
     )
     summary = await _summaries(service, workspace_id, page.runs, visible)
@@ -303,7 +323,7 @@ async def failures(
     service: Any = Depends(get_orchestrations_service),
 ) -> Any:
     """The runs of the caller's orchestrations that failed since ``since``."""
-    _, visible = await _visible(service, user, workspace_id)
+    visible = await _seen(service, user, workspace_id)
     found = await _call(service.failures(set(visible), since=since or None))
     summary = await _summaries(service, workspace_id, found.runs, visible)
     return {
@@ -322,7 +342,7 @@ async def run(
     user: User = Depends(get_current_user_required),
     service: Any = Depends(get_orchestrations_service),
 ) -> Any:
-    _, visible = await _visible(service, user, workspace_id)
+    visible = await _seen(service, user, workspace_id)
     view = await _call(service.require_run(module_id, run_id, set(visible)))
     access = visible[run_key(view.run)]
     detail = run_detail(view)
@@ -340,7 +360,7 @@ async def cancel(
     user: User = Depends(get_current_user_required),
     service: Any = Depends(get_orchestrations_service),
 ) -> Any:
-    _, visible = await _visible(service, user, workspace_id)
+    visible = await _seen(service, user, workspace_id)
     view = await _call(service.require_run(module_id, run_id, set(visible)))
     access = visible[run_key(view.run)]
     if not access.can_run or not await _reads_whole(service, access, user, workspace_id, view.run):
@@ -364,7 +384,7 @@ async def pause(
     Audited by the jobs admin."""
     if not await is_platform_admin(user.id):
         raise _error(403, "orchestrations", "Only a platform admin pauses a schedule")
-    _, visible = await _visible(service, user, workspace_id)
+    visible = await _seen(service, user, workspace_id)
     if f"{module_id}/{job}" not in visible:
         raise _error(404, "orchestrations", f"No orchestration {module_id}/{job}")
     await _call(service.set_paused(user.id, module_id, job, body.paused, via=_via(request)))

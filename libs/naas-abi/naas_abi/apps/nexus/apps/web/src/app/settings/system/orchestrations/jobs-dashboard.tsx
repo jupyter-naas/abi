@@ -1,15 +1,10 @@
-'use client';
-
 /**
- * A workspace's Orchestrations at a glance: the figures above its table (`JobsKpis`), read from
- * what the page shows (the sidebar's pickers applied). What runs next shows on the Runs tab's
- * timeline (each orchestration's next tick).
+ * Orchestrations' figures over the jobs the page shows (the sidebar's pickers applied): what
+ * runs and what runs next (`dashboardFigures`, the Overview's Up next), and how long until a
+ * tick (`untilText`).
  */
-import { AlertTriangle, Activity, CalendarClock, CheckCircle2 } from 'lucide-react';
-import { KpiCard } from '@/components/ui/kpi-card';
-import { useNow } from '../data/data-ui';
 import { FAILED, formatMs, health, triggerClass } from './jobs-model';
-import type { JobFailures, JobView } from './jobs-types';
+import type { JobView } from './jobs-types';
 
 const UP_NEXT = 5;
 
@@ -46,51 +41,4 @@ export function dashboardFigures(jobs: JobView[]): DashboardFigures {
     next: scheduled[0] ?? null,
     upNext: scheduled.slice(0, UP_NEXT),
   };
-}
-
-/** The figures, above the Orchestrations table: running, failing, success rate, next run. */
-export function JobsKpis({
-  jobs,
-  failures,
-  onShowFailures,
-}: {
-  jobs: JobView[];
-  failures: JobFailures | null;
-  onShowFailures: () => void;
-}) {
-  const now = useNow(30_000);
-  const f = dashboardFigures(jobs);
-  const unseen = failures?.count ?? 0;
-  return (
-    <section className="orch-kpis" aria-label="Figures">
-      <KpiCard label="Running now" value={f.running} icon={Activity} hint={f.queued ? `${f.queued} queued` : 'Nothing queued'} />
-      <KpiCard
-        label="Failing"
-        value={f.failing.length}
-        icon={AlertTriangle}
-        hint={
-          unseen ? (
-            <button type="button" className="data-text-button" onClick={onShowFailures}>
-              {unseen}
-              {failures?.more ? '+' : ''} failed runs not seen
-            </button>
-          ) : (
-            'Last run failed'
-          )
-        }
-      />
-      <KpiCard
-        label="Success rate"
-        value={f.rate === null ? '—' : `${Math.round(f.rate * 100)}%`}
-        icon={CheckCircle2}
-        hint={f.finished ? `Over the last ${f.finished} finished runs` : 'No finished run yet'}
-      />
-      <KpiCard
-        label="Next run"
-        value={untilText(f.next?.next_at ?? null, now)}
-        icon={CalendarClock}
-        hint={f.next ? f.next.name : 'Nothing scheduled'}
-      />
-    </section>
-  );
 }

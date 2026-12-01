@@ -189,6 +189,10 @@ describe('JobsTab', () => {
     expect(q('.job-detail')?.textContent).toContain('0 0 6 * * *');
     expect(q('.job-detail')?.textContent).toContain('ValueError');
     expect(api.runs).toHaveBeenLastCalledWith(expect.objectContaining({ module: 'ops.billing', job: 'sync' }), expect.any(AbortSignal));
+    // The module on its line, the description below it (not after it).
+    expect(q('[data-job-module]')?.textContent).toBe('ops.billing');
+    expect(q('[data-job-description]')?.textContent).toBe('Counts runs.');
+    expect(q('[data-job-module]')?.textContent).not.toContain('·');
   });
 
   it('opens a run from the strip with its timeline, error, logs, payload and trace', async () => {
@@ -238,6 +242,88 @@ describe('JobsTab', () => {
     expect(q('[aria-label="Selected run"]')?.textContent).toContain('Running');
   });
 
+  it('shows on the Overview the figures, the timeline, what runs next and the last runs', async () => {
+    search = 'view=overview';
+    const { api } = fakeApi();
+    const recent = new Date(Date.now() - 60_000).toISOString();
+    api.runs = vi.fn(() =>
+      ok({ runs: [{ ...job().recent[0], fired_at: recent, started_at: recent, finished_at: recent }], next: null }),
+    );
+    mounted = await mount(JobsTab, { api, tracesApi, pickers: false, dashboard: true });
+    await mounted.flush();
+    await mounted.flush();
+
+    const overview = q('[data-overview]') as HTMLElement;
+    const order = ['[aria-label="Runs frame"]', '[aria-label="Figures"]', '[aria-label="Timeline"]', '[data-last-runs]', '[data-up-next]'];
+    const found = order.map((s) => overview.querySelector(s));
+    expect(found.every(Boolean)).toBe(true);
+    // In that order on the page.
+    for (let i = 1; i < found.length; i++) {
+      expect(found[i - 1]!.compareDocumentPosition(found[i]!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    }
+    expect(q('[data-up-next]')?.textContent).toContain('Up next');
+    const labels = [...overview.querySelectorAll('[aria-label="Figures"] p.uppercase')].map((n) => n.textContent);
+    expect(labels).toEqual(['Succeeded', 'Failing', 'Success rate', 'Run time']);
+    expect(overview.querySelector('[aria-label="Figures"]')?.textContent).not.toContain('Next run');
+    expect(overview.querySelector('[aria-label="Figures"]')?.textContent).toContain('in the last 24 h');
+    expect(q('[data-last-runs] [data-last-run]')).not.toBeNull();
+    expect(q('table[aria-label="Runs"]')).toBeNull();
+  });
+
+  it("lists on the Runs tab the last 7 days, whatever the Overview's frame", async () => {
+    const { api } = fakeApi();
+    const ago = (h: number) => new Date(Date.now() - h * 3_600_000).toISOString();
+    const at = (h: number) => ({ fired_at: ago(h), started_at: ago(h), finished_at: ago(h) });
+    api.runs = vi.fn(() =>
+      ok({
+        runs: [
+          { ...job().recent[0], key: 'ops.reports/digest:9', run_id: 'digest:9', ...at(2) },
+          { ...job().recent[0], key: 'ops.reports/digest:8', run_id: 'digest:8', ...at(72) },
+          { ...job().recent[0], key: 'ops.reports/digest:1', run_id: 'digest:1', ...at(8 * 24) },
+        ],
+        next: null,
+      }),
+    );
+    search = 'view=runs';
+    await open(api);
+    await mounted!.flush();
+
+    const listed = () => [...document.querySelectorAll('[data-run]')].map((r) => r.getAttribute('data-run'));
+    expect(listed()).toEqual(['ops.reports/digest:9', 'ops.reports/digest:8']);
+    expect(text()).toContain('last 7 days');
+
+    await mounted!.click(button('Overview'));
+    await mounted!.flush();
+    // The Overview's 24 h frame keeps the newest alone.
+    expect([...document.querySelectorAll('[data-last-run]')].map((r) => r.getAttribute('data-last-run'))).toEqual(['ops.reports/digest:9']);
+  });
+
+  it('draws the ticks that had nothing to do on the timeline alone, in light grey', async () => {
+    const { api } = fakeApi();
+    const ago = (h: number) => new Date(Date.now() - h * 3_600_000).toISOString();
+    const at = (h: number) => ({ fired_at: ago(h), started_at: ago(h), finished_at: ago(h) });
+    api.runs = vi.fn(() =>
+      ok({
+        runs: [
+          { ...job().recent[0], key: 'ops.reports/digest:9', run_id: 'digest:9', ...at(1) },
+          { ...job().recent[0], key: 'ops.reports/digest:8', run_id: 'digest:8', status: 'SKIPPED', ...at(2) },
+        ],
+        next: null,
+      }),
+    );
+    search = 'view=overview';
+    await open(api);
+    await mounted!.flush();
+
+    expect(api.runs).toHaveBeenLastCalledWith(expect.objectContaining({ includeSkipped: true }), expect.any(AbortSignal));
+    expect(q('[data-gantt-run="ops.reports/digest:8"]')?.className).toContain('jobs-strip-skipped');
+    expect([...document.querySelectorAll('[data-last-run]')].map((r) => r.getAttribute('data-last-run'))).toEqual(['ops.reports/digest:9']);
+
+    await mounted!.click(button('Runs'));
+    await mounted!.flush();
+    expect([...document.querySelectorAll('[data-run]')].map((r) => r.getAttribute('data-run'))).toEqual(['ops.reports/digest:9']);
+  });
+
   it('turns Run into Stop while an orchestration runs, and stops it once confirmed', async () => {
     const { api } = fakeApi();
     const running = run({ key: 'ops.reports/digest:7', run_id: 'digest:7', status: 'RUNNING' });
@@ -282,18 +368,12 @@ describe('JobsTab', () => {
     expect(q('select[aria-label="Status"]')).toBeNull();
     const heads = [...document.querySelectorAll('table[aria-label="Runs"] thead th')].map((th) => th.textContent);
     expect(heads[heads.length - 1]).toBe('Status');
-    expect(q('[role="toolbar"][aria-label="Runs frame"]')).not.toBeNull();
+    // Title, subtitle, search and table alone: the frame's bar and timeline are the Overview's.
+    expect(q('[role="toolbar"][aria-label="Runs frame"]')).toBeNull();
+    expect(q('[aria-label="Timeline"]')).toBeNull();
+    expect(q('[aria-label="Figures"]')).toBeNull();
     await mounted!.type(q('input[placeholder="Search runs..."]'), 'sync');
     expect([...document.querySelectorAll('[data-run]')].map((r) => r.getAttribute('data-run'))).toEqual(['ops.billing/sync:4']);
-    // All, Automations, Events, Jobs: both orchestrations here run on a schedule.
-    const kinds = q('[aria-label="Runs kind"]') as HTMLElement;
-    expect([...kinds.querySelectorAll('[role="tab"]')].map((b) => b.textContent)).toEqual(['All jobs', 'Automations', 'Events', 'Manual']);
-    await mounted!.click(button('Automations', kinds));
-    expect(document.querySelectorAll('[data-run]')).toHaveLength(1);
-    for (const kind of ['Events', 'Manual']) {
-      await mounted!.click(button(kind, kinds));
-      expect(document.querySelectorAll('[data-run]')).toHaveLength(0);
-    }
   });
 });
 
@@ -634,16 +714,16 @@ describe('JobsTab in a workspace', () => {
     return api;
   }
 
-  it('leaves the pickers to the sidebar: figures above the table, the timeline and next ticks above the runs', async () => {
+  it('leaves the pickers to the sidebar: the Orchestrations and Runs tabs a title, a search and a table', async () => {
     mounted = await mount(JobsTab, { api: workspaceApi(), tracesApi, pickers: false, dashboard: true, showTrace: false });
     await mounted.flush();
     await mounted.flush();
 
     const views = '[role="tablist"][aria-label="Orchestrations views"]';
     const tabs = [...document.querySelectorAll(`${views} [role="tab"]`)].map((tab) => tab.textContent);
-    expect(tabs).toEqual(['Orchestrations', 'Runs']);
+    expect(tabs).toEqual(['Overview', 'Orchestrations', 'Runs']);
     expect(q('h2')?.textContent).toBe('Orchestrations');
-    expect(q('[aria-label="Figures"]')?.textContent).toContain('Running now');
+    expect(q('[aria-label="Figures"]')).toBeNull();
     expect(q('[data-job="ops.reports/digest"]')).not.toBeNull();
     expect(q('select[aria-label="Module"]')).toBeNull();
     expect(q('[aria-label="Timeline"]')).toBeNull();
@@ -652,9 +732,18 @@ describe('JobsTab in a workspace', () => {
     await mounted.flush();
     expect(q('h2')?.textContent).toBe('Runs');
     expect(q('[aria-label="Figures"]')).toBeNull();
+    expect(q('[aria-label="Timeline"]')).toBeNull();
+    expect(replace).toHaveBeenLastCalledWith(expect.stringContaining('view=runs'), expect.anything());
+
+    await mounted.click(button('Overview'));
+    await mounted.flush();
     expect(q('[aria-label="Timeline"]')).not.toBeNull();
     expect(q('[role="tablist"][aria-label="Timeline window"] [aria-selected="true"]')?.textContent).toBe('24 h');
-    expect(replace).toHaveBeenLastCalledWith(expect.stringContaining('view=runs'), expect.anything());
+    // Its type buttons are the sidebar's Type facet, kept in the URL.
+    const kinds = q('[aria-label="Runs kind"]') as HTMLElement;
+    expect([...kinds.querySelectorAll('[role="tab"]')].map((b) => b.textContent)).toEqual(['All jobs', 'Automations', 'Events', 'Manual']);
+    await mounted.click(button('Events', kinds));
+    expect(replace).toHaveBeenLastCalledWith(expect.stringContaining('type=event'), expect.anything());
   });
 
   it("pauses an automation's schedule from its switch, when the person may", async () => {

@@ -16,6 +16,8 @@ export interface RunFilters {
   trigger?: string | null;
   before?: string | null;
   limit?: number;
+  /** Without statuses: the ticks that had nothing to do (SKIPPED) too (the timeline's). */
+  includeSkipped?: boolean;
 }
 
 export interface JobsApi {
@@ -82,6 +84,7 @@ export function createJobsApi(fetcher: Fetch = authFetch, base: string = JOBS_AP
           trigger: f.trigger,
           before: f.before,
           limit: f.limit,
+          include_skipped: f.includeSkipped ? 'true' : null,
         })}`,
         { signal },
       ),

@@ -50,7 +50,7 @@ import {
 } from './jobs-model';
 import type { JobFailures, JobView, JobsOverview, JsonSchema, RunDetail, RunSummary } from './jobs-types';
 import { JobDetail } from './job-detail';
-import { JobsKpis } from './jobs-dashboard';
+import { JobsLastRuns, JobsUpNext, OverviewKpis } from './jobs-overview';
 import { JobsGantt, RunsFrameBar } from './jobs-gantt';
 import {
   DEFAULT_GANTT_WINDOW,
@@ -74,6 +74,10 @@ import { usePoll } from '../use-poll';
 const OVERVIEW_MS = 5000;
 // The timeline: pages of runs read for it at most, their size, how often it is read again.
 const GANTT_PAGES = 10;
+/** The Runs tab's span: the last 7 days, as long as hosts keep runs (not the Overview's frame). */
+const RUNS_TAB_HOURS = 7 * 24;
+
+const kindKeysOf = (jobs: JobView[]) => new Set(jobs.map((j) => j.key));
 const GANTT_PAGE = 200;
 const GANTT_MS = 30_000;
 const RUNS_MS = 5000;
@@ -91,11 +95,13 @@ interface TriggerRequest {
 }
 
 const VIEW_DESCRIPTIONS: Record<JobsLocation['view'], string> = {
+  overview: 'At a glance: the figures, the timeline, what runs next and the last runs',
   jobs: 'The jobs and workflows of the modules: their schedules, runs and failures',
-  runs: 'Every run, newest first: open one for its timeline, logs and result',
+  runs: 'Every run of the last 7 days (how long runs are kept), newest first: open one for its timeline, logs and result',
 };
 
 const VIEWS: { id: JobsLocation['view']; label: string }[] = [
+  { id: 'overview', label: 'Overview' },
   { id: 'jobs', label: 'Orchestrations' },
   { id: 'runs', label: 'Runs' },
 ];
@@ -266,7 +272,11 @@ export function JobsTab({
     async (signal) => {
       const filters = `${location.statuses.join(',')}|${location.module ?? ''}`;
       if (runsCache.current.filters !== filters) runsCache.current = emptyRunsCache(filters);
-      const span = frameSpan(Number(ganttWindow), frameOffset, Date.now());
+      // The Runs tab reads its own span (7 days); the Overview, its frame.
+      const span =
+        location.view === 'runs'
+          ? frameSpan(RUNS_TAB_HOURS, 0, Date.now())
+          : frameSpan(Number(ganttWindow), frameOffset, Date.now());
       const to = readBackTo(runsCache.current, span, Date.now());
       if (to === null) return;
       const first = runsCache.current.from === null || runsCache.current.from > span.start;
@@ -276,7 +286,14 @@ export function JobsTab({
       let complete = false;
       for (let page = 0; page < GANTT_PAGES; page++) {
         const result = await api.runs(
-          { before, limit: first ? GANTT_PAGE : GANTT_PAGE / 4, statuses: location.statuses, module: location.module },
+          {
+            before,
+            limit: first ? GANTT_PAGE : GANTT_PAGE / 4,
+            statuses: location.statuses,
+            module: location.module,
+            // The timeline draws the ticks that had nothing to do too (light grey).
+            includeSkipped: true,
+          },
           signal,
         );
         if (signal.aborted || !result.ok) break;
@@ -296,8 +313,8 @@ export function JobsTab({
       setGanttLoading(false);
     },
     frameOffset === 0 ? GANTT_MS : 600_000,
-    location.view === 'runs' && !location.job,
-    [api, ganttWindow, frameOffset, nonce, location.statuses.join(','), location.module],
+    (location.view === 'runs' || location.view === 'overview') && !location.job,
+    [api, ganttWindow, frameOffset, nonce, location.view, location.statuses.join(','), location.module],
   );
 
   const loadMore = () => {
@@ -471,13 +488,52 @@ export function JobsTab({
   const kindKeys = new Set(kindJobs.map((j) => j.key));
   const narrowed = picked.length !== jobs.length;
   const shownSpan = frameSpan(Number(ganttWindow), frameOffset, now);
+  const weekSpan = frameSpan(RUNS_TAB_HOURS, 0, now);
+  // The Runs tab: every run of the last 7 days the cache holds (of the type picked), newest first;
+  // the ticks that had nothing to do are the timeline's alone.
+  const weekRuns = useMemo(() => {
+    const found = runsWithin([...runsCache.current.runs.values()], weekSpan.start, weekSpan.end).filter(
+      (r) => r.status !== 'SKIPPED',
+    );
+    return picked.length !== jobs.length ? found.filter((r) => kindKeysOf(picked).has(`${r.module_id}/${r.job}`)) : found;
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `runsRead` counts the cache's reads
+  }, [runsRead, weekSpan.start, weekSpan.end, picked, jobs.length]);
   const ganttRuns = useMemo(
     () => runsWithin([...runsCache.current.runs.values()], shownSpan.start, shownSpan.end),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `runsRead` counts the cache's reads
     [runsRead, shownSpan.start, shownSpan.end],
   );
-  const frameRuns = narrowed ? ganttRuns.filter((r) => kindKeys.has(`${r.module_id}/${r.job}`)) : ganttRuns;
+  // Every tick of the frame (the timeline), and its runs that did something (figures, last runs).
+  const frameTicks = narrowed ? ganttRuns.filter((r) => kindKeys.has(`${r.module_id}/${r.job}`)) : ganttRuns;
+  const frameRuns = frameTicks.filter((r) => r.status !== 'SKIPPED');
   const frameAxis = ganttAxis(Number(ganttWindow), now, 6, frameAnchor(Number(ganttWindow), frameOffset, now));
+
+  // The timeline and the bar above it: the Runs tab's, and the Overview's.
+  const frameBar = (
+    <RunsFrameBar
+      kind={location.type}
+      onKind={(type) => go({ type })}
+      window={ganttWindow}
+      onWindow={(w) => {
+        setGanttWindow(w);
+        setFrameOffset(0);
+      }}
+      offset={frameOffset}
+      onOffset={setFrameOffset}
+    />
+  );
+  const timeline = (
+    <JobsGantt
+      jobs={kindJobs}
+      runs={frameTicks}
+      axis={frameAxis}
+      hours={Number(ganttWindow)}
+      now={now}
+      loading={ganttLoading}
+      onOpenJob={(j) => go({ job: j.key, statuses: [] })}
+      onOpenRun={openRun}
+    />
+  );
 
   // The Module and Type pickers (Platform settings; a workspace's sidebar holds them).
   const pickerSelects = pickers ? (
@@ -504,11 +560,16 @@ export function JobsTab({
       badge={job ? `${KIND_LABELS[jobKind(job)]} · ${TYPE_LABELS[triggerClass(job)].toLowerCase()}` : undefined}
       description={
         job ? (
+          // The module on its line, the description below it.
           <>
-            <span className="data-mono" title={job.module_id}>
+            <span className="data-mono block" title={job.module_id} data-job-module="">
               {job.module_id}
             </span>
-            {job.description && <> · {job.description}</>}
+            {job.description && (
+              <span className="mt-1 block" data-job-description="">
+                {job.description}
+              </span>
+            )}
           </>
         ) : undefined
       }
@@ -526,7 +587,13 @@ export function JobsTab({
       title={VIEWS.find((v) => v.id === location.view)?.label ?? title}
       // One count: the orchestrations the pickers and the search keep, of all of them.
       badge={overview && location.view !== 'runs' ? countLabel(table.shown.length, jobs.length, 'orchestration') : undefined}
-      description={location.view === 'jobs' ? description : VIEW_DESCRIPTIONS[location.view]}
+      description={
+        location.view === 'jobs'
+          ? description
+          : location.view === 'runs'
+            ? 'Every run of the last 7 days (how long runs are kept), newest first: open one for its timeline, logs and result'
+            : VIEW_DESCRIPTIONS[location.view]
+      }
       actions={
         location.view === 'jobs' && overview ? (
           <UsersExportMenu onExport={exportShown} disabled={table.shown.length === 0} />
@@ -571,10 +638,21 @@ export function JobsTab({
             )
           ) : (
             <>
-              {dashboard && location.view === 'jobs' && overview && (
-                <JobsKpis jobs={picked} failures={failures} onShowFailures={showFailures} />
-              )}
-              {location.view === 'jobs' ? (
+              {location.view === 'overview' ? (
+                <div className="space-y-4" data-overview="">
+                  {frameBar}
+                  {/* The frame's figures, right above its timeline (the bar picks the frame). */}
+                  <OverviewKpis
+                    runs={frameRuns}
+                    period={frameOffset === 0 ? `in the last ${ganttWindow} h` : `in this ${ganttWindow} h frame`}
+                  />
+                  {timeline}
+                  <div className="orch-overview-columns">
+                    <JobsLastRuns runs={frameRuns} jobs={jobs} onOpenRun={openRun} />
+                    <JobsUpNext jobs={kindJobs} onOpenJob={(j) => go({ job: j.key, statuses: [] })} />
+                  </div>
+                </div>
+              ) : location.view === 'jobs' ? (
                 <>
                   <div className="orch-toolbar" role="toolbar" aria-label="Orchestrations toolbar">
                     <SearchBox
@@ -610,17 +688,6 @@ export function JobsTab({
                 </>
               ) : (
                 <div className="space-y-4">
-                  <RunsFrameBar
-                    kind={location.type}
-                    onKind={(type) => go({ type })}
-                    window={ganttWindow}
-                    onWindow={(w) => {
-                      setGanttWindow(w);
-                      setFrameOffset(0);
-                    }}
-                    offset={frameOffset}
-                    onOffset={setFrameOffset}
-                  />
                   {pickers && (
                     <div className="orch-toolbar" role="toolbar" aria-label="Runs toolbar">
                       <span className="orch-search" />
@@ -635,17 +702,7 @@ export function JobsTab({
                       </button>
                     </p>
                   )}
-                  <JobsGantt
-                    jobs={kindJobs}
-                    runs={frameRuns}
-                    axis={frameAxis}
-                    hours={Number(ganttWindow)}
-                    now={now}
-                    loading={ganttLoading}
-                    onOpenJob={(j) => go({ job: j.key, statuses: [] })}
-                    onOpenRun={openRun}
-                  />
-                  <RunsTable runs={ganttLoading && runsCache.current.from === null ? null : frameRuns} selected={location.run} showJob onOpen={openRun} />
+                  <RunsTable runs={ganttLoading && runsCache.current.from === null ? null : weekRuns} selected={location.run} showJob onOpen={openRun} />
                 </div>
               )}
             </>

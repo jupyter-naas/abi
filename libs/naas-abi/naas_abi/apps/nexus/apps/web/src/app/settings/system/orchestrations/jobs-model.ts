@@ -199,8 +199,8 @@ export function moduleLabel(moduleId: string): string {
 }
 
 /** The page's tabs: Orchestrations, Runs. An old link's `view=overview` opens Orchestrations. */
-export type JobsView = 'jobs' | 'runs';
-const VIEWS: readonly JobsView[] = ['jobs', 'runs'];
+export type JobsView = 'overview' | 'jobs' | 'runs';
+const VIEWS: readonly JobsView[] = ['overview', 'jobs', 'runs'];
 
 export interface JobsLocation extends JobFacets {
   view: JobsView;

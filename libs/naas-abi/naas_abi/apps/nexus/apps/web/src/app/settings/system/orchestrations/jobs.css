@@ -1388,3 +1388,22 @@ button.jobs-strip-cell:hover {
   height: auto;
   transform: none;
 }
+
+/* Overview (under test): Up next and the last runs side by side, one column on a narrow page. */
+.orch-overview-columns {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-4, 16px);
+}
+
+@media (max-width: 900px) {
+  .orch-overview-columns {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* A tick that had nothing to do (SKIPPED): light grey on the timeline. */
+.orch-gantt-row .orch-gantt-bar.jobs-strip-skipped {
+  background-color: var(--muted-foreground-hex);
+  opacity: 0.25;
+}

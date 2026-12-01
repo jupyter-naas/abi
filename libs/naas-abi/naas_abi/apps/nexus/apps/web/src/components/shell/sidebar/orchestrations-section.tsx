@@ -11,7 +11,7 @@ import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { CalendarClock, ChevronRight, LayoutDashboard, ListTree, Network, Search, Workflow } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { useWorkspaceStore } from '@/stores/workspace';
-import { useWorkspaceOrchestrations } from '@/components/orchestrations/workspace-orchestrations';
+import { useOrchestrationsOverview } from '@/components/orchestrations/workspace-orchestrations';
 import { FAILED, isActive, isWorkflow, statusLabel, triggerClass } from '@/app/settings/system/orchestrations/jobs-model';
 import type { JobView } from '@/app/settings/system/orchestrations/jobs-types';
 import {
@@ -68,7 +68,7 @@ export function OrchestrationsSection({ collapsed, detailOnly }: { collapsed: bo
   const search = onPage ? (params?.toString() ?? '') : '';
   const facets = useMemo(() => facetsOf(search), [search]);
   const openJob = onPage ? params?.get('job') ?? null : null;
-  const shared = useWorkspaceOrchestrations();
+  const shared = useOrchestrationsOverview();
   const jobs = useMemo(() => shared?.overview?.jobs ?? [], [shared?.overview]);
   const [query, setQuery] = useState('');
   const [layout, setLayout] = useState<OrchestrationsLayout>('alphabetical');

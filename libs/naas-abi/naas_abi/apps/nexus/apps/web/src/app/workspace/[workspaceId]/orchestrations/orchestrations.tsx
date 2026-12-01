@@ -8,12 +8,12 @@
 import { Suspense } from 'react';
 import { Loading } from '@/components/ui/spinner';
 import { JobsTab } from '@/app/settings/system/orchestrations/jobs';
-import { useWorkspaceOrchestrations } from '@/components/orchestrations/workspace-orchestrations';
+import { useOrchestrationsOverview } from '@/components/orchestrations/workspace-orchestrations';
 
 const DESCRIPTION = "The jobs and workflows of this workspace's modules: their schedules, runs and failures";
 
 function WorkspaceOrchestrationsPage() {
-  const shared = useWorkspaceOrchestrations();
+  const shared = useOrchestrationsOverview();
   if (!shared) return <Loading label="Loading orchestrations…" />;
   return (
     <JobsTab

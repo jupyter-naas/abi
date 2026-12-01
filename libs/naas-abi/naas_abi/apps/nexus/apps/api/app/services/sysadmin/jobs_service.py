@@ -84,9 +84,9 @@ KIND_TTL_SECONDS = 30.0
 # Failures read for the notification badge, and how far back by default.
 MAX_FAILURES = 200
 FAILURES_WINDOW = timedelta(days=1)
-# How long an overview answers again: a page polls every few seconds, and several
-# admins (or tabs) poll the same thing.
-OVERVIEW_TTL_SECONDS = 2.0
+# How long an overview answers again: pages poll it, and several admins, tabs and
+# workspaces read the same one; a start, a cancel or a pause forgets it at once.
+OVERVIEW_TTL_SECONDS = 15.0
 # Run-store and queue reads one overview has in flight at once.
 OVERVIEW_CONCURRENCY = 8
 

@@ -35,6 +35,7 @@ class _Pages:
 
     async def runs(self, **filters: Any) -> RunsPage:
         self.cursors.append(filters["before"])
+        self.filters = filters
         return self.pages.pop(0)
 
 
@@ -64,3 +65,12 @@ def test_a_page_cut_goes_on_from_the_last_run_that_started() -> None:
     assert [r.run_id for r in page.runs] == ["nightly:3", "nightly:2", "nightly:9"]
     # The last run kept has not started: the next page goes on from the last one that did.
     assert page.next == "2026-10-02T11:00:00+00:00"
+
+
+def test_the_ticks_that_had_nothing_to_do_are_read_when_asked() -> None:
+    feed = _Pages(RunsPage((_run("nightly", 1, "2026-10-02T12:00:00+00:00"),), None))
+    service = OrchestrationsService(feed, InMemoryRunOwners())
+
+    asyncio.run(service.runs({"acme.jobs/nightly"}, include_skipped=True))
+
+    assert feed.filters["include_skipped"] is True
