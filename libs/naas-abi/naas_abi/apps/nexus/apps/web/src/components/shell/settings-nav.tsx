@@ -8,7 +8,7 @@ import {
   KeyRound,
   Users,
   Group,
-  ListTree,
+  Network,
   Zap,
   Search,
   Map,
@@ -90,7 +90,7 @@ export const SETTINGS_GROUPS: SettingsNavGroup[] = [
       {
         href: '/settings/orchestrations',
         label: 'Orchestrations',
-        icon: ListTree,
+        icon: Network,
         feature: 'orchestrations',
         kinds: ['workflows', 'pipelines', 'jobs'],
       },

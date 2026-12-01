@@ -8,7 +8,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
-import { CalendarClock, ChevronRight, LayoutDashboard, ListTree, Search, Workflow } from 'lucide-react';
+import { CalendarClock, ChevronRight, LayoutDashboard, ListTree, Network, Search, Workflow } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { useWorkspaceStore } from '@/stores/workspace';
 import { useWorkspaceOrchestrations } from '@/components/orchestrations/workspace-orchestrations';
@@ -144,7 +144,7 @@ export function OrchestrationsSection({ collapsed, detailOnly }: { collapsed: bo
     return (
       <CollapsibleSection
         id="orchestrations"
-        icon={<ListTree size={18} />}
+        icon={<Network size={18} />}
         label="Orchestrations"
         description="Jobs and workflows of the workspace's modules"
         href={basePath}

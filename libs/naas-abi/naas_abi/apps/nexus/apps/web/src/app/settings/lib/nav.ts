@@ -26,7 +26,6 @@ import {
   Mail,
   MessagesSquare,
   Network,
-  ListTree,
   Workflow,
   Package,
   PackageCheck,
@@ -45,6 +44,7 @@ import {
   Waypoints,
   Zap,
 } from 'lucide-react';
+import { GraphStar } from '@/components/icons/graph-star';
 import { PLATFORM_ACCESS_PATH, platformAccessPath } from '@/components/access/access-paths';
 import { ACCESS_SECTIONS, type AccessSection } from '@/components/access/access-sections';
 import {
@@ -104,7 +104,7 @@ export const PLATFORM_SETTINGS_INDEX = '/settings';
 const SYSTEM_ICONS: Record<SystemView, LucideIcon> = {
   overview: Gauge,
   services: Server,
-  orchestrations: ListTree,
+  orchestrations: Network,
   agents: Bot,
   modules: Blocks,
   nats: Cable,
@@ -124,7 +124,7 @@ export const SERVICE_ICONS: Record<string, LucideIcon> = {
   email: Mail,
   source_control: GitBranch,
   coding_environment: TerminalSquare,
-  triple_store: Network,
+  triple_store: GraphStar,
   vector_store: Boxes,
   document: Braces,
   dataset: Sheet,
