@@ -28,6 +28,7 @@ import {
   type AccessLevelsApi,
   type LevelRow,
   type LevelsState,
+  withinCeiling,
 } from '@/lib/access-model/access-levels';
 import {
   SERVICE_COLUMNS,
@@ -88,7 +89,12 @@ export function CoreServices({
     void load();
   }, [load]);
 
-  const rows = state?.rows ?? [];
+  // A workspace offers no level above its organization's cap (#1690); an organization, every
+  // level (it is where the cap is set).
+  const rows = useMemo(
+    () => (isOrgTarget(workspaceId) ? (state?.rows ?? []) : (state?.rows ?? []).map(withinCeiling)),
+    [state, workspaceId],
+  );
   const table = useSettingsTable({
     rows,
     columns: SERVICE_COLUMNS,

@@ -130,8 +130,13 @@ class OfferChangeBody(BaseModel):
     offered: bool
 
 
+# Changes one offer save takes: Select all, Offer whole sends one per module and kind (#1702).
+# Still one write of the policy, which IAM bounds itself (statements, patterns per statement).
+MAX_OFFER_CHANGES = 1000
+
+
 class OfferBody(BaseModel):
-    changes: list[OfferChangeBody] = Field(min_length=1, max_length=100)
+    changes: list[OfferChangeBody] = Field(min_length=1, max_length=MAX_OFFER_CHANGES)
 
 
 @router.get(
