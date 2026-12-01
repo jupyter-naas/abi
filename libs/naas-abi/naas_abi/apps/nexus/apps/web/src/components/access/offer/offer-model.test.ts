@@ -2,6 +2,9 @@ import { describe, expect, it } from 'vitest';
 import type { OfferState } from '@/lib/access-model/workspace-offer';
 import type { PublishersView } from '@/lib/iam-admin/types';
 import {
+  ceilingAllows,
+  ceilingFor,
+  ceilingWhole,
   draftKey,
   featureChanges,
   isOffered,
@@ -77,6 +80,37 @@ describe('what a workspace offers', () => {
       { module: 'acme.people', kinds: ['agents', 'workflows'], grantable: true },
       { module: 'zeta.old', kinds: ['apps'], grantable: false },
     ]);
+  });
+
+  it("shows a workspace what its organization offers alone, and keeps what it offers already (#1690)", () => {
+    const type = (t: string) =>
+      ({ service: 'module', type: t, description: '', id: 'path', placement: 'placed', container: false, listed: true, module: 'm', actions: [] }) as const;
+    const publishers: PublishersView = {
+      scope: 'abi:x',
+      publishers: [
+        { id: 'acme.people', kind: 'module', types: [type('agent'), type('workflow')] },
+        { id: 'beta.tools', kind: 'module', types: [type('agent')] },
+        { id: 'gamma.jobs', kind: 'module', types: [type('job')] },
+      ],
+    };
+    // The organization offers one agent of acme.people and gamma.jobs' jobs whole; nothing of beta.
+    const ceiling = { ...offered({ agents: [{ module: 'acme.people', name: 'Coach' }] }), jobs: [{ module: 'gamma.jobs', name: '*' }] };
+    const now = offered({ agents: [{ module: 'beta.tools', name: 'Old' }] });
+    expect(modulesOf(publishers, now, ceiling)).toEqual([
+      { module: 'acme.people', kinds: ['agents'], grantable: true },
+      // Not offered by the organization, still offered here: shown, to be taken back.
+      { module: 'beta.tools', kinds: ['agents'], grantable: false },
+      { module: 'gamma.jobs', kinds: ['jobs'], grantable: true },
+    ]);
+    expect(ceilingAllows(ceiling, 'agents', 'acme.people', 'Coach')).toBe(true);
+    expect(ceilingAllows(ceiling, 'agents', 'acme.people', 'Other')).toBe(false);
+    expect(ceilingAllows(ceiling, 'jobs', 'gamma.jobs', 'nightly')).toBe(true);
+    expect(ceilingWhole(ceiling, 'agents', 'acme.people')).toBe(false);
+    expect(ceilingWhole(ceiling, 'jobs', 'gamma.jobs')).toBe(true);
+    // Nothing bounds it, or the organization's own page: every module.
+    expect(ceilingAllows(null, 'agents', 'beta.tools', 'X')).toBe(true);
+    expect(ceilingFor({ ceiling }, true)).toBeNull();
+    expect(ceilingFor({ ceiling }, false)).toBe(ceiling);
   });
 
   it('turns feature toggles into Everyone or Nobody', () => {

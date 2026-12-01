@@ -32,7 +32,23 @@ export type LevelRow = {
   choices: AccessLevel[];
   /** Its actions by the level that brings them (`read`: list and read). */
   actions: Partial<Record<'read' | 'write' | 'admin', string[]>>;
+  /** The highest level the policies above allow it (the organization's cap for a workspace);
+   *  null or absent: nothing above caps it. */
+  ceiling?: AccessLevel | null;
 };
+
+const LEVEL_ORDER: AccessLevel[] = ['none', 'read', 'write', 'admin'];
+
+/** The row with the levels the ceiling allows alone (its current level kept, to be seen and
+ *  lowered): a workspace offers no level its organization caps (#1690). */
+export function withinCeiling(row: LevelRow): LevelRow {
+  if (!row.ceiling) return row;
+  const top = LEVEL_ORDER.indexOf(row.ceiling);
+  return {
+    ...row,
+    choices: row.choices.filter((level) => LEVEL_ORDER.indexOf(level) <= top || level === row.level),
+  };
+}
 
 type PolicyRef = { id: string; name: string; owner_scope: string };
 

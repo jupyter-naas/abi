@@ -55,7 +55,7 @@ the enabled features. Pure: no IAM, no database.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Any
 from urllib.parse import unquote
@@ -769,6 +769,37 @@ def default_search_sources() -> frozenset[str]:
     from naas_abi.apps.nexus.apps.api.app.services.search.sources import default_sources
 
     return default_sources()
+
+
+def _meet(lower: Iterable[Item], upper: Iterable[Item]) -> set[Item]:
+    """The items of ``lower`` that ``upper`` allows too: by name or with its whole module;
+    a whole module of ``lower`` keeps what ``upper`` allows of it (whole, or item by item)."""
+    allowed = set(upper)
+    kept: set[Item] = set()
+    for module, name in lower:
+        if (module, name) in allowed or (module, WHOLE_MODULE) in allowed:
+            kept.add((module, name))
+        elif name == WHOLE_MODULE:
+            kept.update(item for item in allowed if item[0] == module)
+    return kept
+
+
+def ceiling_of(documents: Sequence[Any]) -> Offer | None:
+    """What the policies above an offer allow of the modules (``documents``, nearest first):
+    the agents, apps, workflows, pipelines and jobs every one of them names, by name or
+    whole module. What a workspace's settings may show and offer (issue #1690). None when
+    nothing bounds it: no policy above, or only ceilings of an older version (a wildcard
+    the access migration converts), which name everything."""
+    offers = [offer_of(document) for document in documents if in_offer_form(document)]
+    if not offers:
+        return None
+    kept: dict[str, frozenset[Item]] = {}
+    for kind in SECTIONS:
+        items: set[Item] = set(offers[0].items(kind))
+        for upper in offers[1:]:
+            items = _meet(items, upper.items(kind))
+        kept[kind] = frozenset(items)
+    return Offer(**kept)
 
 
 def in_offer_form(document: Any) -> bool:

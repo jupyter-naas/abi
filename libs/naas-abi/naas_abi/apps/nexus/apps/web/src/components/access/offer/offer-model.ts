@@ -63,19 +63,49 @@ export type OfferModule = {
   grantable: boolean;
 };
 
+/** The ceiling a page applies: the organization's for a workspace; none at organization level,
+ *  where it is set (every module shows there, as every feature does). */
+export function ceilingFor(offer: Pick<OfferState, 'ceiling'> | null | undefined, organizationLevel: boolean): OfferCeiling {
+  return organizationLevel ? null : (offer?.ceiling ?? null);
+}
+
+export type OfferCeiling = OfferState['ceiling'] | null;
+
+/** Whether the ceiling lets the workspace offer an item (by name, or with its whole module). */
+export function ceilingAllows(ceiling: OfferCeiling, kind: OfferKind, module: string, name: string): boolean {
+  if (!ceiling) return true;
+  return (ceiling[kind] ?? []).some((i) => i.module === module && (i.name === name || i.name === WHOLE_MODULE));
+}
+
+/** Whether the ceiling allows anything of a module's kind. */
+export function ceilingHas(ceiling: OfferCeiling, kind: OfferKind, module: string): boolean {
+  return !ceiling || (ceiling[kind] ?? []).some((i) => i.module === module);
+}
+
+/** Whether the ceiling lets the workspace offer a module's kind whole. */
+export function ceilingWhole(ceiling: OfferCeiling, kind: OfferKind, module: string): boolean {
+  return !ceiling || (ceiling[kind] ?? []).some((i) => i.module === module && i.name === WHOLE_MODULE);
+}
+
 const KIND_OF_TYPE: Record<string, OfferKind> = Object.fromEntries(OFFER_KINDS.map((k) => [k.type, k.kind]));
 const KIND_ORDER = OFFER_KINDS.map((k) => k.kind);
 
 /** The modules of the editor, by name: those IAM lets the caller grant here (the module
- *  publishers' agent, app, workflow and pipeline types), and those already offered (to be taken
- *  back, even if the caller may grant nothing of them). */
-export function modulesOf(publishers: PublishersView | null, offered: OfferState['offered']): OfferModule[] {
+ *  publishers' agent, app, workflow and pipeline types) within the `ceiling` (what the
+ *  organization offers: a kind it offers nothing of is not shown, #1690), and those already
+ *  offered (to be taken back, even if the caller may grant nothing of them). */
+export function modulesOf(
+  publishers: PublishersView | null,
+  offered: OfferState['offered'],
+  ceiling: OfferCeiling = null,
+): OfferModule[] {
   const found = new Map<string, OfferModule>();
   for (const publisher of publishers?.publishers ?? []) {
     if (publisher.kind !== 'module') continue;
     const kinds = publisher.types
       .filter((t) => t.service === 'module' && KIND_OF_TYPE[t.type])
-      .map((t) => KIND_OF_TYPE[t.type]);
+      .map((t) => KIND_OF_TYPE[t.type])
+      .filter((kind) => ceilingHas(ceiling, kind, publisher.id));
     if (kinds.length) found.set(publisher.id, { module: publisher.id, kinds, grantable: true });
   }
   for (const kind of KIND_ORDER) {

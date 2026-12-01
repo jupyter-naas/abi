@@ -373,6 +373,11 @@ async def test_agents_and_apps_are_offered_in_the_workspaces_access_policy(
     state = await service.read_offer("olivia", "alpha")
     assert state["editable"] and state["offered"]["agents"] == []
     assert not _uses_agent(nexus, "dave", "acme.sales", "SalesAgent")
+    # The ceiling: what the organization offers, the settings show that alone (#1690).
+    ceiling = state["ceiling"]
+    assert ceiling is not None
+    assert any(item["module"] == "acme.sales" for item in ceiling["agents"])
+    assert not any(item["module"] == "other.module" for k in ceiling for item in ceiling[k])
     state = await service.save_offer(
         "olivia", "alpha", [OfferChange("agents", "acme.sales", "SalesAgent", True)]
     )
@@ -1016,3 +1021,25 @@ def test_a_feature_brings_its_office_agent_and_agents_brings_abi():
     assert "agents" not in taken.features and ABI_AGENT not in taken.agents
     # The platform's offer is features alone.
     assert with_feature(Offer(), "files", True, agents=False).agents == frozenset()
+
+
+@pytest.mark.asyncio
+async def test_a_level_capped_above_is_the_rows_ceiling(nexus, acme, service):
+    """A policy of the workspace offers no level above "<W> access"'s cap (#1690)."""
+    from naas_abi.apps.nexus.apps.api.app.services.iam import access_levels
+
+    with use_call_context(NexusIam.context("root")):
+        access = nexus.iam.get_policy(acme.access_policy_id)
+        nexus.iam.update_policy(
+            access.id,
+            expected_revision=access.revision,
+            document=access_levels.with_levels(
+                access.document, "cap", {"service:triple_store": "read"}
+            ),
+        )
+    grants = _grants(nexus)
+    state = await service.read_levels("root", "alpha", "service", grants.id)
+    rows = {r["name"]: r for r in state["rows"]}
+    assert rows["triple_store"]["ceiling"] == "read"
+    # Not capped above: its own highest level.
+    assert rows["secret"]["ceiling"] == rows["secret"]["choices"][-1]

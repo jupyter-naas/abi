@@ -46,3 +46,19 @@ describe('the modules the workspace offers', () => {
     expect(rowsOfModules([row('a')], null)).toHaveLength(1);
   });
 });
+
+describe('the orchestrations a workspace shows (#1690)', () => {
+  it('are those its organization offers, and those it offers already', async () => {
+    const { rowsWithinCeiling } = await import('./workflows-model');
+    const rows = [
+      { type: 'job' as const, module_id: 'bob', name: 'nightly' },
+      { type: 'job' as const, module_id: 'bob', name: 'weekly' },
+      { type: 'workflow' as const, module_id: 'acme', name: 'ingest' },
+    ];
+    const none = { agents: [], apps: [], workflows: [], pipelines: [], jobs: [] };
+    const ceiling = { ...none, jobs: [{ module: 'bob', name: 'nightly' }] };
+    const offered = { ...none, workflows: [{ module: 'acme', name: 'ingest' }] };
+    expect(rowsWithinCeiling(rows, ceiling, offered).map((r) => r.name)).toEqual(['nightly', 'ingest']);
+    expect(rowsWithinCeiling(rows, null, offered)).toHaveLength(3);
+  });
+});
