@@ -104,6 +104,12 @@ class Schedules:
     def _run_lock(self, schedule_id: int) -> asyncio.Lock:
         return self._running.setdefault(schedule_id, asyncio.Lock())
 
+    def _forget_lock(self, schedule_id: int) -> None:
+        """The run lock of a schedule that is gone, unless a run still holds it."""
+        lock = self._running.get(schedule_id)
+        if lock is not None and not lock.locked():
+            del self._running[schedule_id]
+
     # Reading
 
     async def schedules(self) -> list[Schedule]:
@@ -165,7 +171,7 @@ class Schedules:
                 ),
                 files,
             )
-        await self._job(schedule)
+            await self._job(schedule.id)
         self._changed()
         return schedule
 
@@ -246,7 +252,7 @@ class Schedules:
                     updated_at=now,
                 )
             )
-        await self._job(edited)
+            await self._job(schedule_id)
         self._changed()
         return edited
 
@@ -258,14 +264,15 @@ class Schedules:
             paused = await self._repository.save(
                 dataclasses.replace(schedule, paused=True, updated_at=self._clock())
             )
-        await self._job(paused)
+            await self._job(schedule_id)
         self._changed()
         return paused
 
     async def _owner_lost(self, schedule_id: int) -> bool:
         """Pauses an active schedule whose owner no longer works on its project, with the reason: decided on the schedule
-        as it is now, owner included, so a hand over just made isn't paused for the owner before. Whether it paused it:
-        not when another process changed it meanwhile (the next fire looks again)."""
+        as it is now, owner included, so a hand over just made isn't paused for the owner before. Whether it paused it.
+        Raises ScheduleChanged when another process changed it meanwhile: the run does not go on for an owner who may
+        have lost its project, and the next fire looks again."""
         async with self._edits:
             schedule = await self._repository.schedule(schedule_id)
             if (
@@ -275,7 +282,7 @@ class Schedules:
             ):
                 return False
             try:
-                paused = await self._repository.save(
+                await self._repository.save(
                     dataclasses.replace(
                         schedule,
                         paused=True,
@@ -284,8 +291,10 @@ class Schedules:
                     )
                 )
             except ScheduleChanged:
-                return False
-        await self._job(paused)
+                raise ScheduleChanged(
+                    f"Schedule {schedule_id} changed while its owner's access was checked: it runs at the next fire."
+                ) from None
+            await self._job(schedule_id)
         log.info("schedule %d paused: %s", schedule_id, OWNER_LOST)
         return True
 
@@ -329,7 +338,7 @@ class Schedules:
                     updated_at=now,
                 )
             )
-        await self._job(resumed)
+            await self._job(schedule_id)
         self._changed()
         return resumed
 
@@ -338,9 +347,8 @@ class Schedules:
         async with self._edits:
             await self.schedule(schedule_id)
             await self._repository.delete(schedule_id)
-        if self._jobs is not None:
-            await self._jobs.remove(schedule_id)
-        self._running.pop(schedule_id, None)
+            await self._job(schedule_id)
+        self._forget_lock(schedule_id)
         self._changed()
 
     async def _checked(self, template: Template, cron: str, timezone: str) -> Template:
@@ -362,14 +370,15 @@ class Schedules:
 
     # Jobs
 
-    async def _job(self, schedule: Schedule) -> None:
-        """Its job after a change: registered while it is active, with its times; removed while it is paused. Written
-        after the schedule: a stop in between leaves a job that `sync_jobs` puts right, and a fire of a paused schedule
-        does nothing."""
+    async def _job(self, schedule_id: int) -> None:
+        """Its job after a change, as the schedule is stored now: registered while it is active, with its times; removed
+        while it is paused or gone. Called while changes are held (`_edits`), after the schedule is saved: a stop in
+        between leaves a job that `sync_jobs` puts right, and a fire of a paused schedule does nothing."""
         if self._jobs is None:
             return
-        if schedule.paused:
-            await self._jobs.remove(schedule.id)
+        schedule = await self._repository.schedule(schedule_id)
+        if schedule is None or schedule.paused:
+            await self._jobs.remove(schedule_id)
         else:
             await self._jobs.register(
                 ScheduleJob(schedule.id, schedule.cron, schedule.timezone)
@@ -377,12 +386,18 @@ class Schedules:
 
     async def sync_jobs(self) -> int:
         """Puts the jobs right: a job for each active schedule, with its times, and none for a paused one or one that is
-        gone. Safe to repeat. How many jobs it changed."""
+        gone. Also drops the reason of a schedule paused for its owner once the owner works on its project again: a
+        paused schedule has no job to fire it. Run it at start and whenever sharing changes. Safe to repeat. How many
+        jobs it changed."""
         if self._jobs is None:
             return 0
         changed = 0
         registered = {job.schedule_id: job for job in await self._jobs.jobs()}
         for schedule in await self._repository.schedules():
+            if schedule.paused_reason == OWNER_LOST and await self._owner_back(
+                schedule.id
+            ):
+                self._changed()
             wanted = ScheduleJob(schedule.id, schedule.cron, schedule.timezone)
             if schedule.paused and schedule.id in registered:
                 await self._jobs.remove(schedule.id)
@@ -445,7 +460,8 @@ class Schedules:
 
     async def run_now(self, schedule_id: int) -> Schedule:
         """Creates a task now, under the rules of a due run, and leaves the next due time alone. Raises ScheduleBusy
-        naming the open task of the last run, and RunFailed, with the reason, when the board refuses (recorded too)."""
+        naming the open task of the last run, and RunFailed, with the reason, when the board refuses (recorded too).
+        When the board or the store did not answer, its error goes out and nothing is recorded."""
         async with self._run_lock(schedule_id):
             schedule = await self.schedule(schedule_id)
             if not await self._owner_works_on(schedule):
@@ -456,7 +472,9 @@ class Schedules:
                 raise ScheduleBusy(schedule.latest_task)
             now = self._clock()
             last, latest_task = await self._made(schedule, now, now, False)
-            ran = await self._record(schedule_id, last, latest_task)
+            ran = await self._record(
+                schedule_id, last, latest_task, read_latest=schedule.latest_task
+            )
         if (
             ran is None
         ):  # deleted while its task was made: the task stays, as a deleted schedule's do
@@ -466,28 +484,41 @@ class Schedules:
             raise RunFailed(last.outcome.removeprefix("failed: "))
         return ran
 
-    async def fire(self, schedule_id: int) -> Schedule | None:
+    async def fire(
+        self, schedule_id: int, at: datetime | None = None
+    ) -> Schedule | None:
         """What a schedule's job calls at a due time: runs the schedule once if a due time passed, for the latest such
-        time, as `run_due` does for each schedule. Safe to repeat: a second fire for the same due time makes no second
-        task. The schedule as it is then; None when it is gone. Raises when the store or the board did not answer: the
-        job fires again."""
+        time, as `run_due` does for each schedule. `at` is the time the job was due to fire: when this clock is behind
+        it, the run takes `at` as now, so a job that fires early by this clock still runs. Safe to repeat: a second fire
+        for the same due time makes no second task. The schedule as it is then; None when it is gone. Raises when the
+        store or the board did not answer, or the schedule changed while its owner was checked: nothing is recorded, the
+        due time stays, and the job fires again."""
         async with self._run_lock(schedule_id):
-            listed = await self._repository.schedule(schedule_id)
-            if listed is None:
-                return None
-            if listed.paused:
-                if listed.paused_reason == OWNER_LOST and await self._owner_back(
-                    schedule_id
-                ):
-                    self._changed()
-                return await self._repository.schedule(schedule_id)
-            if await self._owner_lost(schedule_id):
-                self._changed()
-                return await self._repository.schedule(schedule_id)
-            schedule, ran = await self._run_due(schedule_id)
+            schedule, ran = await self._fire(schedule_id, at)
+        if schedule is None:
+            self._forget_lock(schedule_id)
         if ran:
             self._changed()
         return schedule
+
+    async def _fire(
+        self, schedule_id: int, at: datetime | None
+    ) -> tuple[Schedule | None, bool]:
+        """`fire`, under the schedule's run lock: the schedule then, and whether it changed."""
+        listed = await self._repository.schedule(schedule_id)
+        if listed is None:
+            return None, False
+        if listed.paused:
+            back = listed.paused_reason == OWNER_LOST and await self._owner_back(
+                schedule_id
+            )
+            return await self._repository.schedule(schedule_id), back
+        if await self._owner_lost(schedule_id):
+            return await self._repository.schedule(schedule_id), True
+        schedule, ran = await self._run_due(schedule_id, at)
+        if schedule is None:  # paused or deleted meanwhile
+            schedule = await self._repository.schedule(schedule_id)
+        return schedule, ran
 
     async def run_due(self) -> datetime | None:
         """Runs every active schedule that has a due time passed, once each: one task, for the latest such time, however
@@ -528,12 +559,15 @@ class Schedules:
             self._changed()
         return wake
 
-    async def _run_due(self, schedule_id: int) -> tuple[Schedule | None, bool]:
-        """The schedule as it is now (None: gone or paused meanwhile) and whether a run changed it."""
+    async def _run_due(
+        self, schedule_id: int, at: datetime | None = None
+    ) -> tuple[Schedule | None, bool]:
+        """The schedule as it is now (None: gone or paused meanwhile) and whether a run changed it. Raises when the store
+        or the board did not answer: nothing is recorded, and the cursor stays."""
         schedule = await self._repository.schedule(schedule_id)
         if schedule is None or schedule.paused:
             return None, False
-        now = self._clock()
+        now = self._clock() if at is None else max(self._clock(), at)
         try:
             latest = self._cron.latest(
                 schedule.cron, schedule.timezone, schedule.cursor, now
@@ -545,14 +579,23 @@ class Schedules:
             if schedule.last_run is not None and schedule.last_run.outcome == outcome:
                 return schedule, False
             return await self._record(
-                schedule_id, LastRun(now, now, None, outcome), schedule.latest_task
+                schedule_id,
+                LastRun(now, now, None, outcome),
+                schedule.latest_task,
+                read_latest=schedule.latest_task,
             ), True
         if latest is None:
             return schedule, False
         due = self._due(schedule)
         missed = (due is not None and due < latest) or now - latest > LATE
-        last, latest_task = await self._made(schedule, latest, self._clock(), missed)
-        return await self._record(schedule_id, last, latest_task, cursor=latest), True
+        last, latest_task = await self._made(schedule, latest, now, missed)
+        return await self._record(
+            schedule_id,
+            last,
+            latest_task,
+            cursor=latest,
+            read_latest=schedule.latest_task,
+        ), True
 
     async def _record(
         self,
@@ -560,10 +603,12 @@ class Schedules:
         last: LastRun,
         latest_task: int | None,
         cursor: datetime | None = None,
+        read_latest: int | None = None,
     ) -> Schedule | None:
         """Saves what a run came to on top of the schedule as it is now, by CAS: an edit, a pause or a resume made while
         the run was going stays, and a save that loses to another one reads again and saves again. The cursor never goes
-        back. None for a schedule deleted meanwhile."""
+        back. `read_latest` is the latest task the run read: when another run (another process) recorded a task since,
+        the newer of the two stays the one that later runs wait for. None for a schedule deleted meanwhile."""
         for _ in range(RECORD_ATTEMPTS):
             async with self._edits:
                 if (fresh := await self._repository.schedule(schedule_id)) is None:
@@ -573,7 +618,9 @@ class Schedules:
                         dataclasses.replace(
                             fresh,
                             last_run=last,
-                            latest_task=latest_task,
+                            latest_task=_latest(
+                                fresh.latest_task, read_latest, latest_task
+                            ),
                             cursor=max(fresh.cursor, cursor or fresh.cursor),
                         )
                     )
@@ -588,8 +635,9 @@ class Schedules:
     async def _made(
         self, schedule: Schedule, due: datetime, now: datetime, caught_up: bool
     ) -> tuple[LastRun, int | None]:
-        """What the run for `due` came to, and the schedule's latest task after it: its task created, found, or why not.
-        Never raises."""
+        """What the run for `due` came to, and the schedule's latest task after it: its task created or found, skipped for
+        an open one, or why the board refused it (`RunFailed`). Any other error goes out: the board or the store did not
+        answer, and the run is done again, which finds a task the board made before it failed."""
         if schedule.latest_task is not None and await self._tasks.open(
             schedule.latest_task
         ):
@@ -604,10 +652,8 @@ class Schedules:
             task_id = await self._tasks.existing(
                 schedule.id, due
             ) or await self._create(schedule, due, now)
-        except Exception as failed:
-            if not isinstance(failed, RunFailed):
-                log.exception("a run of schedule %d failed", schedule.id)
-            return LastRun(due, now, None, f"failed: {failed}"), schedule.latest_task
+        except RunFailed as refused:
+            return LastRun(due, now, None, f"failed: {refused}"), schedule.latest_task
         outcome = "caught up" if caught_up else f"created #{task_id}"
         return LastRun(due, now, task_id, outcome), task_id
 
@@ -634,3 +680,13 @@ class Schedules:
         return await self._tasks.create(
             schedule.template, title, schedule.id, due, files, schedule.owner_id
         )
+
+
+def _latest(stored: int | None, read: int | None, made: int | None) -> int | None:
+    """The latest task to keep: the run's, unless another run recorded a task since this one read it; then the newer
+    of the two (task ids grow), or the stored one when this run made none."""
+    if stored == read:
+        return made
+    if made == read:
+        return stored
+    return max(task for task in (stored, made) if task is not None)

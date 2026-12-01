@@ -214,11 +214,14 @@ class Put:
 
 @dataclass(frozen=True)
 class Delete:
-    """Delete the document; with `if_version`, only that version of it."""
+    """Delete the document; with `if_version`, only that version of it. With `must_exist`, a document that is gone is
+    refused (`VersionConflict`) in `WorkStore.write`, not counted as done: the last write of a move, whose old document
+    another process may have deleted."""
 
     collection: Collection
     id: str
     if_version: int | None = None
+    must_exist: bool = False
 
 
 Write = Put | Delete
@@ -320,7 +323,7 @@ class WorkStore:
         - a put without a version replaces what is there;
         - a put with a version (0 included) whose check fails counts as done when the document holds exactly this
           data already: an earlier attempt wrote it;
-        - a delete of a document that is gone counts as done.
+        - a delete of a document that is gone counts as done, except with `must_exist`: then it is refused.
 
         When the document port has an atomic batch per partition, this function writes the batch, all of it or none,
         and its callers do not change.
@@ -434,12 +437,20 @@ class WorkStore:
             raise
 
     def _delete_once(self, delete: Delete) -> None:
+        if (
+            delete.must_exist
+            and delete.if_version is None
+            and not self._documents.exists(delete.collection.name, delete.id)
+        ):
+            raise VersionConflict(f"{delete.collection.name}/{delete.id} is gone")
         try:
             self._documents.delete(
                 delete.collection.name, delete.id, if_version=delete.if_version
             )
         except VersionConflict:
-            if self._documents.exists(delete.collection.name, delete.id):
+            if delete.must_exist or self._documents.exists(
+                delete.collection.name, delete.id
+            ):
                 raise
 
     def _move_counter(

@@ -303,3 +303,49 @@ async def test_files_added_meanwhile_by_another_process_are_kept(
         "spec.pdf",
         "b.txt",
     ]
+
+
+class DeletesDuringAMove:
+    """The document service, where another process deletes `gone` right after the document `after` is written."""
+
+    def __init__(self, documents, after: str, gone: str) -> None:
+        self._documents = documents
+        self._after = after
+        self._gone = gone
+
+    def __getattr__(self, name):
+        return getattr(self._documents, name)
+
+    def put(self, collection, document_id, *args, **kwargs):
+        written = self._documents.put(collection, document_id, *args, **kwargs)
+        if document_id == self._after:
+            self._documents.delete(collection, self._gone)
+        return written
+
+
+async def test_a_schedule_deleted_while_it_moves_stays_deleted(
+    repository, work_store, object_storage
+):
+    added = await repository.add(draft())
+    moving = DocumentScheduleRepository(
+        WorkStore(
+            cast(
+                DocumentService,
+                DeletesDuringAMove(
+                    work_store.documents, f"3:{added.id}", f"1:{added.id}"
+                ),
+            )
+        ),
+        object_storage,
+        Projects(1, 3),
+    )
+
+    with pytest.raises(LookupError):
+        await moving.save(
+            dataclasses.replace(
+                added, template=dataclasses.replace(added.template, project_id=3)
+            )
+        )
+
+    assert documents(work_store) == []
+    assert await repository.schedule(added.id) is None

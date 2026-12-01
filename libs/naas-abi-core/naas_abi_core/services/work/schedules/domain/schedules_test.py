@@ -29,7 +29,7 @@ from naas_abi_core.services.work.schedules.domain.models import (
     StartChoice,
     Template,
 )
-from naas_abi_core.services.work.schedules.domain.schedules import Schedules
+from naas_abi_core.services.work.schedules.domain.schedules import OWNER_LOST, Schedules
 from naas_abi_core.services.work.sizes import MB
 
 pytestmark = pytest.mark.anyio
@@ -72,6 +72,10 @@ class FakeTasks:
         self.open_ids: set[int] = set()
         self.refusal: str | None = None
         self.crash: Exception | None = None
+        self.meanwhile = (
+            None  # run once before the next task is made, as another process would
+        )
+        self.lost_answer = False  # the next task is made, and its answer lost
         self.crash_title: str | None = (
             None  # only runs of this template crash; none: all
         )
@@ -93,6 +97,9 @@ class FakeTasks:
     ) -> int:
         if self.crash and self.crash_title in (None, template.title):
             raise self.crash
+        if self.meanwhile is not None:
+            meanwhile, self.meanwhile = self.meanwhile, None
+            await meanwhile()
         if self.refusal:
             raise RunFailed(self.refusal)
         self.next_id += 1
@@ -108,6 +115,9 @@ class FakeTasks:
             )
         )
         self.open_ids.add(self.next_id)
+        if self.lost_answer:
+            self.lost_answer = False
+            raise ConnectionError("the board made the task, and its answer was lost")
         return self.next_id
 
     async def existing(self, schedule_id: int, scheduled_for: datetime) -> int | None:
@@ -483,20 +493,25 @@ async def test_a_run_that_breaks_does_not_stop_the_other_schedules_from_running(
     await tick(schedules, clock, utc(2026, 10, 19, 0, 0, 1))
 
     assert [m.template.title for m in tasks.made] == ["Other"]
-    assert (
-        await schedules.schedule(broken.id)
-    ).last_run.outcome == "failed: the machine did not answer"
+    # The board did not answer: nothing is recorded, and the due time stays for the next run.
+    kept = await schedules.schedule(broken.id)
+    assert (kept.last_run, kept.cursor) == (None, broken.cursor)
 
 
-async def test_an_unexpected_break_is_recorded_as_a_failure(schedules, tasks, clock):
+async def test_an_unexpected_break_records_nothing_and_the_next_run_makes_the_task(
+    schedules, tasks, clock
+):
     schedule = await schedules.create(TEMPLATE, "@daily", "UTC")
     tasks.crash = ConnectionError("the machine did not answer")
 
     await tick(schedules, clock, utc(2026, 10, 19, 0, 0, 1))
+    assert (await schedules.schedule(schedule.id)).last_run is None
+    tasks.crash = None
+    await tick(schedules, clock, utc(2026, 10, 19, 0, 0, 30))
 
-    assert (
-        await schedules.schedule(schedule.id)
-    ).last_run.outcome == "failed: the machine did not answer"
+    [made] = tasks.made
+    assert made.scheduled_for == utc(2026, 10, 19)
+    assert (await schedules.schedule(schedule.id)).latest_task == made.id
 
 
 async def test_a_run_after_a_long_stop_is_one_catch_up_whatever_was_missed(
@@ -1622,3 +1637,129 @@ async def test_an_edit_of_a_schedule_another_process_changed_is_refused(tasks, c
         await schedules.edit(schedule.id, {"title": "Renamed"})
 
     assert (await schedules.schedule(schedule.id)).template.title == "Security audit"
+
+
+# A fire when the board or the store does not answer
+
+
+async def test_a_fire_whose_board_did_not_answer_raises_and_the_next_fire_makes_the_task(
+    fired, tasks, clock
+):
+    schedule = await fired.create(TEMPLATE, "@daily", "UTC")
+    clock[0] = utc(2026, 10, 19, 0, 0, 1)
+    tasks.crash = ConnectionError("the board did not answer")
+
+    with pytest.raises(ConnectionError):
+        await fired.fire(schedule.id)
+    unchanged = await fired.schedule(schedule.id)
+    assert (unchanged.last_run, unchanged.cursor, tasks.made) == (
+        None,
+        schedule.cursor,
+        [],
+    )
+    tasks.crash = None
+    again = await fired.fire(schedule.id)
+
+    [made] = tasks.made
+    assert made.scheduled_for == utc(2026, 10, 19)
+    assert (again.latest_task, again.cursor) == (made.id, utc(2026, 10, 19))
+
+
+async def test_a_task_the_board_made_before_its_answer_was_lost_is_the_one_the_next_fire_keeps(
+    fired, tasks, clock
+):
+    schedule = await fired.create(TEMPLATE, "@daily", "UTC")
+    clock[0] = utc(2026, 10, 19, 0, 0, 1)
+    tasks.lost_answer = True
+
+    with pytest.raises(ConnectionError):
+        await fired.fire(schedule.id)
+    again = await fired.fire(schedule.id)
+
+    [made] = tasks.made
+    assert (again.latest_task, again.last_run.task_id) == (made.id, made.id)
+
+
+async def test_a_fire_that_loses_its_owner_s_pause_to_another_change_makes_no_task(
+    tasks, clock, jobs
+):
+    racing = Racing()
+    owners = InMemoryOwnerAccess()
+    owners.allow("user:3", TEMPLATE.project_id)
+    schedules = Schedules(
+        racing, NativeCron(), tasks, clock=lambda: clock[0], owners=owners, jobs=jobs
+    )
+    schedule = await schedules.create(TEMPLATE, "@daily", "UTC", owner_id="user:3")
+    owners.lose("user:3", TEMPLATE.project_id)
+    clock[0] = utc(2026, 10, 19, 0, 0, 1)
+    racing.races = 1
+
+    with pytest.raises(ScheduleChanged):
+        await schedules.fire(schedule.id)
+    assert tasks.made == []
+    racing.races = 1
+    await schedules.run_due()  # a run of every schedule skips it too
+    assert (tasks.made, (await schedules.schedule(schedule.id)).paused) == ([], False)
+    await schedules.run_due()
+
+    paused = await schedules.schedule(schedule.id)
+    assert (paused.paused, paused.paused_reason, tasks.made) == (True, OWNER_LOST, [])
+    assert await jobs.jobs() == []
+
+
+async def test_a_task_another_process_recorded_meanwhile_is_kept_when_it_is_newer(
+    fired, tasks, clock, repository
+):
+    schedule = await fired.create(TEMPLATE, "@daily", "UTC")
+    clock[0] = utc(2026, 10, 19, 0, 0, 1)
+
+    async def other_process_records_a_newer_task():
+        stored = await repository.schedule(schedule.id)
+        await repository.save(dataclasses.replace(stored, latest_task=999))
+
+    tasks.meanwhile = other_process_records_a_newer_task
+    ran = await fired.fire(schedule.id)
+
+    assert (ran.latest_task, ran.last_run.task_id) == (999, tasks.made[0].id)
+
+
+async def test_a_job_that_fires_early_by_this_clock_still_runs_for_its_due_time(
+    fired, tasks, clock
+):
+    schedule = await fired.create(TEMPLATE, "@daily", "UTC")
+    clock[0] = utc(2026, 10, 18, 23, 59, 59)  # one second behind the job runner's clock
+
+    ran = await fired.fire(schedule.id, at=utc(2026, 10, 19))
+
+    assert [m.scheduled_for for m in tasks.made] == [utc(2026, 10, 19)]
+    assert ran.cursor == utc(2026, 10, 19)
+
+
+async def test_syncing_the_jobs_drops_the_reason_of_a_schedule_whose_owner_is_back(
+    repository, tasks, clock, jobs
+):
+    owners = InMemoryOwnerAccess()
+    owners.allow("user:3", TEMPLATE.project_id)
+    schedules = Schedules(
+        repository,
+        NativeCron(),
+        tasks,
+        clock=lambda: clock[0],
+        owners=owners,
+        jobs=jobs,
+    )
+    schedule = await schedules.create(TEMPLATE, "@daily", "UTC", owner_id="user:3")
+    owners.lose("user:3", TEMPLATE.project_id)
+    await schedules.fire(schedule.id)
+    owners.allow("user:3", TEMPLATE.project_id)
+
+    await schedules.sync_jobs()
+
+    back = await schedules.schedule(schedule.id)
+    assert (back.paused, back.paused_reason) == (True, None)
+    assert await jobs.jobs() == []  # it stays paused, for its owner to resume
+
+
+async def test_a_fire_of_a_schedule_that_is_gone_keeps_no_lock(fired):
+    assert await fired.fire(404) is None
+    assert 404 not in fired._running

@@ -433,19 +433,22 @@ class DocumentScheduleRepository:
         project_id: int,
     ) -> Schedule:
         """Its document in the new project, then the old one deleted by CAS. The copies a stopped move left go first, so
-        the new document is the older one once the old is gone."""
+        the new document is the older one once the old is gone. The old document's delete must find it: one that another
+        process changed or deleted meanwhile refuses the move, and its copy goes, so a deleted schedule never comes
+        back."""
         new_id = document_id(project_id, kept.id)
         writes: list[Write] = [
             *(Delete(SCHEDULES, c.id) for c in copies if c is not stored),
             Put(SCHEDULES, new_id, Partition.project(project_id), data),
-            Delete(SCHEDULES, stored.id, if_version=stored.version),
+            Delete(SCHEDULES, stored.id, if_version=stored.version, must_exist=True),
         ]
         try:
             await self._store.write(writes)
         except VersionConflict:
-            # The old document changed meanwhile: the copy goes, and the move is refused.
             await self._store.delete(SCHEDULES, new_id)
-            raise _changed(kept.id) from None
+            if not any(c.id == stored.id for c in await self._copies(kept.id)):
+                raise LookupError(kept.id) from None  # deleted meanwhile
+            raise _changed(kept.id) from None  # changed meanwhile
         return kept
 
     async def _change_files(

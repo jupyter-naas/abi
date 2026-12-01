@@ -139,6 +139,23 @@ async def test_a_versioned_delete_of_a_document_gone_already_counts_as_done(work
         await work_store.write([Delete(CARDS, "t0", if_version=version + 5)])
 
 
+async def test_a_delete_that_must_find_its_document_is_refused_when_it_is_gone(
+    work_store,
+):
+    version = await work_store.put(CARDS, "t0", P, {"title": "Old"})
+    await work_store.delete(CARDS, "t0")
+
+    with pytest.raises(VersionConflict):
+        await work_store.write(
+            [
+                Put(CARDS, "t1", P, {"title": "Copy"}),
+                Delete(CARDS, "t0", if_version=version, must_exist=True),
+            ]
+        )
+    with pytest.raises(VersionConflict):
+        await work_store.write([Delete(CARDS, "t0", must_exist=True)])
+
+
 async def test_a_move_to_another_partition_is_a_create_then_a_delete(work_store):
     await work_store.put(CARDS, "t1", P, {"title": "Login"})
     there = Partition.project(8)

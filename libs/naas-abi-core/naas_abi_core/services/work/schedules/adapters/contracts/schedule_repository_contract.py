@@ -370,3 +370,22 @@ class ScheduleRepositoryContract:
         with pytest.raises(LookupError):
             await repository.add_files(gone.id, [PDF], T0)
         assert await repository.ids() == []
+
+    async def test_a_schedule_deleted_before_its_move_is_saved_stays_deleted(
+        self, repository
+    ):
+        read = await repository.add(draft(), [PDF])
+        await repository.delete(read.id)
+
+        with pytest.raises(LookupError):
+            await repository.save(
+                dataclasses.replace(
+                    read, template=dataclasses.replace(read.template, project_id=3)
+                )
+            )
+
+        assert (await repository.schedule(read.id), await repository.ids()) == (
+            None,
+            [],
+        )
+        assert await repository.read_file(read.files[0].id) is None

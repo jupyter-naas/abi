@@ -122,14 +122,20 @@ ids count per project.
   id uses `contains` on `file_ids`, which can scan the collection.
 - **Bytes first, then the schedule**; a delete removes the schedule, then its bytes.
 - **A change of project** writes the schedule in the new project's partition with the same schedule id, then deletes
-  the old document by CAS. While both exist, the older document counts. A move whose old document changed meanwhile
-  deletes its copy and is refused (`ScheduleChanged`).
+  the old document by CAS (`must_exist`). While both exist, the older document counts. A move whose old document
+  changed meanwhile deletes its copy and is refused (`ScheduleChanged`); one whose schedule was deleted meanwhile
+  deletes its copy too (`LookupError`), so a deleted schedule never comes back.
 - **A fire** (`Schedules.fire`, what a schedule's job calls, at least once for each due time) skips while the latest
   task it made is open, looks for the task of its due time, else makes it: the board holds `schedule_id` and
   `scheduled_for` unique together, so a repeat finds that task. Then it records the run on the schedule by CAS, on top
-  of what another process saved meanwhile.
-- **Jobs.** A schedule's job is registered after the schedule is saved and removed when it is paused or deleted;
-  `Schedules.sync_jobs` puts right what a stop between the two left.
+  of what another process saved meanwhile (the newer latest task stays). A refusal of the board (`RunFailed`) is
+  recorded; when the board or the store does not answer, or the schedule changes while its owner's access is checked,
+  `fire` raises, records nothing and leaves the due time, and the job fires again. `fire(at=…)` takes the time the job
+  was due: a job that fires early by this process's clock still runs.
+- **Jobs.** A schedule's job is registered after the schedule is saved, and removed when it is paused or deleted,
+  from the schedule as stored then, while changes are held. `Schedules.sync_jobs` puts right what a stop between the
+  two left, and drops the reason of a schedule paused for its owner once the owner is back (a paused schedule has no
+  job to fire it): run it at start and when sharing changes.
 - **Sweep rule** of the document adapter: `DocumentScheduleRepository.sweep` (the copy a stopped move left, and bytes
   no schedule names).
 
@@ -171,7 +177,8 @@ safe to repeat:
 
 - a put without a version replaces what is there;
 - a put with a version whose check fails counts as done when the document holds exactly that data;
-- a delete of a document that is gone counts as done.
+- a delete of a document that is gone counts as done, except a `Delete` with `must_exist` (the old document of a
+  move): it is refused, so a move does not bring back a document that another process deleted.
 
 So a repeat of the same writes after a stop completes them. When the document port has an atomic batch per
 partition, this function writes the batch, all or none, and its callers do not change.
