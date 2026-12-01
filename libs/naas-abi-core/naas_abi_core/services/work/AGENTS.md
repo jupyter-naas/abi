@@ -58,7 +58,9 @@ Each domain is hexagonal:
 - **Schemas.** Each document holds `_schema`. A collection names its current shape and the upcasts from older shapes
   (`Collection.upcasts`); reads upcast at the adapter boundary. A new field needs no migration.
 - **CAS replaces locks.** Writes use `if_version` (0: create-only). A model read from a store carries the version it
-  was read at (`version`, ignored by equality); a save of something changed since is refused.
+  was read at (`version`, ignored by equality); a save of something changed since is refused. This holds for workflows,
+  projects, workspace settings and organisation settings (`WorkflowChanged`, `ProjectChanged`, `SettingsChanged`). A
+  domain that writes for no one (a forge detection) reads again and writes again on a conflict.
 - **Counters.** One document per partition and name, moved by CAS (`WorkStore.next_number`). Workflow ids count per
   workspace; project ids count on the platform; task numbers count per project.
 - **Idempotency keys.** A task made by a schedule fire, a proposal or a coordinator carries a key with a sparse
@@ -87,7 +89,12 @@ CAS and `<op>@<version>` added to `stage_ops` (the last 16), then marks the even
 event or a run as real only when it is marked real or its entry is in the card's `stage_ops`; a sweep removes the
 others after a lease.
 
-**Seeding** writes fixed ids, then a marker last, and checks the marker only.
+**Seeding** writes fixed ids, then a marker last, and checks the marker only. The workflows catalog refuses a seed whose ids hold other
+workflows before it moves any project.
+
+**A write that is undone.** When the second write of an operation can't be repeated to the end (a workflow added as
+the default, whose workspace document fails after its CAS retries), the first write is deleted, so that a repeat of
+the operation starts afresh.
 
 ## Tests
 

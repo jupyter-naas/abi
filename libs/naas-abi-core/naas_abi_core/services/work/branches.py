@@ -11,7 +11,8 @@ import unicodedata
 from collections.abc import Iterable
 
 MAX_BRANCH = 200
-# Plain names only: they reach git as arguments, and the landing agent's allowed commands, as they are.
+# Plain names only (whole names: `fullmatch`, as `$` also matches before a final newline): they reach git as
+# arguments, and the landing agent's allowed commands, as they are.
 PLAIN = re.compile(
     r"^(?!.*(?:\.\.|//|/\.|\.lock/))[A-Za-z0-9_][A-Za-z0-9_./-]*(?<![./])$"
 )
@@ -33,7 +34,7 @@ PULL_REQUEST = "work-pull-request"
 def plain_branch(name: str) -> bool:
     return (
         len(name) <= MAX_BRANCH
-        and bool(PLAIN.match(name))
+        and bool(PLAIN.fullmatch(name))
         and not name.endswith(".lock")
     )
 

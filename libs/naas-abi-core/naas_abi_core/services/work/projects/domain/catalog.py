@@ -18,6 +18,7 @@ from naas_abi_core.services.work.projects.domain.models import (
     InstructionLevel,
     InvalidProject,
     Project,
+    ProjectChanged,
     ProjectNotFound,
     RepositoryUnreachable,
     WorkspaceSettings,
@@ -34,6 +35,7 @@ log = logging.getLogger(__name__)
 MAX_NAME = 80
 MAX_INSTRUCTIONS = 20_000  # per level: the organisation, a workspace, a project
 MAX_SETUP = 4_000
+MAX_DETECTION_WRITES = 5  # a detection saves its forge again on a project edited in between, at most this often
 
 
 def _name(value: str) -> str:
@@ -176,22 +178,28 @@ class ProjectCatalog:
             use_organisation=current.use_organisation
             if use_organisation is None
             else use_organisation,
+            version=current.version,
         )
         if updated == current:
             return current
-        await self._repository.update_workspace_settings(updated)
+        # Written with the version read above: SettingsChanged when another editor saved in between.
+        updated = await self._repository.update_workspace_settings(updated)
         self._changed()
         return updated
 
     async def organisation_instructions(self) -> str:
-        return await self._repository.organisation_instructions()
+        return (await self._repository.organisation_settings()).instructions
 
     async def set_organisation_instructions(self, text: str) -> str:
-        """The instructions for every project of the organisation, under its workspace's and its own."""
+        """The instructions for every project of the organisation, under its workspace's and its own. Raises
+        SettingsChanged when another editor saved them between the read and the write."""
         text = _instructions(text)
-        if text == await self._repository.organisation_instructions():
+        current = await self._repository.organisation_settings()
+        if text == current.instructions:
             return text
-        await self._repository.set_organisation_instructions(text)
+        await self._repository.update_organisation_settings(
+            dataclasses.replace(current, instructions=text)
+        )
         self._changed()
         return text
 
@@ -203,7 +211,7 @@ class ProjectCatalog:
             project,
             await self._repository.workspace_settings(),
             self._workspace_name,
-            await self._repository.organisation_instructions(),
+            (await self._repository.organisation_settings()).instructions,
         )
 
     async def add_project(
@@ -347,21 +355,38 @@ class ProjectCatalog:
     async def _detect(self, project_id: int, trust: bool) -> Project:
         project = await self.project(project_id)
         found, answered = await self._found(project)
-        latest = await self.project(project_id)  # edited meanwhile: kept
-        updated = dataclasses.replace(
+        for _ in range(MAX_DETECTION_WRITES):
+            latest = await self.project(project_id)  # edited meanwhile: kept
+            updated = self._with_forge(latest, found, answered, trust)
+            if updated == latest:
+                return latest
+            try:
+                updated = await self._repository.update_project(updated)
+            except ProjectChanged:
+                continue  # edited between the read and the write: the forge fields go on the newer project
+            self._changed()
+            self._updated(updated, latest)
+            return updated
+        raise ProjectChanged(
+            f"Project {project_id} changed {MAX_DETECTION_WRITES} times while its forge was saved: detect it again."
+        )
+
+    def _with_forge(
+        self, latest: Project, found: ForgeDetected, answered: bool, trust: bool
+    ) -> Project:
+        """The project with what detecting found. Without an answer, what was known stays (the forge, when it was
+        detected, the host confirmed): only the reason says why nothing new was found."""
+        if not answered:
+            return dataclasses.replace(latest, forge_reason=found.reason)
+        return dataclasses.replace(
             latest,
             forge=found.forge,
             forge_reason=found.reason,
-            forge_detected_at=self._clock() if answered else None,
+            forge_detected_at=self._clock(),
             forge_trusted=found.forge.origin
             if trust and found.forge is not None
             else latest.forge_trusted,
         )
-        if updated != latest:
-            updated = await self._repository.update_project(updated)
-            self._changed()
-            self._updated(updated, latest)
-        return updated
 
     async def _found(self, project: Project) -> tuple[ForgeDetected, bool]:
         """What detecting found, and whether the detector answered: a project that got no answer is detected again

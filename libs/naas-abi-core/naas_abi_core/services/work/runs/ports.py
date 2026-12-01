@@ -30,7 +30,7 @@ class RunRepository(Protocol):
         ...
 
     async def live(self) -> list[Run]:
-        """Runs starting or running."""
+        """Runs that are live: starting, running, or stopped at a prompt (`NEEDS_YOU`)."""
         ...
 
 

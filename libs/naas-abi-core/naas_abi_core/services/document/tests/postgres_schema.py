@@ -31,14 +31,19 @@ def throwaway_postgres_adapter(prefix: str = "document_test_") -> Iterator:
     from psycopg import sql
 
     schema = prefix + uuid4().hex
-    adapter = DocumentSecondaryAdapterPostgreSQL(dsn=dsn, schema=schema)
+    adapter = None
     try:
+        # Built inside the try: an adapter that fails while it provisions the schema still has the schema dropped.
+        adapter = DocumentSecondaryAdapterPostgreSQL(dsn=dsn, schema=schema)
         yield adapter
     finally:
-        adapter.close()
-        with psycopg.connect(dsn) as connection:
-            connection.execute(
-                sql.SQL("DROP SCHEMA IF EXISTS {} CASCADE").format(
-                    sql.Identifier(schema)
+        try:
+            if adapter is not None:
+                adapter.close()
+        finally:
+            with psycopg.connect(dsn) as connection:
+                connection.execute(
+                    sql.SQL("DROP SCHEMA IF EXISTS {} CASCADE").format(
+                        sql.Identifier(schema)
+                    )
                 )
-            )

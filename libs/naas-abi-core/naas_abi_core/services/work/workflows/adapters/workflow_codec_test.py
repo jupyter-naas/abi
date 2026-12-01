@@ -30,6 +30,14 @@ def test_a_workflow_says_whose_it_is_and_what_is_sent_back_never_changes_it():
     assert decode(data, 1).owner_id is None
 
 
+def test_a_workflow_sends_the_version_it_was_read_at_and_an_edit_sends_it_back():
+    data = encode(replace(STANDARD, version=4))
+
+    assert data["version"] == 4
+    assert decode(data, 1).version == 4
+    assert decode({k: v for k, v in data.items() if k != "version"}, 1).version == 0
+
+
 def test_the_column_that_opens_a_pull_request_says_so():
     data = encode(STANDARD)
 

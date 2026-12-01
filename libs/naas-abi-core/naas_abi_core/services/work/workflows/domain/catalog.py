@@ -11,6 +11,8 @@ from naas_abi_core.services.work.workflows.domain.models import (
     PlacedTask,
     ProjectNotFound,
     Workflow,
+    WorkflowChanged,
+    WorkflowError,
     WorkflowInUse,
     WorkflowNotFound,
 )
@@ -100,11 +102,23 @@ class WorkflowCatalog:
 
         Every project is put on its planned workflow before the workflows are stored, then the seed's marker. The
         plan's ids are fixed, and the seed checks its marker only, so a start that stopped in between plans and places
-        the same again next time."""
+        the same again next time. A planned id that holds another workflow (one created before the seed) is refused
+        with WorkflowError before any project moves."""
         async with self._writing:
             seeded = False
             if not await self._repository.seeded():
                 workflows, placed = seed_plan(await source.seed_data(), first_id=1)
+                stored = {w.id: w for w in await self._repository.workflows()}
+                if taken := [
+                    w.id
+                    for w in workflows
+                    if w.id in stored
+                    and dataclasses.replace(stored[w.id], default=False)
+                    != dataclasses.replace(w, default=False)
+                ]:
+                    raise WorkflowError(
+                        f"Workflow {taken[0]} exists already: the seed needs its id. Seed before creating workflows."
+                    )
                 default_id = next(
                     workflow.id for workflow in workflows if workflow.default
                 )
@@ -216,7 +230,12 @@ class WorkflowCatalog:
             raise WorkflowNotFound(workflow.id)
         if workflow.default and not saved.default and not chooses_default:
             raise DefaultNotYours()
+        if workflow.version and workflow.version != saved.version:
+            raise WorkflowChanged(
+                f"{saved.name} was saved since you read it: read it again, then change it."
+            )
         others = [other for other in everything if other.id != saved.id]
+        # A workflow sent without a version (0) is saved over the version read now.
         workflow = dataclasses.replace(
             workflow, owner_id=saved.owner_id, version=saved.version
         )

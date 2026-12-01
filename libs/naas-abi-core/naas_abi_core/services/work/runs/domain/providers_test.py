@@ -1,6 +1,7 @@
 import pytest
 
 from naas_abi_core.services.work.runs.domain.providers import (
+    MODEL,
     PROVIDERS,
     AgentPreset,
     InvalidPreset,
@@ -39,11 +40,24 @@ def test_presets_are_validated_against_what_each_agent_supports():
 
 @pytest.mark.parametrize(
     "session_id",
-    ["", None, "--dangerously-skip-permissions", "a b", "x" * 200, "id;rm"],
+    [
+        "",
+        None,
+        "--dangerously-skip-permissions",
+        "a b",
+        "x" * 200,
+        "id;rm",
+        SESSION + "\n",
+    ],
 )
 def test_only_plain_session_ids_are_used(session_id):
     """Session IDs come from the agents and can end up as arguments: never a flag, never anything odd."""
     assert not usable_session_id(session_id)
+
+
+def test_model_names_are_matched_whole():
+    assert MODEL.fullmatch("anthropic/claude-sonnet")
+    assert not MODEL.fullmatch("opus\n")
 
 
 def test_real_session_ids_are_usable():

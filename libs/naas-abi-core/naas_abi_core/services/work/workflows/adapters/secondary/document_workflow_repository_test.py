@@ -1,5 +1,6 @@
 import pytest
 
+from naas_abi_core.services.document.DocumentPort import DocumentStorageError
 from naas_abi_core.services.work.store.documents import WorkStore
 from naas_abi_core.services.work.workflows.adapters.contracts.workflow_repository_contract import (
     STANDARD,
@@ -81,3 +82,75 @@ async def test_taking_the_default_over_is_one_write_of_the_workspace_document(
     assert {doc.id: doc.version for doc in await work_store.all(WORKFLOWS)} == before
     assert (await work_store.get(WORKSPACE_WORKFLOWS, "w1")).version == settings + 1
     assert [w.default for w in await repository.workflows()] == [False, True]
+
+
+class Interrupts:
+    """A document service where `on_put(collection, document_id)` runs before each put."""
+
+    def __init__(self, documents, on_put) -> None:
+        self._documents, self._on_put = documents, on_put
+
+    def __getattr__(self, name):
+        return getattr(self._documents, name)
+
+    def put(self, collection, document_id, *args, **kwargs):
+        self._on_put(collection, document_id)
+        return self._documents.put(collection, document_id, *args, **kwargs)
+
+
+async def test_an_add_as_the_default_reads_the_workspace_document_again_when_another_writer_changed_it(
+    work_store,
+):
+    documents = work_store.documents
+    changed = []
+
+    def another_writer(collection, document_id):
+        if collection == WORKSPACE_WORKFLOWS.name and not changed:
+            changed.append(True)
+            documents.put(
+                collection,
+                document_id,
+                {
+                    "default": None,
+                    "seeded": False,
+                    "workspace": "w1",
+                    "_partition": "workspace:w1",
+                    "_schema": 1,
+                },
+            )
+
+    repository = DocumentWorkflowRepository(
+        WorkStore(Interrupts(documents, another_writer)), "w1"
+    )
+
+    lean = await repository.add(
+        Workflow(0, "Lean", STANDARD.columns[-1:], default=True)
+    )
+
+    assert changed == [True]
+    assert [(w.id, w.default) for w in await repository.workflows()] == [
+        (lean.id, True)
+    ]
+
+
+async def test_an_add_whose_default_cannot_be_written_leaves_no_workflow_and_a_repeat_works(
+    work_store,
+):
+    def down(collection, document_id):
+        if collection == WORKSPACE_WORKFLOWS.name:
+            raise DocumentStorageError("the database went away")
+
+    failing = DocumentWorkflowRepository(
+        WorkStore(Interrupts(work_store.documents, down)), "w1"
+    )
+    lean = Workflow(0, "Lean", STANDARD.columns[-1:], default=True)
+
+    with pytest.raises(DocumentStorageError):
+        await failing.add(lean)
+
+    repository = DocumentWorkflowRepository(work_store, "w1")
+    assert await repository.workflows() == []
+    added = await repository.add(lean)
+    assert [(w.id, w.name, w.default) for w in await repository.workflows()] == [
+        (added.id, "Lean", True)
+    ]

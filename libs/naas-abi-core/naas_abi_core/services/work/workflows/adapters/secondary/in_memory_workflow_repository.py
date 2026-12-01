@@ -47,11 +47,13 @@ class InMemoryWorkflowRepository:
             )
         self._check_names(workflows)
         for workflow in workflows:
-            self._workflows[workflow.id] = replace(
-                workflow,
-                default=False,
-                version=self._workflows[workflow.id].version + 1,
-            )
+            there = self._workflows[workflow.id]
+            # As in the document adapter: the default is the workspace's, so a change of the default alone leaves the
+            # workflow's version as it is.
+            if replace(workflow, default=False) != there:
+                self._workflows[workflow.id] = replace(
+                    workflow, default=False, version=there.version + 1
+                )
         defaults = [w.id for w in workflows if w.default]
         if defaults:
             self._default = defaults[-1]

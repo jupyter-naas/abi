@@ -94,6 +94,32 @@ class WorkflowRepositoryContract:
             False,
         ]
 
+    async def test_a_workflow_added_as_the_default_is_the_only_default(
+        self, repository
+    ):
+        lean = await repository.add(replace(LEAN, default=True))
+        other = await repository.add(replace(LEAN, name="Other", default=True))
+
+        assert [(w.id, w.default) for w in await repository.workflows()] == [
+            (lean.id, False),
+            (other.id, True),
+        ]
+
+    async def test_taking_the_default_over_leaves_each_workflow_s_version(
+        self, repository
+    ):
+        await repository.seed([STANDARD, SUBTASKS])
+        standard, subtasks = await repository.workflows()
+
+        await repository.save(
+            [replace(standard, default=False), replace(subtasks, default=True)]
+        )
+
+        assert [w.version for w in await repository.workflows()] == [
+            standard.version,
+            subtasks.version,
+        ]
+
     async def test_saving_replaces_every_field_of_each_workflow(self, repository):
         await repository.seed([STANDARD, SUBTASKS])
         changed = replace(

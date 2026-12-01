@@ -73,11 +73,13 @@ def encode(workflow: Workflow) -> dict[str, Any]:
         "start": workflow.start,
         "default": workflow.default,
         "owner_id": workflow.owner_id,
+        "version": workflow.version,
     }
 
 
 def decode(data: Any, workflow_id: int) -> Workflow:
-    """Raises InvalidWorkflow. Its owner is never read: whose it is is the API's to keep, not what an edit sends."""
+    """Raises InvalidWorkflow. Its owner is never read: whose it is is the API's to keep, not what an edit sends. Its
+    `version` is the one the editor read, which a save checks (0 or none: not read)."""
     where = "The workflow"
     data = _object(data, where)
     return Workflow(
@@ -99,6 +101,7 @@ def decode(data: Any, workflow_id: int) -> Workflow:
         final_review=_get(data, "final_review", _optional(_string), where, None),
         start=_get(data, "start", _optional(_string), where, None),
         default=_get(data, "default", _boolean, where, False),
+        version=_get(data, "version", _integer, where, 0),
     )
 
 

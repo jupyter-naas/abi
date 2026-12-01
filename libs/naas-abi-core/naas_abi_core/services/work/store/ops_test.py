@@ -29,6 +29,16 @@ def test_a_stage_op_entry_names_the_op_and_the_card_version_it_was_written_on():
         stage_op_parts(f"{op}@four")
 
 
+def test_an_op_or_an_entry_with_a_final_newline_is_refused():
+    op = new_op_id()
+
+    for entry in (f"{op}@4\n", f"{op}\n@4"):
+        with pytest.raises(ValueError):
+            stage_op_parts(entry)
+    with pytest.raises(ValueError):
+        stage_op(f"{op}\n", 4)
+
+
 def test_the_event_and_the_run_of_an_op_have_ids_a_repeat_finds():
     op = new_op_id()
 

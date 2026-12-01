@@ -33,6 +33,7 @@ def test_plain_names_are_taken_as_they_are(name):
     "name",
     [
         "",
+        "main\n",
         "-f",
         ".hidden",
         "a..b",

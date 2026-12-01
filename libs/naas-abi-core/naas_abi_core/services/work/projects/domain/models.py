@@ -42,12 +42,24 @@ class WorkspaceSettings:
     """What every project of a workspace gets."""
 
     workspace: str
-    instructions: str = (
-        ""  # Markdown for the agents started on every project of this workspace
-    )
-    use_organisation: bool = (
-        True  # False: its projects never get the instructions of the organisation
-    )
+    # Markdown for the agents started on every project of this workspace.
+    instructions: str = ""
+    # False: its projects never get the instructions of the organisation.
+    use_organisation: bool = True
+    # The stored version it was read at (0: none stored); an update of settings changed since is refused
+    # (`SettingsChanged`). Equality ignores it.
+    version: int = field(default=0, compare=False)
+
+
+@dataclass(frozen=True)
+class OrganisationSettings:
+    """What every project of an organisation gets."""
+
+    organisation: str
+    # Markdown for the agents started on every project of this organisation.
+    instructions: str = ""
+    # The stored version it was read at (0: none stored), as for `WorkspaceSettings`.
+    version: int = field(default=0, compare=False)
 
 
 @dataclass(frozen=True)
@@ -140,6 +152,10 @@ class ProjectNotFound(ProjectError, LookupError):
 
 class ProjectChanged(ProjectError):
     """The project was saved by someone else since it was read: read it again, then change it."""
+
+
+class SettingsChanged(ProjectError):
+    """The settings were saved by someone else since they were read: read them again, then change them."""
 
 
 class RepositoryUnreachable(ProjectError, ConnectionError):

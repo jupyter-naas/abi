@@ -3,9 +3,11 @@ from dataclasses import replace
 
 from naas_abi_core.services.work.projects.domain.models import (
     InvalidProject,
+    OrganisationSettings,
     Project,
     ProjectChanged,
     ProjectNotFound,
+    SettingsChanged,
     WorkspaceSettings,
 )
 
@@ -17,7 +19,7 @@ class InMemoryProjectStorage:
         self.ids = itertools.count(1)
         self.projects: dict[int, Project] = {}
         self.settings: dict[str, WorkspaceSettings] = {}
-        self.organisation_instructions: dict[str, str] = {}
+        self.organisations: dict[str, OrganisationSettings] = {}
 
 
 class InMemoryProjectRepository:
@@ -38,10 +40,17 @@ class InMemoryProjectRepository:
             self._workspace, WorkspaceSettings(self._workspace)
         )
 
-    async def update_workspace_settings(self, settings: WorkspaceSettings) -> None:
-        self._storage.settings[self._workspace] = replace(
-            settings, workspace=self._workspace
-        )
+    async def update_workspace_settings(
+        self, settings: WorkspaceSettings
+    ) -> WorkspaceSettings:
+        there = await self.workspace_settings()
+        if settings.version != there.version:
+            raise SettingsChanged(
+                "The workspace's settings were saved since they were read."
+            )
+        stored = replace(settings, workspace=self._workspace, version=there.version + 1)
+        self._storage.settings[self._workspace] = stored
+        return stored
 
     async def add_project(
         self,
@@ -106,11 +115,24 @@ class InMemoryProjectRepository:
             key=lambda p: p.id,
         )
 
-    async def organisation_instructions(self) -> str:
-        return self._storage.organisation_instructions.get(self._organisation, "")
+    async def organisation_settings(self) -> OrganisationSettings:
+        return self._storage.organisations.get(
+            self._organisation, OrganisationSettings(self._organisation)
+        )
 
-    async def set_organisation_instructions(self, text: str) -> None:
-        self._storage.organisation_instructions[self._organisation] = text
+    async def update_organisation_settings(
+        self, settings: OrganisationSettings
+    ) -> OrganisationSettings:
+        there = await self.organisation_settings()
+        if settings.version != there.version:
+            raise SettingsChanged(
+                "The organisation's settings were saved since they were read."
+            )
+        stored = replace(
+            settings, organisation=self._organisation, version=there.version + 1
+        )
+        self._storage.organisations[self._organisation] = stored
+        return stored
 
     def _check_name(self, name: str, project_id: int | None) -> None:
         if any(

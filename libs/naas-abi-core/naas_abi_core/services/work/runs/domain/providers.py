@@ -45,6 +45,7 @@ def provider_label(provider: str) -> str:
     return PROVIDERS[provider].label if provider in PROVIDERS else provider
 
 
+# Both are matched whole (`fullmatch`): `$` also matches before a final newline.
 # Which models an agent offers comes from the offer of its workspace; none are listed here. Model names travel as
 # single arguments (never through a shell), but stay plain anyway.
 MODEL = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/@\[\]=,+-]{0,127}$")
@@ -71,7 +72,7 @@ def validate_preset(
     spec = PROVIDERS[provider]
     model = (model or "").strip() or None
     effort = (effort or "").strip() or None
-    if model is not None and not MODEL.match(model):
+    if model is not None and not MODEL.fullmatch(model):
         raise InvalidPreset(f"That model name is not valid: {model!r}.")
     if effort is not None:
         if not spec.efforts:
@@ -88,4 +89,4 @@ def validate_preset(
 
 
 def usable_session_id(session_id: str | None) -> bool:
-    return session_id is not None and SESSION_ID.match(session_id) is not None
+    return session_id is not None and SESSION_ID.fullmatch(session_id) is not None

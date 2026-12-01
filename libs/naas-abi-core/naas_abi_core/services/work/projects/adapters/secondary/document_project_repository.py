@@ -19,10 +19,12 @@ from naas_abi_core.services.document.DocumentPort import (
 )
 from naas_abi_core.services.work.projects.domain.models import (
     InvalidProject,
+    OrganisationSettings,
     Project,
     ProjectChanged,
     ProjectForge,
     ProjectNotFound,
+    SettingsChanged,
     WorkspaceSettings,
 )
 from naas_abi_core.services.work.store.documents import (
@@ -61,19 +63,29 @@ class DocumentProjectRepository:
             self._workspace,
             stored.data["instructions"],
             stored.data["use_organisation"],
+            version=stored.version,
         )
 
-    async def update_workspace_settings(self, settings: WorkspaceSettings) -> None:
+    async def update_workspace_settings(
+        self, settings: WorkspaceSettings
+    ) -> WorkspaceSettings:
         data: dict[str, Value] = {
             "instructions": settings.instructions,
             "use_organisation": settings.use_organisation,
         }
-        await self._store.put(
-            WORKSPACE_SETTINGS,
-            self._workspace,
-            Partition.workspace(self._workspace),
-            data,
-        )
+        try:
+            version = await self._store.put(
+                WORKSPACE_SETTINGS,
+                self._workspace,
+                Partition.workspace(self._workspace),
+                data,
+                if_version=settings.version,
+            )
+        except VersionConflict as conflict:
+            raise SettingsChanged(
+                "The workspace's settings were saved since they were read."
+            ) from conflict
+        return replace(settings, workspace=self._workspace, version=version)
 
     async def add_project(
         self,
@@ -131,15 +143,31 @@ class DocumentProjectRepository:
         )
         return [_project(document) for document in stored]
 
-    async def organisation_instructions(self) -> str:
+    async def organisation_settings(self) -> OrganisationSettings:
         stored = await self._store.get(ORGANISATION_SETTINGS, self._organisation)
-        return stored.data["instructions"] if stored else ""
-
-    async def set_organisation_instructions(self, text: str) -> None:
-        partition = Partition.organisation(self._organisation)
-        await self._store.put(
-            ORGANISATION_SETTINGS, self._organisation, partition, {"instructions": text}
+        if stored is None:
+            return OrganisationSettings(self._organisation)
+        return OrganisationSettings(
+            self._organisation, stored.data["instructions"], version=stored.version
         )
+
+    async def update_organisation_settings(
+        self, settings: OrganisationSettings
+    ) -> OrganisationSettings:
+        partition = Partition.organisation(self._organisation)
+        try:
+            version = await self._store.put(
+                ORGANISATION_SETTINGS,
+                self._organisation,
+                partition,
+                {"instructions": settings.instructions},
+                if_version=settings.version,
+            )
+        except VersionConflict as conflict:
+            raise SettingsChanged(
+                "The organisation's settings were saved since they were read."
+            ) from conflict
+        return replace(settings, organisation=self._organisation, version=version)
 
     async def _put(self, project: Project, if_version: int) -> Project:
         try:

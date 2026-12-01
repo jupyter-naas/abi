@@ -9,10 +9,12 @@ import pytest
 
 from naas_abi_core.services.work.projects.domain.models import (
     InvalidProject,
+    OrganisationSettings,
     Project,
     ProjectChanged,
     ProjectForge,
     ProjectNotFound,
+    SettingsChanged,
     WorkspaceSettings,
 )
 
@@ -122,16 +124,45 @@ class ProjectRepositoryContract:
     async def test_the_organisation_s_instructions_start_empty_and_are_kept_for_its_workspaces(
         self, repository, repository_of
     ):
-        assert await repository.organisation_instructions() == ""
+        assert await repository.organisation_settings() == OrganisationSettings("o1")
 
-        await repository.set_organisation_instructions("Python with uv.")
-        await repository.set_organisation_instructions("Python with uv. Tests first.")
+        first = await repository.update_organisation_settings(
+            OrganisationSettings("o1", "Python with uv.")
+        )
+        await repository.update_organisation_settings(
+            dataclasses.replace(first, instructions="Python with uv. Tests first.")
+        )
 
         assert (
-            await repository_of("w2").organisation_instructions()
-            == "Python with uv. Tests first."
+            await repository_of("w2").organisation_settings()
+        ).instructions == "Python with uv. Tests first."
+        assert await repository_of(
+            "w3", "o2"
+        ).organisation_settings() == OrganisationSettings("o2")
+
+    async def test_settings_saved_since_they_were_read_are_not_saved_over(
+        self, repository
+    ):
+        workspace = await repository.workspace_settings()
+        organisation = await repository.organisation_settings()
+        await repository.update_workspace_settings(
+            dataclasses.replace(workspace, instructions="First.")
         )
-        assert await repository_of("w3", "o2").organisation_instructions() == ""
+        await repository.update_organisation_settings(
+            dataclasses.replace(organisation, instructions="First.")
+        )
+
+        with pytest.raises(SettingsChanged):
+            await repository.update_workspace_settings(
+                dataclasses.replace(workspace, instructions="Second.")
+            )
+        with pytest.raises(SettingsChanged):
+            await repository.update_organisation_settings(
+                dataclasses.replace(organisation, instructions="Second.")
+            )
+
+        assert (await repository.workspace_settings()).instructions == "First."
+        assert (await repository.organisation_settings()).instructions == "First."
 
     async def test_projects_keep_the_workflow_they_follow(self, repository):
         project = await repository.add_project("web", workflow_id=3)

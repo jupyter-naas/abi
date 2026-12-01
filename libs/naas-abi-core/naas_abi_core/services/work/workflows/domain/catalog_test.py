@@ -33,6 +33,8 @@ from naas_abi_core.services.work.workflows.domain.models import (
     Recipe,
     Role,
     SeedData,
+    WorkflowChanged,
+    WorkflowError,
     WorkflowInUse,
     WorkflowNotFound,
 )
@@ -146,6 +148,17 @@ async def test_seeding_that_stops_partway_seeds_the_same_on_the_next_start(fails
         project: names[workflow]
         for project, workflow in (await setup.projects.workflow_ids()).items()
     } == {10: "Standard", 11: "Standard, no Security agent", 12: "Standard"}
+
+
+async def test_a_seed_whose_ids_are_taken_moves_no_project():
+    setup = Setup(projects=(10, 11))
+    lean = await setup.catalog.create("Lean")  # takes id 1, before the seed
+
+    with pytest.raises(WorkflowError, match="Seed before creating workflows"):
+        await setup.catalog.seed(InMemorySeedSource())
+
+    assert await setup.projects.workflow_ids() == {10: None, 11: None}
+    assert [w.id for w in await setup.catalog.workflows()] == [lean.id]
 
 
 async def test_projects_without_a_workflow_go_on_the_default_at_every_start():
@@ -392,6 +405,7 @@ async def test_a_model_already_saved_is_not_checked_again():
     standard = await setup.catalog.workflow(1)
 
     assert await setup.catalog.update(replace(standard, send_back_limit=4)) is not None
+    standard = await setup.catalog.workflow(1)
     # A new agent choosing it is checked.
     lint = Agent("lint", "Lint", Role.REVIEWS, recipe=Recipe("claude", "gone-model"))
     with_lint = replace(
@@ -493,6 +507,22 @@ async def test_saving_breaks_no_rule_for_the_workflows_naming_it_for_subtasks():
         match="Standard subtasks is a subtask workflow: it needs a start column",
     ):
         await setup.catalog.update(replace(await setup.catalog.workflow(2), start=None))
+
+
+async def test_a_save_of_a_workflow_saved_since_it_was_read_is_refused():
+    """Two admins read version v; the second save names v too, and the first one changed it since."""
+    setup = await seeded()
+    first, second = await setup.catalog.workflow(1), await setup.catalog.workflow(1)
+
+    await setup.catalog.update(replace(first, send_back_limit=7))
+    with pytest.raises(WorkflowChanged, match="saved since you read it"):
+        await setup.catalog.update(replace(second, send_back_limit=9))
+
+    assert (await setup.catalog.workflow(1)).send_back_limit == 7
+    again = await setup.catalog.workflow(1)
+    assert (
+        await setup.catalog.update(replace(again, send_back_limit=9))
+    ).send_back_limit == 9
 
 
 async def test_concurrent_default_changes_leave_exactly_one_default():

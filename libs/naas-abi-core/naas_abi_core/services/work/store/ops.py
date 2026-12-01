@@ -22,7 +22,9 @@ from collections.abc import Sequence
 from uuid import uuid4
 
 STAGE_OPS_KEPT = 16
-_OP = re.compile(r"^[0-9a-f]{32}$")
+# Whole values only: `fullmatch`, as `$` also matches before a final newline.
+_OP = re.compile(r"[0-9a-f]{32}")
+_VERSION = re.compile(r"[0-9]+")
 
 
 def new_op_id() -> str:
@@ -32,7 +34,7 @@ def new_op_id() -> str:
 
 def stage_op(op: str, version: int) -> str:
     """The `stage_ops` entry of an op written on card version `version`: `<op>@<version>`."""
-    if not _OP.match(op):
+    if not _OP.fullmatch(op):
         raise ValueError(f"{op!r} is not an op id.")
     if version < 0:
         raise ValueError("A card version is 0 or more.")
@@ -42,7 +44,7 @@ def stage_op(op: str, version: int) -> str:
 def stage_op_parts(entry: str) -> tuple[str, int]:
     """The op and the card version of a `stage_ops` entry."""
     op, separator, version = entry.partition("@")
-    if not separator or not _OP.match(op) or not version.isdigit():
+    if not separator or not _OP.fullmatch(op) or not _VERSION.fullmatch(version):
         raise ValueError(f"{entry!r} is not a stage op entry.")
     return op, int(version)
 

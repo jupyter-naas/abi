@@ -1,4 +1,5 @@
 import asyncio
+from dataclasses import replace
 from datetime import UTC, datetime
 
 import pytest
@@ -26,6 +27,7 @@ from naas_abi_core.services.work.projects.domain.models import (
     InvalidProject,
     ProjectForge,
     ProjectNotFound,
+    SettingsChanged,
 )
 
 pytestmark = pytest.mark.anyio
@@ -503,6 +505,72 @@ async def test_a_repository_that_does_not_answer_detects_nothing_until_asked_aga
         NOW,
         None,
     )
+
+
+async def test_a_detection_with_no_answer_keeps_the_forge_known(forges, detector):
+    project = await forges.add_project("web")
+    await forges.settled()
+    detector.unanswering = {project.id}
+
+    again = await forges.detect_forge(project.id)
+
+    assert (again.forge, again.forge_detected_at, again.forge_trusted) == (
+        GITHUB,
+        NOW,
+        "https://github.com",
+    )
+    assert again.forge_reason == "The repository of web didn't answer."
+
+
+class EditedOnce(InMemoryProjectRepository):
+    """Another editor saves the project once, between the detection's read and its write."""
+
+    edited = False
+
+    async def update_project(self, project):
+        if project.forge is not None and not self.edited:
+            self.edited = True
+            there = await self.project(project.id)
+            await super().update_project(
+                replace(there, instructions="Edited meanwhile.")
+            )
+        return await super().update_project(project)
+
+
+async def test_a_project_edited_between_the_detection_s_read_and_write_keeps_both():
+    detector = InMemoryForgeDetector({1: ForgeDetected(GITHUB)})
+    catalog = ProjectCatalog(EditedOnce(), forges=detector, clock=lambda: NOW)
+    project = await catalog.add_project("web")
+    await catalog.settled()
+
+    detected = await catalog.detect_forge(project.id)
+
+    assert (detected.forge, detected.instructions) == (GITHUB, "Edited meanwhile.")
+    assert await catalog.project(project.id) == detected
+
+
+class EditedBetween(InMemoryProjectRepository):
+    """Another editor saves the workspace's settings once, between the catalog's read and its write."""
+
+    edited = False
+
+    async def update_workspace_settings(self, settings):
+        if not self.edited:
+            self.edited = True
+            there = await self.workspace_settings()
+            await super().update_workspace_settings(
+                replace(there, instructions="Theirs.")
+            )
+        return await super().update_workspace_settings(settings)
+
+
+async def test_a_settings_edit_saved_in_between_is_not_lost():
+    catalog = ProjectCatalog(EditedBetween())
+
+    with pytest.raises(SettingsChanged):
+        await catalog.update_workspace(use_organisation=False)
+
+    assert (await catalog.workspace_settings()).instructions == "Theirs."
 
 
 async def test_without_a_detector_nothing_is_detected(catalog):

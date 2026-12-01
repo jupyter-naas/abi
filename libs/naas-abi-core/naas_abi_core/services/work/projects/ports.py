@@ -5,6 +5,7 @@ from typing import Protocol
 from naas_abi_core.services.work.projects.domain.models import (
     Branch,
     ForgeDetected,
+    OrganisationSettings,
     Project,
     WorkspaceSettings,
 )
@@ -17,7 +18,12 @@ class ProjectRepository(Protocol):
         """The defaults until set."""
         ...
 
-    async def update_workspace_settings(self, settings: WorkspaceSettings) -> None: ...
+    async def update_workspace_settings(
+        self, settings: WorkspaceSettings
+    ) -> WorkspaceSettings:
+        """Replaces them: the settings as stored, with their new version. Raises SettingsChanged when settings read at
+        a version (0: read when none were stored) were saved since."""
+        ...
 
     async def add_project(
         self,
@@ -48,11 +54,15 @@ class ProjectRepository(Protocol):
         """By id."""
         ...
 
-    async def organisation_instructions(self) -> str:
-        """The instructions for every project of the organisation; empty until set."""
+    async def organisation_settings(self) -> OrganisationSettings:
+        """The settings of the workspace's organisation: the instructions for every project; empty until set."""
         ...
 
-    async def set_organisation_instructions(self, text: str) -> None: ...
+    async def update_organisation_settings(
+        self, settings: OrganisationSettings
+    ) -> OrganisationSettings:
+        """Replaces them, as `update_workspace_settings` does. Raises SettingsChanged."""
+        ...
 
 
 class BranchLister(Protocol):

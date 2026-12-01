@@ -46,6 +46,7 @@ WORKFLOWS = Collection(
 )
 WORKSPACE_WORKFLOWS = Collection("workspace_workflows", "workspace")
 COUNTER = "workflows"
+MAX_ATTEMPTS = 10  # CAS attempts on the workspace document
 
 
 class DocumentWorkflowRepository:
@@ -83,10 +84,28 @@ class DocumentWorkflowRepository:
                 if_version=0,
             )
         ]
-        if workflow.default:
-            writes.append(await self._settings_put(default=number))
         versions = await self._write(writes)
+        if workflow.default:
+            try:
+                await self._make_default(number)
+            except BaseException:
+                # The add is undone, so that a repeat of it starts afresh (a new number, the same name).
+                await self._store.delete(WORKFLOWS, self._id(number))
+                raise
         return replace(workflow, version=versions[0] or 0)
+
+    async def _make_default(self, number: int) -> None:
+        """The workspace document names `number` as the default, by CAS on the version read each time: another
+        writer of the document in between makes it read and try again."""
+        for _ in range(MAX_ATTEMPTS):
+            try:
+                await self._store.write([await self._settings_put(default=number)])
+                return
+            except VersionConflict:
+                continue
+        raise WorkflowChanged(
+            "The workspace's workflows changed while the default was set: try again."
+        )
 
     async def save(self, workflows: Sequence[Workflow]) -> None:
         stored = {
@@ -209,7 +228,7 @@ class DocumentWorkflowRepository:
 
 def _data(workflow: Workflow) -> dict[str, Any]:
     data = encode(workflow)
-    del data["id"], data["default"]
+    del data["id"], data["default"], data["version"]
     return {**data, "number": workflow.id, "name_lower": workflow.name.lower()}
 
 
