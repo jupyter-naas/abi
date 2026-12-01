@@ -40,6 +40,7 @@ Each domain is hexagonal:
 | `workflows/` | Workflows of a workspace, the seeded Standard workflows, validation |
 | `projects/` | Projects of a workspace, their instructions, branches and forge |
 | `runs/` | The runs models and the run, landing and pull request repositories that the board shares |
+| `board/` | The board of a workspace: tasks, their history, notes, files and uploads, links across projects, subtasks, the agents' operations, the board's settings |
 | `conftest.py` | Test fixtures: document roots on SQLite and PostgreSQL, object storage on the file system |
 
 ## Storage rules
@@ -68,6 +69,36 @@ Each domain is hexagonal:
 - **Unique names.** A copied `name_lower` field, unique together with its scope (`workspace`).
 - **Files.** Bytes go to object storage first, then the metadata document. A sweep removes orphan bytes.
 - **Large fields** that a list view does not need are documents of their own (a task's body, a coordinator's output).
+
+## The board's documents
+
+The board of a workspace reads its projects one by one (`ProjectDirectory.ids`): no read takes every task of the
+platform. Task ids, file ids and project ids are unique on the platform (counters `tasks`, `files`, `projects`); note
+ids count per project.
+
+| Collection | Id | What |
+|---|---|---|
+| `task_cards` | `<task>` | What the board shows, about 1 KB: stage, rank, title, agents, `stage_ops`, `family_ops`, the body it names. Its version is the task's version. Unique: `idempotency_key`, and `schedule_id` with `scheduled_for` |
+| `task_bodies` | `<task>:<nonce>` | Description, summary, choices, `after`, stays, edge counts, votes. Never changed: a save writes a new body, then the card naming it, then deletes the old one |
+| `task_agents` | `<agent session>` | The task an agent works on. Written before the card that names the agent; counts only while that card names it |
+| `task_events` | `<task>:<seq>`, or `<task>:<version>:<op>:e<n>` | A task's history. An event of a change is written create-only and marked real after the card |
+| `task_notes`, `task_note_comments` | `<project>:<note>`, then `:<n>` | A note with its comments; above 1.5 MB, the comments are documents of their own, written first |
+| `task_files`, `task_uploads` | `<file>`, `<upload>` | File metadata; an agent's upload. Bytes in object storage: `work/files/<project>/<file>`, parts `work/uploads/<project>/<upload>/…` |
+| `task_links` | `<task>` | A task's own links to the tasks it comes after (at most 10), with `comes_after_ids` and `after_projects` for reads the other way |
+| `board_settings` | `<workspace>`, `platform` | A workspace's board settings, over the platform's defaults |
+
+- **A family change** (a split, a family archived or unarchived, a retarget) stages each subtask's change in its card,
+  then commits by CAS on the parent's card (`family_ops`), then settles each subtask. A reader shows a staged change
+  only once its op is in the parent's `family_ops`: never half a family.
+- **History** follows the stage-change protocol below for every change written with events: moves, edits, archives.
+  The board keeps the real events (`TaskEvent`), and its sweep rule (`TaskBoard.sweep_history`) marks real or deletes
+  the others. An edit of a title or description carries the version of the field it started from (`Task.edits`).
+- **Access.** A task, a file or an upload is read by its id, in any project: links reach tasks of other workspaces, and
+  the board reads them to name them. The board checks that a file belongs to the task asked for; the API checks the
+  caller's `work:*` action on each task it reads or changes, and takes a workspace from the call, never from a request.
+- **Sweep rules** of the document adapters: `DocumentTaskRepository.sweep` (staged family changes, orphan bodies and
+  reservations) and `DocumentTaskFileRepository.sweep` (idle uploads, bytes and parts no document names). A loop that
+  runs them comes with the API.
 
 ## The multi-document write
 
@@ -121,9 +152,15 @@ These ports have an in-memory adapter and no ABI binding yet:
 |---|---|
 | `workflows.RecipeCheck` | The offered models of the workspace (the offer readers) |
 | `workflows.ProjectWorkflows` | `CatalogProjectWorkflows` joins it to the projects catalog; the composition comes with the API |
-| `workflows.TaskPlaces` | The board's adapter (its `still()` is in one process until then) |
+| `workflows.TaskPlaces` | `BoardTaskPlaces` joins it to the board; its `still()` holds one process only |
 | `workflows.SchedulePlaces` | The schedules' adapter |
 | `workflows.SeedSource` | Workspace settings, with the API |
 | `projects.BranchLister`, `projects.ForgeDetector` | `source_control` adapters |
 | `projects.WorkflowDefaults` | `CatalogWorkflowDefaults` joins it to the workflows catalog; the composition comes with the API |
 | `runs.RunRepository`, `runs.LandingRepository`, `runs.PullRequestRepository` | Their document adapters, with the stage engine and landing |
+| `board.ArchiveRules`, `board.TargetRules`, `board.ColumnSessions`, `board.LandingStatus`, `board.Landings` | Adapters joining the board to the runs: with the stage engine and landing |
+| `board.Retargets` | What holds a task's repository (`source_control`) |
+| `board.ProjectSecrets`, `board.TaskSecrets` | The secret service and the grants of secrets to sandboxes |
+| `board.TaskProposals` | The coordinators |
+| `board.AgentTaskServer`, `board.AgentTaskClient` | The agent sessions' tools, with the API |
+| `board.ProjectLabels`, `board.ProjectDirectory`, `board.WorkflowSource` | Already joined (`CatalogProjectLabels`, `CatalogProjectDirectory`, `CatalogWorkflowSource`); composed with the API |
