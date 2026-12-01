@@ -14,8 +14,16 @@ from naas_abi_core.services.work.runs.domain.models import (
 
 def build_to_land(sessions: Iterable[Run]) -> Run | None:
     """The task's latest build on a branch of its own: what lands, and what its landing agent works on. `sessions` are
-    newest first."""
-    return next((r for r in sessions if r.role is Role.BUILDS and r.branch), None)
+    newest first. A build whose sandbox never cut its branch (it has no agent session and recorded no base: it failed
+    before its session started) built nothing, as `RunsTargetRules.built` says."""
+    return next(
+        (r for r in sessions if r.role is Role.BUILDS and r.branch and cut(r)), None
+    )
+
+
+def cut(run: Run) -> bool:
+    """Whether a run's sandbox cut its branch: its agent session started, or it recorded the base it was cut from."""
+    return bool(run.session_id or run.base)
 
 
 def has_landed(

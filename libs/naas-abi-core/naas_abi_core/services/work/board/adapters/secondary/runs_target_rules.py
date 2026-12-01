@@ -8,6 +8,7 @@ from naas_abi_core.services.work.board.adapters.secondary.target_refusals import
     LANDING,
 )
 from naas_abi_core.services.work.board.domain.models import Built
+from naas_abi_core.services.work.board.ports import TaskRepository
 from naas_abi_core.services.work.runs.domain.models import (
     LandingStatus,
     Origin,
@@ -15,6 +16,7 @@ from naas_abi_core.services.work.runs.domain.models import (
     Role,
     Run,
     RunStatus,
+    is_real_run,
 )
 from naas_abi_core.services.work.runs.ports import LandingRepository, RunRepository
 
@@ -34,25 +36,46 @@ class RunsTargetRules:
         runs: RunRepository,
         landings: LandingRepository | None = None,
         starting: Callable[[int], bool] = lambda task_id: False,
+        tasks: TaskRepository | None = None,
     ) -> None:
         """`starting` says whether a landing of the task may be on its way but not recorded yet (the landing service's
-        `landing_starting`). Without `landings`, no task is ever landing."""
+        `landing_starting`). Without `landings`, no task is ever landing. Runs are read by the rule for readers: a run
+        of a stage change counts once it is marked real, or once its task's card (from `tasks`) names it; without
+        `tasks`, only once marked real."""
         self._runs = runs
         self._landings = landings
         self._starting = starting
+        self._tasks = tasks
+
+    async def _real(self, runs: Iterable[Run]) -> list[Run]:
+        """The runs a reader takes as real, each task's card read once, and only for a run not marked real."""
+        cards: dict[int, tuple[str, ...]] = {}
+        real = []
+        for run in runs:
+            if not run.real:
+                if self._tasks is None:
+                    continue
+                if run.task_id not in cards:
+                    task = await self._tasks.get(run.task_id)
+                    cards[run.task_id] = tuple(task.stage_ops) if task else ()
+                if not is_real_run(run, cards[run.task_id]):
+                    continue
+            real.append(run)
+        return real
 
     async def refusal(self, task_id: int) -> str | None:
         """A fresh build, still starting, is cutting the task's branch from its base: it records that base on the task
         once it has. A resume works on the branch it has, and a restart fails a start it cut short, so neither holds
         the branch."""
-        cutting = any(_cutting(run) for run in await self._runs.of_task(task_id))
+        runs = await self._real(await self._runs.of_task(task_id))
+        cutting = any(_cutting(run) for run in runs)
         return BUILD_CUTTING if cutting else None
 
     async def refusals(self, task_ids: Iterable[int]) -> dict[int, str]:
         """In one read for every task, as the board asks on each build and each command."""
         return {
             run.task_id: BUILD_CUTTING
-            for run in await self._runs.of_tasks(task_ids)
+            for run in await self._real(await self._runs.of_tasks(task_ids))
             if _cutting(run)
         }
 
@@ -81,7 +104,7 @@ class RunsTargetRules:
         """Its latest build the work service started that worked: on a branch of its own, it has that branch (a build
         whose sandbox never cut it, never started and recorded no base, built nothing); in the project's shared
         checkout, it has none. A start that failed before it ran built nothing either."""
-        for run in await self._runs.of_task(task_id):
+        for run in await self._real(await self._runs.of_task(task_id)):
             if run.role is not Role.BUILDS or run.origin is not Origin.STARTED:
                 continue
             if run.branch is not None:

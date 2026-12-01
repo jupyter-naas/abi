@@ -119,7 +119,12 @@ class Tasks:
             seconds=1
         )  # when a build started by hand moves its task to In progress
         self.begun_by: Actor | None = None
-        self.begin_fails: Exception | None = None
+        self.begin_fails: Exception | None = None  # before the card is saved
+        self.fails_after_card: Exception | None = (
+            None  # once the card is saved (marking events real, a listener)
+        )
+        self.take_over_fails: Exception | None = None
+        self.in_flight_twice = False  # an attempt's write repeated, as a repeat of the same op and version does
         self.bases: list[tuple] = []
 
     async def task(self, task_id):
@@ -191,17 +196,24 @@ class Tasks:
         op = new_op_id()
         if in_flight is not None:
             await in_flight(task.version, op)
+            if self.in_flight_twice:
+                await in_flight(task.version, op)
         if self.begin_fails is not None:
             raise self.begin_fails
         self.by_id[task_id] = dataclasses.replace(
             task,
             stage=column,
+            stage_since=self.build_entered,
             version=task.version + 1,
             stage_ops=(*task.stage_ops, stage_op(op, task.version)),
         )
+        if self.fails_after_card is not None:
+            raise self.fails_after_card
         return self.build_entered
 
     async def take_over(self, task_id):
+        if self.take_over_fails is not None:
+            raise self.take_over_fails
         task = self.by_id[task_id]
         self.by_id[task_id] = dataclasses.replace(task, held=None)
         self.taken_over.append(task_id)
@@ -635,6 +647,53 @@ async def test_a_move_that_fails_leaves_no_run_and_starts_nothing():
     await w.service.settled()
 
     assert (await w.runs.of_task(12), w.sessions.started) == ([], [])
+
+
+async def test_a_move_that_fails_once_its_card_is_saved_keeps_the_run_its_card_names_and_starts_it():
+    w = await setup(task(stage="ready"), workflow=NO_REVIEWERS)
+    w.tasks.fails_after_card = RuntimeError("the history could not be marked real")
+
+    run = await w.service.start(12, "build")
+    await w.service.settled()
+
+    live = await session(w, run.id)
+    assert (live.real, live.status) == (True, RunStatus.RUNNING)
+    assert w.tasks.by_id[12].stage == "in_progress"
+    assert [r.id for r in await all_sessions(w)] == [run.id]
+    assert len(w.sessions.started) == 1
+
+
+async def test_a_held_task_that_can_t_be_taken_over_fails_the_run_it_started_with_its_move():
+    w = await setup(
+        task(stage="ready", held="Sent back 3 times."), workflow=NO_REVIEWERS
+    )
+    w.tasks.take_over_fails = ValueError("The task was archived.")
+
+    with pytest.raises(RunRefused, match="archived"):
+        await w.service.start(12, "build")
+    await w.service.settled()
+
+    [failed] = await all_sessions(w)
+    assert (failed.status, failed.error, failed.real) == (
+        RunStatus.FAILED,
+        "The task was archived.",
+        True,
+    )
+    assert w.sessions.started == []
+    w.tasks.take_over_fails = None
+    assert (await started(w)).status is RunStatus.RUNNING  # it holds the agent no more
+
+
+async def test_a_repeated_write_of_the_same_attempt_keeps_one_run_and_starts_it():
+    w = await setup(task(stage="ready"), workflow=NO_REVIEWERS)
+    w.tasks.in_flight_twice = True
+
+    run = await w.service.start(12, "build")
+    await w.service.settled()
+
+    live = await session(w, run.id)
+    assert (live.real, live.status) == (True, RunStatus.RUNNING)
+    assert [r.id for r in await w.runs.of_task(12)] == [run.id]
 
 
 async def test_a_run_of_a_move_that_never_saved_is_not_a_session_of_the_task():
@@ -1181,6 +1240,24 @@ async def test_a_project_s_own_review_recipe():
     await moved(w, "review")
 
     assert w.sessions.started[1].preset == AgentPreset("codex", "gpt-6.1-sol")
+
+
+async def test_a_build_that_failed_before_its_session_started_is_no_build_for_its_reviewers():
+    w = await setup(task(stage="in_progress"))
+    w.sessions.fail("start", "no sandbox left")
+    failed = await started(w)
+    assert (failed.status, failed.branch, failed.session_id) == (
+        RunStatus.FAILED,
+        BRANCH,
+        None,
+    )
+    w.tasks.put_in("review")
+
+    review = await started(w, "review")
+
+    assert review.branch is None and w.sessions.started[0].branch is None
+    with pytest.raises(NoChanges):
+        await w.service.changes_place(12)
 
 
 async def test_a_task_never_built_is_reviewed_with_no_branch():
@@ -1770,7 +1847,7 @@ async def test_at_start_a_run_of_a_move_its_card_names_is_marked_real():
     assert w.tasks.agents() == ("s-1",)
 
 
-async def test_at_start_a_run_of_a_move_that_never_saved_is_deleted_and_one_in_flight_is_left():
+async def test_at_start_every_run_of_a_move_its_card_doesn_t_name_is_deleted_whatever_its_version():
     w = await setup(task(stage="ready", version=4))
     orphan_op, flying_op = new_op_id(), new_op_id()
     orphan = stored(
@@ -1796,8 +1873,10 @@ async def test_at_start_a_run_of_a_move_that_never_saved_is_deleted_and_one_in_f
 
     await w.service.adopt()
 
+    # At start nothing is in flight: one engine writes the runs of a board. A run on the card's version is an
+    # orphan too.
     assert await session(w, orphan.id) is None
-    assert (await session(w, flying.id)).status is RunStatus.STARTING
+    assert await session(w, flying.id) is None
 
 
 async def test_after_a_restart_each_project_is_read_on_its_own():

@@ -495,6 +495,26 @@ async def test_a_brief_cut_off_mid_send_by_a_restart_is_never_sent_again(via):
     assert (left.status, left.error) == (BriefStatus.FAILED, RESTARTED)
 
 
+async def test_a_brief_asked_for_before_the_first_recheck_after_a_restart_is_not_sent_again_at_once():
+    briefs, slow = InMemoryBriefRepository(), Slow()
+    before, *_ = await setup(sessions=slow, briefs=briefs)
+    request = asyncio.create_task(before.brief(12, AGENT))
+    await asyncio.wait_for(slow.began.wait(), 1)
+    await before.close(grace=0.01)
+    request.cancel()  # the process stopping
+
+    after, _, fresh, *_ = await setup(briefs=briefs)
+    with pytest.raises(RunRefused, match="restarted while sending it"):
+        await after.brief(12, AGENT)
+
+    assert fresh.prompted == []
+    [left] = await briefs.of_task(12)
+    assert (left.status, left.error) == (BriefStatus.FAILED, RESTARTED)
+    # Asked again, knowing it: it goes out.
+    await after.brief(12, AGENT)
+    assert prompts(fresh) == [AGENT]
+
+
 async def test_a_brief_on_its_way_holds_up_no_other_agent_and_is_not_sent_twice():
     slow = Slow()
     service, _, _, briefs, *_ = await setup(

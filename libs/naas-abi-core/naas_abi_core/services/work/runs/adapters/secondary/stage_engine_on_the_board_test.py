@@ -3,6 +3,7 @@ adapters: a build you start from Ready writes its run between the move's events 
 the move's op, and marks it real once the card is saved. A move that stops before its card leaves a run that no reader
 takes as a session of the task, and the engine's adoption at start deletes it."""
 
+import dataclasses
 from datetime import UTC, datetime
 
 import pytest
@@ -33,6 +34,9 @@ from naas_abi_core.services.work.board.adapters.secondary.in_memory_task_reposit
 )
 from naas_abi_core.services.work.board.adapters.secondary.in_memory_workflow_source import (
     InMemoryWorkflowSource,
+)
+from naas_abi_core.services.work.board.adapters.secondary.runs_target_rules import (
+    RunsTargetRules,
 )
 from naas_abi_core.services.work.board.domain.board import TaskBoard
 from naas_abi_core.services.work.board.domain.models import AgentLink
@@ -113,6 +117,7 @@ class StageEngineOnTheBoard:
             InMemoryWorkflowSource(),
             clock=lambda: T0,
             events=events,
+            target_rules=RunsTargetRules(runs, tasks=tasks),
         )
         sessions = InMemoryRuns()
         source = BoardTasks(board, InMemoryRunWorkflows())
@@ -123,6 +128,7 @@ class StageEngineOnTheBoard:
         board.on_unlink(
             lambda task, agent: engine.agent_unlinked(task.id, agent.session_id)
         )
+        board.on_stage_ops_leaving(engine.mark_real)
         return board, engine, runs, sessions, stops
 
     async def test_a_build_started_from_ready_is_written_with_the_move(self, world):
@@ -209,3 +215,43 @@ class TestStageEngineOnDocuments(StageEngineOnTheBoard):
             DocumentTaskEventRepository(work_store),
             DocumentRunRepository(work_store),
         )
+
+    async def test_a_target_change_is_accepted_after_a_move_that_stopped_before_its_card(
+        self, world
+    ):
+        board, engine, runs, _, stops = world
+        task = await board.create(1, "Fix the login", stage="ready")
+        stops.before = 1
+        with pytest.raises(Stopped):
+            await engine.start(task.id, "build")
+        [orphan] = await runs.of_task(task.id)
+
+        assert (await board.choose_target(task.id, "develop")).target == "develop"
+
+        await (
+            engine.adopt()
+        )  # at start, its card names it not: deleted, whatever the card's version
+        assert await runs.get(orphan.id) is None
+        assert (await board.choose_target(task.id, "release")).target == "release"
+
+    async def test_a_run_its_card_names_is_marked_real_before_its_entry_leaves_the_card(
+        self, world
+    ):
+        board, engine, runs, _, _ = world
+        task = await board.create(1, "Fix the login", stage="ready")
+        run = await engine.start(task.id, "build")
+        await engine.settled()
+        # Its mark failed after the card was saved: only the card names it now.
+        unmarked = dataclasses.replace(await runs.get(run.id), real=False)
+        await runs.save(unmarked)
+        assert [r.id for r in await engine.sessions(task.id)] == [run.id]
+
+        for stage in (
+            "review",
+            "in_progress",
+        ) * 8:  # 16 more moves: its entry leaves `stage_ops`
+            await board.move(task.id, stage)
+        await engine.settled()
+
+        assert (await runs.get(run.id)).real
+        assert run.id in [r.id for r in await engine.sessions(task.id)]

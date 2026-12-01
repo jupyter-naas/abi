@@ -428,6 +428,9 @@ class TaskBoard:
         self._halt_listeners: list[Callable[[Task], None]] = []
         self._landing_listeners: list[Callable[[Task], None]] = []
         self._workflow_listeners: list[Callable[[Task, Task], None]] = []
+        self._leaving_listeners: list[
+            Callable[[int, Sequence[str]], Awaitable[None]]
+        ] = []
 
     def on_change(self, listener: Callable[[], None]) -> None:
         self._listeners.append(listener)
@@ -477,6 +480,14 @@ class TaskBoard:
         """Hears the parent of each family whose subtasks, links or cap changed: a split, a subtask added or deleted,
         links edited, the cap set. Moves are heard through `on_move`."""
         self._family_listeners.append(listener)
+
+    def on_stage_ops_leaving(
+        self, listener: Callable[[int, Sequence[str]], Awaitable[None]]
+    ) -> None:
+        """Is awaited with a task's id and the `stage_ops` entries that are about to leave its card, before the card is
+        written: what was written with those stage changes (their runs) is marked real then, as their events are. A
+        failure stops the save."""
+        self._leaving_listeners.append(listener)
 
     def on_halt(self, listener: Callable[[Task], None]) -> None:
         """Hears each task whose live sessions must stop though it stays in its column: a subtask was added
@@ -1487,10 +1498,10 @@ class TaskBoard:
     ) -> list[Task]:
         """Saves the tasks with the history events of the change, by the stage-change protocol (`store.ops`): the events
         first, in flight, then what `in_flight` writes for each task (the run that starts with the move: it gets the
-        card version read and the op), then the tasks with `<op>@<version read>` in their `stage_ops`, then the events
+        card version read and the op), then the events and the runs (`on_stage_ops_leaving`) of the entries that leave
+        the tasks' `stage_ops` marked real, then the tasks with `<op>@<version read>` in their `stage_ops`, then the events
         marked real. A stop in between leaves events and runs that no reader takes as real, which a sweep removes.
-        Entries leaving a task's `stage_ops` have their events marked real first. Raises TaskChanged when a task was
-        saved since it was read."""
+        Raises TaskChanged when a task was saved since it was read."""
         now = self._clock()
         saved = [dataclasses.replace(task, updated_at=now) for task in tasks]
         if (self._events is None or not events) and in_flight is None:
@@ -1511,11 +1522,14 @@ class TaskBoard:
         if in_flight is not None:
             for task in tasks:
                 await in_flight(task.version, op)
-        if self._events is not None:
-            for task in tasks:
-                _, leaving = kept_stage_ops(task.stage_ops, stage_op(op, task.version))
-                if leaving:
-                    await self._events.mark_real(task.id, leaving)
+        for task in tasks:
+            _, leaving = kept_stage_ops(task.stage_ops, stage_op(op, task.version))
+            if not leaving:
+                continue
+            if self._events is not None:
+                await self._events.mark_real(task.id, leaving)
+            for hear_leaving in self._leaving_listeners:
+                await hear_leaving(task.id, leaving)
         done = await self._tasks.save_many(saved, op)
         if self._events is not None:
             for task in tasks:

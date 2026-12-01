@@ -23,7 +23,7 @@ import asyncio
 import dataclasses
 import logging
 import uuid
-from collections.abc import Awaitable, Callable, Iterable, Mapping
+from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from datetime import UTC, datetime
 
 from naas_abi_core.services.work.actor import Actor
@@ -117,7 +117,11 @@ from naas_abi_core.services.work.runs.ports import (
     SecretSource,
     TaskSource,
 )
-from naas_abi_core.services.work.store.ops import op_document_id
+from naas_abi_core.services.work.store.ops import (
+    op_document_id,
+    stage_op,
+    stage_op_parts,
+)
 
 log = logging.getLogger(__name__)
 
@@ -432,7 +436,9 @@ class RunService:
         when the task entered the run's column."""
         if not lift_hold:
             _check_not_held(task)
-        written: list[Run] = []
+        # The runs the attempts of the move wrote, by id, in the order written. A repeat of an attempt (the same
+        # card version and op) finds its run and adds nothing.
+        written: dict[str, Run] = {}
 
         async def in_flight(version: int, op: str) -> None:
             # Each attempt of the move writes its own run, create-only: one an earlier attempt left is an orphan.
@@ -445,36 +451,87 @@ class RunService:
                 version=0,
             )
             try:
-                written.append(await self._runs.save(attempt))
+                saved = await self._runs.save(attempt)
             except RunChanged:
                 there = await self._runs.get(attempt.id)
                 if there is None or there.op != op:
                     raise
-                written.append(there)
+                saved = there
+            written.setdefault(saved.id, saved)
 
         try:
             entered = await self._tasks.begin(
                 task.id, task.stage, run.column, by, in_flight
             )
         except Exception as error:
-            for orphan in written:
-                await self._runs.delete(orphan.id)
+            # The card may be saved already (a later step of the move failed): then the move happened, and the run
+            # its card names is the start's. Only the runs no card names are orphans.
+            named = await self._named(task.id, written.values())
+            for orphan in written.values():
+                if named is None or orphan.id != named.id:
+                    await self._runs.delete(orphan.id)
             self._changed()
-            if isinstance(error, ValueError):
-                raise RunRefused(str(error)) from error
-            raise
-        for orphan in written[:-1]:
-            await self._runs.delete(orphan.id)
-        if not written:
-            raise RunRefused(
-                f"#{task.id} did not move into {task.workflow.label(run.column)}."
+            if named is None:
+                if isinstance(error, ValueError):
+                    raise RunRefused(str(error)) from error
+                raise
+            log.warning(
+                "task %s moved into %s, but its move then failed: %s",
+                task.id,
+                run.column,
+                error,
             )
+            moved = await self._tasks.task(task.id)
+            entered = moved.stage_since or self._clock()
+        else:
+            if not written:
+                raise RunRefused(
+                    f"#{task.id} did not move into {task.workflow.label(run.column)}."
+                )
+            named = (
+                await self._named(task.id, written.values())
+                or list(written.values())[-1]
+            )
+            for orphan in written.values():
+                if orphan.id != named.id:
+                    await self._runs.delete(orphan.id)
         started = await self._update(
-            written[-1].id, lambda r: dataclasses.replace(r, real=True)
+            named.id, lambda r: dataclasses.replace(r, real=True)
         )
         if task.held and lift_hold:
-            await self._tasks.take_over(task.id)
+            try:
+                await self._tasks.take_over(task.id)
+            except Exception as error:
+                # As `_accept_manual`: the run never starts, so it fails, and holds nothing.
+                why = str(error)
+                await self._update(
+                    started.id,
+                    lambda r: dataclasses.replace(
+                        r, status=RunStatus.FAILED, error=why
+                    ),
+                )
+                if isinstance(error, ValueError):
+                    raise RunRefused(why) from error
+                raise
         return started, entered
+
+    async def _named(self, task_id: int, runs: Iterable[Run]) -> Run | None:
+        """The run of these whose `<op>@<task_version>` is in the task's card, read now; None when no card names one
+        (or the task is gone)."""
+        try:
+            card = await self._tasks.task(task_id)
+        except LookupError:
+            return None
+        return next(
+            (
+                r
+                for r in runs
+                if r.op is not None
+                and r.task_version is not None
+                and stage_op(r.op, r.task_version) in card.stage_ops
+            ),
+            None,
+        )
 
     async def _accept_manual(
         self,
@@ -1821,6 +1878,15 @@ class RunService:
         await self._runs.delete(run.id)
         self._changed()
 
+    async def mark_real(self, task_id: int, entries: Sequence[str]) -> None:
+        """Marks real the runs of these `stage_ops` entries (`<op>@<version>`) of the task: the board calls it before an
+        entry leaves its card's `stage_ops`, so a reader still takes the run as real once its card no longer names it.
+        Safe to repeat."""
+        wanted = {stage_op_parts(entry) for entry in entries}
+        for run in await self._runs.of_task(task_id):
+            if not run.real and (run.op, run.task_version) in wanted:
+                await self._update(run.id, lambda r: dataclasses.replace(r, real=True))
+
     # Following the agent sessions (the `RunEvents` port)
 
     async def session_changed(
@@ -1862,8 +1928,8 @@ class RunService:
     async def adopt(self) -> None:
         """Makes the board and the sessions agree after a restart, project by project. A run left STARTING by a stop of
         the process becomes FAILED (a start) or STOPPED (a resume, which keeps its conversation). A run of a stage change
-        that its task's card names is marked real; one its card can no longer name (an older card version, or a task
-        gone) is deleted; one written on the card's version is still in flight, and is left. The live sessions of a task
+        that its task's card names is marked real; one its card doesn't name is deleted (at start nothing is in flight:
+        one engine writes the runs of a board). The live sessions of a task
         archived or deleted before the stop had ended them end now, as they would have."""
 
         def interrupted(r: Run) -> Run:
@@ -1895,18 +1961,12 @@ class RunService:
                         run = await self._update(
                             run.id, lambda r: dataclasses.replace(r, real=True)
                         )
-                    elif (
-                        task is None
-                        or run.task_version is None
-                        or run.task_version < task.version
-                    ):
-                        await self._runs.delete(
-                            run.id
-                        )  # an orphan: its move never saved
+                    else:
+                        # An orphan: its move never saved. At start nothing is in flight, whatever the card's version:
+                        # one engine writes the runs of a board.
+                        await self._runs.delete(run.id)
                         self._changed()
                         continue
-                    else:
-                        continue  # in flight: its move may still save
                 if run.status is RunStatus.STARTING:
                     await self._update(run.id, interrupted)
                 elif task is None:

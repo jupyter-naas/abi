@@ -155,12 +155,15 @@ Runs are read by task or by project: no read takes every run of the platform.
   `agent_session` service's.
 - **A start from Ready.** You start an agent of the next column while the task waits for you: the board moves the task
   and calls back between the move's events and its card (`TaskBoard.begin`'s `in_flight`), where the engine writes the
-  run create-only with the move's op. Each attempt of the move writes its own run; the engine marks the last one real
-  and deletes the others. Readers take a run as real only when it is marked real or its `<op>@<task_version>` is in
-  its card's `stage_ops` (`is_real_run`).
+  run create-only with the move's op. Each attempt of the move writes its own run; the engine marks real the one the
+  card names and deletes the others, also when the move fails after its card is saved. Readers take a run as real
+  only when it is marked real or its `<op>@<task_version>` is in its card's `stage_ops` (`is_real_run`):
+  the engine, `RunsColumnSessions`, and `RunsTargetRules` (which reads the cards from the board's task repository).
+- **Entries that leave `stage_ops`.** Before a card drops its oldest entry, the board marks real its events and, through
+  `TaskBoard.on_stage_ops_leaving` (bound to `RunService.mark_real`), its runs.
 - **Adoption at start** (`RunService.adopt`), project by project: a STARTING run becomes FAILED (a start) or STOPPED (a
-  resume); a run of a move its card names is marked real; one its card can no longer name (an older card version, a
-  task gone) is deleted; one on the card's version is in flight, and is left.
+  resume); a run of a move its card names is marked real; every other run of a move is deleted, whatever the card's
+  version: at start nothing is in flight, as one engine writes the runs of a board.
 - **One engine per board.** A task's starts and resumes are decided one at a time within one process (`_task_lock`);
   runs are saved by CAS. Two processes that run the engine for the same board could both start the same agent: the
   API's composition runs one.

@@ -106,6 +106,18 @@ class BriefingService:
             task = await self._tasks.task(task_id)
             if session_id not in task.agents:
                 raise RunRefused("This agent isn't linked to the task.")
+            if task.project_id not in self._adopted:
+                # Before the first recheck after a restart: a brief the last process was sending fails first, and
+                # this request says so rather than send it again at once (its agent may have it already).
+                left = [
+                    b
+                    for b in await self._briefs.sending(task.project_id)
+                    if (b.task_id, b.session_id) == (task_id, session_id)
+                    and _key(b) not in self._sending
+                ]
+                await self._adopt(task.project_id)
+                if left:
+                    raise RunRefused(f"{RESTARTED} Ask again to brief it anyway.")
             state = await self._availability(session_id)
             if state is Availability.GONE:
                 raise RunRefused("The agent is gone.")

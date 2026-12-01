@@ -1,5 +1,6 @@
 import dataclasses
 from datetime import UTC, datetime
+from types import SimpleNamespace
 
 import pytest
 
@@ -9,7 +10,10 @@ from naas_abi_core.services.work.board.adapters.contracts.target_rules_contract 
 from naas_abi_core.services.work.board.adapters.secondary.runs_target_rules import (
     RunsTargetRules,
 )
-from naas_abi_core.services.work.board.adapters.secondary.target_refusals import LANDING
+from naas_abi_core.services.work.board.adapters.secondary.target_refusals import (
+    BUILD_CUTTING,
+    LANDING,
+)
 from naas_abi_core.services.work.board.domain.models import Built
 from naas_abi_core.services.work.runs.adapters.secondary.document_run_repository import (
     DocumentRunRepository,
@@ -29,6 +33,7 @@ from naas_abi_core.services.work.runs.domain.models import (
     TaskLanding,
 )
 from naas_abi_core.services.work.runs.domain.providers import AgentPreset
+from naas_abi_core.services.work.store.ops import new_op_id, op_document_id, stage_op
 
 pytestmark = pytest.mark.anyio
 
@@ -184,3 +189,57 @@ async def test_a_landing_on_its_way_but_not_recorded_yet_holds_the_branch():
 
 async def test_without_landings_nothing_lands():
     assert await RunsTargetRules(InMemoryRunRepository()).landing(12) is None
+
+
+class Cards:
+    """Task cards by id, as the board's task repository gives them: only their `stage_ops` matter here."""
+
+    def __init__(self, **stage_ops):
+        self.stage_ops = {int(key[1:]): value for key, value in stage_ops.items()}
+
+    async def get(self, task_id):
+        if task_id not in self.stage_ops:
+            return None
+        return SimpleNamespace(stage_ops=self.stage_ops[task_id])
+
+
+def in_flight(task_id: int, op: str, version: int = 3) -> Run:
+    """A build written with a move of its task, not marked real: cutting, as it has no session yet."""
+    return dataclasses.replace(
+        build(task_id, "cutting"),
+        id=op_document_id(task_id, version, op, "run"),
+        op=op,
+        task_version=version,
+        real=False,
+    )
+
+
+async def test_a_build_of_a_move_its_card_doesn_t_name_holds_no_branch():
+    runs = InMemoryRunRepository()
+    op = new_op_id()
+    await runs.save(in_flight(12, op))
+    await runs.save(
+        dataclasses.replace(built(12, "own"), status=RunStatus.FAILED, session_id=None)
+    )
+    rules = RunsTargetRules(runs, tasks=Cards(t12=()))
+
+    assert await rules.refusal(12) is None
+    assert await rules.refusals([12]) == {}
+    assert await rules.built(12) is None
+
+
+async def test_a_build_of_a_move_its_card_names_holds_the_branch_until_it_is_marked_real():
+    runs = InMemoryRunRepository()
+    op = new_op_id()
+    await runs.save(in_flight(12, op))
+    rules = RunsTargetRules(runs, tasks=Cards(t12=(stage_op(op, 3),)))
+
+    assert await rules.refusal(12) == BUILD_CUTTING
+    assert await rules.refusals([12, 13]) == {12: BUILD_CUTTING}
+
+
+async def test_without_the_cards_only_runs_marked_real_count():
+    runs = InMemoryRunRepository()
+    await runs.save(in_flight(12, new_op_id()))
+
+    assert await RunsTargetRules(runs).refusal(12) is None
