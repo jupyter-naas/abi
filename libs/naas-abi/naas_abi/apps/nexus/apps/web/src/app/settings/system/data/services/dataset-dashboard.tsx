@@ -18,6 +18,10 @@ import { DatasetsDashboard } from '@/components/datasets/datasets-dashboard';
 import { DatasetTablePage, type DatasetTableTab } from '@/components/datasets/dataset-table-page';
 import { createPlatformDatasetsApi, type DatasetsApi } from '@/components/datasets/datasets-api';
 import type { DatasetInfo } from '@/components/datasets/datasets-types';
+import { useHistoryTab } from '@/components/datasets/dataset-history';
+import { useFreshnessBadges } from '@/components/datasets/use-freshness-badges';
+import { useNamespaceJobs } from '@/components/datasets/use-namespace-jobs';
+import type { JobsApi } from '@/app/settings/system/orchestrations/jobs-api';
 import { SystemFrame, SystemRefresh } from '../../system-frame';
 import { ROOT_CRUMB, encodeLocation } from '../data-model';
 
@@ -36,16 +40,27 @@ export function tableQuery(namespace: string, table: string): string {
 /** One table of the warehouse: the shared table page, and the browser's door for changes. */
 export function PlatformDatasetTable({
   api: injected,
+  jobsApi,
   namespace,
   table,
   extraTabs,
 }: {
   api?: DatasetsApi;
+  /** The platform's jobs (freshness); by default `/api/admin/system/jobs`. */
+  jobsApi?: JobsApi | null;
   namespace: string;
   table: string;
   extraTabs?: DatasetTableTab[];
 }) {
   const api = useMemo(() => injected ?? createPlatformDatasetsApi(), [injected]);
+  // History, as in a workspace; the resources API has none (501), so no tab here.
+  const history = useHistoryTab(api, namespace, table);
+  const tabs = useMemo(
+    () => [...(history.tab ? [history.tab] : []), ...(extraTabs ?? [])],
+    [history.tab, extraTabs],
+  );
+  const stats = useMemo(() => (history.updatedAt ? { updatedAt: history.updatedAt } : undefined), [history.updatedAt]);
+  const { lineageFor } = useNamespaceJobs({ scope: 'platform', api: jobsApi });
   const router = useRouter();
   const pathname = usePathname();
   const [reloads, setReloads] = useState(0);
@@ -58,7 +73,9 @@ export function PlatformDatasetTable({
           api={api}
           namespace={namespace}
           name={table}
-          extraTabs={extraTabs}
+          extraTabs={tabs}
+          stats={stats}
+          scheduleIntervals={lineageFor(namespace).intervalsMs}
           onOpenDatasets={() => go('')}
           onOpenNamespace={(ns) => go(new URLSearchParams({ namespace: ns }).toString())}
           actions={
@@ -81,8 +98,11 @@ export function PlatformDatasetTable({
   );
 }
 
-export function PlatformDatasetsDashboard({ api: injected }: { api?: DatasetsApi }) {
+export function PlatformDatasetsDashboard({ api: injected, jobsApi }: { api?: DatasetsApi; jobsApi?: JobsApi | null }) {
   const api = useMemo(() => injected ?? createPlatformDatasetsApi(), [injected]);
+  // The platform's jobs, read once for the page: Fresh / Stale badges.
+  const { lineageFor } = useNamespaceJobs({ scope: 'platform', api: jobsApi });
+  const { namespaceBadges, tableBadges } = useFreshnessBadges(lineageFor);
   const router = useRouter();
   const pathname = usePathname();
   const params = useSearchParams();
@@ -124,6 +144,8 @@ export function PlatformDatasetsDashboard({ api: injected }: { api?: DatasetsApi
           namespace={namespace}
           onOpenNamespace={(ns) => go(new URLSearchParams({ namespace: ns }).toString())}
           onOpenTable={(table) => go(tableQuery(table.namespace, table.name))}
+          namespaceBadges={namespaceBadges}
+          tableBadges={tableBadges}
           actions={
             <>
               {namespace ? (

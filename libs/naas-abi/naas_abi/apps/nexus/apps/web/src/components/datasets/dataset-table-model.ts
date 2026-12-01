@@ -1,5 +1,5 @@
 /** The table page's figures and URL: its tab, its stats, its SQL and its grids. */
-import type { DatasetColumn, DatasetInfo, DatasetQueryResult } from './datasets-types';
+import type { DatasetColumn, DatasetInfo, DatasetQueryResult, DatasetSnapshot } from './datasets-types';
 
 /** The tabs the page always has. History (#1687) and Lineage (#1688) come as `extraTabs`. */
 export const CORE_TABS = ['data', 'schema', 'sql'] as const;
@@ -58,10 +58,19 @@ export function tableStats(described: DatasetInfo | null, listed: DatasetInfo | 
   };
 }
 
-const DATE = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+function safeFormat(options: Intl.DateTimeFormatOptions, timeZone: string | undefined): Intl.DateTimeFormat {
+  try {
+    return new Intl.DateTimeFormat('en-GB', { ...options, timeZone });
+  } catch {
+    return new Intl.DateTimeFormat('en-GB', options);
+  }
+}
 
-/** "just now", "5 min ago", "3 h ago", "2 d ago", then the date; "—" when unknown. */
-export function formatUpdated(iso: string | null | undefined, now: number = Date.now()): string {
+/**
+ * "just now", "5 min ago", "3 h ago", "2 d ago", then the date (in `timeZone`, the
+ * organization's: the browser's when undefined); "—" when unknown.
+ */
+export function formatUpdated(iso: string | null | undefined, now: number = Date.now(), timeZone?: string): string {
   if (!iso) return '—';
   const at = Date.parse(iso);
   if (Number.isNaN(at)) return '—';
@@ -72,7 +81,30 @@ export function formatUpdated(iso: string | null | undefined, now: number = Date
   if (hours < 24) return `${hours} h ago`;
   const days = Math.floor(hours / 24);
   if (days < 7) return `${days} d ago`;
-  return DATE.format(at);
+  return safeFormat({ day: 'numeric', month: 'short', year: 'numeric' }, timeZone).format(at);
+}
+
+/** "1 Dec 2026, 14:05" in `timeZone` (the organization's; the browser's when undefined); "" when unknown. */
+export function formatAbsolute(iso: string | null | undefined, timeZone?: string): string {
+  if (!iso) return '';
+  const at = Date.parse(iso);
+  if (Number.isNaN(at)) return '';
+  return safeFormat({ day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }, timeZone).format(at);
+}
+
+/** When the table last changed by its history (oldest first): the last snapshot's date, or null. */
+export function historyUpdatedAt(snapshots: readonly DatasetSnapshot[] | null | undefined): string | null {
+  return snapshots && snapshots.length > 0 ? snapshots[snapshots.length - 1].created_at || null : null;
+}
+
+export interface HistoryRow extends DatasetSnapshot {
+  /** The newest snapshot: the table as it is now. */
+  latest: boolean;
+}
+
+/** The History tab's rows: newest first, the newest marked latest. */
+export function historyRows(snapshots: readonly DatasetSnapshot[]): HistoryRow[] {
+  return [...snapshots].reverse().map((snapshot, i) => ({ ...snapshot, latest: i === 0 }));
 }
 
 /** A query result as the grid's columns (typed when the schema knows them) and row arrays. */

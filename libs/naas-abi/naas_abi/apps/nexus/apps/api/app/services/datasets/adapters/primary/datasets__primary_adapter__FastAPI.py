@@ -141,9 +141,15 @@ async def describe_dataset(
         "GetDataset", [(namespace, name)], user=current_user, workspace_id=workspace_id
     )
     try:
-        return _to_info(datasets_service.describe(name, namespace=namespace))
+        info = datasets_service.describe(name, namespace=namespace)
     except Exception as exc:
         raise _http_error(exc) from exc
+    # Its rows, best effort as in the list: a link to the table shows them at once.
+    try:
+        counts = await asyncio.to_thread(datasets_service.row_counts, [info])
+    except Exception:  # noqa: BLE001 - counts are a nicety
+        counts = {}
+    return _to_info(info, rows=counts.get((info.namespace, info.name)))
 
 
 @router.get(

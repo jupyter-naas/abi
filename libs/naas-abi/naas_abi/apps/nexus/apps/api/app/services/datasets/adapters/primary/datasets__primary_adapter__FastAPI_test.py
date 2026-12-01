@@ -333,3 +333,27 @@ def test_history_lists_snapshots_to_time_travel_to(tmp_path, team) -> None:
     ).json()
     assert queried["rows"][0]["total"] == 2.5
     assert client.get("/datasets/clockify/missing/history", params=params).status_code == 404
+
+
+def test_describe_counts_the_rows_of_the_table(tmp_path, team) -> None:
+    client = _client(tmp_path, "member")
+
+    described = client.get("/datasets/clockify/hours", params={"workspace_id": "ws-1"})
+
+    assert described.status_code == 200
+    assert described.json()["rows"] == 1
+
+
+def test_a_failing_count_leaves_describe_without_rows(tmp_path, team) -> None:
+    client = _client(tmp_path, "member")
+    service = client.app.dependency_overrides[get_datasets_service]()
+
+    def broken(_items):
+        raise RuntimeError("no counts")
+
+    service.row_counts = broken
+
+    described = client.get("/datasets/clockify/hours", params={"workspace_id": "ws-1"})
+
+    assert described.status_code == 200
+    assert described.json()["rows"] is None
