@@ -204,13 +204,14 @@ login, and `auth`, the callout responder's. There is no shared `abi` or `module`
   with its own `abi_sk_` key, and connects at `wss://<PUBLIC_API_HOST>/nats`. TLS ends at the
   edge proxy (Caddy in ABI's compose and the `abi deploy local` template), which sends `/nats`
   to the broker's `websocket` listener (`no_tls`, on the stack's network only, never published
-  on the host; `nats.conf` says why). NATS-native TLS (`websocket { tls { ... } }`) is an
+  on the host; `nats.conf` says why). `abi dev up` has no listener. NATS-native TLS (`websocket { tls { ... } }`) is an
   option for Kubernetes or bare installs, not a default. The `abi deploy dokploy` render has
   no listener. **The listener rule:** the callout reads `client_info.type` from the request;
   a `websocket` connection is admitted for a `machine/` account only, and every other key is
   refused there (logged with the account and the connection type, never the key), so a
   leaked module key is of no use from the internet. The client port (`nats`) admits every
-  service key, a machine's too. A machine gets the "Always" subjects only, and the warden
+  service key, a machine's too. A machine holds no policy at creation, so it gets only the "Always" subjects until a
+  policy grants more, and the warden
   ends its connections like any other on a revoked key. Behind the proxy, NATS does not read
   `X-Forwarded-For`: the callout and `CONNZ` see the proxy's address, not the machine's.
   Operators make and revoke machines with `abi iam machine create|list|revoke`.

@@ -763,3 +763,54 @@ def test_revoking_one_key_of_a_machine_keeps_the_others(cli, service):
     with pytest.raises(KeyRefusedError):
         service.authenticate_key(first)
     assert service.authenticate_key(second)
+
+
+def test_a_key_that_fails_to_revoke_stops_neither_the_others_nor_the_notice(
+    cli, service, monkeypatch
+):
+    first = key_in(cli("machine", "create", "laptop"))
+    second = key_in(cli("key", "create", "machine/laptop"))
+    broken = first.split("_")[2]
+    revoke = service.revoke_key
+
+    def flaky(principal_id, key_id):
+        if key_id == broken:
+            raise RuntimeError("the store is down")
+        return revoke(principal_id, key_id)
+
+    monkeypatch.setattr(service, "revoke_key", flaky)
+    result = cli("machine", "revoke", "laptop")
+
+    assert result.exit_code != 0
+    assert f"Not revoked: {broken}: the store is down" in result.output
+    # The other key is revoked, and the running engine is told.
+    assert result.notified
+    with pytest.raises(KeyRefusedError):
+        service.authenticate_key(second)
+    assert service.authenticate_key(first)
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "PUBLIC_API_HOST=api.example.com",
+        "export PUBLIC_API_HOST=api.example.com",
+        "PUBLIC_API_HOST=api.example.com # the API host",
+        'PUBLIC_API_HOST="api.example.com"',
+    ],
+)
+def test_the_machine_url_reads_the_api_host_from_env_file(tmp_path, monkeypatch, line):
+    from naas_abi_cli.cli.iam import broker_websocket_url
+
+    monkeypatch.delenv("PUBLIC_API_HOST", raising=False)
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / ".env").write_text(f"OTHER=1\n{line}\n", encoding="utf-8")
+    assert broker_websocket_url() == "wss://api.example.com/nats"
+
+
+def test_the_machine_url_without_an_api_host_names_it(tmp_path, monkeypatch):
+    from naas_abi_cli.cli.iam import broker_websocket_url
+
+    monkeypatch.delenv("PUBLIC_API_HOST", raising=False)
+    monkeypatch.chdir(tmp_path)
+    assert broker_websocket_url() == "wss://<PUBLIC_API_HOST>/nats"

@@ -144,9 +144,12 @@ export ABI_NATS_URL=wss://<api host>/nats
 `Transport` refuses a `ws://` or `wss://` URL at once without the extra, and
 names it. The server certificate is checked against the system's CAs;
 `SSL_CERT_FILE` names another CA file, or pass `tls=<ssl.SSLContext>` to
-`Transport` (and `run_module`). The listener admits `machine/` keys only, and
-a machine gets the broker's "Always" subjects only (IAM's self-service
-requests, its own inboxes); a module key is refused there. Machine keys expire
+`Transport` (and `run_module`). The stacks of `abi deploy local` and ABI's
+own `.deploy` serve the listener; `abi dev up` and `abi deploy dokploy` do
+not. The listener admits `machine/` keys only; a module key is refused there.
+A machine holds no policy at creation, so it gets only the broker's "Always"
+subjects (IAM's self-service requests, its own inboxes) until a policy grants
+more. Machine keys expire
 in 90 days by default. When a key is revoked (`abi iam machine revoke`), the
 engine ends the machine's connections within seconds and refuses its
 reconnects.

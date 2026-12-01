@@ -8,8 +8,9 @@
   it never holds a ``/`` and reads the same in a log, a subject or a URL.
   ``create_service_account`` refuses a ``machine/`` name that does not match.
 * Its keys expire in 90 days unless told otherwise, like ``ci/`` keys.
-* It holds no policy at creation: the broker gives it the "Always" subjects
-  only (``broker.py``), and no hosting subjects, since it is not a module.
+* It holds no policy at creation: the broker gives it only the "Always"
+  subjects (``broker.py``) until a policy grants more, and never hosting
+  subjects, since it is not a module.
 * The broker's WebSocket listener, the only way in from outside the host,
   admits machine accounts only (``engine/nats_auth_callout.py``); the client
   port admits every service key, a machine's too.

@@ -28,9 +28,11 @@ it drops its cache at once instead of within a minute.
 
 ``machine`` manages enrolled machines outside the host (a laptop, a devbox):
 the service account ``machine/<name>`` and its keys, which log in to the
-broker's WebSocket listener at ``wss://<PUBLIC_API_HOST>/nats``. ``create``
-prints the key once; ``revoke`` tells a running engine, which ends the
-machine's connections within seconds.
+broker's WebSocket listener at ``wss://<PUBLIC_API_HOST>/nats``. Only the
+stacks of ``abi deploy local`` and ABI's own ``.deploy`` serve that listener
+(``abi dev up`` and ``abi deploy dokploy`` do not). ``create`` prints the key
+once; ``revoke`` revokes every key it can, then tells a running engine, which
+ends the machine's connections within seconds.
 
 ``invite`` and ``group`` act through the engine's services, like
 ``abi chat``: the running engine when there is one, as its own account. They
@@ -427,16 +429,19 @@ def broker_websocket_url() -> str:
     (``PUBLIC_API_HOST``, from the environment or ``.env``)."""
     host = os.environ.get("PUBLIC_API_HOST")
     if not host and Path(".env").is_file():
-        for line in Path(".env").read_text(encoding="utf-8").splitlines():
-            name, sep, value = line.strip().partition("=")
-            if sep and name.strip() == "PUBLIC_API_HOST":
-                host = value.strip().strip("\"'")
+        from dotenv import dotenv_values
+
+        host = dotenv_values(".env").get("PUBLIC_API_HOST")
     return f"wss://{host or '<PUBLIC_API_HOST>'}/nats"
 
 
 @iam.group("machine")
 def machine() -> None:
-    """Enrolled machines (machine/<name>): their accounts and keys."""
+    """Enrolled machines (machine/<name>): their accounts and keys.
+
+    A machine connects at wss://<PUBLIC_API_HOST>/nats, the broker's WebSocket
+    listener. Only the stacks of `abi deploy local` and ABI's own .deploy serve
+    it; `abi dev up` and `abi deploy dokploy` do not."""
 
 
 @machine.command("create")
@@ -472,8 +477,9 @@ def machine_create(
         )
         click.echo(created.value)
         click.echo(
-            "Shown once: store it now, as ABI_SERVICE_KEY on the machine, with "
-            f"ABI_NATS_URL={broker_websocket_url()}",
+            "Shown once: store it now, as ABI_SERVICE_KEY on the machine. It "
+            f"connects at ABI_NATS_URL={broker_websocket_url()}, on a stack that "
+            "serves the broker's WebSocket listener (abi deploy local).",
             err=True,
         )
 
@@ -514,9 +520,11 @@ def machine_list(ctx: click.Context) -> None:
 def machine_revoke(ctx: click.Context, name: str, key_id: str | None) -> None:
     """Revoke KEY_ID of machine NAME, or every active key of it. A running
     engine ends the machine's connections within seconds and refuses its
-    reconnects."""
+    reconnects. A key that fails does not stop the others: every key that
+    can be revoked is, the engine is told, then the failures are reported."""
     account = _machine_name(name)
     now = datetime.now(UTC)
+    failed: list[str] = []
     with _iam(ctx, change=True) as service:
         record = service.find_service_account(account)
         if key_id is not None:
@@ -530,8 +538,15 @@ def machine_revoke(ctx: click.Context, name: str, key_id: str | None) -> None:
             if not targets:
                 click.echo(f"{account} has no active key", err=True)
         for target in targets:
-            revoked = service.revoke_key(record.id, target)
+            try:
+                revoked = service.revoke_key(record.id, target)
+            except Exception as exc:  # noqa: BLE001 - the others still go, then the notice
+                failed.append(f"{target}: {exc or type(exc).__name__}")
+                continue
             click.echo(f"{revoked.key_id}\trevoked {_when(revoked.revoked_at)}")
+    # After the change notice (sent when the block above ends).
+    if failed:
+        raise click.ClickException("Not revoked: " + "; ".join(failed))
 
 
 # -- module manifests -------------------------------------------------------------------

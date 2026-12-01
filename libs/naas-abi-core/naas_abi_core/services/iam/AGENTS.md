@@ -2255,8 +2255,8 @@ iam.broker_permissions(principal, key)  # records from authenticate_key; never c
     `engine (first-party module)`). Whatever else the module submits waits for
     review, and a version an operator rejected stays rejected.
 - **Machine accounts** are `machine/<name>` (`machines.py`; an owner is optional). They hold
-  no policy at creation, so the broker gives them the "Always" subjects only, and no hosting
-  subjects: a machine is not a module. Their keys expire in 90 days by default. The
+  no policy at creation, so the broker gives them only the "Always" subjects until a policy
+  grants more, and never hosting subjects: a machine is not a module. Their keys expire in 90 days by default. The
   broker's WebSocket listener, the only way in from outside the host, admits machine keys
   only; the client port admits every service key (the listener rule, engine `AGENTS.md`).
   Operators run `abi iam machine create|list|revoke`: `create` shows the key once,
