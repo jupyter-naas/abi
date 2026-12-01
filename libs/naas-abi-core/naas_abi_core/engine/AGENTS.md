@@ -199,6 +199,21 @@ login, and `auth`, the callout responder's. There is no shared `abi` or `module`
   user JWT signed by the account seed (`NATS_AUTH_CALLOUT_SEED`), valid until the key expires
   (no expiry for a key without one), **without response permissions**. Each request is
   answered on its own task, and each admission is recorded for the connection warden.
+- **Enrolled machines: the WebSocket listener.** A machine outside the host (an enrolled
+  laptop or devbox) runs as the service account `machine/<name>` (`services/iam/machines.py`)
+  with its own `abi_sk_` key, and connects at `wss://<PUBLIC_API_HOST>/nats`. TLS ends at the
+  edge proxy (Caddy in ABI's compose and the `abi deploy local` template), which sends `/nats`
+  to the broker's `websocket` listener (`no_tls`, on the stack's network only, never published
+  on the host; `nats.conf` says why). NATS-native TLS (`websocket { tls { ... } }`) is an
+  option for Kubernetes or bare installs, not a default. The `abi deploy dokploy` render has
+  no listener. **The listener rule:** the callout reads `client_info.type` from the request;
+  a `websocket` connection is admitted for a `machine/` account only, and every other key is
+  refused there (logged with the account and the connection type, never the key), so a
+  leaked module key is of no use from the internet. The client port (`nats`) admits every
+  service key, a machine's too. A machine gets the "Always" subjects only, and the warden
+  ends its connections like any other on a revoked key. Behind the proxy, NATS does not read
+  `X-Forwarded-For`: the callout and `CONNZ` see the proxy's address, not the machine's.
+  Operators make and revoke machines with `abi iam machine create|list|revoke`.
 - **Connections end on IAM changes** (`nats_connection_warden.py`, ADR
   `20261119_kick_connections_on_iam_change`). The engine logs in to the broker's system account
   as `sys`. After an IAM change (made in this process, or the store's revision moving, checked
@@ -343,6 +358,7 @@ lag policy by the callout user's life, which is why services enforce every chang
 uv run pytest libs/naas-abi-core/naas_abi_core/engine -q
 uv run pytest libs/naas-abi-core/naas_abi_core/engine/nats_auth_test.py libs/naas-abi-core/naas_abi_core/engine/nats_identity_test.py libs/naas-abi-core/naas_abi_core/engine/nats_credentials_test.py -q
 uv run pytest libs/naas-abi-core/naas_abi_core/engine/nats_auth_callout_test.py libs/naas-abi-core/naas_abi_core/engine/nats_auth_callout_integration_test.py -q
+uv run pytest libs/naas-abi-core/naas_abi_core/engine/nats_websocket_integration_test.py -q
 uv run pytest libs/naas-abi-core/naas_abi_core/engine/call_context_test.py libs/naas-abi-core/naas_abi_core/engine/call_context_integration_test.py -q
 ```
 
@@ -351,4 +367,6 @@ Tests that serve or call NATS endpoints use `nats_test_tokens.TEST_TOKENS` (`.ve
 `TEST_TOKENS.verifier`). Broker suites need `nats-server` on `PATH` and skip without it (`ABI_REQUIRE_NATS_SERVER=1`,
 set in CI, turns the skip into a failure). `call_context_integration_test.py` checks that every kernel service sees
 the same context in process, through the core client and over NATS; `nats_auth_callout_integration_test.py` runs real
-logins, renewals and revocations against a real broker.
+logins, renewals and revocations against a real broker; `nats_websocket_integration_test.py` runs a machine
+over a TLS WebSocket listener (a test certificate made in the test stands for the edge): admitted, confined to
+the "Always" subjects, ended within seconds when its key is revoked, and a module key refused there.

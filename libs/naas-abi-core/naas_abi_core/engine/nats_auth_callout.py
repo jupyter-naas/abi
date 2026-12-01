@@ -7,10 +7,17 @@ broker asks ``$SYS.REQ.USER.AUTH`` and this responder, logged in as ``auth``:
 
 1. checks the key and its principal (``IAMService.authenticate_key``: revoked,
    expired or suspended is refused at once);
-2. derives the subjects the account's policy allows (``broker_permissions``);
-3. answers with a user JWT signed by the account seed, valid until the key
+2. applies the listener rule: a connection the broker's WebSocket listener
+   took (``client_info.type`` ``websocket``: the way in from outside the host,
+   behind the TLS edge) is admitted for a machine account (``machine/<name>``,
+   ``services/iam/machines.py``) only. Every other key is refused there, so a
+   leaked module key is of no use from the internet. The client port
+   (``nats``) admits every service key, a machine's too. The refusal is logged
+   with the account and the connection type, never the key;
+3. derives the subjects the account's policy allows (``broker_permissions``);
+4. answers with a user JWT signed by the account seed, valid until the key
    expires, without response permissions (a module answers on ``_INBOX.>``);
-4. records the admission (``Admissions``): the engine's connection warden ends
+5. records the admission (``Admissions``): the engine's connection warden ends
    the connections a revoked key, a suspended account or a changed policy
    affects, and they log in again here (``nats_connection_warden.py``, ADR
    20261119_kick_connections_on_iam_change).
@@ -44,6 +51,7 @@ from naas_abi_core.engine.nats_nkeys import (
     decode_jwt,
     encode_jwt,
 )
+from naas_abi_core.services.iam import machines
 from naas_abi_core.services.iam.broker import BrokerPermissions
 from naas_abi_core.services.iam.IAMPorts import IAMError, KeyRefusedError
 from naas_abi_core.services.iam.IAMService import IAMService
@@ -53,6 +61,16 @@ AUTH_SUBJECT = "$SYS.REQ.USER.AUTH"
 KEY_USER = "sa"
 # NATS's global account: the one a broker without accounts puts every user in.
 ACCOUNT = "$G"
+# ``client_info.type`` of a connection the broker's WebSocket listener took.
+WEBSOCKET = "websocket"
+
+
+class ListenerRefusedError(KeyRefusedError):
+    """A valid key of an account the listener it came in on does not admit."""
+
+    def __init__(self, account: str, connection_type: str) -> None:
+        super().__init__()
+        self.account, self.connection_type = account, connection_type
 
 
 class AuthCallout:
@@ -119,10 +137,19 @@ class AuthCallout:
         client = claims.get("client_info") or {}
         permissions: BrokerPermissions | None = None
         try:
-            user_jwt, permissions, admitted = self._admit(user_nkey, options)
+            user_jwt, permissions, admitted = self._admit(
+                user_nkey, options, str(client.get("type") or "")
+            )
             body: dict[str, Any] = {"jwt": user_jwt}
             if self.admissions is not None and client.get("id") is not None:
                 self.admissions.admit(Connection(server, int(client["id"])), admitted)
+        except ListenerRefusedError as exc:
+            # The account and the listener only: never the key.
+            logger.info(
+                f"Auth callout: refused {exc.account!r} on a "
+                f"{exc.connection_type} connection: machine accounts only"
+            )
+            body = {"error": "not authorized"}
         except KeyRefusedError:
             logger.info(
                 f"Auth callout: refused a connection as {options.get('user')!r} "
@@ -152,11 +179,15 @@ class AuthCallout:
         return response, permissions
 
     def _admit(
-        self, user_nkey: str, options: dict[str, Any]
+        self, user_nkey: str, options: dict[str, Any], connection_type: str = ""
     ) -> tuple[str, BrokerPermissions, Admitted]:
         if options.get("user") != KEY_USER or not options.get("pass"):
             raise KeyRefusedError()
         principal, key = self.iam.authenticate_key(str(options["pass"]))
+        if connection_type == WEBSOCKET and not machines.is_machine_account(
+            principal.name
+        ):
+            raise ListenerRefusedError(principal.name or principal.id, connection_type)
         permissions = self.iam.broker_permissions(principal, key)
         # Until the key expires: the warden ends the connection on a change.
         expires = key.expires_at.timestamp() if key.expires_at is not None else None
