@@ -450,7 +450,8 @@ class DocumentTaskFileRepository:
                     UPLOADS,
                     upload_id,
                     Partition.project(stored.data["project"]),
-                    {**_own(stored.data), "commit": plan},
+                    # Touched now: the idle sweep leaves an upload alone while it commits.
+                    {**_own(stored.data), "commit": plan, "touched_at": now},
                     if_version=stored.version,
                 )
             except VersionConflict:

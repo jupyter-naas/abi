@@ -3,11 +3,13 @@ readers see of a family change stopped after each of its writes."""
 
 import asyncio
 import dataclasses
+import threading
 from datetime import UTC, datetime, timedelta
 from typing import cast
 
 import pytest
 
+from naas_abi_core.services.document.DocumentPort import DocumentStorageError
 from naas_abi_core.services.document.DocumentService import DocumentService
 from naas_abi_core.services.work.board.adapters.contracts.task_repository_contract import (
     TaskRepositoryContract,
@@ -446,3 +448,107 @@ async def test_a_committed_family_change_is_done_even_when_a_subtask_is_saved_be
     assert [t.title for t in saved] == ["Big job 2", "A2"]
     assert (await repository.get(a.id)).title == "A2"
     assert (await repository.of_agent(agent)).id == parent.id  # its reservation stays
+
+
+class ParentCommit:
+    """A document service where the write of a parent's card with a family op fails with no answer: `after` the
+    commit landed (a lost reply), or `before` it; or, with `hold`, waits in its thread until `release` is set."""
+
+    def __init__(self, documents, parent_id: int, when: str) -> None:
+        self._documents = documents
+        self._parent = str(parent_id)
+        self._when = when
+        self.entered, self.release = threading.Event(), threading.Event()
+
+    def __getattr__(self, name):
+        return getattr(self._documents, name)
+
+    def put(self, collection, document_id, data, if_version=None):
+        commit = (
+            collection == CARDS.name
+            and document_id == self._parent
+            and data.get("family_ops")
+        )
+        if not commit or self._when == "done":
+            return self._documents.put(
+                collection, document_id, data, if_version=if_version
+            )
+        if self._when == "before":
+            raise DocumentStorageError("the connection dropped")
+        if self._when == "hold":
+            self.entered.set()
+            self.release.wait(10)
+            self._when = "done"
+            return self._documents.put(
+                collection, document_id, data, if_version=if_version
+            )
+        stored = self._documents.put(
+            collection, document_id, data, if_version=if_version
+        )
+        raise DocumentStorageError(f"the reply of {stored.id} was lost")
+
+
+async def family_with_agent(work_store, when: str):
+    repository = DocumentTaskRepository(work_store)
+    parent, a, _ = await family(repository)
+    a = await repository.get(a.id)
+    assert a is not None
+    failing = ParentCommit(work_store.documents, parent.id, when)
+    writer = DocumentTaskRepository(WorkStore(cast(DocumentService, failing)))
+    change = [
+        dataclasses.replace(parent, agents=(AgentLink("s1"),)),
+        dataclasses.replace(a, title="A2"),
+    ]
+    return repository, parent, failing, writer, change
+
+
+async def test_a_family_change_committed_with_its_reply_lost_keeps_its_reservations(
+    work_store,
+):
+    repository, parent, _, writer, change = await family_with_agent(work_store, "after")
+
+    with pytest.raises(DocumentStorageError):
+        await writer.save_many(change)
+
+    assert AgentLink("s1") in (await repository.get(parent.id)).agents  # committed
+    assert (await repository.of_agent(AgentLink("s1"))).id == parent.id
+    with pytest.raises(InvalidTask, match="already works on task"):
+        await repository.add(7, "other", "", (), "ready", 9.0, T0, AgentLink("s1"))
+
+
+async def test_a_family_change_whose_caller_is_cancelled_during_its_commit_keeps_its_reservations(
+    work_store,
+):
+    repository, parent, failing, writer, change = await family_with_agent(
+        work_store, "hold"
+    )
+    saving = asyncio.ensure_future(writer.save_many(change))
+    while not failing.entered.is_set():
+        await asyncio.sleep(0.01)
+
+    saving.cancel()
+    await asyncio.sleep(
+        0.05
+    )  # the coroutine is cancelled; the write still runs in its thread
+    failing.release.set()
+    with pytest.raises(asyncio.CancelledError):
+        await saving
+
+    assert AgentLink("s1") in (await repository.get(parent.id)).agents
+    with pytest.raises(InvalidTask, match="already works on task"):
+        await repository.add(7, "other", "", (), "ready", 9.0, T0, AgentLink("s1"))
+
+
+async def test_a_family_change_that_failed_before_its_commit_frees_its_reservations(
+    work_store,
+):
+    repository, parent, _, writer, change = await family_with_agent(
+        work_store, "before"
+    )
+
+    with pytest.raises(DocumentStorageError):
+        await writer.save_many(change)
+
+    assert (await repository.get(parent.id)).agents == ()
+    other = await repository.add(7, "other", "", (), "ready", 9.0, T0, AgentLink("s1"))
+    assert (await repository.of_agent(AgentLink("s1"))).id == other.id

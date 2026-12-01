@@ -25,6 +25,7 @@ another writer, until `LEASE` has passed.
 
 from __future__ import annotations
 
+import asyncio
 import dataclasses
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
@@ -32,6 +33,7 @@ from typing import Any
 from uuid import uuid4
 
 from naas_abi_core.services.document.DocumentPort import (
+    DocumentStorageError,
     FieldSpec,
     UniqueViolation,
     Value,
@@ -859,7 +861,15 @@ class DocumentTaskRepository:
             commit = Put(
                 CARDS, str(parent_id), partition, commit_card, if_version=parent_version
             )
-            await self._store.write([*staging, commit])
+            writing = asyncio.ensure_future(self._store.write([*staging, commit]))
+            try:
+                await asyncio.shield(writing)
+            except asyncio.CancelledError:
+                # The write goes on in its thread: wait for its end before deciding what to undo.
+                await asyncio.wait({writing})
+                if not writing.cancelled():
+                    writing.exception()
+                raise
         except VersionConflict:
             await self._release(reserved)
             # Staged changes whose commit failed are orphans: readers ignore them, and the next writer drops them.
@@ -867,7 +877,11 @@ class DocumentTaskRepository:
                 f"#{parent_id}'s family changed since it was read: read it again."
             ) from None
         except BaseException:
-            await self._release(reserved)
+            # The write failed with no answer (a lost reply, a cancelled caller): its commit may have landed. Undo
+            # the reservations only when the parent's card shows the op did not commit; when that can't be read
+            # either, keep them: cards that never committed don't name the agents, so the lease frees them.
+            if await asyncio.shield(self._uncommitted(parent_id, family_op)):
+                await asyncio.shield(self._release(reserved))
             raise
         expected[parent_id] = parent_version + 1
         # Done for every reader: settle and clean, each on its own; the sweep takes what conflicts.
@@ -883,6 +897,15 @@ class DocumentTaskRepository:
         for task_id, agents in freed:
             await self._free(task_id, agents)
         return expected
+
+    async def _uncommitted(self, parent_id: int, family_op: str) -> bool:
+        """Whether the family op is known not to be on the parent's card: False when it is, or when the card can't
+        be read."""
+        try:
+            card = await self._store.get(CARDS, str(parent_id))
+        except DocumentStorageError:
+            return False
+        return card is not None and family_op not in card.data.get("family_ops", [])
 
     async def _settle(self, task_id: int, op: str) -> int:
         """Writes a committed family change into its card for good (or deletes a card it deleted): safe to repeat."""
