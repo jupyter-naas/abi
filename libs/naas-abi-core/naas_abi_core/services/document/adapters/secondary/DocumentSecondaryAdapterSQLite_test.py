@@ -268,6 +268,10 @@ class TestConnectionPool:
         with adapter.transaction(write=True) as second:
             pass
         assert first is second
+        # The first ensure_collection of an adapter queues the statistics of
+        # every index, which a background thread reads on its own connection.
+        adapter.ensure_collection("module", CollectionSpec(name="boot"))
+        assert adapter.wait_for_analyze(10)
         with patch.object(adapter, "_connect", side_effect=AssertionError("opened")):
             adapter.ensure_collection("module", CollectionSpec(name="records"))
             adapter.put("module", "records", "id", {}, None)
@@ -417,6 +421,7 @@ def test_an_eq_find_uses_the_field_equality_index_after_ensure_collection(tmp_pa
         restarted = DocumentSecondaryAdapterSQLite(str(tmp_path / "documents.sqlite"))
         try:
             restarted.ensure_collection("module", BOARD)
+            assert restarted.wait_for_analyze(30)
             assert all(
                 f"USING INDEX {_equality_index(restarted)}" in plan
                 for plan in _plans(restarted)
@@ -446,19 +451,14 @@ def test_writes_refresh_the_statistics_in_the_background(tmp_path, monkeypatch):
         adapter.ensure_collection("module", BOARD)
         monkeypatch.setattr(module, "ANALYZE_MIN_SECONDS", 0.0)
         monkeypatch.setattr(module, "ANALYZE_EVERY_WRITES", 1)
+        assert adapter.wait_for_analyze(30)
         _load_board(adapter)
-        import time
-
-        deadline = time.monotonic() + 10
-        while time.monotonic() < deadline:
-            with adapter.transaction() as connection:
-                stat = connection.execute(
-                    "SELECT stat FROM sqlite_stat1 WHERE idx = ?",
-                    (_equality_index(adapter),),
-                ).fetchone()
-            if stat is not None and stat[0].startswith("20000 "):
-                break
-            time.sleep(0.05)
+        assert adapter.wait_for_analyze(30)
+        with adapter.transaction() as connection:
+            stat = connection.execute(
+                "SELECT stat FROM sqlite_stat1 WHERE idx = ?",
+                (_equality_index(adapter),),
+            ).fetchone()
         assert stat is not None and stat[0] == "20000 1000"
         assert all(
             f"USING INDEX {_equality_index(adapter)}" in plan
@@ -546,5 +546,82 @@ def test_a_store_made_before_partitions_boots_with_its_indexes_and_documents(
             assert reader.execute("SELECT partition FROM abi_documents").fetchall() == [
                 ("",)
             ]
+    finally:
+        adapter.close()
+
+
+def test_statistics_never_hold_boot_or_writers_for_the_whole_table(
+    tmp_path, monkeypatch
+):
+    """ensure_collection only queues the work. A background thread runs one
+    ANALYZE per index, with a pause between two: a writer of another
+    connection, with a busy timeout far below the whole analysis, writes
+    while it runs."""
+    import time
+
+    from naas_abi_core.services.document.adapters.secondary import (
+        DocumentSecondaryAdapterSQLite as module,
+    )
+
+    path = str(tmp_path / "documents.sqlite")
+    loader = DocumentSecondaryAdapterSQLite(path)
+    loader.ensure_collection("module", BOARD)
+    loader.ensure_collection("module", CollectionSpec(name="notes"))
+    _load_board(loader)
+    assert loader.wait_for_analyze(30)
+    loader.close()
+    monkeypatch.setattr(module, "ANALYZE_STEP_PAUSE", 0.5)
+    adapter = DocumentSecondaryAdapterSQLite(path)
+    writer = DocumentSecondaryAdapterSQLite(path, timeout=0.2)
+    try:
+        started = time.monotonic()
+        adapter.ensure_collection("module", BOARD)  # a boot: refreshes every index
+        assert time.monotonic() - started < 0.5
+        assert not adapter.wait_for_analyze(0)  # still at work
+        for index in range(3):
+            writer.put("module", "notes", f"n{index}", {"n": index}, None)
+            time.sleep(0.3)
+        assert adapter.wait_for_analyze(30)
+        with adapter.transaction() as connection:
+            analyzed = {
+                row[0]
+                for row in connection.execute("SELECT idx FROM sqlite_stat1").fetchall()
+            }
+            indexes = {
+                row[0]
+                for row in connection.execute(
+                    "SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'abi_documents'"
+                ).fetchall()
+            }
+        assert indexes <= analyzed
+    finally:
+        writer.close()
+        adapter.close()
+
+
+def test_a_later_ensure_collection_analyzes_new_indexes_and_the_table_wide_ones(
+    tmp_path,
+):
+    adapter = DocumentSecondaryAdapterSQLite(str(tmp_path / "documents.sqlite"))
+    try:
+        adapter.ensure_collection("module", CollectionSpec(name="tasks"))
+        _load_board(adapter)
+        assert adapter.wait_for_analyze(30)
+        queued: list = []
+        analyze = adapter.analyze
+        adapter.analyze = lambda indexes=None, *, refresh=True: (  # type: ignore[method-assign]
+            queued.append((indexes, refresh)),
+            analyze(indexes, refresh=refresh),
+        )
+        adapter.ensure_collection("module", BOARD)
+        assert queued == [
+            ([name for name, _ in adapter.index_statements("module", BOARD)], False),
+            (["sqlite_autoindex_abi_documents_1", "abi_documents_partition"], True),
+        ]
+        assert adapter.wait_for_analyze(30)
+        assert all(
+            f"USING INDEX {_equality_index(adapter)}" in plan
+            for plan in _plans(adapter)
+        ), _plans(adapter)
     finally:
         adapter.close()
