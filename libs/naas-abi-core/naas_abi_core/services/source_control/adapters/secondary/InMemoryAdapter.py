@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import secrets
 from collections.abc import Sequence
+from datetime import UTC, datetime, timedelta
 
 from naas_abi_core.services.source_control.SourceControlPorts import (
     PROPOSAL_MERGED,
@@ -17,16 +19,19 @@ from naas_abi_core.services.source_control.SourceControlPorts import (
     Commit,
     ContentEntry,
     Diff,
+    DiffFile,
     FileContent,
     FileWrite,
     ISourceControlAdapter,
     MergeBlockedError,
     MergeResult,
     Proposal,
+    ProposalHeadChangedError,
     ProposalNotFoundError,
     Repo,
     RepoExistsError,
     RepoNotFoundError,
+    RepoToken,
     Review,
     SourceControlError,
     WorkflowRun,
@@ -48,6 +53,11 @@ class InMemoryAdapter(ISourceControlAdapter):
     Fully functional for unit-testing the domain and for driving the prototype
     frontend without a live Forgejo/Gitea. Repositories, branches, proposals,
     comments, reviews and branch protection all live in memory.
+
+    Files are one flat store for each repository (a read does not depend on
+    its ref). Commits form a graph (each records its parents and the paths it
+    changed), so diffs, a proposal's commits, its head and a merge follow the
+    branches. Repository tokens are random fakes, recorded until revoked.
     """
 
     def __init__(self) -> None:
@@ -55,6 +65,7 @@ class InMemoryAdapter(ISourceControlAdapter):
         self._owners: dict[str, str] = {}  # username -> external id
         self._forge_users: dict[str, str] = {}  # external id -> username
         self._repos: dict[str, dict] = {}  # repo_id -> record
+        self._repo_tokens: dict[str, dict] = {}  # token -> repo_id, permission, end
         self._counter = 0
 
     def _next_id(self, prefix: str) -> str:
@@ -70,6 +81,100 @@ class InMemoryAdapter(ISourceControlAdapter):
         if repo_id not in self._repos:
             raise RepoNotFoundError(repo_id)
         return self._repos[repo_id]
+
+    # -- commit graph -------------------------------------------------------
+
+    def _new_commit(
+        self,
+        repo: dict,
+        *,
+        parents: tuple[str, ...],
+        changes: dict[str, str],
+        message: str,
+        author: str,
+    ) -> Commit:
+        """Record a commit: its parents and the paths it changed (path ->
+        added | modified | removed)."""
+        sha = self._next_sha()
+        commit = Commit(sha=sha, message=message.split("\n", 1)[0], author=author)
+        repo.setdefault("graph", {})[sha] = {
+            "parents": parents,
+            "changes": dict(changes),
+            "commit": commit,
+        }
+        return commit
+
+    @staticmethod
+    def _resolve(repo: dict, ref: str | None) -> str | None:
+        """The commit a branch name or a commit id names, or None."""
+        if not ref:
+            return None
+        if ref in repo["branches"]:
+            return repo["branches"][ref]["commit_sha"]
+        if ref in repo.get("graph", {}):
+            return ref
+        return None
+
+    @staticmethod
+    def _ancestors(repo: dict, sha: str | None) -> set[str]:
+        graph = repo.get("graph", {})
+        seen: set[str] = set()
+        todo = [sha] if sha else []
+        while todo:
+            current = todo.pop()
+            if current in seen or current not in graph:
+                continue
+            seen.add(current)
+            todo.extend(graph[current]["parents"])
+        return seen
+
+    def _between(self, repo: dict, base: str | None, head: str | None) -> list[str]:
+        """The commits of ``head`` that ``base`` does not have, oldest first
+        (a commit id is its counter, so its number is its age)."""
+        new = self._ancestors(repo, head) - self._ancestors(repo, base)
+        return sorted(new, key=lambda sha: int(sha, 16))
+
+    def _changes(self, repo: dict, base: str | None, head: str | None) -> Diff:
+        changes: dict[str, str] = {}
+        for sha in self._between(repo, base, head):
+            for path, status in repo["graph"][sha]["changes"].items():
+                before = changes.get(path)
+                if before == "added" and status == "removed":
+                    del changes[path]
+                elif before == "added":
+                    continue
+                elif before == "removed" and status != "removed":
+                    changes[path] = "modified"
+                else:
+                    changes[path] = status
+        return Diff(
+            files=tuple(
+                DiffFile(path=path, status=status, additions=0, deletions=0)
+                for path, status in sorted(changes.items())
+            )
+        )
+
+    def _write_commit(
+        self,
+        repo: dict,
+        branch: str,
+        changes: dict[str, str],
+        message: str,
+        author_name: str | None,
+    ) -> Commit:
+        """A commit of ``changes`` on ``branch`` (none: no branch moves)."""
+        head = repo["branches"].get(branch, {}).get("commit_sha")
+        commit = self._new_commit(
+            repo,
+            parents=(head,) if head else (),
+            changes=changes,
+            message=message,
+            author=author_name or "in-memory",
+        )
+        if branch in repo["branches"]:
+            repo["branches"][branch]["commit_sha"] = commit.sha
+        repo.setdefault("commits", []).insert(0, {"ref": branch, "commit": commit})
+        return commit
 
     def _proposal(self, repo_id: str, number: int) -> dict:
         repo = self._repo(repo_id)
@@ -107,11 +212,17 @@ class InMemoryAdapter(ISourceControlAdapter):
     ) -> Repo:
         repo_id = f"{owner}/{name}"
         if repo_id not in self._repos:
-            branches = (
-                {"main": {"name": "main", "commit_sha": self._next_sha()}}
-                if auto_init
-                else {}
-            )
+            graph: dict[str, dict] = {}
+            branches: dict[str, dict] = {}
+            if auto_init:
+                initial = self._new_commit(
+                    {"graph": graph},
+                    parents=(),
+                    changes={"README.md": "added"},
+                    message="Initial commit",
+                    author="in-memory",
+                )
+                branches["main"] = {"name": "main", "commit_sha": initial.sha}
             self._repos[repo_id] = {
                 "id": self._next_id("repo"),
                 "owner": owner,
@@ -123,6 +234,7 @@ class InMemoryAdapter(ISourceControlAdapter):
                 "private": private,
                 "empty": not auto_init,
                 "files": {"README.md": f"# {name}\n"} if auto_init else {},
+                "graph": graph,
             }
         return self._to_repo(self._repos[repo_id])
 
@@ -189,20 +301,11 @@ class InMemoryAdapter(ISourceControlAdapter):
         repo = self._repo(repo_id)
         if branch and branch not in repo["branches"]:
             raise BranchNotFoundError(f"{repo_id}@{branch}")
-        repo.setdefault("files", {})[path] = content
+        store = repo.setdefault("files", {})
+        status = "modified" if path in store else "added"
+        store[path] = content
         repo["empty"] = False
-        sha = self._next_sha()
-        if branch in repo["branches"]:
-            repo["branches"][branch]["commit_sha"] = sha
-        commits = repo.setdefault("commits", [])
-        commit = Commit(
-            sha=sha,
-            message=message.split("\n", 1)[0],
-            author=author_name or "in-memory",
-            date=None,
-        )
-        commits.insert(0, {"ref": branch, "commit": commit})
-        return commit
+        return self._write_commit(repo, branch, {path: status}, message, author_name)
 
     def upsert_files(
         self,
@@ -221,24 +324,16 @@ class InMemoryAdapter(ISourceControlAdapter):
         if branch and branch not in repo["branches"]:
             raise BranchNotFoundError(f"{repo_id}@{branch}")
         store = repo.setdefault("files", {})
+        changes: dict[str, str] = {}
         for item in writes:
             if item.delete:
-                store.pop(item.path, None)
+                if store.pop(item.path, None) is not None:
+                    changes[item.path] = "removed"
             else:
+                changes[item.path] = "modified" if item.path in store else "added"
                 store[item.path] = item.content
         repo["empty"] = False
-        sha = self._next_sha()
-        if branch in repo["branches"]:
-            repo["branches"][branch]["commit_sha"] = sha
-        commits = repo.setdefault("commits", [])
-        commit = Commit(
-            sha=sha,
-            message=message.split("\n", 1)[0],
-            author=author_name or "in-memory",
-            date=None,
-        )
-        commits.insert(0, {"ref": branch, "commit": commit})
-        return commit
+        return self._write_commit(repo, branch, changes, message, author_name)
 
     def list_commits(
         self, *, repo_id: str, ref: str | None = None, limit: int = 20
@@ -297,7 +392,9 @@ class InMemoryAdapter(ISourceControlAdapter):
         repo = self._repo(repo_id)
         if name in repo["branches"]:
             raise BranchNameConflictError(f"branch '{name}' already exists")
-        sha = self._next_sha()
+        # From the commit ``from_ref`` names; one it does not know gives the
+        # branch a commit of its own, as before the commit graph.
+        sha = self._resolve(repo, from_ref) or self._next_sha()
         repo["branches"][name] = {"name": name, "commit_sha": sha}
         return Branch(name=name, commit_sha=sha, protected=name in repo["protection"])
 
@@ -308,8 +405,11 @@ class InMemoryAdapter(ISourceControlAdapter):
         del repo["branches"][name]
 
     def get_diff(self, *, repo_id: str, base: str, head: str) -> Diff:
-        self._repo(repo_id)
-        return Diff(files=())
+        repo = self._repo(repo_id)
+        base_sha, head_sha = self._resolve(repo, base), self._resolve(repo, head)
+        if base_sha is None or head_sha is None:
+            return Diff(files=())
+        return self._changes(repo, base_sha, head_sha)
 
     def create_proposal(
         self,
@@ -335,9 +435,23 @@ class InMemoryAdapter(ISourceControlAdapter):
             "comments": [],
             "reviews": [],
             "merge_sha": None,
+            # Kept when the proposal merges: its head and its target then.
+            "head_sha": None,
+            "base_sha": None,
         }
         repo["proposals"].append(record)
         return self._to_proposal(repo_id, record)
+
+    def _heads(self, repo_id: str, record: dict) -> tuple[str | None, str | None]:
+        """The proposal's (target, head) commits: the branches' while it is
+        open, the ones it merged when it is merged."""
+        if record["state"] != PROPOSAL_OPEN:
+            return record["base_sha"], record["head_sha"]
+        repo = self._repo(repo_id)
+        return (
+            self._resolve(repo, record["target_branch"]),
+            self._resolve(repo, record["source_branch"]),
+        )
 
     def _to_proposal(self, repo_id: str, record: dict) -> Proposal:
         approvals = sum(
@@ -355,6 +469,7 @@ class InMemoryAdapter(ISourceControlAdapter):
             mergeable=record["state"] == PROPOSAL_OPEN,
             approvals=approvals,
             html_url=f"https://forge.local/{repo_id}/pulls/{record['number']}",
+            head_sha=self._heads(repo_id, record)[1],
         )
 
     def list_proposals(self, *, repo_id: str, state: str = "open") -> list[Proposal]:
@@ -369,12 +484,19 @@ class InMemoryAdapter(ISourceControlAdapter):
         return self._to_proposal(repo_id, self._proposal(repo_id, number))
 
     def get_proposal_diff(self, *, repo_id: str, number: int) -> Diff:
-        self._proposal(repo_id, number)
-        return Diff(files=())
+        record = self._proposal(repo_id, number)
+        base, head = self._heads(repo_id, record)
+        if head is None:
+            return Diff(files=())
+        return self._changes(self._repo(repo_id), base, head)
 
     def list_proposal_commits(self, *, repo_id: str, number: int) -> list[Commit]:
-        self._proposal(repo_id, number)
-        return []
+        record = self._proposal(repo_id, number)
+        base, head = self._heads(repo_id, record)
+        if head is None:
+            return []
+        repo = self._repo(repo_id)
+        return [repo["graph"][sha]["commit"] for sha in self._between(repo, base, head)]
 
     def list_workflow_runs(self, *, repo_id: str, limit: int = 20) -> list[WorkflowRun]:
         self._repo(repo_id)
@@ -478,9 +600,21 @@ class InMemoryAdapter(ISourceControlAdapter):
             "required_checks": list(required_checks),
         }
 
-    def merge(self, *, repo_id: str, number: int, method: str = "merge") -> MergeResult:
+    def merge(
+        self,
+        *,
+        repo_id: str,
+        number: int,
+        method: str = "merge",
+        head_sha: str | None = None,
+    ) -> MergeResult:
         repo = self._repo(repo_id)
         record = self._proposal(repo_id, number)
+        base, head = self._heads(repo_id, record)
+        if head_sha is not None and head_sha != head:
+            raise ProposalHeadChangedError(
+                f"{repo_id}#{number}: the head is not {head_sha}"
+            )
         protection = repo["protection"].get(record["target_branch"])
         if protection is not None:
             required = protection["required_approvals"]
@@ -491,10 +625,58 @@ class InMemoryAdapter(ISourceControlAdapter):
                 raise MergeBlockedError(
                     f"merge blocked: {approvals}/{required} required approvals"
                 )
-        sha = self._next_sha()
+        target = record["target_branch"]
+        if head is not None and target in repo["branches"]:
+            merged = self._new_commit(
+                repo,
+                parents=tuple(sha for sha in (base, head) if sha),
+                changes={},
+                message=f"Merge #{number}",
+                author="in-memory",
+            )
+            repo["branches"][target]["commit_sha"] = merged.sha
+            repo.setdefault("commits", []).insert(0, {"ref": target, "commit": merged})
+            sha = merged.sha
+        else:
+            sha = self._next_sha()
         record["state"] = PROPOSAL_MERGED
         record["merge_sha"] = sha
+        record["base_sha"], record["head_sha"] = base, head
         return MergeResult(merged=True, sha=sha, message="merged")
 
     def mint_git_token(self, *, user_id: str, external_id: str | None = None) -> str:
         return self._next_id("git-token")
+
+    def mint_repo_token(
+        self, *, repo_id: str, permission: str = "write", ttl_seconds: int = 3600
+    ) -> RepoToken:
+        self._repo(repo_id)
+        token = f"in-memory-{secrets.token_urlsafe(24)}"
+        end = datetime.now(UTC) + timedelta(seconds=ttl_seconds)
+        expires_at = end.isoformat(timespec="seconds").replace("+00:00", "Z")
+        self._repo_tokens[token] = {
+            "repo_id": repo_id,
+            "permission": permission,
+            "expires_at": expires_at,
+        }
+        return RepoToken(
+            token=token,
+            username="in-memory",
+            expires_at=expires_at,
+            permission=permission,
+        )
+
+    def revoke_repo_token(self, *, repo_id: str, token: str) -> None:
+        self._repo(repo_id)
+        record = self._repo_tokens.get(token)
+        if record is not None and record["repo_id"] == repo_id:
+            del self._repo_tokens[token]
+
+    def repo_token_active(self, *, repo_id: str, token: str) -> bool:
+        """Whether ``token`` was minted for ``repo_id`` and is not revoked or
+        expired (for tests; not part of the port)."""
+        record = self._repo_tokens.get(token)
+        if record is None or record["repo_id"] != repo_id:
+            return False
+        end = datetime.fromisoformat(record["expires_at"])
+        return datetime.now(UTC) < end

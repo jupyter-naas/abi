@@ -156,7 +156,7 @@ class Check(_message.Message):
     def __init__(self, name: _Optional[str] = ..., status: _Optional[str] = ..., conclusion: _Optional[str] = ...) -> None: ...
 
 class Proposal(_message.Message):
-    __slots__ = ("id", "number", "title", "body", "state", "source_branch", "target_branch", "author", "mergeable", "approvals", "html_url")
+    __slots__ = ("id", "number", "title", "body", "state", "source_branch", "target_branch", "author", "mergeable", "approvals", "html_url", "head_sha")
     ID_FIELD_NUMBER: _ClassVar[int]
     NUMBER_FIELD_NUMBER: _ClassVar[int]
     TITLE_FIELD_NUMBER: _ClassVar[int]
@@ -168,6 +168,7 @@ class Proposal(_message.Message):
     MERGEABLE_FIELD_NUMBER: _ClassVar[int]
     APPROVALS_FIELD_NUMBER: _ClassVar[int]
     HTML_URL_FIELD_NUMBER: _ClassVar[int]
+    HEAD_SHA_FIELD_NUMBER: _ClassVar[int]
     id: str
     number: int
     title: str
@@ -179,7 +180,8 @@ class Proposal(_message.Message):
     mergeable: bool
     approvals: int
     html_url: str
-    def __init__(self, id: _Optional[str] = ..., number: _Optional[int] = ..., title: _Optional[str] = ..., body: _Optional[str] = ..., state: _Optional[str] = ..., source_branch: _Optional[str] = ..., target_branch: _Optional[str] = ..., author: _Optional[str] = ..., mergeable: bool = ..., approvals: _Optional[int] = ..., html_url: _Optional[str] = ...) -> None: ...
+    head_sha: str
+    def __init__(self, id: _Optional[str] = ..., number: _Optional[int] = ..., title: _Optional[str] = ..., body: _Optional[str] = ..., state: _Optional[str] = ..., source_branch: _Optional[str] = ..., target_branch: _Optional[str] = ..., author: _Optional[str] = ..., mergeable: bool = ..., approvals: _Optional[int] = ..., html_url: _Optional[str] = ..., head_sha: _Optional[str] = ...) -> None: ...
 
 class WorkflowRun(_message.Message):
     __slots__ = ("id", "name", "workflow_id", "display_title", "run_number", "event", "status", "head_branch", "head_sha", "url", "created_at", "run_started_at", "updated_at")
@@ -220,6 +222,18 @@ class MergeResult(_message.Message):
     sha: str
     message: str
     def __init__(self, merged: bool = ..., sha: _Optional[str] = ..., message: _Optional[str] = ...) -> None: ...
+
+class RepoToken(_message.Message):
+    __slots__ = ("token", "username", "expires_at", "permission")
+    TOKEN_FIELD_NUMBER: _ClassVar[int]
+    USERNAME_FIELD_NUMBER: _ClassVar[int]
+    EXPIRES_AT_FIELD_NUMBER: _ClassVar[int]
+    PERMISSION_FIELD_NUMBER: _ClassVar[int]
+    token: str
+    username: str
+    expires_at: str
+    permission: str
+    def __init__(self, token: _Optional[str] = ..., username: _Optional[str] = ..., expires_at: _Optional[str] = ..., permission: _Optional[str] = ...) -> None: ...
 
 class Repos(_message.Message):
     __slots__ = ("repos",)
@@ -792,16 +806,18 @@ class SetBranchProtectionResponse(_message.Message):
     def __init__(self, error: _Optional[_Union[_common_pb2.CallError, _Mapping]] = ...) -> None: ...
 
 class MergeRequest(_message.Message):
-    __slots__ = ("context", "repo_id", "number", "method")
+    __slots__ = ("context", "repo_id", "number", "method", "head_sha")
     CONTEXT_FIELD_NUMBER: _ClassVar[int]
     REPO_ID_FIELD_NUMBER: _ClassVar[int]
     NUMBER_FIELD_NUMBER: _ClassVar[int]
     METHOD_FIELD_NUMBER: _ClassVar[int]
+    HEAD_SHA_FIELD_NUMBER: _ClassVar[int]
     context: _common_pb2.CallContext
     repo_id: str
     number: int
     method: str
-    def __init__(self, context: _Optional[_Union[_common_pb2.CallContext, _Mapping]] = ..., repo_id: _Optional[str] = ..., number: _Optional[int] = ..., method: _Optional[str] = ...) -> None: ...
+    head_sha: str
+    def __init__(self, context: _Optional[_Union[_common_pb2.CallContext, _Mapping]] = ..., repo_id: _Optional[str] = ..., number: _Optional[int] = ..., method: _Optional[str] = ..., head_sha: _Optional[str] = ...) -> None: ...
 
 class MergeResponse(_message.Message):
     __slots__ = ("merge_result", "error")
@@ -844,3 +860,39 @@ class MintGitTokenResponse(_message.Message):
     token: str
     error: _common_pb2.CallError
     def __init__(self, token: _Optional[str] = ..., error: _Optional[_Union[_common_pb2.CallError, _Mapping]] = ...) -> None: ...
+
+class MintRepoTokenRequest(_message.Message):
+    __slots__ = ("context", "repo_id", "permission", "ttl_seconds")
+    CONTEXT_FIELD_NUMBER: _ClassVar[int]
+    REPO_ID_FIELD_NUMBER: _ClassVar[int]
+    PERMISSION_FIELD_NUMBER: _ClassVar[int]
+    TTL_SECONDS_FIELD_NUMBER: _ClassVar[int]
+    context: _common_pb2.CallContext
+    repo_id: str
+    permission: str
+    ttl_seconds: int
+    def __init__(self, context: _Optional[_Union[_common_pb2.CallContext, _Mapping]] = ..., repo_id: _Optional[str] = ..., permission: _Optional[str] = ..., ttl_seconds: _Optional[int] = ...) -> None: ...
+
+class MintRepoTokenResponse(_message.Message):
+    __slots__ = ("repo_token", "error")
+    REPO_TOKEN_FIELD_NUMBER: _ClassVar[int]
+    ERROR_FIELD_NUMBER: _ClassVar[int]
+    repo_token: RepoToken
+    error: _common_pb2.CallError
+    def __init__(self, repo_token: _Optional[_Union[RepoToken, _Mapping]] = ..., error: _Optional[_Union[_common_pb2.CallError, _Mapping]] = ...) -> None: ...
+
+class RevokeRepoTokenRequest(_message.Message):
+    __slots__ = ("context", "repo_id", "token")
+    CONTEXT_FIELD_NUMBER: _ClassVar[int]
+    REPO_ID_FIELD_NUMBER: _ClassVar[int]
+    TOKEN_FIELD_NUMBER: _ClassVar[int]
+    context: _common_pb2.CallContext
+    repo_id: str
+    token: str
+    def __init__(self, context: _Optional[_Union[_common_pb2.CallContext, _Mapping]] = ..., repo_id: _Optional[str] = ..., token: _Optional[str] = ...) -> None: ...
+
+class RevokeRepoTokenResponse(_message.Message):
+    __slots__ = ("error",)
+    ERROR_FIELD_NUMBER: _ClassVar[int]
+    error: _common_pb2.CallError
+    def __init__(self, error: _Optional[_Union[_common_pb2.CallError, _Mapping]] = ...) -> None: ...

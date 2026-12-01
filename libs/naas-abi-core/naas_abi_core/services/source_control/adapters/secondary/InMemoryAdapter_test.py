@@ -25,6 +25,15 @@ class TestInMemoryAdapter(GenericSourceControlSecondaryAdapterTest):
     def adapter_class(self):
         return InMemoryAdapter
 
+    @pytest.fixture
+    def adapter(self):
+        return InMemoryAdapter()
+
+    @pytest.fixture
+    def scratch_repo(self, adapter):
+        repo = adapter.ensure_repo(owner="landing", name="scratch")
+        return f"{repo.owner}/{repo.name}"
+
 
 def _repo(adapter: InMemoryAdapter) -> str:
     repo = adapter.ensure_repo(owner="alice", name="proj")

@@ -107,6 +107,18 @@ def test_raise_for_error_maps_merge_blocked():
         _raise_for_error(common_pb2.CallError(code="MERGE_BLOCKED", message="x"))
 
 
+def test_raise_for_error_maps_proposal_head_changed():
+    from naas_abi_core.services.source_control.SourceControlPorts import (
+        ProposalHeadChangedError,
+    )
+
+    with pytest.raises(ProposalHeadChangedError) as caught:
+        _raise_for_error(
+            common_pb2.CallError(code="PROPOSAL_HEAD_CHANGED", message="x", status=409)
+        )
+    assert caught.value.status == 409
+
+
 def test_raise_for_error_maps_access_denied():
     with pytest.raises(AccessDeniedError):
         _raise_for_error(common_pb2.CallError(code="ACCESS_DENIED", message="x"))
@@ -293,6 +305,15 @@ class TestSourceControlSecondaryAdapterNATSClient(
         yield client
         client.close()
         server.stop()
+
+    @pytest.fixture
+    def adapter(self, client):
+        return client
+
+    @pytest.fixture
+    def scratch_repo(self, client):
+        repo = client.ensure_repo(owner="landing", name="scratch")
+        return f"{repo.owner}/{repo.name}"
 
     def test_ensure_repo_and_list_repos_round_trip(self, client):
         repo = client.ensure_repo(owner="alice", name="proj")

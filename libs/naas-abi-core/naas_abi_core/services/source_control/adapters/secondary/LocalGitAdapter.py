@@ -3,7 +3,8 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
 from pathlib import Path
 from typing import NoReturn
 
@@ -22,6 +23,7 @@ from naas_abi_core.services.source_control.SourceControlPorts import (
     Commit,
     ContentEntry,
     Diff,
+    DiffFile,
     FileContent,
     FileWrite,
     ISourceControlAdapter,
@@ -30,11 +32,15 @@ from naas_abi_core.services.source_control.SourceControlPorts import (
     Repo,
     RepoExistsError,
     RepoNotFoundError,
+    RepoToken,
     Review,
     SourceControlError,
     ValidationError,
     WorkflowRun,
 )
+
+# git's status letters (diff --name-status) -> the port's file status.
+_DIFF_STATUS = {"A": "added", "D": "removed", "M": "modified", "T": "modified"}
 
 # Every git call runs with the repository's hooks and fsmonitor turned off:
 # what a repository's files or config say never runs as the engine.
@@ -165,6 +171,24 @@ class LocalGitAdapter(ISourceControlAdapter):
         self._run(
             "checkout", "--end-of-options", self._ref(branch), "--", cwd=repo_path, env=env
         )
+
+    @contextmanager
+    def _on_branch(
+        self, repo_path: Path, branch: str, env: dict[str, str]
+    ) -> Iterator[None]:
+        """Check ``branch`` out for a write, then put HEAD back where it was:
+        HEAD is the repository's default branch (``Repo.default_branch``, a
+        read with no ref), and a branch checked out cannot be deleted."""
+        try:
+            previous = self._run(
+                "symbolic-ref", "--quiet", "--short", "HEAD", cwd=repo_path
+            )
+        except SourceControlError:
+            previous = ""  # a detached HEAD stays where the write leaves it
+        self._checkout(repo_path, branch, env)
+        yield
+        if previous and previous != branch:
+            self._checkout(repo_path, previous, env)
 
     def _unsupported(self, feature: str) -> NoReturn:
         raise NotImplementedError(f"{feature} is not supported by the local_git adapter")
@@ -335,17 +359,17 @@ class LocalGitAdapter(ISourceControlAdapter):
             raise RepoNotFoundError(repo_id)
         env = _git_env(author_name or "abi", author_email or "abi@local")
         self._rel(path)  # refused before the working tree changes
-        self._checkout(repo_path, branch, env)
-        # Checked again on the branch's own tree, whose links may differ.
-        rel, target = self._target(repo_path, path)
-        target.parent.mkdir(parents=True, exist_ok=True)
-        if isinstance(content, bytes):
-            target.write_bytes(content)
-        else:
-            target.write_text(content, encoding="utf-8")
-        self._run("add", "--", rel, cwd=repo_path, env=env)
-        self._run("commit", "-m", message, cwd=repo_path, env=env)
-        sha = self._run("rev-parse", "HEAD", cwd=repo_path, env=env)
+        with self._on_branch(repo_path, branch, env):
+            # Checked again on the branch's own tree, whose links may differ.
+            rel, target = self._target(repo_path, path)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            if isinstance(content, bytes):
+                target.write_bytes(content)
+            else:
+                target.write_text(content, encoding="utf-8")
+            self._run("add", "--", rel, cwd=repo_path, env=env)
+            self._run("commit", "-m", message, cwd=repo_path, env=env)
+            sha = self._run("rev-parse", "HEAD", cwd=repo_path, env=env)
         return Commit(sha=sha, message=message, author=author_name or "abi")
 
     def upsert_files(
@@ -367,27 +391,27 @@ class LocalGitAdapter(ISourceControlAdapter):
         env = _git_env(author_name or "abi", author_email or "abi@local")
         for item in writes:
             self._rel(item.path)  # refused before the working tree changes
-        self._checkout(repo_path, branch, env)
-        added: list[str] = []
-        removed: list[str] = []
-        for item in writes:
-            rel, target = self._target(repo_path, item.path)
-            if item.delete:
-                if target.is_file():
-                    removed.append(rel)
-                continue
-            target.parent.mkdir(parents=True, exist_ok=True)
-            if isinstance(item.content, bytes):
-                target.write_bytes(item.content)
-            else:
-                target.write_text(item.content, encoding="utf-8")
-            added.append(rel)
-        if removed:
-            self._run("rm", "-q", "--", *removed, cwd=repo_path, env=env)
-        if added:
-            self._run("add", "--", *added, cwd=repo_path, env=env)
-        self._run("commit", "-m", message, cwd=repo_path, env=env)
-        sha = self._run("rev-parse", "HEAD", cwd=repo_path, env=env)
+        with self._on_branch(repo_path, branch, env):
+            added: list[str] = []
+            removed: list[str] = []
+            for item in writes:
+                rel, target = self._target(repo_path, item.path)
+                if item.delete:
+                    if target.is_file():
+                        removed.append(rel)
+                    continue
+                target.parent.mkdir(parents=True, exist_ok=True)
+                if isinstance(item.content, bytes):
+                    target.write_bytes(item.content)
+                else:
+                    target.write_text(item.content, encoding="utf-8")
+                added.append(rel)
+            if removed:
+                self._run("rm", "-q", "--", *removed, cwd=repo_path, env=env)
+            if added:
+                self._run("add", "--", *added, cwd=repo_path, env=env)
+            self._run("commit", "-m", message, cwd=repo_path, env=env)
+            sha = self._run("rev-parse", "HEAD", cwd=repo_path, env=env)
         return Commit(sha=sha, message=message, author=author_name or "abi")
 
     def list_commits(
@@ -461,8 +485,55 @@ class LocalGitAdapter(ISourceControlAdapter):
         self._run("branch", "-D", "--end-of-options", self._ref(name), cwd=repo_path)
 
     def get_diff(self, *, repo_id: str, base: str, head: str) -> Diff:
-        del repo_id, base, head
-        self._unsupported("get_diff")
+        """The files ``head`` changes since its merge base with ``base``
+        (``git diff base...head``, as a forge's compare). No patch."""
+        repo_path = self._repo_path(repo_id)
+        if not self._repo_exists(repo_id):
+            raise RepoNotFoundError(repo_id)
+        spec = f"{self._ref(base)}...{self._ref(head)}"
+        statuses = self._run(
+            "diff",
+            "--no-renames",
+            "--name-status",
+            "-z",
+            "--end-of-options",
+            spec,
+            "--",
+            cwd=repo_path,
+        ).split("\0")
+        numstat = self._run(
+            "diff",
+            "--no-renames",
+            "--numstat",
+            "-z",
+            "--end-of-options",
+            spec,
+            "--",
+            cwd=repo_path,
+        ).split("\0")
+        counts: dict[str, tuple[int, int]] = {}
+        for entry in numstat:
+            parts = entry.split("\t", 2)
+            if len(parts) == 3:
+                added, deleted, path = parts
+                counts[path] = (
+                    int(added) if added.isdigit() else 0,
+                    int(deleted) if deleted.isdigit() else 0,
+                )
+        files: list[DiffFile] = []
+        for letter, path in zip(statuses[0::2], statuses[1::2]):
+            if not letter or not path:
+                continue
+            additions, deletions = counts.get(path, (0, 0))
+            files.append(
+                DiffFile(
+                    path=path,
+                    status=_DIFF_STATUS.get(letter[0], "modified"),
+                    additions=additions,
+                    deletions=deletions,
+                )
+            )
+        return Diff(files=tuple(files))
 
     def create_proposal(
         self,
@@ -534,8 +605,15 @@ class LocalGitAdapter(ISourceControlAdapter):
         del repo_id, branch, required_approvals, required_checks
         self._unsupported("set_branch_protection")
 
-    def merge(self, *, repo_id: str, number: int, method: str = "merge") -> MergeResult:
-        del repo_id, number, method
+    def merge(
+        self,
+        *,
+        repo_id: str,
+        number: int,
+        method: str = "merge",
+        head_sha: str | None = None,
+    ) -> MergeResult:
+        del repo_id, number, method, head_sha
         self._unsupported("merge")
 
     def list_workflow_runs(self, *, repo_id: str, limit: int = 20) -> list[WorkflowRun]:
@@ -545,3 +623,19 @@ class LocalGitAdapter(ISourceControlAdapter):
     def mint_git_token(self, *, user_id: str, external_id: str | None = None) -> str:
         del user_id, external_id
         return "local"
+
+    def mint_repo_token(
+        self, *, repo_id: str, permission: str = "write", ttl_seconds: int = 3600
+    ) -> RepoToken:
+        del repo_id, permission, ttl_seconds
+        raise NotImplementedError(
+            "mint_repo_token is not supported by the local_git adapter: its "
+            "repositories are file:// clones, which need no token"
+        )
+
+    def revoke_repo_token(self, *, repo_id: str, token: str) -> None:
+        del repo_id, token
+        raise NotImplementedError(
+            "revoke_repo_token is not supported by the local_git adapter: it "
+            "mints no repository token"
+        )

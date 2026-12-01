@@ -50,10 +50,12 @@ from naas_abi_core.services.source_control.SourceControlPorts import (
     MergeConflictError,
     MergeResult,
     Proposal,
+    ProposalHeadChangedError,
     ProposalNotFoundError,
     Repo,
     RepoExistsError,
     RepoNotFoundError,
+    RepoToken,
     Review,
     ValidationError,
     WorkflowRun,
@@ -177,6 +179,7 @@ def _pb_to_proposal(pb: source_control_pb2.Proposal) -> Proposal:
         mergeable=pb.mergeable,
         approvals=pb.approvals,
         html_url=pb.html_url,
+        head_sha=pb.head_sha if pb.HasField("head_sha") else None,
     )
 
 
@@ -206,6 +209,15 @@ def _pb_to_merge_result(pb: source_control_pb2.MergeResult) -> MergeResult:
     )
 
 
+def _pb_to_repo_token(pb: source_control_pb2.RepoToken) -> RepoToken:
+    return RepoToken(
+        token=pb.token,
+        username=pb.username,
+        expires_at=pb.expires_at if pb.HasField("expires_at") else None,
+        permission=pb.permission,
+    )
+
+
 def _raise_for_error(error: common_pb2.CallError) -> None:
     """Raise the exception matching ``error.code``.
 
@@ -227,6 +239,8 @@ def _raise_for_error(error: common_pb2.CallError) -> None:
         raise BranchNameConflictError(error.message, status=status)
     if error.code == "MERGE_CONFLICT":
         raise MergeConflictError(error.message, status=status)
+    if error.code == "PROPOSAL_HEAD_CHANGED":
+        raise ProposalHeadChangedError(error.message, status=status)
     if error.code == "MERGE_BLOCKED":
         raise MergeBlockedError(error.message, status=status)
     if error.code == "ACCESS_DENIED":
@@ -724,10 +738,19 @@ class SourceControlSecondaryAdapterNATSClient(NatsRPCClient, ISourceControlAdapt
         if response.HasField("error"):
             _raise_for_error(response.error)
 
-    def merge(self, *, repo_id: str, number: int, method: str = "merge") -> MergeResult:
+    def merge(
+        self,
+        *,
+        repo_id: str,
+        number: int,
+        method: str = "merge",
+        head_sha: str | None = None,
+    ) -> MergeResult:
         request = source_control_pb2.MergeRequest(
             context=self._context(), repo_id=repo_id, number=number, method=method
         )
+        if head_sha is not None:
+            request.head_sha = head_sha
         response = self._call(
             f"{SUBJECT_PREFIX}.merge", request, source_control_pb2.MergeResponse
         )
@@ -764,3 +787,33 @@ class SourceControlSecondaryAdapterNATSClient(NatsRPCClient, ISourceControlAdapt
         if response.HasField("error"):
             _raise_for_error(response.error)
         return response.token
+
+    def mint_repo_token(
+        self, *, repo_id: str, permission: str = "write", ttl_seconds: int = 3600
+    ) -> RepoToken:
+        request = source_control_pb2.MintRepoTokenRequest(
+            context=self._context(),
+            repo_id=repo_id,
+            permission=permission,
+            ttl_seconds=ttl_seconds,
+        )
+        response = self._call(
+            f"{SUBJECT_PREFIX}.mint_repo_token",
+            request,
+            source_control_pb2.MintRepoTokenResponse,
+        )
+        if response.HasField("error"):
+            _raise_for_error(response.error)
+        return _pb_to_repo_token(response.repo_token)
+
+    def revoke_repo_token(self, *, repo_id: str, token: str) -> None:
+        request = source_control_pb2.RevokeRepoTokenRequest(
+            context=self._context(), repo_id=repo_id, token=token
+        )
+        response = self._call(
+            f"{SUBJECT_PREFIX}.revoke_repo_token",
+            request,
+            source_control_pb2.RevokeRepoTokenResponse,
+        )
+        if response.HasField("error"):
+            _raise_for_error(response.error)

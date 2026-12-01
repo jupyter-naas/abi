@@ -168,6 +168,7 @@ class Proposal:
     mergeable: bool = False
     approvals: int = 0
     html_url: str = ""
+    head_sha: str | None = None
 
 
 @dataclass
@@ -192,6 +193,14 @@ class MergeResult:
     merged: bool = False
     sha: str | None = None
     message: str | None = None
+
+
+@dataclass
+class RepoToken:
+    token: str = field(default="", repr=False)
+    username: str = ""
+    expires_at: str | None = None
+    permission: str = ""
 
 
 @dataclass
@@ -360,6 +369,7 @@ DTO_TYPES = {
     "abi.source_control.v1.Proposal": Proposal,
     "abi.source_control.v1.WorkflowRun": WorkflowRun,
     "abi.source_control.v1.MergeResult": MergeResult,
+    "abi.source_control.v1.RepoToken": RepoToken,
     "abi.dataset.v1.ColumnSpec": ColumnSpec,
     "abi.dataset.v1.PartitionSpec": PartitionSpec,
     "abi.dataset.v1.DatasetSpec": DatasetSpec,

@@ -117,8 +117,40 @@ class ProposalMergeBlocked(_SourceControlEvent):
     reason: Annotated[str, Field(description="Why the merge was blocked.")] | None = None
 
 
+class RepoTokenMinted(_SourceControlEvent):
+    """A short git token for one repository was minted (never its value)."""
+
+    _class_uri: ClassVar[str] = f"{_NS}RepoTokenMinted"
+    _name: ClassVar[str] = "RepoTokenMinted"
+    _property_uris: ClassVar[dict] = _common_uris(
+        {
+            "repo_id": f"{_NS}repoId",
+            "permission": f"{_NS}permission",
+            "expires_at": f"{_NS}expiresAt",
+        }
+    )
+    _object_properties: ClassVar[set[str]] = set()
+
+    repo_id: Annotated[str, Field(description="Repository id (owner/name).")] | None = None
+    permission: Annotated[str, Field(description="Permission of the token: read or write.")] | None = None
+    expires_at: Annotated[str, Field(description="End of the token (ISO 8601, UTC), if known.")] | None = None
+
+
+class RepoTokenRevoked(_SourceControlEvent):
+    """A short git token for one repository was revoked (never its value)."""
+
+    _class_uri: ClassVar[str] = f"{_NS}RepoTokenRevoked"
+    _name: ClassVar[str] = "RepoTokenRevoked"
+    _property_uris: ClassVar[dict] = _common_uris({"repo_id": f"{_NS}repoId"})
+    _object_properties: ClassVar[set[str]] = set()
+
+    repo_id: Annotated[str, Field(description="Repository id (owner/name).")] | None = None
+
+
 # Rebuild models to resolve forward references
 ProposalOpened.model_rebuild()
 ReviewSubmitted.model_rebuild()
 ProposalMerged.model_rebuild()
 ProposalMergeBlocked.model_rebuild()
+RepoTokenMinted.model_rebuild()
+RepoTokenRevoked.model_rebuild()

@@ -39,6 +39,7 @@ from naas_abi_core.services.source_control.SourceControlPorts import (
     BranchNotFoundError,
     RepoExistsError,
     RepoNotFoundError,
+    ValidationError,
 )
 from naas_abi_core.services.source_control.SourceControlService import (
     SourceControlService,
@@ -88,6 +89,22 @@ class TestAddCollaborator(SourceControlContract):
 
     def call(self, service):
         return service.add_collaborator(repo_id=REPO, username="bob")
+
+
+class TestMintRepoToken(SourceControlContract):
+    """A repository token gives git write on the repository: write level."""
+
+    ACTION = "source_control:MintRepoToken"
+
+    def call(self, service):
+        return service.mint_repo_token(repo_id=REPO, permission="write")
+
+
+class TestRevokeRepoToken(SourceControlContract):
+    ACTION = "source_control:MintRepoToken"
+
+    def call(self, service):
+        return service.revoke_repo_token(repo_id=REPO, token="fake-token")
 
 
 def _service() -> tuple[SourceControlService, IAMHarness, InMemoryAdapter]:
@@ -295,3 +312,61 @@ def test_writing_a_branch_needs_the_branch_action():
     h.grant(bob.id, statement("Allow", ["source_control:UpsertFile"], [main]))
     with h.as_(actor="api", on_behalf_of=bob):
         write()
+
+
+def test_a_reader_of_the_repository_cannot_mint_or_revoke_a_repo_token():
+    sc, h, adapter = _service()
+    with as_service_account("engine"):
+        sc.ensure_repo(owner="acme", name="a")
+        minted = sc.mint_repo_token(repo_id="acme/a")
+    bob = h.user("bob")
+    repo = "abi:source_control:repo/acme%2Fa"
+    h.grant(
+        bob.id,
+        statement(
+            "Allow",
+            ["source_control:GetFile", "source_control:ListContents"],
+            [repo],
+        ),
+    )
+    with h.as_(actor="api", on_behalf_of=bob):
+        sc.get_file(repo_id="acme/a", path="README.md")  # bob reads it
+        with pytest.raises(PermissionDeniedError):
+            sc.mint_repo_token(repo_id="acme/a", permission="read")
+        with pytest.raises(PermissionDeniedError):
+            sc.revoke_repo_token(repo_id="acme/a", token=minted.token)
+    assert adapter.repo_token_active(repo_id="acme/a", token=minted.token)
+    assert len(adapter._repo_tokens) == 1  # bob minted nothing
+
+    h.grant(bob.id, statement("Allow", ["source_control:MintRepoToken"], [repo]))
+    with h.as_(actor="api", on_behalf_of=bob):
+        token = sc.mint_repo_token(repo_id="acme/a", permission="read")
+        sc.revoke_repo_token(repo_id="acme/a", token=minted.token)
+    assert token.permission == "read"
+    assert not adapter.repo_token_active(repo_id="acme/a", token=minted.token)
+
+
+@pytest.mark.parametrize(
+    ("permission", "ttl_seconds"),
+    [("admin", 3600), ("", 3600), ("write", 59), ("write", 86_401), ("write", True)],
+)
+def test_a_repo_token_request_out_of_range_is_invalid(permission, ttl_seconds):
+    sc, _, adapter = _service()
+    with as_service_account("engine"):
+        sc.ensure_repo(owner="acme", name="a")
+        with pytest.raises(ValidationError):
+            sc.mint_repo_token(
+                repo_id="acme/a", permission=permission, ttl_seconds=ttl_seconds
+            )
+    assert adapter._repo_tokens == {}
+
+
+@pytest.mark.parametrize("token", ["", "two words", "line\nbreak", "x" * 4097])
+def test_a_token_to_revoke_is_checked_and_never_echoed(token):
+    sc, _, _ = _service()
+    with as_service_account("engine"):
+        sc.ensure_repo(owner="acme", name="a")
+        with pytest.raises(ValidationError) as caught:
+            sc.revoke_repo_token(repo_id="acme/a", token=token)
+    if token:
+        assert token not in str(caught.value)

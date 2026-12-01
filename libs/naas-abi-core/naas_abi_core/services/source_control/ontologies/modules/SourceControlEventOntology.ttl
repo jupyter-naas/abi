@@ -26,7 +26,17 @@ sc:ProposalMerged a owl:Class ;
 sc:ProposalMergeBlocked a owl:Class ;
     rdfs:subClassOf abi:LogProcess ;
     rdfs:label "Proposal Merge Blocked"@en ;
-    rdfs:comment "A merge attempt was blocked by branch protection."@en .
+    rdfs:comment "A merge attempt was blocked by branch protection, or because the proposal's head is not the commit the merge was pinned to."@en .
+
+sc:RepoTokenMinted a owl:Class ;
+    rdfs:subClassOf abi:LogProcess ;
+    rdfs:label "Repository Token Minted"@en ;
+    rdfs:comment "A short git token for one repository was minted. The event never holds the token."@en .
+
+sc:RepoTokenRevoked a owl:Class ;
+    rdfs:subClassOf abi:LogProcess ;
+    rdfs:label "Repository Token Revoked"@en ;
+    rdfs:comment "A short git token for one repository was revoked. The event never holds the token."@en .
 
 #################################################################
 #    Data properties
@@ -41,3 +51,5 @@ sc:author a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "author"@e
 sc:state a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "state"@en .
 sc:sha a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "sha"@en .
 sc:reason a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "reason"@en .
+sc:permission a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "permission"@en .
+sc:expiresAt a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "expires at"@en .

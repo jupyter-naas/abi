@@ -33,6 +33,7 @@ DOMAINS = {
             "Proposal",
             "WorkflowRun",
             "MergeResult",
+            "RepoToken",
         ],
     ),
     "dataset": (
@@ -121,6 +122,9 @@ for domain, (_, names) in DOMAINS.items():
                 and f.name == "transform"
             ):
                 default = '"identity"'
+            if domain == "source_control" and name == "RepoToken" and f.name == "token":
+                # A git token: never in a repr, so never in a log line.
+                default = 'field(default="", repr=False)'
             if (
                 domain == "activity_log"
                 and name == "ActivityEvent"
