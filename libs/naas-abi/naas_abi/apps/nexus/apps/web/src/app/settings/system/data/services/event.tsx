@@ -18,8 +18,8 @@ import {
   Waypoints,
   Zap,
   type LucideIcon,
+  GraphStar,
 } from 'lucide-react';
-import { GraphStar } from '@/components/icons/graph-star';
 import { absoluteTime, compactIri, dayLabel, formatBytes, formatCount, parseJson, tail } from '../data-model';
 import type { ResourceDetail } from '../data-types';
 import { Badge } from '@/components/ui/badge';
