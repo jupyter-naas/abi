@@ -13,6 +13,7 @@ from naas_abi_core.services.source_control.iam_catalog import CATALOG
 from naas_abi_core.services.source_control.names import (
     commit_ok,
     file_path_ok,
+    full_commit_ok,
     ref_ok,
     repo_id_ok,
     segment_ok,
@@ -609,9 +610,15 @@ class SourceControlService(ServiceBase):
         head_sha: str | None = None,
     ) -> MergeResult:
         """Merge a proposal. With ``head_sha``, only while the proposal's head
-        is that commit: else ``ProposalHeadChangedError``, and nothing merges."""
+        is that commit: else ``ProposalHeadChangedError``, and nothing merges.
+
+        ``head_sha`` is a full commit id (40 or 64 hexadecimal digits, as
+        ``Proposal.head_sha`` gives it): a short one could never match. The
+        adapter gets it in lowercase."""
         if head_sha is not None:
-            _check_commit(head_sha, "head_sha")
+            if not full_commit_ok(head_sha):
+                raise _invalid("head_sha (a full commit id)", head_sha)
+            head_sha = head_sha.lower()
         self._on_proposal("Merge", repo_id, number)
         try:
             result = self._adapter.merge(
@@ -661,7 +668,10 @@ class SourceControlService(ServiceBase):
 
     def revoke_repo_token(self, *, repo_id: str, token: str) -> None:
         """Revoke a token that ``mint_repo_token`` gave: ``MintRepoToken`` on
-        the repository. A token revoked or expired already is not an error."""
+        the repository. A token revoked or expired already is not an error.
+
+        The audit event ``RepoTokenRevoked`` records the request the forge
+        accepted: the port does not say if there was a token to revoke."""
         _check_token(token)
         self._repo("MintRepoToken", repo_id)
         self._adapter.revoke_repo_token(repo_id=repo_id, token=token)

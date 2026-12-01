@@ -412,7 +412,11 @@ class ISourceControlAdapter(ABC):
 
     @abstractmethod
     def get_diff(self, *, repo_id: str, base: str, head: str) -> Diff:
-        """Return the diff between ``base`` and ``head`` refs."""
+        """Return the diff between ``base`` and ``head`` refs.
+
+        A ``base`` or ``head`` the repository does not have raises
+        ValidationError (RepoNotFoundError is for a missing repository).
+        """
         raise NotImplementedError()
 
     @abstractmethod
@@ -500,8 +504,9 @@ class ISourceControlAdapter(ABC):
     ) -> MergeResult:
         """Merge a proposal; raise MergeBlockedError if protection forbids it.
 
-        With ``head_sha``, merge only while the proposal's head is that commit;
-        else raise ProposalHeadChangedError and merge nothing.
+        With ``head_sha`` (a full commit id, in lowercase), merge only while
+        the proposal's head is that commit; else raise ProposalHeadChangedError
+        and merge nothing. A proposal that is not open raises MergeBlockedError.
         """
         raise NotImplementedError()
 
@@ -537,6 +542,8 @@ class ISourceControlAdapter(ABC):
     def revoke_repo_token(self, *, repo_id: str, token: str) -> None:
         """Revoke a token that ``mint_repo_token`` gave for ``repo_id``.
 
-        A token that is revoked or expired already is not an error.
+        A token that is revoked or expired already is not an error, and
+        neither is a token the adapter does not know for ``repo_id``: there is
+        then nothing to revoke.
         """
         raise NotImplementedError()

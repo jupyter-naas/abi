@@ -18,6 +18,7 @@ from naas_abi_core.services.source_control.SourceControlPorts import (
     ProposalNotFoundError,
     RepoExistsError,
     RepoNotFoundError,
+    ValidationError,
 )
 from naas_abi_core.services.source_control.tests.source_control__secondary_adapter__generic_test import (
     GenericSourceControlSecondaryAdapterTest,
@@ -590,6 +591,22 @@ def test_repo_tokens_are_not_implemented_and_call_nothing() -> None:
     with pytest.raises(NotImplementedError):
         adapter.revoke_repo_token(repo_id="alice/proj", token="fake-token")
     assert session.calls == []
+
+
+def test_get_diff_with_an_unknown_commit_is_invalid() -> None:
+    session = FakeSession(
+        [("GET", "/repos/alice/proj", FakeResponse(200, {"name": "proj"}))]
+    )
+    # The compare route is not routed: it answers 404, as for a missing commit.
+    session.routes.insert(0, ("GET", "/compare/", FakeResponse(404, {}, "not found")))
+    with pytest.raises(ValidationError):
+        _adapter(session).get_diff(repo_id="alice/proj", base="a" * 40, head="b" * 40)
+
+
+def test_get_diff_on_a_missing_repository_is_not_found() -> None:
+    session = FakeSession([])
+    with pytest.raises(RepoNotFoundError):
+        _adapter(session).get_diff(repo_id="alice/proj", base="a" * 40, head="b" * 40)
 
 
 def test_merge_405_maps_to_merge_blocked() -> None:

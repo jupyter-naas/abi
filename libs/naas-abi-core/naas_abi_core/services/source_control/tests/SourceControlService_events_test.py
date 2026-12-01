@@ -328,8 +328,11 @@ def test_merge_on_a_moved_head_emits_blocked_and_reraises() -> None:
     assert any(isinstance(e, ProposalMerged) for e in events.published)
 
 
-@pytest.mark.parametrize("head_sha", ["", "main", "not-a-commit", "-x"])
-def test_merge_refuses_a_head_sha_that_is_no_commit_id(head_sha) -> None:
+@pytest.mark.parametrize(
+    "head_sha",
+    ["", "main", "not-a-commit", "-x", "abc1234", "a" * 39, "a" * 41, "g" * 40],
+)
+def test_merge_refuses_a_head_sha_that_is_no_full_commit_id(head_sha) -> None:
     adapter = InMemoryAdapter()
     repo_id = _seed_repo(adapter)
     svc = _wired_service(adapter, _FakeEventService())
@@ -358,3 +361,37 @@ def test_repo_token_events_never_hold_the_token() -> None:
     for event in (*minted, *revoked):
         assert token.token not in repr(event)
         assert token.token not in event.model_dump_json()
+
+
+def test_merge_gives_the_adapter_head_sha_in_lowercase() -> None:
+    adapter = InMemoryAdapter()
+    repo_id = _seed_repo(adapter)
+    adapter.create_branch(repo_id=repo_id, name="feature", from_ref="main")
+    svc = _wired_service(adapter, _FakeEventService())
+    _open_proposal(svc, repo_id)
+    head = svc.get_proposal(repo_id=repo_id, number=1).head_sha
+    assert head is not None
+    result = svc.merge(repo_id=repo_id, number=1, head_sha=head.upper())
+    assert result.merged is True
+
+
+def test_a_second_merge_is_blocked_and_moves_nothing() -> None:
+    adapter = InMemoryAdapter()
+    repo_id = _seed_repo(adapter)
+    adapter.create_branch(repo_id=repo_id, name="feature", from_ref="main")
+    adapter.upsert_file(
+        repo_id=repo_id, path="a.txt", content="a", message="a", branch="feature"
+    )
+    events = _FakeEventService()
+    svc = _wired_service(adapter, events)
+    _open_proposal(svc, repo_id)
+    svc.merge(repo_id=repo_id, number=1)
+    adapter.upsert_file(
+        repo_id=repo_id, path="b.txt", content="b", message="b", branch="main"
+    )
+    main = {b.name: b.commit_sha for b in adapter.list_branches(repo_id=repo_id)}
+    with pytest.raises(MergeBlockedError, match="merged"):
+        svc.merge(repo_id=repo_id, number=1)
+    after = {b.name: b.commit_sha for b in adapter.list_branches(repo_id=repo_id)}
+    assert after == main
+    assert any(isinstance(e, ProposalMergeBlocked) for e in events.published)

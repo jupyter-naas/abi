@@ -33,7 +33,9 @@ gives a short git token for that one repository only. `RepoToken` has `token`,
 (ISO 8601, UTC) and `permission` (`read` or `write`). The forge can give the
 token another life than `ttl_seconds`: `expires_at` is its true end.
 `revoke_repo_token(repo_id=..., token=...)` revokes a token that
-`mint_repo_token` gave; a token revoked or expired already is not an error.
+`mint_repo_token` gave; a token revoked or expired already, or one the adapter
+does not know for that repository, is not an error. So `RepoTokenRevoked`
+records a revoke request that the forge accepted, not that a token was active.
 
 - The token never goes in a log, an error, an exception text or a repr:
   `RepoToken`'s repr (and the SDK's) hides it, and the audit events
@@ -49,8 +51,10 @@ token another life than `ttl_seconds`: `expires_at` is its true end.
 `Proposal.head_sha` is the head commit of the source branch (None when the
 forge does not say). `merge(..., head_sha=...)` merges only while the
 proposal's head is that commit; else it raises `ProposalHeadChangedError` and
-merges nothing. The service checks `head_sha` as a commit id (7 to 64
-hexadecimal digits), publishes `ProposalMergeBlocked` with the reason, as for
+merges nothing. `head_sha` is a full commit id (40 or 64 hexadecimal digits,
+as `Proposal.head_sha` gives it; else `ValidationError`): a short id could never
+match on GitHub or Forgejo. The service gives it to the adapter in lowercase,
+publishes `ProposalMergeBlocked` with the reason, as for
 `MergeBlockedError`, and raises the error again. Forgejo sends
 `head_commit_id` in the merge body and maps its 409 "head out of date" to
 `ProposalHeadChangedError`. Over NATS: `MergeRequest.head_sha` (5),
@@ -160,10 +164,16 @@ in its message.
 
 - InMemory: files are one flat store for each repository (a read does not
   depend on its ref); commits form a graph, so `get_diff`, a proposal's diff,
-  commits and `head_sha`, and a merge follow the branches.
+  commits and `head_sha`, and a merge follow the branches. A proposal that is
+  not open merges no more (`MergeBlockedError`).
+- `get_diff` with a commit the repository does not have raises
+  `ValidationError` (InMemory, LocalGit, and Forgejo after it checks that the
+  repository exists).
 - LocalGit: no proposals, no checks, no workflow runs and no repository tokens.
   A write checks its branch out and puts HEAD back on the branch it was on (the
-  default branch), so a read with no ref reads the default branch.
+  default branch), so a read with no ref reads the default branch. A write
+  that fails also puts HEAD back, after it drops what it left in the working
+  tree.
 
 ### Generic adapter test and landing scenario
 
@@ -182,7 +192,7 @@ adapter test class runs (subclass `GenericSourceControlSecondaryAdapterTest`):
   approve its own proposal), the checks, a wait of at most 30 seconds for
   `mergeable`, a merge on a wrong head (`ProposalHeadChangedError`, nothing
   merges), a merge on the head, the branch deleted (twice), and the typed
-  not-found errors. `NotImplementedError` at a proposal step skips the
+  errors (an unknown repository, proposal, and commit in `get_diff`). `NotImplementedError` at a proposal step skips the
   proposal steps and the test says why; `test_landing_repo_token` mints and
   revokes a repository token, and is skipped when the adapter has none.
 - InMemory runs all of it; LocalGit runs its branch and file steps; the NATS

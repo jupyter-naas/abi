@@ -137,7 +137,10 @@ class RepoTokenMinted(_SourceControlEvent):
 
 
 class RepoTokenRevoked(_SourceControlEvent):
-    """A short git token for one repository was revoked (never its value)."""
+    """A revoke of a short git token for one repository was asked for, and
+    the forge accepted it (never the token's value). The forge may have had
+    nothing to revoke: a token revoked or expired already, or one it does not
+    know for that repository, is no error."""
 
     _class_uri: ClassVar[str] = f"{_NS}RepoTokenRevoked"
     _name: ClassVar[str] = "RepoTokenRevoked"

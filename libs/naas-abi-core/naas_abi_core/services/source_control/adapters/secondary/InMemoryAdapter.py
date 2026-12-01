@@ -34,6 +34,7 @@ from naas_abi_core.services.source_control.SourceControlPorts import (
     RepoToken,
     Review,
     SourceControlError,
+    ValidationError,
     WorkflowRun,
 )
 
@@ -408,7 +409,8 @@ class InMemoryAdapter(ISourceControlAdapter):
         repo = self._repo(repo_id)
         base_sha, head_sha = self._resolve(repo, base), self._resolve(repo, head)
         if base_sha is None or head_sha is None:
-            return Diff(files=())
+            missing = base if base_sha is None else head
+            raise ValidationError(f"Unknown commit in {repo_id}: {missing}")
         return self._changes(repo, base_sha, head_sha)
 
     def create_proposal(
@@ -610,6 +612,9 @@ class InMemoryAdapter(ISourceControlAdapter):
     ) -> MergeResult:
         repo = self._repo(repo_id)
         record = self._proposal(repo_id, number)
+        if record["state"] != PROPOSAL_OPEN:
+            # As a forge does: a merged or closed proposal merges no more.
+            raise MergeBlockedError(f"{repo_id}#{number} is {record['state']}")
         base, head = self._heads(repo_id, record)
         if head_sha is not None and head_sha != head:
             raise ProposalHeadChangedError(

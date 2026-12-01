@@ -36,6 +36,7 @@ from naas_abi_core.services.source_control.SourceControlPorts import (
     ProposalHeadChangedError,
     ProposalNotFoundError,
     RepoNotFoundError,
+    ValidationError,
 )
 from naas_abi_core.services.source_control.SourceControlService import (
     SourceControlService,
@@ -197,6 +198,8 @@ class GenericSourceControlSecondaryAdapterTest(ABC):
             owner = repo_id.split("/", 1)[0]
             with pytest.raises(RepoNotFoundError):
                 service.list_branches(repo_id=f"{owner}/landing-missing-{run}")
+            with pytest.raises(ValidationError):
+                service.get_diff(repo_id=repo_id, base=base_sha, head="0" * 40)
             if proposals_skipped is None:
                 with pytest.raises(ProposalNotFoundError):
                     service.get_proposal(repo_id=repo_id, number=999_999)

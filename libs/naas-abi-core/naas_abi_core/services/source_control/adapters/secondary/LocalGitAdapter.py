@@ -4,7 +4,7 @@ import os
 import shutil
 import subprocess
 from collections.abc import Iterator, Sequence
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from pathlib import Path
 from typing import NoReturn
 
@@ -176,9 +176,11 @@ class LocalGitAdapter(ISourceControlAdapter):
     def _on_branch(
         self, repo_path: Path, branch: str, env: dict[str, str]
     ) -> Iterator[None]:
-        """Check ``branch`` out for a write, then put HEAD back where it was:
-        HEAD is the repository's default branch (``Repo.default_branch``, a
-        read with no ref), and a branch checked out cannot be deleted."""
+        """Check ``branch`` out for a write, then put HEAD back where it was,
+        also when the write fails: HEAD is the repository's default branch
+        (``Repo.default_branch``, a read with no ref), and a branch checked
+        out cannot be deleted. A failed write leaves nothing in the working
+        tree: it holds only what the adapter commits."""
         try:
             previous = self._run(
                 "symbolic-ref", "--quiet", "--short", "HEAD", cwd=repo_path
@@ -186,9 +188,24 @@ class LocalGitAdapter(ISourceControlAdapter):
         except SourceControlError:
             previous = ""  # a detached HEAD stays where the write leaves it
         self._checkout(repo_path, branch, env)
-        yield
-        if previous and previous != branch:
-            self._checkout(repo_path, previous, env)
+        failed = True
+        try:
+            yield
+            failed = False
+        finally:
+            if failed:
+                # Drop what the failed write left, so the checkout back works
+                # and the next write starts clean; the write's own error is
+                # the one the caller gets.
+                with suppress(SourceControlError):
+                    self._run("reset", "--quiet", "--hard", "HEAD", cwd=repo_path, env=env)
+                    self._run("clean", "-d", "--force", "--quiet", cwd=repo_path, env=env)
+            if previous and previous != branch:
+                if failed:
+                    with suppress(SourceControlError):
+                        self._checkout(repo_path, previous, env)
+                else:
+                    self._checkout(repo_path, previous, env)
 
     def _unsupported(self, feature: str) -> NoReturn:
         raise NotImplementedError(f"{feature} is not supported by the local_git adapter")
@@ -490,6 +507,18 @@ class LocalGitAdapter(ISourceControlAdapter):
         repo_path = self._repo_path(repo_id)
         if not self._repo_exists(repo_id):
             raise RepoNotFoundError(repo_id)
+        for ref in (base, head):
+            try:
+                self._run(
+                    "rev-parse",
+                    "--quiet",
+                    "--verify",
+                    "--end-of-options",
+                    f"{self._ref(ref)}^{{commit}}",
+                    cwd=repo_path,
+                )
+            except SourceControlError:
+                raise ValidationError(f"Unknown commit in {repo_id}: {ref}") from None
         spec = f"{self._ref(base)}...{self._ref(head)}"
         statuses = self._run(
             "diff",

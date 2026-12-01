@@ -736,9 +736,17 @@ class ForgejoAdapter(ISourceControlAdapter):
         self._request("DELETE", self._repo(repo_id, f"/branches/{_segs(name)}"))
 
     def get_diff(self, *, repo_id: str, base: str, head: str) -> Diff:
-        compare = self._request(
-            "GET", self._repo(repo_id, f"/compare/{_segs(base)}...{_segs(head)}")
-        )
+        try:
+            compare = self._request(
+                "GET", self._repo(repo_id, f"/compare/{_segs(base)}...{_segs(head)}")
+            )
+        except RepoNotFoundError:
+            # Forgejo answers 404 for a missing repository and for a commit
+            # it does not have: the repository says which one it is.
+            self._request("GET", self._repo(repo_id))
+            raise ValidationError(
+                f"Unknown commit in {repo_id}: {base}...{head}", status=404
+            ) from None
         files = compare.get("files", []) if isinstance(compare, dict) else []
         return Diff(files=tuple(self._to_diff_file(f) for f in files))
 

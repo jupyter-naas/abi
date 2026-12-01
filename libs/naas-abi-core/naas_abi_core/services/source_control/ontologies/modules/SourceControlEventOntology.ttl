@@ -36,7 +36,7 @@ sc:RepoTokenMinted a owl:Class ;
 sc:RepoTokenRevoked a owl:Class ;
     rdfs:subClassOf abi:LogProcess ;
     rdfs:label "Repository Token Revoked"@en ;
-    rdfs:comment "A short git token for one repository was revoked. The event never holds the token."@en .
+    rdfs:comment "A revoke of a short git token for one repository was asked for and accepted. The forge may have had nothing to revoke (a token revoked or expired already, or one it does not know for that repository). The event never holds the token."@en .
 
 #################################################################
 #    Data properties

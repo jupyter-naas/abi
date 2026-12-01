@@ -14,6 +14,7 @@ from naas_abi_core.services.source_control.SourceControlPorts import (
     ProposalNotFoundError,
     RepoExistsError,
     RepoNotFoundError,
+    ValidationError,
 )
 from naas_abi_core.services.source_control.tests.source_control__secondary_adapter__generic_test import (
     GenericSourceControlSecondaryAdapterTest,
@@ -271,3 +272,23 @@ def test_delete_repo_removes_it_and_a_missing_repo_raises() -> None:
     assert [f"{r.owner}/{r.name}" for r in adapter.list_repos()] == ["alice/other"]
     with pytest.raises(RepoNotFoundError):
         adapter.delete_repo(repo_id=repo_id)
+
+
+def test_get_diff_with_an_unknown_commit_is_invalid() -> None:
+    adapter = InMemoryAdapter()
+    repo_id = _repo(adapter)
+    head = adapter.list_branches(repo_id=repo_id)[0].commit_sha
+    with pytest.raises(ValidationError):
+        adapter.get_diff(repo_id=repo_id, base=head, head="0" * 40)
+
+
+def test_a_merged_proposal_merges_no_more() -> None:
+    adapter = InMemoryAdapter()
+    repo_id = _repo(adapter)
+    adapter.create_branch(repo_id=repo_id, name="feature", from_ref="main")
+    adapter.create_proposal(
+        repo_id=repo_id, title="t", body="b", source_branch="feature", target_branch="main"
+    )
+    adapter.merge(repo_id=repo_id, number=1)
+    with pytest.raises(MergeBlockedError):
+        adapter.merge(repo_id=repo_id, number=1)

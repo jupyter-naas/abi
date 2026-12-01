@@ -9,6 +9,8 @@ from naas_abi_core.services.source_control.SourceControlPorts import (
     FileWrite,
     RepoExistsError,
     RepoNotFoundError,
+    SourceControlError,
+    ValidationError,
 )
 from naas_abi_core.services.source_control.tests.source_control__secondary_adapter__generic_test import (
     GenericSourceControlSecondaryAdapterTest,
@@ -325,3 +327,39 @@ def test_get_diff_names_the_files_a_head_changes(adapter: LocalGitAdapter) -> No
     assert (files["a.txt"].status, files["a.txt"].additions) == ("added", 2)
     assert files["README.md"].status == "removed"
     assert adapter.get_diff(repo_id="abi/demo", base=commit.sha, head=commit.sha).files == ()
+
+
+def test_a_failed_write_also_leaves_head_on_the_default_branch(
+    adapter: LocalGitAdapter,
+) -> None:
+    adapter.ensure_repo(owner="abi", name="demo")
+    adapter.create_branch(repo_id="abi/demo", name="feature", from_ref="main")
+    adapter.upsert_file(
+        repo_id="abi/demo", path="a.md", content="a\n", message="a", branch="feature"
+    )
+    # The same content again: git has nothing to commit, so the write fails.
+    with pytest.raises(SourceControlError):
+        adapter.upsert_files(
+            repo_id="abi/demo",
+            files=[FileWrite(path="a.md", content="a\n")],
+            message="again",
+            branch="feature",
+        )
+    with pytest.raises(SourceControlError):
+        adapter.upsert_file(
+            repo_id="abi/demo", path="a.md", content="a\n", message="again", branch="feature"
+        )
+    assert adapter.ensure_repo(owner="abi", name="demo").default_branch == "main"
+    assert "a.md" not in {e.name for e in adapter.list_contents(repo_id="abi/demo")}
+    adapter.delete_branch(repo_id="abi/demo", name="feature")
+    # The next write starts from a clean tree.
+    adapter.upsert_file(
+        repo_id="abi/demo", path="b.md", content="b\n", message="b", branch="main"
+    )
+
+
+def test_get_diff_with_an_unknown_commit_is_invalid(adapter: LocalGitAdapter) -> None:
+    adapter.ensure_repo(owner="abi", name="demo")
+    head = adapter.list_branches(repo_id="abi/demo")[0].commit_sha
+    with pytest.raises(ValidationError):
+        adapter.get_diff(repo_id="abi/demo", base=head, head="0" * 40)
