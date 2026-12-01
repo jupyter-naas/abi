@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import { rememberBrandColors } from '@/lib/brand-color-cache';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { useTheme } from 'next-themes';
 import dynamic from 'next/dynamic';
@@ -26,6 +27,7 @@ import { PresenceIndicator } from '@/components/presence-indicator';
 import { getWorkspacePath } from './sidebar/utils';
 import { pathNeedsAgentCatalog } from '@/lib/feature-access';
 import { rememberWorkspacePath } from '@/lib/workspace-return-path';
+import { isWorkspaceSettingsPath } from '@/lib/settings-scope-path';
 import { loadOrgBranding, resolveWorkspaceOrgId } from '@/lib/org-branding';
 import { OfficeCreateOverlay } from '@/components/office/office-create-overlay';
 
@@ -221,6 +223,15 @@ export function WorkspaceLayout({ children }: WorkspaceLayoutProps) {
       root.style.setProperty('--workspace-accent', accentColor);
       root.style.setProperty('--workspace-primary-hsl', primaryHSL);
       root.style.setProperty('--workspace-accent-hsl', accentHSL);
+      // Kept for the next hard refresh of this page: painted before the app runs.
+      rememberBrandColors(window.location.pathname, {
+        '--primary': primaryHSL,
+        '--accent': accentHSL,
+        '--workspace-primary': primaryColor,
+        '--workspace-accent': accentColor,
+        '--workspace-primary-hsl': primaryHSL,
+        '--workspace-accent-hsl': accentHSL,
+      });
     }
   }, [primaryColor, accentColor]);
   
@@ -286,6 +297,15 @@ export function WorkspaceLayout({ children }: WorkspaceLayoutProps) {
   useEffect(() => {
     if (showMobileDetail) setMoreOpen(false);
   }, [showMobileDetail]);
+
+  // Settings is one full-screen shell at every level: the workspace's chrome steps aside.
+  if (isWorkspaceSettingsPath(pathname)) {
+    return (
+      <div style={themeStyles} data-org-branded="true">
+        {children}
+      </div>
+    );
+  }
 
   if (isMobile) {
     return (

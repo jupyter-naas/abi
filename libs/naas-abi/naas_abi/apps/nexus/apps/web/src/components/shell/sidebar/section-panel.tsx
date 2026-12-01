@@ -5,7 +5,7 @@ import { usePathname } from 'next/navigation';
 import { cn } from '@/lib/utils';
 import { useWorkspaceStore, type SidebarSection } from '@/stores/workspace';
 import { useFeature } from '@/hooks/use-feature';
-import { ColumnResizeHandle, useColumnResize } from '../column-resize-handle';
+import { ColumnResizeHandle, useColumnResize } from '@/components/ui/split-pane';
 import { panelSectionOnPage } from '../home-route';
 
 const sectionLoading = () => (
@@ -60,16 +60,15 @@ const TasksSection = dynamic(() => import('./tasks-section').then((m) => m.Tasks
   ssr: false,
   loading: sectionLoading,
 });
+const OrchestrationsSection = dynamic(
+  () => import('./orchestrations-section').then((m) => m.OrchestrationsSection),
+  { ssr: false, loading: sectionLoading },
+);
 const MarketplaceSection = dynamic(
   () => import('./marketplace-section').then((m) => m.MarketplaceSection),
   { ssr: false, loading: sectionLoading },
 );
 const AppsSection = dynamic(() => import('./apps-section').then((m) => m.AppsSection), {
-  ssr: false,
-  loading: sectionLoading,
-});
-const InfrastructureSection = dynamic(() => import('@/app/workspace/[workspaceId]/settings/infrastructure/infrastructure-section').then(m => m.InfrastructureSection), { ssr: false, loading: sectionLoading });
-const SettingsSection = dynamic(() => import('./settings-section').then((m) => m.SettingsSection), {
   ssr: false,
   loading: sectionLoading,
 });
@@ -92,10 +91,9 @@ const SECTION_CHUNK: Partial<Record<SidebarSection, () => Promise<unknown>>> = {
   documents: () => import('./documents-section'),
   sheets: () => import('./sheets-section'),
   tasks: () => import('./tasks-section'),
+  orchestrations: () => import('./orchestrations-section'),
   marketplace: () => import('./marketplace-section'),
   apps: () => import('./apps-section'),
-  infrastructure: () => import('@/app/workspace/[workspaceId]/settings/infrastructure/infrastructure-section'),
-  settings: () => import('./settings-section'),
   workspaces: () => import('./workspaces-section'),
 };
 
@@ -104,7 +102,6 @@ export function prefetchSectionPanel(section: SidebarSection) {
 }
 
 function SectionContent({ section }: { section: SidebarSection }) {
-  const canSettings = useFeature('settings.workspace');
   const canMaps = useFeature('maps');
   const canChat = useFeature('chat');
   const canFiles = useFeature('files');
@@ -117,6 +114,7 @@ function SectionContent({ section }: { section: SidebarSection }) {
   const canDocuments = useFeature('documents');
   const canSheets = useFeature('sheets');
   const canTasks = useFeature('tasks');
+  const canOrchestrations = useFeature('orchestrations');
 
   if (section === 'maps' && canMaps) return <MapsSection collapsed={false} detailOnly />;
   if (section === 'search' && canSearch) return <SearchSection collapsed={false} detailOnly />;
@@ -130,10 +128,9 @@ function SectionContent({ section }: { section: SidebarSection }) {
   if (section === 'documents' && canDocuments) return <DocumentsSection collapsed={false} detailOnly />;
   if (section === 'sheets' && canSheets) return <SheetsSection collapsed={false} detailOnly />;
   if (section === 'tasks' && canTasks) return <TasksSection collapsed={false} detailOnly />;
+  if (section === 'orchestrations' && canOrchestrations) return <OrchestrationsSection collapsed={false} detailOnly />;
   if (section === 'apps') return <AppsSection collapsed={false} detailOnly />;
   if (section === 'marketplace' && canMarketplace) return <MarketplaceSection collapsed={false} detailOnly />;
-  if (section === 'infrastructure' && canSettings) return <InfrastructureSection />;
-  if (section === 'settings') return <SettingsSection collapsed={false} detailOnly />;
   // Opened by the workspace mark (workspace-switcher.tsx).
   if (section === 'workspaces') return <WorkspacesSection />;
   return null;

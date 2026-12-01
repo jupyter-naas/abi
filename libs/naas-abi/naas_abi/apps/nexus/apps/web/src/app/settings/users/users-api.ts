@@ -5,6 +5,7 @@ import {
   type Deletion,
   type InvitationProviders,
   type InviteOutcome,
+  type UserAccess,
 } from './users-model';
 
 export const USERS_API = '/api/admin/users';
@@ -39,13 +40,14 @@ const json = (method: string, body: unknown): RequestInit => ({
 
 const userUrl = (id: string) => `${USERS_API}/${encodeURIComponent(id)}`;
 
-/** Every account of the platform, and those invited who have none yet. */
-export function listUsers(fetcher: Fetcher = authFetch) {
-  return call<AdminUser[]>(fetcher, USERS_API);
+/** Every account of the platform, and those invited who have none yet; `roles: false`: without
+ *  each one's Role (read then a page at a time, `${USERS_API}/roles`). */
+export function listUsers(fetcher: Fetcher = authFetch, { roles = true }: { roles?: boolean } = {}) {
+  return call<AdminUser[]>(fetcher, roles ? USERS_API : `${USERS_API}?roles=false`);
 }
 
 export function inviteUser(
-  invite: { email: string; name?: string; provider?: string },
+  invite: { email: string; name?: string; provider?: string; platform_admin?: boolean },
   fetcher: Fetcher = authFetch
 ) {
   return call<InviteOutcome>(fetcher, `${USERS_API}/invite`, json('POST', invite));
@@ -57,6 +59,12 @@ export function updateUser(
   fetcher: Fetcher = authFetch
 ) {
   return call<AdminUser>(fetcher, userUrl(id), json('PATCH', change));
+}
+
+/** Where they work and what they do, read from their groups (`GET …/{id}/access`): `id` is
+ *  their account id or their IAM id; 404 when no account of the directory is theirs. */
+export function userAccess(id: string, fetcher: Fetcher = authFetch) {
+  return call<UserAccess>(fetcher, `${userUrl(id)}/access`);
 }
 
 export function deactivateUser(id: string, fetcher: Fetcher = authFetch) {

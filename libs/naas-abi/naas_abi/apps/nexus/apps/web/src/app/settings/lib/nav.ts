@@ -1,65 +1,86 @@
 import type { LucideIcon } from 'lucide-react';
 import {
+  ServerCog,
   Activity,
+  Archive,
   Blocks,
   Bot,
   Boxes,
+  BrainCircuit,
   Braces,
   Building2,
   Cable,
+  ClipboardList,
   Cpu,
+  FlaskConical,
   Gauge,
   GitBranch,
   Globe,
   HardDrive,
   Hash,
   History,
+  IdCardLanyard,
   KeyRound,
+  Layers,
   LockKeyhole,
   Mail,
   MessagesSquare,
   Network,
+  Workflow,
+  Package,
+  PackageCheck,
+  Palette,
   Radar,
   Radio,
   ScrollText,
   Server,
   Sheet,
+  SlidersHorizontal,
+  Spline,
   Table2,
   TerminalSquare,
   Users,
+  Group,
   Waypoints,
-  Workflow,
   Zap,
 } from 'lucide-react';
+import { GraphStar } from '@/components/icons/graph-star';
+import { PLATFORM_ACCESS_PATH, platformAccessPath } from '@/components/access/access-paths';
+import { ACCESS_SECTIONS, type AccessSection } from '@/components/access/access-sections';
 import {
-  ROLES_PATH,
+  INFRASTRUCTURE_DIAGRAMS_PATH,
+  INFRASTRUCTURE_LAYERS_PATH,
   SYSTEM_VIEWS,
   systemViewPath,
   type SystemView,
 } from '../system/system-tabs';
+import { PLATFORM_WORKFLOWS_PATH } from '../resources/workflows/workflows-path';
+import { PLATFORM_DRIVES_PATH } from '../drives/drives-model';
 import { PLATFORM_GENERAL_PATH } from '../general/general-model';
 import { PLATFORM_ORGANIZATIONS_PATH } from '../organizations/organizations-model';
+import { PLATFORM_THEME_PATH } from '../theme/theme-model';
 import { PLATFORM_USERS_PATH } from '../users/users-model';
 import { PLATFORM_TABLES_PATH } from './tables';
 import { safeDecode } from './page-helpers';
 import { SERVICE_PAGES, servicePagePath, servicePagesIn } from './service-pages';
 
 /**
- * Platform Settings, outside any organization or workspace. Each item names what
- * opening it takes; the shell shows the items the caller holds (asked of IAM with
- * `GET /api/iam/admin/access`) and a 403 page when there are none. The API checks
- * every call itself: this only decides what is shown.
+ * The platform's pages, outside any organization or workspace: the Platform tab of
+ * Settings. Each item names what opening it takes; the shell shows the items the caller
+ * holds (asked of IAM with `GET /api/iam/admin/access`) and a 403 page when there are
+ * none. The API checks every call itself: this only decides what is shown.
  *
- * The groups answer one question each, in the order an administrator asks them:
- * what the platform is and who has access (Administration), is it running (System), what happened (Activity),
- * what is connected (Resources), what is stored (Data). Each page has one home.
+ * The groups answer one question each, in the order an administrator asks them: what the
+ * platform is and who is on it (Administration), who may do what (Access: the policies,
+ * where rights come from, then the groups and accounts that hold them), is it running
+ * (System, with the map of the code), what happened (Activity), what is connected
+ * (Resources), what is stored (Data). Each page has one home.
  */
 
-/** What an item needs: one action, or any platform-level `iam:` action. */
-export type PlatformSettingsNeed = { action: string } | { anyOf: 'iam' };
+/** What an item needs: one action, or any of several. */
+export type PlatformSettingsNeed = { action: string } | { anyOf: readonly string[] };
 
 export const READ_SYSTEM: PlatformSettingsNeed = { action: 'nexus:ReadSystem' };
-export const ANY_IAM_ACTION: PlatformSettingsNeed = { anyOf: 'iam' };
 
 export type PlatformSettingsNavItem = {
   id: string;
@@ -70,8 +91,8 @@ export type PlatformSettingsNavItem = {
 };
 
 export type PlatformSettingsNavGroup = {
-  /** Shown above the items; every group has one. */
-  label: string;
+  /** Shown above the items; null: no heading (the first group, named by the Platform tab). */
+  label: string | null;
   items: PlatformSettingsNavItem[];
 };
 
@@ -83,7 +104,7 @@ export const PLATFORM_SETTINGS_INDEX = '/settings';
 const SYSTEM_ICONS: Record<SystemView, LucideIcon> = {
   overview: Gauge,
   services: Server,
-  jobs: Workflow,
+  orchestrations: Network,
   agents: Bot,
   modules: Blocks,
   nats: Cable,
@@ -103,7 +124,7 @@ export const SERVICE_ICONS: Record<string, LucideIcon> = {
   email: Mail,
   source_control: GitBranch,
   coding_environment: TerminalSquare,
-  triple_store: Network,
+  triple_store: GraphStar,
   vector_store: Boxes,
   document: Braces,
   dataset: Sheet,
@@ -151,6 +172,15 @@ export const GENERAL_ITEM: PlatformSettingsNavItem = {
   needs: READ_SYSTEM,
 };
 
+/** The design kit, every component in its states: the reference a new page is built from. */
+export const THEME_ITEM: PlatformSettingsNavItem = {
+  id: 'theme',
+  label: 'Theme',
+  href: PLATFORM_THEME_PATH,
+  icon: Palette,
+  needs: READ_SYSTEM,
+};
+
 export const ORGANIZATIONS_ITEM: PlatformSettingsNavItem = {
   id: 'organizations',
   label: 'Organizations',
@@ -159,42 +189,132 @@ export const ORGANIZATIONS_ITEM: PlatformSettingsNavItem = {
   needs: READ_SYSTEM,
 };
 
+/** The accounts, and each person's page: what they hold, at every level. Whoever may list
+ *  who holds what (`iam:ListAttachments`) opens it too: the people who hold something. */
 export const USERS_ITEM: PlatformSettingsNavItem = {
   id: 'users',
   label: 'Users',
   href: PLATFORM_USERS_PATH,
   icon: Users,
-  needs: { action: 'nexus:ListUsers' },
+  needs: { anyOf: ['nexus:ListUsers', 'iam:ListAttachments'] },
 };
 
-export const ROLES_ITEM: PlatformSettingsNavItem = {
-  id: 'roles',
-  label: 'Roles & permissions',
-  href: ROLES_PATH,
-  icon: KeyRound,
-  needs: ANY_IAM_ACTION,
+/** The storage backends: where the platform stores files (read-only). */
+/** Resources › Workflows: every workflow and pipeline of the modules, read only. */
+export const WORKFLOWS_ITEM: PlatformSettingsNavItem = {
+  id: 'workflows',
+  label: 'Workflows',
+  href: PLATFORM_WORKFLOWS_PATH,
+  icon: Workflow,
+  needs: READ_SYSTEM,
+};
+
+export const DRIVES_ITEM: PlatformSettingsNavItem = {
+  id: 'drives',
+  label: 'Drives',
+  href: PLATFORM_DRIVES_PATH,
+  icon: Archive,
+  needs: { action: 'nexus:ListDrives' },
+};
+
+const ACCESS_ICONS: Record<AccessSection, LucideIcon> = {
+  policies: KeyRound,
+  groups: Group,
+  'service-accounts': IdCardLanyard,
+  approvals: PackageCheck,
+  simulator: FlaskConical,
+  audit: ClipboardList,
+};
+
+/** Each page of Access, opened by the action that lists what it shows (`ACCESS_SECTIONS`). */
+export const ACCESS_ITEMS: PlatformSettingsNavItem[] = ACCESS_SECTIONS.map((section) => ({
+  id: `access-${section.id}`,
+  label: section.label,
+  href: platformAccessPath(section.id),
+  icon: ACCESS_ICONS[section.id],
+  needs: { anyOf: section.needs },
+}));
+
+/** Groups sits with the people, under Users, as in an organization's and a workspace's Settings. */
+export const GROUPS_ITEM = ACCESS_ITEMS.find((item) => item.id === 'access-groups') as PlatformSettingsNavItem;
+export const POLICIES_ITEM = ACCESS_ITEMS.find((item) => item.id === 'access-policies') as PlatformSettingsNavItem;
+
+/** An organization's Features, Services and Modules (its "<O> access"), picked atop each page:
+ *  the platform has no offer of its own above the organizations. For the platform's admins. */
+export const ORGANIZATION_OFFER_ITEMS: PlatformSettingsNavItem[] = [
+  { id: 'access-features', label: 'Features', href: `${PLATFORM_ACCESS_PATH}/features`, icon: SlidersHorizontal, needs: READ_SYSTEM },
+  { id: 'access-core-services', label: 'Core Services', href: `${PLATFORM_ACCESS_PATH}/core-services`, icon: ServerCog, needs: READ_SYSTEM },
+  { id: 'access-modules', label: 'Modules', href: `${PLATFORM_ACCESS_PATH}/modules`, icon: Package, needs: READ_SYSTEM },
+];
+
+/** Platform settings › Models: the model sets (who chats with which model directly), read from
+ *  their platform policies: for whoever may list the policies. */
+export const PLATFORM_MODELS_PATH = '/settings/models';
+
+export const MODELS_ITEM: PlatformSettingsNavItem = {
+  id: 'models',
+  label: 'Models',
+  href: PLATFORM_MODELS_PATH,
+  icon: BrainCircuit,
+  needs: { action: 'iam:ListPolicies' },
+};
+
+/** The ABI code as layered planes, then as a diagram: the same snapshot, two views. */
+export const LAYERS_ITEM: PlatformSettingsNavItem = {
+  id: 'system-layers',
+  label: 'Layers',
+  href: INFRASTRUCTURE_LAYERS_PATH,
+  icon: Layers,
+  needs: READ_SYSTEM,
+};
+
+export const DIAGRAMS_ITEM: PlatformSettingsNavItem = {
+  id: 'system-diagrams',
+  label: 'Diagrams',
+  href: INFRASTRUCTURE_DIAGRAMS_PATH,
+  icon: Spline,
+  needs: READ_SYSTEM,
 };
 
 // Discovery sits by Modules, Bus by NATS and the Event store by Events: each shows the
 // same things as its neighbour, until the two pages are one.
-/** Pages laid out like the organization's settings pages: padded, width capped
- * (Administration: General, Organizations, Users, Roles & permissions). The other
- * pages (System, Activity, Resources, Data) lay out their own panes edge to edge;
- * Nexus tables have their own layout. */
+/** Pages that keep the shell's padding (Administration: General, Organizations, Users;
+ * Resources › Drives; and Access). The other pages (System, Activity, Resources, Data)
+ * lay out their own panes with their own padding; Nexus tables have their own layout.
+ * No page is width-capped anymore: the centered column is retired everywhere. */
 const PADDED_ITEM_IDS: ReadonlySet<string> = new Set([
   GENERAL_ITEM.id,
+  THEME_ITEM.id,
   ORGANIZATIONS_ITEM.id,
   USERS_ITEM.id,
-  ROLES_ITEM.id,
+  DRIVES_ITEM.id,
+  WORKFLOWS_ITEM.id,
+  MODELS_ITEM.id,
+  ...ACCESS_ITEMS.map((item) => item.id),
+  ...ORGANIZATION_OFFER_ITEMS.map((item) => item.id),
 ]);
 
-/** Whether a page lays out its own panes edge to edge (no padding, no width cap). */
+/** Whether a page lays out its own panes (its own padding, no shell padding). */
 export function laysOutOwnPanes(item: Pick<PlatformSettingsNavItem, 'id'>): boolean {
   return item.id !== NEXUS_TABLES_ITEM.id && !PADDED_ITEM_IDS.has(item.id);
 }
 
 export const platformSettingsGroups: PlatformSettingsNavGroup[] = [
-  { label: 'Administration', items: [GENERAL_ITEM, ORGANIZATIONS_ITEM, USERS_ITEM, ROLES_ITEM] },
+  {
+    // No heading: the Platform tab names it, as an organization's first group.
+    label: null,
+    items: [GENERAL_ITEM, THEME_ITEM, ORGANIZATIONS_ITEM, USERS_ITEM, GROUPS_ITEM],
+  },
+  {
+    label: 'Access',
+    items: [
+      // Policies first, as in an organization's and a workspace's: the pages below edit one of them.
+      POLICIES_ITEM,
+      ...ORGANIZATION_OFFER_ITEMS,
+      ...ACCESS_ITEMS.filter((item) => item.id !== GROUPS_ITEM.id && item.id !== POLICIES_ITEM.id),
+      MODELS_ITEM,
+    ],
+  },
   {
     label: 'System',
     items: [
@@ -203,9 +323,11 @@ export const platformSettingsGroups: PlatformSettingsNavGroup[] = [
       systemItem('modules'),
       serviceItem('discovery'),
       systemItem('agents'),
-      systemItem('jobs'),
+      systemItem('orchestrations'),
       systemItem('nats'),
       serviceItem('bus'),
+      LAYERS_ITEM,
+      DIAGRAMS_ITEM,
     ],
   },
   {
@@ -218,7 +340,11 @@ export const platformSettingsGroups: PlatformSettingsNavGroup[] = [
       serviceItem('activity_log'),
     ],
   },
-  { label: 'Resources', items: servicePagesIn('resources').map((page) => serviceItem(page.service)) },
+  {
+    label: 'Resources',
+    // Workflows first: what the modules bring that no feature shows yet.
+    items: [WORKFLOWS_ITEM, DRIVES_ITEM, ...servicePagesIn('resources').map((page) => serviceItem(page.service))],
+  },
   {
     label: 'Data',
     items: [NEXUS_TABLES_ITEM, ...servicePagesIn('data').map((page) => serviceItem(page.service))],
@@ -232,7 +358,7 @@ export const platformSettingsNav: PlatformSettingsNavItem[] = platformSettingsGr
 export function holds(needs: PlatformSettingsNeed, actions: PlatformActions | null): boolean {
   if (!actions) return false;
   if ('action' in needs) return actions[needs.action] === true;
-  return Object.entries(actions).some(([action, allowed]) => allowed && action.startsWith('iam:'));
+  return needs.anyOf.some((action) => actions[action] === true);
 }
 
 /** The groups the caller may open, empty groups left out. */

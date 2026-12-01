@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from collections.abc import Collection
+
 from naas_abi.apps.nexus.apps.api.app.services.workflows.port import (
     RunOwner,
     RunOwnersPort,
@@ -15,6 +17,9 @@ class InMemoryRunOwners(RunOwnersPort):
 
     async def get(self, module_id: str, run_id: str) -> RunOwner | None:
         return self.rows.get((module_id, run_id))
+
+    async def get_many(self, keys: Collection[tuple[str, str]]) -> dict[tuple[str, str], RunOwner]:
+        return {key: self.rows[key] for key in keys if key in self.rows}
 
     async def list_for(self, user_id: str, workspace_id: str, limit: int) -> list[RunOwner]:
         mine = [

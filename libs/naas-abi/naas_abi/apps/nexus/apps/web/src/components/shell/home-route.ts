@@ -1,4 +1,5 @@
-import type { SidebarSection } from '@/stores/workspace';
+import { isTransientPanelSection, type SidebarSection } from '@/stores/workspace';
+import { SECTION_LABELS } from './sidebar/section-labels';
 
 /** True on a workspace's Home desk (`/workspace/<id>/home`). */
 export function isWorkspaceHome(pathname: string | null | undefined, workspaceId: string | null): boolean {
@@ -22,10 +23,42 @@ export function panelSectionOnPage(
   return section;
 }
 
+/** Sections with no column of their own: Home is a desk, Settings a full-screen shell. */
+const NO_COLUMN_SECTIONS = new Set<SidebarSection>(['home', 'workspaces', 'settings']);
+
+/** The section whose column belongs to the page (`/workspace/<id>/apps…` → `apps`), if any. */
+export function pageSection(
+  pathname: string | null | undefined,
+  workspaceId: string | null,
+): SidebarSection | null {
+  if (!pathname || !workspaceId) return null;
+  const prefix = `/workspace/${workspaceId}/`;
+  if (!pathname.startsWith(prefix)) return null;
+  const segment = pathname.slice(prefix.length).split(/[/?#]/)[0];
+  const section = (Object.keys(SECTION_LABELS) as SidebarSection[]).find((s) => s === segment);
+  return section && !NO_COLUMN_SECTIONS.has(section) ? section : null;
+}
+
+/**
+ * The column the top bar's « Open panel » opens (#1665): the page's own, so an app
+ * opened from a link shows Apps; elsewhere the last one used, else Chat.
+ */
+export function panelSectionToOpen(
+  pathname: string | null | undefined,
+  workspaceId: string | null,
+  lastActive: SidebarSection | null,
+): SidebarSection {
+  const onPage = pageSection(pathname, workspaceId);
+  if (onPage) return onPage;
+  return lastActive && !isTransientPanelSection(lastActive) && !NO_COLUMN_SECTIONS.has(lastActive)
+    ? lastActive
+    : 'chat';
+}
+
 /**
  * What the dock should do with the feature column when the path changes.
  * `'keep'` leaves the stored column: a refresh must not reopen one the user
- * closed. Later navigations open the section of the new path.
+ * closed. An open one follows the page, on a refresh as on later navigations.
  */
 export type PanelFromPathChange = 'keep' | SidebarSection | null;
 
@@ -39,9 +72,6 @@ export function panelFromPathChange(input: {
   const { previousPath, pathname, urlSection, keepPanelClosed, currentPanel } = input;
   if (previousPath === pathname) return 'keep';
   if (keepPanelClosed) return null;
-  if (pathname.endsWith('/settings/infrastructure')) {
-    return previousPath === null ? 'keep' : 'infrastructure';
-  }
   if (urlSection === null) {
     if (pathname.includes('/admin/')) return null;
     return 'keep';
@@ -49,6 +79,6 @@ export function panelFromPathChange(input: {
   if (urlSection === 'home') {
     return currentPanel === 'workspaces' ? 'keep' : null;
   }
-  if (previousPath === null) return 'keep';
+  if (previousPath === null && currentPanel === null) return 'keep';
   return urlSection;
 }

@@ -24,6 +24,7 @@ from naas_abi_core.services.triple_store.TripleStoreService import TripleStoreSe
 from naas_abi_core.services.vector_store.VectorStoreService import VectorStoreService
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, model_validator
 
+from naas_abi.apps.nexus.access_config import NexusMigrationConfig, NexusModelsConfig
 from naas_abi.apps.nexus.graph_policy_config import WorkspaceGraphPolicyConfig
 from naas_abi.apps.nexus.maps_seed_config import WorkspaceMapsSeedConfig
 from naas_abi.apps.nexus.user_seed_config import UserSeedConfig
@@ -208,6 +209,7 @@ FeatureKey = Literal[
     "sheets",
     # Workspace tasks (weekly iterations, board view). Owners and admins by default.
     "tasks",
+    "orchestrations",
 ]
 
 # Default catalog (excludes opt-in features like "code").
@@ -228,6 +230,7 @@ _ALL_FEATURES: list[FeatureKey] = [
     "documents",
     "sheets",
     "tasks",
+    "orchestrations",
 ]
 
 
@@ -243,6 +246,9 @@ class FeatureFlagsConfig(BaseModel):
     enabled_features: list[FeatureKey] = Field(
         default_factory=_default_enabled_features
     )
+    # The features each level uses, within each workspace's offer (the Nexus
+    # Settings' feature_flags.level_features): unset, every level its default.
+    level_features: dict[Literal["viewer", "member"], list[FeatureKey]] | None = None
     # Deprecated: no role brings a feature, a policy does. Nexus reads these once,
     # when it moves what each role had into each workspace's policies, then
     # warns while a configuration still sets them. Left unset (None), Nexus
@@ -293,7 +299,10 @@ class OrganizationMemberSeedConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     email: EmailStr
+    # Deprecated (#1589): ``org_admin`` and ``level``.
     role: Literal["owner", "admin", "member"] = "member"
+    org_admin: bool = False
+    level: Literal["viewer", "member"] | None = None
 
 
 class WorkspaceMemberSeedConfig(BaseModel):
@@ -302,7 +311,10 @@ class WorkspaceMemberSeedConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     email: EmailStr
+    # Deprecated (#1589): ``admin`` and ``level``.
     role: Literal["owner", "admin", "member", "viewer"] = "member"
+    admin: bool = False
+    level: Literal["viewer", "member"] | None = None
 
 
 class WorkspaceSeedConfig(BaseModel):
@@ -338,6 +350,10 @@ class WorkspaceSeedConfig(BaseModel):
     # Catalog ``app_id`` values (``module.path:folder``) to enable at boot.
     # ``None`` means no seed; missing app-config rows default to off.
     apps: list[str] | None = None
+    # Shared modules the workspace offers whole (every agent, app, workflow and
+    # pipeline of each, by module id): listed in its access policy, "<W> access",
+    # beside the agents and apps above. A module listed nowhere is offered nowhere.
+    modules: list[str] | None = None
     # Ontology catalog ids (``module:filename.ttl``). Exclusive when a list
     # is set: listed on, others off. Missing, null and empty lists show none.
     # owl:imports are not implied; explicitly list shared dependency files too.
@@ -428,13 +444,26 @@ class NexusConfig(BaseModel):
     def _accept_the_login_settings_nexus_dropped(cls, data: Any) -> Any:
         """A project that configured the login Nexus used to have still
         loads: those keys are ignored, with a note saying why; ``secret_key`` and
-        two renamed settings keep their value."""
+        two renamed settings keep their value. ``pages_sso_secret``, the secret
+        every portal shared, is ignored too: each portal app has its own in
+        ``pages_sso_secrets``."""
         if not isinstance(data, dict):
             return data
         data = dict(data)
         for old, new in NEXUS_RENAMED_SETTINGS.items():
             if old in data:
                 data.setdefault(new, data.pop(old))
+        if (
+            "pages_sso_secret" in data
+            and str(data.pop("pages_sso_secret") or "").strip()
+        ):
+            # An empty key (old templates) is dropped without a word: no portal used it.
+            logger.warning(
+                "nexus_config: pages_sso_secret is ignored. No portal gets a token from it "
+                "any more: move the secret under the portal's app id in pages_sso_secrets "
+                '({"<module_path>:<app_dir>": "{{ secret.X }}"}, or the PAGES_SSO_SECRETS '
+                "JSON), and give each portal its own secret."
+            )
         dropped = sorted(k for k in NEXUS_REMOVED_LOGIN_SETTINGS if k in data)
         for key in dropped:
             data.pop(key)
@@ -468,7 +497,8 @@ class NexusConfig(BaseModel):
     # encrypted under ``secrets_encryption_key``.
     secrets_encryption_key: str = ""
     secret_key: str = ""
-    pages_sso_secret: str = ""
+    # App id (``<module_path>:<app_dir>``) to its portal's own sign-in secret.
+    pages_sso_secrets: dict[str, str] = Field(default_factory=dict)
     pages_sso_expire_seconds: int = 300
     email_app_name: str = "NEXUS"
     email_from_address: EmailStr = "no-reply@nexus.example.com"
@@ -523,6 +553,14 @@ class NexusConfig(BaseModel):
     )
     users: list[UserSeedConfig] = Field(default_factory=list)
     organizations: list[OrganizationSeedConfig] = Field(default_factory=list)
+    # Off: only organization admins create workspaces (in their organization) and
+    # only the platform admins create organizations. On: every user may also
+    # create a personal workspace, in no organization.
+    personal_workspaces: bool = False
+    # The model sets of the levels (``NexusModelsConfig``).
+    models: NexusModelsConfig = Field(default_factory=NexusModelsConfig)
+    # The access move's choices (``NexusMigrationConfig``).
+    migration: NexusMigrationConfig = Field(default_factory=NexusMigrationConfig)
 
 
 # Settings the Nexus ``Settings`` also reads from the environment. Passing
@@ -548,9 +586,15 @@ def nexus_settings_kwargs(nexus_config: NexusConfig) -> dict[str, Any]:
     for field in _ENV_OVERRIDABLE_NEXUS_FIELDS:
         if field not in nexus_config.model_fields_set:
             settings_kwargs.pop(field, None)
-    # Empty yaml (``pages_sso_secret: ""``) would override ``PAGES_SSO_SECRET``.
-    if not str(settings_kwargs.get("pages_sso_secret") or "").strip():
-        settings_kwargs.pop("pages_sso_secret", None)
+    # An empty yaml map (``pages_sso_secrets: {}``, or only empty secrets) would
+    # override ``PAGES_SSO_SECRETS``.
+    from naas_abi.apps.nexus.apps.api.app.services.apps.pages_sso import portal_secrets
+
+    secrets = portal_secrets(settings_kwargs.get("pages_sso_secrets"))
+    if secrets:
+        settings_kwargs["pages_sso_secrets"] = secrets
+    else:
+        settings_kwargs.pop("pages_sso_secrets", None)
     return settings_kwargs
 
 

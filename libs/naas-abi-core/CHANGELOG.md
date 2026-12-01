@@ -24,6 +24,173 @@
 
 <!-- version list -->
 
+## v6.6.0 (2026-12-01)
+
+### Features
+
+- **nexus**: Orchestrations in a workspace, by module scope
+  ([#1669](https://github.com/jupyter-naas/abi/pull/1669),
+  [`55a85f2`](https://github.com/jupyter-naas/abi/commit/55a85f2794314da3c75cc4f2e8b4a79d68b8b98c))
+
+
+## v6.5.2 (2026-12-01)
+
+### Performance Improvements
+
+- **core**: The activity log reads an actor's newest event by key, not by scanning its events
+  ([#1677](https://github.com/jupyter-naas/abi/pull/1677),
+  [`1b23866`](https://github.com/jupyter-naas/abi/commit/1b23866dd1ee589da2e665cbd431c06d61a353e3))
+
+
+## v6.5.1 (2026-11-30)
+
+### Bug Fixes
+
+- **iam**: Compare revocation floors with a sub-second issue instant
+  ([#872](https://github.com/jupyter-naas/abi/pull/872),
+  [`019f536`](https://github.com/jupyter-naas/abi/commit/019f536a154ea2fa8555adf49cafcd67076e5ddd))
+
+### Documentation
+
+- **iam**: Record the two-clock and mixed-version results of #872
+  ([`e5934db`](https://github.com/jupyter-naas/abi/commit/e5934db7622ffa209987f7b0a5737684dc20a8a7))
+
+
+## v6.5.0 (2026-11-27)
+
+### Bug Fixes
+
+- **api**: The landing page links the docs only when the API serves them
+  ([`8477594`](https://github.com/jupyter-naas/abi/commit/84775949387f46bfdf79bf1409995b1c8879ef55))
+
+- **iam**: An organization's people see it, and nothing it holds
+  ([`a4b93eb`](https://github.com/jupyter-naas/abi/commit/a4b93eba8d7553aadb4a5955136991bc658a2d35))
+
+### Features
+
+- **iam**: A bound gives its container's people what it names outside it
+  ([`3ceb2d8`](https://github.com/jupyter-naas/abi/commit/3ceb2d84abf39658df492e4eb9451c4f2bbdfadd))
+
+- **nexus**: A workspace's offer names the chat models it uses, and its default
+  ([`a1f6bc8`](https://github.com/jupyter-naas/abi/commit/a1f6bc8ff71aaadf52279654710092a6b6f77152))
+
+
+## v6.4.3 (2026-11-27)
+
+### Bug Fixes
+
+- **idp**: The engine readies the built-in IdP at boot, no step after start
+  ([`00303fb`](https://github.com/jupyter-naas/abi/commit/00303fb04d54916e2d0c8bed9e9695d6feb38bf0))
+
+- **idp**: Warn when the engine cannot compute the built-in IdP's manifest
+  ([`8b9ead2`](https://github.com/jupyter-naas/abi/commit/8b9ead2b960b7abf0b065df9b8a077d7093a1d18))
+
+
+## v6.4.2 (2026-11-27)
+
+### Bug Fixes
+
+- **api**: The landing page links the docs only when the API serves them
+  ([`24c2b09`](https://github.com/jupyter-naas/abi/commit/24c2b09d5b02a0ab2237fce12d06b7df82dd7400))
+
+- **idp**: Send sign-in codes from the deployment's own mailbox
+  ([`a636703`](https://github.com/jupyter-naas/abi/commit/a63670301009bfdd7d50c5f9b34b0f1327660654))
+
+
+## v6.4.1 (2026-11-26)
+
+
+## v6.4.0 (2026-11-25)
+
+### Features
+
+- **iam**: A group says what it is for (schema 9)
+  ([`62e662e`](https://github.com/jupyter-naas/abi/commit/62e662eb75e985885d7334b2ea3c5edf3fd5f3d6))
+
+
+## v6.3.0 (2026-11-25)
+
+### Features
+
+- **iam**: A group keeps when each member joined it
+  ([`13af77c`](https://github.com/jupyter-naas/abi/commit/13af77c7ef044da1fa55628437519e0cf9119c8d))
+
+
+## v6.2.1 (2026-11-23)
+
+### Bug Fixes
+
+- **iam**: Explain finds a user by the id Nexus names them
+  ([`9cd9839`](https://github.com/jupyter-naas/abi/commit/9cd983992874266c5bbfe77a30e49ea6b1c80d27))
+
+
+## v6.2.0 (2026-11-23)
+
+### Bug Fixes
+
+- **nexus-api**: Keep Settings cache authorization fresh (#1604)
+  ([#1612](https://github.com/jupyter-naas/abi/pull/1612),
+  [`d4dcbc3`](https://github.com/jupyter-naas/abi/commit/d4dcbc370900a6313d58ed65bc976dd4ef88f35d))
+
+### Features
+
+- **iam**: Membership bounds and the first tie
+  ([#1585](https://github.com/jupyter-naas/abi/pull/1585),
+  [`a178534`](https://github.com/jupyter-naas/abi/commit/a1785341e7ee59debb22711a5cb061894a8065a4))
+
+- **iam**: Membership groups and the ${my workspaces} scope
+  ([#1584](https://github.com/jupyter-naas/abi/pull/1584),
+  [`ae12cc4`](https://github.com/jupyter-naas/abi/commit/ae12cc444fd44d2c67a3ca506846deee1ab9c97c))
+
+- **iam**: No model through the platform policies, self grants, an agent's own model
+  ([#1586](https://github.com/jupyter-naas/abi/pull/1586),
+  [`d5fb788`](https://github.com/jupyter-naas/abi/commit/d5fb7884489e65bf80f7653808dac8850c56ca73))
+
+
+## v6.1.0 (2026-11-20)
+
+### Features
+
+- **nexus**: Configured users are invited people of their provider
+  ([#1570](https://github.com/jupyter-naas/abi/pull/1570),
+  [`ed6a47d`](https://github.com/jupyter-naas/abi/commit/ed6a47db2f75ae30f918a880c0e45674b2ce5afc))
+
+
+## v6.0.0 (2026-11-19)
+
+### Features
+
+- **files**: Views opened by IAM alone, workspace drive flags removed
+  ([#1529](https://github.com/jupyter-naas/abi/pull/1529),
+  [`fc44726`](https://github.com/jupyter-naas/abi/commit/fc44726a1f693c577a965d67b3c1377f10b4c672))
+
+### Breaking Changes
+
+- **files**: Access is reset. Whoever reached the platform drive through a workspace flag loses it
+  until a platform admin grants Platform Files; workspace owners and admins lose the system drive.
+
+
+## v5.1.0 (2026-11-19)
+
+### Bug Fixes
+
+- **core**: The DuckLake cleanup test passes between midnight and 1am UTC
+  ([`7dedcb0`](https://github.com/jupyter-naas/abi/commit/7dedcb00c0adffe19d24621533a7347e421f741c))
+
+- **iam**: The rewrite of the names merges a row held in both grammars
+  ([`33d00b5`](https://github.com/jupyter-naas/abi/commit/33d00b57f8b4cb138a243e52a9f66b08ebe7f5d7))
+
+### Code Style
+
+- **core**: Ruff format the DuckLake adapter test
+  ([`35d5bcc`](https://github.com/jupyter-naas/abi/commit/35d5bcc9e6669df43f03f0116a3598e831910f80))
+
+### Features
+
+- **api**: Make /docs, /redoc and /openapi.json a configuration choice
+  ([`9a32daf`](https://github.com/jupyter-naas/abi/commit/9a32dafd8ee1e17ef3bc8047d808d5ec642eb73b))
+
+
 ## v5.0.0 (2026-11-19)
 
 ### Features

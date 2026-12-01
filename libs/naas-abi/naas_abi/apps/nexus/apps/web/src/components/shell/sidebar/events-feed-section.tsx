@@ -10,10 +10,10 @@ import {
   Mail,
   Radio,
   Shield,
-  Waypoints,
   Zap,
   type LucideIcon,
 } from 'lucide-react';
+import { GraphStar } from '@/components/icons/graph-star';
 import { useAdminEventsLog } from '@/app/settings/system/events/admin-events-log';
 import {
   projectEventToFeedItem,
@@ -27,7 +27,7 @@ const KIND_ICON: Record<EventKind, { icon: LucideIcon; color: string; bg: string
   cache: { icon: Zap, color: 'text-amber-700', bg: 'bg-amber-500/10' },
   keyvalue: { icon: KeyRound, color: 'text-teal-700', bg: 'bg-teal-500/10' },
   email: { icon: Mail, color: 'text-pink-700', bg: 'bg-pink-500/10' },
-  graph: { icon: Waypoints, color: 'text-indigo-700', bg: 'bg-indigo-500/10' },
+  graph: { icon: GraphStar, color: 'text-indigo-700', bg: 'bg-indigo-500/10' },
   secret: { icon: Shield, color: 'text-slate-700', bg: 'bg-slate-500/10' },
   bus: { icon: Radio, color: 'text-orange-700', bg: 'bg-orange-500/10' },
   vector: { icon: Layers, color: 'text-emerald-700', bg: 'bg-emerald-500/10' },

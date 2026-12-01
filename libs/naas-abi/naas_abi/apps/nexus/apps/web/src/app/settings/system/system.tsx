@@ -2,8 +2,9 @@
 
 import { Suspense, useCallback, useState } from 'react';
 import dynamic from 'next/dynamic';
+import { Loading } from '@/components/ui/spinner';
 import type { Loaded } from './system-api';
-import { useSharedJobFailures } from './jobs/failures';
+import { useSharedJobFailures } from './orchestrations/failures';
 import { SystemFrame, SystemRefresh } from './system-frame';
 import { SystemOverview } from './system-overview';
 import { useSystemResource } from './system-resource';
@@ -18,27 +19,24 @@ import type {
   Overview,
 } from './system-types';
 import { SourceNote } from './system-ui';
-import { plural } from './data/data-model';
 
 const POLL_MS = 10_000;
 
-function Loading() {
-  return <p className="system-empty">Loading…</p>;
-}
-
 // The heavier views load on first open: importing them all up front made the
 // route thousands of modules, slow to compile in dev and to load and leave.
-const JobsTab = dynamic(() => import('./jobs/jobs').then((m) => m.JobsTab), { ssr: false, loading: Loading });
-const AgentsTab = dynamic(() => import('./agents/agents').then((m) => m.AgentsTab), { ssr: false, loading: Loading });
-const TracesTab = dynamic(() => import('./traces/traces').then((m) => m.TracesTab), { ssr: false, loading: Loading });
-const SystemModules = dynamic(() => import('./system-modules').then((m) => m.SystemModules), { ssr: false, loading: Loading });
-const SystemNats = dynamic(() => import('./system-nats').then((m) => m.SystemNats), { ssr: false, loading: Loading });
-const SystemTraffic = dynamic(() => import('./system-traffic').then((m) => m.SystemTraffic), { ssr: false, loading: Loading });
-const EventsView = dynamic(() => import('./events/events-view').then((m) => m.EventsView), { ssr: false, loading: Loading });
+const JobsTab = dynamic(() => import('./orchestrations/jobs').then((m) => m.JobsTab), { ssr: false, loading: () => <Loading /> });
+const AgentsTab = dynamic(() => import('./agents/agents').then((m) => m.AgentsTab), { ssr: false, loading: () => <Loading /> });
+const TracesTab = dynamic(() => import('./traces/traces').then((m) => m.TracesTab), { ssr: false, loading: () => <Loading /> });
+const SystemModules = dynamic(() => import('./system-modules').then((m) => m.SystemModules), { ssr: false, loading: () => <Loading /> });
+const SystemNats = dynamic(() => import('./system-nats').then((m) => m.SystemNats), { ssr: false, loading: () => <Loading /> });
+const SystemTraffic = dynamic(() => import('./system-traffic').then((m) => m.SystemTraffic), { ssr: false, loading: () => <Loading /> });
+const EventsView = dynamic(() => import('./events/events-view').then((m) => m.EventsView), { ssr: false, loading: () => <Loading /> });
 
 // Views that lay out their own panes edge to edge (no padding, no page scroll).
-const OWN_REFRESH: SystemView[] = ['events', 'traffic', 'jobs', 'agents', 'traces'];
-const FLUSH: readonly SystemView[] = ['jobs', 'agents', 'traces', 'events'];
+const OWN_REFRESH: SystemView[] = ['events', 'traffic', 'orchestrations', 'agents', 'traces'];
+const FLUSH: readonly SystemView[] = ['orchestrations', 'agents', 'traces', 'events'];
+// Views that draw their own title: Orchestrations names the open job there, with a way back.
+const OWN_HEADER: readonly SystemView[] = ['orchestrations'];
 
 function Failed({ state }: { state: Extract<Loaded<unknown>, { ok: false }> }) {
   return <SourceNote label={state.status === 403 ? 'Access' : 'This view'} reason={state.reason} />;
@@ -51,7 +49,6 @@ function View<T>({ state, render }: { state: Loaded<T> | null; render: (data: T)
 
 function SystemViewBody({ view }: { view: SystemView }) {
   const [nonce, setNonce] = useState(0);
-  const [jobCount, setJobCount] = useState<number | null>(null);
   const refresh = useCallback(() => setNonce((n) => n + 1), []);
   const on = (v: SystemView) => ({ enabled: view === v, intervalMs: POLL_MS, nonce });
   const overview = useSystemResource<Overview>('/overview', on('overview'));
@@ -68,18 +65,23 @@ function SystemViewBody({ view }: { view: SystemView }) {
     <SystemFrame
       title={meta.label}
       subtitle={meta.description}
-      // A count, as on Users and Organizations; failed runs are the Jobs page's own banner.
-      badge={view === 'jobs' && jobCount !== null ? plural(jobCount, 'job', 'jobs') : undefined}
       actions={
         // Events and Live traffic stream; Jobs, Agents and Traces have their own refresh.
         OWN_REFRESH.includes(view) ? undefined : <SystemRefresh onClick={refresh} />
       }
       flush={FLUSH.includes(view)}
+      bare={OWN_HEADER.includes(view)}
     >
       {view === 'overview' && <View state={overview} render={(data) => <SystemOverview overview={data} />} />}
       {view === 'services' && <View state={services} render={(data) => <SystemServices view={data} />} />}
-      {view === 'jobs' && (
-        <JobsTab nonce={nonce} failures={failures} onFailuresSeen={markSeen} onJobCount={setJobCount} />
+      {view === 'orchestrations' && (
+        <JobsTab
+          nonce={nonce}
+          title={meta.label}
+          description={meta.description}
+          failures={failures}
+          onFailuresSeen={markSeen}
+        />
       )}
       {view === 'agents' && <AgentsTab nonce={nonce} />}
       {view === 'traces' && <TracesTab nonce={nonce} />}

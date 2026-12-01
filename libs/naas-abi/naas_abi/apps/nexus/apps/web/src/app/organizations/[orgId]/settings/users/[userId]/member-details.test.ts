@@ -1,6 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { changedProfileFields, type MemberOrganizationProfile } from './member-details';
-import { saveMemberChanges } from './member-details';
+import { changedProfileFields, saveMemberChanges, type MemberOrganizationProfile } from './member-details';
 
 const saved: MemberOrganizationProfile = {
   organization: null,
@@ -40,32 +39,32 @@ describe('changedProfileFields', () => {
 });
 
 describe('saveMemberChanges', () => {
-  it('saves the profile then the role, and refreshes the members after a role change', async () => {
+  it('saves the profile then the access, and refreshes the members after an access change', async () => {
     const calls: string[] = [];
     const failed = await saveMemberChanges({
       profile: async () => void calls.push('profile'),
-      role: async () => void calls.push('role'),
+      access: async () => void calls.push('access'),
       refreshed: async () => void calls.push('refreshed'),
     });
     expect(failed).toBeNull();
-    expect(calls).toEqual(['profile', 'role', 'refreshed']);
+    expect(calls).toEqual(['profile', 'access', 'refreshed']);
   });
 
-  it('says the profile was saved when only the role is refused', async () => {
+  it('says the profile was saved when only the access is refused', async () => {
     const refreshed = vi.fn();
     const failed = await saveMemberChanges({
       profile: async () => undefined,
-      role: () => Promise.reject(new Error('An admin cannot demote an owner')),
+      access: () => Promise.reject(new Error('An organization keeps at least one admin')),
       refreshed,
     });
-    expect(failed).toBe('The profile was saved, but the role was not changed: An admin cannot demote an owner');
+    expect(failed).toBe('The profile was saved, but their access was not changed: An organization keeps at least one admin');
     expect(refreshed).not.toHaveBeenCalled();
   });
 
-  it('changes no role when the profile is refused', async () => {
-    const role = vi.fn();
-    const failed = await saveMemberChanges({ profile: () => Promise.reject(new Error('Too long')), role, refreshed: vi.fn() });
+  it('changes no access when the profile is refused', async () => {
+    const access = vi.fn();
+    const failed = await saveMemberChanges({ profile: () => Promise.reject(new Error('Too long')), access, refreshed: vi.fn() });
     expect(failed).toBe('The profile was not saved: Too long');
-    expect(role).not.toHaveBeenCalled();
+    expect(access).not.toHaveBeenCalled();
   });
 });

@@ -1,31 +1,42 @@
-"""Each organization and each workspace has its own access policy and two default
-groups (``AGENTS.md``, "Access policies and default groups").
+"""Each organization and each workspace has its own access policy and default
+groups (``AGENTS.md``, "Access policies and default groups"; levels as groups, #1585).
 
 - **"<O> access"**, owned by the platform: what organization O may use. A new
   organization's allows nothing (``nothing_document``): the platform admin widens
-  it. It is attached to "<O> admins" below the organization, so O's owners and
-  admins use what it allows in each of O's workspaces and derive policies from it.
+  it. It is attached to "<O> admins" below the organization, so O's admins use what
+  it allows in each of O's workspaces and derive policies from it.
 - **"<W> access"**, owned by workspace W and a sub-policy of its organization's
-  (with no parent for a workspace in no organization): what W makes available to
-  its people. A new workspace's allows nothing; whoever holds more widens it, its
-  owners and admins narrow it. It is attached to "<W> admins" at W. Policies made
-  in W for its people are sub-policies of it, so narrowing it narrows each of them.
-- **"<X> members"** (whoever holds a role at X) and **"<X> admins"** (its admins
-  and owners), owned by X, kept in step with the roles held there (``sync``): a
-  role given, changed or taken, an invitation claimed. A group every member joins
-  carries nothing by default: the ceiling is the access policy, not a group.
+  (with no parent for a workspace in no organization): what W offers, its allow-list
+  (``workspace_offer``) and ceiling. It is held by "<W> workspace" at W: a **bound**
+  (core IAM, "Bounds"), which grants nothing itself and bounds what each person's
+  level gives at W. Policies made in W for its people are sub-policies of it.
+- **"<W> workspace"**, owned by W, a **membership group** of W: W's people, where
+  their level ("Viewers", "Members": ``levels``) applies through ``${my workspaces}``.
+- **"<W> admins"**, owned by W, a membership group of W too: ``builtin.admin`` and
+  "Workspace admin access" at ``${my workspaces}``, which reaches W alone (it is W's
+  group) within W's bound.
+- **"<O> admins"**, owned by O: "<O> access" below O, ``builtin.admin`` at O and below
+  it (every workspace of O).
+- **"<O> people"**, owned by O, a membership group of O: ``builtin.viewer`` and "Viewer
+  access" at ``${my workspaces}``: the organization's people, at its own level too.
+
+Who belongs where is these groups' membership (``MEMBERSHIPS``): nothing is attached
+to a person. A container recorded before #1585 has the retired "<X> members" in place
+of its membership group (``grouped`` is False): its roles stay attachments and its
+groups follow them (``sync``) until the move of #1587 converts it.
 
 IAM holds the policies and the groups; ``container_defaults`` (Nexus's table) says
-which they are, by the container's IAM name. Everything here is written as ``api``
-for no user: it follows a creation or a role change the route already authorized.
+which they are, by the container's IAM name (``members_group_id``: the membership
+group). Everything here is written as ``api`` for no user: it follows a creation or
+a change the route already authorized.
 
 The upgrade (``migrate``, recorded in ``iam_migrations`` as ``container_defaults_v1``)
 gives existing organizations and workspaces theirs once: the access policies the
 sets' move made (``policy_tree``) are kept, a workspace's moved to the workspace
 with what is below it that its organization owned (``iam.move_policies``), and
-neither is attached to the admins group, which would give its people what the
-move kept from them (features). Organizations and workspaces made after the sets'
-move get new ones, which allow nothing. Nobody gains or loses access.
+neither is held by a group, which would bound (or give) its people what the move
+kept from them. Organizations and workspaces made after the sets' move get new ones.
+The groups are made empty: nobody gains or loses access.
 """
 
 from __future__ import annotations
@@ -34,26 +45,39 @@ import json
 import re
 import time
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from typing import Any, Protocol
 
 from naas_abi.apps.nexus.apps.api.app.services.iam import runtime
+from naas_abi.apps.nexus.apps.api.app.services.iam.levels import LEVELS, Levels
 from naas_abi.apps.nexus.apps.api.app.services.iam.names import (
     is_org_container,
     is_workspace_container,
     org_below,
     org_container,
+    org_of,
     workspace_container,
+)
+from naas_abi.apps.nexus.apps.api.app.services.iam.workspace_offer import (
+    Offer,
+    in_offer_form,
+    instances_only,
+    offer_document,
+    offer_of,
+    with_offer,
+    without_graphs_fields,
+    without_maps_fields,
 )
 from naas_abi_core import logger
 from naas_abi_core.engine.call_context import as_service_account
+from naas_abi_core.services.iam import roles
 from naas_abi_core.services.iam.IAMPorts import (
     IAMConflictError,
     IAMNotFoundError,
     Policy,
     ResourceNotFoundError,
 )
-from naas_abi_core.services.iam.names import PLATFORM
+from naas_abi_core.services.iam.names import MY_CONTAINERS_SCOPE, PLATFORM
 from naas_abi_core.services.iam.policy import POLICY_VERSION
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -116,11 +140,51 @@ def access_name(label: str) -> str:
 
 
 def members_name(label: str) -> str:
+    """The retired "<X> members" (before #1585): renamed with its container, never made."""
     return f"{label} members"
+
+
+def workspace_name(label: str) -> str:
+    return f"{label} workspace"
+
+
+def people_name(label: str) -> str:
+    return f"{label} people"
+
+
+def membership_name(container: str, label: str) -> str:
+    """The name of ``container``'s membership group: "<W> workspace", "<O> people"."""
+    return people_name(label) if is_org_container(container) else workspace_name(label)
 
 
 def admins_name(label: str) -> str:
     return f"{label} admins"
+
+
+def access_template(container: str) -> str | None:
+    """The description of ``container``'s access policy as made, ``{label}`` unfilled;
+    None for a container that is neither an organization nor a workspace."""
+    org_id = org_of(container)
+    if is_org_container(container) and org_id:
+        return ORG_ACCESS.replace("{org_id}", org_id)
+    if is_workspace_container(container):
+        return WORKSPACE_ACCESS if org_id else ORGLESS_WORKSPACE_ACCESS
+    return None
+
+
+def access_description(container: str, label: str) -> str:
+    template = access_template(container)
+    if template is None:
+        raise ValueError(f"{container} is neither an organization nor a workspace")
+    return template.replace("{label}", label)
+
+
+def labels_in(template: str, text: str) -> tuple[str, ...] | None:
+    """The labels ``text`` was made with from ``template``, one per ``{label}``; None
+    when it was not made from it (a person rewrote it)."""
+    pattern = "(.+?)".join(re.escape(part) for part in template.split("{label}"))
+    found = re.fullmatch(pattern, text, flags=re.DOTALL)
+    return found.groups() if found else None
 
 
 @dataclass(frozen=True)
@@ -144,6 +208,11 @@ class DefaultsStore(Protocol):
 
     async def org_name(self, org_id: str) -> str | None:
         """The organization's name, to label defaults made for it late."""
+        ...
+
+    async def workspace_seed(self, workspace_id: str) -> tuple[str | None, Any] | None:
+        """The workspace's slug and stored ``catalog_seed``, what its offer is made
+        from (``workspace_offer.seeded_offer``); None when it has no row."""
         ...
 
 
@@ -202,6 +271,17 @@ class SqlDefaultsStore:
         ).first()
         return str(row[0]) if row and row[0] else None
 
+    async def workspace_seed(self, workspace_id: str) -> tuple[str | None, Any] | None:
+        row = (
+            await self.db.execute(
+                text("SELECT slug, catalog_seed FROM workspaces WHERE id = :w"),
+                {"w": workspace_id},
+            )
+        ).first()
+        if row is None:
+            return None
+        return (str(row[0]) if row[0] else None), _parsed_seed(row[1])
+
     async def delete_within(self, container: str) -> None:
         # A prefix compared as text, never a LIKE pattern: ids may hold ``_`` or ``%``.
         prefix = container + "/"
@@ -213,6 +293,108 @@ class SqlDefaultsStore:
             {"c": container, "n": len(prefix), "prefix": prefix},
         )
         await self.db.flush()
+
+
+def _parsed_seed(raw: Any) -> dict[str, Any] | None:
+    from naas_abi.apps.nexus.apps.api.app.core.workspace_seed_catalog import parse_catalog_seed
+
+    if raw is None or isinstance(raw, dict):
+        return raw
+    return parse_catalog_seed(str(raw))
+
+
+def enabled_features() -> list[str]:
+    """The deployment's enabled features: what a new workspace offers until its
+    Features setting turns one off."""
+    from naas_abi.apps.nexus.apps.api.app.core.feature_flags import deployment_catalog
+    from naas_abi.apps.nexus.apps.api.app.core.workspace_catalog_seed import live_settings
+
+    try:
+        return list(deployment_catalog(live_settings().feature_flags))
+    except Exception:  # noqa: BLE001 - no settings: no feature offered
+        logger.exception("The enabled features could not be read: a new workspace offers none")
+        return []
+
+
+def ensure_platform_offer(iam: Any) -> str:
+    """ "Platform access", made from the deployment's ``enabled_features`` (Settings
+    aside: no offer switches it) when there is none. As ``api``."""
+    from naas_abi.apps.nexus.apps.api.app.core.feature_flags import (
+        PINNED_FEATURES,
+        enabled_feature_catalog,
+    )
+    from naas_abi.apps.nexus.apps.api.app.core.workspace_catalog_seed import live_settings
+    from naas_abi.apps.nexus.apps.api.app.services.iam import platform_offer
+
+    configured = enabled_feature_catalog(live_settings().feature_flags)
+    return platform_offer.ensure(iam, [key for key in configured if key not in PINNED_FEATURES])
+
+
+def new_workspace_offer(slug: str | None, catalog_seed: dict[str, Any] | None) -> Offer:
+    """What a new workspace offers: its seed's agents, apps and shared modules
+    (``workspace_offer.seeded_offer``), every enabled feature, and every map of the
+    platform (``platform_maps``). The unresolved seed refs are logged."""
+    from naas_abi.apps.nexus.apps.api.app.services.iam.workspace_offer import seeded_offer
+
+    features = enabled_features()
+    seeded = seeded_offer(slug, catalog_seed, features=features)
+    if seeded is None:
+        from naas_abi.apps.nexus.apps.api.app.services.iam.workspace_offer import (
+            EVERY_MODEL,
+            default_search_sources,
+        )
+
+        return Offer(
+            features=frozenset(features),
+            search_sources=default_search_sources(),
+            models=frozenset({EVERY_MODEL}),
+        ).merged(platform_maps())
+    offer, unresolved = seeded
+    if unresolved:
+        logger.warning(
+            f"Workspace {slug}: not offered, its module is not loaded: {', '.join(unresolved)}"
+        )
+    return offer.merged(platform_maps())
+
+
+def platform_maps() -> Offer:
+    """Every feed and basemap of the deployment, the ones added later too
+    (``given_maps.every_platform_map``): what a workspace used before its offer said it
+    (``maps_grants`` with no row), and what a new one is given."""
+    from naas_abi.apps.nexus.apps.api.app.services.iam import given_maps
+
+    return Offer(
+        **given_maps.fields_of(given_maps.every_platform_map(), container_of=lambda _w: None)
+    )
+
+
+def widen_offer(iam: Any, policy_id: str | None, offer: Offer) -> bool:
+    """Add ``offer`` to the allow-list ``policy_id`` (an "<O> access" or a
+    "<W> access" in offer form): never removes. A ceiling of an older version
+    (not in offer form) is left to the access migration. As ``api``; whether it
+    changed."""
+    if not policy_id or offer.is_empty():
+        return False
+    try:
+        policy = iam.get_policy(policy_id)
+    except (IAMNotFoundError, ResourceNotFoundError):
+        return False
+    if not in_offer_form(policy.document):
+        logger.info(f"{policy_id} ({policy.name}) is no allow-list yet: the access migration's")
+        return False
+    held = offer_of(policy.document)
+    wanted = held.merged(offer)
+    if wanted == held:
+        return False
+    iam.update_policy(
+        policy.id,
+        expected_revision=policy.revision,
+        document=with_offer(policy.document, wanted),
+    )
+    from naas_abi.apps.nexus.apps.api.app.services.iam.authz import AUTHZ
+
+    AUTHZ.forget_offers()  # what the lists show (``filter_scopes``)
+    return True
 
 
 def defaults_store_of(adapter: Any) -> DefaultsStore | None:
@@ -310,6 +492,59 @@ def _undo(iam: Any, made: list[tuple[str, Any]]) -> None:
             logger.exception(f"Could not take back the {kind} {what}")
 
 
+def _membership_group(iam: Any, container: str, group_id: str | None) -> str | None:
+    """``group_id``, a group of ``container`` made a membership group of it when it
+    is not yet one; None for none."""
+    if group_id is None:
+        return None
+    group = iam.get_group(group_id)
+    if group.membership_of != container:
+        iam.mark_group(group_id, membership_of=container, level=bool(group.level_group))
+    return group_id
+
+
+def _described(name: str, container: str, membership_of: str | None) -> str | None:
+    """Its sentence (``group_descriptions``), read where it is made (no import cycle)."""
+    from naas_abi.apps.nexus.apps.api.app.services.iam.group_descriptions import described
+
+    return described(name, owner=container, membership_of=membership_of)
+
+
+def group_attachments(
+    container: str, record: DefaultsRecord, levels: Levels, *, access: bool
+) -> list[tuple[str, str, str | None]]:
+    """``(policy, group, scope)`` the groups of ``record`` hold (``access``: with the
+    access policy, which an adopted one is not, "The upgrade")."""
+    membership, admins, policy = (
+        record.members_group_id,
+        record.admins_group_id,
+        record.access_policy_id,
+    )
+    assert membership and admins and policy
+    found: list[tuple[str, str, str | None]] = []
+    if is_org_container(container):
+        below = org_below(org_of(container) or "")
+        if access:
+            found.append((policy, admins, below))
+        found += [
+            (roles.ADMIN, admins, container),
+            (roles.ADMIN, admins, below),
+            # "<O> people" sees O, nothing it holds: "Organization view" grants it
+            # through ``${my workspaces}``, and held at O it is O's bound, which keeps
+            # the level policies to it there (the roles stop at O: no_membership_roles).
+            (levels.org_view, membership, MY_CONTAINERS_SCOPE),
+            (levels.org_view, membership, container),
+        ]
+    else:
+        if access:
+            found.append((policy, membership, container))  # W's bound
+        found += [
+            (roles.ADMIN, admins, MY_CONTAINERS_SCOPE),
+            (levels.workspace_admin_access, admins, MY_CONTAINERS_SCOPE),
+        ]
+    return found
+
+
 def _ensure(
     iam: Any,
     *,
@@ -318,37 +553,72 @@ def _ensure(
     access: str | None,
     make_access: Callable[[], str],
     find_access: Callable[[], str | None],
-    attach_at: str | None,
+    adopted: bool,
 ) -> DefaultsRecord:
     """The access policy (``access``, else one made before and unrecorded, else a new
-    one), the two groups (found by name, else made) and, with ``attach_at``, the
-    access policy attached to the admins group there. On a failure, what this call
-    made is taken back."""
+    one), the membership and admins groups (found by name, else made; a workspace's
+    admins group is a membership group of it too) and what they hold
+    (``group_attachments``; not the access policy when ``adopted``). On a failure, what
+    this call made is taken back."""
     made: list[tuple[str, Any]] = []
     try:
+        levels = LEVELS.get(iam)
         if access is None:
             access = find_access()
         if access is None:
             access = make_access()
             made.append(("policy", access))
         groups = _own_groups(iam, container)
+        workspace = is_workspace_container(container)
         ids: list[str] = []
-        for name in (members_name(label), admins_name(label)):
-            if name not in groups:
-                groups[name] = str(iam.create_group(name, scope=container).id)
-                made.append(("group", groups[name]))
-            ids.append(groups[name])
-        members, admins = ids
-        if attach_at is not None and not any(
-            (a.policy_id, a.scope) == (access, attach_at)
-            for a in iam.list_attachments(principal_id=admins)
+        for name, marked in (
+            (membership_name(container, label), True),
+            (admins_name(label), workspace),
         ):
-            iam.attach_policy(access, admins, attach_at)
-            made.append(("attachment", (access, admins, attach_at)))
+            group_id = groups.get(name)
+            if group_id is None:
+                membership_of = container if marked else None
+                group_id = str(
+                    iam.create_group(
+                        name,
+                        scope=container,
+                        membership_of=membership_of,
+                        description=_described(name, container, membership_of),
+                    ).id
+                )
+                made.append(("group", group_id))
+            elif marked:
+                _membership_group(iam, container, group_id)
+            ids.append(group_id)
+        record = DefaultsRecord(container, access, ids[0], ids[1])
+        held: dict[str, set[tuple[str, str | None]]] = {}
+        for policy_id, group_id, scope in group_attachments(
+            container, record, levels, access=not adopted
+        ):
+            if group_id not in held:
+                held[group_id] = {
+                    (a.policy_id, a.scope) for a in iam.list_attachments(principal_id=group_id)
+                }
+            if (policy_id, scope) not in held[group_id]:
+                iam.attach_policy(policy_id, group_id, scope)
+                made.append(("attachment", (policy_id, group_id, scope)))
     except Exception:
         _undo(iam, made)
         raise
-    return DefaultsRecord(container, access, members, admins)
+    return record
+
+
+def grouped(iam: Any, record: DefaultsRecord) -> bool:
+    """Whether ``record``'s container keeps its people in groups (#1585): its
+    membership group is one of it. False for one recorded before (its "<X>
+    members"), whose roles are attachments until #1587 converts it. As ``api``."""
+    if not record.members_group_id:
+        return False
+    try:
+        group = iam.get_group(record.members_group_id)
+    except (IAMNotFoundError, ResourceNotFoundError):
+        return False
+    return group.status != "deleted" and group.membership_of == record.container
 
 
 def make_org(
@@ -362,7 +632,7 @@ def make_org(
     """ "<O> access" (the platform's, allowing nothing) attached to "<O> admins"
     below the organization, and the two groups; with ``adopt``, that policy instead,
     attached to nothing. Idempotent, and a failure leaves nothing. As ``api``."""
-    name, description = access_name(label), ORG_ACCESS.format(label=label, org_id=org_id)
+    name, description = access_name(label), access_description(org_container(org_id), label)
     return _ensure(
         iam,
         container=org_container(org_id),
@@ -374,7 +644,7 @@ def make_org(
         find_access=lambda: _access_made_before(
             iam, PLATFORM, name, description, scope=None, made_before=made_before
         ),
-        attach_at=None if adopt else org_below(org_id),
+        adopted=adopt is not None,
     )
 
 
@@ -387,14 +657,17 @@ def make_workspace(
     parent: str | None,
     adopt: str | None = None,
     made_before: MadeBefore | None = None,
+    offer: Offer | None = None,
 ) -> DefaultsRecord:
-    """ "<W> access" (the workspace's, allowing nothing, a sub-policy of ``parent``:
-    the organization's access) attached to "<W> admins" at the workspace, and the two
-    groups; with ``adopt``, that policy instead, attached to nothing. Idempotent, and a
-    failure leaves nothing. As ``api``."""
+    """ "<W> access" (the workspace's, a sub-policy of ``parent``: the
+    organization's access) attached to "<W> admins" at the workspace, and the two
+    groups; with ``adopt``, that policy instead, attached to nothing. The access
+    policy is the allow-list of ``offer`` (``workspace_offer``): what the workspace
+    offers, by name; nothing without one. Idempotent, and a failure leaves nothing.
+    As ``api``."""
     container = workspace_container(org_id, workspace_id)
-    name = access_name(label)
-    description = (WORKSPACE_ACCESS if org_id else ORGLESS_WORKSPACE_ACCESS).format(label=label)
+    name, description = access_name(label), access_description(container, label)
+    document = offer_document(offer) if offer is not None else nothing_document()
     return _ensure(
         iam,
         container=container,
@@ -402,13 +675,13 @@ def make_workspace(
         access=adopt,
         make_access=lambda: str(
             iam.create_policy(
-                name, nothing_document(), description=description, scope=container, parent=parent
+                name, document, description=description, scope=container, parent=parent
             ).id
         ),
         find_access=lambda: _access_made_before(
             iam, container, name, description, scope=container, made_before=made_before
         ),
-        attach_at=None if adopt else container,
+        adopted=adopt is not None,
     )
 
 
@@ -429,13 +702,99 @@ def forget_made(iam: Any, record: DefaultsRecord) -> None:
     for group in (record.members_group_id, record.admins_group_id):
         if group:
             made.append(("group", group))
-    for attachment in (
-        iam.list_attachments(principal_id=record.admins_group_id) if record.admins_group_id else []
-    ):
-        made.append(
-            ("attachment", (attachment.policy_id, record.admins_group_id, attachment.scope))
-        )
+    for group in (record.members_group_id, record.admins_group_id):
+        for attachment in iam.list_attachments(principal_id=group) if group else []:
+            made.append(("attachment", (attachment.policy_id, group, attachment.scope)))
     _undo(iam, made)
+
+
+def align_names(
+    iam: Any,
+    record: DefaultsRecord,
+    label: str,
+    *,
+    previous: Sequence[str] = (),
+    policy: Policy | None = None,
+) -> list[str]:
+    """Name the access policy and the two groups of ``record`` after ``label``, its
+    container's name now, as ``make_org`` and ``make_workspace`` would. Only what the
+    system made is renamed: a name (or the description) made from an older label,
+    ``previous`` (the name before a rename) or one the access policy's description,
+    as made, still carries. A name a person chose stays. Idempotent. As ``api``;
+    ``policy``, the access policy when the caller listed it. What changed."""
+    template = access_template(record.container)
+    if policy is None and record.access_policy_id:
+        try:
+            policy = iam.get_policy(record.access_policy_id)
+        except (IAMNotFoundError, ResourceNotFoundError):
+            policy = None
+    described = labels_in(template, policy.description) if policy and template else None
+    older = {*previous, *(described or ())} - {label}
+    if not older:
+        return []
+    changed: list[str] = []
+
+    def membership(label: str) -> str:
+        return membership_name(record.container, label)
+
+    for group_id, names_of in (
+        (record.members_group_id, (members_name, membership)),
+        (record.admins_group_id, (admins_name,)),
+    ):
+        if not group_id:
+            continue
+        try:
+            group = iam.get_group(group_id)
+        except IAMNotFoundError:
+            continue
+        if group.status == "deleted":
+            continue
+        for name_of in names_of:
+            if group.name in {name_of(o) for o in older}:
+                iam.update_group(group_id, name=name_of(label))
+                changed.append(f"{group.name!r} -> {name_of(label)!r}")
+                break
+    if policy is not None and template is not None:
+        updates: dict[str, str] = {}
+        if policy.name in {access_name(o) for o in older}:
+            updates["name"] = access_name(label)
+        if described is not None and policy.description != access_description(
+            record.container, label
+        ):
+            updates["description"] = access_description(record.container, label)
+        if updates:
+            iam.update_policy(policy.id, expected_revision=policy.revision, **updates)
+            changed += [f"{getattr(policy, k)!r} -> {v!r}" for k, v in updates.items()]
+    return changed
+
+
+def align_all(
+    iam: Any,
+    orgs: Mapping[str, str],
+    workspaces: Mapping[str, tuple[str | None, str]],
+    records: Mapping[str, DefaultsRecord],
+) -> list[str]:
+    """``align_names`` for every recorded organization (``{id: name}``) and workspace
+    (``{id: (org, name)}``) after its name in Nexus: what a rename made before names
+    followed, or while they could not, is repaired at the next start. A failure is
+    logged and the others go on. As ``api``; what changed, by container."""
+    labels = {org_container(o): name for o, name in orgs.items()}
+    labels.update({workspace_container(org, w): name for w, (org, name) in workspaces.items()})
+    policies = {str(p.id): p for p in _pages(iam.list_policies)}
+    changed: list[str] = []
+    for container, record in sorted(records.items()):
+        label = labels.get(container)
+        if label is None:
+            continue
+        try:
+            policy = policies.get(str(record.access_policy_id))
+            changed += [
+                f"{container}: {change}"
+                for change in align_names(iam, record, label, policy=policy)
+            ]
+        except Exception:  # noqa: BLE001 - the others go on; this one at the next start
+            logger.exception(f"The access policy and groups of {container} keep their names")
+    return changed
 
 
 Holders = dict[str, set[str]]
@@ -504,10 +863,12 @@ class ContainerDefaults:
     session_factory: Callable[[], Any] | None = None
     _known: dict[str, DefaultsRecord] = field(default_factory=dict)
     _missing: dict[str, float] = field(default_factory=dict)
+    _grouped: dict[str, bool] = field(default_factory=dict)
 
     def remember(self, record: DefaultsRecord) -> None:
         self._known[record.container] = record
         self._missing.pop(record.container, None)
+        self._grouped.pop(record.container, None)
 
     async def _record(
         self, store: DefaultsStore, make: Callable[[Any], DefaultsRecord]
@@ -545,6 +906,7 @@ class ContainerDefaults:
         if store is None or moves_pending():
             return None
         parent = None
+        org_record = None
         if org_id:
             org_record = await store.get(org_container(org_id))
             if org_record is None:
@@ -553,8 +915,21 @@ class ContainerDefaults:
                     store, lambda iam: make_org_late(iam, org_id, org_label)
                 )
             parent = org_record.access_policy_id
+        # A workspace in an organization offers its seed and the enabled features,
+        # bounded by the organization's offer (its parent): the creator's picks never
+        # reach beyond it. One in none has no parent to bound it: it offers nothing
+        # until the platform administrators widen it, as before; only the platform's
+        # maps are given to it, as to any workspace (``platform_maps``).
+        offer = platform_maps()
+        if org_id:
+            seed_of = getattr(store, "workspace_seed", None)
+            seed = await seed_of(workspace_id) if callable(seed_of) else None
+            offer = new_workspace_offer(*(seed or (None, None)))
         return await self._record(
-            store, lambda iam: make_workspace(iam, org_id, workspace_id, label, parent=parent)
+            store,
+            lambda iam: make_workspace(
+                iam, org_id, workspace_id, label, parent=parent, offer=offer
+            ),
         )
 
     async def dropped(self, store: DefaultsStore | None, container: str) -> None:
@@ -565,6 +940,7 @@ class ContainerDefaults:
             record = await store.get(container)
         for known in [c for c in self._known if c == container or c.startswith(container + "/")]:
             del self._known[known]
+            self._grouped.pop(known, None)
         if store is not None:
             await store.delete_within(container)
         if record is None or not record.access_policy_id or not is_org_container(container):
@@ -580,6 +956,58 @@ class ContainerDefaults:
                 logger.warning(f"The access policy {policy_id} of {container} stays: {exc}")
 
         await run_in_threadpool(lambda: _as_api(delete))
+
+    async def renamed(
+        self, store: DefaultsStore | None, container: str, label: str, *, previous: str
+    ) -> None:
+        """After the container was renamed from ``previous`` to ``label``: its access
+        policy and groups follow (``align_names``). Never fails the rename: a failure
+        is logged, and the next start repairs it (``migrate``)."""
+        if label == previous:
+            return
+        try:
+            record = self._known.get(container)
+            if record is None and store is not None:
+                record = await store.get(container)
+            if record is None:
+                record = await self.record_of(container)
+            if record is None:
+                return
+            found = record
+            changed = await run_in_threadpool(
+                lambda: _as_api(lambda iam: align_names(iam, found, label, previous=(previous,)))
+            )
+            for change in changed:
+                logger.info(f"Renamed with {container}: {change}")
+        except Exception:  # noqa: BLE001 - the rename stands; the names follow at the next start
+            logger.exception(f"The access policy and groups of {container} keep their names")
+
+    async def is_grouped(self, record: DefaultsRecord) -> bool:
+        """``grouped`` of ``record``, remembered (a record's groups never change
+        kind, but for the access move, which forgets what it converts)."""
+        known = self._grouped.get(record.container)
+        if known is None:
+            known = await run_in_threadpool(lambda: _as_api(lambda iam: grouped(iam, record)))
+            self._grouped[record.container] = known
+        return known
+
+    async def grouped_record(self, container: str) -> DefaultsRecord | None:
+        """The record of ``container`` when its people are in groups (#1585); None
+        for a container with no record or one recorded before (roles as
+        attachments)."""
+        if not (is_org_container(container) or is_workspace_container(container)):
+            return None
+        record = await self.record_of(container)
+        if record is None or not await self.is_grouped(record):
+            return None
+        return record
+
+    def forget_grouped(self, container: str | None = None) -> None:
+        """Read the kind of ``container``'s groups (every one's) again."""
+        if container is None:
+            self._grouped.clear()
+        else:
+            self._grouped.pop(container, None)
 
     async def record_of(self, container: str) -> DefaultsRecord | None:
         found = self._known.get(container)
@@ -604,8 +1032,8 @@ class ContainerDefaults:
             return
         try:
             record = await self.record_of(scope)
-            if record is None:
-                return
+            if record is None or await self.is_grouped(record):
+                return  # its groups are the memberships themselves
             from naas_abi.apps.nexus.apps.api.app.services.iam.memberships import MEMBERSHIPS
 
             holders: Holders = {
@@ -632,6 +1060,9 @@ class Report:
     notes: list[str] = field(default_factory=list)
     failed: list[str] = field(default_factory=list)
     reparented: list[str] = field(default_factory=list)
+    # Access policies a configured workspace's seed added to (its own and its
+    # organization's allow-lists).
+    offered: list[str] = field(default_factory=list)
 
     def to_json(self) -> str:
         return json.dumps(asdict(self), sort_keys=True)
@@ -725,16 +1156,64 @@ def adopt_workspace_access(iam: Any, policy: Policy, container: str, report: Rep
     return str(policy.id)
 
 
+def apply_seeded_offers(
+    iam: Any,
+    workspaces: Mapping[str, tuple[str | None, str]],
+    records: Mapping[str, DefaultsRecord],
+    offers: Mapping[str, Offer],
+    report: Report,
+) -> None:
+    """A configured workspace's seed (``offers``: ``{workspace id: Offer}``, the
+    configuration's own entries) is in its allow-list and its organization's:
+    what it names is added, never removed (as the seeds' app rows: what a person
+    turned off is offered again at the next start while the configuration names
+    it). The features are added to the organization's only: the workspace's are
+    its Features setting's (its own were set when it was made). A ceiling of an
+    older version is left to the access migration. As ``api``."""
+    by_org: dict[str, Offer] = {}
+    for workspace_id, offer in sorted(offers.items()):
+        if workspace_id not in workspaces:
+            continue
+        org_id = workspaces[workspace_id][0]
+        record = records.get(workspace_container(org_id, workspace_id))
+        try:
+            if record is not None and widen_offer(
+                iam, record.access_policy_id, instances_only(offer)
+            ):
+                report.offered.append(record.container)
+        except Exception as exc:  # noqa: BLE001 - the others go on; this one at the next start
+            logger.exception(f"The seed of {workspace_id} is not in its access policy")
+            report.failed.append(f"{workspace_id}: {exc}")
+        if org_id:
+            # What a workspace is given of the graphs and the maps is its own: never its
+            # organization's.
+            by_org[org_id] = by_org.get(org_id, Offer()).merged(
+                replace(offer, **without_graphs_fields(), **without_maps_fields())
+            )
+    for org_id, offer in sorted(by_org.items()):
+        record = records.get(org_container(org_id))
+        try:
+            if record is not None and widen_offer(iam, record.access_policy_id, offer):
+                report.offered.append(record.container)
+        except Exception as exc:  # noqa: BLE001 - the others go on; this one at the next start
+            logger.exception(f"The seeds of {org_id}'s workspaces are not in its access policy")
+            report.failed.append(f"{org_id}: {exc}")
+
+
 def plan_and_apply(
     iam: Any,
     orgs: Mapping[str, str],
     workspaces: Mapping[str, tuple[str | None, str]],
     known: Mapping[str, DefaultsRecord],
+    offers: Mapping[str, Offer] | None = None,
 ) -> tuple[list[DefaultsRecord], Report]:
     """For each organization (``{id: name}``) and workspace (``{id: (org, name)}``)
     with no record yet, adopt what the sets' move made or make new defaults (what an
     earlier attempt made and did not record is found again, never made twice), then
-    put the groups in step with the roles. As ``api``; pure of the database."""
+    put the groups in step with the roles. A configured workspace (``offers``) is
+    made with its seed's allow-list, and its seed added to its organization's and
+    its own (``apply_seeded_offers``). As ``api``; pure of the database."""
+    offers = offers or {}
     report = Report(notes=list(NOTES))
     missing_orgs = [o for o in sorted(orgs) if org_container(o) not in known]
     missing_workspaces = [
@@ -742,6 +1221,7 @@ def plan_and_apply(
     ]
     if not missing_orgs and not missing_workspaces:
         reparent_workspace_access(iam, workspaces, known, report)
+        apply_seeded_offers(iam, workspaces, known, offers, report)
         return [], report
     # Every policy, listed once: what the move made, and what an attempt made before.
     policies = _pages(iam.list_policies)
@@ -786,6 +1266,7 @@ def plan_and_apply(
                     label,
                     parent=org_record.access_policy_id if org_record else None,
                     made_before=made_before,
+                    offer=offers.get(workspace_id),
                 )
                 report.made.append(container)
             records[container] = record
@@ -794,13 +1275,9 @@ def plan_and_apply(
             logger.exception(f"No access policy and groups for {container}")
             report.failed.append(f"{container}: {exc}")
     reparent_workspace_access(iam, workspaces, records, report)
-    holders = holders_by_container(iam) if made else {}
-    for record in made:
-        try:
-            sync(iam, record, holders.get(record.container, {}))
-        except Exception as exc:  # noqa: BLE001 - the groups follow at the next role change
-            logger.exception(f"The groups of {record.container} are not in step")
-            report.failed.append(f"{record.container}: {exc}")
+    apply_seeded_offers(iam, workspaces, records, offers, report)
+    # The groups are made empty (#1585): who belongs where is theirs from now on, and
+    # the roles held before stay attachments until the access move (#1587).
     return made, report
 
 
@@ -859,12 +1336,45 @@ async def read_nexus(
 MOVES = ("policy_tree_v1", "container_names_v1")
 
 
+async def configured_offers(db: AsyncSession) -> dict[str, Offer]:
+    """``{workspace id: Offer}`` of the workspaces the configuration seeds
+    (``nexus_config.organizations[].workspaces[]``, by slug): their agents, apps
+    and shared modules, and the enabled features. Only the configuration's own
+    entries: a ``catalog_seed`` a creator stored is not the platform's to widen
+    an organization with."""
+    from naas_abi.apps.nexus.apps.api.app.core.workspace_seed_catalog import _yaml_seed
+    from naas_abi.apps.nexus.apps.api.app.services.iam.workspace_offer import (
+        engine_agent_resolver,
+        seeded_offer,
+    )
+
+    rows = (await db.execute(text("SELECT id, slug FROM workspaces"))).all()
+    configured = [(str(w), str(slug)) for w, slug in rows if slug and _yaml_seed(str(slug))]
+    if not configured:
+        return {}
+    features = enabled_features()
+    resolve = engine_agent_resolver()
+    offers: dict[str, Offer] = {}
+    for workspace_id, slug in configured:
+        seeded = seeded_offer(slug, None, features=features, resolve_agent=resolve)
+        if seeded is None:
+            continue
+        offer, unresolved = seeded
+        if unresolved:
+            logger.warning(
+                f"Workspace {slug}: not offered, its module is not loaded: {', '.join(unresolved)}"
+            )
+        offers[workspace_id] = offer
+    return offers
+
+
 async def migrate(db: AsyncSession, defaults: ContainerDefaults = CONTAINER_DEFAULTS) -> Report:
     """Give every organization and workspace with none its access policy and default
     groups (adopting what the sets' move made), then record ``container_defaults_v1``
     once nothing failed. Runs at every start, after the moves, under their lock
-    (``main``): only what has no record is touched, and nothing at all while a move is
-    not recorded (it is the move that makes the access policies to adopt)."""
+    (``main``): only what has no record is made, and nothing at all while a move is
+    not recorded (it is the move that makes the access policies to adopt). Every
+    recorded one's names then follow its container's (``align_all``)."""
     from naas_abi.apps.nexus.apps.api.app.services.iam.container_names import recorded
 
     store = SqlDefaultsStore(db)
@@ -873,13 +1383,44 @@ async def migrate(db: AsyncSession, defaults: ContainerDefaults = CONTAINER_DEFA
             report = Report()
             report.notes.append(f"Waits for {move}: nothing made")
             return report
+    # What the platform offers its organizations, made once from ``enabled_features``
+    # (``platform_offer``): until it is made, those decide alone, as before.
+    try:
+        await run_in_threadpool(lambda: _as_api(ensure_platform_offer))
+    except Exception:  # noqa: BLE001 - made at the next start; enabled_features decide meanwhile
+        logger.exception("Platform access not made: the deployment's enabled_features decide")
     orgs, workspaces = await read_nexus(db)
     known = {record.container: record for record in await store.all()}
+    offers = await configured_offers(db)
+    # A configured workspace made now is given the graphs its configuration names
+    # (``graphs_offer.configured_graphs``); one made before has them in its offer.
+    missing = {
+        w: workspaces[w][0]
+        for w in offers
+        if w in workspaces and workspace_container(workspaces[w][0], w) not in known
+    }
+    if missing:
+        from naas_abi.apps.nexus.apps.api.app.services.iam.graphs_offer import configured_graphs
+
+        graphs = await configured_graphs(db, missing)
+        offers = {w: o.merged(graphs[w]) if w in graphs else o for w, o in offers.items()}
+        # And every map of the platform, as any new workspace (``new_workspace_offer``).
+        offers = {w: o.merged(platform_maps()) if w in missing else o for w, o in offers.items()}
     made, report = await run_in_threadpool(
-        lambda: _as_api(lambda iam: plan_and_apply(iam, orgs, workspaces, known))
+        lambda: _as_api(lambda iam: plan_and_apply(iam, orgs, workspaces, known, offers))
     )
     for record in made:
         await store.put(record)
+    records = {**known, **{record.container: record for record in made}}
+    try:
+        renamed = await run_in_threadpool(
+            lambda: _as_api(lambda iam: align_all(iam, orgs, workspaces, records))
+        )
+    except Exception:  # noqa: BLE001 - the names follow at the next start
+        logger.exception("Access policies and default groups not named after their containers")
+        renamed = []
+    for change in renamed:
+        logger.info(f"Named after its container: {change}")
     if not report.failed and not await recorded(db, MIGRATION_NAME):
         await db.execute(
             text(
@@ -912,14 +1453,26 @@ __all__ = [
     "DefaultsStore",
     "MIGRATION_NAME",
     "SqlDefaultsStore",
+    "access_description",
     "access_name",
     "admins_name",
+    "align_all",
+    "align_names",
     "defaults_store_of",
     "make_org",
     "make_workspace",
+    "grouped",
+    "group_attachments",
     "members_name",
+    "membership_name",
+    "people_name",
+    "workspace_name",
+    "apply_seeded_offers",
+    "configured_offers",
     "migrate",
     "moves_pending",
+    "new_workspace_offer",
     "nothing_document",
     "sync",
+    "widen_offer",
 ]

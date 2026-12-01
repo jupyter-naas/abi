@@ -33,6 +33,8 @@ const user = (over: Partial<AdminUser> = {}): AdminUser => ({
 describe('cells', () => {
   it('say the status, deactivated or not, as the filter sees it', () => {
     expect(cellValues(user(), 'status')).toEqual(['Signed in', 'Active']);
+    // The API's status since people are created at once: active, or invited.
+    expect(cellValues(user({ status: 'active' }), 'status')).toEqual(['Signed in', 'Active']);
     expect(cellValues(user({ status: 'invited', deactivated: true }), 'status')).toEqual([
       'Invited, not yet',
       'Deactivated',
@@ -58,8 +60,11 @@ describe('cells', () => {
     ).toEqual(['Acme', 'Zeta']);
   });
 
-  it('say superadmin, the IAM id or that there is none, and the day created', () => {
-    expect(cellValues(user({ is_superadmin: true }), 'superadmin')).toEqual(['Superadmin']);
+  it('say their Role, the IAM id or that there is none, and the day created', () => {
+    expect(cellValues(user({ roles: [{ kind: 'group', id: 'grp_pa', name: 'Platform admins' }] }), 'role')).toEqual([
+      'Platform admins',
+    ]);
+    expect(cellValues(user(), 'role')).toEqual(['No role']);
     expect(cellValues(user({ principal_id: null }), 'iam')).toEqual(['None yet']);
     expect(cellValues(user(), 'created')).toEqual([new Date('2026-10-01T09:30:00').toISOString().slice(0, 10)]);
   });
@@ -95,15 +100,19 @@ describe('export', () => {
     expect(EXPORT_HEADERS).toHaveLength(exportRow(user()).length);
     expect(
       exportRow(
-        user({ is_superadmin: true, deactivated: true, organizations: [{ id: 'o', name: 'Acme', role: 'owner' }] })
+        user({
+          deactivated: true,
+          organizations: [{ id: 'o', name: 'Acme', role: 'owner' }],
+          roles: [{ kind: 'group', id: 'grp_pa', name: 'Platform admins' }],
+        })
       )
-    ).toEqual(['Alice', 'alice@example.com', 'usr_a', 'Signed in', 'yes', 'yes', 'Acme (owner)', expect.any(String), 'builtin']);
+    ).toEqual(['Alice', 'alice@example.com', 'usr_a', 'Signed in', 'yes', 'Acme (owner)', 'Platform admins', expect.any(String), 'builtin']);
   });
 });
 
 describe('the person, oneself and the delete confirmation', () => {
   it('opens the person page on the IAM id, nothing without one', () => {
-    expect(personHref(user({ principal_id: 'usr_x/y' }))).toBe('/settings/roles?section=people&person=usr_x%2Fy');
+    expect(personHref(user({ principal_id: 'usr_x/y' }))).toBe('/settings/users/usr_x%2Fy');
     expect(personHref(user({ principal_id: null }))).toBeNull();
   });
 

@@ -93,11 +93,15 @@ model_registry, discovery, source_control, coding_environment) use
 | `tests/grant_contract.py` | Grant only what you hold: the refusals and what keeps working, in process and over NATS |
 | `tests/view_as_contract.py` | Viewing as a principal: the scenario's cast (Root, Acme, Alpha, Bravo, Olivia, Bob, Carol, Dave), what is allowed and refused, groups, the budget and what the roles give, in process |
 | `tests/sub_policy_contract.py` | Sub-policies: what they grant, live narrowing, inherited Denies, `explain`, the refusals, deriving, deleting, in process and over NATS |
+| `IAMService_given_test.py` | Given statements: members of any membership group receive them while members, capped by their level, unbounded by the chain, `explain`; writing, attaching and narrowing them, no re-giving, the refusals |
+| `IAMService_membership_test.py` | Membership and level groups and `${my workspaces}`: equal to the role at W for every catalog action at viewer, member and admin level, freshness, the ceiling's Deny, no reach without a membership, `explain`, grant only what you hold and the level-group exception, markers, listing, `grantable` |
 
 ## Ports
 
 **`IAMStore`** (secondary): principals (unique `(issuer, subject)` for users,
-unique service-account names), static group members, IdP group mappings,
+unique service-account names; a group's markers `membership_of` and `level_group`), static
+group members (and, read for one member or one container, the memberships they make:
+`memberships_of(member)`, `membership_groups(container)`), IdP group mappings,
 policies with optimistic revisions and their parents (`list_sub_policies`; a
 parent is not deleted while it has sub-policies), attachments (unique per policy, principal
 and scope; read by principal, by policy, or for several principals or policies at once:
@@ -178,6 +182,10 @@ attachments `att_`). Ids never change and are never reused.
   or a registered container. Its name carries it (`<owner>/iam:group/<id>`, see
   "Resource names"), so the admins of that container manage it. Groups cannot contain
   groups.
+- **Renaming** a group is `update_group(group_id, name=)`, decided as `iam:UpdateGroup`
+  on its name at its owner scope (an `admin` action: `builtin.admin` and `builtin.owner`
+  of the scope, the platform admin, and the Nexus API account hold it). Its id, owner,
+  members and attachments stay; a deleted group is not found.
 - **Static members** are users or service accounts, kept in IAM. A group owned by a
   container holds only **users of its top container** (the first step of its owner's
   path: an organisation for its workspaces' groups): users with an attachment of their
@@ -200,6 +208,34 @@ attachments `att_`). Ids never change and are never reused.
   token, ten minutes at most.
 - A user's effective groups are their static groups plus the token's `grp`. A
   service account has static groups only.
+- **Membership groups.** A group marked `membership_of: <container>` (a registered
+  container at or below the group's owner: "<W> workspace", owned by W, of W) makes each of
+  its active members a **member of that container**: there, and only there, the policies
+  they hold at `${my workspaces}` apply ("Attachments and scope"). A person's memberships are
+  read for that person alone (`IAMStore.memberships_of`, one indexed read, with the token's
+  `grp` groups' markers), cached with their subject and dropped with it on every change: a
+  join, a leave, a marker set or cleared take effect at the next decision, and the change
+  listeners (the NATS connection warden, ADR `20261119_kick_connections_on_iam_change`) end
+  the module connections whose permissions moved. A member of a container belongs to its top
+  container (`_belongs_to`): it may join the other groups owned there. **The first tie**: a
+  first-party account acting for no user (Nexus, after its route authorized the change) may
+  add a user who belongs to nothing yet to a membership group, and that membership ties them
+  to its top container; any other writer, and any other group, still takes only the users who
+  belong there (#1585). Deleting a container clears the markers that name it.
+- **Level groups.** A group marked `level_group` ("Members", "Viewers") holds the generic
+  level policies at `${my workspaces}`. Who joins or leaves it is decided as for any group
+  (`iam:AddGroupMember` / `iam:RemoveGroupMember` on it), **or** by whoever holds that action
+  on the group as named in one of the person's containers within the group's owner
+  (`<container>/iam:group/<group>`: an admin of any of their workspaces, of their
+  organisation, the platform admin). Either way, its attachments at `${my workspaces}` are
+  not checked against what the writer holds ("Grant only what you hold"), and the change is
+  audited (`IAMService.add_audit_listener`, `AuditEvent`, and a log line). Marking or
+  unmarking a level group is decided as `iam:UpdateGroup` on the group's platform name, which
+  only unscoped grants reach (the platform admin, `engine`, `api`), as IdP mappings are.
+- **Markers.** `create_group(name, scope=, membership_of=, level=)` and
+  `mark_group(group_id, membership_of=, level=)` (both markers at once; `iam:UpdateGroup` on
+  the group). A new `membership_of` on a group that has members is checked as adding each of
+  them to a membership group of that container.
 
 **Service accounts**
 
@@ -280,7 +316,9 @@ is registered ("Containers"). A policy owned by a container:
 - is written for its scope: **every** resource pattern, a Deny's included, is `${scope}`
   or starts with `${scope}/` (refused at create and update with `PolicyValidationError`;
   `policy.check_owned_document`, which Nexus's validate route calls too), so attached to
-  anyone it neither grants nor refuses anything beyond its scope;
+  anyone it neither grants nor refuses anything beyond its scope. One exception: an Allow
+  whose resources are **all** absolute (no `${...}`) is a **given statement** ("Given
+  statements"); an Allow mixing `${scope}` and absolute names is refused;
 - is attached only at its owner or at a container below it, always at a scope
   (`names.within_owner`): an organisation's at the organisation, below it or at any of its
   workspaces, a workspace's at that workspace or at a container inside it. No unscoped
@@ -308,6 +346,7 @@ group or service account) with an optional `scope`:
 | `<container>/*` | **Below**: the container and every container under it, at any depth, each as if the policy were attached there | each container from `<container>` down to the resource's own (below) |
 | `abi:` | The platform: platform-level resources | `abi:` (`${scope}/` reads `abi:`) |
 | none | The policy uses no `${scope}` | none |
+| `${my workspaces}` (`names.MY_CONTAINERS_SCOPE`) | **Each container the holder is a member of**: for a user or an account, the containers of its membership groups; through a group, those of the member being evaluated. Only those within the owner of the policy and of the principal it is attached to. Nowhere else: a holder in no membership group reaches nothing through it | each of those containers, one at a time, as if the policy were attached there |
 
 A policy attached at a scope must write every Allow resource pattern `${scope}` or
 `${scope}/…` (a Deny only narrows, so it may name anything): the scope only fills
@@ -345,10 +384,74 @@ scope (`list_policies(scope=)`, `attachable_policies`, Nexus `/attachable-polici
 offer it to them.
 
 An attachment is named at its scope's container, `<container>/iam:attachment/<policy>/<principal>`
-(a below one too; the platform's and an unscoped one `abi:iam:attachment/…`, which only
-unscoped statements reach). Attaching below a container grants at every container under it,
+(a below one too; the platform's, an unscoped one and one at `${my workspaces}`
+`abi:iam:attachment/…`, which only unscoped statements reach: attaching at `${my workspaces}`,
+which may reach any container, is the platform admin's and the first-party accounts').
+
+**`${my workspaces}`.** A level policy is attached once, to a level group, at
+`${my workspaces}`; a "<W> workspace" membership group says where. "Members" holding the
+member role there plus "<W> workspace" decides as the member role attached at W does, the
+platform companion included (`builtin.platform.member` while a member, admin or owner role
+reaches a container whose type brings it, `.viewer` for viewer roles alone; derived when
+the subject is computed, never stored). A Deny reached elsewhere (W's ceiling, attached to
+"<W> workspace") still wins. Its Denies apply at each container it reaches, and once as
+written when it reaches none.
+
+**Bounds** (#1585, the intersection of ADR `20261120_access_levels_and_groups` item 4). What a
+membership group of C holds **at C itself** is C's **bound**, not a grant: "<W> workspace"
+holding "<W> access" at W. Its Allows grant nothing; its Denies (and its chain's) apply to its
+members as any Deny. When a customer policy attached at `${my workspaces}` is expanded at C,
+each of its Allows counts only where every bound of C allows it too, the bound's chain
+included (each bound is one more `Bound` of the statement, as a parent is: several bounds at
+C let an Allow through if any of them does). So a level policy ("Member access", generic,
+`${scope}/module:agent/*`) gives at W only what W offers. A **built-in role** expanded there
+is not bounded: generated from the catalogs, it holds no module scope and no policy-only type,
+which are what a bound offers. A container whose membership groups hold nothing at it is not
+narrowed. What the group holds elsewhere (unscoped, below C, at `${my workspaces}`) grants as
+usual. `explain` names the bound in `bounded_by`. No stored field: the rule reads the group's
+`membership_of` and the attachment's scope (`IAMService._is_bound`, `_membership_bounds`,
+`_bounded`). It is an attachment's scope only: an invitation
+(`create_pending_grant`) or an IdP binding at it is refused (`ValueError`), and no listing
+is at it. Attaching below a container grants at every container under it,
 so "Grant only what you hold" checks it there: an admin of an organisation's own level holds
 nothing in its workspaces and attaches nothing below it.
+
+**Given statements** (ADR `20261125_offer_gives_outside_resources`). In a bound, an Allow
+whose resources are all absolute (`policy.is_given`: no `${...}`; `*` included) is a
+**grant** to the people of the container: every active member of any of its active
+membership groups ("<W> workspace" and "<W> admins" alike), whichever group holds the
+bound, while they are members (leaving ends it at the next decision). Its Denies and its
+`${scope}` Allows stay the bound, as above; a given statement bounds nothing (it is left
+out of the container's `Bound`). An Allow mixing `${scope}` and absolute names is refused
+when written; at evaluation a scoped attachment keeps only its `${scope}` patterns.
+
+- **The level caps it.** Each action counts only when its catalog level is one of the
+  levels (`roles.ROLE_LEVELS`) of the built-in roles the person holds at the container:
+  reached through `${my workspaces}`, attached at it, or attached below it or a container
+  above it (`<O>/*`); `builtin.platform_admin` unscoped holds every level. A wildcard is
+  written out to the registered actions it matches; an unregistered action grants nothing.
+  So "read and write" lets a Viewer list and read, a Member write too, an admin administer.
+- **What it is.** `IAMService._given` emits each as an `EffectiveStatement` with
+  `given=True`, `scope` the container, `via_group` the group holding the bound,
+  `membership_group` the person's membership group of it, and no `bounds`: the bound's
+  chain does not narrow it. `explain` names the bound policy and its statement
+  (`DecidingStatement.given`, in process; not carried over NATS).
+- **Nobody gives it again.** What was given is never part of what a writer holds
+  (`IAMService._held_side` leaves it out), for every held check.
+- **Writing it.** A container's policy may hold given statements (`check_owned_document`);
+  attached at a scope, only as a bound (`_check_attachable(bound=)`, `update_policy`).
+  `create_policy` (a container's), `update_policy` (a container's, or one attached as a
+  bound) and `attach_policy` as a bound hold-check each given statement the change adds,
+  **unscoped and with no chain** (`IAMService._require_given_held`; on update only the
+  resources the previous given statements do not cover, `_given_added`): only the platform
+  admin gives platform resources, an org admin what they hold in their organisation, and a
+  workspace admin narrows or removes one, and edits the rest around it, never adds one. A
+  first-party account acting for no user is not checked. `_require_within_chain` skips them
+  in a container's policy. Joining or leaving a membership group is not checked against
+  them. Lists at a scope count a policy whose other Allows are given statements as
+  confined (`PolicyDocument.confined_or_given`); `attachable_policies` offers it for a
+  membership group of that scope (or for anyone, unnamed). Moving a platform policy into a
+  container still refuses its absolute Allows.
 
 **Variables** are substituted into resource patterns before matching, against
 the principal whose policies are being evaluated (`X` in `principal_decision(X)`
@@ -417,6 +520,11 @@ abi:model_registry:model/gpt-x                      (the platform: no container)
   policies, groups and unscoped attachments are named at the platform
   (`abi:iam:policy/<id>`), and the rule that keeps them from the scopes is explicit
   (see "Attachments and scope": `${scope}` never reaches them).
+- **`${my workspaces}` is no name.** `names.MY_CONTAINERS_SCOPE` is an attachment scope
+  only, a literal that never starts with `abi:`: IAM resolves it, when it decides, to the
+  containers of the holder's membership groups and fills `${scope}` with each. It names no
+  container, owns nothing, places nothing and is never listed at; its attachments are named
+  at the platform (`abi:iam:attachment/<policy>/<principal>`).
 
 **Encoding ids.** The id is percent-encoded UTF-8: every octet outside
 `unreserved` is encoded, including `:`, `/`, `*`, `?`, `%` and spaces. Each
@@ -598,7 +706,12 @@ decide(ctx, action, resource):
 
 principal_decision(X):
   S = statements of every policy attached to X and to each of X's effective groups,
-      and, for a sub-policy, the Deny statements of each policy of its chain
+      one at ${my workspaces} once per container X is a member of (its ${scope} that
+      container; a customer policy's Allows there bounded by the container's bounds),
+      but only the Denies of a bound (a membership group's attachment at its own
+      container), plus the given statements of the bounds of each container X is a
+      member of, within X's level there ("Given statements"), and, for a sub-policy,
+      the Deny statements of each policy of its chain
   if any Deny statement in S matches:   EXPLICIT_DENY
   if any Allow statement in S matches,
      and, for a sub-policy's, an Allow of each policy of its chain matches too:
@@ -652,7 +765,10 @@ delete action (before: `iam:PutScope`, `iam:DeleteScope`).
   existing install").
 - Reasons: `allow`, `explicit_deny`, `implicit_deny`, `suspended`, `sealed`.
   `explain` returns the outcome, the reason and the deciding statement (side,
-  policy id, statement index or `sid`, attachment, scope, group), and the chain: for an
+  policy id, statement index or `sid`, attachment, scope, group; through
+  `${my workspaces}`: `scope` the container it applied at, `via_group` the group holding
+  the policy, the level group, and `membership_group` the membership group that made the
+  container the principal's), and the chain: for an
   Allow of a sub-policy, `bounded_by`, the statement of each parent that allowed it too,
   nearest first; for a parent's Deny refusing through a sub-policy, `through`, the
   sub-policies it was reached by, the attached one first.
@@ -745,6 +861,7 @@ resource_types:
     container: false            # true: a container, a step of the names it holds ("Containers")
     id_prefix: false            # true: children's ids extend this id (not a container)
     platform_companions: false  # true (a container type): a role attached at one brings the platform companions
+    no_membership_roles: false  # true (a container type): a built-in role attached at ${my workspaces} gives nothing at one
     parents: []                 # a container type: the containers it sits in ("<service>:<type>", "-" the platform); empty: any
     personal: false             # true: the id starts with the owner's principal id
     policy_only: false          # true: no built-in role holds it, a policy grants it
@@ -792,7 +909,13 @@ service's actions or types in its roles (`roles.py`):
   action on it marked `creates: true` (registering one) and may mark one `deletes: true`
   (deleting one). Any catalog, a module's included, declares containers.
   `platform_companions` on a container type: a role attached at one brings the platform
-  companions ("Built-in policies"; Nexus's `workspace`). `parents` on a container type:
+  companions ("Built-in policies"; Nexus's `workspace`). `no_membership_roles` on a
+  container type: a built-in role attached at `${my workspaces}` gives nothing at a
+  container of that type (`IAMService._membership_reach`: evaluation, `explain`, the held
+  checks and the listings alike); a customer policy there still applies, within the
+  container's bound (Nexus's `organization`: its people hold a view policy, its admins
+  their roles attached at it). On the wire, `ResourceType.no_membership_roles` (field 12).
+  `parents` on a container type:
   the containers it may sit in (`<service>:<type>`, `-` for the platform; empty: any):
   registering one elsewhere is refused, and "Grant only what you hold" counts its names
   there only (`grants.universe`), so a create action granted with `*` (Nexus's
@@ -1057,10 +1180,10 @@ attachment per scope.
 |---|---|---|
 | `builtin.viewer` | every `list` and `read` action | every `policy_only` type; the whole `iam` catalog; every module scope type |
 | `builtin.member` | viewer, plus every `write` action | every `policy_only` type; the whole `iam` catalog; every module scope type |
-| `builtin.admin` | member, plus every `admin` action, except on the `iam` `attachment` type; the scope's policies and groups (`ListPolicies`, `GetPolicy`, `CreatePolicy`, `UpdatePolicy`, `DeletePolicy`, `ListGroups`, `GetGroup`, `CreateGroup`, `DeleteGroup`, `AddGroupMember`, `RemoveGroupMember` on `${scope}/iam:policy/*` and `${scope}/iam:group/*`); `iam:ListAttachments` on `${scope}/iam:attachment/*`, and `iam:AttachPolicy` and `iam:DetachPolicy` on `${scope}/iam:attachment/builtin.admin/*`, `…/builtin.member/*`, `…/builtin.viewer/*` and `…/pol_*/*` (customer policies: the scope's own and those above it, IAM refusing one owned elsewhere; one owned above is listed there only where it is attached at the scope or above, "Service API"); `iam:ViewAs` on `${scope}/iam:view_as/*` (a statement of its own: "Viewing as a principal") | every `policy_only` type; every module scope type; anything on `attachment/builtin.owner/*` and the other managed policies; `iam:MapIdpGroup`, `iam:UnmapIdpGroup`; every `owner_only` action |
+| `builtin.admin` | member, plus every `admin` action, except on the `iam` `attachment` type; the scope's policies and groups (`ListPolicies`, `GetPolicy`, `CreatePolicy`, `UpdatePolicy`, `DeletePolicy`, `ListGroups`, `GetGroup`, `CreateGroup`, `UpdateGroup`, `DeleteGroup`, `AddGroupMember`, `RemoveGroupMember` on `${scope}/iam:policy/*` and `${scope}/iam:group/*`); `iam:ListAttachments` on `${scope}/iam:attachment/*`, and `iam:AttachPolicy` and `iam:DetachPolicy` on `${scope}/iam:attachment/builtin.admin/*`, `…/builtin.member/*`, `…/builtin.viewer/*` and `…/pol_*/*` (customer policies: the scope's own and those above it, IAM refusing one owned elsewhere; one owned above is listed there only where it is attached at the scope or above, "Service API"); `iam:ViewAs` on `${scope}/iam:view_as/*` (a statement of its own: "Viewing as a principal") | every `policy_only` type; every module scope type; anything on `attachment/builtin.owner/*` and the other managed policies; `iam:MapIdpGroup`, `iam:UnmapIdpGroup`; every `owner_only` action |
 | `builtin.owner` | admin (`iam:ViewAs` included), plus every action on every `attachment/…` (owner included) and every `owner_only` action | every `policy_only` type; every module scope type; `iam:MapIdpGroup`, `iam:UnmapIdpGroup` |
 | `builtin.platform_admin` | `*` on `*` (attached without scope) | sealed resources |
-| `builtin.self` | held implicitly by every user (no attachment row, unknown users included; `explain` shows it with no attachment id) | none |
+| `builtin.self` | held implicitly by every user (no attachment row, unknown users included; `explain` shows it with no attachment id): the catalogs' `self_` rows, plus the deployment's **self grants** (`set_self_grants`, `roles.SelfGrant`, stored as `GrantSelf…` statements and read back by every regeneration, as the platform grants are: Nexus's personal workspaces when its configuration allows them) | none |
 
 - **IAM administration is the admins' and owners'.** Viewers and members hold nothing
   of the `iam` catalog at their scope (no list, no read): every IAM administration
@@ -1082,10 +1205,12 @@ attachment per scope.
 - **Platform types.** A role at a container never reaches a platform-level resource
   (`abi:<service>:…`). Two more managed policies, kept in step with role attachments by IAM,
   carry what members need there (`roles.PLATFORM_TYPES` is the kernel services' table:
-  models, discovery modules/agents/apps/runs, views, coding templates, the user's own
+  discovery modules/agents/apps/runs, views, coding templates, the user's own
   forge/coder/activity/key/principal resources, drives; a first-party catalog adds its rows
-  with `platform_access`, as Nexus does for creating an organization, provider models and a
-  user's own files and storage): `builtin.platform.member` while the principal has a
+  with `platform_access`, as Nexus does for provider models and a user's own files and
+  storage). **No model**: neither policy holds a `model_registry` action; models are a
+  model set's (a policy on `model/<canonical id>`, Nexus's "Models · <set>"), and an
+  agent's own model is decided by the agent's scope (`model_registry/agent_models.py`): `builtin.platform.member` while the principal has a
   `member`, `admin` or `owner` attachment that brings the companions,
   `builtin.platform.viewer` while it has only `viewer` ones. **An attachment brings them**
   when it is below a container, or at a container whose type its catalog marks
@@ -1173,7 +1298,7 @@ Everything a module exposes is grantable per container (a workspace, a module's 
 (`module_scopes.py`). Two kinds, both marked `module_scope: true` on their resource
 types (`ResourceType.module_scope`), so the UI finds them and no role holds them:
 
-- **The `module` catalog.** Every agent, app, workflow and pipeline of every module,
+- **The `module` catalog.** Every agent, app, workflow, pipeline and job of every module,
   engine or remote, is `<container>/module:<type>/<module>/<name>`, named in the container
   of the call (`scope_resource`). `<module>` is the module's stable identifier: an engine
   module's configured key (`naas_abi`, `naas_abi_marketplace.applications.github`, which is
@@ -1182,12 +1307,19 @@ types (`ResourceType.module_scope`), so the UI finds them and no role holds them
   agent's name, the app's folder or name, the workflow's job name (a process class's
   is `workflow.<slug>` or `pipeline.<slug>`).
 
-  | Type | Use | Own runs |
-  |---|---|---|
-  | `agent` | `UseAgent` (write): chat, `/v1`, the roster, as a sub-agent | |
-  | `app` | `OpenApp` (read): the listing, the iframe, links and grants | |
-  | `workflow` | `RunWorkflow` (write): the listing, a start, as an agent's tool | `ReadWorkflowRuns` (read) |
-  | `pipeline` | `RunPipeline` (write) | `ReadPipelineRuns` (read) |
+  | Type | Use | Own runs | Every run |
+  |---|---|---|---|
+  | `agent` | `UseAgent` (write): chat, `/v1`, the roster, as a sub-agent | | |
+  | `app` | `OpenApp` (read): the listing, the iframe, links and grants | | |
+  | `workflow` | `RunWorkflow` (write): the listing, a start, as an agent's tool | `ReadWorkflowRuns` (read) | `ReadAllWorkflowRuns` (read) |
+  | `pipeline` | `RunPipeline` (write) | `ReadPipelineRuns` (read) | `ReadAllPipelineRuns` (read) |
+  | `job` | `RunJob` (write): a plain job (not a workflow), started by hand | | `ReadJobRuns` (read) |
+
+  "Every run" (`ALL_RUNS_ACTION`) reads any run of the item in the container, a
+  schedule's or another person's, with its input, result and logs; the use action
+  alone shows the runs' status and times there (Nexus's Orchestrations, ADR
+  `20261130_workspace_orchestrations`). A job's run is nobody's, so a job has no
+  "own runs" action.
 
 - **Declared catalogs.** A module may ship a catalog of its own: `iam_catalog.yaml`
   beside its module class (an engine module: `BaseModule.iam_catalog`, registered by
@@ -1428,13 +1560,26 @@ through the SDK, the CLI and Nexus alike.
 | `create_policy` | the document, within its chain's for a sub-policy | its owner's: a container's, or for a platform policy unscoped and at the platform (`abi:`), never below its owner (see "Where a policy is held") |
 | `update_policy` with a new document or a new parent | the new document within the new chain's; and, when the parent changes or the new document may let through what the old one did not, an Allow added or widened or a Deny lifted or narrowed (`IAMService._widens`), each policy below it within its new chain's | as `create_policy`, plus every scope it is attached or invited at; for each policy below, its own |
 | `attach_policy` (user, group, service account) | the policy | the attachment's (below a container: at it and at every container under it) |
-| `add_group_member` | every attachment of the group, but IAM's companions of its roles, which follow them: the unscoped `builtin.platform.*` its role sync wants for the group's roles (`IAMService._companions`). A platform policy attached to the group by hand is checked like any other | each attachment's |
+| `add_group_member` | every attachment of the group, but IAM's companions of its roles, which follow them: the unscoped `builtin.platform.*` its role sync wants for the group's roles (`IAMService._companions`). A platform policy attached to the group by hand is checked like any other. Joining a membership group, also the member's own attachments at `${my workspaces}` (theirs and their groups'), which now reach its container. A level group's attachments at `${my workspaces}` are not checked (the exception below) | each attachment's; one at `${my workspaces}` at each container the member is or becomes a member of (within the owners); the member's own at the joined container |
+| `attach_policy` at `${my workspaces}` | the policy | each container the principal (a group: each of its members) is a member of now, within the owners |
+| `create_policy`, `update_policy`, `attach_policy` as a bound, of given statements ("Given statements") | each given statement the change adds, never what was only given to the writer | unscoped, with no chain |
+| `mark_group` with a new `membership_of` | each member's attachments at `${my workspaces}` | the new container |
 | `create_pending_grant` | the policy | the invitation's |
 | `bind_idp_group` | the policy, before the group is made, unless the binding is there already | the binding's |
 | `approve_manifest`, narrowed or not | the approved document, its module variables bound | unscoped (the module's policy is attached unscoped) |
 
 Attaching what is attached already, inviting again, binding again or adding a member a
 group holds grants nothing new and is not checked.
+
+**The one exception: a level group.** Joining or leaving a group marked `level_group`
+changes a person's level in every container they are a member of. It is allowed to whoever
+may add or remove members of the group itself, and to whoever may on the group as named in
+one of the person's containers (an admin of any of their workspaces, an org admin, the
+platform admin: "Principals", "Level groups"), even where the writer holds less than the
+group's `${my workspaces}` policies give; those are not checked, its other attachments are.
+Every such change is audited (`AuditEvent`: the action, the group, the person, the writer
+and the user it acts for, the containers that allowed it). Only the platform's grants mark
+a level group.
 
 **Where a policy is held.** A policy grants nothing until it is attached, invited to or
 bound, and each of those is checked at its own scope; a policy below it grants within it,
@@ -1445,6 +1590,11 @@ be attached in, as a container's policy is not held at every container under its
 "<O> access" (the platform's, attached below O) is held unscoped, at `abi:` and at `<O>/*`:
 a Deny of the writer in a workspace of another organisation never stops it, one in a
 workspace of O does (#1519). It holds for every writer, the platform admin as any other.
+A policy attached at `${my workspaces}` is held where it applies: at each container its
+holder is a member of when it is attached, and at the container of each later membership
+when that membership is made (joining a membership group, `mark_group`); a check that does
+not know the holder's containers (`update_policy`, removing one that carries a Deny) holds
+it below every container (`abi:*`).
 
 **Removing a restriction.** `detach_policy`, `revoke_pending_grant` and
 `unbind_idp_group` of a customer policy holding a Deny are decided like attaching it there
@@ -1573,6 +1723,14 @@ the part of it under the scope, as stored when none can be told). It may say les
 caller reaches there, never more, and it stops listing past `grants.CALL_BUDGET`. Like `explain` of oneself it is about the caller only, so it needs no `iam:*`
 action, and a module's connection may always ask (`broker.IAM_ALWAYS`).
 
+`iam.grantable("${my workspaces}")` is what may be granted there, which may be any
+container: per catalog, each action and the patterns a role writes for it
+(`${scope}/<service>:<type>/*`, `${scope}` for a container type) that the caller holds below
+every container (`abi:*`), checked as `_require_held` would (`_grantable_anywhere`). The
+policy builder offers that scope with it; with `parent` it is refused (a sub-policy is owned
+by a container). `attachable_policies("${my workspaces}")` lists the platform's policies
+confined to `${scope}` that the caller may attach unscoped.
+
 `iam.grantable(scope, parent=<policy>)` (`GrantableRequest.parent`) is what a sub-policy of
 `parent` owned at `scope` may grant: the same, within the parent's chain (`Holdings.grantable(
 parents=)`): per policy of the chain, its Allows naming the action, restricted to the scope,
@@ -1693,7 +1851,7 @@ iam.require("triple_store:Query", name, not_found=lambda: GraphNotFound(iri))
 allowed = iam.filter("triple_store:ListGraphs", names).allowed
 iam.authorize(action, resource)  # Decision
 iam.allows_every(action, "triple_store", "graph")  # a safe shortcut: False when unsure
-iam.explain(action, resource, principal_id=...)  # needs iam:Explain on the principal
+iam.explain(action, resource, principal_id=...)  # needs iam:Explain on the principal; IAM's id, or a user by Nexus's (user-...)
 iam.grantable(scope)  # what the caller may grant there (needs no permission)
 iam.grantable(scope, parent=policy_id)  # ... in a sub-policy of policy_id
 iam.grantable(
@@ -1733,9 +1891,13 @@ registered `abi_lower` (every letter; its own `lower()` folds ASCII only), Postg
 finds a person; filtered by `iam:ListPrincipals`
 like the list),
 `suspend_principal`, `resume_principal`, `delete_principal` (keeps the id, drops
-attachments and memberships), groups (`create_group`, `add_group_member`,
-`map_idp_group`, ...; groups cannot contain groups; `create_group(name, scope=)`, its
-owner a container or the platform; `list_principal_groups(principal_id)`: the groups a
+attachments and memberships), groups (`create_group`, `update_group` (a rename),
+`add_group_member`, `map_idp_group`, ...; groups cannot contain groups; `create_group(name, scope=,
+membership_of=, level=)`, its owner a container or the platform; `mark_group(group_id,
+membership_of=, level=)`: both markers; `list_memberships(principal_id)`: its
+`Membership(group_id, container)`s whose group the caller may `iam:GetGroup`;
+`list_container_members(container)`: the members of its membership groups the caller may
+`iam:GetGroup`; `add_audit_listener(listener)`: the audited level-group changes, in process; `list_principal_groups(principal_id)`: the groups a
 principal is a member of, at every level, each kept only where the caller may
 `iam:GetGroup` it, as reading its members takes, so it tells no one a membership they could
 not read from the group: a principal the caller sees nothing of has none), policies (`create_policy(name, document, scope=, parent=)`
@@ -1816,7 +1978,7 @@ nor in the SDK. No store schema change: the owner was a column already.
 
 Names: `principal_resource`, `view_as_resource(principal id, container)`, `group_resource(id, owner_scope)`,
 `policy_resource(id, owner_scope)`, `attachment_resource` (at its scope's container; at the
-platform for a platform or unscoped one), `placement_resource`, `container_resource`,
+platform for a platform, an unscoped or a `${my workspaces}` one), `placement_resource`, `container_resource`,
 `catalog_resource`.
 
 ## Tokens
@@ -1852,6 +2014,7 @@ signing key. HS256 and `NATS_JWT_SECRET` are gone, with no dual mode.
   | `idp` | `{"iss", "sub"}` of the source IdP identity (users only), for audit. |
   | `sid` | The Nexus session id, so a logout ends its exchanged tokens. |
   | `abi_since`, `abi_res` | Delegation start; the target resource of a delegation. |
+  | `abi_iat_us` | The issue instant: an integer of microseconds since the epoch, read from the same clock reading as `iat` and inside `iat`'s second. Revocation compares it with floors. A token without it (signed by an engine before #872) is judged by `iat`. |
   | `iat`, `nbf`, `exp`, `jti` | `exp - iat <= 600`: verifiers refuse anything longer and allow 30 seconds of clock skew. |
 
   **No access token lives longer than ten minutes**, and the engine issues no refresh
@@ -1877,7 +2040,11 @@ signing key. HS256 and `NATS_JWT_SECRET` are gone, with no dual mode.
   (`iam.verifier()`, `token_revoked`) and by the authorizer (a context whose
   `token_issued_at` is at or before it is `suspended`), and the principal's grants
   and coding keys are revoked (their personal API keys too with `include_keys`).
-  A token made after it carries `iat` past the floor (`issue_after_floor`). Suspension
+  The rule: a token is refused when its issue instant (`abi_iat_us`; without it,
+  `iat`) is at or before the floor of its subject or of its actor. The floor is the
+  issuer's clock when the revocation ran, to the microsecond, and both are compared
+  in whole microseconds. A token made after a revocation is past its floor by the
+  clock itself: no `iat` is pushed and no revocation waits. Suspension
   and deletion deny a principal's tokens at once. `iam:RevokeTokens` is in `builtin.self`.
 
 ## Token exchange, personal keys and links
@@ -2069,6 +2236,19 @@ iam.broker_permissions(principal, key)  # records from authenticate_key; never c
   `modules.auto_approve` approves on submission (the `abi dev` overlay only; fresh
   configs and the Docker templates keep `false`). A manifest whose bus topics sit under a
   reserved root or nested in another approved topic is refused at submission and approval.
+- **First-party modules.** `provision_first_party_module(project, module_id, key=,
+  manifest=)` readies a module that ships with the engine, at boot, in process only
+  (unchecked like `bootstrap`; no NATS endpoint). The engine calls it for the built-in
+  IdP (`Engine.__provision_builtin_idp`, #1643):
+  - the account `module/<project>/idp` is created when missing;
+  - the hash of `IDP_SERVICE_KEY` (generated by `abi deploy` into `.env`) is stored
+    for it (description `deployment key (registered at engine boot)`); a new value
+    revokes the key seeded earlier, and a key made by hand is kept. A key of another
+    principal, a forged secret or a revoked key is refused;
+  - the manifest of the engine's own copy of `naas_abi_idp`, computed from the
+    installed package and never received from the module, is approved (`decided_by`
+    `engine (first-party module)`). Whatever else the module submits waits for
+    review, and a version an operator rejected stays rejected.
 - **Engine key.** `engine_service_key()` returns the key client-role engines
   exchange, kept in `IAMSecrets`; a lost one is replaced, not added to. The serving engine
   signs its own tokens and verifies against its own keys, with no NATS hop.
@@ -2083,6 +2263,16 @@ fan-out with a monotonically increasing revision). An engine treats a change not
 hint: it reads the store's revision and drops its caches when that differs from the last it
 saw, whatever the notice says (a forged or huge revision stops nothing; a restored store
 counts too); a process that sees a revision gap drops its whole cache.
+
+An in-process response cache can call `authorization_revision()` through
+`IIAMService`: it reads the store on every call, refreshes stale local policies,
+subjects and placements, and returns the revision it observed. Unlike the periodic
+check it never skips a read; a failure clears authorization caches and propagates.
+Consumers must check it before and after a cached read/fill and bind entries to
+the same verified caller and narrowing. It does not authorize an unseen request:
+only an answer already authorized at that unchanged revision may be reused.
+The remote IAM facade does not implement this optional capability; consumers
+must fall back to live authorization, never use a remembered revision.
 
 ## Broker permissions
 
@@ -2284,6 +2474,9 @@ services:
   boot. The Docker templates reuse the deployment's `POSTGRES_*` secrets
   (schema `abi_iam`); `services.iam.store.dsn` points elsewhere.
 - Memory: tests.
+- Schema 7 (SQLite and PostgreSQL, `iam_sql._migrate_memberships`): a group's markers,
+  `iam_principals.membership_of` (indexed, `iam_principals_membership`) and `level_group`;
+  a store of an earlier version gets them unset at its next opening.
 - `allow_all` is selected only by writing it; `AllowAllAuthorizer` warns when built.
   Fresh installs enforce policies.
 
@@ -2324,7 +2517,11 @@ offered by the broker to whoever may `iam:AttachPolicy`; `list_principal_groups`
 (`ListPrincipalGroupsRequest`, `ListPrincipalGroupsResponse.groups`) and the search text of
 `list_principals` (`ListPrincipalsRequest.text`, absent for every principal), each offered by
 the broker as the other lists, to whoever holds its action (`iam:GetGroup`,
-`iam:ListPrincipals`); the same refusals,
+`iam:ListPrincipals`); membership and level groups: `Principal.membership_of` and
+`Principal.level_group`, `CreateGroupRequest.membership_of` and `.level`, `mark_group`
+(`MarkGroupRequest`, `iam:UpdateGroup`), `list_memberships` (`ListMembershipsRequest`,
+`Membership`) and `list_container_members` (`ListContainerMembersRequest`, `principal_ids`),
+both `iam:GetGroup` (IAM's catalog 11), and `DecidingStatement.membership_group`; the same refusals,
 with the same codes and messages, in process, over NATS and through the SDK. There is no
 set operation (the sets are gone: `get_set`, `effective_set`, `list_sets`, `put_set` and
 their messages were removed; IAM's catalog 7 drops `iam:GetSet` and `iam:PutSet`). Containers:
@@ -2465,8 +2662,8 @@ with `module_scope` types, placed in the container of the call; the module is na
 its stable identifier (an engine module's configured key, a remote module's id). The
 built-in viewer and member roles leave every module scope type out, admin and owner
 hold them all, with no migration grant. Nexus decides a module's agents and apps with
-it (`nexus:UseAgent` stays for agents a workspace builds itself, `nexus:UseApp` for
-links that are no module's app): one source of truth. Discovery keeps its platform
+it (`nexus:UseAgent` stays for agents a workspace builds itself; `nexus:UseApp` is
+deprecated, still declared and asked by no route): one source of truth. Discovery keeps its platform
 grants as the broker-side check. Members hold `TriggerJob` on module workflows only
 (`workflow/<project>/<module>/<name>`, a second name discovery checks for a job of
 kind `workflow`), as they hold `InvokeAgent` on agents: a workflow started from a
@@ -2490,6 +2687,69 @@ and another module's are refused. IAM names the resource of a declared action
 permissions, and a changed catalog waits for approval. A declared type is always a
 module scope placed in a workspace: viewers and members need a grant, and the module's
 own approved policy holds `<service>:*` so that the user's grant decides.
+
+**A token carries its issue instant to the microsecond; a revocation compares with it and never waits (#872).**
+*Decision.* A revocation floor is the sub-second instant `revoke_tokens` ran at, but `iat` is
+whole seconds. #849 pushed the `iat` of a token made after a revocation to `int(floor) + 1`,
+and made the principal's next revocation wait for that second to begin. That left a hole
+across two principals: a module's account is revoked at S+0.1, a delegation for a user acted
+by it is issued at S+0.3 with `iat` pushed to S+1, and the user is revoked at S+0.6. The
+user's floor is earlier than S+1, so the delegation lived its ten minutes. A host token issued
+on behalf of a user had the same shape. Now every engine token carries `abi_iat_us`, the
+issue instant as an integer count of microseconds since the epoch (below 2^53, so exact in
+JSON). `TokenIssuer.issue` reads the clock once and derives `iat` from the same reading
+(`iat = abi_iat_us // 1_000_000`). `TokenClaims.from_payload` refuses an `abi_iat_us` that
+is not an integer (a bool too) or that falls outside `iat`'s second. IAM refuses a token
+when its instant is at or before the floor of its subject or of its actor, comparing whole
+microseconds; the floor's microseconds are computed exactly from its `datetime`, not through
+a float timestamp. `revoke_tokens` reads the clock once and writes the floor and the keys'
+`revoked_at` with it. `issue_after_floor`, `min_issued_at`, the wait, its `sleep` and the
+per-principal lock are removed.
+Rejected:
+- A millisecond claim. The instant must then be truncated, which fails closed: a fresh token
+  issued in the same millisecond as a revocation is refused, and avoiding that needs a push or
+  a wait again. Microseconds are the floor's own precision.
+- A pushed `iat` (#849). It moves a token's instant past the clock, so another principal's
+  later floor in that second misses it.
+- Waiting until a pushed second begins (#849). It covers one principal only, and not two
+  processes revoking it at once.
+- A monotonic issuer clock. After a clock step it puts instants ahead of the clock, the drift
+  this decision removes.
+
+*Consequences.*
+- A tie (a revoke and an issue in the same microsecond, with a store write between them) is
+  refused: it fails closed.
+- Concurrent revocations of one principal need no lock: the store keeps the later floor
+  (`set_token_floor` only moves it forward), and it covers everything issued before either.
+- Another principal's floor never changes a token's instant. With one clock (the process that
+  revokes is the process that issues), no `iat` or stored floor is ahead of the issuer's clock.
+- With two clocks, the result fails closed. A floor is the clock of the process that revoked,
+  and an issue instant is the clock of the process that issues. When the issuer's clock is
+  behind the revoker's (skew between hosts, or a clock that steps back after a revocation),
+  each fresh token for that principal is refused until the issuer's clock passes the floor.
+  Under #849, `issue_after_floor` read the stored floor and prevented this. Clamping
+  `abi_iat_us` to the floor is rejected: it is a push again, and it opens the #872 hole again,
+  as wide as the skew. See "Known limits and open questions".
+- A token without the claim, signed by an engine before this change, keeps the whole-second
+  comparison until it expires (ten minutes at most). Older verifiers ignore the claim: only the
+  engine parses engine-token claims, and the SDK reads only `aud`, `sub` and `act` from an
+  unverified delegation. But an engine before this change still compares
+  `iat <= floor.timestamp()`, and the new issuer does not push `iat`. So during a mixed
+  deployment, an old engine refuses a new token issued in the second of a revocation, after
+  it: a token issued at S+0.5 after a floor at S+0.3 has `iat = S`. This fails closed, and it
+  stops when every engine runs this change.
+- During a mixed deployment, an old engine's pushed token can outlive a new revocation: see
+  "Known limits and open questions".
+- `CallContext.token_issued_at` widens from `int` to `float`: the instant in seconds, to the
+  microsecond (`abi_iat_us`, else `iat`). There is no new field, so core works with any
+  installed SDK and no `naas-abi-sdk` bound moves; the context never crosses NATS (the
+  receiver re-verifies the token). A double holds epoch microseconds exactly enough to recover
+  the integer by `round(x * 1_000_000)` until 2106, and IAM converts back before comparing.
+- The delegation cache (`engine/nats_credentials`) asks `revoked_since` with the instant too,
+  so a delegation re-made in the second of its user's revocation is reused, not re-made on
+  every call.
+- A clock that steps back can let a token outlive a revocation, and an issuer clock behind
+  the revoker's refuses fresh tokens for a while: see "Known limits and open questions".
 
 **Grant only what you hold; existing grants are not checked again.**
 *Decision.* IAM refuses creating or editing a policy, attaching one, adding a group member,
@@ -2686,6 +2946,31 @@ platform admin. Nexus keeps the view and adds no role check of its own. `builtin
 `iam:ViewAs` so that Nexus may ask for the viewer. IAM's catalog is version 9; the roles are
 regenerated and keep every other statement as it was.
 
+**Membership groups and `${my workspaces}` (#1583, #1584).**
+*Decision.* "Where" and "what" are two groups: a membership group of a container (W's
+"<W> workspace") and a level group holding a generic level policy at `${my workspaces}`.
+IAM resolves that scope when it decides, from the person's membership groups (one indexed
+read, cached with the subject), within the owners of the policy and of its holder. The
+platform companion of a role reached so is derived, not stored. Attaching there is named at
+the platform; a level group is marked by the platform's grants, and joining or leaving one
+is allowed to the admins of any of the person's containers without the held check of its
+`${my workspaces}` policies, audited.
+*Consequences.* One source of truth (the groups), and `explain` names both groups. A
+policy at `${my workspaces}` is checked where it reaches when it is attached and when a
+membership is made; a check that cannot know the containers holds it below every one.
+A person whose only tie to an organisation is a membership group belongs to it.
+
+**Bounds and the first tie (#1585).**
+*Decision.* What a membership group holds at its own container is that container's bound:
+it grants nothing, and it bounds the customer policies its members reach there through
+`${my workspaces}` (built-in roles excepted), as a parent bounds a sub-policy. A first-party
+account acting for no user may add someone who belongs to nothing yet to a membership group.
+*Consequences.* "<W> workspace" holding "<W> access" is the intersection the ADR asked for:
+a Member uses at W only what W offers, a Viewer only what the Viewer level and W's offer both
+allow. No stored field, no new scope: the rule reads `membership_of` and the attachment's
+scope. A grant to all of W's people (a shared graph) is attached to "<W> workspace" elsewhere
+than at W (unscoped). Nexus makes a person's first membership itself, after authorizing it.
+
 ## Known limits and open questions
 
 - **JetStream answers with fixed content where a module asks.** The server answers a module's
@@ -2697,6 +2982,28 @@ regenerated and keep every other statement as it was.
   cancel that is not sealed (`engine/AGENTS.md`). Proposed, not built: NATS accounts for modules.
 - **Quotas.** `ABI_CLAIM_CHECKS` has no size limit beyond its seven-day age, and the overflow host's
   64 sessions and 1 GiB have no per-caller share: one module can fill either for everyone.
+- **Revocation reads the wall clock twice.** A floor and an issue instant are two readings
+  of a wall clock: the clock of the process that revoked, and the clock of the process that
+  issued. Both directions have a result:
+  - *Fails open.* If the clock steps back between a token's issue and a revocation, the
+    token can outlive the revocation (for its ten minutes at most).
+  - *Fails closed.* If the issuer's clock is behind the revoker's clock (skew between hosts,
+    or a clock that steps back after a revocation), every fresh token for that principal is
+    refused until the issuer's clock passes the floor. With skew between hosts, that is the
+    size of the skew after each revocation.
+
+  A monotonic issuer clock was rejected: after a step it would put instants ahead of the
+  clock. Clamping `abi_iat_us` to the floor was rejected too: it is a push, and it opens
+  the #872 hole again, as wide as the skew (#872).
+- **Rolling upgrade past #872: an old engine's pushed token can outlive a new revocation.**
+  Condition: engines from before #872 and after it share one IAM store. An old engine still
+  pushes `iat` to `int(floor) + 1`, with no `abi_iat_us`, and a new `revoke_tokens` does not
+  wait for that second. Example: bob is revoked at S+0.1; an old engine issues a token for
+  bob at S+0.3 with `iat = S+1`; a new engine revokes bob at S+0.6. The token is not refused
+  (`(S+1) * 1e6 > (S+0.6) * 1e6`) and lives its ten minutes. This is the same-principal hole
+  #849 closed. It stays open for the length of the mixed deployment plus ten minutes (the
+  last pushed token expires). In the other direction it fails closed: an old engine refuses
+  a new token issued in the second of a revocation (see the #872 decision).
 - **The `engine` broker login** may use every subject but `$SYS.>`: the API, Nexus and jobs run on it.
   It is not narrowed to the kernel subjects.
 - **Per-object sharing** of single conversations or files beyond personal resources is the

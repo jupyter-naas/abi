@@ -48,8 +48,10 @@ from naas_abi_core.engine.nats_auth import (
     IssuedToken,
     JWKSVerifier,
     TokenClaims,
+    epoch_us,
     host_audience,
     issuable_audience,
+    seconds_us,
 )
 from naas_abi_core.services.iam import (
     broker,
@@ -64,8 +66,10 @@ from naas_abi_core.services.iam.adapters.secondary.authorizer__policy import (
     PolicyAuthorizer,
 )
 from naas_abi_core.services.iam.catalog import (
+    LEVELS,
     ActionCatalog,
     CatalogRegistry,
+    Level,
     ResourceType,
     removed_actions,
 )
@@ -75,6 +79,7 @@ from naas_abi_core.services.iam.iam_catalog import CATALOG, SEALS
 from naas_abi_core.services.iam.IAMPorts import (
     KIND_PREFIXES,
     Attachment,
+    AuditEvent,
     Bound,
     ContainerRecord,
     CreatedKey,
@@ -82,6 +87,7 @@ from naas_abi_core.services.iam.IAMPorts import (
     EffectiveStatement,
     Explanation,
     FilterResult,
+    GrantableAction,
     GrantableCatalog,
     GrantNotHeldError,
     GroupMapping,
@@ -100,6 +106,7 @@ from naas_abi_core.services.iam.IAMPorts import (
     ManifestRecord,
     ManifestStatus,
     ManifestSubmission,
+    Membership,
     NameRewriter,
     Page,
     PendingGrant,
@@ -117,6 +124,7 @@ from naas_abi_core.services.iam.IAMPorts import (
 )
 from naas_abi_core.services.iam.names import (
     EVERYWHERE,
+    MY_CONTAINERS_SCOPE,
     PLATFORM_SCOPE,
     UNRESOLVED,
     as_container,
@@ -124,6 +132,7 @@ from naas_abi_core.services.iam.names import (
     container_of_scope,
     has_wildcard,
     is_below,
+    is_membership_scope,
     is_old_scope,
     matches,
     owner_ancestors,
@@ -147,6 +156,7 @@ from naas_abi_core.services.iam.policy import (
     bind_variables,
     check_owned_document,
     denies_beyond_scope,
+    is_given,
     parse_policy_document,
     within_scope,
 )
@@ -187,11 +197,14 @@ def policy_resource(policy_id: str, owner_scope: str = PLATFORM_SCOPE) -> str:
 def attachment_resource(policy_id: str, principal_id: str, scope: str | None) -> str:
     """Named in the attachment's scope's container, so no ``${scope}`` grant
     reaches past its scope; below a container, in that container ("Grant only
-    what you hold" checks what it grants under it). An unscoped one, and one at
-    the platform, at the platform, which only unscoped grants reach (the
+    what you hold" checks what it grants under it). An unscoped one, one at
+    the platform and one at ``${my workspaces}`` (which may reach any
+    container), at the platform, which only unscoped grants reach (the
     platform admin's)."""
     container = (
-        PLATFORM_SCOPE if scope is None else as_container(container_of_scope(scope))
+        PLATFORM_SCOPE
+        if scope is None or is_membership_scope(scope)
+        else as_container(container_of_scope(scope))
     )
     return resource_name(
         "iam",
@@ -283,6 +296,11 @@ ENGINE_KEY_SECRET = "iam/service-keys/engine"
 TRIGGER_SEAL_SECRET = "iam/job-trigger-seal"
 TRIGGER_SEAL_VERSION = "v1"
 ENGINE_KEY_DESCRIPTION = "client-role engines"
+# A first-party module's key the deployment generated, registered at boot
+# (``provision_first_party_module``); replaced when .env holds a new one.
+SEEDED_KEY_DESCRIPTION = "deployment key (registered at engine boot)"
+# Who approved a first-party module's own manifest.
+FIRST_PARTY_DECIDER = "engine (first-party module)"
 _LAST_USED_RESOLUTION = timedelta(minutes=1)
 _CI_KEY_EXPIRY = timedelta(days=90)
 
@@ -332,6 +350,20 @@ SUBJECT_TTL_SECONDS = 600
 REVISION_CHECK_SECONDS = 2
 
 
+# A group's description: a sentence or two of what it is for (``update_group``).
+MAX_GROUP_DESCRIPTION = 1000
+
+
+def _group_description(description: str | None) -> str | None:
+    """A description as stored: trimmed, None when empty; one too long is refused."""
+    text = (description or "").strip()
+    if len(text) > MAX_GROUP_DESCRIPTION:
+        raise ValueError(
+            f"A group's description is at most {MAX_GROUP_DESCRIPTION} characters"
+        )
+    return text or None
+
+
 class IAMService(IIAMService, PolicySource):
     def __init__(
         self,
@@ -365,6 +397,7 @@ class IAMService(IIAMService, PolicySource):
         self._floors = _TTLCache(cache_ttl_seconds, 1)
         self._pending_index: tuple[int, frozenset[tuple[str, str]]] | None = None
         self._listeners: list[Callable[[int], None]] = []
+        self._audit_listeners: list[Callable[[AuditEvent], None]] = []
         # Nothing is cached yet: the store as it is now is what this service saw.
         self._seen_revision: int | None = store.revision()
         self._seal_key: bytes | None = None
@@ -479,9 +512,11 @@ class IAMService(IIAMService, PolicySource):
     def explain(
         self, action: str, resource: str, *, principal_id: str | None = None
     ) -> Explanation:
-        """Which statement decides, for the caller or for ``principal_id``.
+        """Which statement decides, for the caller or for ``principal_id``: IAM's
+        id, or a user by the id Nexus names them (a session's ``user-...``), found
+        as a call made for that user is (``_resolve``).
 
-        Needs ``iam:Explain`` on the principal asked about.
+        Needs ``iam:Explain`` on the principal asked about, as named.
         """
         current = current_call_context()
         subject_id = principal_id if principal_id is not None else current.principal.id
@@ -494,11 +529,21 @@ class IAMService(IIAMService, PolicySource):
         )
         if principal_id is None:
             return self.authorizer.explain(current, action, resource)
-        record = self._get_principal(principal_id)
+        record = self._explained(principal_id)
         if record.kind == "group":
             raise ValueError("Explain a user or a service account, not a group")
         ctx = CallContext(principal=_call_principal(record))
         return self.authorizer.explain(ctx, action, resource)
+
+    def _explained(self, principal_id: str) -> PrincipalRecord:
+        """The principal ``explain`` asks about: by IAM's id, else the user a call
+        naming them that way acts for."""
+        if _PRINCIPAL_ID.match(principal_id):
+            return self._get_principal(principal_id)
+        record = self._resolve(CallPrincipal(id=principal_id, kind="user"))
+        if record is None:
+            raise IAMNotFoundError(f"Principal {principal_id} not found")
+        return record
 
     # =========================================================================
     # PolicySource: what the policy authorizer reads.
@@ -524,7 +569,7 @@ class IAMService(IIAMService, PolicySource):
         if (
             issued_at is not None
             and subject.status == "active"
-            and self._revoked_since(principal.id, issued_at)
+            and self._revoked_since(principal.id, seconds_us(issued_at))
         ):
             # The token was issued before its principal's tokens were revoked:
             # it is no longer honoured, however long the call that holds it runs.
@@ -574,10 +619,80 @@ class IAMService(IIAMService, PolicySource):
             # A module id names one module: an account of a reserved id, or of
             # one another account holds, holds nothing.
             return Subject(principal.id, status, ())
-        for attachment, group in self._held_attachments(principal, record):
-            statements += self._statements_of(
-                attachment.policy_id, attachment, group, fresh=fresh
+        held = self._held_attachments(principal, record)
+        memberships: list[tuple[str, str]] | None = None
+        # The roles reached at a container that brings the platform companions,
+        # through ${my workspaces}: (role, group holding it, membership group).
+        companion_roles: list[tuple[str, str | None, str]] = []
+        # A container's bounds: what its membership groups hold at it bounds what
+        # ${my workspaces} grants there, and grants nothing itself ("Bounds").
+        bounds_at = self._membership_bounds(held, fresh=fresh)
+        # The levels the roles reached through ${my workspaces} give at each
+        # container: with the roles held there, what caps a given statement.
+        reached_levels: dict[str, set[Level]] = {}
+        for attachment, group in held:
+            if self._is_bound(attachment, group):
+                statements += [
+                    effective
+                    for effective in self._statements_of(
+                        attachment.policy_id, attachment, group, fresh=fresh
+                    )
+                    if effective.statement.effect == "Deny"
+                ]
+                continue
+            if not is_membership_scope(attachment.scope):
+                statements += self._statements_of(
+                    attachment.policy_id, attachment, group, fresh=fresh
+                )
+                continue
+            if memberships is None:
+                memberships = self._memberships(principal, record)
+            reached = self._membership_reach(
+                attachment.policy_id, group, memberships, fresh=fresh
             )
+            if not reached:
+                # Applied nowhere, its Denies still refuse as written.
+                statements += [
+                    effective
+                    for effective in self._statements_of(
+                        attachment.policy_id,
+                        replace(attachment, scope=None),
+                        group,
+                        fresh=fresh,
+                    )
+                    if effective.statement.effect == "Deny"
+                ]
+            for container, membership_group in reached:
+                statements += self._bounded(
+                    [
+                        replace(effective, membership_group=membership_group)
+                        for effective in self._statements_of(
+                            attachment.policy_id,
+                            replace(attachment, scope=container),
+                            group,
+                            fresh=fresh,
+                        )
+                    ],
+                    attachment.policy_id,
+                    bounds_at.get(container, ()),
+                    fresh=fresh,
+                )
+                if attachment.policy_id in roles.ROLE_LEVELS:
+                    reached_levels.setdefault(container, set()).update(
+                        roles.ROLE_LEVELS[attachment.policy_id]
+                    )
+                if attachment.policy_id in roles.ROLES and self._brings_companions(
+                    container
+                ):
+                    companion_roles.append(
+                        (attachment.policy_id, group, membership_group)
+                    )
+        statements += self._membership_companion(
+            companion_roles, {a.policy_id for a, _ in held}, fresh=fresh
+        )
+        if memberships is None:
+            memberships = self._memberships(principal, record)
+        statements += self._given(memberships, held, reached_levels, fresh=fresh)
         if principal.kind == "user":
             # builtin.self is held by every user, implicitly.
             statements += self._statements_of(roles.SELF, None, None, fresh=fresh)
@@ -600,6 +715,285 @@ class IAMService(IIAMService, PolicySource):
             if (bound := bind_variables(effective.statement, variables)) is not None
         ]
         return Subject(principal.id, status, tuple(statements))
+
+    def _is_bound(self, attachment: Attachment, group: str | None) -> bool:
+        """Whether ``attachment`` is a bound: held by a membership group at the
+        container it is a membership group of ("Bounds")."""
+        if group is None or attachment.scope is None:
+            return False
+        found = self._find_group(group)
+        return found is not None and found.membership_of == attachment.scope
+
+    def _is_bound_at(self, attachment: Attachment) -> bool:
+        """Whether a stored attachment is a bound: its principal is a membership
+        group of its scope."""
+        return attachment.scope is not None and self._membership_group_of(
+            attachment.principal_id, attachment.scope
+        )
+
+    def _membership_group_of(self, principal_id: str, container: str) -> bool:
+        """Whether ``principal_id`` is a membership group of ``container``."""
+        found = self._find_group(principal_id)
+        return found is not None and found.membership_of == container
+
+    def _membership_bounds(
+        self, held: Sequence[tuple[Attachment, str | None]], *, fresh: bool = False
+    ) -> dict[str, list[tuple[Bound, ...]]]:
+        """For each container, the bounds its membership groups hold there (of
+        ``held``): each policy with its chain, nearest first. One a chain that
+        cannot be read whole lets nothing through."""
+        found: dict[str, list[tuple[Bound, ...]]] = {}
+        for attachment, group in held:
+            if not self._is_bound(attachment, group):
+                continue
+            policy = (
+                self._load_policy(attachment.policy_id)
+                if fresh
+                else self._cached_policy(attachment.policy_id)
+            )
+            if policy is None:
+                bounds: tuple[Bound, ...] = (Bound(attachment.policy_id, ()),)
+            else:
+                chain, whole = self._chain(policy, fresh=fresh)
+                bounds = tuple(
+                    Bound(
+                        bounding.id,
+                        tuple(
+                            (index, statement)
+                            for index, statement in enumerate(
+                                bounding.document.statements
+                            )
+                            if statement.effect == "Allow"
+                            # The bound's given statements grant outside the
+                            # container: they offer nothing in it.
+                            and not (bounding is policy and is_given(statement))
+                        )
+                        if whole
+                        else (),
+                    )
+                    for bounding in (policy, *chain)
+                )
+            found.setdefault(str(attachment.scope), []).append(bounds)
+        return found
+
+    def _bounded(
+        self,
+        statements: list[EffectiveStatement],
+        policy_id: str,
+        bounds: Sequence[tuple[Bound, ...]],
+        *,
+        fresh: bool = False,
+    ) -> list[EffectiveStatement]:
+        """The statements a ``${my workspaces}`` policy gives at a container,
+        its Allows within the container's ``bounds`` (one copy per bound: any of
+        them lets an Allow through). A built-in role is not bounded: generated
+        from the catalogs, it holds no module scope and no policy-only type,
+        which are what a bound offers. With no bound, as given."""
+        if not bounds:
+            return statements
+        policy = (
+            self._load_policy(policy_id) if fresh else self._cached_policy(policy_id)
+        )
+        if policy is None or policy.managed:
+            return statements
+        found: list[EffectiveStatement] = []
+        for effective in statements:
+            if effective.statement.effect != "Allow":
+                found.append(effective)
+                continue
+            found += [
+                replace(effective, bounds=(*effective.bounds, *bound))
+                for bound in bounds
+            ]
+        return found
+
+    def _given(
+        self,
+        memberships: Sequence[tuple[str, str]],
+        held: Sequence[tuple[Attachment, str | None]],
+        reached_levels: Mapping[str, set[Level]],
+        *,
+        fresh: bool = False,
+    ) -> list[EffectiveStatement]:
+        """What the bounds of the principal's containers give it ("Given
+        statements"): at each container of ``memberships``, the given statements
+        of every bound its active membership groups hold there, whichever of
+        them the principal is in. Each action counts only within the levels the
+        principal holds at the container (``_levels_at``), written out, an
+        unknown one dropped. Not bounded by the bound's chain, and marked
+        ``given``: held by nobody to give again."""
+        found: list[EffectiveStatement] = []
+        seen: set[str] = set()
+        for membership_group, container in memberships:
+            if container in seen:
+                continue
+            seen.add(container)
+            groups = [
+                group_id
+                for group_id in self.store.membership_groups(container)
+                if self._active(group_id)
+            ]
+            bounds = [
+                attachment
+                for attachment in (self.store.attachments_for(groups) if groups else [])
+                if attachment.scope == container
+            ]
+            if not bounds:
+                continue
+            levels = self._levels_at(container, held, reached_levels.get(container))
+            if not levels:
+                continue
+            for attachment in bounds:
+                policy = (
+                    self._load_policy(attachment.policy_id)
+                    if fresh
+                    else self._cached_policy(attachment.policy_id)
+                )
+                if policy is None:
+                    continue
+                for index, statement in policy.document.given:
+                    actions = self._within_levels(statement.actions, levels)
+                    if not actions:
+                        continue
+                    found.append(
+                        EffectiveStatement(
+                            statement=replace(statement, actions=actions),
+                            policy_id=policy.id,
+                            statement_index=index,
+                            attachment_id=attachment.id,
+                            scope=container,
+                            via_group=attachment.principal_id,
+                            membership_group=membership_group,
+                            given=True,
+                        )
+                    )
+        return found
+
+    def _levels_at(
+        self,
+        container: str,
+        held: Sequence[tuple[Attachment, str | None]],
+        reached: Iterable[Level] | None,
+    ) -> set[Level]:
+        """The levels of the built-in roles the principal holds at ``container``:
+        ``reached`` through ``${my workspaces}``, and those of ``held`` attached
+        at it or below a container it is within (a bound's grant nothing). The
+        platform admin, unscoped, holds every level."""
+        levels: set[Level] = set(reached or ())
+        for attachment, group in held:
+            policy_id, scope = attachment.policy_id, attachment.scope
+            if policy_id == roles.PLATFORM_ADMIN and scope is None:
+                return set(LEVELS)
+            if policy_id not in roles.ROLE_LEVELS or scope is None:
+                continue
+            at = scope == container or (
+                is_below(scope) and within(container, container_of_scope(scope))
+            )
+            if at and not self._is_bound(attachment, group):
+                levels |= roles.ROLE_LEVELS[policy_id]
+        return levels
+
+    def _within_levels(
+        self, patterns: Iterable[str], levels: set[Level]
+    ) -> tuple[str, ...]:
+        """The registered actions ``patterns`` name whose level is one of
+        ``levels``, written out."""
+        kept: dict[str, None] = {}
+        for pattern in patterns:
+            for action in self._registry.matching(pattern):
+                service, _, name = action.partition(":")
+                catalog = self._registry.get(service)
+                spec = catalog.action(name) if catalog is not None else None
+                if spec is not None and spec.level in levels:
+                    kept[action] = None
+        return tuple(kept)
+
+    def _memberships(
+        self, principal: CallPrincipal, record: PrincipalRecord | None
+    ) -> list[tuple[str, str]]:
+        """``(membership group, container)`` of each active membership group of
+        the principal, static (``IAMStore.memberships_of``) or carried in the
+        token's ``grp``: read for the principal alone, never by scanning groups."""
+        found: dict[str, str] = {}
+        if record is not None:
+            for membership in self.store.memberships_of(record.id):
+                found[membership.group_id] = membership.container
+        for group_id in sorted(principal.groups):
+            if group_id in found:
+                continue
+            group = self._find_group(group_id)
+            if group is not None and group.membership_of:
+                found[group_id] = group.membership_of
+        return sorted(
+            (group_id, container)
+            for group_id, container in found.items()
+            if self._active(group_id)
+        )
+
+    def _membership_reach(
+        self,
+        policy_id: str,
+        holder_group: str | None,
+        memberships: Sequence[tuple[str, str]],
+        *,
+        fresh: bool = False,
+    ) -> list[tuple[str, str]]:
+        """Where a policy attached at ``${my workspaces}`` applies: each
+        ``(container, membership group)`` of ``memberships`` within the owner of
+        the policy and of the group holding it (``holder_group``; None: the
+        principal itself, the platform's), each container once; a built-in role
+        never at a container whose type is marked ``no_membership_roles``."""
+        policy = (
+            self._load_policy(policy_id) if fresh else self._cached_policy(policy_id)
+        )
+        if policy is None:
+            return []
+        holder_owner = PLATFORM_SCOPE
+        if holder_group is not None:
+            group = self._find_group(holder_group)
+            holder_owner = group.owner_scope if group is not None else UNRESOLVED
+        is_role = policy_id in roles.ROLES
+        reached: dict[str, str] = {}
+        for membership_group, container in memberships:
+            if container in reached:
+                continue
+            if is_role and not self._membership_roles_at(container):
+                continue
+            if within_owner(policy.owner_scope, container) and within_owner(
+                holder_owner, container
+            ):
+                reached[container] = membership_group
+        return sorted(reached.items())
+
+    def _membership_companion(
+        self,
+        reached: Sequence[tuple[str, str | None, str]],
+        held: set[str],
+        *,
+        fresh: bool = False,
+    ) -> list[EffectiveStatement]:
+        """The platform companion the roles reached through ``${my workspaces}``
+        bring (``reached``: role, holding group, membership group), as an
+        attachment of them at the container would: ``builtin.platform.member``
+        for a member, admin or owner role, ``.viewer`` for viewer roles alone.
+        Held while the membership lasts, never stored; none when the principal
+        holds it (or the member one) already."""
+        member = [r for r in reached if r[0] in roles.PLATFORM_MEMBER_ROLES]
+        viewer = [r for r in reached if r[0] == roles.VIEWER]
+        if member:
+            companion, (_, group, membership_group) = roles.PLATFORM_MEMBER, member[0]
+            if companion in held:
+                return []
+        elif viewer:
+            companion, (_, group, membership_group) = roles.PLATFORM_VIEWER, viewer[0]
+            if held & {roles.PLATFORM_VIEWER, roles.PLATFORM_MEMBER}:
+                return []
+        else:
+            return []
+        return [
+            replace(effective, membership_group=membership_group)
+            for effective in self._statements_of(companion, None, group, fresh=fresh)
+        ]
 
     def _statements_of(
         self,
@@ -884,6 +1278,13 @@ class IAMService(IIAMService, PolicySource):
         doomed = [c for c in self.store.list_containers() if within(c.name, name)]
         names = {c.name for c in doomed}
         changed = self._drop_owned(names)
+        for doomed_name in sorted(names):
+            # A membership group of a container that is gone makes no member.
+            for group_id in self.store.membership_groups(doomed_name):
+                group = self._find_group(group_id)
+                if group is not None:
+                    self.store.update_principal(replace(group, membership_of=None))
+                    changed = True
         detached = self._detach_at(names)
         for grant in self.store.list_pending_grants():
             if grant.scope is not None and container_of_scope(grant.scope) in names:
@@ -1542,21 +1943,263 @@ class IAMService(IIAMService, PolicySource):
     # Groups
     # =========================================================================
 
-    def create_group(self, name: str, *, scope: str | None = None) -> PrincipalRecord:
+    def create_group(
+        self,
+        name: str,
+        *,
+        scope: str | None = None,
+        membership_of: str | None = None,
+        level: bool = False,
+        description: str | None = None,
+    ) -> PrincipalRecord:
         """A group owned by ``scope``: the platform (``abi:``, the default) or a
         registered container. Its name carries the owner, so whoever may
-        ``iam:CreateGroup`` there creates it."""
+        ``iam:CreateGroup`` there creates it. ``membership_of``: a membership
+        group of that registered container, at or below the owner; ``level``: a
+        level group, which only the platform's grants mark (``mark_group``)."""
         if not name:
             raise ValueError("A group needs a name")
+        described = _group_description(description)
         owner = validate_owner_scope(scope) if scope is not None else PLATFORM_SCOPE
         group_id = new_id("grp")
         self.require("iam:CreateGroup", group_resource(group_id, owner))
         self._check_owner_known(owner)
+        if membership_of is not None:
+            self._check_membership_of(owner, membership_of)
+        if level:
+            self._require_level_marker(group_id)
         record = self.store.create_principal(
-            PrincipalRecord(id=group_id, kind="group", name=name, owner_scope=owner)
+            PrincipalRecord(
+                id=group_id,
+                kind="group",
+                name=name,
+                owner_scope=owner,
+                membership_of=membership_of,
+                level_group=level,
+                description=described,
+            )
         )
         self._changed()
         return record
+
+    def mark_group(
+        self, group_id: str, *, membership_of: str | None = None, level: bool = False
+    ) -> PrincipalRecord:
+        """Set a group's markers, both at once (AGENTS.md, "Groups").
+
+        ``iam:UpdateGroup`` on the group as its owner names it; changing
+        ``level`` also needs it on the group's platform name, which only
+        unscoped grants reach (the platform admin, the first-party accounts).
+        A new ``membership_of`` makes each member a member of that container:
+        checked as adding each to a membership group of it (``_require_reach``).
+        Every member's next decision reads the change; the change listeners
+        (the connection warden) hear it."""
+        group = self._require_group("iam:UpdateGroup", group_id)
+        if group.status == "deleted":
+            raise IAMNotFoundError(f"Group {group_id} not found")
+        if level != group.level_group:
+            self._require_level_marker(group_id)
+        if (membership_of, level) == (group.membership_of, group.level_group):
+            return group
+        if membership_of is not None and membership_of != group.membership_of:
+            self._check_membership_of(group.owner_scope, membership_of)
+            with grants.budget():  # one budget for every member
+                for member_id in self.store.list_group_members(group_id):
+                    if membership_of not in self._member_containers(member_id):
+                        self._require_reach(
+                            self._membership_attachments(member_id), [membership_of]
+                        )
+        record = self.store.update_principal(
+            replace(group, membership_of=membership_of, level_group=level)
+        )
+        self._changed()
+        return record
+
+    def list_memberships(self, principal_id: str) -> list[Membership]:
+        """The memberships of ``principal_id`` (its membership groups, not
+        deleted) whose group the caller may read (``iam:GetGroup``)."""
+        found: list[tuple[Membership, str]] = []
+        for membership in self.store.memberships_of(principal_id):
+            group = self._find_group(membership.group_id)
+            if group is not None and group.status != "deleted":
+                found.append((membership, group_resource(group.id, group.owner_scope)))
+        allowed = set(self.filter("iam:GetGroup", [n for _, n in found]).allowed)
+        return [membership for membership, name in found if name in allowed]
+
+    def list_container_members(self, container: str) -> list[str]:
+        """The members of ``container``: of its membership groups (not deleted)
+        the caller may read (``iam:GetGroup``), sorted, each once."""
+        groups = [
+            group
+            for group in (
+                self._find_group(group_id)
+                for group_id in self.store.membership_groups(container)
+            )
+            if group is not None and group.status != "deleted"
+        ]
+        names = {g.id: group_resource(g.id, g.owner_scope) for g in groups}
+        allowed = set(self.filter("iam:GetGroup", names.values()).allowed)
+        members: set[str] = set()
+        for group in groups:
+            if names[group.id] in allowed:
+                members.update(self.store.list_group_members(group.id))
+        return sorted(members)
+
+    def _check_membership_of(self, owner: str, container: str) -> None:
+        """A membership group is of one registered container, at or below the
+        group's owner."""
+        if (
+            container == PLATFORM_SCOPE
+            or is_below(container)
+            or self._known_container(container) != container
+        ):
+            raise ValueError(
+                f"{container} is not a registered container: a membership group "
+                "is of one container"
+            )
+        if not within_owner(owner, container):
+            raise ValueError(
+                f"A group of {owner} is a membership group of a container there "
+                f"or inside it, not of {container}"
+            )
+
+    def _require_level_marker(self, group_id: str) -> None:
+        """Marking or unmarking a level group is the platform's: decided as
+        ``iam:UpdateGroup`` on the group's platform name, which only unscoped
+        grants reach, as IdP group mappings are."""
+        name = group_resource(group_id)
+        if not self.authorize("iam:UpdateGroup", name).allowed:
+            raise PermissionDeniedError(
+                "iam:UpdateGroup",
+                name,
+                message=(
+                    "Only the platform's grants mark a level group: its members "
+                    "may be changed by the admins of any of their containers"
+                ),
+            )
+
+    def _member_containers(self, member_id: str) -> list[str]:
+        """The containers ``member_id`` is a member of now, through its active
+        static membership groups."""
+        return sorted(
+            {
+                m.container
+                for m in self.store.memberships_of(member_id)
+                if self._active(m.group_id)
+            }
+        )
+
+    def _membership_attachments(
+        self, member_id: str
+    ) -> list[tuple[Attachment, str | None]]:
+        """The attachments at ``${my workspaces}`` that reach ``member_id``: its
+        own and those of its active static groups, each with the group it comes
+        through (None: its own)."""
+        holders: dict[str, str | None] = {member_id: None}
+        for group_id in self.store.groups_of(member_id):
+            if self._active(group_id):
+                holders[group_id] = group_id
+        return [
+            (attachment, holders[attachment.principal_id])
+            for attachment in self.store.attachments_for(list(holders))
+            if is_membership_scope(attachment.scope)
+        ]
+
+    def _require_reach(
+        self,
+        attachments: Sequence[tuple[Attachment, str | None]],
+        containers: Sequence[str],
+    ) -> None:
+        """Grant only what you hold, for attachments at ``${my workspaces}``
+        reaching ``containers``: what each gives at each of them within the
+        owners of its policy and of the group holding it (``_membership_reach``)
+        is held by the caller there."""
+        pairs = [("-", container) for container in containers]
+        for attachment, holder in attachments:
+            policy = self._load_policy(attachment.policy_id)
+            if policy is None:
+                continue
+            at = [
+                container
+                for container, _ in self._membership_reach(
+                    policy.id, holder, pairs, fresh=True
+                )
+            ]
+            if at:
+                self._require_held(
+                    policy.document,
+                    at,
+                    policy_id=policy.id,
+                    parents=self._parents(policy),
+                )
+
+    def _require_member_change(
+        self, action: str, group_id: str, member_id: str
+    ) -> tuple[PrincipalRecord, tuple[str, ...]]:
+        """``action`` (``iam:AddGroupMember`` or ``iam:RemoveGroupMember``) on
+        the group, as its owner names it. For a level group, also allowed to
+        whoever holds it on the group named in one of the person's containers
+        (within the group's owner): an admin of any of their workspaces, of
+        their organisation, the platform admin. Returns the group and those
+        containers (empty when the group's own name allowed it)."""
+        group = self._find_group(group_id)
+        if group is not None and group.level_group and group.status != "deleted":
+            if self.authorize(
+                action, group_resource(group_id, group.owner_scope)
+            ).allowed:
+                return group, ()
+            containers = tuple(
+                container
+                for container in self._member_containers(member_id)
+                if within_owner(group.owner_scope, container)
+                and self.authorize(action, group_resource(group_id, container)).allowed
+            )
+            if containers:
+                return group, containers
+        return self._require_group(action, group_id), ()
+
+    def add_audit_listener(self, listener: Callable[[AuditEvent], None]) -> None:
+        """``listener(event)`` after each change IAM audits: a person joining or
+        leaving a level group. Each is logged too."""
+        self._audit_listeners.append(listener)
+
+    def remove_audit_listener(self, listener: Callable[[AuditEvent], None]) -> None:
+        if listener in self._audit_listeners:
+            self._audit_listeners.remove(listener)
+
+    def _audit(
+        self,
+        action: str,
+        group: PrincipalRecord,
+        member_id: str,
+        containers: tuple[str, ...],
+    ) -> None:
+        ctx = current_call_context()
+        event = AuditEvent(
+            action=action,
+            group_id=group.id,
+            member_id=member_id,
+            by=ctx.principal.id,
+            on_behalf_of=ctx.on_behalf_of.id if ctx.on_behalf_of else None,
+            containers=containers,
+            at=datetime.now(UTC),
+        )
+        where = (
+            f" as an admin of {', '.join(containers)}"
+            if containers
+            else " on the group itself"
+        )
+        logger.info(
+            f"IAM audit: {action} {member_id} in the level group {group.id} by "
+            f"{event.by}"
+            + (f" for {event.on_behalf_of}" if event.on_behalf_of else "")
+            + where
+        )
+        for listener in list(self._audit_listeners):
+            try:
+                listener(event)
+            except Exception as exc:  # noqa: BLE001 - a listener never fails a write
+                logger.warning(f"IAM audit listener failed: {exc!r}")
 
     def get_group(self, group_id: str) -> PrincipalRecord:
         return self._require_group("iam:GetGroup", group_id)
@@ -1607,6 +2250,33 @@ class IAMService(IIAMService, PolicySource):
             after,
         )
 
+    def update_group(
+        self, group_id: str, *, name: str | None = None, description: str | None = None
+    ) -> PrincipalRecord:
+        """Rename a group or change its description (what is given; an empty
+        description: none), decided on its name at its owner scope like the rest
+        of its CRUD. A deleted group is not found; the same values change
+        nothing."""
+        if name is None and description is None:
+            raise ValueError("Nothing to change: give a name or a description")
+        if name is not None and not name.strip():
+            raise ValueError("A group needs a name")
+        group = self._require_group("iam:UpdateGroup", group_id)
+        if group.status == "deleted":
+            raise IAMNotFoundError(f"Group {group_id} not found")
+        changed = replace(
+            group,
+            name=group.name if name is None else name,
+            description=group.description
+            if description is None
+            else _group_description(description),
+        )
+        if changed == group:
+            return group
+        record = self.store.update_principal(changed)
+        self._changed()
+        return record
+
     def delete_group(self, group_id: str) -> PrincipalRecord:
         group = self._require_group("iam:DeleteGroup", group_id)
         if group.status == "deleted":
@@ -1628,8 +2298,15 @@ class IAMService(IIAMService, PolicySource):
         attachment of their own within it. The new member gets every
         attachment of the group, so the caller holds what each grants at its
         scope (``_require_held``), but for the companions IAM keeps in step with
-        the group's roles (``_companions``): they follow the roles."""
-        group = self._require_group("iam:AddGroupMember", group_id)
+        the group's roles (``_companions``): they follow the roles. An
+        attachment at ``${my workspaces}`` is checked at each container the
+        member is, or becomes, a member of; joining a membership group, so are
+        the member's own (``_require_reach``). Joining a level group is allowed
+        to the admins of any of the person's containers, and its attachments
+        at ``${my workspaces}`` are not checked: audited (``_audit``)."""
+        group, routed = self._require_member_change(
+            "iam:AddGroupMember", group_id, member_id
+        )
         try:
             member = self._get_principal(member_id)
         except IAMNotFoundError:
@@ -1645,7 +2322,11 @@ class IAMService(IIAMService, PolicySource):
                     f"Group {group_id} belongs to {group.owner_scope}: it holds "
                     "users only (a module's account is approved by its manifest)"
                 )
-            if not self._belongs_to(member_id, top):
+            # The first tie: a first-party account acting for no user (Nexus,
+            # after its route authorized the change) adds a person who belongs to
+            # nothing yet to a membership group, which then ties them to it.
+            first_tie = group.membership_of is not None and self._old_grammar_writer()
+            if not first_tie and not self._belongs_to(member_id, top):
                 # Answered as for an unknown principal: whether one exists
                 # outside the group's container is not the caller's to learn.
                 raise IAMNotFoundError(f"Principal {member_id} not found")
@@ -1654,9 +2335,17 @@ class IAMService(IIAMService, PolicySource):
         attachments = self.store.list_attachments(principal_id=group_id)
         companions = self._companions(attachments)
         held: dict[str, list[str | None]] = {}
+        reaching: list[tuple[Attachment, str | None]] = []
         for attachment in attachments:
-            if (attachment.policy_id, attachment.scope) not in companions:
-                held.setdefault(attachment.policy_id, []).append(attachment.scope)
+            if (attachment.policy_id, attachment.scope) in companions:
+                continue
+            if is_membership_scope(attachment.scope):
+                if not group.level_group:  # a level group's are the exception
+                    reaching.append((attachment, group_id))
+                continue
+            held.setdefault(attachment.policy_id, []).append(attachment.scope)
+        current = self._member_containers(member_id)
+        joined = group.membership_of
         with grants.budget():  # one budget for every attachment of the group
             for policy_id, scopes in sorted(held.items()):
                 policy = self._load_policy(policy_id)
@@ -1667,25 +2356,46 @@ class IAMService(IIAMService, PolicySource):
                         policy_id=policy_id,
                         parents=self._parents(policy),
                     )
+            self._require_reach(
+                reaching, sorted({*current, *([joined] if joined else [])})
+            )
+            if joined is not None and joined not in current:
+                self._require_reach(self._membership_attachments(member_id), [joined])
         self.store.add_group_member(group_id, member_id)
         self._changed()
+        if group.level_group:
+            self._audit("iam:AddGroupMember", group, member_id, routed)
 
     def remove_group_member(self, group_id: str, member_id: str) -> bool:
-        self._require_group("iam:RemoveGroupMember", group_id)
+        """Leaving a level group is allowed to the admins of any of the
+        person's containers, as joining it, and audited."""
+        group, routed = self._require_member_change(
+            "iam:RemoveGroupMember", group_id, member_id
+        )
         if member_id in self.store.list_group_members(group_id):
             # Leaving the group drops what is attached to it for the member, its
-            # Denies included: decided like attaching them to the member.
+            # Denies included: decided like attaching them to the member (but a
+            # level group's at ${my workspaces}, the exception).
             self._require_lift_attachments(
-                group_id, member_id, restricts_caller=lambda: self._is_caller(member_id)
+                group_id,
+                member_id,
+                restricts_caller=lambda: self._is_caller(member_id),
+                skip_membership_scope=group.level_group,
             )
         removed = self.store.remove_group_member(group_id, member_id)
         if removed:
             self._changed()
+            if group.level_group:
+                self._audit("iam:RemoveGroupMember", group, member_id, routed)
         return removed
 
     def list_group_members(self, group_id: str) -> list[str]:
         self._require_group("iam:GetGroup", group_id)
         return self.store.list_group_members(group_id)
+
+    def list_group_member_dates(self, group_id: str) -> dict[str, datetime | None]:
+        self._require_group("iam:GetGroup", group_id)
+        return self.store.group_member_dates(group_id)
 
     def list_principal_groups(self, principal_id: str) -> list[PrincipalRecord]:
         """The groups of ``principal_id`` the caller may read: each decided as
@@ -1774,11 +2484,15 @@ class IAMService(IIAMService, PolicySource):
         return record
 
     def _belongs_to(self, principal_id: str, top: str) -> bool:
-        """Whether a principal has an attachment of its own within ``top``."""
+        """Whether a principal has an attachment of its own within ``top``, or
+        is a member of a container within it (a membership group's)."""
         return any(
             a.scope is not None
+            and not is_membership_scope(a.scope)
             and within(as_container(container_of_scope(a.scope)), top)
             for a in self.store.list_attachments(principal_id=principal_id)
+        ) or any(
+            within(m.container, top) for m in self.store.memberships_of(principal_id)
         )
 
     def _leave_groups_of(self, principal_id: str, top: str) -> None:
@@ -1861,6 +2575,9 @@ class IAMService(IIAMService, PolicySource):
             policy_id=policy_id,
             parents=[p.document for p in chain],
         )
+        if owner != PLATFORM_SCOPE:
+            # Given statements: what the policy, as a bound, gives outside it.
+            self._require_given_held(parsed.given, policy_id=policy_id)
         policy = self.store.create_policy(
             Policy(
                 id=policy_id,
@@ -1902,7 +2619,7 @@ class IAMService(IIAMService, PolicySource):
             inherited = {
                 p.id: attachment_resource(p.id, "*", scope)
                 for p in found
-                if p.owner_scope != scope and p.document.confined_to_scope
+                if p.owner_scope != scope and p.document.confined_or_given
             }
             # A Deny beyond ${scope}, its own or its chain's: offered only to
             # whoever may attach it unscoped too (``_require_attach``).
@@ -1951,7 +2668,11 @@ class IAMService(IIAMService, PolicySource):
         deleted, or a group owned elsewhere, ``_check_receives``). It needs no
         permission of its own: what it lists is what the caller may attach."""
         who = principal_id or "*"
-        if scope is None:
+        if scope is None or is_membership_scope(scope):
+            # ${my workspaces} is named at the platform: the platform's policies,
+            # confined to ${scope}, for whoever may attach unscoped.
+            if scope is not None:
+                self._scope_checked(scope)
             owner = PLATFORM_SCOPE
             owners = [PLATFORM_SCOPE]
         else:
@@ -1960,12 +2681,22 @@ class IAMService(IIAMService, PolicySource):
             owners = [owner, *_owners_above(owner)]
         if principal_id is not None and not self._receives_at(principal_id, scope):
             return Page([], None)
+        bound_target = principal_id is None or (
+            scope is not None and self._membership_group_of(principal_id, scope)
+        )
 
         def keep(found: list[Policy]) -> set[str]:
             if scope is None:
                 fit = [p for p in found if not self._names_scope(p)]
             else:
-                fit = [p for p in found if p.document.confined_to_scope]
+                # A bound may hold given statements too: offered for the
+                # container's membership groups (and to anyone, unnamed).
+                fit = [
+                    p
+                    for p in found
+                    if p.document.confined_to_scope
+                    or (p.document.confined_or_given and bound_target)
+                ]
             names = {p.id: attachment_resource(p.id, who, scope) for p in fit}
             allowed = set(self.filter("iam:AttachPolicy", names.values()).allowed)
             kept = {i for i, n in names.items() if n in allowed}
@@ -2067,13 +2798,21 @@ class IAMService(IIAMService, PolicySource):
         check_owned_document(updated.document, current.owner_scope)
         self._require_keeps_own_denies(current, updated)
         attachments = self.store.list_attachments(policy_id=policy_id)
-        if not updated.document.confined_to_scope and any(
-            a.scope is not None for a in attachments
+        scoped = [a for a in attachments if a.scope is not None]
+        # Where it is a bound: there its given statements grant.
+        bounds = (
+            [a for a in scoped if self._is_bound_at(a)]
+            if updated.document.given
+            else []
+        )
+        if not updated.document.confined_to_scope and (
+            not updated.document.confined_or_given or len(bounds) < len(scoped)
         ):
             # Evaluation would ignore the rest at those scopes: say so instead.
             raise ValueError(
                 f"{policy_id} is attached at a scope: every Allow resource must "
-                "be ${scope} or start with ${scope}/"
+                "be ${scope} or start with ${scope}/ (only a bound may also "
+                "hold statements naming absolute names alone)"
             )
         reparented = parent_id != current.parent_id
         changed = reparented or updated.document != current.document
@@ -2096,6 +2835,12 @@ class IAMService(IIAMService, PolicySource):
                 current.owner_scope,
                 chain,
                 previous=current.document,
+            )
+        if changed and (current.owner_scope != PLATFORM_SCOPE or bounds):
+            # Given statements: only what the edit adds needs holding.
+            self._require_given_held(
+                self._given_added(current.document, updated.document),
+                policy_id=policy_id,
             )
         if changed:
             self._check_unscoped_chain(updated, chain, below)
@@ -2154,7 +2899,13 @@ class IAMService(IIAMService, PolicySource):
             new_owner = self._owner_checked(owner)
             self.require("iam:CreatePolicy", policy_resource(policy_id, new_owner))
             self._check_owner_known(new_owner)
-            check_owned_document(policy.document, new_owner)
+            # A platform policy's absolute Allows were never given statements:
+            # moved into a container, they are refused as before.
+            check_owned_document(
+                policy.document,
+                new_owner,
+                given=policy.owner_scope != PLATFORM_SCOPE,
+            )
             after[policy_id] = new_owner
 
         def owner_of(policy: Policy) -> str:
@@ -2562,10 +3313,12 @@ class IAMService(IIAMService, PolicySource):
         if scope is None:
             return
         policy = self._find_policy(policy_id)
-        if (
-            policy is None
-            or not policy.document.confined_to_scope
-            or not self._denies_beyond_scope(policy)
+        if policy is None or not self._denies_beyond_scope(policy):
+            return
+        if not (
+            policy.document.confined_or_given
+            if self._membership_group_of(principal_id, scope)
+            else policy.document.confined_to_scope
         ):
             return
         self._require_unscoped_attach(policy_id, principal_id)
@@ -2625,11 +3378,19 @@ class IAMService(IIAMService, PolicySource):
             )
 
     def _require_lift_attachments(
-        self, holder_id: str, grantee: str, *, restricts_caller: Callable[[], bool]
+        self,
+        holder_id: str,
+        grantee: str,
+        *,
+        restricts_caller: Callable[[], bool],
+        skip_membership_scope: bool = False,
     ) -> None:
         """``_require_lift`` for each attachment of ``holder_id`` (a group) that
-        the change removes from ``grantee`` (a member, or the group itself)."""
+        the change removes from ``grantee`` (a member, or the group itself);
+        ``skip_membership_scope``: but those at ``${my workspaces}``."""
         for attachment in self.store.list_attachments(principal_id=holder_id):
+            if skip_membership_scope and is_membership_scope(attachment.scope):
+                continue
             self._require_lift(
                 attachment.policy_id,
                 grantee,
@@ -2735,7 +3496,8 @@ class IAMService(IIAMService, PolicySource):
         principal = self._get_principal(principal_id)
         if principal.status == "deleted":
             raise IAMConflictError(f"Principal {principal_id} is deleted")
-        self._check_attachable(policy, scope)
+        bound = _bound_target(principal, scope)
+        self._check_attachable(policy, scope, bound=bound)
         self._check_receives(principal, scope)
         existing = self._find_attachment(policy_id, principal_id, scope)
         if existing is not None:
@@ -2743,10 +3505,13 @@ class IAMService(IIAMService, PolicySource):
         if not held:
             self._require_held(
                 policy.document,
-                [scope],
+                self._granted_at(principal, policy, scope),
                 policy_id=policy_id,
                 parents=self._parents(policy),
             )
+            if bound:
+                # A bound's given statements grant to the container's members.
+                self._require_given_held(policy.document.given, policy_id=policy_id)
         attachment = self.store.attach(
             Attachment(new_id("att"), policy_id, principal_id, scope)
         )
@@ -2755,7 +3520,41 @@ class IAMService(IIAMService, PolicySource):
         self._changed()
         return attachment
 
-    def _check_attachable(self, policy: Policy, scope: str | None) -> None:
+    def _granted_at(
+        self, principal: PrincipalRecord, policy: Policy, scope: str | None
+    ) -> list[str | None]:
+        """Where attaching ``policy`` to ``principal`` at ``scope`` grants: the
+        scope; at ``${my workspaces}``, each container the principal (a group:
+        each of its members) is a member of now, within the owners of the policy
+        and of the principal."""
+        if not is_membership_scope(scope):
+            return [scope]
+        members = (
+            self.store.list_group_members(principal.id)
+            if principal.kind == "group"
+            else [principal.id]
+        )
+        holder = principal.id if principal.kind == "group" else None
+        found: set[str] = set()
+        for member_id in members:
+            memberships = [
+                (m.group_id, m.container)
+                for m in self.store.memberships_of(member_id)
+                if self._active(m.group_id)
+            ]
+            found.update(
+                container
+                for container, _group in self._membership_reach(
+                    policy.id, holder, memberships, fresh=True
+                )
+            )
+        return [*sorted(found)]
+
+    def _check_attachable(
+        self, policy: Policy, scope: str | None, *, bound: bool = False
+    ) -> None:
+        """``bound``: the attachment is a bound (a membership group of ``scope``
+        holding the policy there), which may hold given statements too."""
         if not within_owner(policy.owner_scope, scope):
             self._outside_owner(
                 "iam:GetPolicy",
@@ -2767,8 +3566,13 @@ class IAMService(IIAMService, PolicySource):
             raise ValueError(
                 f"{policy.id} uses ${{scope}}, or its chain does: attach it at a scope"
             )
-        if scope is not None and not policy.document.confined_to_scope:
-            # A scope only fills ${scope}: anything else would reach past it.
+        if scope is not None and not (
+            policy.document.confined_or_given
+            if bound
+            else policy.document.confined_to_scope
+        ):
+            # A scope only fills ${scope}: anything else would reach past it,
+            # but a bound's given statements, held-checked unscoped.
             raise ValueError(
                 f"{policy.id} names resources outside ${{scope}}, and "
                 "only a policy confined to its scope is attached at one"
@@ -2811,7 +3615,7 @@ class IAMService(IIAMService, PolicySource):
         if detached:
             if policy_id in roles.ROLES:
                 self._sync_role_companions(principal_id)
-            if scope is not None:
+            if scope is not None and not is_membership_scope(scope):
                 self._leave_groups_of(
                     principal_id, top_container(as_container(container_of_scope(scope)))
                 )
@@ -2885,6 +3689,16 @@ class IAMService(IIAMService, PolicySource):
             elif companion != wanted and present:
                 self.store.detach(companion, principal_id, None)
 
+    def _membership_roles_at(self, container: str) -> bool:
+        """Whether a built-in role attached at ``${my workspaces}`` applies at
+        ``container``: not at one whose type is marked ``no_membership_roles``
+        (Nexus's organization)."""
+        if container in (PLATFORM_SCOPE, UNRESOLVED) or is_below(container):
+            return True
+        last = parse_container(as_container(container))[-1]
+        found = self._registry.resource_type(last.service, last.type)
+        return found is None or not found.no_membership_roles
+
     def _brings_companions(self, scope: str) -> bool:
         """Whether a role at ``scope`` brings the platform companions: below a
         container, or at a container whose type is marked
@@ -2910,14 +3724,59 @@ class IAMService(IIAMService, PolicySource):
         Denies. About the caller only, like ``explain`` of oneself, it needs no
         ``iam:*`` action. With ``parent``, what a sub-policy of it owned at
         ``scope`` may grant: within the parent's chain (``_grantable_chain``);
-        with ``derive``, for a new one, refused as ``create_policy`` would."""
+        with ``derive``, for a new one, refused as ``create_policy`` would.
+        At ``${my workspaces}``, what the caller holds at every container
+        (``_grantable_anywhere``)."""
         validate_scope(scope)
+        if is_membership_scope(scope):
+            if parent is not None:
+                raise ValueError(
+                    f"A sub-policy is owned by a container, not {MY_CONTAINERS_SCOPE}"
+                )
+            return self._grantable_anywhere()
         # The parent first: a refused one costs no holdings.
         chain = self._grantable_chain(parent, scope, derive=derive) if parent else None
         holdings = self._holdings(current_call_context(), scope)
         if chain is None:
             return holdings.grantable(scope)
         return holdings.grantable(scope, parents=chain)
+
+    def _grantable_anywhere(self) -> list[GrantableCatalog]:
+        """What the caller may grant at ``${my workspaces}``, which may reach any
+        container: per catalog, each action and the patterns a role writes for
+        it (``${scope}/<service>:<type>/*``, and ``${scope}`` for a container
+        type) that the caller holds below every container (``names.EVERYWHERE``),
+        as ``_require_held`` checks such an attachment of a policy whose holder's
+        containers are not known. It may say less than the caller holds, never
+        more; it stops proving past ``grants.CALL_BUDGET``."""
+        holdings = self._holdings(current_call_context(), EVERYWHERE)
+        found: list[GrantableCatalog] = []
+        with grants.budget():
+            for catalog in self._registry.all():
+                actions: list[GrantableAction] = []
+                for spec in catalog.actions:
+                    action = catalog.qualified(spec.name)
+                    candidates: list[str] = []
+                    for type_name in spec.resource_types:
+                        declared = catalog.resource_type(type_name)
+                        if declared is None or declared.placement == "platform":
+                            continue  # a scope never reaches what the platform holds
+                        if declared.container and "${scope}" not in candidates:
+                            candidates.append("${scope}")
+                        candidates.append(f"${{scope}}/{catalog.service}:{type_name}/*")
+                    kept = tuple(
+                        pattern
+                        for pattern in candidates
+                        if holdings.first_uncovered(
+                            [Statement("Allow", (action,), (pattern,))], EVERYWHERE
+                        )
+                        is None
+                    )
+                    if kept:
+                        actions.append(GrantableAction(action, kept))
+                if actions:
+                    found.append(GrantableCatalog(catalog.service, tuple(actions)))
+        return found
 
     def _grantable_chain(
         self, parent_id: str, scope: str, *, derive: bool
@@ -3052,6 +3911,8 @@ class IAMService(IIAMService, PolicySource):
                 names_nothing(r) for r in statement.resources
             ):
                 continue
+            if owner != PLATFORM_SCOPE and is_given(statement):
+                continue  # a bound's grant outside it: no chain bounds it
             where = f"statements[{index}]" + (
                 f" ({statement.sid})" if statement.sid else ""
             )
@@ -3137,6 +3998,9 @@ class IAMService(IIAMService, PolicySource):
                 f"{MAX_DEPTH}): give it a parent that exists first"
             )
         chain = [p.statements for p in parents]
+        # ``${my workspaces}`` may reach any container: held there means held at
+        # every one (a caller that knows the containers passes them instead).
+        scopes = [EVERYWHERE if is_membership_scope(s) else s for s in scopes]
         with grants.budget():  # one budget for every scope
             for scope in dict.fromkeys(scopes):
                 holdings = self._holdings(ctx, scope)
@@ -3153,6 +4017,66 @@ class IAMService(IIAMService, PolicySource):
                         scope=scope,
                         reason=found.reason,
                     )
+
+    def _require_given_held(
+        self, given: Sequence[tuple[int, Statement]], *, policy_id: str
+    ) -> None:
+        """``GrantNotHeldError`` unless the caller holds, unscoped and with no
+        chain, every given statement of ``given`` (index in its document,
+        statement): a bound gives them to the container's members wherever
+        they name, bounded by nothing. What the caller was only given counts
+        for nothing (``_held_side``). A write a first-party account makes for
+        no user is its own, as for ``_require_held``."""
+        if not given:
+            return
+        ctx = current_call_context()
+        if ctx.on_behalf_of is None and self._first_party(ctx.principal):
+            return
+        with grants.budget():
+            found = self._holdings(ctx).first_uncovered(
+                [statement for _index, statement in given], None
+            )
+        if found is not None:
+            raise GrantNotHeldError(
+                found.action,
+                found.resource,
+                policy_id=policy_id,
+                statement=given[found.statement][0],
+                sid=found.sid,
+                scope=None,
+                reason=found.reason,
+            )
+
+    def _given_added(
+        self, before: PolicyDocument, after: PolicyDocument
+    ) -> list[tuple[int, Statement]]:
+        """The given statements of ``after`` that give something ``before``'s did
+        not: each resource, with the statement's actions, that ``before``'s given
+        statements do not cover (unproven is added). Narrowing adds nothing."""
+        previous = [statement for _index, statement in before.given]
+        holdings = grants.Holdings(
+            [
+                grants.Side(
+                    tuple(
+                        grants.held_statement(s, None, principal_id="-", user_id=None)
+                        for s in previous
+                    ),
+                    "",
+                )
+            ],
+            self._registry,
+        )
+        added: list[tuple[int, Statement]] = []
+        with grants.budget():
+            for index, statement in after.given:
+                for resource in statement.resources:
+                    single = replace(statement, resources=(resource,))
+                    if (
+                        not previous
+                        or holdings.first_uncovered([single], None) is not None
+                    ):
+                        added.append((index, single))
+        return added
 
     def _holdings(self, ctx: CallContext, scope: str | None = None) -> grants.Holdings:
         """What decides for the caller, side by side: the user a call acts for
@@ -3211,6 +4135,8 @@ class IAMService(IIAMService, PolicySource):
                     policy_id=effective.policy_id,
                 )
                 for effective in subject.statements
+                # What was given to a container's members is not theirs to give.
+                if not effective.given
                 for statement in _unbounded(effective)
             ),
             lacks,
@@ -3326,13 +4252,27 @@ class IAMService(IIAMService, PolicySource):
             holder_id: self._companions(attachments)
             for holder_id, attachments in by_holder.items()
         }
-        return [
+        kept = [
             (attachment, via)
             for attachment, via in found
             if attachment.policy_id != roles.SELF
             and (attachment.policy_id, attachment.scope)
             not in companions[attachment.principal_id]
         ]
+        # One at ${my workspaces} is held at each of the person's containers.
+        memberships = self._memberships(holder, person)
+        expanded: list[tuple[Attachment, str | None]] = []
+        for attachment, via in kept:
+            if not is_membership_scope(attachment.scope):
+                expanded.append((attachment, via))
+                continue
+            expanded += [
+                (replace(attachment, scope=container), via)
+                for container, _group in self._membership_reach(
+                    attachment.policy_id, via, memberships, fresh=True
+                )
+            ]
+        return expanded
 
     def _first_not_held(
         self,
@@ -3464,6 +4404,7 @@ class IAMService(IIAMService, PolicySource):
         provider, email = _grantee(provider, email)
         if scope is not None:
             self._scope_checked(scope)
+            _refuse_membership_scope(scope, "An invitation")
         self._require_attach(policy_id, _invitee(provider, email), scope)
         policy = self.store.get_policy(policy_id)
         self._check_attachable(policy, scope)
@@ -3611,6 +4552,7 @@ class IAMService(IIAMService, PolicySource):
         provider, claim_value = _grantee(provider, claim_value, email=False)
         if scope is not None:
             validate_scope(scope)
+            _refuse_membership_scope(scope, "An IdP group binding")
         self._require_attach(policy_id, _bound_group(provider, claim_value), scope)
         policy = self.store.get_policy(policy_id)
         self._check_attachable(policy, scope)
@@ -3780,34 +4722,32 @@ class IAMService(IIAMService, PolicySource):
 
     def token_revoked(self, claims: TokenClaims) -> bool:
         """Whether ``revoke_tokens`` cut this token off: it was issued at or
-        before the floor of its subject or of its actor."""
+        before the floor of its subject or of its actor. The issue instant is
+        ``abi_iat_us``; a token without it (signed by an older engine) is
+        judged by its whole-second ``iat``."""
+        issued_at_us = (
+            claims.issued_at_us
+            if claims.issued_at_us is not None
+            else claims.issued_at * 1_000_000
+        )
         return any(
-            self._revoked_since(principal_id, claims.issued_at)
+            self._revoked_since(principal_id, issued_at_us)
             for principal_id in (claims.subject, claims.actor)
             if principal_id
         )
 
-    def issue_after_floor(self, *principal_ids: str | None) -> int | None:
-        """The earliest ``iat`` a token for these principals may carry: one
-        second past their latest revocation, so a token made right after
-        ``revoke_tokens`` is not cut off with the ones it revoked. None when no
-        revocation applies."""
-        floors = self._token_floors()
-        latest = max(
-            (floors[p].timestamp() for p in principal_ids if p and p in floors),
-            default=None,
-        )
-        return None if latest is None else int(latest) + 1
-
-    def revoked_since(self, principal_id: str, issued_at: int) -> bool:
+    def revoked_since(self, principal_id: str, issued_at: float) -> bool:
         """Whether ``revoke_tokens`` cut off what was issued to or for
-        ``principal_id`` (the id a call names it by) at ``issued_at``: for the
-        sessions a service signs itself."""
-        return self._revoked_since(principal_id, issued_at)
+        ``principal_id`` (the id a call names it by) at ``issued_at`` (seconds
+        since the epoch, to the microsecond): for the sessions a service signs
+        itself, and the delegations a token source keeps."""
+        return self._revoked_since(principal_id, seconds_us(issued_at))
 
-    def _revoked_since(self, principal_id: str, issued_at: int) -> bool:
+    def _revoked_since(self, principal_id: str, issued_at_us: int) -> bool:
+        """Whether an instant (whole microseconds) is at or before the floor of
+        ``principal_id``: a tie is refused."""
         floor = self._token_floors().get(principal_id)
-        return floor is not None and issued_at <= floor.timestamp()
+        return floor is not None and issued_at_us <= epoch_us(floor)
 
     def _token_floors(self) -> dict[str, datetime]:
         return self._floors.get("floors", self._load_floors)
@@ -3842,7 +4782,6 @@ class IAMService(IIAMService, PolicySource):
             kind="service_account",
             audience=audience,
             name=record.name,
-            min_issued_at=self.issue_after_floor(record.id),
         )
 
     def exchange_key(self, value: str, audience: str = NATS_AUDIENCE) -> IssuedToken:
@@ -3862,7 +4801,6 @@ class IAMService(IIAMService, PolicySource):
             kind="service_account",
             audience=audience,
             name=principal.name,
-            min_issued_at=self.issue_after_floor(principal.id),
         )
 
     def issue_host_token(
@@ -3951,7 +4889,13 @@ class IAMService(IIAMService, PolicySource):
         keys, which would otherwise mint new ones. Personal API keys are kept
         unless ``include_keys``: changing a password is no reason to break a
         script. Needs ``iam:RevokeTokens``, which every user holds on
-        themselves."""
+        themselves.
+
+        The floor is the issuer's clock as this runs, to the microsecond: every
+        token whose issue instant is at or before it is refused, and one made
+        after it is past it by the clock itself. Nothing waits, and concurrent
+        revocations of one principal need no lock: the store keeps the later
+        floor, which covers what was issued before either."""
         self.require(
             "iam:RevokeTokens",
             principal_resource(principal_id),
@@ -4068,6 +5012,123 @@ class IAMService(IIAMService, PolicySource):
         created = self._create_key(engine, description=ENGINE_KEY_DESCRIPTION)
         self.secrets.put(ENGINE_KEY_SECRET, created.value)
         return created.value
+
+    def provision_first_party_module(
+        self,
+        project: str,
+        module_id: str,
+        *,
+        key: str | None = None,
+        manifest: Mapping[str, Any] | str | None = None,
+    ) -> PrincipalRecord:
+        """Ready a module that ships with the engine (the built-in IdP), at boot.
+
+        In process only, unchecked like ``bootstrap`` (the root of trust); no
+        NATS endpoint reaches it.
+
+        * The account ``module/<project>/<module_id>`` is created when missing,
+          with the module bootstrap every module account holds.
+        * ``key``: a service key the deployment generated (``abi deploy``
+          writes it to ``.env``). Its hash is stored for the account when IAM
+          does not know it yet; a key seeded earlier is revoked then, so a new
+          value in ``.env`` replaces the old one. A key of another principal,
+          a revoked one or one whose secret does not match is refused.
+        * ``manifest``: the manifest this engine's own copy of the module
+          submits, computed from the installed package, never received from
+          the module. That exact version is approved; anything else the
+          module submits waits for review as usual. A version an operator
+          rejected stays rejected.
+        """
+        modules.check_module(project, module_id)
+        name = modules.account_name(project, module_id)
+        account = self.store.find_service_account(name)
+        if account is None:
+            account = self.store.create_principal(
+                PrincipalRecord(id=new_id("sa"), kind="service_account", name=name)
+            )
+            self.store.attach(
+                Attachment(new_id("att"), roles.MODULE_BOOTSTRAP, account.id)
+            )
+            logger.info(f"Service account {name} created for a first-party module")
+        refused = self._module_id_refused(account)
+        if refused is not None:
+            raise IAMConflictError(refused)
+        if not account.active:
+            raise IAMConflictError(f"{name} is {account.status}")
+        if key:
+            self._seed_service_key(account, key)
+        if manifest is not None:
+            self._approve_first_party_manifest(account, project, module_id, manifest)
+        self._changed()
+        return account
+
+    def _seed_service_key(self, account: PrincipalRecord, value: str) -> None:
+        presented = keys.parse(value)
+        if presented.kind != "service":
+            raise ValueError(f"The key of {account.name} is not a service key")
+        try:
+            known: KeyRecord | None = self.store.get_key(presented.key_id)
+        except IAMNotFoundError:
+            known = None
+        if known is not None:
+            if known.principal_id != account.id or not presented.matches(
+                known.secret_hash
+            ):
+                raise IAMConflictError(
+                    f"The key given for {account.name} is another principal's, "
+                    "or its secret does not match: generate a new one"
+                )
+            if not known.usable(datetime.now(UTC)):
+                raise IAMConflictError(
+                    f"The key given for {account.name} is revoked or expired: "
+                    "generate a new one"
+                )
+            return
+        now = datetime.now(UTC)
+        for earlier in self.store.list_keys(account.id):
+            if earlier.description == SEEDED_KEY_DESCRIPTION and earlier.usable(now):
+                self.store.revoke_key(earlier.key_id, now)
+        spec = _key_spec(account.kind, None, None, None, None, None)
+        self._store_key(
+            account,
+            keys.NewKey(presented.key_id, keys.hash_secret(presented.secret), value),
+            spec,
+            SEEDED_KEY_DESCRIPTION,
+            None,
+        )
+        logger.info(f"Service key {presented.key_id} of {account.name} registered")
+
+    def _approve_first_party_manifest(
+        self,
+        account: PrincipalRecord,
+        project: str,
+        module_id: str,
+        manifest: Mapping[str, Any] | str,
+    ) -> None:
+        parsed, raw, sha256 = self._normalized_manifest(project, module_id, manifest)
+        try:
+            record: ManifestRecord | None = self.store.get_manifest(account.id, sha256)
+        except IAMNotFoundError:
+            record = None
+        if record is not None and record.status == "approved":
+            return
+        if record is not None and record.status == "rejected":
+            logger.warning(
+                f"Manifest {sha256[:12]} of {account.name} was rejected: "
+                "the engine leaves it so"
+            )
+            return
+        if record is None:
+            record = self.store.put_manifest(
+                ManifestRecord(
+                    principal_id=account.id,
+                    sha256=sha256,
+                    module_id=module_id,
+                    project=project,
+                    document=raw,
+                )
+            )
+        self._approve(record, parsed, decided_by=FIRST_PARTY_DECIDER)
 
     # =========================================================================
     # Keys
@@ -4253,12 +5314,7 @@ class IAMService(IIAMService, PolicySource):
             manifest_resource(account.id),
             not_found=lambda: IAMNotFoundError(f"Manifest of {account.id} not found"),
         )
-        policy, declared = modules.split_manifest(document)
-        parsed = parse_policy_document(policy)
-        _refuse_reserved_topics(modules.bind(parsed, project, module_id))
-        catalog = self._manifest_catalog(declared, module_id, project)
-        raw = modules.manifest_document(parsed, catalog)
-        sha256 = modules.manifest_sha256(raw)
+        parsed, raw, sha256 = self._normalized_manifest(project, module_id, document)
         try:
             existing: ManifestRecord | None = self.store.get_manifest(
                 account.id, sha256
@@ -4300,6 +5356,21 @@ class IAMService(IIAMService, PolicySource):
             return ManifestSubmission(record, in_force=in_force)
         approved = self._approve(record, parsed, decided_by="auto_approve")
         return ManifestSubmission(approved, approved_now=True, in_force=True)
+
+    def _normalized_manifest(
+        self,
+        project: str,
+        module_id: str,
+        document: Mapping[str, Any] | str | PolicyDocument,
+    ) -> tuple[PolicyDocument, dict[str, Any], str]:
+        """A manifest as IAM records it: its policy, the stored document and its
+        sha256. The same for a module's submission and a first-party one."""
+        policy, declared = modules.split_manifest(document)
+        parsed = parse_policy_document(policy)
+        _refuse_reserved_topics(modules.bind(parsed, project, module_id))
+        catalog = self._manifest_catalog(declared, module_id, project)
+        raw = modules.manifest_document(parsed, catalog)
+        return parsed, raw, modules.manifest_sha256(raw)
 
     def _manifest_catalog(
         self, declared: Mapping[str, Any] | None, module_id: str, project: str
@@ -4839,6 +5910,27 @@ class IAMService(IIAMService, PolicySource):
         self._refresh_builtin_policies(tuple(grants))
         self._changed()
 
+    def set_self_grants(self, grants: Sequence[roles.SelfGrant]) -> None:
+        """What the deployment gives every user beyond the catalogs' ``self_`` rows
+        (``roles.SelfGrant``: Nexus's personal workspaces). Replaces the previous
+        set. Stored in ``builtin.self`` (``GrantSelf…`` statements), which every
+        regeneration of the managed policies reads them back from
+        (``roles.stored_self_grants``). Needs ``iam:RegisterCatalog`` on the
+        catalog of each action granted."""
+        # Who changes a grant must register its catalog: those set and those withdrawn.
+        changed = (*grants, *self._stored_self_grants())
+        for service in sorted({grant.action.partition(":")[0] for grant in changed}):
+            self.require("iam:RegisterCatalog", catalog_resource(service))
+        self._refresh_builtin_policies(self_grants=tuple(grants))
+        self._changed()
+
+    def _stored_self_grants(self) -> tuple[roles.SelfGrant, ...]:
+        try:
+            stored = self.store.get_policy(roles.SELF)
+        except IAMNotFoundError:
+            return ()
+        return tuple(roles.stored_self_grants(stored))
+
     def _stored_platform_grants(self) -> tuple[roles.PlatformGrant, ...]:
         def stored(policy_id: str) -> Policy | None:
             try:
@@ -4853,13 +5945,19 @@ class IAMService(IIAMService, PolicySource):
         )
 
     def _refresh_builtin_policies(
-        self, grants: tuple[roles.PlatformGrant, ...] | None = None
+        self,
+        grants: tuple[roles.PlatformGrant, ...] | None = None,
+        *,
+        self_grants: tuple[roles.SelfGrant, ...] | None = None,
     ) -> None:
         """Regenerate the managed policies. ``grants`` replaces the platform grants
-        (``set_platform_grants``); otherwise the ones already stored are kept."""
+        (``set_platform_grants``) and ``self_grants`` the self grants
+        (``set_self_grants``); otherwise the ones already stored are kept."""
         if grants is None:
             grants = self._stored_platform_grants()
-        for policy in roles.builtin_policies(self._registry, grants):
+        if self_grants is None:
+            self_grants = self._stored_self_grants()
+        for policy in roles.builtin_policies(self._registry, grants, self_grants):
             self.store.put_managed_policy(policy)
 
     # =========================================================================
@@ -4880,6 +5978,23 @@ class IAMService(IIAMService, PolicySource):
         self._policies.clear()
         self._placements.clear()
         self._floors.clear()
+
+    def authorization_revision(self) -> int:
+        """A fresh store revision, after dropping any stale authorization state.
+
+        Unlike the periodic revision check this never skips or trusts a change
+        notice. A response cache calls it before and after its read/fill: it may
+        reuse an answer only while this revision and its verified caller match.
+        Store failures propagate and discard cached subjects/policies.
+        """
+        with self._revision_check_lock:
+            try:
+                self.refresh_if_changed()
+            except Exception:
+                self.invalidate()
+                raise
+            assert self._seen_revision is not None
+            return self._seen_revision
 
     def _check_revision(self) -> None:
         """Drop the caches when another process changed the store: the store's
@@ -4911,11 +6026,13 @@ class IAMService(IIAMService, PolicySource):
         revision = self.store.revision()
         if revision == self._seen_revision:
             return False
-        self._seen_revision = revision
         self.invalidate()
         # Catalogs another process registered (a module's, at its approval).
         for catalog in self.store.list_catalogs():
             self._registry.register(catalog)
+        # Publish only after stale state is gone. A concurrent fresh revision
+        # read must never mistake a notice's in-progress refresh for completion.
+        self._seen_revision = revision
         return True
 
     def _changed(self) -> None:
@@ -5007,6 +6124,16 @@ def _bind_bounds(
     )
 
 
+def _bound_target(principal: PrincipalRecord, scope: str | None) -> bool:
+    """Whether attaching to ``principal`` at ``scope`` makes a bound: a
+    membership group of that container (AGENTS.md, "Bounds")."""
+    return (
+        scope is not None
+        and principal.kind == "group"
+        and principal.membership_of == scope
+    )
+
+
 def _unbounded(effective: EffectiveStatement) -> list[Statement]:
     """A statement as what it holds with no chain: an Allow of a sub-policy
     narrowed to what is shown within its chain (``grants.within_chain``)."""
@@ -5020,6 +6147,15 @@ def _unbounded(effective: EffectiveStatement) -> list[Statement]:
         ],
         effective.scope,
     )
+
+
+def _refuse_membership_scope(scope: str, what: str) -> None:
+    """``${my workspaces}`` is an attachment's scope only."""
+    if is_membership_scope(scope):
+        raise ValueError(
+            f"{what} is made at a container or the platform, not at "
+            f"{MY_CONTAINERS_SCOPE}: attach the policy to a group there"
+        )
 
 
 def _binding_owner(scope: str | None) -> str:

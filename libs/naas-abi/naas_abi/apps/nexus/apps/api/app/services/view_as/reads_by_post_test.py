@@ -44,6 +44,7 @@ ALLOWED = {
     "/api/view/filters/preview",
     "/api/datasets/{namespace}/query",
     "/api/search/private",
+    "/api/search/web",
     "/api/iam/admin/simulate",
     "/api/apps/access-token",
     "/api/apps/remote-grant",
@@ -163,6 +164,17 @@ def test_a_refused_read_is_read_only(app, entry) -> None:
     scope = _scope(app, _concrete(entry.path))
     assert confinement.needs_body(scope) is False
     refusal = _judge(app, _concrete(entry.path), b'{"workspace_id": "alpha"}')
+    assert refusal is not None
+    assert refusal.status == 403 and refusal.detail == "Read-only: you are viewing as Dave"
+
+
+def test_a_portal_sign_in_for_an_app_is_refused_in_a_view(app) -> None:
+    """``sso-token`` naming an app the person may open is still refused: the view
+    never signs in to a portal as the person, whatever the body names."""
+    body = json.dumps(
+        {"workspace_id": "alpha", "audience": "portal.example.com", "app_id": "acme.portal:site"}
+    ).encode()
+    refusal = _judge(app, "/api/apps/sso-token", body)
     assert refusal is not None
     assert refusal.status == 403 and refusal.detail == "Read-only: you are viewing as Dave"
 

@@ -2,12 +2,9 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
 import { useParams, useRouter } from 'next/navigation';
 import {
   Plus,
-  Shield,
-  Crown,
   UserCircle,
   AlertCircle,
   Trash2,
@@ -16,31 +13,48 @@ import {
   ChevronUp,
   ChevronDown,
   Search,
-  Download,
   Pencil,
+  Mail,
 } from 'lucide-react';
 import { getApiUrl } from '@/lib/config';
-import { useAuthStore } from '@/stores/auth';
-import { useOrganizationStore } from '@/stores/organization';
+import { authFetch, useAuthStore } from '@/stores/auth';
+import { useOrganizationStore, type OrganizationMember } from '@/stores/organization';
+import { RoleChips } from '@/components/people/role-chips';
+import { InvitedBadge, ResendButton } from '@/components/people/member-status';
+import { createPeopleApi } from '@/lib/people';
+import {
+  removableFromOrganization,
+  removalConfirmation,
+  workspacesBody,
+} from './users-model';
 import { OrgSettingsPageHeader } from '../components/org-settings-page-header';
+import { isOrgAdminRole } from '../lib/nav';
+import { readOrganization } from '@/lib/organization-resource';
 import { Checkbox } from '@/components/ui/checkbox';
 import { useConfirm } from '@/components/ui/dialogs';
-import { IdpGroupBindings } from '@/components/invitations/idp-group-bindings';
 import { PendingInvitations } from '@/components/invitations/pending-invitations';
-import { ColumnResizeHandle } from '@/components/shell/column-resize-handle';
+import { ColumnResizeHandle } from '@/components/ui/split-pane';
 import { ColumnFilterPopover } from '@/components/graph/explore/ColumnFilterPopover';
 import { useIsMobile } from '@/hooks/use-is-mobile';
 import { isBlank, type ColumnFilterState } from '@/lib/graph-query/filters';
 import type { FacetBucket } from '@/lib/graph-query/types';
 import { rowMatchesColumnFilter } from '@/components/settings/users-table/users-table-filter';
-import { SearchBox } from '@/components/settings/search-box';
 import { matchesSearch } from '@/app/settings/lib/search';
 import {
-  downloadUsersExport,
+  downloadTableExport,
   type UsersExportFormat,
 } from '@/components/settings/users-table/users-table-export';
+import { UsersExportMenu, UsersReloadButton } from '@/components/settings/users-table/users-table-actions';
+import { TablePager, usePagedRows } from '@/components/settings/users-table/table-pager';
+import {
+  RolesLoadingNote,
+  RolesPending,
+  rolesBatchFrom,
+  useProgressiveRoles,
+} from '@/components/settings/users-table/use-progressive-roles';
 import '../components/org-settings-components.css';
 import './users.css';
+import { SearchBox } from '@/components/ui/search-box';
 
 const PANE_WIDTH_DEFAULT = 440;
 const PANE_WIDTH_MIN = 320;
@@ -63,13 +77,7 @@ type WorkspaceMembership = {
   role: string;
 };
 
-const ROLE_LABEL: Record<'owner' | 'admin' | 'member', string> = {
-  owner: 'Owner',
-  admin: 'Admin',
-  member: 'Member',
-};
-
-const ROLE_RANK: Record<string, number> = { owner: 0, admin: 1, member: 2 };
+const peopleApi = createPeopleApi();
 
 function summarizeWorkspaces(names: string[], visible = 2) {
   if (names.length === 0) {
@@ -82,30 +90,6 @@ function summarizeWorkspaces(names: string[], visible = 2) {
   };
 }
 
-function roleBadge(role: 'owner' | 'admin' | 'member') {
-  if (role === 'owner') {
-    return (
-      <span className="org-settings-users-badge org-settings-users-badge-owner">
-        <Crown size={12} />
-        Owner
-      </span>
-    );
-  }
-  if (role === 'admin') {
-    return (
-      <span className="org-settings-users-badge org-settings-users-badge-admin">
-        <Shield size={12} />
-        Admin
-      </span>
-    );
-  }
-  return (
-    <span className="org-settings-users-badge org-settings-users-badge-member">
-      <UserCircle size={12} />
-      Member
-    </span>
-  );
-}
 
 function memberPhotoUrl(avatar?: string) {
   if (!avatar) return '';
@@ -129,17 +113,45 @@ export default function OrgUsersPage() {
   const authUser = useAuthStore((s) => s.user);
   const {
     fetchMembers,
-    removeMember,
+    removeFromOrganization,
     membersCache,
     membersLoading,
   } = useOrganizationStore();
 
-  const members = membersCache[orgId] || [];
+  // The list comes alone (`roles: false`); each one's Role follows, the page shown first.
+  const listed = useMemo(() => membersCache[orgId] || [], [membersCache, orgId]);
+  const fetchRoles = useMemo(
+    () => rolesBatchFrom(`/api/organizations/${encodeURIComponent(orgId)}/members/roles`, authFetch),
+    [orgId]
+  );
+  const [rolesGeneration, setRolesGeneration] = useState(0);
+  const roles = useProgressiveRoles(
+    useMemo(() => listed.map((m) => m.principalId ?? null), [listed]),
+    fetchRoles,
+    rolesGeneration
+  );
+  const members = useMemo(
+    () => listed.map((m) => ({ ...m, roles: (m.principalId ? roles.found[m.principalId] : undefined) ?? [] })),
+    [listed, roles.found]
+  );
   const myMembership = members.find((m) => m.userId === authUser?.id);
-  const canManage =
-    myMembership?.role === 'owner' || myMembership?.role === 'admin';
+  // Their role in the organization, as IAM gives it: a platform admin is its admin without
+  // being one of its people (their platform role covers every organization).
+  const [viewerRole, setViewerRole] = useState<string | null>(null);
+  useEffect(() => {
+    let live = true;
+    void readOrganization(orgId)
+      .then(async (response) => (response.ok ? ((await response.json()).current_user_role ?? null) : null))
+      .then((role) => live && setViewerRole(role))
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, [orgId]);
+  const canManage = !!myMembership?.orgAdmin || isOrgAdminRole(viewerRole);
 
   const [actionError, setActionError] = useState('');
+  const [actionNotice, setActionNotice] = useState('');
   const { confirm: confirmAction, dialog: confirmDialog } = useConfirm();
   const [workspaces, setWorkspaces] = useState<OrgWorkspace[]>([]);
   const [memberships, setMemberships] = useState<WorkspaceMembership[]>([]);
@@ -147,6 +159,7 @@ export default function OrgUsersPage() {
   const [openPickerUserId, setOpenPickerUserId] = useState<string | null>(null);
   const [draftWorkspaceIds, setDraftWorkspaceIds] = useState<string[]>([]);
   const [saving, setSaving] = useState(false);
+  const [reloading, setReloading] = useState(false);
   const [sheetQuery, setSheetQuery] = useState('');
   const [search, setSearch] = useState('');
   const [columnFilters, setColumnFilters] = useState<
@@ -234,7 +247,7 @@ export default function OrgUsersPage() {
 
   useEffect(() => {
     if (orgId) {
-      void fetchMembers(orgId);
+      void fetchMembers(orgId, { roles: false });
       void loadMemberWorkspaces();
     }
   }, [orgId, fetchMembers, loadMemberWorkspaces]);
@@ -306,7 +319,8 @@ export default function OrgUsersPage() {
       {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ workspace_ids: workspaceIds }),
+        // Each workspace keeps "admin" where they have it; one added joins at their level.
+        body: JSON.stringify(workspacesBody(workspaceIds, memberships, userId)),
       }
     );
     if (!response.ok) {
@@ -322,20 +336,22 @@ export default function OrgUsersPage() {
     setOpenPickerUserId(userId);
   };
 
-  const handleRemove = async (userId: string) => {
+  const handleRemove = async (user: OrganizationMember) => {
     if (!orgId || !canManage) return;
     if (
-      !(await confirmAction({
-        title: 'Remove this user from the organization?',
-        confirmLabel: 'Remove',
-      }))
+      !(await confirmAction(
+        removalConfirmation(user.name || user.email || 'this user', assignedNamesByUser[user.userId] || [])
+      ))
     ) {
       return;
     }
     setActionError('');
+    setActionNotice('');
     try {
-      await removeMember(orgId, userId);
-      await loadMemberWorkspaces();
+      // Every group of the organization; 409 for its last org admin, said as the API words it.
+      await removeFromOrganization(orgId, user.userId);
+      await Promise.all([fetchMembers(orgId, { roles: false }), loadMemberWorkspaces()]);
+      setRolesGeneration((n) => n + 1);
     } catch (error: unknown) {
       const message =
         error instanceof Error ? error.message : 'Failed to remove user';
@@ -393,7 +409,10 @@ export default function OrgUsersPage() {
           (value, index, all) => all.indexOf(value) === index
         );
       }
-      if (columnId === 'role') return [ROLE_LABEL[user.role]];
+      if (columnId === 'role') {
+        const names = [...new Set(user.roles.map((r) => r.name))];
+        return names.length > 0 ? names : ['No role'];
+      }
       const names = assignedNamesByUser[user.userId] || [];
       return names.length > 0 ? names : ['No workspaces'];
     },
@@ -430,7 +449,7 @@ export default function OrgUsersPage() {
       if (sortKey === 'user') {
         cmp = (a.name || a.email || '').localeCompare(b.name || b.email || '');
       } else if (sortKey === 'role') {
-        cmp = (ROLE_RANK[a.role] ?? 9) - (ROLE_RANK[b.role] ?? 9);
+        cmp = a.roles.map((r) => r.name).join(' ').localeCompare(b.roles.map((r) => r.name).join(' '));
       } else {
         cmp =
           (assignedNamesByUser[a.userId]?.length || 0) -
@@ -440,6 +459,9 @@ export default function OrgUsersPage() {
     });
     return rows;
   }, [filteredMembers, sortKey, sortDir, assignedNamesByUser]);
+  // A page of them; the search, the filters and the sort reach every row.
+  const paged = usePagedRows(visibleMembers, JSON.stringify([search, columnFilters, sortKey, sortDir]));
+  roles.show(paged.pageRows.map((m) => m.principalId ?? null));
 
   const loadFacets = useCallback(
     async (columnId: string, search: string): Promise<FacetBucket[]> => {
@@ -481,15 +503,27 @@ export default function OrgUsersPage() {
 
   const hasActiveFilters = columns.some((column) => !isBlank(columnFilters[column.id]));
 
+  // The table's columns: User (name, email), Workspaces, Role.
   const exportVisibleUsers = (format: UsersExportFormat) => {
-    const rows = visibleMembers.map((user) => ({
-      name: user.name || 'Unknown',
-      email: user.email || user.userId,
-      role: ROLE_LABEL[user.role],
-      groups: (assignedNamesByUser[user.userId] || []).join('; '),
-    }));
+    const rows = visibleMembers.map((user) => [
+      user.name || 'Unknown',
+      user.email || user.userId,
+      (assignedNamesByUser[user.userId] || []).join('; '),
+      user.roles.map((r) => r.name).join('; '),
+    ]);
     const date = new Date().toISOString().slice(0, 10);
-    downloadUsersExport(rows, format, `users_${date}`);
+    downloadTableExport(['Name', 'Email', 'Workspaces', 'Role'], rows, format, `users_${date}`, 'Users');
+  };
+
+  const reloadUsers = async () => {
+    if (!orgId) return;
+    setReloading(true);
+    try {
+      await Promise.all([fetchMembers(orgId, { roles: false }), loadMemberWorkspaces()]);
+      setRolesGeneration((n) => n + 1);
+    } finally {
+      setReloading(false);
+    }
   };
 
   return (
@@ -501,39 +535,12 @@ export default function OrgUsersPage() {
           subtitle="Manage who has access to this organization and its workspaces"
           actions={
             <>
-              <DropdownMenu.Root>
-                <DropdownMenu.Trigger asChild>
-                  <button
-                    type="button"
-                    className="org-settings-users-secondary-button"
-                    disabled={visibleMembers.length === 0}
-                  >
-                    <Download size={16} />
-                    Export
-                    <ChevronDown size={14} />
-                  </button>
-                </DropdownMenu.Trigger>
-                <DropdownMenu.Portal>
-                  <DropdownMenu.Content
-                    align="end"
-                    sideOffset={4}
-                    className="org-settings-users-export-menu"
-                  >
-                    <DropdownMenu.Item
-                      className="org-settings-users-export-item"
-                      onSelect={() => exportVisibleUsers('csv')}
-                    >
-                      CSV
-                    </DropdownMenu.Item>
-                    <DropdownMenu.Item
-                      className="org-settings-users-export-item"
-                      onSelect={() => exportVisibleUsers('xlsx')}
-                    >
-                      Excel (.xlsx)
-                    </DropdownMenu.Item>
-                  </DropdownMenu.Content>
-                </DropdownMenu.Portal>
-              </DropdownMenu.Root>
+              <UsersReloadButton onReload={() => void reloadUsers()} busy={reloading} />
+              <UsersExportMenu
+                onExport={exportVisibleUsers}
+                disabled={visibleMembers.length === 0 || !roles.done}
+                title={roles.done ? undefined : 'Available once every role is read'}
+              />
               {canManage ? (
                 <button
                   type="button"
@@ -548,7 +555,7 @@ export default function OrgUsersPage() {
                   type="button"
                   className="org-settings-primary-button"
                   disabled
-                  title="Only organization owners and admins can create users"
+                  title="Only organization admins can create users"
                 >
                   <Plus size={16} />
                   Create user
@@ -565,12 +572,20 @@ export default function OrgUsersPage() {
           </div>
         )}
 
+        {actionNotice && (
+          <div className="org-settings-users-alert" role="status">
+            <Mail size={16} />
+            <span>{actionNotice}</span>
+          </div>
+        )}
+
         <SearchBox
           value={search}
           onChange={setSearch}
           placeholder="Search name, email, role, workspace, organization, country..."
           label="Search users"
         />
+        <RolesLoadingNote roles={roles} />
 
         {(hasActiveFilters || search.trim()) && (
           <p className="org-settings-users-filter-meta">
@@ -601,7 +616,7 @@ export default function OrgUsersPage() {
               <p className="org-settings-empty-body">
                 {canManage
                   ? 'Add an existing account by email to grant organization access.'
-                  : 'Ask an organization owner or admin to add users.'}
+                  : 'Ask an organization admin to add users.'}
               </p>
             </div>
           ) : (
@@ -662,24 +677,23 @@ export default function OrgUsersPage() {
                       </th>
                     );
                   })}
+                  <th aria-label="Actions" />
                 </tr>
               </thead>
               <tbody>
                 {visibleMembers.length === 0 && (
                   <tr>
-                    <td colSpan={3} className="org-settings-users-no-match">
+                    <td colSpan={4} className="org-settings-users-no-match">
                       No users match the current search and filters
                     </td>
                   </tr>
                 )}
-                {visibleMembers.map((user) => {
+                {paged.pageRows.map((user) => {
                   const assignedNames = assignedNamesByUser[user.userId] || [];
                   const summary = summarizeWorkspaces(assignedNames);
                   const isPickerOpen = openPickerUserId === user.userId;
                   const canRemove =
-                    canManage &&
-                    user.role !== 'owner' &&
-                    user.userId !== authUser?.id;
+                    canManage && removableFromOrganization(user.userId, authUser?.id);
                   const summaryLabel =
                     workspacesLoading && assignedNames.length === 0
                       ? 'Loading...'
@@ -687,6 +701,7 @@ export default function OrgUsersPage() {
                   return (
                     <tr
                       key={user.id}
+                      data-user={user.userId}
                       className={canManage ? 'org-settings-users-row-link' : undefined}
                       onClick={(event) => {
                         // Buttons and inputs in the row (workspaces, remove) keep their own action.
@@ -714,9 +729,25 @@ export default function OrgUsersPage() {
                           <div className="org-settings-users-identity">
                             <p className="org-settings-users-name">
                               {user.name || 'Unknown'}
+                              <InvitedBadge status={user.status} className="ml-2" />
                             </p>
                             <p className="org-settings-users-email">
                               {user.email || user.userId}
+                              {canManage && user.status === 'invited' && user.email && (
+                                <ResendButton
+                                  className="ml-2"
+                                  email={user.email}
+                                  resend={() => peopleApi.resendOrganization(orgId, user.userId)}
+                                  onDone={(message) => {
+                                    setActionError('');
+                                    setActionNotice(message);
+                                  }}
+                                  onError={(message) => {
+                                    setActionNotice('');
+                                    setActionError(message);
+                                  }}
+                                />
+                              )}
                             </p>
                           </div>
                         </div>
@@ -758,8 +789,14 @@ export default function OrgUsersPage() {
                         )}
                       </td>
                       <td>
+                        {user.principalId && roles.of(user.principalId) === undefined ? (
+                          <RolesPending />
+                        ) : (
+                          <RoleChips roles={user.roles} />
+                        )}
+                      </td>
+                      <td>
                         <div className="org-settings-users-row-end">
-                          {roleBadge(user.role)}
                           {canManage ? (
                             <span className="org-settings-users-row-actions">
                               <button
@@ -780,8 +817,9 @@ export default function OrgUsersPage() {
                                   <button
                                     type="button"
                                     className="org-settings-users-remove"
-                                    onClick={() => void handleRemove(user.userId)}
-                                    title="Remove user"
+                                    onClick={() => void handleRemove(user)}
+                                    title="Remove from organization"
+                                    aria-label={`Remove ${user.name || user.email || 'user'} from the organization`}
                                   >
                                     <Trash2 size={16} />
                                   </button>
@@ -798,20 +836,22 @@ export default function OrgUsersPage() {
             </table>
           )}
         </div>
+        <TablePager total={visibleMembers.length} paged={paged} />
 
         <p className="org-settings-footnote">
-          Click a user to open their organization profile. Create user invites
-          the person through the identity provider: the account is made there
-          if it does not exist yet, and they sign in with the code it emails.
+          Click a user to open their organization profile. Create user adds the
+          person at once, invited until they first sign in; their account is made
+          at the identity provider if it does not exist yet. Each person has one level (Member or Viewer) in all their
+          workspaces; org admins reach every workspace of the organization.
         </p>
 
+        {/* Invitations made before people were created at once: listed until they are migrated. */}
         <PendingInvitations
           scope="organizations"
           id={orgId}
           canManage={canManage}
         />
 
-        <IdpGroupBindings scope="organizations" id={orgId} canManage={canManage} />
       </div>
 
       {openPickerUserId &&

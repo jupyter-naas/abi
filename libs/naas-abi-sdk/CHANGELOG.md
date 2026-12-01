@@ -2,6 +2,41 @@
 
 <!-- version list -->
 
+## v0.9.0 (2026-12-01)
+
+### Features
+
+- **nexus**: Pause an automation's schedules, from Orchestrations
+  ([#1667](https://github.com/jupyter-naas/abi/pull/1667),
+  [`e4bb24c`](https://github.com/jupyter-naas/abi/commit/e4bb24ca395649755054a3aa654912f22a8c058d))
+
+
+## v0.8.2 (2026-11-30)
+
+### Bug Fixes
+
+- **iam**: Compare revocation floors with a sub-second issue instant
+  ([#872](https://github.com/jupyter-naas/abi/pull/872),
+  [`019f536`](https://github.com/jupyter-naas/abi/commit/019f536a154ea2fa8555adf49cafcd67076e5ddd))
+
+
+## v0.8.1 (2026-11-27)
+
+### Bug Fixes
+
+- **idp**: Send sign-in codes from the deployment's own mailbox
+  ([`a636703`](https://github.com/jupyter-naas/abi/commit/a63670301009bfdd7d50c5f9b34b0f1327660654))
+
+
+## v0.8.0 (2026-11-23)
+
+### Features
+
+- **iam**: Membership groups and the ${my workspaces} scope
+  ([#1584](https://github.com/jupyter-naas/abi/pull/1584),
+  [`ae12cc4`](https://github.com/jupyter-naas/abi/commit/ae12cc444fd44d2c67a3ca506846deee1ab9c97c))
+
+
 ## v0.7.0 (2026-11-19)
 
 ### Features

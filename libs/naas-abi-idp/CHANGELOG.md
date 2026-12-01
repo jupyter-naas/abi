@@ -2,6 +2,35 @@
 
 <!-- version list -->
 
+## v0.3.3 (2026-11-27)
+
+### Bug Fixes
+
+- **idp**: The engine readies the built-in IdP at boot, no step after start
+  ([`00303fb`](https://github.com/jupyter-naas/abi/commit/00303fb04d54916e2d0c8bed9e9695d6feb38bf0))
+
+
+## v0.3.2 (2026-11-27)
+
+### Bug Fixes
+
+- **idp**: Send sign-in codes from the deployment's own mailbox
+  ([`a636703`](https://github.com/jupyter-naas/abi/commit/a63670301009bfdd7d50c5f9b34b0f1327660654))
+
+
+## v0.3.1 (2026-11-23)
+
+### Bug Fixes
+
+- **idp**: Publish P-256 coordinates at their full width
+  ([`ea99fa2`](https://github.com/jupyter-naas/abi/commit/ea99fa23cf3c586bf1ed07f91ef0eaa4c39fa843))
+
+### Testing
+
+- **idp**: Add PyJWT to the dev group
+  ([`bcae9b5`](https://github.com/jupyter-naas/abi/commit/bcae9b5a562efa5aef9fadcee39a2db05e007e15))
+
+
 ## v0.3.0 (2026-11-18)
 
 ### Bug Fixes

@@ -2,10 +2,12 @@
 
 import './triple-store.css';
 
-import { BookOpen, Network, Shapes, Waypoints } from 'lucide-react';
+import { BookOpen, Shapes, Waypoints } from 'lucide-react';
+import { GraphStar } from '@/components/icons/graph-star';
 import { compactIri, formatCount } from '../data-model';
 import type { ResourceDetail, ResourceEntry } from '../data-types';
-import { Badge, CopyButton } from '../data-ui';
+import { Badge } from '@/components/ui/badge';
+import { CopyButton } from '../data-ui';
 import { TriplesView } from '../viewers/triples-view';
 import type { ServiceView } from './types';
 
@@ -167,17 +169,17 @@ export const tripleStoreView: ServiceView = {
   name: 'triple_store',
   label: 'Knowledge graph',
   description: 'Named RDF graphs: ontologies, schema and instance data.',
-  icon: Network,
+  icon: GraphStar,
   noun: { one: 'graph', many: 'graphs' },
   nounFor: () => ({ one: 'graph', many: 'graphs' }),
-  entryIcon: (entry) => (entry.attributes.role === SCHEMA_ROLE ? BookOpen : Network),
+  entryIcon: (entry) => (entry.attributes.role === SCHEMA_ROLE ? BookOpen : GraphStar),
   summary: (entry) => {
     const { base } = graphParts(entry.id);
     return base ? <span className="data-triple-store-iri">{base}</span> : null;
   },
   badges: (entry) => (
     <>
-      {entry.attributes.role === SCHEMA_ROLE && <Badge tone="info">Schema · read-only</Badge>}
+      {entry.attributes.role === SCHEMA_ROLE && <Badge variant="info">Schema · read-only</Badge>}
       {count(entry) === 0 && <Badge>Empty</Badge>}
     </>
   ),

@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from uuid import uuid4
 
@@ -25,8 +25,6 @@ class WorkspaceRecord:
     workspace_group: str | None = None
     # Saved in Organization Settings > Workspaces; None = config overrides apply.
     catalog_seed: dict[str, object] | None = None
-    platform_drive_enabled: bool = False
-    system_drive_enabled: bool = False
     created_at: datetime | None = None
     updated_at: datetime | None = None
     # Read from the organization (no column of the workspace): its name tells two
@@ -77,8 +75,6 @@ class WorkspaceUpdateInput:
     description: str | None = None
     workspace_group: str | None = None
     owner_id: str | None = None
-    platform_drive_enabled: bool | None = None
-    system_drive_enabled: bool | None = None
 
 
 @dataclass
@@ -87,6 +83,19 @@ class WorkspaceStatsRecord:
     edges: int
     conversations: int
     agents: int
+
+
+@dataclass(frozen=True)
+class MemberRole:
+    """One of a member's roles here (Users › Role): a group they are in (``kind``
+    "group") or a policy attached to them (``kind`` "policy", at ``scope``)."""
+
+    kind: str
+    id: str
+    name: str
+    scope: str | None = None
+    # The workspace's own group, shown for an admin who reaches it otherwise.
+    implied: bool = False
 
 
 @dataclass
@@ -104,6 +113,12 @@ class WorkspaceMemberRecord:
     # Their IAM principal (``Member.principal_id``): an account linked from the old
     # login has another id in IAM than in Nexus. What the access pages link to.
     principal_id: str | None = None
+    # "invited" until their first sign-in, then "active" (the users row).
+    status: str = "active"
+    # Their level ("member", "viewer": ``Member.level``), shown as Workspace · Level.
+    level: str | None = None
+    # Their groups and policies that bear on the workspace (``Memberships.roles_at``).
+    roles: list[MemberRole] = field(default_factory=list)
 
 
 @dataclass
@@ -111,6 +126,21 @@ class UserRecord:
     id: str
     email: str
     name: str | None = None
+    avatar: str | None = None
+    status: str = "active"
+
+
+@dataclass(frozen=True)
+class WorkspaceCandidateRecord:
+    """Someone of the workspace's organization who may be added to it."""
+
+    user_id: str
+    email: str
+    name: str | None
+    avatar: str | None
+    status: str
+    # Their organization role; None: workspace access only (elsewhere in the org).
+    org_role: str | None
 
 
 @dataclass

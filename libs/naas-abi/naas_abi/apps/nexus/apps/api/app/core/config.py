@@ -2,9 +2,13 @@
 Application configuration using pydantic-settings.
 """
 
+import os
+from collections.abc import Mapping
 from functools import lru_cache
+from pathlib import Path
 from typing import Any, Literal
 
+from naas_abi.apps.nexus.access_config import NexusMigrationConfig, NexusModelsConfig
 from naas_abi.apps.nexus.graph_policy_config import WorkspaceGraphPolicyConfig
 from naas_abi.apps.nexus.maps_seed_config import WorkspaceMapsSeedConfig
 from naas_abi.apps.nexus.user_seed_config import UserSeedConfig
@@ -264,6 +268,7 @@ FeatureKey = Literal[
     "documents",
     "sheets",
     "tasks",
+    "orchestrations",
 ]
 
 
@@ -290,8 +295,20 @@ class FeatureFlagsConfig(BaseModel):
             "documents",
             "sheets",
             "tasks",
+            "orchestrations",
         ]
     )
+    # The features each level uses, within each workspace's offer
+    # (services/iam/levels.py): a level left out keeps its default
+    # (``levels.VIEWER_FEATURES``, ``levels.MEMBER_FEATURES``). A workspace admin
+    # uses every feature. Its level policy is rewritten at the next start.
+    level_features: dict[Literal["viewer", "member"], list[FeatureKey]] = Field(
+        default_factory=dict
+    )
+    # Whether a Viewer reads their My Files (and their platform storage). Off: the
+    # level policy "Viewer access" denies it (services/iam/levels.py), rewritten at
+    # the next start. A Member and a workspace admin always write theirs.
+    viewer_my_files: bool = True
     # Deprecated: no role brings a feature, a policy does. Read once, when Nexus
     # moves what each role had in each workspace into that workspace's policy
     # "Features of <role>" (services/iam/role_features.py); a configuration
@@ -315,6 +332,7 @@ class FeatureFlagsConfig(BaseModel):
                 "documents",
                 "sheets",
                 "tasks",
+                "orchestrations",
             ],
             "admin": [
                 "maps",
@@ -333,6 +351,7 @@ class FeatureFlagsConfig(BaseModel):
                 "documents",
                 "sheets",
                 "tasks",
+                "orchestrations",
             ],
             "member": [
                 "maps",
@@ -372,7 +391,10 @@ class OrganizationMemberSeedConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     email: EmailStr
+    # Deprecated (#1589): ``org_admin`` and ``level``.
     role: Literal["owner", "admin", "member"] = "member"
+    org_admin: bool = False
+    level: Literal["viewer", "member"] | None = None
 
 
 class WorkspaceMemberSeedConfig(BaseModel):
@@ -381,7 +403,10 @@ class WorkspaceMemberSeedConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     email: EmailStr
+    # Deprecated (#1589): ``admin`` and ``level``.
     role: Literal["owner", "admin", "member", "viewer"] = "member"
+    admin: bool = False
+    level: Literal["viewer", "member"] | None = None
 
 
 class WorkspaceSeedConfig(BaseModel):
@@ -416,6 +441,9 @@ class WorkspaceSeedConfig(BaseModel):
     default_agent: str | None = None
     agents: list[str] | None = None
     apps: list[str] | None = None
+    # Shared modules offered whole (every agent, app, workflow and pipeline of
+    # each, by module id), listed in "<W> access" beside the agents and apps.
+    modules: list[str] | None = None
     # Initial assignments only; saved workspace resource policies take precedence.
     # Ontology catalog ids (``module:filename.ttl``). Exclusive when a list
     # is set: listed on, others off. Missing, null and empty lists show none.
@@ -503,6 +531,16 @@ class Settings(BaseSettings):
     # Organization seed configs (upserted by slug on startup)
     organizations: list[OrganizationSeedConfig] = Field(default_factory=list)
 
+    # Every user may create a personal workspace (in no organization) only when
+    # on; organizations are the platform admins' to create either way.
+    personal_workspaces: bool = False
+    # The levels' model sets: ``models.member_set`` is the Member default set
+    # (canonical model ids; empty by default, a deployment names its own).
+    models: NexusModelsConfig = Field(default_factory=NexusModelsConfig)
+    # The access move's choices: ``migration.default_workspace_admin`` (an email)
+    # is made admin of every workspace the move leaves with none.
+    migration: NexusMigrationConfig = Field(default_factory=NexusMigrationConfig)
+
     # App
     app_name: str = "NEXUS API"
     debug: bool = False
@@ -572,9 +610,18 @@ class Settings(BaseSettings):
     # Lifetime of a link for opening /app-html apps (Bearer or ?token=): an IAM
     # grant: a longer setting is accepted and clamped to eight hours.
     app_html_access_token_expire_minutes: int = Field(default=60, ge=1, le=24 * 60)
-    # HMAC secret for opening Cloudflare Pages portals from Nexus (empty = off).
-    pages_sso_secret: str = ""
+    # Portal sign-in (``services/apps/AGENTS.md``, "Portal SSO"): an app id
+    # (``<module_path>:<app_dir>``) to the HMAC secret its portal alone shares
+    # (env PAGES_SSO_SECRETS, as JSON). An app that is not listed gets no token.
+    # The old single ``pages_sso_secret`` / PAGES_SSO_SECRET signs nothing.
+    # ``| str``: a value that is not JSON reaches the validator instead of failing
+    # the settings source; it is read as no secrets, with an error logged.
+    pages_sso_secrets: dict[str, str] | str = Field(default_factory=dict)
     pages_sso_expire_seconds: int = Field(default=300, ge=30, le=15 * 60)
+    # Local development: `id=url` pairs, comma-separated (NEXUS_DEV_APP_URLS). The
+    # SSO route takes the host of an app's entry as an audience only on a local
+    # Nexus on loopback (`services/apps/pages_sso.dev_app_url`); `next dev` frames it.
+    nexus_dev_app_urls: str = ""
     # Apps builder: "Submit" sends an app project to its source repository
     # (GitHub owner/name) as a review branch. Off unless both the repo and
     # APPS_SUBMIT_TOKEN (env only, never in config files) are set.
@@ -616,6 +663,15 @@ class Settings(BaseSettings):
     # (the redirect URI's and the web app's) are implied.
     idp_client_origins: list[str] = Field(default_factory=list)
 
+    @field_validator("pages_sso_secrets", mode="before")
+    @classmethod
+    def _read_portal_secrets(cls, value: Any) -> dict[str, str]:
+        from naas_abi.apps.nexus.apps.api.app.services.apps.pages_sso import (
+            read_portal_secrets,
+        )
+
+        return read_portal_secrets(value)
+
     def model_post_init(self, __context: Any) -> None:
         """Adjust settings based on environment after initialization (pydantic v2 hook)."""
         # Make Ollama autostart opt-in and local-only
@@ -655,6 +711,22 @@ class Settings(BaseSettings):
     # Local AI (Ollama) autostart
     # Default OFF; enabled automatically in local development.
     enable_ollama_autostart: bool = False
+
+
+def settings_environment(environ: Mapping[str, str] | None = None) -> dict[str, str]:
+    """What ``Settings`` reads its values from: its ``env_file`` (``.env``),
+    overridden by the process environment, as pydantic-settings orders them."""
+    from dotenv import dotenv_values
+
+    env_file = Settings.model_config.get("env_file")
+    files = env_file if isinstance(env_file, (list, tuple)) else [env_file] if env_file else []
+    merged: dict[str, str] = {}
+    for path in files:
+        if Path(path).is_file():
+            values = dotenv_values(path, encoding=Settings.model_config.get("env_file_encoding"))
+            merged.update({k: v for k, v in values.items() if v is not None})
+    merged.update(os.environ if environ is None else environ)
+    return merged
 
 
 @lru_cache

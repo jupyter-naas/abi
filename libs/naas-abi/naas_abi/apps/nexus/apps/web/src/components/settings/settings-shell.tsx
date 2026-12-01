@@ -1,12 +1,15 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
-import { ChevronRight, type LucideIcon } from 'lucide-react';
+import { usePathname, useRouter } from 'next/navigation';
+import { ChevronDown, ChevronRight, type LucideIcon } from 'lucide-react';
 import { applyBrandColorVariables, brandColorVariables } from '@/lib/color';
+import { rememberBrandColors } from '@/lib/brand-color-cache';
 import { useDevRouteWarmup } from '@/hooks/use-dev-route-warmup';
 import { workspaceReturnPath } from '@/lib/workspace-return-path';
+import { useHoverTip } from '@/components/ui/hover-tip';
+import { useSettingsScrollMemory } from './settings-scroll-memory';
 import './settings-shell.css';
 
 export type SettingsBrand = { primary: string | null; accent: string | null };
@@ -20,6 +23,9 @@ export type SettingsBrand = { primary: string | null; accent: string | null };
  * They go on this root (first paint) and on <html> while it is mounted, so
  * dropdown menus, popovers and dialogs rendered in portals match; leaving the
  * settings restores the previous values.
+ *
+ * Scroll: each page's offset is kept by path (`useSettingsScrollMemory`), so a page
+ * opened again from the column, another level or back/forward is where it was left.
  */
 export function SettingsLayoutRoot({
   brand,
@@ -38,21 +44,22 @@ export function SettingsLayoutRoot({
   const brandAccent = brand?.accent ?? null;
   const brandVariables = brand ? brandColorVariables(brandPrimary, brandAccent) : {};
   const usesPlatformColors = Object.keys(brandVariables).length === 0;
+  const rootRef = useRef<HTMLDivElement>(null);
+  useSettingsScrollMemory(rootRef, usePathname());
 
-  useEffect(
-    () =>
-      applyBrandColorVariables(
-        document.documentElement.style,
-        brandColorVariables(brandPrimary, brandAccent)
-      ),
-    [brandPrimary, brandAccent]
-  );
+  useEffect(() => {
+    const variables = brandColorVariables(brandPrimary, brandAccent);
+    // Kept for the next hard refresh of this page (none: the platform's colors, forgotten).
+    rememberBrandColors(window.location.pathname, variables);
+    return applyBrandColorVariables(document.documentElement.style, variables);
+  }, [brandPrimary, brandAccent]);
   const style = {
     ...(borderRadius !== undefined ? { '--org-border-radius': `${borderRadius}px` } : {}),
     ...brandVariables,
   } as React.CSSProperties;
   return (
     <div
+      ref={rootRef}
       className={[
         'org-settings-layout-root',
         usesPlatformColors && 'settings-layout-root-platform-colors',
@@ -78,6 +85,8 @@ export function SettingsNavItem({
   chevron = false,
   badge,
   badgeTitle,
+  description,
+  subgroup,
 }: {
   href: string;
   label: string;
@@ -87,11 +96,33 @@ export function SettingsNavItem({
   /** A count that wants attention (failed runs), after the label. */
   badge?: string | null;
   badgeTitle?: string;
+  /** What the page is for: its hover tip, with the label (none on a phone's list). */
+  description?: string;
+  /** A sub-group under the link (Access › Features: the Features pages): its fold toggle, at the
+   *  row's right so the row keeps its look, and what it unfolds. */
+  subgroup?: { open: boolean; onToggle: () => void; label: string; children: ReactNode };
 }) {
+  const router = useRouter();
+  // The dock's tip: the page's name and what it is for.
+  const hover = useHoverTip({ title: label, description, disabled: chevron });
+  // On intent only (#1609): a long column must not warm every page it lists.
+  const prefetch = () => router.prefetch(href);
   return (
-    <li>
+    <li className={subgroup ? 'settings-nav-item-with-subgroup' : undefined}>
       <Link
+        ref={hover.ref}
         href={href}
+        prefetch={false}
+        {...hover.anchorProps}
+        onMouseEnter={() => {
+          prefetch();
+          hover.anchorProps.onMouseEnter();
+        }}
+        onFocus={() => {
+          prefetch();
+          hover.anchorProps.onFocus();
+        }}
+        onTouchStart={prefetch}
         className={active ? 'org-settings-nav-item org-settings-nav-item-active' : 'org-settings-nav-item'}
         aria-current={active ? 'page' : undefined}
       >
@@ -104,6 +135,20 @@ export function SettingsNavItem({
         )}
         {chevron && <ChevronRight size={18} className="org-settings-nav-item-chevron" />}
       </Link>
+      {subgroup && (
+        <button
+          type="button"
+          className="settings-nav-subgroup-toggle"
+          aria-expanded={subgroup.open}
+          aria-label={`${subgroup.open ? 'Fold' : 'Unfold'} ${subgroup.label}`}
+          data-action="subgroup"
+          onClick={subgroup.onToggle}
+        >
+          {subgroup.open ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+        </button>
+      )}
+      {subgroup?.open && <div className="settings-nav-subgroup">{subgroup.children}</div>}
+      {hover.tip}
     </li>
   );
 }

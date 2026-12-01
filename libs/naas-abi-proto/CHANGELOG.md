@@ -2,6 +2,36 @@
 
 <!-- version list -->
 
+## v0.6.1 (2026-11-27)
+
+### Bug Fixes
+
+- **iam**: An organization's people see it, and nothing it holds
+  ([`a4b93eb`](https://github.com/jupyter-naas/abi/commit/a4b93eba8d7553aadb4a5955136991bc658a2d35))
+
+
+## v0.6.0 (2026-11-25)
+
+### Features
+
+- **proto**: A group's description
+  ([`b4d8162`](https://github.com/jupyter-naas/abi/commit/b4d816218e470b806d6dd7ac052f66993f26adac))
+
+
+## v0.5.0 (2026-11-23)
+
+### Chores
+
+- Maintenance across core, nexus, marketplace and deploy templates
+  ([`232291c`](https://github.com/jupyter-naas/abi/commit/232291c110f3961bfeabc00fbcc3db6c1dc72537))
+
+### Features
+
+- **iam**: Membership groups and the ${my workspaces} scope
+  ([#1584](https://github.com/jupyter-naas/abi/pull/1584),
+  [`ae12cc4`](https://github.com/jupyter-naas/abi/commit/ae12cc444fd44d2c67a3ca506846deee1ab9c97c))
+
+
 ## v0.4.0 (2026-11-16)
 
 ### Features

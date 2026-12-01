@@ -1,4 +1,4 @@
-"""Home desk wallpaper stored in the workspace drive.
+"""Home desk wallpaper stored in Workspace Files.
 
 An admin stages an image (uploaded, or downloaded from a URL) into
 ``.home/tmp/``, previews it, then commits it: the draft moves to
@@ -27,7 +27,8 @@ from naas_abi_core.utils import outbound
 MAX_BACKGROUND_IMAGE_BYTES = 10 * 1024 * 1024
 URL_FETCH_TIMEOUT_SECONDS = 15.0
 MAX_URL_REDIRECTS = 3
-MIN_ZOOM = 1.0
+# Below 1 the image is smaller than the desk (zoomed out), down to half.
+MIN_ZOOM = 0.5
 MAX_ZOOM = 4.0
 
 # Raster formats only: SVG can carry script and is served from the API origin.
@@ -152,7 +153,7 @@ class WorkspaceBackgroundImage:
     ) -> None:
         self._files = files
         home = f"{workspace_drive_root(workspace_id)}/.home"
-        self._tmp = f"{home}/tmp"  # nosec B108 - workspace drive folder, not the system temp dir
+        self._tmp = f"{home}/tmp"  # nosec B108 - Workspace Files folder, not the system temp dir
         self._current = f"{home}/background-img"
         self._archives = f"{home}/archives"
         self._max_bytes = max_bytes

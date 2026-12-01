@@ -9,13 +9,13 @@ import {
 } from './system-tabs';
 
 describe('system views', () => {
-  it('lists the pages in order, Events last, Access gone to Roles & permissions and Data to the services', () => {
+  it('lists the pages in order, Events last, Access gone to Platform › Access and Data to the services', () => {
     expect(SYSTEM_VIEWS.map((v) => v.id)).toEqual([
       'overview',
       'services',
       'modules',
       'agents',
-      'jobs',
+      'orchestrations',
       'nats',
       'traffic',
       'traces',
@@ -47,10 +47,10 @@ describe('system views', () => {
     expect(go('')).toBe('/settings/system');
     expect(go('tab=nope')).toBe('/settings/system');
     expect(go('tab=jobs&run=ops.billing%2Fsync%3A4')).toBe(
-      '/settings/system/jobs?run=ops.billing%2Fsync%3A4'
+      '/settings/system/orchestrations?run=ops.billing%2Fsync%3A4'
     );
     expect(go('tab=traces&trace=abc&span=d')).toBe('/settings/activity/traces?trace=abc&span=d');
-    expect(go('tab=access')).toBe('/settings/roles');
+    expect(go('tab=access')).toBe('/settings/access');
     expect(go('tab=data&service=cache')).toBe('/settings/data/cache');
   });
 });

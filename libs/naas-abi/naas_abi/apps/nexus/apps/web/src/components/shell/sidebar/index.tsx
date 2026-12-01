@@ -3,8 +3,9 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
-  Map as MapIcon, Search, MessageSquare, BrainCircuit, Waypoints, Files, Database, Code, Presentation, FileText, Table2, SquareKanban, LayoutGrid, Store, Settings, Home, MoreHorizontal,
+  Map as MapIcon, Search, MessageSquare, BrainCircuit, Files, Database, Code, Presentation, FileText, Table2, SquareKanban, Network, LayoutGrid, Store, Settings, Home, MoreHorizontal,
 } from 'lucide-react';
+import { GraphStar } from '@/components/icons/graph-star';
 import { useRouter, usePathname } from 'next/navigation';
 import { cn } from '@/lib/utils';
 import { useFeature } from '@/hooks/use-feature';
@@ -22,17 +23,17 @@ import {
   moveNavItem,
   shiftForReorder,
 } from '@/lib/sidebar-nav';
-import { isDocumentsNestedPath } from './documents-tree';
-import { isSlidesNestedPath } from './slides-tree';
+import { isOfficeNestedPath } from './office-tree';
 import { getWorkspacePath } from './utils';
 import { panelFromPathChange } from '../home-route';
 import { clearAppsSkipRestore } from '@/app/workspace/[workspaceId]/apps/lib/apps-route';
 import { dockShowsLabels } from '@/lib/shell-columns';
-import { ColumnResizeHandle, useColumnResize } from '../column-resize-handle';
+import { ColumnResizeHandle, useColumnResize } from '@/components/ui/split-pane';
 import { DockProfile } from './dock-profile';
 import { prefetchSectionPanel } from './section-panel';
+import { RailBadgeMark, railLabel, useRailBadges } from './rail-badge';
 import { WorkspaceSwitcher } from '../workspace-switcher';
-import { useOpensWorkspaceSettings } from '@/hooks/use-workspace-settings-access';
+import { useSettingsHref } from '@/hooks/use-avatar-settings-links';
 
 type SectionDef = {
   id: SidebarSection;
@@ -40,7 +41,7 @@ type SectionDef = {
   label: string;
   description: string;
   href: string;
-  feature?: 'maps' | 'chat' | 'files' | 'datasets' | 'apps' | 'marketplace' | 'search' | 'ontology' | 'graph' | 'code' | 'slides' | 'documents' | 'sheets' | 'tasks' | 'settings.workspace';
+  feature?: 'maps' | 'chat' | 'files' | 'datasets' | 'apps' | 'marketplace' | 'search' | 'ontology' | 'graph' | 'code' | 'slides' | 'documents' | 'sheets' | 'tasks' | 'orchestrations';
   extraHref?: string;
 };
 
@@ -52,18 +53,20 @@ const SECTIONS: SectionDef[] = [
   { id: 'chat',        icon: <MessageSquare size={18} />, label: 'Chat',        description: 'Conversations with Abi and your team',  href: '/chat',        feature: 'chat' },
   { id: 'maps',        icon: <MapIcon size={18} />,       label: 'Maps',        description: 'Geographic and network presence maps',  href: '/maps',        feature: 'maps' },
   { id: 'ontology',    icon: <BrainCircuit size={18} />,  label: 'Ontology',    description: 'Explore ontology classes and relations', href: '/ontology',    feature: 'ontology' },
-  { id: 'graph',       icon: <Waypoints size={18} />,     label: 'Knowledge Graph', description: 'Browse the knowledge graph',        href: '/graph', feature: 'graph' },
+  { id: 'graph',       icon: <GraphStar size={18} />,     label: 'Knowledge Graph', description: 'Browse the knowledge graph',        href: '/graph', feature: 'graph' },
   { id: 'datasets',    icon: <Database size={18} />,      label: 'Datasets',    description: 'Manage structured datasets',            href: '/datasets',    feature: 'datasets' },
   { id: 'slides',      icon: <Presentation size={18} />,  label: 'Slides',      description: 'Create and edit presentation decks',    href: '/slides',      feature: 'slides' },
   { id: 'documents',   icon: <FileText size={18} />,      label: 'Documents',   description: 'Create and edit rich documents',        href: '/documents',   feature: 'documents' },
   { id: 'sheets',      icon: <Table2 size={18} />,        label: 'Sheets',      description: 'Spreadsheets with HTML source and XLSX export', href: '/sheets', feature: 'sheets' },
   { id: 'tasks',       icon: <SquareKanban size={18} />,  label: 'Tasks',       description: 'Project tasks in weekly iterations',    href: '/tasks',       feature: 'tasks' },
+  { id: 'orchestrations', icon: <Network size={18} />,  label: 'Orchestrations', description: 'Jobs and workflows: schedules, runs and failures', href: '/orchestrations', feature: 'orchestrations' },
   { id: 'code',        icon: <Code size={18} />,          label: 'Code',        description: 'Code editor and repositories',          href: '/code',        feature: 'code' },
   { id: 'marketplace', icon: <Store size={18} />,        label: 'Marketplace', description: 'Discover and install new apps',          href: '/marketplace', feature: 'marketplace' },
 ];
 
 const BOTTOM_SECTIONS: SectionDef[] = [
-  { id: 'settings', icon: <Settings size={18} />, label: 'Settings', description: 'Workspace settings and preferences', href: '/settings', feature: 'settings.workspace' },
+  // Opens Settings at the last page visited: every level, no column of its own.
+  { id: 'settings', icon: <Settings size={18} />, label: 'Settings', description: 'Account, workspace, organization and platform settings', href: '/settings' },
 ];
 
 const ALL_SECTIONS: SectionDef[] = [...SECTIONS, ...BOTTOM_SECTIONS];
@@ -129,7 +132,7 @@ export function Sidebar() {
   const setDockWidth = useWorkspaceStore((s) => s.setDockWidth);
 
   const fetchFiles = useFilesStore((s) => s.fetchFiles);
-  const setActiveSource = useFilesStore((s) => s.setActiveSource);
+  const openFilesEntry = useFilesStore((s) => s.openFilesEntry);
   const fetchOntology = useOntologyStore((s) => s.fetchItems);
 
   const canMaps = useFeature('maps');
@@ -146,8 +149,10 @@ export function Sidebar() {
   const canDocuments = useFeature('documents');
   const canSheets = useFeature('sheets');
   const canTasks = useFeature('tasks');
-  // The workspace's settings: the role there brings them, or IAM shows a Roles & permissions section.
-  const canSettingsWorkspace = useOpensWorkspaceSettings();
+  const canOrchestrations = useFeature('orchestrations');
+  // What needs looking at, on its item (Orchestrations: failed runs not seen yet).
+  const railBadges = useRailBadges();
+  const settingsHref = useSettingsHref();
 
   useEffect(() => {
     setMounted(true);
@@ -234,6 +239,8 @@ export function Sidebar() {
       currentPanel: ws.activePanelSection,
     });
     if (next === 'keep') return;
+    // On first load the column held is the stored one: no click to defer to.
+    if (previousPath === null) intendedPanelRef.current = null;
     applyPanelFromRoute(next);
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pathname, urlSection]);
@@ -254,7 +261,7 @@ export function Sidebar() {
     if (feature === 'documents') return !!canDocuments;
     if (feature === 'sheets') return !!canSheets;
     if (feature === 'tasks') return !!canTasks;
-    if (feature === 'settings.workspace') return !!canSettingsWorkspace;
+    if (feature === 'orchestrations') return !!canOrchestrations;
     return true;
   };
 
@@ -279,7 +286,7 @@ export function Sidebar() {
       .filter((s) => isFeatureEnabled(s.feature))
       .sort((a, b) => (index.get(a.id) ?? 999) - (index.get(b.id) ?? 999));
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sidebarNavOrder, canMaps, canChat, canFiles, canDatasets, canApps, canMarketplace, canSearch, canOntology, canGraph, canCode, canSlides, canDocuments, canSheets, canTasks]);
+  }, [sidebarNavOrder, canMaps, canChat, canFiles, canDatasets, canApps, canMarketplace, canSearch, canOntology, canGraph, canCode, canSlides, canDocuments, canSheets, canTasks, canOrchestrations]);
 
   const dockLayout = layoutDockNav(
     navMeasure?.available ?? Number.POSITIVE_INFINITY,
@@ -312,13 +319,13 @@ export function Sidebar() {
       case 'documents': return getWorkspacePath(currentWorkspaceId, '/documents');
       case 'sheets':    return getWorkspacePath(currentWorkspaceId, '/sheets');
       case 'tasks':     return getWorkspacePath(currentWorkspaceId, '/tasks');
+      case 'orchestrations': return getWorkspacePath(currentWorkspaceId, '/orchestrations');
       case 'apps':         return getWorkspacePath(currentWorkspaceId, '/apps');
       case 'marketplace':  return getWorkspacePath(currentWorkspaceId, '/marketplace');
-      case 'infrastructure': return getWorkspacePath(currentWorkspaceId, '/settings/infrastructure');
-      case 'settings':     return getWorkspacePath(currentWorkspaceId, '/settings');
+      case 'settings':     return settingsHref;
       case 'workspaces':   return getWorkspacePath(currentWorkspaceId, '/home');
     }
-  }, [currentWorkspaceId]);
+  }, [currentWorkspaceId, settingsHref]);
 
   useEffect(() => {
     if (!currentWorkspaceId) return;
@@ -352,17 +359,15 @@ export function Sidebar() {
       if (navigates) navigate();
       return;
     }
+    if (section.id === 'settings') {
+      // A full-screen shell of its own: the workspace's column stays as it was for the way back.
+      if (navigates) navigate();
+      return;
+    }
     if (shown === section.id) {
-      if (section.id === 'slides') {
-        const gallery = getDefaultPath('slides');
-        if (gallery && isSlidesNestedPath(pathname, gallery)) {
-          router.push(gallery);
-          return;
-        }
-      }
-      if (section.id === 'documents') {
-        const gallery = getDefaultPath('documents');
-        if (gallery && isDocumentsNestedPath(pathname, gallery)) {
+      if (section.id === 'slides' || section.id === 'documents') {
+        const gallery = getDefaultPath(section.id);
+        if (gallery && isOfficeNestedPath(pathname, gallery)) {
           router.push(gallery);
           return;
         }
@@ -370,7 +375,7 @@ export function Sidebar() {
       showPanel(null);
       return;
     }
-    if (section.id === 'files') setActiveSource('my-drive');
+    if (section.id === 'files') openFilesEntry(); // All Views / Workspace Files
     prefetchSectionPanel(section.id);
     if (navigates) {
       navigate();
@@ -684,9 +689,9 @@ export function Sidebar() {
                   didDragRef.current = false;
                 }
               }}
-              aria-label={section.label}
+              aria-label={railLabel(section.label, railBadges[section.id])}
               className={cn(
-                'flex flex-shrink-0 items-center rounded-lg touch-none outline-none focus-visible:ring-0',
+                'relative flex flex-shrink-0 items-center rounded-lg touch-none outline-none focus-visible:ring-0',
                 'hover:bg-workspace-accent-10 hover:text-workspace-accent',
                 active ? 'bg-workspace-accent-15 text-workspace-accent' : 'text-muted-foreground',
                 labeled ? 'w-full gap-3 py-2 pl-3 pr-4' : 'h-10 w-10 justify-center',
@@ -707,6 +712,7 @@ export function Sidebar() {
             >
               <span className="flex-shrink-0 pointer-events-none">{section.icon}</span>
               {labeled && <span className="truncate text-sm font-medium pointer-events-none">{section.label}</span>}
+              <RailBadgeMark badge={railBadges[section.id]} labeled={labeled} />
             </button>
           );
         })}
@@ -716,7 +722,7 @@ export function Sidebar() {
             type="button"
             data-dock-more=""
             data-testid="dock-more"
-            aria-label="More"
+            aria-label={overflowSections.some((s) => railBadges[s.id]) ? 'More, something needs looking at' : 'More'}
             aria-haspopup="menu"
             aria-expanded={moreOpen}
             onClick={() => {
@@ -734,7 +740,7 @@ export function Sidebar() {
             )}
             onPointerLeave={hideHoverTip}
             className={cn(
-              'flex flex-shrink-0 items-center rounded-lg outline-none focus-visible:ring-0',
+              'relative flex flex-shrink-0 items-center rounded-lg outline-none focus-visible:ring-0',
               'hover:bg-workspace-accent-10 hover:text-workspace-accent',
               moreOpen || overflowSections.some((section) => isSectionActive(section))
                 ? 'bg-workspace-accent-15 text-workspace-accent'
@@ -744,13 +750,22 @@ export function Sidebar() {
           >
             <MoreHorizontal size={18} className="flex-shrink-0" />
             {labeled && <span className="truncate text-sm font-medium">More</span>}
+            {overflowSections.some((s) => railBadges[s.id]) && (
+              <span
+                aria-hidden="true"
+                data-rail-badge=""
+                className={cn(
+                  'pointer-events-none h-2 w-2 rounded-full bg-destructive',
+                  labeled ? 'ml-auto' : 'absolute right-1 top-1',
+                )}
+              />
+            )}
           </button>
         )}
       </nav>
 
       {/*
-        Pinned below the main list so Settings stays in view (Infrastructure is in
-        the avatar menu, above Help).
+        Pinned below the main list so Settings stays in view.
         Same column of destinations: no divider, no top padding of its own.
       */}
       <nav
@@ -760,7 +775,7 @@ export function Sidebar() {
         )}
       >
         {BOTTOM_SECTIONS.filter((s) => isFeatureEnabled(s.feature)).map((section) => {
-          const active = isSectionActive(section) && !pathname.startsWith(getWorkspacePath(currentWorkspaceId, '/settings/infrastructure'));
+          const active = isSectionActive(section);
           return (
             <button
               key={section.id}
@@ -854,6 +869,7 @@ export function Sidebar() {
                   <span className="block truncate text-sm font-medium">{section.label}</span>
                   <span className="block truncate text-xs text-muted-foreground">{section.description}</span>
                 </span>
+                <RailBadgeMark badge={railBadges[section.id]} labeled />
               </button>
             );
           })}

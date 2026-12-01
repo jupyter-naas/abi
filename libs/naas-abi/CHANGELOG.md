@@ -1,5 +1,102 @@
 # CHANGELOG
 
+## Upgrade notes (next release): one people directory
+
+- **Pending invitations become invited users.** Nexus creates a user for every person
+  from the moment they are invited: status `invited`, and `active` after their first
+  sign-in. At the first start after the upgrade, Nexus moves each pending invitation
+  into such a user, in the background:
+  - the user has the same roles and policies the invitation held;
+  - the invitation's pending grants are withdrawn;
+  - the invitation is marked `migrated`.
+
+  The person shows as an Invited member in Org settings › Users and in Workspace ›
+  Members, where it can be resent or removed like any member. The pending-invitations
+  list empties.
+
+  If an identity provider does not answer during the start, its invitations stay
+  pending and keep working; the next start moves them. You can also move them by hand:
+  run `abi user migrate-invitations` for a dry run, then add `--apply`.
+
+  Revoked and accepted invitations are not changed. ADR:
+  `docs/adr/20261119_platform_user_directory.md`.
+- **Adding someone to a workspace no longer makes them an organization member.**
+  - Before, adding someone who had an account to a workspace also gave them the
+    organization `member` role, with the organization's drive and its "members" group.
+    Now they get only the workspace role and the policies the workspace admin picks.
+  - They are still listed in the organization's users as "Workspace access only".
+  - **People who got the organization `member` role that way keep it.** Remove it in
+    Org settings › Users if it was not meant.
+- **Workspace › Members › Add searches the organization's people** by name or email.
+  "Create user" makes a new person, or links the platform account that the email
+  already has. It never makes a duplicate. Linking someone from another organization
+  shows their name and email to your organization's admins.
+- **Configured users (`users:` in the configuration, `config.users.yaml`) are invited
+  users of their identity provider.**
+  - Each one signs in through the provider named by `provider:` (new, optional), else
+    the default provider, else the built-in one.
+  - At start, Nexus creates their account at that provider when it can (`builtin`,
+    `zitadel`, `keycloak`).
+  - Their first sign-in there, with the email verified, opens their account and keeps
+    the configured roles.
+  - This also works through Zitadel or Keycloak. Before, a configured user who signed
+    in through them was refused ("email already in use").
+- **API changes** (for scripts and integrations calling Nexus):
+  - `POST /api/workspaces/{id}/members/invite` and `POST /api/organizations/{id}/members/invite`
+    now answer the person added, the same way whether their account was created or linked:
+    `{status: "added", user: {id, email, name, status}, member, provider, sign_in_email_sent,
+    warning}`. They no longer answer an invitation. `sign_in_email_sent` is true only when a
+    mail was sent.
+  - Inviting someone who already holds a role there answers **409**. It used to resend
+    their invitation: use `POST .../members/{user_id}/resend` instead.
+  - **New routes:**
+    - `GET /api/workspaces/{id}/members/candidates?q=` (the organization's people,
+      at least 2 characters, at most 10 results);
+    - `POST /api/workspaces/{id}/members` (add someone who exists);
+    - `POST /api/workspaces/{id}/members/{user_id}/resend` and its organization
+      counterpart;
+    - `DELETE /api/organizations/{id}/members/{user_id}/access` (remove someone
+      with workspace access only, from every workspace of the organization).
+  - Linking an existing account writes their organization profile (job title, bio, ...)
+    only with an organization role granted in the same call. A workspace grant alone
+    leaves it as it is.
+  - **Organization settings › Analytics** count the organization's people as its
+    directory lists them, including people with a role in one of its workspaces only.
+
+## Upgrade notes (next release): Nexus Analytics in settings
+
+- **The Analytics app is removed.** Analytics are read in Organization settings ›
+  Analytics (its owners and admins, `ReadOrganizationAnalytics`) and Workspace settings ›
+  Analytics (its admins, `ReadWorkspaceAnalytics`), each limited to its own members and
+  workspaces, for Today, Yesterday, This week or This month in the organization's time
+  zone (Organization settings › General › Timezone, `UTC` by default). The app leaves
+  the Apps catalog, and `/analytics` leads to the current organization's section.
+- The platform-wide `GET /api/analytics/*` routes (and `POST /api/analytics/rebuild`)
+  are gone. `POST /api/analytics/events` stays, open to every signed-in user. It now
+  answers 422 to an event whose `timestamp` is not an ISO-8601 date within the last 45
+  days and at most one day ahead of the server's clock (a client whose clock is off by
+  more than a day is not recorded), and it removes control characters (NUL included)
+  from every string of the event.
+- A conversation's messages in the analytics need `ReadAnalyticsConversation`, which no
+  role holds: grant it with a policy.
+- `ReadAnalytics` and `WriteAnalytics` are deprecated and authorize nothing; policies
+  that name them can drop them.
+- The chat's like and dislike are saved through
+  `PATCH /api/chat/conversations/{id}/messages/{id}/feedback`, by the conversation's
+  owner (members and up), instead of the platform admin's analytics route.
+- On first start, **every** legacy event under `naas_abi/nexus/analytics/events/` in
+  object storage, whatever its age, is replayed into the new SQL rollups (kept forever;
+  only events of the last 45 days also get a raw row), with the event log's last 45
+  days. Thirty minutes later the legacy events are replayed again (idempotent, so what
+  old processes of a rolling deploy wrote meanwhile is counted), then the old aggregates
+  and each replayed event file are deleted. A file that cannot be replayed (unreadable,
+  not an event) is never deleted: it is moved to `naas_abi/nexus/analytics/unreadable/`
+  and logged. Nothing is deleted if the storage or the database cannot be read. See
+  `docs/adr/20261119_analytics_scoped_rollups.md`.
+- The migrations no longer re-run an `ALTER TABLE ... ADD COLUMN` whose columns all
+  exist: a start no longer takes an exclusive lock on those tables (`messages`
+  included), so it never waits behind a long transaction on them.
+
 ## Upgrade notes (next release): module scopes
 
 - **Workspace members and viewers need a grant to use what modules expose.** Every
@@ -23,6 +120,1027 @@
   `services/iam/AGENTS.md`, "Module scopes".
 
 <!-- version list -->
+
+## v7.10.0 (2026-12-01)
+
+### Bug Fixes
+
+- **nexus**: A narrowed API key and a cancel never ride on remembered access
+  ([#1667](https://github.com/jupyter-naas/abi/pull/1667),
+  [`f968b19`](https://github.com/jupyter-naas/abi/commit/f968b19c475ee42fbaa48417029d8a4ca6be9131))
+
+- **nexus**: Access › Features describes Orchestrations and links its settings page
+  ([#1667](https://github.com/jupyter-naas/abi/pull/1667),
+  [`d76ab3a`](https://github.com/jupyter-naas/abi/commit/d76ab3aa1a140298936004db06d5e64b0e611c95))
+
+- **nexus**: Every run stays in the workspace it was started from; Runs timeline by day, Stop, Last
+  run ([#1667](https://github.com/jupyter-naas/abi/pull/1667),
+  [`5f1cf25`](https://github.com/jupyter-naas/abi/commit/5f1cf256c13c4fbeb174a704fa33d81de784d309))
+
+- **nexus**: Orchestrations offered everywhere but to members, view beside the search, icons on
+  every row ([#1667](https://github.com/jupyter-naas/abi/pull/1667),
+  [`93eee98`](https://github.com/jupyter-naas/abi/commit/93eee98ebc189a56700aeeff3fa37124022d9747))
+
+- **nexus**: Orchestrations wears the Network icon, the triple store graph-star
+  ([#1667](https://github.com/jupyter-naas/abi/pull/1667),
+  [`114d613`](https://github.com/jupyter-naas/abi/commit/114d6133e464e2ca7e44a4df2d33bd4098fff341))
+
+- **nexus**: Settings › Workflows back as on main, Orchestrations its own page with its own icon
+  ([#1667](https://github.com/jupyter-naas/abi/pull/1667),
+  [`f8868c3`](https://github.com/jupyter-naas/abi/commit/f8868c3ce4d12fc594618d915c1231dcee1f3374))
+
+- **nexus**: Workflows under a Resources group of workspace settings, the panel says how many
+  orchestrations it shows ([#1667](https://github.com/jupyter-naas/abi/pull/1667),
+  [`ac1106d`](https://github.com/jupyter-naas/abi/commit/ac1106d8d01336a56b0e001a82f934cc598192bc))
+
+### Features
+
+- **nexus**: Orchestrations as a workspace feature, with its sidebar and dashboard
+  ([#1670](https://github.com/jupyter-naas/abi/pull/1670),
+  [`4445034`](https://github.com/jupyter-naas/abi/commit/4445034d63271da80874317b907880cb638b9339))
+
+- **nexus**: Orchestrations in a workspace, by module scope
+  ([#1669](https://github.com/jupyter-naas/abi/pull/1669),
+  [`55a85f2`](https://github.com/jupyter-naas/abi/commit/55a85f2794314da3c75cc4f2e8b4a79d68b8b98c))
+
+- **nexus**: Orchestrations in tabs: Overview with a timeline, a table to pause and run, Runs as a
+  table ([#1667](https://github.com/jupyter-naas/abi/pull/1667),
+  [`0514ad2`](https://github.com/jupyter-naas/abi/commit/0514ad26befcfc145152d715359206c73c9e654f))
+
+- **nexus**: Orchestrations in two tabs, Runs on a movable timeline frame, new icons
+  ([#1667](https://github.com/jupyter-naas/abi/pull/1667),
+  [`f63d841`](https://github.com/jupyter-naas/abi/commit/f63d841023eff1243e609ffafce292847d7f2da7))
+
+- **nexus**: Orchestrations Overview tab, Runs over 7 days, lighter reads
+  ([#1667](https://github.com/jupyter-naas/abi/pull/1667),
+  [`aac2eeb`](https://github.com/jupyter-naas/abi/commit/aac2eeb6941f44727ddd3cce34a656ee9b47861a))
+
+- **nexus**: Orchestrations tables trimmed, Schedules/Sensors and Next run, the organization's
+  timezone ([#1667](https://github.com/jupyter-naas/abi/pull/1667),
+  [`e856bae`](https://github.com/jupyter-naas/abi/commit/e856bae57e8fd6deb78e07e19a964d5f0d2b6d32))
+
+- **nexus**: Orchestrations tabs Overview, Runs, Jobs, each named in the URL
+  ([#1667](https://github.com/jupyter-naas/abi/pull/1667),
+  [`15cd66f`](https://github.com/jupyter-naas/abi/commit/15cd66f5c67fa6c13ebc9951027e8a031cde1a76))
+
+- **nexus**: Pause an automation's schedules, from Orchestrations
+  ([#1667](https://github.com/jupyter-naas/abi/pull/1667),
+  [`e4bb24c`](https://github.com/jupyter-naas/abi/commit/e4bb24ca395649755054a3aa654912f22a8c058d))
+
+- **nexus**: Runs names wear their icon, Jobs on one line, no Events filter for now
+  ([#1667](https://github.com/jupyter-naas/abi/pull/1667),
+  [`1112fb7`](https://github.com/jupyter-naas/abi/commit/1112fb7bf4e2e4439e595231a117428b08551bcc))
+
+- **nexus**: Settings › Orchestrations picks what the workspace shows, of the modules it offers
+  ([#1667](https://github.com/jupyter-naas/abi/pull/1667),
+  [`e300352`](https://github.com/jupyter-naas/abi/commit/e300352868a2b5e5b7115278eea804579ab54aed))
+
+- **nexus**: Settings › System › Jobs becomes Orchestrations, laid out as a Settings page
+  ([#1668](https://github.com/jupyter-naas/abi/pull/1668),
+  [`e3446b8`](https://github.com/jupyter-naas/abi/commit/e3446b894d84401baa37638887bf71ffc544b372))
+
+- **nexus**: The rail shows a workspace's unseen orchestration failures
+  ([#1671](https://github.com/jupyter-naas/abi/pull/1671),
+  [`f56dfd7`](https://github.com/jupyter-naas/abi/commit/f56dfd7f4dfc4fabfc23e72dd23e98ac6f444b19))
+
+- **nexus**: Workflows becomes a Platform settings › Resources page, gone from workspace settings
+  ([#1667](https://github.com/jupyter-naas/abi/pull/1667),
+  [`2f3d8a2`](https://github.com/jupyter-naas/abi/commit/2f3d8a2f5b321991887b990ea8982ae78ad1ade8))
+
+
+## v7.9.2 (2026-12-01)
+
+### Bug Fixes
+
+- **tasks**: The member directory lists the workspace's members through IAM
+  ([`1239c76`](https://github.com/jupyter-naas/abi/commit/1239c764f272cc30f1c586754281840a304323ca))
+
+
+## v7.9.1 (2026-11-30)
+
+### Bug Fixes
+
+- **nexus**: The top bar's Open panel opens the page's section, not Chat
+  ([#1665](https://github.com/jupyter-naas/abi/pull/1665),
+  [`8179bfe`](https://github.com/jupyter-naas/abi/commit/8179bfe155d47d9ba4a71778d3201cd8deeadb88))
+
+
+## v7.9.0 (2026-11-30)
+
+### Features
+
+- **nexus**: A–Z / Modules view toggle in the Apps sidebar, in place of the app count
+  ([#1663](https://github.com/jupyter-naas/abi/pull/1663),
+  [`f9356d8`](https://github.com/jupyter-naas/abi/commit/f9356d84354bc55e7f62f49c92eb374d33cf1ce0))
+
+
+## v7.8.0 (2026-11-30)
+
+### Bug Fixes
+
+- **nexus**: The view tabs' menus open over the page, not inside the tab strip
+  ([#1661](https://github.com/jupyter-naas/abi/pull/1661),
+  [`a75510c`](https://github.com/jupyter-naas/abi/commit/a75510c696d6d41bf44d43a07a7418f8728f1cf4))
+
+### Features
+
+- **nexus**: Category and module filters with search in the Apps sidebar, icon-only toolbar
+  ([#1661](https://github.com/jupyter-naas/abi/pull/1661),
+  [`be6b2e7`](https://github.com/jupyter-naas/abi/commit/be6b2e7a6f78f5635d8a9261de850393a519b5d3))
+
+
+## v7.7.1 (2026-11-30)
+
+### Bug Fixes
+
+- **analytics**: Count organization pages, and let platform admins include the admins
+  ([`db38f7e`](https://github.com/jupyter-naas/abi/commit/db38f7e19d62a4519b751219e459153dd2b061df))
+
+### Testing
+
+- **analytics**: The access store's answers carry can_include_admins
+  ([`91b82e6`](https://github.com/jupyter-naas/abi/commit/91b82e653ba6a061387d4d0b570473efa2863965))
+
+
+## v7.7.0 (2026-11-27)
+
+### Bug Fixes
+
+- **iam**: An organization's people see it, and nothing it holds
+  ([`a4b93eb`](https://github.com/jupyter-naas/abi/commit/a4b93eba8d7553aadb4a5955136991bc658a2d35))
+
+- **nexus**: A hard refresh paints the workspace's or organization's colors at once
+  ([`82ded78`](https://github.com/jupyter-naas/abi/commit/82ded78c4a58c6411cbfb6c75414e55b3e797b60))
+
+- **nexus**: A picker's list opening above hugs its trigger
+  ([`9b9c5c4`](https://github.com/jupyter-naas/abi/commit/9b9c5c4ac1d760bf4307973e3e7d31519c89374c))
+
+- **nexus**: A Viewer is not shown a chat they cannot use
+  ([`c9f5cb2`](https://github.com/jupyter-naas/abi/commit/c9f5cb265f0ff0a8db273181a41eaefbfc1af8a0))
+
+- **nexus**: A workspace lists its own policies, and a person's page takes them out of the workspace
+  ([`89e15b2`](https://github.com/jupyter-naas/abi/commit/89e15b29dafa50c954ece9cbb5f7e27fff785d75))
+
+- **nexus**: Access lists Groups and Policies first, then Features and Modules
+  ([`e2aa244`](https://github.com/jupyter-naas/abi/commit/e2aa244670194764a3259a87ced9929545a95d2f))
+
+- **nexus**: Account settings' Save buttons stay faded until something changes
+  ([`b4f6553`](https://github.com/jupyter-naas/abi/commit/b4f6553fdae66fd0bb535b8b63c036f6dcc74bef))
+
+- **nexus**: Features lists the Nexus Files feature, Access orders Services before Modules, the
+  Policy dropdown always shows
+  ([`1a29f94`](https://github.com/jupyter-naas/abi/commit/1a29f94ceaef045fe374dce646d520c28f8563b8))
+
+- **nexus**: Features' badge reads one value, as Core Services and Modules
+  ([`e49c036`](https://github.com/jupyter-naas/abi/commit/e49c0361f98780400980159fe3c908986a27d625))
+
+- **nexus**: Fields and dropdowns keep their border on focus; a toast when a graph is created
+  ([`6866044`](https://github.com/jupyter-naas/abi/commit/68660449aec57f144d6283666641b17ac4697870))
+
+- **nexus**: Kit dialogs and menus behave under the keyboard; audit findings
+  ([#1513](https://github.com/jupyter-naas/abi/pull/1513),
+  [`36b0a49`](https://github.com/jupyter-naas/abi/commit/36b0a49c11c0135b01e3037adec56b1a36669905))
+
+- **nexus**: Links keep the policy picked; the model catalog has a page again
+  ([`302ffdf`](https://github.com/jupyter-naas/abi/commit/302ffdfeec71281437b2c06369c78965f1ba6b63))
+
+- **nexus**: No Configure link for a feature at Access None
+  ([`01cdb6e`](https://github.com/jupyter-naas/abi/commit/01cdb6e40f673baae11f0b2426287738315a8839))
+
+- **nexus**: Platform settings' Organization picker sits before Policy, in its row
+  ([`40974f2`](https://github.com/jupyter-naas/abi/commit/40974f2d673e8a690eb6bfe03be3f8af608a48a0))
+
+- **nexus**: Platform › Users › a person is named from their account
+  ([`0674286`](https://github.com/jupyter-naas/abi/commit/06742868c2c2721c6131b29cfc1e3d4a3f3bae65))
+
+- **nexus**: Settings › Files without the section header under the page's own
+  ([`bbd80af`](https://github.com/jupyter-naas/abi/commit/bbd80af324f2f5a339438d2aca44542f39eae2c1))
+
+- **nexus**: The Features page says what it edits in one line
+  ([`00b5174`](https://github.com/jupyter-naas/abi/commit/00b51745577ce2c224f862a4b04bba33e6925695))
+
+- **nexus**: The offer editor's Models, Maps and Ontologies sections merged as three
+  ([`e0910fc`](https://github.com/jupyter-naas/abi/commit/e0910fcb62301bc5fa73584525e39d0816d0077a))
+
+- **nexus**: The Policy dropdown sits under the page's words, at its left (Features, Services,
+  Modules)
+  ([`c3fb8e3`](https://github.com/jupyter-naas/abi/commit/c3fb8e3f5d19533df4df91d7977ec3d7a56fa424))
+
+### Features
+
+- **iam**: A bound gives its container's people what it names outside it
+  ([`3ceb2d8`](https://github.com/jupyter-naas/abi/commit/3ceb2d84abf39658df492e4eb9451c4f2bbdfadd))
+
+- **nexus**: A dataset namespace is offered whole or dataset by dataset
+  ([`fddd452`](https://github.com/jupyter-naas/abi/commit/fddd45224c5ec221c07ccda02cb2a7d09edf0d36))
+
+- **nexus**: A feature given brings its Naas Abi agent; Agents brings Abi
+  ([`e15e3db`](https://github.com/jupyter-naas/abi/commit/e15e3db3ef2e3fa6cd0fabe872c3bc30a2d73b42))
+
+- **nexus**: A page each for Maps feeds and layers and Search topics
+  ([`11dfb80`](https://github.com/jupyter-naas/abi/commit/11dfb801f3599bfef741d05568f2136c1fde4101))
+
+- **nexus**: A workspace's Features pages hang under Access › Features
+  ([`02e68a9`](https://github.com/jupyter-naas/abi/commit/02e68a96084823465aa97f75fd3b81dee800823e))
+
+- **nexus**: A workspace's offer gives its files: Organization, Platform, System
+  ([`5f0f1c9`](https://github.com/jupyter-naas/abi/commit/5f0f1c94af4818de3d4f44f17353758b74b5711f))
+
+- **nexus**: A workspace's offer gives its shared graphs
+  ([`58b54dd`](https://github.com/jupyter-naas/abi/commit/58b54dd0591586c836160e84745673b699e1d583))
+
+- **nexus**: A workspace's offer gives the maps it uses without owning them
+  ([`d19c700`](https://github.com/jupyter-naas/abi/commit/d19c70021f3c5807ddb6edb188737e98e524e99b))
+
+- **nexus**: A workspace's offer names the chat models it uses, and its default
+  ([`a1f6bc8`](https://github.com/jupyter-naas/abi/commit/a1f6bc8ff71aaadf52279654710092a6b6f77152))
+
+- **nexus**: A workspace's ontologies are its offer
+  ([`56b865b`](https://github.com/jupyter-naas/abi/commit/56b865b4afec608d325ad3398d20ae3a67f0ae6d))
+
+- **nexus**: A workspace's search sources are its offer, checked by the API
+  ([`4459e56`](https://github.com/jupyter-naas/abi/commit/4459e562582230784ef17afc386e0a559d7f11e8))
+
+- **nexus**: Access levels of Nexus features and core services, a cap in the offer or a grant
+  ([`899a735`](https://github.com/jupyter-naas/abi/commit/899a735561e658caed71cc29c62bb7d86392893a))
+
+- **nexus**: Access › Features and Access › Modules choose what a workspace offers
+  ([`57c959d`](https://github.com/jupyter-naas/abi/commit/57c959dbe6e3c375c8ebf611686f5de37bf1a2d1))
+
+- **nexus**: Access › Features and Modules edit a policy picked from a dropdown
+  ([`eed084f`](https://github.com/jupyter-naas/abi/commit/eed084f53053a220c9eb313e1e91ba2a06de827b))
+
+- **nexus**: Account › Appearance offers Light and Dark, in a settings section
+  ([`476282c`](https://github.com/jupyter-naas/abi/commit/476282cf468d830d0bca706b2194a11fd901423e))
+
+- **nexus**: Agents and Skills open an instance page to create and edit
+  ([`b3bd107`](https://github.com/jupyter-naas/abi/commit/b3bd1070fb6c01d551ef00434e08ec580b0d58c7))
+
+- **nexus**: Batch changes on Features, Core Services and Modules
+  ([`ee81259`](https://github.com/jupyter-naas/abi/commit/ee812599fedbb75df702697c6e4ca4f377d432ed))
+
+- **nexus**: Components settings tables page by 20
+  ([`37ac763`](https://github.com/jupyter-naas/abi/commit/37ac7636b5b6d27ede9816ae6c56543c80f7509a))
+
+- **nexus**: Core Services; no count line above the search on Users and Core Services
+  ([`1a3c107`](https://github.com/jupyter-naas/abi/commit/1a3c107149e49788e1e016a82fd89ae110d1af9b))
+
+- **nexus**: Datasets sidebar as Ontology's; fields keep their border on focus
+  ([`47df254`](https://github.com/jupyter-naas/abi/commit/47df2548e03f83a4f57d8464afaee66479e50e2c))
+
+- **nexus**: Enable or disable module items on Agents, Apps and Workflows
+  ([`591fc01`](https://github.com/jupyter-naas/abi/commit/591fc01395893ad26945ce344bd26fe5ffa5c958))
+
+- **nexus**: Every workspace settings list laid out as Users: columns that sort and filter
+  ([`166e5a7`](https://github.com/jupyter-naas/abi/commit/166e5a77b49c9bc4b0225382557d08e509f166f3))
+
+- **nexus**: Features keeps one Access column; None takes a feature out
+  ([`168568e`](https://github.com/jupyter-naas/abi/commit/168568ecdedd98dd77d635a59722aa01b630a89f))
+
+- **nexus**: Features table: description, access explained, an Enabled checkbox, a link to each
+  feature's page
+  ([`11ffecc`](https://github.com/jupyter-naas/abi/commit/11ffeccc6689c5e056306828547f2e6e7b015d8d))
+
+- **nexus**: Features: no legend, an unsaved-changes bar, the nav follows at once
+  ([`4e9b6fa`](https://github.com/jupyter-naas/abi/commit/4e9b6fa626ba452ba7d1e59974107ac5441ea634))
+
+- **nexus**: Groups sits under Users; Access lists Features, Services, Modules, Policies
+  ([`00a900f`](https://github.com/jupyter-naas/abi/commit/00a900f3458ce4683309eaae370facc8fc8b6961))
+
+- **nexus**: Modules: one row per module, its contents and items unfolded under it
+  ([`5a6868d`](https://github.com/jupyter-naas/abi/commit/5a6868d8603e58a0285fb46f66716a734b6c4d57))
+
+- **nexus**: Modules: one value in the badge, no count line above the search
+  ([`5e7dbee`](https://github.com/jupyter-naas/abi/commit/5e7dbee33c9c1280b13eee13323c6e0848edac95))
+
+- **nexus**: One design kit in components/ui, and a Theme page that shows it
+  ([#1513](https://github.com/jupyter-naas/abi/pull/1513),
+  [`a352481`](https://github.com/jupyter-naas/abi/commit/a35248185d32ead2f9469f2a0076e51e14497553))
+
+- **nexus**: Organization › Access › Features, Services and Modules on "<O> access"; None denies a
+  feature itself
+  ([`d39650e`](https://github.com/jupyter-naas/abi/commit/d39650e0e5d38f7a21e822cbbca2a59e03bba257))
+
+- **nexus**: Organization › Branding in the platform's sections, two logo blocks
+  ([`35916e2`](https://github.com/jupyter-naas/abi/commit/35916e2f25761d79aca30d175acba3ad1c125c3c))
+
+- **nexus**: Person pages: picture in the header, one profile section, View as first
+  ([`3999104`](https://github.com/jupyter-naas/abi/commit/3999104b7f3ebdb2a746ee1b2827a23cd9734bb9))
+
+- **nexus**: Pick the policy of the Features and Access pages in the Settings column
+  ([`94b704f`](https://github.com/jupyter-naas/abi/commit/94b704f91301689d8d5f849331b9154b0f04a3ad))
+
+- **nexus**: Platform access, what the platform offers its organizations
+  ([`63aa0d2`](https://github.com/jupyter-naas/abi/commit/63aa0d252fa11032c0ccff662e3f9c61dcd7a2c7))
+
+- **nexus**: Platform settings: Groups under Users, Features/Services/Modules in Access
+  ([`bcbe4ac`](https://github.com/jupyter-naas/abi/commit/bcbe4aca5e6b8d0dd06cdd1659ec385e13f6eda5))
+
+- **nexus**: Policies first in Access
+  ([`1a0c828`](https://github.com/jupyter-naas/abi/commit/1a0c828caef1ecd353f6a3205df577e5cbd892bb))
+
+- **nexus**: Search the Settings column; the Features sub-group behind a rule
+  ([`3ea8136`](https://github.com/jupyter-naas/abi/commit/3ea81366701004507668a4d259adfc9799ad8167))
+
+- **nexus**: Services gets its own icon; Models leaves the nav with the chat
+  ([`f3d93a0`](https://github.com/jupyter-naas/abi/commit/f3d93a0a625209a40054503c8731d482b2ca88c6))
+
+- **nexus**: Settings column hover tips and shorter page descriptions
+  ([`d48f35a`](https://github.com/jupyter-naas/abi/commit/d48f35a10909d4682c8e30699f6a94587d07b420))
+
+- **nexus**: Settings column: the sidebar's icons, level pickers at page size
+  ([`59f94d9`](https://github.com/jupyter-naas/abi/commit/59f94d93a3fad0df6e4ee782cb0c2883acd871dc))
+
+- **nexus**: Settings › Datasets selects datasets of an unfolded namespace
+  ([`a777865`](https://github.com/jupyter-naas/abi/commit/a777865407764b3d3695b578efb15f2e8cb9d4f9))
+
+- **nexus**: Settings › Datasets unfolds each namespace's datasets
+  ([`9ece275`](https://github.com/jupyter-naas/abi/commit/9ece2750b78688bb1b1c129728c0bbf232945dcc))
+
+- **nexus**: Settings › Datasets: the dataset namespaces a workspace uses, in its offer
+  ([`5a62dbc`](https://github.com/jupyter-naas/abi/commit/5a62dbc10af05ef5d505b44b6e8bd7cc42bf3f29))
+
+- **nexus**: Settings › Features laid out as Users: search, columns that sort and filter, pages,
+  export
+  ([`b6c3d6b`](https://github.com/jupyter-naas/abi/commit/b6c3d6b3e9581803d3c7af2f0882db76be2355d0))
+
+- **nexus**: Settings › Files is a table, as the other pages
+  ([`50a6195`](https://github.com/jupyter-naas/abi/commit/50a6195f56b86d1912adedee089f1cb3c6ac131d))
+
+- **nexus**: The Configuration tab shows and changes a workspace's ontologies
+  ([`6ff76ee`](https://github.com/jupyter-naas/abi/commit/6ff76ee8acfc2e617ad5e60d6c6cd658b03949f3))
+
+- **nexus**: The creation pages share one layout
+  ([`4be3bd9`](https://github.com/jupyter-naas/abi/commit/4be3bd9481ada6696dcbcde04eae1d3b882defa5))
+
+- **nexus**: The desk wallpaper zooms out to 50%; the wheel zooms only with Ctrl
+  ([`c0de7a6`](https://github.com/jupyter-naas/abi/commit/c0de7a683b402c82ebf8ecfca75b50c8f99ae1d1))
+
+- **nexus**: The three General pages share one layout
+  ([`8a69004`](https://github.com/jupyter-naas/abi/commit/8a69004b1b1afb4b6ba1241962b8f97b1da237a1))
+
+- **nexus**: The workspace offer is edited from its settings pages, not the policy's Configuration
+  tab
+  ([`4bf07d5`](https://github.com/jupyter-naas/abi/commit/4bf07d5c07627ed8a8c7cfd0ce2d97725102a330))
+
+- **nexus**: View as opens a modal, and says why when it is not possible
+  ([`7b58cfc`](https://github.com/jupyter-naas/abi/commit/7b58cfc4c1e1d107468902dbaae3a571f3ee3ad4))
+
+- **nexus**: Workspace Settings has a Features page and a Files page
+  ([`2e4c21a`](https://github.com/jupyter-naas/abi/commit/2e4c21a4cfd930ce025cc28c89d55bb184b70497))
+
+- **nexus**: Workspace › General saves everything with one Save, kept until then
+  ([`655a8b1`](https://github.com/jupyter-naas/abi/commit/655a8b18a65a62a4a2679eaaf38c02329c0ec09c))
+
+- **view-as**: Say why no workspace may be viewed (GET /api/iam/view-as/eligibility)
+  ([`0b364a0`](https://github.com/jupyter-naas/abi/commit/0b364a00083561638f6ac1f5f8792ca5b41f020d))
+
+- **workspaces**: Read a member's profile at the workspace (GET …/members/{user_id}/profile)
+  ([`81f03d6`](https://github.com/jupyter-naas/abi/commit/81f03d65e0ebeafcd3a5339e30f0eea31a2630a0))
+
+### Refactoring
+
+- **nexus**: An organization skill is no longer switched per workspace
+  ([`3c82bb7`](https://github.com/jupyter-naas/abi/commit/3c82bb728444f25af34c1a0340af31d3ab482b3a))
+
+- **nexus**: Documents, Sheets and Slides share one tree, gallery, project menu and status bar
+  ([#1513](https://github.com/jupyter-naas/abi/pull/1513),
+  [`9e2b3e8`](https://github.com/jupyter-naas/abi/commit/9e2b3e87c268bcc5b442517e9c230b4336b8f490))
+
+- **nexus**: Every app menu bar uses the kit menu
+  ([#1513](https://github.com/jupyter-naas/abi/pull/1513),
+  [`856eb7f`](https://github.com/jupyter-naas/abi/commit/856eb7f62aff805878fbe224f1e61e34e1a9414a))
+
+- **nexus**: Graph and Ontology toasts use the kit toast
+  ([#1513](https://github.com/jupyter-naas/abi/pull/1513),
+  [`13abc84`](https://github.com/jupyter-naas/abi/commit/13abc84754e4d17320bfa95d59aa57664235156b))
+
+- **nexus**: One dialog for every modal, no browser alert or confirm
+  ([#1513](https://github.com/jupyter-naas/abi/pull/1513),
+  [`549a4d8`](https://github.com/jupyter-naas/abi/commit/549a4d8b8ab4d1c9c15c4735991173ed2896adf3))
+
+- **nexus**: One saving rule and batch changes on the Features pages
+  ([`b9df5f2`](https://github.com/jupyter-naas/abi/commit/b9df5f2333f8933918d4a603e3f9fe2e34655db5))
+
+- **nexus**: One skeleton for the Workspace settings › Features pages
+  ([`420cf36`](https://github.com/jupyter-naas/abi/commit/420cf3688815c7f4fcac463454ec1a04b2e605d8))
+
+- **nexus**: Retire /api/workspaces/{id}/platform-files, Settings › Files writes the offer
+  ([`0a45735`](https://github.com/jupyter-naas/abi/commit/0a457354bc4f14da6adf6b12eb4b7fe82f1ce610))
+
+- **nexus**: The Data explorer and System pages use the kit
+  ([#1513](https://github.com/jupyter-naas/abi/pull/1513),
+  [`cb2a2b9`](https://github.com/jupyter-naas/abi/commit/cb2a2b96757a84ae8050de775102eca79dd0fe30))
+
+- **nexus**: The table of Settings › Users as a shared settings table
+  ([`2ae842a`](https://github.com/jupyter-naas/abi/commit/2ae842aa3c0b93d35cb659e152ba69beccfd607c))
+
+### Testing
+
+- **nexus**: The Theme page renders every section of the kit
+  ([#1513](https://github.com/jupyter-naas/abi/pull/1513),
+  [`f18ff7a`](https://github.com/jupyter-naas/abi/commit/f18ff7ad4e329c1b8d4fe2261255fc9982de5d89))
+
+- **nexus**: Web search is a read by POST in a view
+  ([`5acc912`](https://github.com/jupyter-naas/abi/commit/5acc9122c7bf8555df45ddd4db472e9323aaf578))
+
+
+## v7.6.0 (2026-11-26)
+
+
+## v7.5.1 (2026-11-25)
+
+### Bug Fixes
+
+- **nexus**: A person's add buttons say what they add, Scope columns, an offer shown at once
+  ([`17ed6ce`](https://github.com/jupyter-naas/abi/commit/17ed6ceb13f6aaf1b2f8325656a8ec4accc000bc))
+
+- **nexus**: The access pages ask before what cannot be undone, and leave a group owned above alone
+  ([`c8acf87`](https://github.com/jupyter-naas/abi/commit/c8acf872270cab14d0072e24059bbc1f84e5bceb))
+
+
+## v7.5.0 (2026-11-25)
+
+### Bug Fixes
+
+- **nexus**: A group's Info without the Owned by field (its owner is under its name)
+  ([`a643f15`](https://github.com/jupyter-naas/abi/commit/a643f153abccd5474e4b48cf7108f82bc7ca1ef4))
+
+- **nexus**: A person's Info without the ID field (their id is under their name)
+  ([`4058519`](https://github.com/jupyter-naas/abi/commit/405851931fa2ccc59c457d72325d61e1fc119693))
+
+### Features
+
+- **nexus**: A group's description on its page
+  ([`3303d47`](https://github.com/jupyter-naas/abi/commit/3303d475f00f4ab80c362a0b715937188368644b))
+
+- **nexus**: The access model's groups say what they are for
+  ([`5183a9e`](https://github.com/jupyter-naas/abi/commit/5183a9e82cf6b28077b8b99032cdeab7994ef582))
+
+
+## v7.4.0 (2026-11-25)
+
+### Bug Fixes
+
+- **nexus**: A group page's member changes reach what follows them; members named by their accounts
+  ([`065cb8d`](https://github.com/jupyter-naas/abi/commit/065cb8dc4e61397dea397f33ce1af4c0a0293c81))
+
+- **nexus**: A member through a membership group is related to their organization
+  ([`d58c788`](https://github.com/jupyter-naas/abi/commit/d58c78870d9460e877b023128ca61752678cb508))
+
+- **nexus**: A policy's sub-policies apart from its description in Info
+  ([`f7defd9`](https://github.com/jupyter-naas/abi/commit/f7defd99a041ebe7ae3ee82772d87a6b54c658bc))
+
+- **nexus**: Settings is no switch of an offer
+  ([`a63ec5d`](https://github.com/jupyter-naas/abi/commit/a63ec5d1cd46062b7fbbcc1ef7bc56dc02fd89fb))
+
+- **nexus**: The app waits for the workspaces before it shows
+  ([`4d5fbb1`](https://github.com/jupyter-naas/abi/commit/4d5fbb185c7a03984d9ac07916a3b5378412a64e))
+
+- **nexus-web**: The organization's Settings tab reads Organization
+  ([`7c0ad79`](https://github.com/jupyter-naas/abi/commit/7c0ad7909c0cd7380f26297af27adea02ede2172))
+
+### Features
+
+- **iam**: An organization's admin holds no level
+  ([`6f027d8`](https://github.com/jupyter-naas/abi/commit/6f027d89764bf6e82e9b99acafd804573e56e3b9))
+
+- **nexus**: A group's fields as Settings shows them, its policies before its members
+  ([`107bbbc`](https://github.com/jupyter-naas/abi/commit/107bbbcccb5898981a04738ed4e1e147d84dfb9c))
+
+- **nexus**: A group's members say when they joined it
+  ([`81b5f9a`](https://github.com/jupyter-naas/abi/commit/81b5f9a17b207b5fd12357ec376e1ee41afae89f))
+
+- **nexus**: A group's page in three sections, and Create group opens one
+  ([`65c5236`](https://github.com/jupyter-naas/abi/commit/65c52367e34b52eb967f88c984186911aca64990))
+
+- **nexus**: A member's Role at a workspace, shown in Users and changed on their page
+  ([`df640e2`](https://github.com/jupyter-naas/abi/commit/df640e217019615a6b54a785d7bb43bb9f72b59c))
+
+- **nexus**: A person's page manages their workspaces, groups and policies
+  ([`a48b228`](https://github.com/jupyter-naas/abi/commit/a48b2282d8ee1756f63e617bcd431ed54c639519))
+
+- **nexus**: A policy's Held by after its Configuration, its validity at the section's top
+  ([`a203f68`](https://github.com/jupyter-naas/abi/commit/a203f688d65abf2a930e9012b45646cc99b16bb9))
+
+- **nexus**: A policy's page: Discard changes in the header, no Cancel
+  ([`776e9ff`](https://github.com/jupyter-naas/abi/commit/776e9ffd1864195de2db81ec31c2190ca8d3f114))
+
+- **nexus**: A policy's page: Held by under its name, its sub-policies counted
+  ([`3357be0`](https://github.com/jupyter-naas/abi/commit/3357be0ebd9411e24537855d37681b5712a76834))
+
+- **nexus**: A policy's page: its offer as Configuration, Attach from the header
+  ([`830f069`](https://github.com/jupyter-naas/abi/commit/830f069156478609687dc80a182b62bafd5732f5))
+
+- **nexus**: A workspace shows the features it offers, to everyone
+  ([`c6dff61`](https://github.com/jupyter-naas/abi/commit/c6dff616bdd044d71b14f09baed7e4ed7817b102))
+
+- **nexus**: Access lists page by 20; Policies reads every page itself
+  ([`799e9ae`](https://github.com/jupyter-naas/abi/commit/799e9ae45d0e8f5c6e396864b1faed9a44f9527d))
+
+- **nexus**: An instance's page is shown alone, and opens at once
+  ([`ddbd457`](https://github.com/jupyter-naas/abi/commit/ddbd457b0e6ecde9494b7c2a021a4f28cf4d94e2))
+
+- **nexus**: An instance's page opens on its name, then its sections, as Settings shows them
+  ([`456ac5d`](https://github.com/jupyter-naas/abi/commit/456ac5d126b5d24ff595a5cb60e14b26ae82212d))
+
+- **nexus**: Joined, Role in the organization's and the platform's Users, org admins write shared
+  graphs
+  ([`0fd944e`](https://github.com/jupyter-naas/abi/commit/0fd944ed471d5c36901e294f9f24642c0ea51c78))
+
+- **nexus**: Role at an organization and on the platform; Invite user adds or invites
+  ([`a240dad`](https://github.com/jupyter-naas/abi/commit/a240dad604f201acc61963d210b944795917ed26))
+
+- **nexus**: The access move drops the admins groups another role already gives
+  ([`fce5da1`](https://github.com/jupyter-naas/abi/commit/fce5da137ba74fc8dd7b0759d7f068fbb41d2399))
+
+- **nexus**: Users lists page by 20, their people first and roles after
+  ([`3a78303`](https://github.com/jupyter-naas/abi/commit/3a783030bc2e62b9c5fe50d2f6d8b577bda1540f))
+
+- **nexus**: Workspace settings drop Data Export and Secrets
+  ([`1430f75`](https://github.com/jupyter-naas/abi/commit/1430f7583f0de84dd5b653ea6a9af5f5586d4ab3))
+
+- **nexus-web**: Add people adds an existing person at once; Users drops IdP groups and Levels
+  ([`22a60f5`](https://github.com/jupyter-naas/abi/commit/22a60f576b7195c8ccb31b06e69bb813cb6b6a19))
+
+- **nexus-web**: Add people opens a dialog, with Create user when nobody matches
+  ([`936db21`](https://github.com/jupyter-naas/abi/commit/936db216d7c84f84c1c8c9bd358c3e4d25087ae3))
+
+- **nexus-web**: Workspace settings › Users sorts and filters by column, as Platform's
+  ([`b9c9661`](https://github.com/jupyter-naas/abi/commit/b9c9661fc4c8f854dae0d2184f0149c61ba23bf4))
+
+### Performance Improvements
+
+- **nexus**: A workspace's members are read from it, not from the whole deployment
+  ([`7f52979`](https://github.com/jupyter-naas/abi/commit/7f52979395c98b2b07831cce0a1f6a8a31259fe5))
+
+
+## v7.3.1 (2026-11-23)
+
+### Bug Fixes
+
+- **nexus-web**: Bind Settings resources as soon as the session is confirmed
+  ([#1606](https://github.com/jupyter-naas/abi/pull/1606),
+  [`ffc15b2`](https://github.com/jupyter-naas/abi/commit/ffc15b279580da35112093119fb69c0e9c9fe4b5))
+
+- **nexus-web**: Keep page state across the session read of a page load
+  ([#1607](https://github.com/jupyter-naas/abi/pull/1607),
+  [`aca927d`](https://github.com/jupyter-naas/abi/commit/aca927de2162e28cc5370716897465b5f7c52856))
+
+- **nexus-web**: Keep permission reads across the session read of a page load
+  ([#1605](https://github.com/jupyter-naas/abi/pull/1605),
+  [`d5f6995`](https://github.com/jupyter-naas/abi/commit/d5f699502043cc96b5d7670d4ec80eb7bf408976))
+
+- **nexus-web**: Keep Settings resources once the session is confirmed
+  ([#1606](https://github.com/jupyter-naas/abi/pull/1606),
+  [`2b49538`](https://github.com/jupyter-naas/abi/commit/2b49538c6928ae3c20ef0967d127932d2d33aea7))
+
+- **nexus-web**: Keep unknown service names on the generic data view
+  ([#1609](https://github.com/jupyter-naas/abi/pull/1609),
+  [`132919c`](https://github.com/jupyter-naas/abi/commit/132919c62bf5ec252188f989987156b40533ff10))
+
+### Performance Improvements
+
+- **nexus**: Batch Settings access summaries and bound lists
+  ([#1608](https://github.com/jupyter-naas/abi/pull/1608),
+  [`9e098dc`](https://github.com/jupyter-naas/abi/commit/9e098dca5f22fd79859faa444b2b2c0afc7df569))
+
+- **nexus-web**: Defer inactive Settings views and bound polling
+  ([#1609](https://github.com/jupyter-naas/abi/pull/1609),
+  [`2180252`](https://github.com/jupyter-naas/abi/commit/21802527b4816fd8d5843fafd83f83e15bc4709c))
+
+- **nexus-web**: Keep Settings page state across navigation
+  ([#1607](https://github.com/jupyter-naas/abi/pull/1607),
+  [`e69e64b`](https://github.com/jupyter-naas/abi/commit/e69e64b50448fd1900260d94668e1103fb87a749))
+
+- **nexus-web**: Share permission reads by session and scope
+  ([#1605](https://github.com/jupyter-naas/abi/pull/1605),
+  [`21702b8`](https://github.com/jupyter-naas/abi/commit/21702b8db3e0536e8b8deb20537c5a7d97f0de5f))
+
+- **nexus-web**: Share Settings resource reads by explicit policy
+  ([#1606](https://github.com/jupyter-naas/abi/pull/1606),
+  [`d5d6209`](https://github.com/jupyter-naas/abi/commit/d5d62098d82cf4b51f9564dbdec3fa51cb4df00c))
+
+
+## v7.3.0 (2026-11-23)
+
+### Bug Fixes
+
+- **nexus**: Config.yaml's level_features reaches the Nexus settings
+  ([`5b7a2fb`](https://github.com/jupyter-naas/abi/commit/5b7a2fbfda46670705af0afccfdf0c9c9a2bb5cb))
+
+### Features
+
+- **nexus**: A deployment sets the features of the Viewer and Member levels
+  ([`413a249`](https://github.com/jupyter-naas/abi/commit/413a2491cf6bc1792b81ce54f1483cf7df942f8e))
+
+
+## v7.2.0 (2026-11-23)
+
+### Bug Fixes
+
+- **nexus**: The role features move skips scopes of the new model
+  ([`b427bc9`](https://github.com/jupyter-naas/abi/commit/b427bc9fe8016e6023cfedab90fd76f6098ee590))
+
+- **nexus**: The sets' move skips grants at ${my workspaces}; a new install's first start records
+  every move
+  ([`44eecff`](https://github.com/jupyter-naas/abi/commit/44eecffbc3bac5dc946b915d5ea129c0974b8c61))
+
+- **nexus**: The Settings measure script is executable; a view answers capabilities by scope
+  ([`4395b3a`](https://github.com/jupyter-naas/abi/commit/4395b3a2e2f0c6ab575fbdc4c382b69e79035802))
+
+- **nexus-api**: Keep Settings cache authorization fresh (#1604)
+  ([#1612](https://github.com/jupyter-naas/abi/pull/1612),
+  [`d4dcbc3`](https://github.com/jupyter-naas/abi/commit/d4dcbc370900a6313d58ed65bc976dd4ef88f35d))
+
+- **nexus-api**: Write an offer section past 100 items in parts
+  ([#1587](https://github.com/jupyter-naas/abi/pull/1587),
+  [`edaaff3`](https://github.com/jupyter-naas/abi/commit/edaaff330ec7990c5b5cdabd3e68b2bf4b940140))
+
+### Features
+
+- **nexus**: A workspace's lists show what it offers, for everyone
+  ([`d12dc91`](https://github.com/jupyter-naas/abi/commit/d12dc91e4e5ad0e3fb628ed2940e57582b32de8c))
+
+- **nexus**: Convert the legacy drive flags in the access move
+  ([#1587](https://github.com/jupyter-naas/abi/pull/1587),
+  [`0f0317f`](https://github.com/jupyter-naas/abi/commit/0f0317f1258e40b7a272c7280eaec51f148ff57c))
+
+- **nexus**: Move per-person attachments to the groups model at start
+  ([#1587](https://github.com/jupyter-naas/abi/pull/1587),
+  [`d04e52f`](https://github.com/jupyter-naas/abi/commit/d04e52f634b2d0c9404d27bd413491fc7fab56de))
+
+- **nexus**: Platform Files setting per workspace, routes, web control and module check
+  ([#1590](https://github.com/jupyter-naas/abi/pull/1590),
+  [`ce0a034`](https://github.com/jupyter-naas/abi/commit/ce0a034ffefc02462d92c4db739844dfcddd3453))
+
+- **nexus**: The access move applies at start and reports after
+  ([`109d384`](https://github.com/jupyter-naas/abi/commit/109d38497dbfdf072e2ebdd543c69f17b0e97d35))
+
+- **nexus-api**: Ceilings as allow-lists, model sets, capability groups, no self-made organizations
+  ([#1586](https://github.com/jupyter-naas/abi/pull/1586),
+  [`de93749`](https://github.com/jupyter-naas/abi/commit/de93749842279f497a762f1568d6e2f3ba04b130))
+
+- **nexus-api**: Levels as groups, generic level policies, no Owner
+  ([#1585](https://github.com/jupyter-naas/abi/pull/1585),
+  [`2b3658c`](https://github.com/jupyter-naas/abi/commit/2b3658c8b9fbf91bc0e0643b3b48864d861a9e54))
+
+- **nexus-api**: People flows give a level and groups at the platform, org and workspace
+  ([#1589](https://github.com/jupyter-naas/abi/pull/1589),
+  [`48da1d2`](https://github.com/jupyter-naas/abi/commit/48da1d27c18f90a76098a0dc2fb0c67abed515ac))
+
+- **nexus-api**: Platform Files given with the workspace, legacy drive flags kept for conversion
+  ([#1590](https://github.com/jupyter-naas/abi/pull/1590),
+  [`6733917`](https://github.com/jupyter-naas/abi/commit/6733917a810a77e73f9ac2e483974d7ff369fbfc))
+
+- **nexus-api**: Workflow runners attached at ${my workspaces}
+  ([#1586](https://github.com/jupyter-naas/abi/pull/1586),
+  [`451d1c2`](https://github.com/jupyter-naas/abi/commit/451d1c28927157968eafd6e6c41ef6b69230aa21))
+
+- **nexus-web**: Align the access model with S2's groups, admin refusal at the picker
+  ([#1588](https://github.com/jupyter-naas/abi/pull/1588),
+  [`bf68dab`](https://github.com/jupyter-naas/abi/commit/bf68dabf88d8a492f2ebf5ea1438d90e302fb9ff))
+
+- **nexus-web**: Groups-first access, workspace offer editor, built-ins hidden, Platform admin
+  ([#1588](https://github.com/jupyter-naas/abi/pull/1588),
+  [`be7050b`](https://github.com/jupyter-naas/abi/commit/be7050bdbc6f557af13811d481ffb240ae9ab193))
+
+- **nexus-web**: People forms give a level, admin toggles and capability groups
+  ([#1589](https://github.com/jupyter-naas/abi/pull/1589),
+  [`4de8713`](https://github.com/jupyter-naas/abi/commit/4de87138416d65989106ba18c2bf9e0d17e7dc1d))
+
+- **nexus-web**: Show settings pages while their permission reads answer
+  ([`e777cf5`](https://github.com/jupyter-naas/abi/commit/e777cf5a98067c90e4d2c3299bffb9560162df21))
+
+### Testing
+
+- **nexus-api**: Give the twin-merge tests a store clock that only moves forward
+  ([#1589](https://github.com/jupyter-naas/abi/pull/1589),
+  [`02ccb65`](https://github.com/jupyter-naas/abi/commit/02ccb655ed8347033fba0b693835185f56e76762))
+
+- **nexus-web**: Add a Settings navigation baseline (#1603)
+  ([#1611](https://github.com/jupyter-naas/abi/pull/1611),
+  [`d5ca24c`](https://github.com/jupyter-naas/abi/commit/d5ca24c7f3f25328fd49e5021c8e1ef5cef7d1a5))
+
+
+## v7.1.0 (2026-11-20)
+
+### Bug Fixes
+
+- **nexus**: Seeds make only the configured people no provider signs in yet
+  ([#1570](https://github.com/jupyter-naas/abi/pull/1570),
+  [`b29a328`](https://github.com/jupyter-naas/abi/commit/b29a328c01462b050025c6ad3a94611c6674b00e))
+
+- **nexus**: Settings scopes go by what they are
+  ([`a93ed89`](https://github.com/jupyter-naas/abi/commit/a93ed8902e7150a4021dbbb117fe3adba6ed6456))
+
+- **nexus-web**: Add people keeps focus after a pick, aria-controls only while open
+  ([#1569](https://github.com/jupyter-naas/abi/pull/1569),
+  [`d0d178b`](https://github.com/jupyter-naas/abi/commit/d0d178b5f5c6357f16cf231b007fcaf344d86e08))
+
+- **nexus-web**: Drives sits under Resources in Platform Settings
+  ([`9819e8c`](https://github.com/jupyter-naas/abi/commit/9819e8c2d2eea2655a700392d93c4dc118d3bc42))
+
+- **nexus-web**: Help opens to every workspace member, whatever features they hold
+  ([`ba23bf8`](https://github.com/jupyter-naas/abi/commit/ba23bf80efc8d3958128ef5c1a2930dac1ccda11))
+
+- **nexus-web**: Platform Settings > Users shows no IAM ID column
+  ([`6d9ea32`](https://github.com/jupyter-naas/abi/commit/6d9ea321e332ef476331ab2b5e1a830304f917c5))
+
+- **nexus-web**: The avatar opens Account settings, as #1581 has it
+  ([`59d8c3c`](https://github.com/jupyter-naas/abi/commit/59d8c3ccf05b000ace6eba46d10268831b4a8032))
+
+- **nexus-web**: The settings refactor of #1581 beside the account menu and Analytics
+  ([`034e404`](https://github.com/jupyter-naas/abi/commit/034e40414cc504c21008d042057761904caea68e))
+
+- **people**: A link keeps the person's org profile; the identity graph sync holds no connection
+  while IAM answers
+  ([`75f2b36`](https://github.com/jupyter-naas/abi/commit/75f2b36db8ef8be72c7cf1e786111413ecd8039c))
+
+- **people**: Count an address once whatever the case of its stored email
+  ([#1566](https://github.com/jupyter-naas/abi/pull/1566),
+  [`274dea9`](https://github.com/jupyter-naas/abi/commit/274dea9781dcdf4138d7b64d8e9ee7f3c89455d1))
+
+- **people**: Link the person a creation collides with; ADR for invited rows
+  ([`d2db0f3`](https://github.com/jupyter-naas/abi/commit/d2db0f3b49e130a41aa82b8997c28feadd5f9cb9))
+
+- **tools,cli**: Agent admin invite tools and the CLI on the people routes
+  ([`ed60399`](https://github.com/jupyter-naas/abi/commit/ed60399ef1810a5662999922243ca2ec2f460032))
+
+### Features
+
+- **accounts**: The platform invite makes a real invited account
+  ([`5b441d6`](https://github.com/jupyter-naas/abi/commit/5b441d69868fff19dabf9b3bcbc1fdbd3d65e4e7))
+
+- **iam**: Derive each organization's directory from role attachments
+  ([`90425a7`](https://github.com/jupyter-naas/abi/commit/90425a784b8e5ed0799f996390d0e77005d54d3b))
+
+- **nexus**: Configured users are invited people of their provider
+  ([#1570](https://github.com/jupyter-naas/abi/pull/1570),
+  [`ed6a47d`](https://github.com/jupyter-naas/abi/commit/ed6a47db2f75ae30f918a880c0e45674b2ce5afc))
+
+- **nexus**: Infrastructure is a Settings category, Layers and Diagrams
+  ([`75c5eef`](https://github.com/jupyter-naas/abi/commit/75c5eef707f668b1adf4b151f32f29a9b8fef4f8))
+
+- **nexus**: Org directory in member lists, workspace member search and add, invites on the people
+  service
+  ([`ef998cf`](https://github.com/jupyter-naas/abi/commit/ef998cf6406e6c37d51c7ebb71ce7b262107b958))
+
+- **nexus**: Pending invitations become invited users
+  ([#1570](https://github.com/jupyter-naas/abi/pull/1570),
+  [`6ec2bd5`](https://github.com/jupyter-naas/abi/commit/6ec2bd50163bbb4f55784577c234072d4ba864de))
+
+- **nexus-web**: Access lists look like Platform Settings > Users
+  ([`386498f`](https://github.com/jupyter-naas/abi/commit/386498f8009c0c3fdbaeb7c173b37cc2866c81c5))
+
+- **nexus-web**: Add people by search, shared create-user form, Invited status
+  ([#1569](https://github.com/jupyter-naas/abi/pull/1569),
+  [`29aa4f0`](https://github.com/jupyter-naas/abi/commit/29aa4f05b93b00c5c9f9166395bab6eaa0246221))
+
+- **nexus-web**: Switch organization and workspace atop the Settings column
+  ([`4e2ae51`](https://github.com/jupyter-naas/abi/commit/4e2ae51e4c42d5598f5afe45945368c1c57f553e))
+
+- **nexus-web**: Workspace and organization Members become Users
+  ([`54f1778`](https://github.com/jupyter-naas/abi/commit/54f177832994dbadc6d901ad28cc85bd063765a6))
+
+- **org**: Remove someone with workspace access only from the organization
+  ([#1566](https://github.com/jupyter-naas/abi/pull/1566),
+  [`fe2fc4b`](https://github.com/jupyter-naas/abi/commit/fe2fc4bfe5a3bc426a4afcdff6b63e51243d3166))
+
+- **people**: PeopleService creates or links platform users
+  ([`255501b`](https://github.com/jupyter-naas/abi/commit/255501b13dd96d9bac2050c780f6d013c651ed98))
+
+- **people**: Users.status invited → active, activated at the first sign-in
+  ([`b960aaa`](https://github.com/jupyter-naas/abi/commit/b960aaa6062a226805bbbc35ea943f42873eb21a))
+
+- **people**: Wire the people service into the member routes and tools
+  ([#1566](https://github.com/jupyter-naas/abi/pull/1566),
+  [`0bbb838`](https://github.com/jupyter-naas/abi/commit/0bbb83866653b76bdc39a4038186e0cb68739bcb))
+
+### Performance Improvements
+
+- **iam**: One org's directory names only that org's people
+  ([`4d01695`](https://github.com/jupyter-naas/abi/commit/4d016955cfc35861cd77eb2e458707d3f9b47a2d))
+
+### Refactoring
+
+- **nexus-web**: One search picker for Files and the Settings switchers
+  ([`598b614`](https://github.com/jupyter-naas/abi/commit/598b614e237c5bb0ea391f9054ca9a91bd037f1c))
+
+### Testing
+
+- **nexus-web**: Platform Settings lists Drives under Resources
+  ([`67d7615`](https://github.com/jupyter-naas/abi/commit/67d7615dc4f32b563771b155b2b559b8169c9315))
+
+
+## v7.0.0 (2026-11-20)
+
+### Bug Fixes
+
+- **analytics**: A database fault skips no event; the cursor never moves forward on a rewind
+  ([`c2f587c`](https://github.com/jupyter-naas/abi/commit/c2f587ccdb9b121cdea93d93ad6dcca986f1e3f7))
+
+- **analytics**: A workspace pick lets go of a user who is not in it; filter menus close on Escape
+  or Tab with focus back on their button, and are labelled
+  ([`a27a014`](https://github.com/jupyter-naas/abi/commit/a27a0148afd8874a13083febc26fdfd8a299cb4e))
+
+- **analytics**: Clean the legacy files only once a rolling deploy is over
+  ([`78b97a0`](https://github.com/jupyter-naas/abi/commit/78b97a0a4a000f7040d86416cc08c059726e0e73))
+
+- **analytics**: Filters read workspaces, users, then periods; the workspace filter is searchable
+  like the user one
+  ([`cddc02f`](https://github.com/jupyter-naas/abi/commit/cddc02fa3eceac66729f28c8a8c4476b5371d842))
+
+- **analytics**: Hand a failed batch back off the event loop
+  ([`8cd2572`](https://github.com/jupyter-naas/abi/commit/8cd25723eeb0b966d0ca02774d462ea0cebb1c1d))
+
+- **analytics**: Heal lost batches, bound the ingest, register the tables
+  ([`449328d`](https://github.com/jupyter-naas/abi/commit/449328d666c1e67ce43a1923b73909e0382c6cc7))
+
+- **analytics**: No event stalls the rollups; every legacy event is replayed before deletion
+  ([`7a736f9`](https://github.com/jupyter-naas/abi/commit/7a736f994d080d81915fac9ead4f5d254cce5c9a))
+
+- **analytics**: One IAM pass per scope under concurrent cold reads; right 404 detail
+  ([`3702388`](https://github.com/jupyter-naas/abi/commit/370238876181963408e426f384662b08629394ef))
+
+- **analytics**: Retry a failed backfill at upkeep, not at the next process start
+  ([`4d6cce6`](https://github.com/jupyter-naas/abi/commit/4d6cce6064aa21d428bde8ffc764b827197f8241))
+
+- **analytics**: The user filter sits before the period buttons
+  ([`0ff1eb5`](https://github.com/jupyter-naas/abi/commit/0ff1eb5310bed0b2dfcbb861bb7b8f07586c5b6c))
+
+- **files**: The Files URL no longer drops a navigation or swallows Back
+  ([#1576](https://github.com/jupyter-naas/abi/pull/1576),
+  [`f43da5b`](https://github.com/jupyter-naas/abi/commit/f43da5bef3a080d5246bd9b21de2a8bbeb8ef902))
+
+- **nexus**: Skip an ADD COLUMN migration once its columns exist
+  ([`3891b69`](https://github.com/jupyter-naas/abi/commit/3891b691928f82d9d89b1f722d0329d03e4af200))
+
+- **nexus-web**: Analytics data hook never shows another resource's data
+  ([`9209252`](https://github.com/jupyter-naas/abi/commit/92092529b01250b4220de64f1f4037840c86bfa2))
+
+### Chores
+
+- **nexus-web**: Remove the Analytics app; /analytics leads to the organization's section
+  ([`ba94100`](https://github.com/jupyter-naas/abi/commit/ba94100b8c17b47dc88bf2241ce6aad9a90db0b3))
+
+### Documentation
+
+- **analytics**: The app's removal in the ADR, the release notes and the IAM guide
+  ([`2b5a617`](https://github.com/jupyter-naas/abi/commit/2b5a617cc5d711dd1b632fc236948e789064e337))
+
+### Features
+
+- **analytics**: Delete the legacy object-storage files once the backfill is done
+  ([`41ebec8`](https://github.com/jupyter-naas/abi/commit/41ebec8b8cce00aab56c3489617f144d6c11ead3))
+
+- **analytics**: Every member's events are recorded and rolled up
+  ([`2fca15b`](https://github.com/jupyter-naas/abi/commit/2fca15b510e50ae670ce903418598c101084cc68))
+
+- **analytics**: Organization and workspace analytics, scoped by IAM
+  ([`439fb8a`](https://github.com/jupyter-naas/abi/commit/439fb8a196c9c4f29499d27c17d027e6e6c52143))
+
+- **analytics**: SQL rollups and scoped reads behind two ports
+  ([`060dc58`](https://github.com/jupyter-naas/abi/commit/060dc58788a83486670c2495ba5835c36e657659))
+
+- **chat**: Keep a message's feedback and tools beside it
+  ([`8e282f6`](https://github.com/jupyter-naas/abi/commit/8e282f6b9815ada299f22cc1138345debdc4513e))
+
+- **chat**: Save a like or dislike through the chat's own route
+  ([`0b266ae`](https://github.com/jupyter-naas/abi/commit/0b266ae7f3d31a825ef6358b602a49f3ca22453c))
+
+- **nexus-web**: Analytics sections in Organization and Workspace settings
+  ([`424513b`](https://github.com/jupyter-naas/abi/commit/424513b27ec8cde90d5d3316b2b680c9f1de4eea))
+
+- **nexus-web**: Organization timezone in Organization settings › General
+  ([`670c639`](https://github.com/jupyter-naas/abi/commit/670c639fa787c3a076f7597108867923ab74b525))
+
+- **nexus-web**: Scoped analytics components and data hook
+  ([`f87ba2a`](https://github.com/jupyter-naas/abi/commit/f87ba2a7cef22c18b4c009ccd58ea95e45b4171d))
+
+- **organizations**: An organization has a time zone
+  ([`e1c0e1f`](https://github.com/jupyter-naas/abi/commit/e1c0e1ff102486645f3caaa836c15542c4269c97))
+
+### Performance Improvements
+
+- **analytics**: The message facts pass is set-based and keeps its claim while it runs
+  ([`62304e6`](https://github.com/jupyter-naas/abi/commit/62304e649552af0b8a2ea4ad085936896ce33ae7))
+
+- **analytics**: The overview reads its five figures at the same time; pages count users per page
+  from per-user sums
+  ([`02205f5`](https://github.com/jupyter-naas/abi/commit/02205f5580af818c224462bb7e4a99e941b59d84))
+
+### Refactoring
+
+- **analytics**: Remove the platform-wide reads, the rebuild and the JSON store
+  ([`1f2db1e`](https://github.com/jupyter-naas/abi/commit/1f2db1e6f4ddfce745dc7a62b322e55106d6d06b))
+
+### Breaking Changes
+
+- **analytics**: The platform-wide GET /api/analytics/* routes are removed; analytics are read under
+  /api/organizations/{org_id}/analytics and /api/workspaces/{workspace_id}/analytics.
+
+
+## v6.0.0 (2026-11-19)
+
+### Bug Fixes
+
+- **files**: A navigation into the open view keeps its folder when the page mounts
+  ([`e54d26e`](https://github.com/jupyter-naas/abi/commit/e54d26ec0587ed03856ec281d62f170992a21fa4))
+
+- **files**: Back keeps the folder; URL follows Back/Forward, View-as and dotted folders
+  ([`65117ad`](https://github.com/jupyter-naas/abi/commit/65117ad82c05b1e40aaa7cd18e97f2312ddcd279))
+
+- **files**: Dropping a file uploads it instead of opening it; empty-state buttons follow the accent
+  ([`f80dc5c`](https://github.com/jupyter-naas/abi/commit/f80dc5c59a246664d5e20bd4866eb62d693d1be3))
+
+- **files**: Switching view after a tree, starred or link navigation lists the new view
+  ([`d3b0c1f`](https://github.com/jupyter-naas/abi/commit/d3b0c1fbe38c6b0d3f8debadc08d97603f512f3c))
+
+- **files**: The sidebar tree asks for a folder once, not once per effect
+  ([`0da2518`](https://github.com/jupyter-naas/abi/commit/0da2518d96dd19c891a248f8ecfa440d7d3fe511))
+
+- **files**: The sidebar tree drops its cache on a workspace switch only
+  ([`95d915a`](https://github.com/jupyter-naas/abi/commit/95d915ac4e7ab8f6baa552f4fbe89b2627176cac))
+
+### Chores
+
+- **web**: Restore runtime-config.js, committed by mistake in f80dc5c59
+  ([`c1c9d3b`](https://github.com/jupyter-naas/abi/commit/c1c9d3b32b1ec94d27b4685b80e5f6b702b1da83))
+
+### Documentation
+
+- **files**: Name the views My Files, Workspace Files... in agent text and docstrings
+  ([#1530](https://github.com/jupyter-naas/abi/pull/1530),
+  [`3354156`](https://github.com/jupyter-naas/abi/commit/3354156156cc0d5677dfd91d391a129c00ead965))
+
+### Features
+
+- **files**: Drive and View dropdowns, views renamed, synced folders removed
+  ([#1530](https://github.com/jupyter-naas/abi/pull/1530),
+  [`8c89e5b`](https://github.com/jupyter-naas/abi/commit/8c89e5b6e9537d5f82a2fca7779afd6adb13e0f7))
+
+- **files**: Drive and View pickers are the ontology picker, in the sidebar only
+  ([`8b6a06c`](https://github.com/jupyter-naas/abi/commit/8b6a06c6a8326df4124fc5fa134d50773866f3d5))
+
+- **files**: Starred above the tree; Files opens on All Views
+  ([`3d3ea47`](https://github.com/jupyter-naas/abi/commit/3d3ea471af484b2d66bf11d91ea9d855883e842e))
+
+- **files**: The dock and Home open Files on Workspace Files
+  ([#1530](https://github.com/jupyter-naas/abi/pull/1530),
+  [`8627979`](https://github.com/jupyter-naas/abi/commit/86279799c45eb8e199fafc6b6188db470525acf0))
+
+- **files**: The Files page keeps its state in the URL
+  ([`6502ca8`](https://github.com/jupyter-naas/abi/commit/6502ca838763f0a1dd00932909794866fd683076))
+
+- **files**: Views opened by IAM alone, workspace drive flags removed
+  ([#1529](https://github.com/jupyter-naas/abi/pull/1529),
+  [`fc44726`](https://github.com/jupyter-naas/abi/commit/fc44726a1f693c577a965d67b3c1377f10b4c672))
+
+- **settings**: Drives sits in Platform Settings › Administration
+  ([#1531](https://github.com/jupyter-naas/abi/pull/1531),
+  [`d65d546`](https://github.com/jupyter-naas/abi/commit/d65d546e5dfc1aa7010ca9c03c1321f5b7f3a1c3))
+
+- **settings**: Platform settings › Drives lists the storage backends
+  ([#1531](https://github.com/jupyter-naas/abi/pull/1531),
+  [`04fc0e2`](https://github.com/jupyter-naas/abi/commit/04fc0e266d6cf4dc1fa23b6df3e64a0b4b261670))
+
+- **workspaces**: /api/workspaces no longer answers organization_drive
+  ([#1530](https://github.com/jupyter-naas/abi/pull/1530),
+  [`47298ba`](https://github.com/jupyter-naas/abi/commit/47298ba3c01c260771834fe21befc3e06f80981a))
+
+### Testing
+
+- **files**: Generated canaries for the drives tests; views hook test mocks hasSession
+  ([`a01076e`](https://github.com/jupyter-naas/abi/commit/a01076e18c503d704c14d159e9fd8c9f5427f680))
+
+
+## v5.0.2 (2026-11-19)
+
+### Bug Fixes
+
+- **nexus**: A seeded user can set a company and a job title
+  ([`6ac4301`](https://github.com/jupyter-naas/abi/commit/6ac4301e661275948a268e2c87015c1759b4cd34))
+
+- **nexus**: Remove the placeholder two-factor card from Account > Security
+  ([`172022a`](https://github.com/jupyter-naas/abi/commit/172022a67b5936f16d76927c856dbba38301a381))
+
+- **nexus**: The move of the names finds a lost merge again, and seeds demote org-wide
+  ([`153dc09`](https://github.com/jupyter-naas/abi/commit/153dc09211a68c460a50df44b9fa55ddd1afa225))
+
+- **nexus**: The move of the names survives roles written while it waited
+  ([`0c0ca6c`](https://github.com/jupyter-naas/abi/commit/0c0ca6c5955dd7cfe75f8461cd66a9d78efb43f9))
+
+### Chores
+
+- **deps**: Bump zustand in /libs/naas-abi/naas_abi/apps/nexus
+  ([`3c1d56d`](https://github.com/jupyter-naas/abi/commit/3c1d56d31f8209178949bab11154bc26218ba114))
+
+### Code Style
+
+- Ruff format the naas_abi files this change touches
+  ([`1c638de`](https://github.com/jupyter-naas/abi/commit/1c638ded4f4afe60a433683127c3986d23cd83ca))
+
 
 ## v5.0.1 (2026-11-19)
 

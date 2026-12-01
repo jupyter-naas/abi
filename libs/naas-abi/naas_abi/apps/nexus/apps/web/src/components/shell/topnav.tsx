@@ -5,14 +5,14 @@ import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { PanelLeft, PanelRight } from 'lucide-react';
 import { cn } from '@/lib/utils';
-import { useWorkspaceStore, isTransientPanelSection } from '@/stores/workspace';
+import { useWorkspaceStore } from '@/stores/workspace';
 import { useIsMobile } from '@/hooks/use-is-mobile';
 import { TOPNAV_HEIGHT } from '@/lib/shell-columns';
 import { QuickOpen } from './quick-open';
 import { useTopNavContent } from './topnav-content';
 import { SECTION_HOME_HREF, SECTION_LABELS } from './sidebar/section-labels';
 import { getWorkspacePath } from './sidebar/utils';
-import { isWorkspaceHome, panelSectionOnPage } from './home-route';
+import { isWorkspaceHome, panelSectionOnPage, panelSectionToOpen } from './home-route';
 
 /**
  * The one persistent topnav bar. Mounted once by WorkspaceLayout above the
@@ -47,10 +47,7 @@ export function TopNav() {
   // Use defaults on server to prevent hydration mismatch
   const sidebarOpen = mounted ? !sidebarCollapsed : true;
   const panelOpen = mounted ? contextPanelOpen : false;
-  const sectionToToggle =
-    lastActivePanelSection && !isTransientPanelSection(lastActivePanelSection)
-      ? lastActivePanelSection
-      : 'chat';
+  const sectionToToggle = panelSectionToOpen(pathname, currentWorkspaceId, lastActivePanelSection);
 
   // Workspaces sits left of the dock, so its title does not occupy TopNav.
   const sectionTitleOpen = mounted && activePanelSection !== null && activePanelSection !== 'workspaces';

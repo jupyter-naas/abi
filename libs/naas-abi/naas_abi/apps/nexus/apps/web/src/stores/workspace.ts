@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
+import { toast } from '@/components/ui/toast';
 import { createDeferredStorage } from '@/lib/deferred-storage';
 import type { WorkspaceFeatureFlags } from '@/lib/feature-access';
 import { DEFAULT_NAV_ORDER, mergeNavOrder } from '@/lib/sidebar-nav';
@@ -166,8 +167,6 @@ export interface Workspace {
   organizationSlug?: string;
   /** The organization's own square logo (the Workspaces list's headings). */
   organizationLogoUrl?: string;
-  /** Whether the user may open the organization's drive (Files sidebar). */
-  organizationDriveEnabled?: boolean;
   ownerId?: string;
   icon?: string;
   color?: string;
@@ -178,8 +177,6 @@ export interface Workspace {
   updatedAt: Date;
   currentUserRole?: string;
   featureFlags?: WorkspaceFeatureFlags;
-  platformDriveEnabled?: boolean;
-  systemDriveEnabled?: boolean;
   isDemo?: boolean;
 }
 
@@ -193,11 +190,12 @@ export interface GitCommit {
 }
 
 // Sidebar expandable sections
-export type SidebarSection = 'home' | 'workspaces' | 'maps' | 'chat' | 'search' | 'files' | 'datasets' | 'code' | 'slides' | 'documents' | 'sheets' | 'tasks' | 'ontology' | 'graph' | 'apps' | 'marketplace' | 'settings' | 'infrastructure';
+export type SidebarSection = 'home' | 'workspaces' | 'maps' | 'chat' | 'search' | 'files' | 'datasets' | 'code' | 'slides' | 'documents' | 'sheets' | 'tasks' | 'orchestrations' | 'ontology' | 'graph' | 'apps' | 'marketplace' | 'settings';
 
 // Lab left the dock; Events moved to Platform Settings › System › Events.
 // `board` is the panel id Tasks had before its rename.
-const RETIRED_PANEL_SECTIONS = new Set<string>(['lab', 'events', 'board']);
+// Infrastructure is in Settings › Platform › System now; Settings is a full-screen shell with its own column.
+const RETIRED_PANEL_SECTIONS = new Set<string>(['lab', 'events', 'board', 'infrastructure', 'settings']);
 
 /** Home is a full-bleed desk. Workspaces is a mark-owned directory. Neither is a last-panel restore target. */
 export function isTransientPanelSection(section: SidebarSection | null): boolean {
@@ -417,6 +415,10 @@ interface WorkspaceState {
   applyWorkspaceTheme: (workspaceId: string, updates: Partial<WorkspaceTheme>) => void;
   getCurrentWorkspace: () => Workspace | null;
   fetchWorkspaces: () => Promise<void>;
+  /** Whether the API answered the workspaces once since the page loaded (never persisted):
+   *  until then the app waits (`useWorkspacesReady`), rather than showing no client workspace,
+   *  no colors, or "no workspace" while the API starts. */
+  workspacesReady: boolean;
 
   // Branch actions
   createBranch: (name: string, description?: string, baseBranchId?: string) => WorkspaceBranch;
@@ -1286,6 +1288,7 @@ export const useWorkspaceStore = create<WorkspaceState>()(
   // GIT-BASED WORKSPACE SYSTEM
   // ============================================
   workspaces: [],
+  workspacesReady: false,
   currentWorkspaceId: null,
   recentWorkspaceIds: [],
   recentCommits: [],
@@ -1395,7 +1398,7 @@ export const useWorkspaceStore = create<WorkspaceState>()(
       
       if (!response.ok) {
         if (response.status === 403) {
-          alert('⚠️ Permission denied: Only workspace admins can change theme settings.');
+          toast.error('Permission denied', 'Only workspace admins can change theme settings.');
         } else {
           console.error('Failed to update workspace theme:', response.status);
         }
@@ -1404,7 +1407,7 @@ export const useWorkspaceStore = create<WorkspaceState>()(
       }
     } catch (error) {
       console.error('Failed to update workspace theme:', error);
-      alert('❌ Failed to save theme changes. Please try again.');
+      toast.error('Failed to save theme changes', 'Please try again.');
       // Revert optimistic update on error
       await get().fetchWorkspaces();
     }
@@ -1448,7 +1451,6 @@ export const useWorkspaceStore = create<WorkspaceState>()(
         organizationName: ws.organization_name || undefined,
         organizationSlug: ws.organization_slug || undefined,
         organizationLogoUrl: normalize(ws.organization_logo_url),
-        organizationDriveEnabled: Boolean(ws.organization_drive),
         ownerId: ws.owner_id || undefined,
         icon: ws.icon || ws.logo_emoji,
         color: ws.color,
@@ -1482,11 +1484,9 @@ export const useWorkspaceStore = create<WorkspaceState>()(
         updatedAt: new Date(ws.updated_at || Date.now()),
         currentUserRole: ws.current_user_role,
         featureFlags: ws.feature_flags,
-        platformDriveEnabled: Boolean(ws.platform_drive_enabled),
-        systemDriveEnabled: Boolean(ws.system_drive_enabled),
       }));
 
-      set({ workspaces });
+      set({ workspaces, workspacesReady: true });
       
       // If no current workspace or current one not in list, select first
       const { currentWorkspaceId } = get();

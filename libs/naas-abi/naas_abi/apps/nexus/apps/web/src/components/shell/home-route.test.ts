@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest';
 
-import { isWorkspaceHome, panelFromPathChange, panelSectionOnPage } from './home-route';
+import {
+  isWorkspaceHome,
+  pageSection,
+  panelFromPathChange,
+  panelSectionOnPage,
+  panelSectionToOpen,
+} from './home-route';
 
 describe('isWorkspaceHome', () => {
   it('is the Home route of the current workspace', () => {
@@ -48,6 +54,18 @@ describe('panelFromPathChange', () => {
         currentPanel: null,
       }),
     ).toBe('keep');
+  });
+
+  it('turns an open column to the page on first load, not to the section stored before', () => {
+    expect(
+      panelFromPathChange({
+        previousPath: null,
+        pathname: files,
+        urlSection: 'files',
+        keepPanelClosed: false,
+        currentPanel: 'chat',
+      }),
+    ).toBe('files');
   });
 
   it('opens the new section when navigating after the first paint', () => {
@@ -102,5 +120,38 @@ describe('panelFromPathChange', () => {
         currentPanel: 'chat',
       }),
     ).toBeNull();
+  });
+});
+
+describe('pageSection', () => {
+  it('is the section the page belongs to', () => {
+    expect(pageSection('/workspace/ws-1/apps', 'ws-1')).toBe('apps');
+    expect(pageSection('/workspace/ws-1/files/docs/a.md', 'ws-1')).toBe('files');
+    expect(pageSection('/workspace/ws-1/chat/conv-1', 'ws-1')).toBe('chat');
+  });
+
+  it('is none on Home, Settings, an unknown page, another workspace or a lookalike', () => {
+    expect(pageSection('/workspace/ws-1/home', 'ws-1')).toBeNull();
+    expect(pageSection('/workspace/ws-1/settings/profile', 'ws-1')).toBeNull();
+    expect(pageSection('/workspace/ws-1/admin/users', 'ws-1')).toBeNull();
+    expect(pageSection('/workspace/ws-2/apps', 'ws-1')).toBeNull();
+    expect(pageSection('/workspace/ws-1/appsfoo', 'ws-1')).toBeNull();
+    expect(pageSection(null, 'ws-1')).toBeNull();
+    expect(pageSection('/workspace/ws-1/apps', null)).toBeNull();
+  });
+});
+
+describe('panelSectionToOpen (#1665)', () => {
+  it("opens the page's column, not the last one used: an app opened from a link shows Apps", () => {
+    expect(panelSectionToOpen('/workspace/ws-1/apps', 'ws-1', 'chat')).toBe('apps');
+    expect(panelSectionToOpen('/workspace/ws-1/apps', 'ws-1', null)).toBe('apps');
+    expect(panelSectionToOpen('/workspace/ws-1/files', 'ws-1', 'apps')).toBe('files');
+  });
+
+  it('falls back to the last column used, then Chat, on a page without one', () => {
+    expect(panelSectionToOpen('/workspace/ws-1/admin/users', 'ws-1', 'files')).toBe('files');
+    expect(panelSectionToOpen('/workspace/ws-1/admin/users', 'ws-1', null)).toBe('chat');
+    expect(panelSectionToOpen('/workspace/ws-1/admin/users', 'ws-1', 'workspaces')).toBe('chat');
+    expect(panelSectionToOpen('/workspace/ws-1/admin/users', 'ws-1', 'settings')).toBe('chat');
   });
 });
