@@ -544,6 +544,7 @@ _API_FOR_USERS = (
         "repositories of slides, documents, sheets and code",
     ),
     ("CodingEnvironment", "coding_environment", "coding workspaces"),
+    ("AgentSession", "agent_session", "agent sessions"),
 )
 # What the engine does while it boots, runs modules' jobs and schedulers.
 _ENGINE_SERVICES = (
@@ -562,6 +563,7 @@ _ENGINE_SERVICES = (
     ("Discovery", "discovery"),
     ("SourceControl", "source_control"),
     ("CodingEnvironment", "coding_environment"),
+    ("AgentSession", "agent_session"),
     ("Identity", "identity"),
 )
 

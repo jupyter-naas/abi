@@ -236,6 +236,7 @@ BUS_ACTIONS = ("Publish", "Consume")
 # their own subjects).
 KERNEL_SERVICES = (
     "activity_log",
+    "agent_session",
     "cache",
     "coding_environment",
     "dataset",

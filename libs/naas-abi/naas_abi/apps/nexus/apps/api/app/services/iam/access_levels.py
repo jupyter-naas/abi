@@ -35,6 +35,7 @@ from naas_abi.apps.nexus.apps.api.app.services.iam.catalog import (
     TYPES_BY_NAME,
 )
 from naas_abi.apps.nexus.apps.api.app.services.iam.names import scoped_resource
+from naas_abi_core.services.agent_session.iam_catalog import CATALOG as AGENT_SESSION
 from naas_abi_core.services.cache.iam_catalog import CATALOG as CACHE
 from naas_abi_core.services.dataset.iam_catalog import CATALOG as DATASET
 from naas_abi_core.services.document.iam_catalog import CATALOG as DOCUMENT
@@ -68,6 +69,7 @@ CORE_CATALOGS: tuple[ActionCatalog, ...] = (
     KEYVALUE,
     CACHE,
     EVENT,
+    AGENT_SESSION,
 )
 CORE_LABELS: dict[str, str] = {
     "triple_store": "Knowledge graph (triple store)",
@@ -79,6 +81,7 @@ CORE_LABELS: dict[str, str] = {
     "keyvalue": "Key-value store",
     "cache": "Cache",
     "event": "Events",
+    "agent_session": "Agent sessions",
 }
 
 

@@ -23,6 +23,9 @@ def kernel_catalogs() -> tuple[ActionCatalog, ...]:
     from naas_abi_core.services.activity_log.iam_catalog import (
         CATALOG as ACTIVITY_LOG,
     )
+    from naas_abi_core.services.agent_session.iam_catalog import (
+        CATALOG as AGENT_SESSION,
+    )
     from naas_abi_core.services.cache.iam_catalog import CATALOG as CACHE
     from naas_abi_core.services.coding_environment.iam_catalog import (
         CATALOG as CODING_ENVIRONMENT,
@@ -55,6 +58,7 @@ def kernel_catalogs() -> tuple[ActionCatalog, ...]:
     return (
         # Runtime services.
         ACTIVITY_LOG,
+        AGENT_SESSION,
         CODING_ENVIRONMENT,
         DISCOVERY,
         EMAIL,
@@ -109,4 +113,3 @@ def register_listers(iam: Any, owners: Iterable[Any]) -> list[tuple[str, str]]:
                 continue
             registered.append((service, type_name))
     return registered
-

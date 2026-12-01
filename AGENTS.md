@@ -29,6 +29,7 @@ Core services live under `libs/naas-abi-core/naas_abi_core/services/`. Each has 
 | Service | What it does | AGENTS.md |
 |---|---|---|
 | `activity_log` | Per-actor activity event log (fail-open recording) | [services/activity_log/AGENTS.md](libs/naas-abi-core/naas_abi_core/services/activity_log/AGENTS.md) |
+| `agent_session` | ABI's one agent system: ACP agents in sessions with typed, numbered events, long turns, permissions and questions (off unless configured) | [services/agent_session/AGENTS.md](libs/naas-abi-core/naas_abi_core/services/agent_session/AGENTS.md) |
 | `agent` | LLM ↔ tools/sub-agents orchestration, memory, SSE streaming | [services/agent/AGENTS.md](libs/naas-abi-core/naas_abi_core/services/agent/AGENTS.md) |
 | `bus` | Pub/sub + durable work-queue message broker | [services/bus/AGENTS.md](libs/naas-abi-core/naas_abi_core/services/bus/AGENTS.md) |
 | `cache` | Multi-tier (hot/cold) cache with decorator API | [services/cache/AGENTS.md](libs/naas-abi-core/naas_abi_core/services/cache/AGENTS.md) |

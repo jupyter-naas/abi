@@ -144,6 +144,10 @@ log_cli_date_format = "%Y-%m-%d %H:%M:%S"
 # Release-age cooldown: a version is resolved once it has been on the index for
 # a week. Needs uv 0.9.17 or later.
 exclude-newer = "7 days"
+# agent-client-protocol 1.1.0 (2026-11-26) is the version the agent_session
+# service was checked against. This exception stops at that release; the
+# cooldown covers it from 2026-12-03, and the line can then go.
+exclude-newer-package = { agent-client-protocol = "2026-11-27T00:00:00Z" }
 
 [tool.uv.sources]
 naas-abi-proto = {path = "libs/naas-abi-proto", editable = true}

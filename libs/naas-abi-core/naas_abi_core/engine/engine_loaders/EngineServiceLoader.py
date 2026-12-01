@@ -116,6 +116,8 @@ class EngineServiceLoader:
             for service_type, name in SERVICE_NAMES.items()
             if self._should_load_service(service_type, services_to_load)
         ]
+        if self.__configuration.services.agent_session is not None:
+            owned.append("agent_session")
         return self.__configuration.services.local_backends([*owned, *ALWAYS_LOADED])
 
     def _services_to_load(
@@ -141,6 +143,14 @@ class EngineServiceLoader:
             == "document"
         ):
             services_to_load.append(DocumentService)
+        agent_session = self.__configuration.services.agent_session
+        if agent_session is not None:
+            # Its store, its live fan-out, and its audit events.
+            if agent_session.store == "document":
+                services_to_load.append(DocumentService)
+            if agent_session.live == "bus":
+                services_to_load.append(BusService)
+            services_to_load.append(EventService)
         return list(set(services_to_load))
 
     def load_services(
@@ -208,6 +218,10 @@ class EngineServiceLoader:
             # default to the cheap in_memory adapter when left unconfigured.
             coding_environment=self.__configuration.services.coding_environment.load(),
             source_control=self.__configuration.services.source_control.load(),
+            # Off unless configured; its runner starts when this engine serves.
+            agent_session=self.__configuration.services.agent_session.load()
+            if self.__configuration.services.agent_session is not None
+            else None,
         )
         self._wire_identity_exchange(services)
         if self.__configuration.nats is None:

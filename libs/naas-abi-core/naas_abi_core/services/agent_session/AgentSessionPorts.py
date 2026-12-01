@@ -1,0 +1,423 @@
+"""The ``agent_session`` domain: sessions, their events, errors and ports.
+
+A *session* is one Agent Client Protocol (ACP) session of one agent profile,
+owned by one person. A *turn* is one prompt and the agent's work until its stop
+reason. An *event* is one stored item of a session, numbered by ``seq`` (from 1,
+no gap). This module imports no adapter and no ACP code.
+"""
+
+from __future__ import annotations
+
+import uuid
+from abc import ABC, abstractmethod
+from collections.abc import Callable, Iterator
+from dataclasses import dataclass, field, replace
+from datetime import UTC, datetime
+from enum import StrEnum
+from typing import Any, Literal
+
+from naas_abi_core.services.iam.IAMPorts import ResourceNotFoundError
+
+SCHEMA = 1  # ``_schema`` of the stored session and event documents
+
+# ---------------------------------------------------------------------------
+# States, kinds, reasons
+# ---------------------------------------------------------------------------
+
+
+class SessionState(StrEnum):
+    STARTING = "starting"  # the agent process starts, or loads the session again
+    IDLE = "idle"  # agent live, no turn
+    RUNNING = "running"  # a turn runs
+    WAITING = "waiting"  # a turn waits for a permission or a question
+    STOPPED = "stopped"  # no live agent: idle stop, restart or crash
+    CLOSED = "closed"  # read only
+    FAILED = "failed"  # the start failed; read only
+
+
+LIVE_STATES = frozenset(
+    {
+        SessionState.STARTING,
+        SessionState.IDLE,
+        SessionState.RUNNING,
+        SessionState.WAITING,
+    }
+)
+FINAL_STATES = frozenset({SessionState.CLOSED, SessionState.FAILED})
+
+
+class EventKind(StrEnum):
+    STATUS = "status"
+    USER_MESSAGE = "user_message"
+    TEXT = "text"
+    TOOL_CALL = "tool_call"
+    DIFF = "diff"
+    PLAN = "plan"
+    PERMISSION = "permission"
+    PERMISSION_ANSWER = "permission_answer"
+    QUESTION = "question"
+    QUESTION_ANSWER = "question_answer"
+    USAGE = "usage"
+    MODE = "mode"
+    TURN_START = "turn_start"
+    TURN_END = "turn_end"
+    ERROR = "error"
+
+
+class StopReason(StrEnum):
+    # ACP's stop reasons
+    END_TURN = "end_turn"
+    MAX_TOKENS = "max_tokens"
+    MAX_TURN_REQUESTS = "max_turn_requests"
+    REFUSAL = "refusal"
+    CANCELLED = "cancelled"
+    # The service's own
+    INTERRUPTED = "interrupted"
+    ERROR = "error"
+
+
+# ---------------------------------------------------------------------------
+# Values
+# ---------------------------------------------------------------------------
+
+
+def utc_now() -> datetime:
+    return datetime.now(UTC)
+
+
+@dataclass(frozen=True)
+class AgentInfo:
+    """What the agent said in its ``initialize`` answer."""
+
+    name: str = ""
+    version: str = ""
+    protocol_version: int = 0
+    load_session: bool = False
+
+
+@dataclass(frozen=True)
+class Session:
+    id: str
+    owner: str  # principal id
+    workspace_id: str
+    profile_id: str
+    state: SessionState
+    created_at: datetime
+    updated_at: datetime
+    last_activity_at: datetime
+    container: str | None = None  # IAM container of the start call
+    title: str = ""
+    acp_session_id: str | None = None
+    agent: AgentInfo | None = None
+    mode: str | None = None
+    current_turn_id: str | None = None
+    # (request id, kind): the open permissions and questions of the turn
+    open_requests: tuple[tuple[str, str], ...] = ()
+    last_seq: int = 0
+    runner: str | None = None  # the engine instance that runs its agent
+    version: int = 0  # the store's compare-and-set version (0: not stored)
+
+    def but(self, **changes: Any) -> Session:
+        return replace(self, **changes)
+
+    @property
+    def open_request_ids(self) -> tuple[str, ...]:
+        return tuple(request_id for request_id, _kind in self.open_requests)
+
+
+@dataclass(frozen=True)
+class SessionEvent:
+    session_id: str
+    seq: int
+    at: datetime
+    kind: EventKind
+    data: dict[str, Any] = field(default_factory=dict)
+    turn_id: str | None = None
+
+
+@dataclass(frozen=True)
+class SessionPage:
+    items: list[Session]
+    cursor: str | None = None
+
+
+@dataclass(frozen=True)
+class Answer:
+    """The answer to an open request.
+
+    A permission takes ``option_id`` (one of the options offered). A question
+    takes ``action`` (``accept``, ``decline``, ``cancel``) and, on accept,
+    ``content`` (the form's values).
+    """
+
+    option_id: str | None = None
+    action: Literal["accept", "decline", "cancel"] | None = None
+    content: dict[str, Any] | None = None
+
+
+@dataclass(frozen=True)
+class Profile:
+    """How to start one agent. Secrets are not in a profile (see ``AGENTS.md``)."""
+
+    id: str
+    command: str
+    args: tuple[str, ...] = ()
+    env: dict[str, str] = field(default_factory=dict)  # non-secret values only
+    cwd: str | None = None  # relative to the session's working folder
+    mode: str | None = None  # session/set_mode after session/new
+    placement: dict[str, str] = field(default_factory=dict)  # opaque, for the transport
+    name: str = ""
+
+
+@dataclass(frozen=True)
+class LaunchSpec:
+    """What ``AgentTransport.open`` starts: one agent process."""
+
+    command: str
+    args: tuple[str, ...] = ()
+    env: dict[str, str] = field(default_factory=dict)  # non-secret values only
+    cwd: str | None = None
+    placement: dict[str, str] = field(default_factory=dict)
+    owner: str = ""
+    session_id: str = ""
+
+
+# ---------------------------------------------------------------------------
+# Errors
+# ---------------------------------------------------------------------------
+
+
+class AgentSessionError(Exception):
+    """A refusal of the service, with a wire code and an HTTP status."""
+
+    code = "AGENT_SESSION_ERROR"
+    status = 500
+
+
+class SessionNotFoundError(ResourceNotFoundError):
+    """The session does not exist, or the caller cannot see it (404)."""
+
+    code = "NOT_FOUND"
+    status = 404
+
+    def __init__(self, session_id: str = "") -> None:
+        super().__init__(
+            f"agent_session:session/{session_id}",
+            message=f"Session {session_id} not found",
+        )
+        self.session_id = session_id
+
+
+class TurnRunningError(AgentSessionError):
+    code = "TURN_RUNNING"
+    status = 409
+
+
+class RequestNotOpenError(AgentSessionError):
+    code = "REQUEST_NOT_OPEN"
+    status = 409
+
+
+class InvalidAnswerError(AgentSessionError):
+    code = "INVALID_ANSWER"
+    status = 422
+
+
+class ResumeUnsupportedError(AgentSessionError):
+    code = "RESUME_UNSUPPORTED"
+    status = 409
+
+
+class SessionClosedError(AgentSessionError):
+    """A write to a ``closed`` or ``failed`` session."""
+
+    code = "SESSION_CLOSED"
+    status = 409
+
+
+class CapacityError(AgentSessionError):
+    code = "CAPACITY"
+    status = 503
+
+
+class ProfileNotFoundError(AgentSessionError):
+    code = "PROFILE_NOT_FOUND"
+    status = 404
+
+
+class ServiceNotRunningError(AgentSessionError):
+    """The runner is not started on this engine (it does not serve)."""
+
+    code = "UNAVAILABLE"
+    status = 503
+
+
+class StoreConflict(Exception):
+    """A compare-and-set write lost: a session at another version, or an event
+    ``seq`` that is stored already or does not follow the newest one."""
+
+
+class StoredSessionNotFound(KeyError):
+    pass
+
+
+# ---------------------------------------------------------------------------
+# Secondary ports
+# ---------------------------------------------------------------------------
+
+
+class SessionStore(ABC):
+    """Sessions and their events.
+
+    * ``create_session`` is create-only; ``put_session`` replaces the session at
+      ``session.version`` (compare-and-set) and returns it at its new version.
+    * ``append_event`` is create-only, and its ``seq`` must be the next one:
+      1 for the first, else ``n + 1`` where event ``n`` is stored. Anything else
+      raises ``StoreConflict``. So a session's events are 1..n with no gap.
+    * Lists are newest first (``created_at``), paged by an opaque cursor.
+    """
+
+    @abstractmethod
+    def create_session(self, session: Session) -> Session: ...
+
+    @abstractmethod
+    def put_session(self, session: Session) -> Session: ...
+
+    @abstractmethod
+    def get_session(self, session_id: str) -> Session: ...
+
+    @abstractmethod
+    def list_sessions(
+        self,
+        *,
+        owner: str | None = None,
+        workspace_id: str | None = None,
+        state: SessionState | None = None,
+        cursor: str | None = None,
+        limit: int = 50,
+    ) -> SessionPage: ...
+
+    @abstractmethod
+    def sessions_in_states(self, states: frozenset[SessionState]) -> Iterator[Session]:
+        """Every session in one of ``states`` (the runner's cleanup)."""
+
+    @abstractmethod
+    def append_event(self, event: SessionEvent) -> None: ...
+
+    @abstractmethod
+    def read_events(
+        self, session_id: str, *, after_seq: int = 0, limit: int = 100
+    ) -> list[SessionEvent]:
+        """At most ``limit`` events with ``seq > after_seq``, in ``seq`` order."""
+
+    @abstractmethod
+    def event_exists(self, session_id: str, seq: int) -> bool: ...
+
+    def newest_seq(self, session: Session) -> int:
+        """The newest stored ``seq``: the session's ``last_seq``, then by key past
+        it (an event stored by a writer that stopped before it moved the session)."""
+        seq = session.last_seq
+        while self.event_exists(session.id, seq + 1):
+            seq += 1
+        return seq
+
+
+class AgentConnection(ABC):
+    """One agent process: a duplex byte stream to its stdin and stdout (ACP
+    frames are newline-delimited JSON), a short tail of its stderr, and its exit
+    status."""
+
+    @property
+    @abstractmethod
+    def cwd(self) -> str:
+        """The working folder, as the agent sees it (``session/new``'s ``cwd``)."""
+
+    @abstractmethod
+    async def read(self) -> bytes:
+        """The next bytes of stdout; ``b""`` at end of stream."""
+
+    @abstractmethod
+    async def write(self, data: bytes) -> None:
+        """Bytes to stdin. Raises ``ConnectionError`` once the agent stopped."""
+
+    @abstractmethod
+    def stderr_tail(self) -> str:
+        """The last few KiB of stderr, for errors."""
+
+    @property
+    @abstractmethod
+    def exit_status(self) -> int | None:
+        """None while the agent runs."""
+
+    @abstractmethod
+    async def wait(self) -> int:
+        """Wait for the agent to stop; its exit status."""
+
+    @abstractmethod
+    async def close(self) -> None:
+        """Stop the agent process and every process that it started. Can be
+        done again."""
+
+
+class AgentTransport(ABC):
+    """Starts agent processes (see ``AGENTS.md``, "The AgentTransport contract")."""
+
+    @abstractmethod
+    async def open(self, spec: LaunchSpec) -> AgentConnection: ...
+
+
+class Subscription(ABC):
+    @abstractmethod
+    def close(self) -> None: ...
+
+
+class LivePublisher(ABC):
+    """Live fan-out of stored events, best effort: the store is the truth."""
+
+    @abstractmethod
+    def publish(self, event: SessionEvent) -> None: ...
+
+    @abstractmethod
+    def subscribe(
+        self, session_id: str, callback: Callable[[SessionEvent], None]
+    ) -> Subscription: ...
+
+
+class WaitNotifier(ABC):
+    """A permission request or a question waits for the owner ("Needs you")."""
+
+    @abstractmethod
+    def open(
+        self, session: Session, request_id: str, kind: EventKind, title: str
+    ) -> None: ...
+
+    @abstractmethod
+    def close(self, session: Session, request_id: str) -> None: ...
+
+
+class ProfileResolver(ABC):
+    """The profile seam: which agent a profile id starts, for a workspace."""
+
+    @abstractmethod
+    def resolve(self, profile_id: str, workspace_id: str) -> Profile:
+        """Raises ``ProfileNotFoundError``."""
+
+
+class Clock(ABC):
+    @abstractmethod
+    def now(self) -> datetime: ...
+
+
+class Ids(ABC):
+    @abstractmethod
+    def new(self, kind: Literal["session", "turn", "request"]) -> str: ...
+
+
+class SystemClock(Clock):
+    def now(self) -> datetime:
+        return utc_now()
+
+
+class RandomIds(Ids):
+    def new(self, kind: Literal["session", "turn", "request"]) -> str:
+        return uuid.uuid4().hex

@@ -267,6 +267,7 @@ class Engine(IEngine):
         # A standby or client engine hosts none: the serving engine does.
         if self.__configuration.nats is None or claim is Claim.SERVING:
             self.__start_jobs()
+            self.__start_agent_sessions()
         if self.__ownership is not None and claim is Claim.SERVING:
             self.__ownership.keep(
                 on_fenced=self.__stop_serving, on_restored=self.__serve
@@ -691,6 +692,25 @@ class Engine(IEngine):
         """A standby took the lease: serve, then host the jobs."""
         self.__serve()
         self.__start_jobs()
+        self.__start_agent_sessions()
+
+    def __start_agent_sessions(self) -> None:
+        """Run agent sessions on this serving engine: a crashed runner's sessions
+        are cleaned first (their running turns end ``interrupted``)."""
+        if self.__services.agent_session_available():
+            with as_service_account("engine"):
+                self.__services.agent_session.start_runner(self.__instance_id)
+
+    def __stop_agent_sessions(self) -> None:
+        """Before the lease goes: running turns end ``interrupted``, waits close,
+        agents stop, and the sessions name no runner."""
+        services = getattr(self, "_Engine__services", None)
+        if services is None or not services.agent_session_available():
+            return
+        try:
+            services.agent_session.stop_runner()
+        except Exception as exc:  # noqa: BLE001 - shutdown goes on
+            logger.warning(f"Engine.shutdown: stopping agent sessions failed: {exc}")
 
     def __bind_agent_memory(self) -> None:
         """Agents built with memory=None checkpoint into the document service.
@@ -837,6 +857,8 @@ class Engine(IEngine):
         memory, self.__agent_checkpointer = self.__agent_checkpointer, None
         if memory is not None and get_default_agent_checkpointer() is memory:
             set_default_agent_checkpointer(None)
+        # Agent turns end "interrupted" while this engine still holds the lease.
+        self.__stop_agent_sessions()
         # Free the lease before draining: a standby takes over while this engine
         # finishes what it already received (shared backends make the overlap safe).
         ownership, self.__ownership = self.__ownership, None
