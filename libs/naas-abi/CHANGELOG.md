@@ -121,6 +121,15 @@
 
 <!-- version list -->
 
+## v7.10.4 (2026-12-01)
+
+### Bug Fixes
+
+- **nexus**: Orchestrations opens on the Overview, its failures notice aligned, the Apps gallery no
+  longer one column ([#1706](https://github.com/jupyter-naas/abi/pull/1706),
+  [`904c565`](https://github.com/jupyter-naas/abi/commit/904c56515c3f45c912fcd8c8bb70562fdc1c7b0d))
+
+
 ## v7.10.3 (2026-12-01)
 
 ### Bug Fixes
