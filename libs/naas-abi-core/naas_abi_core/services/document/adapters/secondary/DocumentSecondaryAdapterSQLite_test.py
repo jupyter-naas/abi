@@ -268,11 +268,13 @@ class TestConnectionPool:
         with adapter.transaction(write=True) as second:
             pass
         assert first is second
-        # The first ensure_collection of an adapter queues the statistics of
-        # every index, which a background thread reads on its own connection.
-        adapter.ensure_collection("module", CollectionSpec(name="boot"))
-        assert adapter.wait_for_analyze(10)
-        with patch.object(adapter, "_connect", side_effect=AssertionError("opened")):
+        # ensure_collection also queues statistics work, which a background
+        # thread does on a connection of its own, at the same time: not a
+        # sequential transaction, so it is off here.
+        with (
+            patch.object(adapter, "analyze"),
+            patch.object(adapter, "_connect", side_effect=AssertionError("opened")),
+        ):
             adapter.ensure_collection("module", CollectionSpec(name="records"))
             adapter.put("module", "records", "id", {}, None)
             assert adapter.count("module", "records", ()) == 1
