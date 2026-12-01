@@ -361,3 +361,60 @@ def test_what_the_caller_sees_is_asked_again_once_it_expires(world) -> None:
     client.get(f"{WS}/failures")
     client.get(f"{WS}/failures")
     assert built[0] == 2
+
+
+def test_a_narrowed_credential_never_reuses_its_owner_s_access(world, monkeypatch) -> None:
+    # An API key (read-only or custom) narrows its owner (the call's scope): what the owner's
+    # session found is not its answer (security review of #1667).
+    from naas_abi.apps.nexus.apps.api.app.services.orchestrations.adapters.primary import (
+        orchestrations__primary_adapter__FastAPI as adapter,
+    )
+
+    world.iam.allow_scope("member", NIGHTLY, world.scope)
+    built = _count_overviews(world)
+    client = world.client("member")
+    assert client.get(f"{WS}/failures").status_code == 200
+    assert built[0] == 1
+
+    monkeypatch.setattr(adapter, "_narrowed", lambda user: True)
+    assert client.get(f"{WS}/failures").status_code == 200
+    assert client.get(f"{WS}/failures").status_code == 200
+    # Asked afresh each time, and not remembered for the session either.
+    assert built[0] == 3
+
+
+def test_cancel_asks_iam_afresh_whatever_was_remembered(world) -> None:
+    world.iam.allow_scope("other", NIGHTLY, world.scope)
+    world.iam.allow_scope("member", NIGHTLY, world.scope)
+    world.reads_every_run("member")
+    run_id = world.client("other").post(f"{WS}/acme.jobs/nightly/trigger", json={}).json()["run_id"]
+    world.host_records(run_id)
+    member = world.client("member")
+    assert member.get(f"{WS}/failures").status_code == 200  # what they see, remembered
+
+    # Their start is taken away within the TTL: a write is not decided on the remembered answer.
+    world.iam.deny(
+        "member", ["module:RunJob"], ["${scope}/module:job/acme.jobs/nightly"], world.scope
+    )
+    assert member.post(f"{WS}/runs/acme.jobs/{run_id}/cancel").status_code == 403
+    assert world.control.cancelled == []
+
+
+def test_a_call_narrowed_by_its_token_is_told_apart_from_its_owner_s_session() -> None:
+    from naas_abi.apps.nexus.apps.api.app.services.orchestrations.adapters.primary.orchestrations__primary_adapter__FastAPI import (  # noqa: E501
+        _narrowed,
+    )
+    from naas_abi_core.engine.call_context import use_call_context
+    from naas_abi_core.engine.call_context_types import CallContext, user
+
+    member = User.model_construct(id="member", email="member@example.com", name="member")
+    session = CallContext(principal=user("member"), on_behalf_of=user("member"))
+    read_only_key = CallContext(
+        principal=user("member"),
+        on_behalf_of=user("member"),
+        scope=({"effect": "Allow", "actions": ["*:Get*"], "resources": ["*"]},),
+    )
+    with use_call_context(session):
+        assert _narrowed(member) is False
+    with use_call_context(read_only_key):
+        assert _narrowed(member) is True

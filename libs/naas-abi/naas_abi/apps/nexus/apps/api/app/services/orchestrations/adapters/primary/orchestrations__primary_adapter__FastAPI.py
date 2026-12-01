@@ -140,19 +140,37 @@ async def _access(
     return {d.key: Access(d.key in run, d.key in read) for d in found}
 
 
+def _narrowed(user: User) -> bool:
+    """Whether the call is a narrowed credential's (an API key, read-only or custom: the call's
+    ``scope``), which may do less than its owner's session: never answered from, nor stored
+    in, what the session was found to see."""
+    return authz.AUTHZ.context(user).scope is not None
+
+
 async def _seen(
-    service: Any, user: User, workspace_id: str, overview: Any | None = None
+    service: Any,
+    user: User,
+    workspace_id: str,
+    overview: Any | None = None,
+    *,
+    fresh: bool = False,
 ) -> dict[str, Access]:
     """The orchestrations the caller sees in the workspace, by key: IAM's answer, reused
     for ``ACCESS_TTL_SECONDS`` (``service.remembered``) so the runs, the failures (the
-    rail's badge) and a run's page do not rebuild the overview to ask it again."""
-    found = service.remembered(user.id, workspace_id)
-    if found is not None:
-        return found
+    rail's badge) and a run's page do not rebuild the overview to ask it again.
+
+    Not reused for a narrowed credential (``_narrowed``), nor when ``fresh`` (a write, such
+    as a cancel, is decided on IAM's answer of the moment)."""
+    shared = not _narrowed(user)
+    if shared and not fresh:
+        found = service.remembered(user.id, workspace_id)
+        if found is not None:
+            return found
     built = overview if overview is not None else await _call(service.overview())
     access = await _access((v.definition for v in built.jobs), user, workspace_id)
     seen = {k: a for k, a in access.items() if a.visible}
-    service.remember(user.id, workspace_id, seen)
+    if shared:
+        service.remember(user.id, workspace_id, seen)
     return seen
 
 
@@ -360,7 +378,8 @@ async def cancel(
     user: User = Depends(get_current_user_required),
     service: Any = Depends(get_orchestrations_service),
 ) -> Any:
-    visible = await _seen(service, user, workspace_id)
+    # A write: IAM's answer of the moment, not the one remembered for reads.
+    visible = await _seen(service, user, workspace_id, fresh=True)
     view = await _call(service.require_run(module_id, run_id, set(visible)))
     access = visible[run_key(view.run)]
     if not access.can_run or not await _reads_whole(service, access, user, workspace_id, view.run):

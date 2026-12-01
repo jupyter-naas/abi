@@ -21,6 +21,10 @@ web serves both pages with one component and another API base. ADR
   (records the run as the caller's in the workspace), `cancel`, `started_by`, `origins`
   (the workspace each run was started from, `None` for a schedule's, an event's or a
   platform admin's: the owners of a page read at once, `RunOwnersPort.get_many`).
+- **What a caller sees is reused 30 s** (`service.remembered`, `ACCESS_TTL_SECONDS`), by
+  user and workspace, for the reads (overview, runs, failures, a run). Never for a narrowed
+  credential (an API key whose call carries a `scope`: `_narrowed`), and never for a write:
+  a cancel asks IAM afresh (`_seen(..., fresh=True)`); a trigger calls `require_scope`.
 - **Every run stays in its workspace.** The every-run action reads whole the runs started
   from this workspace or from none; a run another workspace started is summarized and
   answered `restricted` like a runner's (`_whole`), and is not cancelled from here.
