@@ -389,6 +389,8 @@ def test_a_topic_queue_is_consumed_never_created_or_changed():
         "$SYS.x",
         "evt.x",
         "triple_store",
+        "agent_session",
+        "agent_session.x",
     ],
 )
 def test_a_topic_under_a_platform_root_grants_nothing(topic):

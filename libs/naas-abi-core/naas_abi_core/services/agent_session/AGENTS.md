@@ -210,7 +210,7 @@ effort; the store is the truth.
 |---|---|
 | `SessionStore` | `SessionStoreDocumentAdapter` (namespace `naas_abi_core.services.agent_session`, collections `sessions` and `events`; indexes `owner`, `workspace_id`, `state`, `created_at` and `session_id`, `seq`), `SessionStoreInMemoryAdapter` |
 | `AgentTransport` | `AgentTransportLocalProcessAdapter` (development), `AgentTransportInMemoryAdapter` (tests). A sandbox adapter implements the same port. |
-| `LivePublisher` | `LivePublisherBusAdapter` (topic `agent_session`, routing key = session id; one bus subscription per process, to `#`, fanned out locally), `LivePublisherInMemoryAdapter` |
+| `LivePublisher` | `LivePublisherBusAdapter` (topic `agent_session`, routing key = session id; one bus subscription per process, to `#`, fanned out locally), `LivePublisherInMemoryAdapter`. The topic carries every user's sessions, and the bus checks no subscriber: it is a **reserved topic root** (`iam/broker.py` `RESERVED_TOPIC_ROOTS`), so no module manifest can be granted it, even approved. Clients read events through `events`/`stream` (`ReadEvents`). |
 | `WaitNotifier` | `WaitNotifierNoopAdapter`; `WaitNotifierRecordingAdapter` for tests. A notification adapter uses key `agent_session/<session id>/<request id>` and links to `/workspace/<workspace id>/agent-sessions/<session id>` |
 | `ProfileResolver` | `ProfileResolverStaticAdapter` (the engine configuration's `profiles`) |
 | `Clock`, `Ids` | `SystemClock`, `RandomIds`; `FakeClock`, `SequentialIds` |

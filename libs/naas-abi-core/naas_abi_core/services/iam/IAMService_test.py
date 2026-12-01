@@ -1487,9 +1487,12 @@ def test_a_connection_with_an_unknown_key_is_refused(h, iam):
         iam.connection_permissions(account.id, "nokey")
 
 
-def test_a_manifest_naming_a_platform_topic_is_refused(h):
+@pytest.mark.parametrize(
+    "topic", ["abi.iam.v1", "triple_store", "agent_session", "agent_session.s1"]
+)
+def test_a_manifest_naming_a_platform_topic_is_refused(h, topic):
     account = _module(h)
-    wide = document(statement("Allow", ["bus:*"], ["abi:bus:topic/abi.iam.v1"]))
+    wide = document(statement("Allow", ["bus:*"], [f"abi:bus:topic/{topic}"]))
     with pytest.raises(PolicyValidationError, match="reserved for the platform"):
         _submit(h, account, wide)
     _submit(h, account)
