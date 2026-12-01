@@ -24,6 +24,15 @@
 
 <!-- version list -->
 
+## v6.5.2 (2026-12-01)
+
+### Performance Improvements
+
+- **core**: The activity log reads an actor's newest event by key, not by scanning its events
+  ([#1677](https://github.com/jupyter-naas/abi/pull/1677),
+  [`1b23866`](https://github.com/jupyter-naas/abi/commit/1b23866dd1ee589da2e665cbd431c06d61a353e3))
+
+
 ## v6.5.1 (2026-11-30)
 
 ### Bug Fixes
