@@ -25,6 +25,38 @@ removes a repository irreversibly (RepoNotFoundError when missing; Forgejo
 `upsert_files([FileWrite(path, b"", delete=True)], ...)`: one commit, and the
 `delete` flag crosses NATS (`FileWrite.delete`, field 4).
 
+### Repository tokens
+
+`mint_repo_token(repo_id=..., permission="write", ttl_seconds=3600) -> RepoToken`
+gives a short git token for that one repository only. `RepoToken` has `token`,
+`username` (the git user name to send with the token over HTTPS), `expires_at`
+(ISO 8601, UTC) and `permission` (`read` or `write`). The forge can give the
+token another life than `ttl_seconds`: `expires_at` is its true end.
+`revoke_repo_token(repo_id=..., token=...)` revokes a token that
+`mint_repo_token` gave; a token revoked or expired already is not an error.
+
+- The token never goes in a log, an error, an exception text or a repr:
+  `RepoToken`'s repr (and the SDK's) hides it, and the audit events
+  (`RepoTokenMinted`, `RepoTokenRevoked`) hold the repository, the permission
+  and the end, never the token. Over NATS it is only in the reply to its caller.
+- Adapters: InMemory gives a random fake token and records it until it is
+  revoked. Forgejo and LocalGit raise `NotImplementedError` (Forgejo has no
+  token limited to one repository: it keeps `mint_git_token`; LocalGit
+  serves `file://` clones, which need no token).
+
+### Merge pinned to a head
+
+`Proposal.head_sha` is the head commit of the source branch (None when the
+forge does not say). `merge(..., head_sha=...)` merges only while the
+proposal's head is that commit; else it raises `ProposalHeadChangedError` and
+merges nothing. The service checks `head_sha` as a commit id (7 to 64
+hexadecimal digits), publishes `ProposalMergeBlocked` with the reason, as for
+`MergeBlockedError`, and raises the error again. Forgejo sends
+`head_commit_id` in the merge body and maps its 409 "head out of date" to
+`ProposalHeadChangedError`. Over NATS: `MergeRequest.head_sha` (5),
+`Proposal.head_sha` (12), and the error code `PROPOSAL_HEAD_CHANGED`, which the
+client raises again as `ProposalHeadChangedError`.
+
 ## Service API
 
 `SourceControlService(adapter)` authorizes each operation (below), delegates to the port and publishes domain events.
@@ -45,7 +77,7 @@ Actions by resource (the NATS subject is the operation under
 |---|---|
 | list | `ListRepos`: each `repo`; `ListContents`, `ListCommits`, `ListWorkflowRuns`: `repo`; `ListBranches`: each `branch`; `ListProposals`: each `proposal`; `ListProposalCommits`, `ListComments`, `ListReviews`, `ListChecks`: `proposal` |
 | read | `GetFile`, `GetDiff`: `repo`; `GetProposal`, `GetProposalDiff`: `proposal` |
-| write | `EnsureRepo`: `repo` (creates; `create_repo` is the same action); `UpsertFile`, `UpsertFiles`: `branch/<repo>/<branch>`; `CreateBranch`, `DeleteBranch`: `branch`; `CreateProposal`: `proposal/<repo>/-` (creates); `AddComment`, `SubmitReview`, `Merge`: `proposal`; `MintGitToken`: `forge_user/<principal>` |
+| write | `EnsureRepo`: `repo` (creates; `create_repo` is the same action); `UpsertFile`, `UpsertFiles`: `branch/<repo>/<branch>`; `CreateBranch`, `DeleteBranch`: `branch`; `CreateProposal`: `proposal/<repo>/-` (creates); `AddComment`, `SubmitReview`, `Merge`: `proposal`; `MintRepoToken`: `repo` (`mint_repo_token` and `revoke_repo_token`); `MintGitToken`: `forge_user/<principal>` |
 | admin | `DeleteRepo`, `AddCollaborator`: `repo`; `SetBranchProtection`: `branch`; `EnsureUser`: `forge_user/<principal>` |
 
 - **Resources.** `repo/<owner>%2F<name>` is a placed container (the service's id,
@@ -85,11 +117,18 @@ Actions by resource (the NATS subject is the operation under
   for them. Another workspace's repository answers as a missing one.
 - Lists (`list_repos`, `list_branches`, `list_proposals`) keep the items the caller
   may list; branch and proposal lists first need the repository to be visible.
+- **`mint_repo_token` and `revoke_repo_token` are `MintRepoToken`, a write
+  action on the repository as placed**: a token gives git write on it. The
+  service checks `permission` (`read` or `write`), `ttl_seconds` (60 to
+  86,400) and the token to revoke (`ValidationError`, without the token's
+  value) before IAM; a repository id that is not `<owner>/<name>` is not found,
+  as for every operation.
 - Wire codes `PERMISSION_DENIED` and `NOT_FOUND`; an invisible repository, branch
   or proposal is `REPO_NOT_FOUND`, `BRANCH_NOT_FOUND`, `PROPOSAL_NOT_FOUND`.
 - Audit events go through `EventService.emit`.
 - Tests: `tests/source_control_authorization_test.py` (the `AuthorizationContract`
-  for `GetFile` and `AddCollaborator`, forge-user binding, placement, lists).
+  for `GetFile`, `AddCollaborator` and `MintRepoToken`, a reader who cannot mint,
+  forge-user binding, placement, lists).
 
 ## Names
 
@@ -116,7 +155,40 @@ repository's tree, never in `.git` or through a symbolic link, puts
 ## Adapters
 
 ForgejoAdapter, LocalGitAdapter, InMemoryAdapter, plus `SourceControlSecondaryAdapterNATSClient`.
-Unsupported methods must explicitly raise `NotImplementedError`.
+Unsupported methods must explicitly raise `NotImplementedError`, with the reason
+in its message.
+
+- InMemory: files are one flat store for each repository (a read does not
+  depend on its ref); commits form a graph, so `get_diff`, a proposal's diff,
+  commits and `head_sha`, and a merge follow the branches.
+- LocalGit: no proposals, no checks, no workflow runs and no repository tokens.
+  A write checks its branch out and puts HEAD back on the branch it was on (the
+  default branch), so a read with no ref reads the default branch.
+
+### Generic adapter test and landing scenario
+
+`tests/source_control__secondary_adapter__generic_test.py` is the contract each
+adapter test class runs (subclass `GenericSourceControlSecondaryAdapterTest`):
+
+- `adapter_class`: the class has each method of the port (`REQUIRED_METHODS`).
+- The **landing scenario** runs when the class also gives `adapter` (an
+  instance) and `scratch_repo` (a repository id with a default branch and one
+  commit); a class that cannot (a fake HTTP session) skips it and says why. It
+  goes through `SourceControlService` (no IAM wired) on a new branch with a
+  unique name, and deletes that branch at the end, whatever happens. Steps: a
+  branch (and its conflict), one commit of two files and a delete of a missing
+  path, the files and the diff, a proposal (open, `head_sha` set), its diff and
+  commits, two comments (one on a line), a review that comments (a bot cannot
+  approve its own proposal), the checks, a wait of at most 30 seconds for
+  `mergeable`, a merge on a wrong head (`ProposalHeadChangedError`, nothing
+  merges), a merge on the head, the branch deleted (twice), and the typed
+  not-found errors. `NotImplementedError` at a proposal step skips the
+  proposal steps and the test says why; `test_landing_repo_token` mints and
+  revokes a repository token, and is skipped when the adapter has none.
+- InMemory runs all of it; LocalGit runs its branch and file steps; the NATS
+  client runs it over a local `nats-server` on an in-memory forge
+  (`SourceControlSecondaryAdapterNATSClient_broker_test.py`). Forgejo keeps its
+  `FakeSession` tests: there is no live Forgejo in CI.
 
 ## Factory
 
@@ -133,7 +205,11 @@ uv run pytest libs/naas-abi-core/naas_abi_core/services/source_control/ --import
 
 1. Implement the complete port with constructor-injected configuration.
 2. Add colocated tests and run the generic adapter contract tests.
-3. Add the relevant factory/configuration wiring.
+3. Run the landing scenario: give the test class an `adapter` and a
+   `scratch_repo` fixture. For a live forge, read its credentials and the
+   scratch repository from the environment and skip without them; never put a
+   token, a private host or a scratch repository id in the code.
+4. Add the relevant factory/configuration wiring.
 
 ## NATS RPC adapters
 
@@ -143,6 +219,10 @@ port. Wire contracts live under `naas_abi_core/proto/source_control/v1/`.
 
 A `NotImplementedError` in the wrapped adapter crosses NATS as the non-retryable
 code `UNIMPLEMENTED` and is raised again as `NotImplementedError` by the client.
+`ProposalHeadChangedError` crosses as `PROPOSAL_HEAD_CHANGED`. The RPCs
+`mint_repo_token` and `revoke_repo_token` carry a token only in the reply to
+the caller (`MintRepoTokenResponse.repo_token`) and in the revoke request; no
+log or error records it (the engine's log sink has no `diagnose`).
 `adapters/secondary/SourceControlSecondaryAdapterNATSClient_broker_test.py` runs the
 admin operations against a local `nats-server` (no Docker).
 

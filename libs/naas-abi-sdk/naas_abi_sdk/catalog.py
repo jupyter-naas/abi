@@ -199,6 +199,8 @@ OPERATIONS = {
         "merge",
         "list_workflow_runs",
         "mint_git_token",
+        "mint_repo_token",
+        "revoke_repo_token",
     ],
     "triple_store": [
         "insert",

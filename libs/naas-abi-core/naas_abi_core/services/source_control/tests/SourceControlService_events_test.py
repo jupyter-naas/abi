@@ -9,6 +9,8 @@ from naas_abi_core.services.source_control.ontologies.modules.SourceControlEvent
     ProposalMergeBlocked,
     ProposalMerged,
     ProposalOpened,
+    RepoTokenMinted,
+    RepoTokenRevoked,
     ReviewSubmitted,
 )
 from naas_abi_core.services.source_control.SourceControlPorts import (
@@ -23,8 +25,11 @@ from naas_abi_core.services.source_control.SourceControlPorts import (
     MergeBlockedError,
     MergeResult,
     Proposal,
+    ProposalHeadChangedError,
     Repo,
+    RepoToken,
     Review,
+    ValidationError,
     WorkflowRun,
 )
 from naas_abi_core.services.source_control.SourceControlService import (
@@ -168,6 +173,12 @@ class _BlockedMergeAdapter(ISourceControlAdapter):
     def mint_git_token(self, **kwargs) -> str:
         return "git-token"
 
+    def mint_repo_token(self, **kwargs) -> RepoToken:
+        raise NotImplementedError("no repository tokens")
+
+    def revoke_repo_token(self, **kwargs) -> None:
+        raise NotImplementedError("no repository tokens")
+
 
 def _wired_service(adapter, events=None) -> SourceControlService:
     svc = SourceControlService(adapter)
@@ -290,3 +301,60 @@ def test_full_review_then_merge_flow() -> None:
     assert any(isinstance(e, ReviewSubmitted) for e in events.published)
     assert any(isinstance(e, ProposalMergeBlocked) for e in events.published)
     assert any(isinstance(e, ProposalMerged) for e in events.published)
+
+
+def test_merge_on_a_moved_head_emits_blocked_and_reraises() -> None:
+    adapter = InMemoryAdapter()
+    repo_id = _seed_repo(adapter)
+    adapter.create_branch(repo_id=repo_id, name="feature", from_ref="main")
+    events = _FakeEventService()
+    svc = _wired_service(adapter, events)
+    _open_proposal(svc, repo_id)
+    head = svc.get_proposal(repo_id=repo_id, number=1).head_sha
+    assert head is not None
+
+    with pytest.raises(ProposalHeadChangedError):
+        svc.merge(repo_id=repo_id, number=1, head_sha="f" * 40)
+
+    blocked = [e for e in events.published if isinstance(e, ProposalMergeBlocked)]
+    assert len(blocked) == 1
+    assert blocked[0].number == 1
+    assert "f" * 40 in (blocked[0].reason or "")
+    assert not any(isinstance(e, ProposalMerged) for e in events.published)
+    assert svc.get_proposal(repo_id=repo_id, number=1).state == PROPOSAL_OPEN
+
+    result = svc.merge(repo_id=repo_id, number=1, head_sha=head)
+    assert result.merged is True
+    assert any(isinstance(e, ProposalMerged) for e in events.published)
+
+
+@pytest.mark.parametrize("head_sha", ["", "main", "not-a-commit", "-x"])
+def test_merge_refuses_a_head_sha_that_is_no_commit_id(head_sha) -> None:
+    adapter = InMemoryAdapter()
+    repo_id = _seed_repo(adapter)
+    svc = _wired_service(adapter, _FakeEventService())
+    _open_proposal(svc, repo_id)
+    with pytest.raises(ValidationError):
+        svc.merge(repo_id=repo_id, number=1, head_sha=head_sha)
+
+
+def test_repo_token_events_never_hold_the_token() -> None:
+    adapter = InMemoryAdapter()
+    repo_id = _seed_repo(adapter)
+    events = _FakeEventService()
+    svc = _wired_service(adapter, events)
+
+    token = svc.mint_repo_token(repo_id=repo_id, permission="read", ttl_seconds=600)
+    assert adapter.repo_token_active(repo_id=repo_id, token=token.token)
+    svc.revoke_repo_token(repo_id=repo_id, token=token.token)
+    assert not adapter.repo_token_active(repo_id=repo_id, token=token.token)
+
+    minted = [e for e in events.published if isinstance(e, RepoTokenMinted)]
+    revoked = [e for e in events.published if isinstance(e, RepoTokenRevoked)]
+    assert len(minted) == 1 and len(revoked) == 1
+    assert (minted[0].repo_id, minted[0].permission) == (repo_id, "read")
+    assert minted[0].expires_at == token.expires_at
+    assert revoked[0].repo_id == repo_id
+    for event in (*minted, *revoked):
+        assert token.token not in repr(event)
+        assert token.token not in event.model_dump_json()

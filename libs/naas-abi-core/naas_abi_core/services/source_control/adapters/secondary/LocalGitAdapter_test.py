@@ -20,6 +20,15 @@ class TestLocalGitAdapter(GenericSourceControlSecondaryAdapterTest):
     def adapter_class(self):
         return LocalGitAdapter
 
+    @pytest.fixture
+    def adapter(self, tmp_path):
+        return LocalGitAdapter(repos_root=str(tmp_path / "git"))
+
+    @pytest.fixture
+    def scratch_repo(self, adapter):
+        repo = adapter.ensure_repo(owner="landing", name="scratch")
+        return f"{repo.owner}/{repo.name}"
+
 
 @pytest.fixture
 def adapter(tmp_path):
@@ -267,3 +276,52 @@ def test_delete_repo_removes_the_checkout_and_an_empty_owner(
     assert (tmp_path / "git" / "team" / "two").is_dir()
     with pytest.raises(RepoNotFoundError):
         adapter.delete_repo(repo_id="abi/demo")
+
+
+def test_a_write_on_a_branch_leaves_head_on_the_default_branch(
+    adapter: LocalGitAdapter,
+) -> None:
+    adapter.ensure_repo(owner="abi", name="demo")
+    adapter.create_branch(repo_id="abi/demo", name="feature", from_ref="main")
+    adapter.upsert_files(
+        repo_id="abi/demo",
+        files=[FileWrite(path="notes/a.md", content="a\n")],
+        message="On feature",
+        branch="feature",
+    )
+    adapter.upsert_file(
+        repo_id="abi/demo",
+        path="notes/b.md",
+        content="b\n",
+        message="On feature again",
+        branch="feature",
+    )
+    assert adapter.ensure_repo(owner="abi", name="demo").default_branch == "main"
+    # A read with no ref reads the default branch, and the branch can go.
+    assert "notes" not in {e.name for e in adapter.list_contents(repo_id="abi/demo")}
+    adapter.delete_branch(repo_id="abi/demo", name="feature")
+
+
+def test_get_diff_names_the_files_a_head_changes(adapter: LocalGitAdapter) -> None:
+    adapter.ensure_repo(owner="abi", name="demo")
+    base = next(
+        b.commit_sha
+        for b in adapter.list_branches(repo_id="abi/demo")
+        if b.name == "main"
+    )
+    adapter.create_branch(repo_id="abi/demo", name="feature", from_ref="main")
+    commit = adapter.upsert_files(
+        repo_id="abi/demo",
+        files=[
+            FileWrite(path="a.txt", content="one\ntwo\n"),
+            FileWrite(path="README.md", content="", delete=True),
+        ],
+        message="Change",
+        branch="feature",
+    )
+    diff = adapter.get_diff(repo_id="abi/demo", base=base, head=commit.sha)
+    files = {f.path: f for f in diff.files}
+    assert set(files) == {"a.txt", "README.md"}
+    assert (files["a.txt"].status, files["a.txt"].additions) == ("added", 2)
+    assert files["README.md"].status == "removed"
+    assert adapter.get_diff(repo_id="abi/demo", base=commit.sha, head=commit.sha).files == ()

@@ -22,9 +22,13 @@ from naas_abi_core.services.source_control.ontologies.modules.SourceControlEvent
     ProposalMergeBlocked,
     ProposalMerged,
     ProposalOpened,
+    RepoTokenMinted,
+    RepoTokenRevoked,
     ReviewSubmitted,
 )
 from naas_abi_core.services.source_control.SourceControlPorts import (
+    REPO_TOKEN_READ,
+    REPO_TOKEN_WRITE,
     Branch,
     BranchNotFoundError,
     Check,
@@ -38,9 +42,11 @@ from naas_abi_core.services.source_control.SourceControlPorts import (
     MergeBlockedError,
     MergeResult,
     Proposal,
+    ProposalHeadChangedError,
     ProposalNotFoundError,
     Repo,
     RepoNotFoundError,
+    RepoToken,
     Review,
     ValidationError,
     WorkflowRun,
@@ -67,6 +73,35 @@ def _check_ref(ref: str | None, what: str = "ref") -> None:
 def _check_commit(sha: str, what: str) -> None:
     if not commit_ok(sha):
         raise _invalid(what, sha)
+
+
+# The life a repository token may be asked for: one minute to one day.
+REPO_TOKEN_TTL_MIN = 60
+REPO_TOKEN_TTL_MAX = 86_400
+
+
+def _check_repo_token_request(permission: str, ttl_seconds: int) -> None:
+    if permission not in (REPO_TOKEN_READ, REPO_TOKEN_WRITE):
+        raise _invalid("permission (read or write)", permission)
+    if (
+        isinstance(ttl_seconds, bool)
+        or not isinstance(ttl_seconds, int)
+        or not REPO_TOKEN_TTL_MIN <= ttl_seconds <= REPO_TOKEN_TTL_MAX
+    ):
+        raise _invalid(
+            f"ttl_seconds ({REPO_TOKEN_TTL_MIN} to {REPO_TOKEN_TTL_MAX})", ttl_seconds
+        )
+
+
+def _check_token(token: str) -> None:
+    """A token to revoke: a non-empty line. Its value never goes in the error."""
+    if (
+        not isinstance(token, str)
+        or not token
+        or len(token) > 4096
+        or any(ord(char) < 0x21 or ord(char) == 0x7F for char in token)
+    ):
+        raise ValidationError("Invalid token")
 
 
 def _check_username(username: str) -> None:
@@ -565,11 +600,24 @@ class SourceControlService(ServiceBase):
             required_checks=required_checks,
         )
 
-    def merge(self, *, repo_id: str, number: int, method: str = "merge") -> MergeResult:
+    def merge(
+        self,
+        *,
+        repo_id: str,
+        number: int,
+        method: str = "merge",
+        head_sha: str | None = None,
+    ) -> MergeResult:
+        """Merge a proposal. With ``head_sha``, only while the proposal's head
+        is that commit: else ``ProposalHeadChangedError``, and nothing merges."""
+        if head_sha is not None:
+            _check_commit(head_sha, "head_sha")
         self._on_proposal("Merge", repo_id, number)
         try:
-            result = self._adapter.merge(repo_id=repo_id, number=number, method=method)
-        except MergeBlockedError as exc:
+            result = self._adapter.merge(
+                repo_id=repo_id, number=number, method=method, head_sha=head_sha
+            )
+        except (MergeBlockedError, ProposalHeadChangedError) as exc:
             self.__publish_event(
                 ProposalMergeBlocked(repo_id=repo_id, number=number, reason=str(exc))
             )
@@ -579,3 +627,42 @@ class SourceControlService(ServiceBase):
                 ProposalMerged(repo_id=repo_id, number=number, sha=result.sha)
             )
         return result
+
+    # -- repository tokens -----------------------------------------------------------
+
+    def mint_repo_token(
+        self,
+        *,
+        repo_id: str,
+        permission: str = "write",
+        ttl_seconds: int = 3600,
+    ) -> RepoToken:
+        """A short git token for the repository ``repo_id`` only:
+        ``MintRepoToken`` (write) on the repository as placed.
+
+        ``permission`` is ``read`` or ``write``; ``ttl_seconds`` is 60 to
+        86,400. The forge can give the token another life:
+        ``RepoToken.expires_at`` is its true end. The audit event never holds
+        the token.
+        """
+        _check_repo_token_request(permission, ttl_seconds)
+        self._repo("MintRepoToken", repo_id)
+        token = self._adapter.mint_repo_token(
+            repo_id=repo_id, permission=permission, ttl_seconds=ttl_seconds
+        )
+        self.__publish_event(
+            RepoTokenMinted(
+                repo_id=repo_id,
+                permission=token.permission,
+                expires_at=token.expires_at,
+            )
+        )
+        return token
+
+    def revoke_repo_token(self, *, repo_id: str, token: str) -> None:
+        """Revoke a token that ``mint_repo_token`` gave: ``MintRepoToken`` on
+        the repository. A token revoked or expired already is not an error."""
+        _check_token(token)
+        self._repo("MintRepoToken", repo_id)
+        self._adapter.revoke_repo_token(repo_id=repo_id, token=token)
+        self.__publish_event(RepoTokenRevoked(repo_id=repo_id))

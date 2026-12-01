@@ -27,6 +27,10 @@ CHECK_SUCCESS = "success"
 CHECK_FAILURE = "failure"
 CHECK_PENDING = "pending"
 
+# Repository token permissions (``mint_repo_token``).
+REPO_TOKEN_READ = "read"
+REPO_TOKEN_WRITE = "write"
+
 
 @dataclass(frozen=True)
 class Repo:
@@ -145,6 +149,9 @@ class Proposal:
     mergeable: bool
     approvals: int
     html_url: str
+    # The head commit of the source branch: the commit a merge pinned to a
+    # head (``merge(head_sha=...)``) must name. None when the forge does not say.
+    head_sha: str | None = None
 
 
 @dataclass(frozen=True)
@@ -169,6 +176,22 @@ class WorkflowRun:
     created_at: str | None = None
     run_started_at: str | None = None
     updated_at: str | None = None
+
+
+@dataclass(frozen=True)
+class RepoToken:
+    """A short git token for one repository (``mint_repo_token``).
+
+    ``username`` is the git user name to send with ``token`` over HTTPS.
+    ``expires_at`` is the true end of the token (ISO 8601, UTC), which the
+    forge can set to another value than the life asked for. ``permission`` is
+    ``read`` or ``write``. The token never shows in a repr.
+    """
+
+    token: str = field(repr=False)
+    username: str
+    expires_at: str | None
+    permission: str
 
 
 @dataclass(frozen=True)
@@ -217,6 +240,11 @@ class MergeConflictError(SourceControlError):
 
 class MergeBlockedError(SourceControlError):
     """The merge is blocked by branch protection (approvals/checks)."""
+
+
+class ProposalHeadChangedError(SourceControlError):
+    """The proposal's head is not the commit the merge was pinned to
+    (``merge(head_sha=...)``): nothing was merged."""
 
 
 class AccessDeniedError(SourceControlError):
@@ -462,8 +490,19 @@ class ISourceControlAdapter(ABC):
         raise NotImplementedError()
 
     @abstractmethod
-    def merge(self, *, repo_id: str, number: int, method: str = "merge") -> MergeResult:
-        """Merge a proposal; raise MergeBlockedError if protection forbids it."""
+    def merge(
+        self,
+        *,
+        repo_id: str,
+        number: int,
+        method: str = "merge",
+        head_sha: str | None = None,
+    ) -> MergeResult:
+        """Merge a proposal; raise MergeBlockedError if protection forbids it.
+
+        With ``head_sha``, merge only while the proposal's head is that commit;
+        else raise ProposalHeadChangedError and merge nothing.
+        """
         raise NotImplementedError()
 
     @abstractmethod
@@ -475,4 +514,29 @@ class ISourceControlAdapter(ABC):
     def mint_git_token(self, *, user_id: str, external_id: str | None = None) -> str:
         """Mint a scoped git access token for the forge user ``user_id`` (a
         username), bound to the principal ``external_id``."""
+        raise NotImplementedError()
+
+    @abstractmethod
+    def mint_repo_token(
+        self,
+        *,
+        repo_id: str,
+        permission: str = REPO_TOKEN_WRITE,
+        ttl_seconds: int = 3600,
+    ) -> RepoToken:
+        """Mint a short git token for the repository ``repo_id`` only.
+
+        ``permission`` is ``read`` or ``write``. The forge can give the token
+        another life than ``ttl_seconds``: ``RepoToken.expires_at`` is its
+        true end. An adapter that cannot mint one raises NotImplementedError
+        with its reason.
+        """
+        raise NotImplementedError()
+
+    @abstractmethod
+    def revoke_repo_token(self, *, repo_id: str, token: str) -> None:
+        """Revoke a token that ``mint_repo_token`` gave for ``repo_id``.
+
+        A token that is revoked or expired already is not an error.
+        """
         raise NotImplementedError()
