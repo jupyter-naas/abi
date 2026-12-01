@@ -121,6 +121,14 @@
 
 <!-- version list -->
 
+## v7.9.2 (2026-12-01)
+
+### Bug Fixes
+
+- **tasks**: The member directory lists the workspace's members through IAM
+  ([`1239c76`](https://github.com/jupyter-naas/abi/commit/1239c764f272cc30f1c586754281840a304323ca))
+
+
 ## v7.9.1 (2026-11-30)
 
 ### Bug Fixes
