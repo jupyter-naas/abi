@@ -116,9 +116,10 @@ describe('workflows in the jobs model', () => {
   it('keeps the pickers in the URL only when they narrow, and drops the old kind filter', () => {
     const base = { view: 'jobs' as const, job: null, run: null, statuses: [], module: null, type: 'all' as const };
 
-    expect(encodeJobsLocation(base, new URLSearchParams('x=1&kind=workflow')).toString()).toBe('x=1');
+    // The tab is always named (`?view=jobs`).
+    expect(encodeJobsLocation(base, new URLSearchParams('x=1&kind=workflow')).toString()).toBe('x=1&view=jobs');
     expect(encodeJobsLocation({ ...base, module: 'ops.flows', type: 'event' }, new URLSearchParams()).toString()).toBe(
-      'module=ops.flows&type=event'
+      'view=jobs&module=ops.flows&type=event'
     );
     expect(decodeJobsLocation(new URLSearchParams('type=automation')).type).toBe('automation');
     expect(decodeJobsLocation(new URLSearchParams('type=nonsense&module=')).type).toBe('all');

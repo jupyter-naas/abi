@@ -102,8 +102,8 @@ const VIEW_DESCRIPTIONS: Record<JobsLocation['view'], string> = {
 
 const VIEWS: { id: JobsLocation['view']; label: string }[] = [
   { id: 'overview', label: 'Overview' },
-  { id: 'jobs', label: 'Orchestrations' },
   { id: 'runs', label: 'Runs' },
+  { id: 'jobs', label: 'Jobs' },
 ];
 
 /** Runs that failed since the admin last looked: the page's notification, one way to act on it. */

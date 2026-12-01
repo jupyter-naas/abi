@@ -209,17 +209,17 @@ export interface JobsLocation extends JobFacets {
   statuses: string[];
 }
 
-/** `defaultView`: the tab the page opens on, left out of the URL (Orchestrations, or Overview in a
- *  workspace). */
+/** The URL of a location: its tab always named (`?view=jobs`, `runs`, `overview`), so a link
+ *  says where it opens. `_defaultView`: the tab a link without `view` opens (`decodeJobsLocation`). */
 export function encodeJobsLocation(
   location: JobsLocation,
   params: URLSearchParams,
-  defaultView: JobsView = 'jobs',
+  _defaultView: JobsView = 'jobs',
 ): URLSearchParams {
   const next = new URLSearchParams(params.toString());
   // `kind` was the job/workflow filter before the type picker: dropped from old links.
   for (const key of ['view', 'job', 'run', 'status', 'kind', 'module', 'type']) next.delete(key);
-  if (location.view !== defaultView) next.set('view', location.view);
+  next.set('view', location.view);
   if (location.module) next.set('module', location.module);
   if (location.type !== 'all') next.set('type', location.type);
   if (location.job) next.set('job', location.job);
