@@ -77,6 +77,7 @@ export const PLATFORM_PAGE_DESCRIPTIONS: Record<string, string> = {
   theme: 'Every component of the design kit, in its states',
   organizations: 'Every organization on the platform',
   users: 'Every account, and what each holds at every level',
+  workflows: 'Every workflow and pipeline of the modules, read only',
   'access-groups': 'Groups of people, to give rights to many at once',
   'access-policies': 'The policies that decide who may do what, at every level',
   'access-features': 'The Nexus features an organization offers its workspaces',

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { Bot, Database, Files, Package, SlidersHorizontal, Users, Workflow } from 'lucide-react';
+import { Bot, Database, Files, Package, SlidersHorizontal, Users } from 'lucide-react';
 import { mount, type Mounted } from '@/lib/testing/mount';
 import type { FeatureAccessState } from '@/app/workspace/[workspaceId]/settings/features/feature-access-model';
 import type { SettingsLevel } from './settings-levels';
@@ -65,7 +65,6 @@ const LEVEL: SettingsLevel = {
         link('agents', 'Agents'),
         link('datasets', 'Datasets', Database),
         link('files', 'Files', Files),
-        link('workflows', 'Workflows', Workflow),
       ],
     },
   ],
@@ -112,7 +111,6 @@ describe('the Policy picker of a workspace’s Settings column', () => {
       '/workspace/ws-1/settings/agents',
       '/workspace/ws-1/settings/datasets',
       '/workspace/ws-1/settings/files',
-      '/workspace/ws-1/settings/workflows',
       '/workspace/ws-1/settings/modules',
     ]);
   });
@@ -135,8 +133,6 @@ describe('the Policy picker of a workspace’s Settings column', () => {
       '/workspace/ws-1/settings/users',
       '/workspace/ws-1/settings/features?policy=pol_g',
       '/workspace/ws-1/settings/datasets?policy=pol_g',
-      // Workflows shows no feature: module items, set in Access › Modules.
-      '/workspace/ws-1/settings/workflows?policy=pol_g',
       '/workspace/ws-1/settings/modules?policy=pol_g',
     ]);
     // The page open stays marked, its link carrying the policy.

@@ -96,7 +96,7 @@ describe('the levels of Settings', () => {
 
   it('roots the workspace pages at the workspace, its later groups named under the level', () => {
     const [workspace] = settingsLevels({ ...member, workspace: { id: 'ws-1', groups: SETTINGS_GROUPS } });
-    expect(workspace.groups.map((group) => group.label)).toEqual([null, 'Access', 'Features', 'Resources']);
+    expect(workspace.groups.map((group) => group.label)).toEqual([null, 'Access', 'Features']);
     expect(workspace.groups[0].links[0].href).toBe('/workspace/ws-1/settings/general');
     expect(workspace.index).toBe('/workspace/ws-1/settings');
   });

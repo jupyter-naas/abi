@@ -18,20 +18,11 @@ function featuresGroup(groups: SettingsNavGroup[]) {
   return groups.find((group) => group.label === 'Features')?.items ?? [];
 }
 
-/** Resources (Workflows): what the modules bring that no feature shows, set in the policy too. */
-function resourcesGroup(groups: SettingsNavGroup[]) {
-  return groups.find((group) => group.label === 'Resources')?.items ?? [];
-}
-
 /** Whether the page at `path` (a link, or a page under it) sets the policy picked. */
 export function policyDriven(path: string, groups: SettingsNavGroup[] = SETTINGS_GROUPS): boolean {
   const item = settingsItemFor(path.replace(/[?#].*$/, ''), groups);
   if (!item) return false;
-  return (
-    ACCESS_POLICY_PAGES.includes(item.href) ||
-    featuresGroup(groups).includes(item) ||
-    resourcesGroup(groups).includes(item)
-  );
+  return ACCESS_POLICY_PAGES.includes(item.href) || featuresGroup(groups).includes(item);
 }
 
 /** `href` carrying the policy picked; "<W> access" (null) is the default, left out. */

@@ -94,6 +94,8 @@ describe('platformSettingsGroups', () => {
       ['Activity log', '/settings/activity/log'],
     ]);
     expect(items('Resources')).toEqual([
+      // Workflows first: what the modules bring that no feature shows yet.
+      ['Workflows', '/settings/resources/workflows'],
       ['Drives', '/settings/drives'],
       ['Models', '/settings/resources/models'],
       ['Secrets', '/settings/resources/secrets'],
@@ -154,7 +156,7 @@ describe('platformSettingsGroups', () => {
 
 describe('what the caller sees', () => {
   it('shows a platform admin everything, General first', () => {
-    expect(ids(platformAdmin)).toHaveLength(43);
+    expect(ids(platformAdmin)).toHaveLength(44);
     expect(ids(platformAdmin)).toContain('users');
     expect(ids(platformAdmin)).toContain('drives');
     expect(visiblePlatformSettingsGroups(platformAdmin).map((group) => group.label)).toEqual(GROUPS);

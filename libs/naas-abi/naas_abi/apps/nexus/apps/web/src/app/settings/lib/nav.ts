@@ -27,6 +27,7 @@ import {
   MessagesSquare,
   Network,
   ChartGantt,
+  Workflow,
   Package,
   PackageCheck,
   Palette,
@@ -53,6 +54,7 @@ import {
   systemViewPath,
   type SystemView,
 } from '../system/system-tabs';
+import { PLATFORM_WORKFLOWS_PATH } from '../resources/workflows/workflows-path';
 import { PLATFORM_DRIVES_PATH } from '../drives/drives-model';
 import { PLATFORM_GENERAL_PATH } from '../general/general-model';
 import { PLATFORM_ORGANIZATIONS_PATH } from '../organizations/organizations-model';
@@ -198,6 +200,15 @@ export const USERS_ITEM: PlatformSettingsNavItem = {
 };
 
 /** The storage backends: where the platform stores files (read-only). */
+/** Resources › Workflows: every workflow and pipeline of the modules, read only. */
+export const WORKFLOWS_ITEM: PlatformSettingsNavItem = {
+  id: 'workflows',
+  label: 'Workflows',
+  href: PLATFORM_WORKFLOWS_PATH,
+  icon: Workflow,
+  needs: READ_SYSTEM,
+};
+
 export const DRIVES_ITEM: PlatformSettingsNavItem = {
   id: 'drives',
   label: 'Drives',
@@ -277,6 +288,7 @@ const PADDED_ITEM_IDS: ReadonlySet<string> = new Set([
   ORGANIZATIONS_ITEM.id,
   USERS_ITEM.id,
   DRIVES_ITEM.id,
+  WORKFLOWS_ITEM.id,
   MODELS_ITEM.id,
   ...ACCESS_ITEMS.map((item) => item.id),
   ...ORGANIZATION_OFFER_ITEMS.map((item) => item.id),
@@ -330,7 +342,8 @@ export const platformSettingsGroups: PlatformSettingsNavGroup[] = [
   },
   {
     label: 'Resources',
-    items: [DRIVES_ITEM, ...servicePagesIn('resources').map((page) => serviceItem(page.service))],
+    // Workflows first: what the modules bring that no feature shows yet.
+    items: [WORKFLOWS_ITEM, DRIVES_ITEM, ...servicePagesIn('resources').map((page) => serviceItem(page.service))],
   },
   {
     label: 'Data',
