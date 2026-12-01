@@ -352,6 +352,122 @@ def test_negative_pool_size_is_refused(tmp_path):
         DocumentSecondaryAdapterSQLite(str(tmp_path / "x.sqlite"), pool_size=-1)
 
 
+BOARD = CollectionSpec(
+    name="tasks", fields=(FieldSpec(name="stage", type="string", indexed=True),)
+)
+
+
+def _load_board(adapter: DocumentSecondaryAdapterSQLite) -> None:
+    """A board among other data: 20,000 tasks in 20 stages, and as many
+    documents in another collection, written in one transaction."""
+    import json
+
+    now = "2026-01-01T00:00:00+00:00"
+    with adapter.transaction(write=True) as connection:
+        connection.executemany(
+            "INSERT INTO abi_documents (namespace, collection, id, data, created_at, updated_at, version) VALUES (?, ?, ?, ?, ?, ?, 1)",
+            [
+                (
+                    "module",
+                    "tasks" if index < 20000 else "notes",
+                    f"t{index}",
+                    json.dumps({"stage": f"s{index % 20}", "body": "x" * 200}),
+                    now,
+                    now,
+                )
+                for index in range(40000)
+            ],
+        )
+
+
+def _plans(adapter: DocumentSecondaryAdapterSQLite) -> list[str]:
+    """The plans of a find page and of a count on ``stage = 's3'``."""
+    params: list = ["module", "tasks"]
+    condition = adapter.predicates([("stage", "eq", "s3")], params, BOARD)
+    where = f"namespace = ? AND collection = ? AND ({condition})"
+    with adapter.transaction() as connection:
+        return [
+            " ".join(
+                row[3]
+                for row in connection.execute(
+                    f"EXPLAIN QUERY PLAN {query}", params
+                ).fetchall()
+            )
+            for query in (
+                f"SELECT id, data FROM abi_documents WHERE {where} ORDER BY id COLLATE BINARY LIMIT 101",
+                f"SELECT COUNT(*) FROM abi_documents WHERE {where}",
+            )
+        ]
+
+
+def _equality_index(adapter: DocumentSecondaryAdapterSQLite) -> str:
+    return next(
+        name
+        for name, _ in adapter.index_statements("module", BOARD)
+        if name.endswith("_eq")
+    )
+
+
+def test_an_eq_find_uses_the_field_equality_index_after_ensure_collection(tmp_path):
+    adapter = DocumentSecondaryAdapterSQLite(str(tmp_path / "documents.sqlite"))
+    try:
+        adapter.ensure_collection("module", CollectionSpec(name="tasks"))
+        _load_board(adapter)
+        # A restart: the module declares its index on existing data.
+        restarted = DocumentSecondaryAdapterSQLite(str(tmp_path / "documents.sqlite"))
+        try:
+            restarted.ensure_collection("module", BOARD)
+            assert all(
+                f"USING INDEX {_equality_index(restarted)}" in plan
+                for plan in _plans(restarted)
+            ), _plans(restarted)
+            assert (
+                len(
+                    restarted.find(
+                        "module", "tasks", [("stage", "eq", "s3")], None, 1000, None
+                    ).items
+                )
+                == 1000
+            )
+        finally:
+            restarted.close()
+    finally:
+        adapter.close()
+
+
+def test_writes_refresh_the_statistics_in_the_background(tmp_path, monkeypatch):
+    from naas_abi_core.services.document.adapters.secondary import (
+        DocumentSecondaryAdapterSQLite as module,
+    )
+
+    adapter = DocumentSecondaryAdapterSQLite(str(tmp_path / "documents.sqlite"))
+    try:
+        # Declared on an empty collection: its statistics say "no rows".
+        adapter.ensure_collection("module", BOARD)
+        monkeypatch.setattr(module, "ANALYZE_MIN_SECONDS", 0.0)
+        monkeypatch.setattr(module, "ANALYZE_EVERY_WRITES", 1)
+        _load_board(adapter)
+        import time
+
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline:
+            with adapter.transaction() as connection:
+                stat = connection.execute(
+                    "SELECT stat FROM sqlite_stat1 WHERE idx = ?",
+                    (_equality_index(adapter),),
+                ).fetchone()
+            if stat is not None and stat[0].startswith("20000 "):
+                break
+            time.sleep(0.05)
+        assert stat is not None and stat[0] == "20000 1000"
+        assert all(
+            f"USING INDEX {_equality_index(adapter)}" in plan
+            for plan in _plans(adapter)
+        ), _plans(adapter)
+    finally:
+        adapter.close()
+
+
 # The boot DDL of the adapter before partitions, outbox and statistics.
 LEGACY_DDL = (
     "CREATE TABLE abi_document_collections (namespace TEXT NOT NULL, name TEXT NOT NULL, spec TEXT NOT NULL, PRIMARY KEY (namespace, name))",

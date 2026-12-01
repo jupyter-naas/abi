@@ -1,10 +1,13 @@
 import math
 import sqlite3
+import threading
+import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 from threading import RLock
 
+from naas_abi_core import logger
 from naas_abi_core.services.document.adapters.secondary.document_codec import (
     compare_numeric_text,
     encoded_bytes_sort_key,
@@ -15,6 +18,7 @@ from naas_abi_core.services.document.adapters.secondary.document_codec import (
 )
 from naas_abi_core.services.document.adapters.secondary.document_sql import DocumentSQL
 from naas_abi_core.services.document.DocumentPort import (
+    CollectionSpec,
     DocumentAdapterError,
     DocumentStorageError,
     UniqueViolation,
@@ -24,6 +28,18 @@ from naas_abi_core.services.document.DocumentPort import (
 # (every collection's indexes) before its first statement: tens of
 # milliseconds on a large store, against about one for a reused connection.
 POOL_SIZE = 8
+# Planner statistics. SQLite chooses among indexes with sqlite_stat1, which
+# only ANALYZE writes: without it, a find on an indexed field can read every
+# document of the collection through the primary key. A full ANALYZE of the
+# documents table runs at the first ensure_collection, then at most once per
+# ANALYZE_MIN_SECONDS: after ensure_collection, or after ANALYZE_EVERY_WRITES
+# committed writes (in a background thread, so no writer waits for it).
+# Between two, ensure_collection analyzes only the collection's own indexes.
+# The statistics are exact (no analysis_limit): sampled ones underestimate
+# the rows of one (namespace, collection) and make the planner prefer the
+# primary key.
+ANALYZE_EVERY_WRITES = 1000
+ANALYZE_MIN_SECONDS = 600.0
 
 
 class DocumentSecondaryAdapterSQLite(DocumentSQL):
@@ -60,6 +76,9 @@ class DocumentSecondaryAdapterSQLite(DocumentSQL):
         self._memory_connection: sqlite3.Connection | None = None
         self._pool_size = pool_size
         self._idle: list[sqlite3.Connection] = []
+        self._writes = 0
+        self._analyzed_at = float("-inf")
+        self._analyzing = False
         try:
             if path == ":memory:":
                 self._memory_connection = self._connect()
@@ -196,6 +215,59 @@ class DocumentSecondaryAdapterSQLite(DocumentSQL):
             except BaseException:
                 connection.rollback()
                 raise
+        if write and self._analyze_due():
+            threading.Thread(
+                target=self.analyze, name="document-sqlite-analyze", daemon=True
+            ).start()
+
+    def _analyze_due(self) -> bool:
+        with self._lock:
+            self._writes += 1
+            if (
+                self._analyzing
+                or self._writes < ANALYZE_EVERY_WRITES
+                or time.monotonic() - self._analyzed_at < ANALYZE_MIN_SECONDS
+            ):
+                return False
+            self._writes = 0
+            return True
+
+    def ensure_collection(self, namespace: str, spec: CollectionSpec) -> None:
+        super().ensure_collection(namespace, spec)
+        with self._lock:
+            recent = time.monotonic() - self._analyzed_at < ANALYZE_MIN_SECONDS
+        if not recent:
+            self.analyze()
+            return
+        merged = self.collection_spec(namespace, spec.name)
+        self.analyze([name for name, _ in self.index_statements(namespace, merged)])
+
+    def analyze(self, indexes: list[str] | None = None) -> None:
+        """Refresh the planner statistics: of the documents table, or of the
+        named indexes only. Maintenance: a failure is logged, never raised
+        (the write that asked for it has committed). ANALYZE changes the
+        schema cookie, so the other connections, of this pool and of other
+        processes, read the new statistics at their next statement."""
+        targets = ["abi_documents"] if indexes is None else indexes
+        if not targets:
+            return
+        with self._lock:
+            if indexes is None:
+                if self._analyzing:
+                    return
+                self._analyzing = True
+                self._analyzed_at = time.monotonic()
+                self._writes = 0
+        try:
+            with self._connection() as connection:
+                for target in targets:
+                    connection.execute(f"ANALYZE {target}")
+        except (sqlite3.Error, DocumentStorageError) as exc:
+            logger.debug(f"Document SQLite ANALYZE skipped: {exc!r}")
+        finally:
+            if indexes is None:
+                with self._lock:
+                    self._analyzing = False
 
     @contextmanager
     def _translate_errors(self) -> Iterator[None]:
