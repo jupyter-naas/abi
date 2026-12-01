@@ -12,16 +12,23 @@ const PlatformDatasetsDashboard = dynamic(
   () => import('./services/dataset-dashboard').then((m) => m.PlatformDatasetsDashboard),
   { ssr: false, loading: () => <Loading /> },
 );
+const PlatformDatasetTable = dynamic(
+  () => import('./services/dataset-dashboard').then((m) => m.PlatformDatasetTable),
+  { ssr: false, loading: () => <Loading /> },
+);
 
 /** True when the URL asks for the data browser (`?in=`, `?item=`, `?browse=1`), not a dashboard. */
 export function wantsBrowser(params: URLSearchParams): boolean {
   return params.has('in') || params.has('item') || params.get('browse') === '1';
 }
 
-/** Datasets: the shared dashboard (the workspace feature's), the browser for a table and changes. */
+/** Datasets: the shared dashboard and table page (the workspace feature's), the browser for changes. */
 function DatasetsServicePage({ service }: { service: string }) {
   const params = useSearchParams();
   if (wantsBrowser(new URLSearchParams(params.toString()))) return <DataExplorer key={service} service={service} />;
+  const namespace = params.get('namespace');
+  const table = params.get('table');
+  if (namespace && table) return <PlatformDatasetTable namespace={namespace} table={table} />;
   return <PlatformDatasetsDashboard />;
 }
 

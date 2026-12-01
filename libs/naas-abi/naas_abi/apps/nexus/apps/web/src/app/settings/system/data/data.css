@@ -1001,12 +1001,6 @@
   cursor: pointer;
 }
 
-.grid {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
 .grid-scroll {
   max-height: 560px;
   overflow: auto;
@@ -1034,17 +1028,6 @@
   background-color: var(--muted-bg-hex);
 }
 
-.grid-col-name {
-  display: block;
-}
-
-.grid-col-type {
-  display: block;
-  font-size: 10px;
-  font-weight: var(--font-weight-normal);
-  color: var(--muted-foreground-hex);
-}
-
 .grid-table td {
   max-width: 320px;
   padding: 5px 10px;
@@ -1056,36 +1039,6 @@
 
 .grid-table tbody tr:hover td {
   background-color: var(--data-row-hover);
-}
-
-.grid-rownum {
-  width: 1%;
-  text-align: right !important;
-  color: var(--muted-foreground-hex);
-}
-
-.grid-cell-number {
-  text-align: right;
-}
-
-.grid-number {
-  font-variant-numeric: tabular-nums;
-  color: var(--data-json-number);
-}
-
-.grid-boolean {
-  color: var(--data-json-boolean);
-}
-
-.grid-null {
-  font-style: italic;
-  color: var(--data-json-null);
-}
-
-.grid-footer {
-  margin: 0;
-  font-size: var(--font-size-xs);
-  color: var(--muted-foreground-hex);
 }
 
 .rdf {
