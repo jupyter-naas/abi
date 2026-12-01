@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import re
 from abc import ABC, abstractmethod
-from dataclasses import dataclass
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field
+from typing import Literal, Self
 
 # ---------------------------------------------------------------------------
 # Normalized, backend-agnostic DTOs
@@ -197,3 +199,176 @@ class ICodingEnvironmentAdapter(ABC):
     ) -> WorkspaceAccess:
         """Mint scoped access for ``user_id`` and return an embeddable URL."""
         raise NotImplementedError()
+
+
+# ---------------------------------------------------------------------------
+# Sandboxes: environments that run processes and hold credentials
+# ---------------------------------------------------------------------------
+# A sandbox adapter (OpenShell) gives a typed process stream into an
+# environment, credentials that the processes never read, and a clone made
+# with a git token that is revoked when the environment is deleted.
+
+#: The environment every sandbox process starts with; the caller's values go
+#: on top. A sandbox image's own ``ENV`` does not reach these processes.
+DEFAULT_PROCESS_ENVIRONMENT: Mapping[str, str] = {
+    # The sandbox's filesystem policy lets processes write /tmp, not /var/tmp.
+    "TMPDIR": "/tmp",  # nosec B108 - a path in the sandbox, not on the host
+    # Agent CLIs update from the image, not from the network.
+    "DISABLE_AUTOUPDATER": "1",
+}
+
+# An environment variable's name, as a process environment takes it.
+_ENV_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,127}")
+
+
+def env_name_ok(name: object) -> bool:
+    return isinstance(name, str) and bool(_ENV_NAME.fullmatch(name))
+
+
+@dataclass(frozen=True)
+class ProcessOutput:
+    """One item of a process's output: bytes of ``stdout`` or ``stderr``, or
+    the ``exit`` of the process with its code."""
+
+    stream: Literal["stdout", "stderr", "exit"]
+    data: bytes = b""
+    exit_code: int | None = None
+
+
+class SandboxProcess(ABC):
+    """A process started in a sandbox, as an async byte stream.
+
+    ``read`` gives the output in order, then one ``exit`` item, then ``None``.
+    A stream that is lost gives ``None`` with no ``exit`` item. ``kill`` and
+    the end of the stream also stop every process that this one started
+    (children that left its process group included). Use it as an async
+    context manager to kill it on the way out.
+    """
+
+    @abstractmethod
+    async def write(self, data: bytes) -> None:
+        """Send bytes to the process's stdin."""
+
+    @abstractmethod
+    async def close_stdin(self) -> None:
+        """End the process's stdin (EOF)."""
+
+    @abstractmethod
+    async def read(self) -> ProcessOutput | None:
+        """The next output item; ``None`` once the stream has ended."""
+
+    @abstractmethod
+    async def resize(self, cols: int, rows: int) -> None:
+        """Resize the process's terminal (a process opened with ``tty``)."""
+
+    @abstractmethod
+    async def kill(self) -> None:
+        """Stop the process and every process it started. Safe to call twice."""
+
+    @property
+    @abstractmethod
+    def exit_code(self) -> int | None:
+        """The exit code, once the ``exit`` item was read."""
+
+    async def __aenter__(self) -> Self:
+        return self
+
+    async def __aexit__(self, *exc: object) -> None:
+        await self.kill()
+
+
+class ISandboxProcessAdapter(ABC):
+    """The typed process port of a sandbox."""
+
+    @abstractmethod
+    async def open_process(
+        self,
+        *,
+        workspace_id: str,
+        argv: Sequence[str],
+        env: Mapping[str, str] | None = None,
+        workdir: str = "",
+        tty: bool = False,
+        cols: int = 0,
+        rows: int = 0,
+    ) -> SandboxProcess:
+        """Start ``argv`` in the environment ``workspace_id``.
+
+        Its environment is ``DEFAULT_PROCESS_ENVIRONMENT``, then ``env`` on
+        top, then the sandbox's own variables (credential placeholders). Pass
+        no secret value in ``env``: grant it (``grant_credential``)."""
+
+
+@dataclass(frozen=True)
+class GitCredential:
+    """A git token for the clone of one sandbox. The sandbox gets only a
+    placeholder of it; ``repr`` never shows the token."""
+
+    name: str  # the token's name at the forge, which revokes it
+    username: str  # the forge user it belongs to
+    token: str = field(repr=False)
+
+
+@dataclass(frozen=True)
+class SandboxRequest:
+    """What ``provision_sandbox`` makes: one sandbox of ``owner`` in the ABI
+    ``organization`` and ``workspace`` (ids; empty for none), from a
+    template, with an optional clone of ``repository`` (``<owner>/<name>``)
+    into ``/sandbox/<name>``."""
+
+    owner: str
+    organization: str
+    workspace: str
+    template_id: str
+    name: str
+    repository: str | None = None
+    git: GitCredential | None = None
+
+
+@dataclass(frozen=True)
+class CredentialGrant:
+    """A credential attached to one sandbox. The sandbox's processes see each
+    of ``env_vars`` as a placeholder, never the value."""
+
+    workspace_id: str
+    provider: str
+    profile: str
+    env_vars: tuple[str, ...]
+
+
+class ISandboxAdapter(ICodingEnvironmentAdapter, ISandboxProcessAdapter):
+    """A coding-environment adapter whose environments are sandboxes.
+
+    ``CodingEnvironmentService`` calls ``provision_sandbox`` in place of
+    ``provision``, mints and revokes the git token, and reads granted secrets;
+    the adapter never calls another service. Ownership and lists come from the
+    sandbox backend, so a restart or another process finds them.
+    """
+
+    @abstractmethod
+    def provision_sandbox(self, request: SandboxRequest) -> WorkspaceStatus:
+        """Make the sandbox, ready, with its clone when ``request.repository``
+        is given. A failure leaves nothing behind (the git token is the
+        caller's to revoke). An existing sandbox of the same owner, place and
+        name raises ``WorkspaceNameConflictError``."""
+
+    @abstractmethod
+    def grant_credential(
+        self,
+        *,
+        workspace_id: str,
+        profile: str,
+        value: str,
+        label: str,
+        env_var: str | None = None,
+    ) -> CredentialGrant:
+        """Attach ``value`` to the one sandbox ``workspace_id`` as a credential
+        of the provider profile ``profile`` (in ``env_var``, by default the
+        profile's first required one). ``label`` names where the value came
+        from (a secret's key), never the value. No error, log or result holds
+        the value."""
+
+    @abstractmethod
+    def git_token_names(self, *, workspace_id: str) -> list[str]:
+        """The names of the git tokens that the sandbox holds, which its
+        deletion revokes. An unknown sandbox has none."""

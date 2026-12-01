@@ -1,11 +1,16 @@
 from __future__ import annotations
 
+import asyncio
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping, Sequence
+from typing import TYPE_CHECKING
 
+from naas_abi_core import logger
 from naas_abi_core.engine.call_context import (
     ANONYMOUS_PRINCIPAL,
+    as_service_account,
     call_subject,
+    current_call_context,
     vouched_by_first_party,
 )
 from naas_abi_core.services.coding_environment.CodingEnvironmentPorts import (
@@ -13,10 +18,16 @@ from naas_abi_core.services.coding_environment.CodingEnvironmentPorts import (
     PHASE_RUNNING,
     PHASE_STOPPED,
     AccessDeniedError,
+    CodingEnvironmentError,
+    CredentialGrant,
+    GitCredential,
     ICodingEnvironmentAdapter,
     InvalidRequestError,
+    ISandboxAdapter,
     ProvisionFailedError,
     ProvisionTimeoutError,
+    SandboxProcess,
+    SandboxRequest,
     WorkspaceAccess,
     WorkspaceNameConflictError,
     WorkspaceNotFoundError,
@@ -35,7 +46,11 @@ from naas_abi_core.services.coding_environment.ontologies.modules.CodingEnvironm
 )
 from naas_abi_core.services.iam.guard import ServiceGuard
 from naas_abi_core.services.iam.listing import ResourceLister, named_lister
+from naas_abi_core.services.iam.names import UNRESOLVED, parse_container
 from naas_abi_core.services.ServiceBase import ServiceBase
+
+if TYPE_CHECKING:
+    from naas_abi_core.engine.IEngine import IEngine
 
 # The owner segment of an environment whose owner this service does not know:
 # only grants on every environment (``environment/*``) reach it.
@@ -44,6 +59,33 @@ UNKNOWN_OWNER = "-"
 
 def _missing(workspace_id: str):
     return lambda: WorkspaceNotFoundError(f"Workspace {workspace_id} not found")
+
+
+def _repository_ok(repository: object) -> bool:
+    """``<owner>/<name>``: two segments of letters, digits, ``.``, ``_``, ``-``."""
+    if not isinstance(repository, str) or repository.count("/") != 1:
+        return False
+    return all(
+        part
+        and not part.startswith(".")
+        and all(c.isalnum() or c in "._-" for c in part)
+        for part in repository.split("/")
+    )
+
+
+def _placement() -> tuple[str, str]:
+    """The ABI organization and workspace ids of the call's container (empty
+    for none): where a sandbox is made."""
+    container = current_call_context().container
+    if not container or container == UNRESOLVED:
+        return "", ""
+    try:
+        steps = parse_container(container)
+    except ValueError:
+        return "", ""
+    organization = next((s.value for s in steps if s.type == "organization"), "")
+    workspace = next((s.value for s in steps if s.type == "workspace"), "")
+    return organization, workspace
 
 
 class CodingEnvironmentService(ServiceBase):
@@ -75,6 +117,20 @@ class CodingEnvironmentService(ServiceBase):
         # per-user operation); until then it answers as not found. Persisting
         # the bindings is not done yet.
         self._owners: dict[str, str] = {}  # environment id -> owner principal
+
+    def set_services(self, services: IEngine.Services) -> None:
+        super().set_services(services)
+        if isinstance(self._adapter, ISandboxAdapter):
+            # The adapter's own credentials (its gateway's TLS material) come
+            # from the secret service by name, read as the engine.
+            use_secrets = getattr(self._adapter, "use_secrets", None)
+            if callable(use_secrets) and services.secret_available():
+                use_secrets(self._engine_secret)
+
+    def _engine_secret(self, key: str) -> str | None:
+        with as_service_account("engine"):
+            value = self.services.secret.get(key)
+        return value if isinstance(value, str) else None
 
     @property
     def adapter(self) -> ICodingEnvironmentAdapter:
@@ -180,14 +236,24 @@ class CodingEnvironmentService(ServiceBase):
         name: str,
         params: dict[str, str] | None = None,
         user_id: str | None = None,
+        repository: str | None = None,
     ) -> WorkspaceStatus:
         """Provision an environment for the call's principal, placed in the
-        container of the call. ``user_id`` is ignored once the service checks."""
+        container of the call. ``user_id`` is ignored once the service checks.
+
+        A sandbox adapter clones ``repository`` (``<owner>/<name>`` of the
+        platform's forge) into ``/sandbox/<name>`` with a git token minted for
+        the principal (``source_control``), revoked when the environment is
+        deleted."""
         if not environment_name_ok(name):
             raise InvalidRequestError(
                 "An environment's name is lowercase letters, digits and '-', "
                 "starting with a letter or a digit"
             )
+        if repository is not None and not _repository_ok(repository):
+            raise InvalidRequestError("A repository is <owner>/<name>")
+        if repository is not None and not isinstance(self._adapter, ISandboxAdapter):
+            raise InvalidRequestError("This adapter does not clone a repository")
         owner = user_id or ""
         if self._guard.enforcing:
             principal = self._principal()
@@ -200,12 +266,21 @@ class CodingEnvironmentService(ServiceBase):
             )
             owner, user_id = principal, self._orchestrator_user(principal)
         try:
-            status = self._adapter.provision(
-                user_id=user_id or "",
-                template_id=template_id,
-                name=name,
-                params=params,
-            )
+            if isinstance(self._adapter, ISandboxAdapter):
+                status = self._provision_sandbox(
+                    self._adapter,
+                    owner=owner or self._principal(),
+                    template_id=template_id,
+                    name=name,
+                    repository=repository,
+                )
+            else:
+                status = self._adapter.provision(
+                    user_id=user_id or "",
+                    template_id=template_id,
+                    name=name,
+                    params=params,
+                )
         except WorkspaceNameConflictError:
             # Idempotent ensure: adopt the existing workspace by name instead of
             # failing callers that re-open a deck / reopen an IDE session.
@@ -234,6 +309,67 @@ class CodingEnvironmentService(ServiceBase):
             )
         )
         return status
+
+    def _provision_sandbox(
+        self,
+        adapter: ISandboxAdapter,
+        *,
+        owner: str,
+        template_id: str,
+        name: str,
+        repository: str | None,
+    ) -> WorkspaceStatus:
+        organization, workspace = _placement()
+        git = self._mint_git_credential() if repository is not None else None
+        try:
+            return adapter.provision_sandbox(
+                SandboxRequest(
+                    owner=owner,
+                    organization=organization,
+                    workspace=workspace,
+                    template_id=template_id,
+                    name=name,
+                    repository=repository,
+                    git=git,
+                )
+            )
+        except BaseException:
+            # The adapter left no sandbox and no provider: the token goes too.
+            # An existing sandbox (a name conflict) keeps its own token.
+            if git is not None:
+                self._revoke_git_tokens([git.name], strict=False)
+            raise
+
+    def _mint_git_credential(self) -> GitCredential:
+        """A revocable git token of the call's principal (``source_control``
+        checks ``MintGitToken`` on the principal's own forge user)."""
+        if not self.services_wired or not self.services.source_control_available():
+            raise InvalidRequestError("Cloning a repository needs source_control")
+        minted = self.services.source_control.mint_revocable_git_token()
+        # Git sends the token as the password; the forge checks the token, not
+        # the user name.
+        return GitCredential(name=minted.name, username="abi", token=minted.token)
+
+    def _revoke_git_tokens(self, names: list[str], *, strict: bool) -> None:
+        if not names:
+            return
+        if not self.services_wired or not self.services.source_control_available():
+            if strict:
+                raise CodingEnvironmentError(
+                    "The environment holds a git token and source_control is not "
+                    "available to revoke it"
+                )
+            return
+        for token_name in names:
+            try:
+                self.services.source_control.revoke_git_token(name=token_name)
+            except Exception as exc:
+                if strict:
+                    raise
+                logger.warning(
+                    f"coding_environment: git token {token_name} not revoked: "
+                    f"{type(exc).__name__}"
+                )
 
     def _adopt_existing(self, *, user_id: str, name: str) -> WorkspaceStatus:
         envs = self._adapter.list_environments(user_id=user_id)
@@ -265,8 +401,21 @@ class CodingEnvironmentService(ServiceBase):
         return status
 
     def delete(self, *, workspace_id: str) -> None:
+        """Delete an environment. A sandbox's git tokens are revoked first, for
+        the call's principal: the owner's own tokens. Another caller (an
+        administrator) cannot revoke them; they are named in a warning."""
         self._check("Delete", workspace_id)
         owner = self._owners.get(workspace_id)
+        if isinstance(self._adapter, ISandboxAdapter):
+            tokens = self._adapter.git_token_names(workspace_id=workspace_id)
+            if tokens and self._guard.enforcing and owner not in (None, self._principal()):
+                logger.warning(
+                    f"coding_environment: environment {workspace_id} is deleted by "
+                    f"another principal than its owner; its git tokens "
+                    f"{', '.join(tokens)} stay until their owner revokes them"
+                )
+            else:
+                self._revoke_git_tokens(tokens, strict=True)
         self._adapter.delete(workspace_id=workspace_id)
         if owner is not None:
             self._guard.forget("environment", [owner, workspace_id])
@@ -364,6 +513,75 @@ class CodingEnvironmentService(ServiceBase):
             return fn(workspace_id=workspace_id)
         except Exception:  # noqa: BLE001
             return None
+
+    # -- sandboxes ---------------------------------------------------------------
+
+    def _sandbox_adapter(self) -> ISandboxAdapter:
+        if not isinstance(self._adapter, ISandboxAdapter):
+            # The NATS client among them: a process stream and a credential
+            # grant are in process only.
+            raise NotImplementedError(
+                f"{type(self._adapter).__name__} runs no sandbox processes"
+            )
+        return self._adapter
+
+    async def open_process(
+        self,
+        *,
+        workspace_id: str,
+        argv: Sequence[str],
+        env: Mapping[str, str] | None = None,
+        workdir: str = "",
+        tty: bool = False,
+        cols: int = 0,
+        rows: int = 0,
+    ) -> SandboxProcess:
+        """Start ``argv`` in the sandbox ``workspace_id`` and return its typed
+        process stream (``SandboxProcess``). Checks ``Exec`` on the
+        environment. In process only: no NATS subject."""
+        adapter = self._sandbox_adapter()
+        # The check may read the backend: off the event loop, in this context.
+        await asyncio.to_thread(self._check, "Exec", workspace_id)
+        return await adapter.open_process(
+            workspace_id=workspace_id,
+            argv=argv,
+            env=env,
+            workdir=workdir,
+            tty=tty,
+            cols=cols,
+            rows=rows,
+        )
+
+    def grant_secret(
+        self,
+        *,
+        workspace_id: str,
+        key: str,
+        profile: str,
+        env_var: str | None = None,
+    ) -> CredentialGrant:
+        """Give the secret ``key`` to the one sandbox ``workspace_id`` as a
+        credential of the provider profile ``profile``: its processes see only
+        a placeholder. Checks ``GrantSecret`` on the environment and
+        ``secret:Use`` on the key (``Get`` is not needed). The value goes only
+        to the sandbox backend; it is never returned, logged or raised."""
+        adapter = self._sandbox_adapter()
+        self._check("GrantSecret", workspace_id)
+        if not self.services_wired or not self.services.secret_available():
+            raise InvalidRequestError("Granting a secret needs the secret service")
+        value = self.services.secret.use(key)
+        if value is None:
+            raise AccessDeniedError(f"Secret {key} is not available to grant")
+        try:
+            return adapter.grant_credential(
+                workspace_id=workspace_id,
+                profile=profile,
+                value=value,
+                label=key,
+                env_var=env_var,
+            )
+        finally:
+            del value
 
     def wait_until_ready(
         self,

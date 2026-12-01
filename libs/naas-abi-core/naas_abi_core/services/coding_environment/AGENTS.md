@@ -42,7 +42,7 @@ reaches it only through its owner, as `environment/${principal.id}/*`.
 |---|---|
 | list | `ListTemplates`: each `template`; `ListEnvironments`: each `environment` of the user |
 | read | `GetStatus`, `GetLogs`: `environment` |
-| write | `GetAccess` (returns a credential), `Start`, `Stop`, `Delete`: `environment`; `Provision`: `environment/<the call's user>/-` (creates) |
+| write | `GetAccess` (returns a credential), `Start`, `Stop`, `Delete`: `environment`; `Provision`: `environment/<the call's user>/-` (creates); `Exec` (`open_process`), `GrantSecret` (`grant_secret`, with `secret:Use` on the key): `environment`, in process only (no NATS subject) |
 | admin | `ListAllEnvironments`: each `environment`; `EnsureUser`: `coder_user/<principal id>` |
 
 - **Resources.** `environment/<owner principal id>/<environment id>` is personal,
@@ -73,11 +73,13 @@ reaches it only through its owner, as `environment/${principal.id}/*`.
   `WORKSPACE_NOT_FOUND`.
 - Audit events go through `EventService.emit`.
 - Tests: `tests/coding_environment_authorization_test.py` (the
-  `AuthorizationContract` for `GetStatus` and `Provision`, ownership, placement).
+  `AuthorizationContract` for `GetStatus` and `Provision`, ownership, placement)
+  and `tests/coding_environment_sandbox_test.py` (`Exec`, `GrantSecret` with
+  `secret:Use`, the git token of a clone).
 
 ## Adapters
 
-CoderAdapter, CodeServerComposeAdapter, LocalDirectoryAdapter, InMemoryAdapter, plus `CodingEnvironmentSecondaryAdapterNATSClient`.
+OpenShellAdapter (sandboxes, below), CoderAdapter, CodeServerComposeAdapter, LocalDirectoryAdapter, InMemoryAdapter, plus `CodingEnvironmentSecondaryAdapterNATSClient`.
 
 - **Names.** `provision` takes an environment name of lowercase letters, digits
   and `-` (`environment_name_ok`), whoever calls; anything else is
@@ -110,6 +112,106 @@ CoderAdapter, CodeServerComposeAdapter, LocalDirectoryAdapter, InMemoryAdapter, 
   Proxy URLs pass without their `user:password@`: a proxy that needs
   credentials is configured for the runtime itself, never with the engine's.
 Unsupported methods must explicitly raise `NotImplementedError`.
+
+## OpenShell sandboxes
+
+`adapters/secondary/OpenShellAdapter.py`, engine adapter key `openshell`, needs
+the `openshell` extra (`naas-abi-core[openshell]`, the `openshell` package at
+one exact version: the adapter uses its gRPC stubs, a private module of the
+package). Each environment is one OpenShell sandbox. The adapter implements
+`ISandboxAdapter`: the base port plus a typed process stream, credentials and
+a clone.
+
+```yaml
+coding_environment_adapter:
+  adapter: openshell
+  config:
+    gateway: "openshell-gateway:17670"
+    ca_cert_secret: OPENSHELL_CA_CERT          # secret keys, never the PEM
+    client_cert_secret: OPENSHELL_CLIENT_CERT
+    client_key_secret: OPENSHELL_CLIENT_KEY
+    templates:
+      - id: agents
+        image: "ghcr.io/jupyter-naas/abi/agent-sandbox@sha256:<digest>"
+    git_url: "https://forge.example.com"       # the forge, as the sandbox reaches it
+    egress:                                    # the allow-list
+      - host: pypi.org
+        binaries: [/usr/bin/python3]
+```
+
+- **Identity.** One mTLS client certificate. The CA, the certificate and the
+  key are read by name from the secret service, as the engine
+  (`CodingEnvironmentService.set_services` hands the adapter a reader). A value
+  is PEM, or base64 of PEM for a one-line `.env`. No value is in the
+  configuration, a log or an error.
+- **Tenancy.** One OpenShell workspace per ABI workspace (from the container
+  of the call), named by a hash (OpenShell names are DNS labels of at most 19
+  characters), with labels `abi.managed`, `abi.org`, `abi.workspace`. The
+  adapter's own identity is added as its admin: with OIDC on, a gateway does
+  not take an mTLS client as a platform admin. ABI's members are not synced.
+- **Names and ownership.** A sandbox is named by a hash of its organization,
+  workspace, owner and name; its environment id is
+  `<OpenShell workspace>.<sandbox>`. Labels (`abi.owner`, `abi.environment`,
+  ...; a value that is not label-safe becomes a hash) select, annotations keep
+  the ABI values. Ownership and lists are read from the gateway: a restart or
+  another process finds them. `ensure_user` and `find_user` return the
+  principal id (no accounts in the gateway); `get_access` raises
+  `NotImplementedError` (no editor URL).
+- **Images.** A template is an image pinned by digest
+  (`<name>@sha256:<digest>`); a reference without a digest is refused, in the
+  configuration and in the constructor. ABI's agent image is
+  `docker/images/agent-sandbox`, published by
+  `.github/workflows/build_agent_sandbox_image.yml`, which prints its digest.
+- **Policy.** The adapter writes the whole policy at create: files read-write
+  on `/sandbox` and `/tmp` only (not `/var/tmp`), the network denied except the
+  `egress` hosts (by host, port and binary), the forge for `/usr/bin/git`, and
+  the endpoints of the attached providers (for their binaries). There are no
+  access requests yet: a denied host stays denied.
+- **Provider profiles.** `adapters/secondary/openshell_profiles/*.yaml`, imported
+  into each workspace (updated when they exist): `abi-claude-code`, `abi-codex`
+  (an API key; with a `websocket` endpoint for `/v1/responses`, else Codex falls
+  back to HTTPS), `abi-opencode` (OpenRouter, Anthropic or OpenAI key) and
+  `abi-forgejo-git`. A profile names binaries by their real path: OpenShell
+  checks the kernel path of the process, not a link, so the image puts the real
+  `claude`, `codex` and `opencode` binaries at `/usr/local/bin`.
+- **Grants (`grant_secret`).** The service checks `GrantSecret` on the
+  environment and `secret:Use` on the key, reads the value
+  (`Secret.use`, never `Get`) and hands it to the adapter, which sends it only
+  in `CreateProvider` and attaches that provider to the one sandbox, then
+  waits until the sandbox has applied it (about ten seconds). The sandbox sees
+  `openshell:resolve:env:...`; the proxy puts the value in at the profile's
+  endpoints only. A second grant of the same variable replaces the first. The
+  value is never returned, logged or in an error (gRPC error texts are scrubbed).
+- **Git.** `provision(repository="<owner>/<name>")` mints a revocable token for
+  the call's principal (`source_control.mint_revocable_git_token`), puts it in
+  an `abi-forgejo-git` provider of the sandbox (`ABI_GIT_TOKEN`), and clones into
+  `/sandbox/<name>`. A credential helper in `~/.gitconfig` gives git the
+  placeholder as the BASIC password; the proxy replaces it. No file holds the
+  token or its placeholder. `delete` revokes the sandbox's tokens first, as the
+  call's principal (the owner); a delete by another principal leaves them,
+  named in a warning. A failed provision leaves no sandbox and no provider, and
+  the service revokes its token.
+- **Processes (`open_process`).** The service checks `Exec`, then the adapter
+  starts the process over the gateway's interactive exec stream and returns a
+  `SandboxProcess`: `write`, `close_stdin`, `read` (stdout, stderr, then one
+  `exit` item, then `None`), `resize` (with `tty`), `kill`. The environment is
+  `DEFAULT_PROCESS_ENVIRONMENT` (`TMPDIR=/tmp`, `DISABLE_AUTOUPDATER=1`), then
+  the caller's values, then the sandbox's placeholders. **The image's `ENV`
+  does not reach these processes**: give each setting in `env` (for Claude
+  Code's ACP adapter, `CLAUDE_CODE_EXECUTABLE=/usr/local/bin/claude`). `HOME`
+  is `/sandbox`. Each process carries `ABI_PROCESS_ID`; `kill` and the end of
+  the stream run a reaper that kills every process of the sandbox with that
+  value, so a child that left the process group goes too. `resize` needs stdin
+  open. A background child that keeps stdout open makes the gateway end the
+  exec with code 74.
+- **In process only.** `open_process` and `grant_secret` have no NATS subject:
+  the NATS client and a service on another adapter raise
+  `NotImplementedError`. An agent session service runs in the engine that owns
+  the adapter and speaks ACP over the `SandboxProcess` stream.
+- **Tests.** `adapters/secondary/OpenShellAdapter_test.py` runs against
+  `openshell_fake_gateway.py`, a gRPC servicer in the test process (local
+  processes stand for the sandbox's): no Docker. The generic contract is
+  `GenericSandboxAdapterTest`.
 
 ## Factory
 
