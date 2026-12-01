@@ -1,10 +1,16 @@
-"""Datasets FastAPI primary adapter (read-only catalog + SQL)."""
+"""Datasets FastAPI primary adapter: the catalog, SQL, and CSV writes.
+
+Reads are every workspace role's. Writes (create a table from CSV, upload CSV,
+drop a table) are the workspace's owners' and admins' (``*DatasetTable``), on
+a table the workspace reads (``access.require_write``); the kernel decides each
+write too. The CSV is the raw request body (``text/csv``)."""
 
 from __future__ import annotations
 
 import asyncio
+from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from naas_abi.apps.nexus.apps.api.app.api.endpoints.auth import (
     User,
     get_current_user_required,
@@ -23,7 +29,10 @@ from naas_abi.apps.nexus.apps.api.app.services.datasets.adapters.primary.dataset
     DatasetQueryResponse,
     DatasetSnapshot,
 )
+from naas_abi.apps.nexus.apps.api.app.services.datasets.csv_tables import MAX_CSV_BYTES
 from naas_abi.apps.nexus.apps.api.app.services.datasets.datasets__schema import (
+    DatasetCsvError,
+    DatasetCsvTooLargeError,
     DatasetInfoData,
     DatasetQueryError,
     DatasetQueryResultData,
@@ -34,9 +43,13 @@ from naas_abi.apps.nexus.apps.api.app.services.datasets.datasets__schema import 
 from naas_abi.apps.nexus.apps.api.app.services.datasets.service import DatasetsService
 from naas_abi.apps.nexus.apps.api.app.services.iam.guards import declares, guard
 from naas_abi_core.services.dataset.DatasetPort import (
+    DatasetAlreadyExistsError,
     DatasetNotFoundError,
     DatasetSnapshotNotFoundError,
 )
+from naas_abi_core.services.iam.IAMPorts import PermissionDeniedError
+
+READ_ONLY = "This namespace is read-only in this workspace"
 
 router = APIRouter(dependencies=[Depends(get_current_user_required)])
 
@@ -80,7 +93,16 @@ def _http_error(exc: Exception) -> HTTPException:
         return HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc))
     if isinstance(exc, DatasetSnapshotNotFoundError):
         return HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc))
-    if isinstance(exc, (DatasetQueryError, InvalidDatasetIdentifierError)):
+    if isinstance(exc, DatasetAlreadyExistsError):
+        return HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"A table named {exc.name} already exists in {exc.namespace}",
+        )
+    if isinstance(exc, PermissionDeniedError):
+        return HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=READ_ONLY)
+    if isinstance(exc, DatasetCsvTooLargeError):
+        return HTTPException(status_code=413, detail=str(exc))
+    if isinstance(exc, (DatasetQueryError, DatasetCsvError, InvalidDatasetIdentifierError)):
         return HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
     if isinstance(exc, NotImplementedError):
         return HTTPException(
@@ -243,3 +265,109 @@ async def query_namespace(
         )
     except Exception as exc:
         raise _http_error(exc) from exc
+
+
+async def _csv_body(request: Request) -> bytes:
+    """The request body, refused (413) past ``MAX_CSV_BYTES`` before it is all read."""
+    declared = request.headers.get("content-length")
+    if declared and declared.isdigit() and int(declared) > MAX_CSV_BYTES:
+        raise _http_error(DatasetCsvTooLargeError(int(declared), MAX_CSV_BYTES))
+    data = bytearray()
+    async for chunk in request.stream():
+        data.extend(chunk)
+        if len(data) > MAX_CSV_BYTES:
+            raise _http_error(DatasetCsvTooLargeError(len(data), MAX_CSV_BYTES))
+    return bytes(data)
+
+
+async def _written(datasets_service: DatasetsService, info: DatasetInfoData) -> DatasetInfo:
+    """``info`` with its row count, best effort (as the list carries it)."""
+    try:
+        counts = await asyncio.to_thread(datasets_service.row_counts, [info])
+    except Exception:  # noqa: BLE001 - the count is a nicety
+        counts = {}
+    return _to_info(info, rows=counts.get((info.namespace, info.name)))
+
+
+@router.post(
+    "/{namespace}/{name}",
+    response_model=DatasetInfo,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[
+        guard("CreateDatasetTable", id=("namespace", "name"), denied=access.WRITE_REFUSED)
+    ],
+)
+async def create_dataset(
+    namespace: str,
+    name: str,
+    request: Request,
+    workspace_id: str = Query(..., min_length=1, max_length=100),
+    current_user: User = Depends(get_current_user_required),
+    datasets_service: DatasetsService = Depends(get_datasets_service),
+):
+    """A new table from CSV (the body): one text column per header column."""
+    await access.require_write(
+        "CreateDatasetTable", namespace, name, user=current_user, workspace_id=workspace_id
+    )
+    content = await _csv_body(request)
+    try:
+        info = await asyncio.to_thread(
+            datasets_service.create_from_csv, name, namespace=namespace, content=content
+        )
+    except Exception as exc:
+        raise _http_error(exc) from exc
+    return await _written(datasets_service, info)
+
+
+@router.post(
+    "/{namespace}/{name}/rows",
+    response_model=DatasetInfo,
+    dependencies=[
+        guard("WriteDatasetTable", id=("namespace", "name"), denied=access.WRITE_REFUSED)
+    ],
+)
+async def upload_dataset_rows(
+    namespace: str,
+    name: str,
+    request: Request,
+    workspace_id: str = Query(..., min_length=1, max_length=100),
+    mode: Literal["append", "replace"] = Query(default="append"),
+    current_user: User = Depends(get_current_user_required),
+    datasets_service: DatasetsService = Depends(get_datasets_service),
+):
+    """CSV rows (the body) into an existing table: added after its rows, or in
+    their place (``mode=replace``)."""
+    await access.require_write(
+        "WriteDatasetTable", namespace, name, user=current_user, workspace_id=workspace_id
+    )
+    content = await _csv_body(request)
+    try:
+        info = await asyncio.to_thread(
+            datasets_service.upload_csv, name, namespace=namespace, content=content, mode=mode
+        )
+    except Exception as exc:
+        raise _http_error(exc) from exc
+    return await _written(datasets_service, info)
+
+
+@router.delete(
+    "/{namespace}/{name}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    dependencies=[guard("DropDatasetTable", id=("namespace", "name"), denied=access.WRITE_REFUSED)],
+)
+async def drop_dataset(
+    namespace: str,
+    name: str,
+    workspace_id: str = Query(..., min_length=1, max_length=100),
+    current_user: User = Depends(get_current_user_required),
+    datasets_service: DatasetsService = Depends(get_datasets_service),
+) -> Response:
+    """Drop the table: jobs and queries that read it fail afterwards."""
+    await access.require_write(
+        "DropDatasetTable", namespace, name, user=current_user, workspace_id=workspace_id
+    )
+    try:
+        await asyncio.to_thread(datasets_service.drop, name, namespace=namespace)
+    except Exception as exc:
+        raise _http_error(exc) from exc
+    return Response(status_code=status.HTTP_204_NO_CONTENT)

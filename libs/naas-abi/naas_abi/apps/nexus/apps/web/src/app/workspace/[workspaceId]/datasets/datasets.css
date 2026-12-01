@@ -20,3 +20,18 @@
   overflow: auto;
   padding: var(--space-4) var(--space-6) var(--space-8);
 }
+
+/* A namespace gallery a CSV can be dropped on (owners and admins). */
+.datasets-drop-zone {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  flex-direction: column;
+  outline: 1px dashed transparent;
+  outline-offset: 4px;
+}
+
+.datasets-drop-zone-over {
+  outline-color: var(--workspace-accent, var(--foreground-hex));
+  background: color-mix(in srgb, var(--workspace-accent, var(--foreground-hex)) 6%, transparent);
+}

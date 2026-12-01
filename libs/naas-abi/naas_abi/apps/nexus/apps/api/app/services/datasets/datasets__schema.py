@@ -15,6 +15,17 @@ class DatasetQueryError(DatasetsDomainError):
     pass
 
 
+class DatasetCsvError(DatasetsDomainError):
+    """A CSV the table can't take: the message says why (a line, a column)."""
+
+
+class DatasetCsvTooLargeError(DatasetsDomainError):
+    def __init__(self, size: int, limit: int) -> None:
+        self.size = size
+        self.limit = limit
+        super().__init__(f"The CSV is {size} bytes; the limit is {limit} bytes")
+
+
 class DatasetQueryTimeoutError(DatasetsDomainError):
     def __init__(self, timeout_seconds: float) -> None:
         self.timeout_seconds = timeout_seconds

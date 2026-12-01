@@ -15,6 +15,7 @@ import type { DatasetsApi } from '@/components/datasets/datasets-api';
 import { datasetsApiFor, useDatasetsStore } from '@/stores/datasets';
 import { useWorkspaceStore } from '@/stores/workspace';
 import { DatasetsMenuBar } from '../../components/datasets-menu-bar';
+import { useDatasetWrites } from '../../lib/dataset-writes';
 import { datasetsCatalogPath, datasetsNamespacePath } from '../../lib/datasets-route';
 import '../../datasets.css';
 
@@ -31,6 +32,8 @@ export default function DatasetTable() {
   const datasets = useDatasetsStore((s) => s.datasets);
   const listedFor = useDatasetsStore((s) => s.workspaceId);
   const fetchDatasets = useDatasetsStore((s) => s.fetchDatasets);
+  // Bumped by an upload: the page reads the table again.
+  const revision = useDatasetWrites((s) => s.revision);
 
   const api = useMemo(() => (workspaceId ? datasetsApiFor(workspaceId) : null), [workspaceId]);
 
@@ -52,6 +55,7 @@ export default function DatasetTable() {
       <div className="datasets-body">
         {api && namespace && name ? (
           <WorkspaceTablePage
+            key={revision}
             api={api}
             workspaceId={workspaceId}
             namespace={namespace}
