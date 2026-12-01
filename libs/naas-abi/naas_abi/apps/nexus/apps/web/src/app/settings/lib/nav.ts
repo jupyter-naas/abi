@@ -43,8 +43,8 @@ import {
   Group,
   Waypoints,
   Zap,
+  GraphStar,
 } from 'lucide-react';
-import { GraphStar } from '@/components/icons/graph-star';
 import { PLATFORM_ACCESS_PATH, platformAccessPath } from '@/components/access/access-paths';
 import { ACCESS_SECTIONS, type AccessSection } from '@/components/access/access-sections';
 import {

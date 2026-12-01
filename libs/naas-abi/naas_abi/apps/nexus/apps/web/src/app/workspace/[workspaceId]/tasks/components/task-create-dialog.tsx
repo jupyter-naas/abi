@@ -5,7 +5,6 @@ import {
   CalendarDays,
   CircleDot,
   Flag,
-  Github,
   Plus,
   Repeat,
   Tag,
@@ -233,7 +232,7 @@ export function TaskCreateDialog({
             onChange={(e) => setDueDate(e.target.value)}
           />
 
-          <PropLabel icon={Github} htmlFor="tasks-new-github">GitHub issue</PropLabel>
+          <PropLabel icon={CircleDot} htmlFor="tasks-new-github">GitHub issue</PropLabel>
           <GithubIssueInput id="tasks-new-github" value={githubIssue} onChange={setGithubIssue} />
 
           <PropLabel icon={Repeat} htmlFor="tasks-new-iteration">Iteration</PropLabel>

@@ -14,8 +14,8 @@ import {
   TerminalSquare,
   Waypoints,
   type LucideIcon,
+  GraphStar,
 } from 'lucide-react';
-import { GraphStar } from '@/components/icons/graph-star';
 import { DOCKER_SERVICES, type DockerService } from '@/lib/docker-services';
 
 /** A service from the `services:` section of config.yaml, as `GET /api/admin/services` returns it. */
