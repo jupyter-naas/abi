@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useEffect, useMemo, useState } from 'react';
+import { filterDatasets, groupByNamespace } from '@/components/datasets/datasets-model';
 import { ChevronRight, Database, LayoutGrid, Search, Table2 } from 'lucide-react';
 import { usePathname, useRouter } from 'next/navigation';
 import { cn } from '@/lib/utils';
@@ -19,27 +20,8 @@ import {
 } from '../lib/datasets-route';
 import './datasets-components.css';
 
-function groupByNamespace(datasets: DatasetInfo[]): [string, DatasetInfo[]][] {
-  const grouped = new Map<string, DatasetInfo[]>();
-  for (const dataset of datasets) {
-    const list = grouped.get(dataset.namespace) ?? [];
-    list.push(dataset);
-    grouped.set(dataset.namespace, list);
-  }
-  return [...grouped.entries()].sort(([a], [b]) => a.localeCompare(b));
-}
-
-/** The tables kept by the namespace picker (none picked: every namespace) and the search
- *  (a table's name, its namespace or one of its columns). */
-export function filterDatasets(datasets: DatasetInfo[], namespaces: readonly string[], query: string): DatasetInfo[] {
-  const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
-  return datasets.filter((dataset) => {
-    if (namespaces.length > 0 && !namespaces.includes(dataset.namespace)) return false;
-    if (words.length === 0) return true;
-    const text = [dataset.name, dataset.namespace, ...dataset.columns.map((column) => column.name)].join(' ').toLowerCase();
-    return words.every((word) => text.includes(word));
-  });
-}
+/** The one filter of Datasets: the sidebar, the dashboard and its KPIs all read it. */
+export { filterDatasets };
 
 /** How the sidebar lists the tables: under their namespace, or all of them A–Z. */
 export type DatasetsLayout = 'namespaces' | 'alphabetical';
@@ -54,9 +36,19 @@ export function DatasetsNamespaceGroups({ dense }: { dense?: boolean }) {
   const pathname = usePathname();
   const currentWorkspaceId = useWorkspaceStore((s) => s.currentWorkspaceId);
   const { namespace: activeNamespace, name: activeName } = parseDatasetsRoute(pathname);
-  const { datasets, loading, error, collapsedNamespaces, toggleNamespace, fetchDatasets } = useDatasetsStore();
-  const [namespaces, setNamespaces] = useState<string[]>([]);
-  const [query, setQuery] = useState('');
+  const {
+    datasets,
+    loading,
+    error,
+    collapsedNamespaces,
+    toggleNamespace,
+    fetchDatasets,
+    namespaceFilter: namespaces,
+    searchQuery: query,
+    toggleNamespaceFilter,
+    setNamespaceFilter,
+    setSearchQuery,
+  } = useDatasetsStore();
   const [layout, setLayout] = useState<DatasetsLayout>('namespaces');
 
   useEffect(() => {
@@ -165,12 +157,8 @@ export function DatasetsNamespaceGroups({ dense }: { dense?: boolean }) {
                 detail: `${tables.length} table${tables.length === 1 ? '' : 's'}`,
               }))}
               value={namespaces}
-              onToggle={(namespace) =>
-                setNamespaces((current) =>
-                  current.includes(namespace) ? current.filter((value) => value !== namespace) : [...current, namespace]
-                )
-              }
-              onClear={() => setNamespaces([])}
+              onToggle={toggleNamespaceFilter}
+              onClear={() => setNamespaceFilter([])}
               loading={false}
               error={null}
               label={namespaceLabel}
@@ -184,7 +172,7 @@ export function DatasetsNamespaceGroups({ dense }: { dense?: boolean }) {
               aria-label="Search tables"
               placeholder="Search tables…"
               value={query}
-              onChange={(event) => setQuery(event.target.value)}
+              onChange={(event) => setSearchQuery(event.target.value)}
               className="w-full rounded-md border bg-background py-2 pl-7 pr-2 text-xs"
             />
           </label>

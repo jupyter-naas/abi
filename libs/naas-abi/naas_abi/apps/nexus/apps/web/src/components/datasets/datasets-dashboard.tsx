@@ -1,0 +1,167 @@
+'use client';
+
+/**
+ * The Datasets dashboard, one component for both pages (the Orchestrations pattern): the
+ * workspace feature (`/workspace/{id}/datasets[/{namespace}]`, its tables from the store, the
+ * sidebar's filters) and Platform Settings › Data › Datasets (every namespace, over the
+ * resources API). The page gives the tables, the filters and where a card leads.
+ *
+ * Without `namespace`: the KPI strip over the filtered tables, then a card per namespace.
+ * With one: that namespace's KPIs (the search still applies), then a card per table.
+ */
+import { useMemo, type ReactNode } from 'react';
+import { Database, SearchX } from 'lucide-react';
+import { EmptyState } from '@/components/ui/empty-state';
+import { Button } from '@/components/ui/button';
+import { Notice } from '@/components/ui/notice';
+import { PageHeader } from '@/components/ui/page-header';
+import { Loading } from '@/components/ui/spinner';
+import { NamespaceCard, TableCard } from './dataset-cards';
+import { DatasetsKpis } from './datasets-kpis';
+import { datasetsTotals, filterDatasets, filterParts, groupByNamespace } from './datasets-model';
+import type { DatasetInfo, DatasetsFilters, DatasetsScope } from './datasets-types';
+import './datasets.css';
+
+const NO_FILTERS: DatasetsFilters = { namespaces: [], query: '' };
+
+export interface DatasetsDashboardProps {
+  scope: DatasetsScope;
+  /** Every table of the scope, unfiltered. */
+  tables: DatasetInfo[];
+  loading?: boolean;
+  error?: string | null;
+  /** A namespace's gallery (its tables), or null for the namespaces. */
+  namespace?: string | null;
+  /** The sidebar's filters; Platform has none. */
+  filters?: DatasetsFilters;
+  /** Clears the filters (the "Filtered: … · Clear" line shows only with it). */
+  onClearFilters?: () => void;
+  onOpenNamespace: (namespace: string) => void;
+  onOpenTable: (table: DatasetInfo) => void;
+  title?: ReactNode;
+  description?: ReactNode;
+  /** Top-right of the header. */
+  actions?: ReactNode;
+  /** More badges on a namespace card (module, freshness). */
+  namespaceBadges?: (namespace: string, tables: DatasetInfo[]) => ReactNode;
+  /** More badges on a table card (freshness). */
+  tableBadges?: (table: DatasetInfo) => ReactNode;
+}
+
+const DESCRIPTION: Record<DatasetsScope, string> = {
+  workspace: 'SQL tables published by modules',
+  platform: 'Tables in the dataset warehouse, by namespace',
+};
+
+export function DatasetsDashboard({
+  scope,
+  tables,
+  loading = false,
+  error = null,
+  namespace = null,
+  filters = NO_FILTERS,
+  onClearFilters,
+  onOpenNamespace,
+  onOpenTable,
+  title,
+  description,
+  actions,
+  namespaceBadges,
+  tableBadges,
+}: DatasetsDashboardProps) {
+  // The namespace picker narrows the namespaces; inside one, only the search applies.
+  const shown = useMemo(
+    () =>
+      namespace
+        ? filterDatasets(tables, [namespace], filters.query)
+        : filterDatasets(tables, filters.namespaces, filters.query),
+    [tables, namespace, filters.namespaces, filters.query],
+  );
+  const totals = useMemo(() => datasetsTotals(shown), [shown]);
+  const groups = useMemo(() => groupByNamespace(shown), [shown]);
+  const parts = filterParts(namespace ? { namespaces: [], query: filters.query } : filters);
+  const filtered = parts.length > 0;
+  const inNamespace = namespace ? tables.filter((t) => t.namespace === namespace) : tables;
+
+  let body: ReactNode;
+  if (loading && tables.length === 0) body = <Loading label="Loading tables…" />;
+  else if (inNamespace.length === 0)
+    body = (
+      <EmptyState
+        framed
+        icon={<Database size={20} />}
+        title={namespace ? `No tables in ${namespace}` : 'No datasets yet'}
+        description={
+          namespace
+            ? 'This namespace has no table you can read.'
+            : 'Modules such as Clockify, Gmail, Calendar and GitHub publish tables here after their ingest jobs run.'
+        }
+      />
+    );
+  else if (shown.length === 0)
+    body = (
+      <EmptyState
+        framed
+        icon={<SearchX size={20} />}
+        title="No table matches"
+        description="Change the namespaces or the search in the sidebar."
+        action={
+          onClearFilters ? (
+            <Button variant="secondary" size="sm" onClick={onClearFilters}>
+              Clear filters
+            </Button>
+          ) : undefined
+        }
+      />
+    );
+  else if (namespace)
+    body = (
+      <div className="datasets-grid" aria-label={`Tables of ${namespace}`}>
+        {shown.map((table) => (
+          <TableCard
+            key={`${table.namespace}.${table.name}`}
+            table={table}
+            badges={tableBadges?.(table)}
+            onOpen={() => onOpenTable(table)}
+          />
+        ))}
+      </div>
+    );
+  else
+    body = (
+      <div className="datasets-grid" aria-label="Namespaces">
+        {groups.map(([name, list]) => (
+          <NamespaceCard
+            key={name}
+            namespace={name}
+            tables={list}
+            badges={namespaceBadges?.(name, list)}
+            onOpen={() => onOpenNamespace(name)}
+          />
+        ))}
+      </div>
+    );
+
+  return (
+    <div className="datasets-dashboard" data-scope={scope}>
+      <PageHeader
+        title={title ?? namespace ?? 'Datasets'}
+        description={description ?? (namespace ? `The tables of ${namespace}` : DESCRIPTION[scope])}
+        actions={actions}
+      />
+      {error ? <Notice tone="error">{error}</Notice> : null}
+      <DatasetsKpis totals={totals} />
+      {filtered && onClearFilters ? (
+        <p className="datasets-filtered" role="status">
+          <span>Filtered:</span>
+          <strong>{parts.join(' · ')}</strong>
+          <span aria-hidden="true">·</span>
+          <button type="button" onClick={onClearFilters}>
+            Clear
+          </button>
+        </p>
+      ) : null}
+      {body}
+    </div>
+  );
+}

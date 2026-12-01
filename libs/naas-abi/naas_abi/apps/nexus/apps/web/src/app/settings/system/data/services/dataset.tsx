@@ -2,7 +2,8 @@
 
 import './dataset.css';
 
-import { Database, KeyRound, Layers, Sheet, Table2 } from 'lucide-react';
+import { Database, KeyRound, Layers, Table2 } from 'lucide-react';
+import { NAMESPACE_ICON, TableChips } from '@/components/datasets/dataset-cards';
 import { formatCount } from '../data-model';
 import type { ResourceDetail, ResourceEntry } from '../data-types';
 import { Badge } from '@/components/ui/badge';
@@ -58,17 +59,7 @@ export function csvProblem(text: string): string | null {
 
 function NamespaceCard({ entry }: { entry: ResourceEntry }) {
   const { names, more } = splitNames(entry.attributes.summary);
-  return (
-    <div className="data-dataset-chips">
-      {names.map((name) => (
-        <span key={name} className="data-dataset-chip">
-          <Table2 size={11} aria-hidden="true" />
-          {name}
-        </span>
-      ))}
-      {more && <span className="data-dataset-chip data-dataset-chip-more">{more}</span>}
-    </div>
-  );
+  return <TableChips names={names} more={more} />;
 }
 
 export function TablePreview({ detail }: { detail: ResourceDetail }) {
@@ -139,10 +130,10 @@ export const datasetView: ServiceView = {
   name: 'dataset',
   label: 'Datasets',
   description: 'Tables in the dataset warehouse, by namespace.',
-  icon: Sheet,
+  icon: Database,
   noun: { one: 'table', many: 'tables' },
   nounFor: (entry) => (entry.kind === 'container' ? { one: 'namespace', many: 'namespaces' } : { one: 'table', many: 'tables' }),
-  entryIcon: (entry) => (entry.kind === 'container' ? Database : Table2),
+  entryIcon: (entry) => (entry.kind === 'container' ? NAMESPACE_ICON : Table2),
   // Tables: the column count and names; namespaces show their tables on the card.
   summary: (entry) => {
     if (entry.kind === 'container') return entry.attributes.summary;

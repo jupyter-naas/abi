@@ -22,6 +22,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { EmptyState } from '@/components/ui/empty-state';
 import { Input } from '@/components/ui/input';
+import { DataCard } from '@/components/data-card';
 import { Notice } from '@/components/ui/notice';
 import { SearchBox } from '@/components/ui/search-box';
 import { Loading } from '@/components/ui/spinner';
@@ -294,41 +295,24 @@ function CardsLayout({
         const Icon = entryIcon(view, entry);
         const summary = view.summary ? view.summary(entry) : entry.attributes.summary;
         return (
-          <div
+          <DataCard
             key={entry.id}
             role="option"
             aria-selected={selected === entry.id}
             tabIndex={-1}
             data-entry={entry.id}
-            className={`data-card${selected === entry.id ? ' data-card-selected' : ''}`}
+            selected={selected === entry.id}
             onClick={() => onActivate(entry)}
+            icon={Icon}
+            title={view.title?.(entry) ?? entry.name}
+            titleHint={entry.id}
+            actions={<RowActions entry={entry} onDelete={onDelete} />}
+            badges={view.badges?.(entry)}
+            summary={level.card ? undefined : summary}
+            facts={columns.map((c) => ({ id: c.id, label: c.label, value: c.render(entry) }))}
           >
-            <div className="data-card-head">
-              <span className="data-card-icon">
-                <Icon size={16} strokeWidth={1.75} aria-hidden="true" />
-              </span>
-              <span className="data-card-title" title={entry.id}>
-                {view.title?.(entry) ?? entry.name}
-              </span>
-              <RowActions entry={entry} onDelete={onDelete} />
-            </div>
-            {view.badges && <div className="data-card-badges">{view.badges(entry)}</div>}
-            {level.card ? (
-              <div className="data-card-body">{level.card(entry)}</div>
-            ) : (
-              summary && <p className="data-card-summary">{summary}</p>
-            )}
-            {columns.length > 0 && (
-              <dl className="data-card-facts">
-                {columns.map((c) => (
-                  <div key={c.id}>
-                    <dt>{c.label}</dt>
-                    <dd>{c.render(entry)}</dd>
-                  </div>
-                ))}
-              </dl>
-            )}
-          </div>
+            {level.card?.(entry)}
+          </DataCard>
         );
       })}
     </div>

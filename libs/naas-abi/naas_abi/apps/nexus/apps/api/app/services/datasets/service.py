@@ -15,6 +15,7 @@ from naas_abi.apps.nexus.apps.api.app.services.datasets.datasets__schema import 
     DatasetServiceUnavailableError,
     InvalidDatasetIdentifierError,
 )
+from naas_abi.apps.nexus.apps.api.app.services.datasets.row_counts import count_rows
 from naas_abi.apps.nexus.apps.api.app.services.datasets.sql_safe import (
     DEFAULT_PREVIEW_LIMIT,
     DEFAULT_QUERY_LIMIT,
@@ -44,6 +45,22 @@ class DatasetsService:
         if namespace is not None:
             self._require_identifier("namespace", namespace)
         return [self._to_info(item) for item in dataset.list(namespace=namespace)]
+
+    def row_counts(self, items: list[DatasetInfoData]) -> dict[tuple[str, str], int]:
+        """Rows per ``(namespace, name)``, best effort: one count query per namespace.
+
+        A namespace whose count fails is left out (its tables have no count).
+        """
+        dataset = self._require_dataset()
+        names: dict[str, list[str]] = {}
+        for item in items:
+            names.setdefault(item.namespace, []).append(item.name)
+        counts: dict[tuple[str, str], int] = {}
+        for namespace, tables in names.items():
+            found = count_rows(dataset, namespace, tables)
+            for name, rows in (found or {}).items():
+                counts[(namespace, name)] = rows
+        return counts
 
     def describe(self, name: str, *, namespace: str) -> DatasetInfoData:
         dataset = self._require_dataset()

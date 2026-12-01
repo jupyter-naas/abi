@@ -1,35 +1,5 @@
 /* data/services — Datasets */
 
-.data-dataset-chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-}
-
-.data-dataset-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  height: 20px;
-  padding: 0 6px;
-  border: 1px solid var(--border-hex);
-  border-radius: var(--org-border-radius, 0px);
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 11px;
-  color: var(--foreground-hex);
-  background-color: var(--background-hex);
-}
-
-.data-dataset-chip svg {
-  color: var(--muted-foreground-hex);
-}
-
-.data-dataset-chip-more {
-  font-family: inherit;
-  color: var(--muted-foreground-hex);
-  border-style: dashed;
-}
-
 .data-dataset-cols {
   color: var(--foreground-hex);
 }

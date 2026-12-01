@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from naas_abi.apps.nexus.apps.api.app.api.endpoints.auth import (
     User,
@@ -42,7 +44,7 @@ class DatasetsFastAPIPrimaryAdapter:
         self.router = router
 
 
-def _to_info(value: DatasetInfoData) -> DatasetInfo:
+def _to_info(value: DatasetInfoData, *, rows: int | None = None) -> DatasetInfo:
     return DatasetInfo(
         name=value.name,
         namespace=value.namespace,
@@ -54,6 +56,7 @@ def _to_info(value: DatasetInfoData) -> DatasetInfo:
         primary_key=list(value.primary_key),
         snapshot_id=value.snapshot_id,
         location=value.location,
+        rows=rows,
     )
 
 
@@ -100,7 +103,15 @@ async def list_datasets(
     # policy on ``dataset/<namespace>`` denies, as the query is) or one the workspace
     # does not use (its offer closes it) is left out.
     items = await access.visible(items, user=current_user, workspace_id=workspace_id)
-    return DatasetListResponse(datasets=[_to_info(item) for item in items], total=len(items))
+    # Rows per table, best effort: a failing count leaves them out, the list still answers.
+    try:
+        counts = await asyncio.to_thread(datasets_service.row_counts, items)
+    except Exception:  # noqa: BLE001 - counts are a nicety
+        counts = {}
+    return DatasetListResponse(
+        datasets=[_to_info(item, rows=counts.get((item.namespace, item.name))) for item in items],
+        total=len(items),
+    )
 
 
 @router.get(

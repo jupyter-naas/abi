@@ -1,0 +1,63 @@
+'use client';
+
+import type { HTMLAttributes, ReactNode } from 'react';
+import type { LucideIcon } from 'lucide-react';
+import { cn } from '@/lib/utils';
+import './data-card.css';
+
+/**
+ * A gallery card: an icon tile and a title, actions on the right, then badges, a body (or a
+ * one-line summary) and facts. Platform's data browser and the datasets dashboards share it.
+ */
+export function DataCard({
+  icon: Icon,
+  title,
+  titleHint,
+  actions,
+  badges,
+  summary,
+  children,
+  facts,
+  selected = false,
+  className,
+  ...rest
+}: {
+  icon: LucideIcon;
+  title: ReactNode;
+  /** The title's tooltip (the full id when the title is shortened). */
+  titleHint?: string;
+  actions?: ReactNode;
+  badges?: ReactNode;
+  /** The line under the title (muted); ignored when there is a body. */
+  summary?: ReactNode;
+  /** The card's body, under the badges. */
+  children?: ReactNode;
+  facts?: { id: string; label: ReactNode; value: ReactNode }[];
+  selected?: boolean;
+} & Omit<HTMLAttributes<HTMLDivElement>, 'title'>) {
+  return (
+    <div className={cn('data-card', selected && 'data-card-selected', className)} {...rest}>
+      <div className="data-card-head">
+        <span className="data-card-icon">
+          <Icon size={16} strokeWidth={1.75} aria-hidden="true" />
+        </span>
+        <span className="data-card-title" title={titleHint}>
+          {title}
+        </span>
+        {actions}
+      </div>
+      {badges ? <div className="data-card-badges">{badges}</div> : null}
+      {children ? <div className="data-card-body">{children}</div> : summary ? <p className="data-card-summary">{summary}</p> : null}
+      {facts && facts.length > 0 ? (
+        <dl className="data-card-facts">
+          {facts.map((fact) => (
+            <div key={fact.id}>
+              <dt>{fact.label}</dt>
+              <dd>{fact.value}</dd>
+            </div>
+          ))}
+        </dl>
+      ) : null}
+    </div>
+  );
+}

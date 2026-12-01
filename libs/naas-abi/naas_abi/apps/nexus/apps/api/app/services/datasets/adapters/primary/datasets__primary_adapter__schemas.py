@@ -23,6 +23,8 @@ class DatasetInfo(BaseModel):
     primary_key: list[str]
     snapshot_id: int
     location: str
+    # In the list only, best effort: None when the count failed (or not asked).
+    rows: int | None = None
 
 
 class DatasetListResponse(BaseModel):
