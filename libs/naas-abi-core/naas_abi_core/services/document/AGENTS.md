@@ -46,7 +46,9 @@ defect, so it is not meant to be retried or caught for recovery. Invalid
 values/declarations raise `ValueError`.
 
 The runtime protocol check validates method presence, not signatures or semantic
-conformance. Custom adapters must also pass static signature checks and the full
+conformance. A custom adapter written before `batch` existed fails it: the boot
+error names the missing methods (`missing: batch`). Add `batch` (see "Adding a
+new adapter") before upgrading. Custom adapters must also pass static signature checks and the full
 shared adapter contract. Boot does not issue probe writes to certify an adapter.
 
 `CollectionSpec` declares optional typed fields and `unique_together`. Undeclared
@@ -163,17 +165,24 @@ record; the events are the caller's.
 
 **Relay.** `DocumentOutboxRelay` reads the outbox through `IDocumentOutbox`
 (`outbox_partitions`, `outbox_events`, `delete_outbox_events`,
-`add_outbox_listener`), a storage-side protocol separate from `IDocumentAdapter`:
+`add_outbox_listener`, `remove_outbox_listener`), a storage-side protocol
+separate from `IDocumentAdapter`:
 the SQLite and PostgreSQL adapters implement it, the NATS client does not.
 
 - The engine that owns the storage adapter starts it, as the engine, when it has
   a bus service (`Engine.__start_outbox_relay`, with the module jobs; a client
-  engine does not). It stops at engine shutdown and gives its lease up.
+  engine does not). It stops at engine shutdown.
 - One relay per database is active: it holds a lease document
   (`naas_abi_core.services.document` / `outbox_relay` / `lease`, sealed to the
-  engine with the core's namespaces), taken and renewed by CAS, expiring after
-  10 seconds. It takes the lease only while the outbox holds events. Another
-  relay waits for the lease to expire.
+  engine with the core's namespaces), taken and renewed by CAS. The lease lasts
+  10 seconds, or three poll intervals when they are longer
+  (`lease_seconds_for`), so every poll interval the configuration accepts works.
+  It takes the lease only while the outbox holds events. Another relay waits for
+  the lease to expire.
+- `stop()` ends the relay's thread; the thread gives the lease up on its way
+  out, once no send of it can still happen. When a send is still blocked after
+  the stop timeout, the lease is kept and expires: two relays never send at the
+  same time. `stop()` also removes the relay's outbox listener.
 - For each partition it sends the events in `seq` order: `publish` on
   `outbox_route(namespace, partition)` (topic `abi.document.outbox.<namespace>`)
   and `enqueue` on `outbox_route(namespace, partition, "enqueue")` (topic
@@ -187,9 +196,11 @@ the SQLite and PostgreSQL adapters implement it, the NATS client does not.
 - The envelope is the document codec's tagged JSON of namespace, partition, seq,
   type, payload, delivery and created_at (`OutboxEvent.envelope()`, read with
   `OutboxEvent.from_envelope`).
-- Sent events are deleted. A failed send stops its partition, which is tried
-  again after a backoff (doubling from the poll interval, at most 30 s) while the
-  other partitions go on. A crash between a send and its delete sends the event
+- Sent events are deleted. A failed read, send or delete stops its partition,
+  which is tried again after a backoff (doubling from the poll interval, at most
+  30 s) while the other partitions go on. A pass reads the partitions holding
+  events page by page (by key, 1,000 at a time), so partitions in backoff never
+  hide the others. A crash between a send and its delete sends the event
   again: delivery is **at least once**, and a consumer must accept a repeat
   (`seq` tells it which events it has seen).
 - A local batch with events wakes the relay at once; it polls for other
@@ -307,15 +318,25 @@ writing the file because expression indexes use its registered SQLite functions.
 
 SQLite chooses among indexes with the statistics that only `ANALYZE` writes;
 without them, an `eq` find on an indexed field can read every document of the
-collection through the primary key. The adapter runs a full `ANALYZE
-abi_documents` at the first `ensure_collection`, then at most once every 10
-minutes: after `ensure_collection`, or after 1,000 committed writes of the
-adapter, in a background thread (no writer waits). Between two,
-`ensure_collection` analyzes only the collection's own indexes. The statistics
-are exact: sampled ones (`analysis_limit`) underestimate the rows of one
-collection and make the planner prefer the primary key again. `ANALYZE` changes
-the schema cookie, so the other connections read the new statistics at their
-next statement. The SQLite adapter is for one writer process (local use, tests):
+collection through the primary key. `ensure_collection` and writes only queue
+the work: a background thread runs one `ANALYZE <index>` per statement, with a
+50 ms pause between two, so boot never waits and a writer waits at most for one
+index. The first `ensure_collection` of an adapter (a process boot) refreshes
+every index of the documents table; a later one analyzes the collection's
+indexes that have no statistics and refreshes the primary key and partition
+indexes; after 1,000 committed writes, at most once every 10 minutes, every index
+is refreshed again. The statistics are exact: sampled ones (`analysis_limit`)
+underestimate the rows of one collection and make the planner prefer the
+primary key again. `ANALYZE` changes the schema cookie, so the other connections
+read the new statistics at their next statement.
+
+Cost, measured on one development machine with a warm page cache: a store of
+40,000 documents (20,000 in one indexed collection) takes 0.06 s for every
+index, and its largest index 0.03 s; a store of 1,000,000 documents takes 0.9 s
+for every index, and its largest index (a typed sort index over 500,000
+documents) 0.53 s. A writer of another connection can wait that long for one
+step, well below the 5-second busy timeout; a cold cache or a slow disk makes
+each step longer. `wait_for_analyze()` waits for the queued work (tests, tools). The SQLite adapter is for one writer process (local use, tests):
 with several writer processes, writes wait on the 5-second busy timeout and can
 fail with `DocumentStorageError`.
 
