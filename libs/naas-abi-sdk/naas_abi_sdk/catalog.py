@@ -35,6 +35,8 @@ OPERATIONS = {
         "compact",
         "list_snapshots",
         "namespace_version",
+        "history",
+        "stats",
         "drop",
     ],
     "document": [

@@ -233,6 +233,14 @@ class DatasetSnapshotInfo:
 
 
 @dataclass
+class DatasetStats:
+    name: str = ""
+    namespace: str = "default"
+    updated_at: datetime | None = None
+    size_bytes: int = 0
+
+
+@dataclass
 class QueryResult:
     columns: list[str] = field(default_factory=list)
     rows: list[dict[str, Any]] = field(default_factory=list)
@@ -365,6 +373,7 @@ DTO_TYPES = {
     "abi.dataset.v1.DatasetSpec": DatasetSpec,
     "abi.dataset.v1.DatasetInfo": DatasetInfo,
     "abi.dataset.v1.DatasetSnapshotInfo": DatasetSnapshotInfo,
+    "abi.dataset.v1.DatasetStats": DatasetStats,
     "abi.dataset.v1.QueryResult": QueryResult,
     "abi.email.v1.EmailAttachment": EmailAttachment,
     "abi.email.v1.SentEmailSummary": SentEmailSummary,

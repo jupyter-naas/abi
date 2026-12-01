@@ -26,6 +26,8 @@
 //   abi.svc.dataset.v1.compact
 //   abi.svc.dataset.v1.list_snapshots
 //   abi.svc.dataset.v1.namespace_version
+//   abi.svc.dataset.v1.history
+//   abi.svc.dataset.v1.stats
 //   abi.svc.dataset.v1.drop
 syntax = "proto3";
 
@@ -100,6 +102,19 @@ message DatasetSnapshotInfo {
 
 message DatasetSnapshotInfoList {
   repeated DatasetSnapshotInfo items = 1;
+}
+
+message DatasetStats {
+  string name = 1;
+  string namespace = 2;
+  // Unset: the last snapshot that changed the table has expired.
+  google.protobuf.Timestamp updated_at = 3;
+  // Live data and delete files; rows inlined in the catalog are not counted.
+  int64 size_bytes = 4;
+}
+
+message DatasetStatsList {
+  repeated DatasetStats items = 1;
 }
 
 message QueryResult {
@@ -304,6 +319,39 @@ message NamespaceVersionResponse {
   // Neither set: the namespace never held a dataset.
   oneof result {
     int64 version = 1;
+    DatasetError error = 2;
+  }
+}
+
+// -----------------------------------------------------------------------
+// history
+// -----------------------------------------------------------------------
+
+message HistoryRequest {
+  abi.common.v1.CallContext context = 1;
+  string name = 2;
+  string namespace = 3;
+}
+message HistoryResponse {
+  // The snapshots that created or changed the table, oldest first.
+  oneof result {
+    DatasetSnapshotInfoList snapshots = 1;
+    DatasetError error = 2;
+  }
+}
+
+// -----------------------------------------------------------------------
+// stats
+// -----------------------------------------------------------------------
+
+message StatsRequest {
+  abi.common.v1.CallContext context = 1;
+  // Unset means "no namespace filter", as ListRequest.namespace.
+  optional string namespace = 2;
+}
+message StatsResponse {
+  oneof result {
+    DatasetStatsList stats = 1;
     DatasetError error = 2;
   }
 }

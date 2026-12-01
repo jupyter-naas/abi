@@ -177,6 +177,24 @@ class DatasetSnapshotInfo(BaseModel):
     created_at: datetime
 
 
+class DatasetStats(BaseModel):
+    """A dataset's freshness and storage, for a catalog listing.
+
+    ``updated_at`` is when the last snapshot that changed the table's rows or
+    schema was committed (maintenance that rewrites files without changing
+    rows does not count); None when that snapshot has expired. ``size_bytes``
+    is what the table's live files take in storage (see
+    ``IDatasetPort.stats``).
+    """
+
+    model_config = ConfigDict(frozen=True)
+
+    name: str
+    namespace: str
+    updated_at: datetime | None
+    size_bytes: int
+
+
 class QueryResult(BaseModel):
     """``rows`` hold the same portable values on every adapter (DatasetValues.py)."""
 
@@ -334,6 +352,32 @@ class IDatasetPort(ABC):
         ``DatasetInfo.snapshot_id``, the catalog's current snapshot, which moves
         on every write anywhere, this moves only when *namespace* changes, so a
         reader can key a cache on it.
+        """
+
+    @abstractmethod
+    def history(
+        self, name: str, *, namespace: str = "default"
+    ) -> builtins.list[DatasetSnapshotInfo]:
+        """The snapshots that created this table or changed its rows or
+        schema, oldest first.
+
+        Each one is a ``snapshot_id`` ``query`` can time travel to. Maintenance
+        that rewrites files without changing rows (flush, compaction) is not a
+        change. Expired snapshots are gone from it. A table dropped and created
+        again under the same name starts a new history. Raises
+        DatasetNotFoundError.
+        """
+
+    @abstractmethod
+    def stats(self, *, namespace: str | None = None) -> builtins.list[DatasetStats]:
+        """Freshness and storage size of every dataset, optionally in one
+        namespace: one call for a whole listing.
+
+        ``size_bytes`` counts the table's live data files and the live delete
+        files on them, as stored (compressed). Rows inlined in the catalog
+        (DuckLake data inlining, see ``inlined_row_count``) are in no file and
+        are not counted, so a small table can be 0 bytes. Files kept only for
+        time travel are not counted either.
         """
 
     @abstractmethod

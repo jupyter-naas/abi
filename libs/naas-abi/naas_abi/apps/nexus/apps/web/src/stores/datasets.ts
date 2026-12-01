@@ -11,6 +11,7 @@ export type {
   DatasetInfo,
   DatasetPartition,
   DatasetQueryResult,
+  DatasetSnapshot,
 } from '@/components/datasets/datasets-types';
 
 interface DatasetsState {

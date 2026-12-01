@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from datetime import datetime
 from typing import Any
 
 from naas_abi_core.services.dataset.DatasetPort import IDENTIFIER_PATTERN
@@ -56,6 +57,15 @@ class DatasetInfoData:
     primary_key: tuple[str, ...]
     snapshot_id: int
     location: str
+    # Best effort (``DatasetsService.list``): None when the backend can't tell.
+    updated_at: datetime | None = None
+    size_bytes: int | None = None
+
+
+@dataclass(frozen=True)
+class DatasetSnapshotData:
+    snapshot_id: int
+    created_at: datetime
 
 
 @dataclass
