@@ -79,7 +79,7 @@ describe('datasets view', () => {
         ...(tables?.columns ?? []).map((c) => createElement('span', { key: c.id }, c.render(detail.entry))),
       );
     mounted = await mount(Cells, {});
-    const chips = [...mounted.host.querySelectorAll('.data-dataset-chip')].map((c) => c.textContent);
+    const chips = [...mounted.host.querySelectorAll('.datasets-chip')].map((c) => c.textContent);
 
     expect(namespaces?.layout).toBe('cards');
     expect(chips).toEqual(['commits', 'issues', '+7 more']);

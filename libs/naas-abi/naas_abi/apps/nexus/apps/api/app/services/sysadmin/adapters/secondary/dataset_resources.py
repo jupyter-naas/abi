@@ -35,6 +35,7 @@ from datetime import date, datetime
 from decimal import Decimal
 from typing import Any
 
+from naas_abi.apps.nexus.apps.api.app.services.datasets.row_counts import count_rows
 from naas_abi.apps.nexus.apps.api.app.services.sysadmin.resources import (
     Action,
     InvalidResource,
@@ -47,7 +48,6 @@ from naas_abi.apps.nexus.apps.api.app.services.sysadmin.resources import (
     paginate,
     text_preview,
 )
-from naas_abi_core import logger
 from naas_abi_core.services.dataset.DatasetPort import (
     IDENTIFIER_PATTERN,
     ColumnSpec,
@@ -223,20 +223,7 @@ class DatasetResources:
 
     def _page_counts(self, namespace: str, infos: list[DatasetInfo]) -> dict[str, int] | None:
         """Rows per table of one page in a single query, or None when it fails."""
-        if not infos:
-            return {}
-        sql = " UNION ALL ".join(
-            "SELECT '{}' AS t, COUNT(*) AS n FROM {}".format(  # nosec B608 - identifiers
-                i.name.replace("'", "''"), _quote(i.name)
-            )
-            for i in infos
-        )
-        try:
-            result = self._datasets.query(sql, namespace=namespace)
-        except Exception as exc:  # noqa: BLE001 - counts are a nicety; the list still works
-            logger.debug(f"sysadmin dataset: no row counts ({type(exc).__name__})")
-            return None
-        return {str(row["t"]): int(row["n"]) for row in result.rows}
+        return count_rows(self._datasets, namespace, [i.name for i in infos])
 
     def _stat(self, resource_id: str) -> ResourceEntry:
         if resource_id == "":

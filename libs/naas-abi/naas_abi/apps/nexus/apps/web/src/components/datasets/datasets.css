@@ -1,0 +1,93 @@
+/* Datasets, shared by the workspace feature and Platform Settings › Data › Datasets.
+   The cards themselves are components/data-card.css. */
+
+.datasets-dashboard {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  min-width: 0;
+}
+
+.datasets-kpis {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: var(--space-3);
+}
+
+.datasets-filtered {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  font-size: var(--font-size-xs, 12px);
+  color: var(--muted-foreground-hex);
+}
+
+.datasets-filtered strong {
+  font-weight: var(--font-weight-semibold, 600);
+  color: var(--foreground-hex);
+}
+
+.datasets-filtered button {
+  padding: 0;
+  border: 0;
+  font: inherit;
+  color: var(--color-primary);
+  background: none;
+  cursor: pointer;
+}
+
+.datasets-filtered button:hover {
+  text-decoration: underline;
+}
+
+.datasets-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 12px;
+}
+
+.datasets-grid .data-card:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 1px;
+}
+
+.datasets-card-subtitle {
+  margin: 0 0 8px;
+  color: var(--muted-foreground-hex);
+}
+
+.datasets-card-subtitle:last-child {
+  margin-bottom: 0;
+}
+
+.datasets-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.datasets-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 20px;
+  padding: 0 6px;
+  border: 1px solid var(--border-hex);
+  border-radius: var(--org-border-radius, 0px);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+  color: var(--foreground-hex);
+  background-color: var(--background-hex);
+}
+
+.datasets-chip svg {
+  color: var(--muted-foreground-hex);
+}
+
+.datasets-chip--more {
+  font-family: inherit;
+  color: var(--muted-foreground-hex);
+  border-style: dashed;
+}

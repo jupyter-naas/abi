@@ -230,3 +230,43 @@ def test_a_policy_on_the_namespace_alone_hides_every_route(tmp_path, team) -> No
     # The other namespace is untouched.
     assert client.get("/datasets/clockify/hours", params=params).status_code == 200
     assert client.get("/datasets/clockify/hours/preview", params=params).status_code == 200
+
+
+def test_the_list_counts_the_rows_of_each_table(tmp_path, team) -> None:
+    client = _second_namespace(tmp_path, "member")
+
+    listed = client.get("/datasets/", params={"workspace_id": "ws-1"}).json()["datasets"]
+    rows = {(d["namespace"], d["name"]): d["rows"] for d in listed}
+    assert rows == {("clockify", "hours"): 1, ("hr", "secrets"): 0}
+
+
+def test_a_failing_count_leaves_the_rows_out_and_the_list_answers(tmp_path, team) -> None:
+    client = _second_namespace(tmp_path, "member")
+    warehouse = client.app.dependency_overrides[get_datasets_service]()._dataset
+    real_query = warehouse.query
+
+    def failing_query(sql, *args, **kwargs):
+        if "COUNT(*)" in sql and kwargs.get("namespace") == "hr":
+            raise RuntimeError("count failed")
+        return real_query(sql, *args, **kwargs)
+
+    warehouse.query = failing_query
+
+    response = client.get("/datasets/", params={"workspace_id": "ws-1"})
+    assert response.status_code == 200
+    rows = {(d["namespace"], d["name"]): d["rows"] for d in response.json()["datasets"]}
+    assert rows == {("clockify", "hours"): 1, ("hr", "secrets"): None}
+
+
+def test_a_failing_count_service_still_lists(tmp_path, team) -> None:
+    client = _client(tmp_path, "member")
+    service = client.app.dependency_overrides[get_datasets_service]()
+
+    def broken(_items):
+        raise RuntimeError("no counts")
+
+    service.row_counts = broken
+
+    response = client.get("/datasets/", params={"workspace_id": "ws-1"})
+    assert response.status_code == 200
+    assert [d["rows"] for d in response.json()["datasets"]] == [None]

@@ -2,12 +2,28 @@
 
 import { Suspense, useEffect } from 'react';
 import dynamic from 'next/dynamic';
-import { notFound } from 'next/navigation';
+import { notFound, useSearchParams } from 'next/navigation';
 import { Loading } from '@/components/ui/spinner';
 import { serviceForPage, type ServicePageSection } from '../../lib/service-pages';
 
 // The browser and its service views load on first open, as the heavier System views do.
 const DataExplorer = dynamic(() => import('./explorer').then((m) => m.DataExplorer), { ssr: false, loading: () => <Loading /> });
+const PlatformDatasetsDashboard = dynamic(
+  () => import('./services/dataset-dashboard').then((m) => m.PlatformDatasetsDashboard),
+  { ssr: false, loading: () => <Loading /> },
+);
+
+/** True when the URL asks for the data browser (`?in=`, `?item=`, `?browse=1`), not a dashboard. */
+export function wantsBrowser(params: URLSearchParams): boolean {
+  return params.has('in') || params.has('item') || params.get('browse') === '1';
+}
+
+/** Datasets: the shared dashboard (the workspace feature's), the browser for a table and changes. */
+function DatasetsServicePage({ service }: { service: string }) {
+  const params = useSearchParams();
+  if (wantsBrowser(new URLSearchParams(params.toString()))) return <DataExplorer key={service} service={service} />;
+  return <PlatformDatasetsDashboard />;
+}
 
 /** A kernel service's page: its data browser. */
 export function ServicePage({ service }: { service: string }) {
@@ -18,7 +34,7 @@ export function ServicePage({ service }: { service: string }) {
   }, [service]);
   return (
     <Suspense fallback={<Loading />}>
-      <DataExplorer key={service} service={service} />
+      {service === 'dataset' ? <DatasetsServicePage service={service} /> : <DataExplorer key={service} service={service} />}
     </Suspense>
   );
 }

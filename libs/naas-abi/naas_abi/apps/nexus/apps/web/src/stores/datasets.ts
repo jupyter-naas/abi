@@ -2,44 +2,36 @@
 
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
-import { authFetch } from './auth';
+import { createWorkspaceDatasetsApi, type DatasetsApi } from '@/components/datasets/datasets-api';
+import type { DatasetInfo, DatasetQueryResult } from '@/components/datasets/datasets-types';
 import { useWorkspaceStore } from './workspace';
 
-export interface DatasetColumn {
-  name: string;
-  type: string;
-}
-
-export interface DatasetPartition {
-  column: string;
-  transform: string;
-}
-
-export interface DatasetInfo {
-  name: string;
-  namespace: string;
-  columns: DatasetColumn[];
-  partitions: DatasetPartition[];
-  primary_key: string[];
-  snapshot_id: number;
-  location: string;
-}
-
-export interface DatasetQueryResult {
-  columns: string[];
-  rows: Record<string, unknown>[];
-  truncated: boolean;
-  limit: number;
-}
+export type {
+  DatasetColumn,
+  DatasetInfo,
+  DatasetPartition,
+  DatasetQueryResult,
+} from '@/components/datasets/datasets-types';
 
 interface DatasetsState {
   datasets: DatasetInfo[];
   loading: boolean;
   error: string | null;
+  /** The workspace the datasets (and the filters) belong to. */
+  workspaceId: string | null;
   /** The namespaces folded in the sidebar: every other one is open (new ones too). */
   collapsedNamespaces: string[];
+  /** The sidebar's namespace picker: none picked, every namespace. Not persisted. */
+  namespaceFilter: string[];
+  /** The sidebar's search (a table's name, its namespace or a column). Not persisted. */
+  searchQuery: string;
   fetchDatasets: (workspaceId?: string | null) => Promise<void>;
   toggleNamespace: (namespace: string) => void;
+  toggleNamespaceFilter: (namespace: string) => void;
+  setNamespaceFilter: (namespaces: string[]) => void;
+  setSearchQuery: (query: string) => void;
+  /** Clears the picker and the search. */
+  clearFilters: () => void;
   describe: (namespace: string, name: string, workspaceId?: string | null) => Promise<DatasetInfo>;
   preview: (
     namespace: string,
@@ -55,26 +47,17 @@ interface DatasetsState {
   ) => Promise<DatasetQueryResult>;
 }
 
-function currentWorkspaceId(): string | null {
-  return useWorkspaceStore.getState().currentWorkspaceId;
-}
-
 function requireWorkspaceId(workspaceId?: string | null): string {
-  const id = workspaceId ?? currentWorkspaceId();
+  const id = workspaceId ?? useWorkspaceStore.getState().currentWorkspaceId;
   if (!id) {
     throw new Error('workspace_id is required');
   }
   return id;
 }
 
-async function readError(response: Response): Promise<string> {
-  try {
-    const body = await response.json();
-    if (typeof body?.detail === 'string') return body.detail;
-  } catch {
-    // ignore
-  }
-  return response.statusText || 'Request failed';
+/** The datasets API of a workspace (the current one when none is given). */
+export function datasetsApiFor(workspaceId?: string | null): DatasetsApi {
+  return createWorkspaceDatasetsApi(requireWorkspaceId(workspaceId));
 }
 
 export const useDatasetsStore = create<DatasetsState>()(
@@ -83,26 +66,27 @@ export const useDatasetsStore = create<DatasetsState>()(
       datasets: [],
       loading: false,
       error: null,
+      workspaceId: null,
       collapsedNamespaces: [],
+      namespaceFilter: [],
+      searchQuery: '',
 
       fetchDatasets: async (workspaceId) => {
         const id = requireWorkspaceId(workspaceId);
+        // Another workspace: its own tables and no filter carried over.
+        if (get().workspaceId !== id) {
+          set({ workspaceId: id, datasets: [], namespaceFilter: [], searchQuery: '' });
+        }
         set({ loading: true, error: null });
         try {
-          const response = await authFetch(
-            `/api/datasets/?workspace_id=${encodeURIComponent(id)}`,
-          );
-          if (!response.ok) {
-            throw new Error(await readError(response));
-          }
-          const payload = (await response.json()) as { datasets: DatasetInfo[] };
-          const datasets = payload.datasets ?? [];
-          set({ datasets, loading: false });
+          const datasets = await createWorkspaceDatasetsApi(id).list();
+          if (get().workspaceId === id) set({ datasets, loading: false });
         } catch (error) {
-          set({
-            loading: false,
-            error: error instanceof Error ? error.message : 'Failed to load datasets',
-          });
+          if (get().workspaceId === id)
+            set({
+              loading: false,
+              error: error instanceof Error ? error.message : 'Failed to load datasets',
+            });
         }
       },
 
@@ -113,51 +97,25 @@ export const useDatasetsStore = create<DatasetsState>()(
             : [...get().collapsedNamespaces, namespace],
         }),
 
-      describe: async (namespace, name, workspaceId) => {
-        const id = requireWorkspaceId(workspaceId);
-        const response = await authFetch(
-          `/api/datasets/${encodeURIComponent(namespace)}/${encodeURIComponent(name)}?workspace_id=${encodeURIComponent(id)}`,
-        );
-        if (!response.ok) {
-          throw new Error(await readError(response));
-        }
-        return (await response.json()) as DatasetInfo;
-      },
+      toggleNamespaceFilter: (namespace) =>
+        set({
+          namespaceFilter: get().namespaceFilter.includes(namespace)
+            ? get().namespaceFilter.filter((item) => item !== namespace)
+            : [...get().namespaceFilter, namespace],
+        }),
 
-      preview: async (namespace, name, workspaceId, limit = 100) => {
-        const id = requireWorkspaceId(workspaceId);
-        const params = new URLSearchParams({
-          workspace_id: id,
-          limit: String(limit),
-        });
-        const response = await authFetch(
-          `/api/datasets/${encodeURIComponent(namespace)}/${encodeURIComponent(name)}/preview?${params}`,
-        );
-        if (!response.ok) {
-          throw new Error(await readError(response));
-        }
-        return (await response.json()) as DatasetQueryResult;
-      },
+      setNamespaceFilter: (namespaces) => set({ namespaceFilter: namespaces }),
 
-      query: async (namespace, sql, workspaceId, limit) => {
-        const id = requireWorkspaceId(workspaceId);
-        const response = await authFetch(
-          `/api/datasets/${encodeURIComponent(namespace)}/query`,
-          {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              workspace_id: id,
-              sql,
-              limit: limit ?? 1000,
-            }),
-          },
-        );
-        if (!response.ok) {
-          throw new Error(await readError(response));
-        }
-        return (await response.json()) as DatasetQueryResult;
-      },
+      setSearchQuery: (query) => set({ searchQuery: query }),
+
+      clearFilters: () => set({ namespaceFilter: [], searchQuery: '' }),
+
+      describe: (namespace, name, workspaceId) => datasetsApiFor(workspaceId).describe(namespace, name),
+
+      preview: (namespace, name, workspaceId, limit = 100) =>
+        datasetsApiFor(workspaceId).preview(namespace, name, { limit }),
+
+      query: (namespace, sql, workspaceId, limit) => datasetsApiFor(workspaceId).query(namespace, sql, { limit }),
     }),
     { name: 'nexus-datasets', partialize: (state) => ({ collapsedNamespaces: state.collapsedNamespaces }) },
   ),

@@ -52,7 +52,10 @@ describe('Datasets in the sidebar', () => {
       datasets: TABLES,
       loading: false,
       error: null,
+      workspaceId: 'ws-1',
       collapsedNamespaces: [],
+      namespaceFilter: [],
+      searchQuery: '',
       toggleNamespace: vi.fn(),
       fetchDatasets: vi.fn(async () => undefined),
     } as never);
@@ -75,6 +78,8 @@ describe('Datasets in the sidebar', () => {
     expect(search.placeholder).toBe('Search tables…');
     await mounted.type(search, 'customer');
     expect(rows()).toEqual(['invoices', 'orders']);
+    // The search is the store's: the dashboard and its KPIs read the same one.
+    expect(useDatasetsStore.getState().searchQuery).toBe('customer');
     await mounted.type(search, 'nothing-like-it');
     expect(mounted.host.textContent).toContain('No table matches');
     await act(async () => undefined);
