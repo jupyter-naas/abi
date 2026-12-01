@@ -735,9 +735,7 @@ def _generated_broker(tmp_path: Path):
     setup_local_deploy(str(tmp_path), base_domain="localhost")
     env = _env_values(tmp_path / ".env")
     port, ws_port = _free_port(), _free_port()
-    generated = (tmp_path / ".deploy/docker/nats/nats.conf").read_text(
-        encoding="utf-8"
-    )
+    generated = (tmp_path / ".deploy/docker/nats/nats.conf").read_text(encoding="utf-8")
     assert WEBSOCKET_PORT_LINE in generated
     conf = tmp_path / "nats.conf"
     conf.write_text(

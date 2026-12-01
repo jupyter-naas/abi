@@ -63,7 +63,10 @@ def check_websocket_support(url: str) -> None:
         for part in url.split(",")
         if "://" in part
     }
-    if schemes & set(WEBSOCKET_SCHEMES) and getattr(nats_transport, "aiohttp", None) is None:
+    if (
+        schemes & set(WEBSOCKET_SCHEMES)
+        and getattr(nats_transport, "aiohttp", None) is None
+    ):
         raise ImportError(
             "A ws:// or wss:// broker URL needs the WebSocket extra: "
             f"pip install '{WEBSOCKET_EXTRA}'"

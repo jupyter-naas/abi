@@ -460,9 +460,7 @@ def machine_create(
         if owner is not None:
             holder = service.get_principal(owner)
             if holder.kind != "user":
-                raise click.BadParameter(
-                    f"{owner} is not a user", param_hint="--owner"
-                )
+                raise click.BadParameter(f"{owner} is not a user", param_hint="--owner")
         record = service.create_service_account(account, owner_id=owner)
         created = service.create_key(
             record.id, description="abi iam machine", expires_at=expires_at

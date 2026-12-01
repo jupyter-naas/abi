@@ -683,8 +683,13 @@ def test_a_machine_names_its_owner_and_its_keys_life(cli, service):
     with as_service_account("engine"):
         owner = service.ensure_user("https://idp.example", "ada")
     created = cli(
-        "machine", "create", "machine/build-1", "--owner", owner.id,
-        "--expires-in-days", "7",
+        "machine",
+        "create",
+        "machine/build-1",
+        "--owner",
+        owner.id,
+        "--expires-in-days",
+        "7",
     )
     assert created.exit_code == 0
     record = service.store.find_service_account("machine/build-1")
@@ -736,7 +741,11 @@ def test_revoking_a_machine_revokes_every_active_key_and_tells_the_engine(cli, s
     for value in (first, second):
         with pytest.raises(KeyRefusedError):
             service.authenticate_key(value)
-    keys = [line for line in cli("machine", "list").stdout.splitlines() if line.startswith("  ")]
+    keys = [
+        line
+        for line in cli("machine", "list").stdout.splitlines()
+        if line.startswith("  ")
+    ]
     assert len(keys) == 2 and all("\trevoked\t" in line for line in keys)
 
     again = cli("machine", "revoke", "laptop")
