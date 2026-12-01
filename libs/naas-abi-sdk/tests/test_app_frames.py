@@ -411,3 +411,31 @@ def test_a_reader_asks_again_at_once_after_its_connection_reconnects(broker):
 )
 def test_only_sendable_close_codes_cross(code, sent):
     assert sendable_code(code) == sent
+
+
+def test_a_pull_cut_by_a_reconnect_is_sent_again_and_its_answer_read():
+    """No broker: the first request's reply is lost in a reconnect. The
+    reader sends the pull again at once, and reads the second answer."""
+
+    class Connection:
+        def __init__(self):
+            self.stats = {"reconnects": 0}
+            self.sent = 0
+
+        async def request(self, subject, payload, timeout):
+            self.sent += 1
+            if self.sent == 1:
+                self.stats["reconnects"] += 1
+                await asyncio.sleep(3600)  # its reply never comes
+            batch = pb.FrameBatch(sequence=0, frames=[pb.WebSocketFrame(data=b"x")])
+            return type("Msg", (), {"data": batch.SerializeToString()})()
+
+    async def scenario():
+        nc = Connection()
+        reader = FrameReader(nc, "_INBOX.x")
+        started = time.monotonic()
+        batch = await reader._pull(pb.FramePull(sequence=0))
+        assert [f.data for f in batch.frames] == [b"x"] and nc.sent == 2
+        assert time.monotonic() - started < 2
+
+    asyncio.run(scenario())

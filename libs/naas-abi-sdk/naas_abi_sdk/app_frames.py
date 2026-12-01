@@ -537,15 +537,17 @@ class FrameReader:
                         break
                     stats = getattr(self.nc, "stats", None) or {}
                     if stats.get("reconnects", 0) != reconnects:
-                        request.cancel()  # its reply may be lost: ask again now
+                        # Its reply may be lost: ask again now. A cancelled
+                        # task is done only once it ran again: wait for it.
+                        request.cancel()
+                        await asyncio.gather(request, return_exceptions=True)
                         break
             except BaseException:
                 request.cancel()
                 await asyncio.gather(request, return_exceptions=True)
                 raise
             if request.cancelled():
-                await asyncio.gather(request, return_exceptions=True)
-                continue
+                continue  # else it was answered meanwhile: its answer counts
             try:
                 msg = request.result()
             except (NATSTimeoutError, asyncio.TimeoutError):
