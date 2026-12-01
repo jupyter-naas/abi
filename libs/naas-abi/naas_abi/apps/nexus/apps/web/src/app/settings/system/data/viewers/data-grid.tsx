@@ -23,7 +23,7 @@ export function DataGrid({
   total?: number | null;
 }) {
   return (
-    <div className="grid">
+    <div className="data-grid-viewer">
       <div className="grid-scroll">
         <table className="grid-table">
           <thead>

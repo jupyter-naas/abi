@@ -25,9 +25,12 @@ describe('Orchestrations sidebar', () => {
     expect(withFacets('view=runs&run=a%2Fb%3A1&module=x', { module: 'ops.flows', type: 'automation' })).toBe(
       'view=runs&module=ops.flows&type=automation',
     );
-    // The Dashboard: the Jobs tab, named in the URL as every tab is.
-    expect(withFacets('view=runs&module=x', { module: 'x', type: 'all' }, null, 'jobs')).toBe('view=jobs&module=x');
-    expect(withFacets('', { module: null, type: 'all' }, 'ops.flows/ingest')).toBe('view=jobs&job=ops.flows%2Fingest');
+    // The Dashboard: the Overview, named in the URL as every tab is (#1706).
+    expect(withFacets('view=runs&module=x', { module: 'x', type: 'all' }, null, 'overview')).toBe(
+      'view=overview&module=x',
+    );
+    // A job opens from the default tab, the Overview.
+    expect(withFacets('', { module: null, type: 'all' }, 'ops.flows/ingest')).toBe('view=overview&job=ops.flows%2Fingest');
   });
 
   it('keeps what the pickers and the search let through, A–Z', () => {
