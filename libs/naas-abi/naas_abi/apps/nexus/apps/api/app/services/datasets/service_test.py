@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from datetime import timedelta
+
 import pytest
 from naas_abi.apps.nexus.apps.api.app.services.datasets.datasets__schema import (
     DatasetQueryError,
@@ -98,3 +100,61 @@ def test_describe_missing(tmp_path) -> None:
     service = _service(tmp_path)
     with pytest.raises(DatasetNotFoundError):
         service.describe("missing", namespace="clockify")
+
+
+def test_list_and_describe_carry_the_last_change_and_the_size(tmp_path) -> None:
+    service = _service(tmp_path)
+    (listed,) = service.list()
+    described = service.describe("hours", namespace="clockify")
+    (last,) = service.history("hours", namespace="clockify")[-1:]
+
+    for info in (listed, described):
+        assert info.updated_at == last.created_at
+        assert info.updated_at.utcoffset() == timedelta(0)
+        # Two rows are inlined in the catalog, in no file yet.
+        assert info.size_bytes == 0
+
+
+class _NoStats:
+    """A dataset service whose backend has no stats, or whose stats fail."""
+
+    def __init__(self, inner, error: Exception) -> None:
+        self._inner = inner
+        self._error = error
+
+    def __getattr__(self, name: str):
+        return getattr(self._inner, name)
+
+    def stats(self, *, namespace=None):
+        raise self._error
+
+
+@pytest.mark.parametrize("error", [NotImplementedError(), RuntimeError("down")])
+def test_a_backend_without_stats_leaves_them_null(tmp_path, error) -> None:
+    warehouse = _service(tmp_path)._dataset
+    service = DatasetsService(_NoStats(warehouse, error))  # type: ignore[arg-type]
+
+    (listed,) = service.list()
+    described = service.describe("hours", namespace="clockify")
+
+    for info in (listed, described):
+        assert (info.name, info.updated_at, info.size_bytes) == ("hours", None, None)
+
+
+def test_history_is_oldest_first_and_each_snapshot_time_travels(tmp_path) -> None:
+    service = _service(tmp_path)
+    service._dataset.write("hours", [{"person": "ann", "hours": 4.0}], namespace="clockify")
+
+    history = service.history("hours", namespace="clockify")
+
+    ids = [item.snapshot_id for item in history]
+    assert ids == sorted(ids) and len(ids) == 3  # create, write, write
+    before = service.preview("hours", namespace="clockify", snapshot_id=ids[1])
+    now = service.preview("hours", namespace="clockify")
+    assert (len(before.rows), len(now.rows)) == (2, 3)
+    queried = service.query(
+        "SELECT count(*) AS n FROM hours", namespace="clockify", snapshot_id=ids[0]
+    )
+    assert queried.rows == [{"n": 0}]
+    with pytest.raises(DatasetNotFoundError):
+        service.history("missing", namespace="clockify")

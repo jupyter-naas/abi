@@ -15,6 +15,7 @@ from naas_abi_core.services.dataset.DatasetPort import (
     DatasetRequestRefused,
     DatasetSnapshotInfo,
     DatasetSpec,
+    DatasetStats,
     IDatasetPort,
     QueryResult,
     RowStream,
@@ -359,6 +360,25 @@ class DatasetService(ServiceBase, IDatasetPort):
         except DatasetNotFoundError:
             return None
         return self.__adapter.namespace_version(namespace)
+
+    def history(
+        self, name: str, *, namespace: str = "default"
+    ) -> builtins.list[DatasetSnapshotInfo]:
+        namespace = self._namespace(namespace)
+        self.__dataset("History", name, namespace)
+        return self.__adapter.history(name, namespace=namespace)
+
+    def stats(self, *, namespace: str | None = None) -> builtins.list[DatasetStats]:
+        """The stats of the datasets the caller may list (``Stats``), as
+        ``list``; never fails for that."""
+        if namespace is not None:
+            namespace = self._namespace(namespace)
+        return self._guard.filter(
+            "Stats",
+            DATASET,
+            self.__adapter.stats(namespace=namespace),
+            lambda item: [item.namespace, item.name],
+        )
 
     def drop(self, name: str, *, namespace: str = "default") -> None:
         namespace = self._namespace(namespace)

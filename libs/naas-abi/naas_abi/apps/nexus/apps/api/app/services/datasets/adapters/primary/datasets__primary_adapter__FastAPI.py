@@ -15,11 +15,13 @@ from naas_abi.apps.nexus.apps.api.app.services.datasets.adapters.primary.dataset
 )
 from naas_abi.apps.nexus.apps.api.app.services.datasets.adapters.primary.datasets__primary_adapter__schemas import (  # noqa: E501
     DatasetColumn,
+    DatasetHistoryResponse,
     DatasetInfo,
     DatasetListResponse,
     DatasetPartition,
     DatasetQueryRequest,
     DatasetQueryResponse,
+    DatasetSnapshot,
 )
 from naas_abi.apps.nexus.apps.api.app.services.datasets.datasets__schema import (
     DatasetInfoData,
@@ -57,6 +59,8 @@ def _to_info(value: DatasetInfoData, *, rows: int | None = None) -> DatasetInfo:
         snapshot_id=value.snapshot_id,
         location=value.location,
         rows=rows,
+        updated_at=value.updated_at,
+        size_bytes=value.size_bytes,
     )
 
 
@@ -78,6 +82,11 @@ def _http_error(exc: Exception) -> HTTPException:
         return HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc))
     if isinstance(exc, (DatasetQueryError, InvalidDatasetIdentifierError)):
         return HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
+    if isinstance(exc, NotImplementedError):
+        return HTTPException(
+            status_code=status.HTTP_501_NOT_IMPLEMENTED,
+            detail="Not available for this dataset backend",
+        )
     if isinstance(exc, DatasetQueryTimeoutError):
         return HTTPException(status_code=status.HTTP_504_GATEWAY_TIMEOUT, detail=str(exc))
     return HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(exc))
@@ -135,6 +144,36 @@ async def describe_dataset(
         return _to_info(datasets_service.describe(name, namespace=namespace))
     except Exception as exc:
         raise _http_error(exc) from exc
+
+
+@router.get(
+    "/{namespace}/{name}/history",
+    response_model=DatasetHistoryResponse,
+    dependencies=[guard("GetDataset", id=("namespace", "name"))],
+)
+async def dataset_history(
+    namespace: str,
+    name: str,
+    workspace_id: str = Query(..., min_length=1, max_length=100),
+    current_user: User = Depends(get_current_user_required),
+    datasets_service: DatasetsService = Depends(get_datasets_service),
+):
+    """The snapshots that created or changed the table, oldest first. Pass one's
+    ``snapshot_id`` to preview or query to read the data as it was then."""
+    # As ``describe_dataset``: the namespace's own resource is checked too.
+    await access.require_datasets(
+        "GetDataset", [(namespace, name)], user=current_user, workspace_id=workspace_id
+    )
+    try:
+        snapshots = datasets_service.history(name, namespace=namespace)
+    except Exception as exc:
+        raise _http_error(exc) from exc
+    return DatasetHistoryResponse(
+        snapshots=[
+            DatasetSnapshot(snapshot_id=item.snapshot_id, created_at=item.created_at)
+            for item in snapshots
+        ]
+    )
 
 
 @router.get(

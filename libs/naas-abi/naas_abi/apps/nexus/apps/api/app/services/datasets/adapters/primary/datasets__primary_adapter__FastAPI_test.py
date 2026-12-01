@@ -113,6 +113,7 @@ def test_a_viewer_reads_every_dataset_route(tmp_path, team) -> None:
     assert client.get("/datasets/", params=params).status_code == 200
     assert client.get("/datasets/clockify/hours", params=params).status_code == 200
     assert client.get("/datasets/clockify/hours/preview", params=params).status_code == 200
+    assert client.get("/datasets/clockify/hours/history", params=params).status_code == 200
     assert client.post("/datasets/clockify/query", json=QUERY).json()["rows"][0]["total"] == 2.5
 
 
@@ -124,6 +125,7 @@ def test_a_stranger_reads_nothing(tmp_path, team, user: str) -> None:
     assert client.get("/datasets/", params=params).status_code == 403
     assert client.get("/datasets/clockify/hours", params=params).status_code == 403
     assert client.get("/datasets/clockify/hours/preview", params=params).status_code == 403
+    assert client.get("/datasets/clockify/hours/history", params=params).status_code == 403
     assert client.post("/datasets/clockify/query", json=QUERY).status_code == 403
 
 
@@ -270,3 +272,64 @@ def test_a_failing_count_service_still_lists(tmp_path, team) -> None:
     response = client.get("/datasets/", params={"workspace_id": "ws-1"})
     assert response.status_code == 200
     assert [d["rows"] for d in response.json()["datasets"]] == [None]
+
+
+def test_the_list_carries_updated_at_and_size_bytes(tmp_path, team) -> None:
+    client = _client(tmp_path)
+    params = {"workspace_id": "ws-1"}
+
+    (listed,) = client.get("/datasets/", params=params).json()["datasets"]
+    history = client.get("/datasets/clockify/hours/history", params=params).json()
+
+    assert listed["size_bytes"] == 0  # one row, inlined in the catalog
+    assert listed["updated_at"] == history["snapshots"][-1]["created_at"]
+    assert client.get("/datasets/clockify/hours", params=params).json()["size_bytes"] == 0
+
+
+def test_a_backend_without_stats_answers_the_list_with_nulls(tmp_path, team) -> None:
+    client = _client(tmp_path)
+    service = client.app.dependency_overrides[get_datasets_service]()
+
+    class NoStats:
+        def __getattr__(self, name):
+            return getattr(service._dataset, name)
+
+        def stats(self, *, namespace=None):
+            raise NotImplementedError
+
+        def history(self, name, *, namespace="default"):
+            raise NotImplementedError
+
+    client.app.dependency_overrides[get_datasets_service] = lambda: DatasetsService(
+        NoStats()  # type: ignore[arg-type]
+    )
+    params = {"workspace_id": "ws-1"}
+
+    listed = client.get("/datasets/", params=params)
+    assert listed.status_code == 200
+    (item,) = listed.json()["datasets"]
+    assert (item["name"], item["updated_at"], item["size_bytes"]) == ("hours", None, None)
+    assert client.get("/datasets/clockify/hours/history", params=params).status_code == 501
+
+
+def test_history_lists_snapshots_to_time_travel_to(tmp_path, team) -> None:
+    client = _client(tmp_path)
+    service = client.app.dependency_overrides[get_datasets_service]()
+    service._dataset.write("hours", [{"person": "ann", "hours": 4.0}], namespace="clockify")
+    params = {"workspace_id": "ws-1"}
+
+    snapshots = client.get("/datasets/clockify/hours/history", params=params).json()["snapshots"]
+
+    assert [set(item) for item in snapshots] == [{"snapshot_id", "created_at"}] * 3
+    first_write = snapshots[1]["snapshot_id"]
+    preview = client.get(
+        "/datasets/clockify/hours/preview",
+        params={**params, "snapshot_id": first_write},
+    ).json()
+    assert [row["person"] for row in preview["rows"]] == ["maxime"]
+    queried = client.post(
+        "/datasets/clockify/query",
+        json={**QUERY, "snapshot_id": first_write},
+    ).json()
+    assert queried["rows"][0]["total"] == 2.5
+    assert client.get("/datasets/clockify/missing/history", params=params).status_code == 404

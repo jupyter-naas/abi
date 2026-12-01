@@ -1,9 +1,12 @@
 from __future__ import annotations
 
 import contextvars
+import dataclasses
+import logging
 import re
 from concurrent.futures import ThreadPoolExecutor
 from concurrent.futures import TimeoutError as FuturesTimeout
+from datetime import UTC
 from typing import Any
 
 from naas_abi.apps.nexus.apps.api.app.services.datasets.datasets__schema import (
@@ -13,6 +16,7 @@ from naas_abi.apps.nexus.apps.api.app.services.datasets.datasets__schema import 
     DatasetQueryResultData,
     DatasetQueryTimeoutError,
     DatasetServiceUnavailableError,
+    DatasetSnapshotData,
     InvalidDatasetIdentifierError,
 )
 from naas_abi.apps.nexus.apps.api.app.services.datasets.row_counts import count_rows
@@ -26,12 +30,17 @@ from naas_abi.apps.nexus.apps.api.app.services.datasets.sql_safe import (
     preview_sql,
     wrap_limit,
 )
-from naas_abi_core.services.dataset.DatasetPort import IDENTIFIER_PATTERN, DatasetInfo
+from naas_abi_core.services.dataset.DatasetPort import (
+    IDENTIFIER_PATTERN,
+    DatasetInfo,
+    DatasetStats,
+)
 from naas_abi_core.services.dataset.DatasetService import DatasetService
 
 _IDENTIFIER = re.compile(IDENTIFIER_PATTERN)
 _QUERY_TIMEOUT_SECONDS = 15.0
 _executor = ThreadPoolExecutor(max_workers=4, thread_name_prefix="nexus-datasets")
+logger = logging.getLogger(__name__)
 
 
 class DatasetsService:
@@ -44,7 +53,8 @@ class DatasetsService:
         dataset = self._require_dataset()
         if namespace is not None:
             self._require_identifier("namespace", namespace)
-        return [self._to_info(item) for item in dataset.list(namespace=namespace)]
+        infos = [self._to_info(item) for item in dataset.list(namespace=namespace)]
+        return self._with_stats(infos, namespace=namespace)
 
     def row_counts(self, items: list[DatasetInfoData]) -> dict[tuple[str, str], int]:
         """Rows per ``(namespace, name)``, best effort: one count query per namespace.
@@ -66,7 +76,51 @@ class DatasetsService:
         dataset = self._require_dataset()
         self._require_identifier("name", name)
         self._require_identifier("namespace", namespace)
-        return self._to_info(dataset.describe(name, namespace=namespace))
+        info = self._to_info(dataset.describe(name, namespace=namespace))
+        return self._with_stats([info], namespace=info.namespace)[0]
+
+    def history(self, name: str, *, namespace: str) -> list[DatasetSnapshotData]:
+        """The snapshots that created or changed the table, oldest first: each
+        one a ``snapshot_id`` for ``preview`` and ``query``."""
+        dataset = self._require_dataset()
+        self._require_identifier("name", name)
+        self._require_identifier("namespace", namespace)
+        return [
+            DatasetSnapshotData(
+                snapshot_id=item.snapshot_id, created_at=item.created_at.astimezone(UTC)
+            )
+            for item in dataset.history(name, namespace=namespace)
+        ]
+
+    def _with_stats(
+        self, infos: list[DatasetInfoData], *, namespace: str | None
+    ) -> list[DatasetInfoData]:
+        """``infos`` with their last change and size, best effort: a backend
+        without stats (``NotImplementedError``) or a failure leaves them None
+        and the listing still answers."""
+        if not infos:
+            return infos
+        try:
+            stats: dict[tuple[str, str], DatasetStats] = {
+                (item.namespace, item.name): item
+                for item in self._require_dataset().stats(namespace=namespace)
+            }
+        except NotImplementedError:
+            return infos
+        except Exception as exc:  # noqa: BLE001 - optional figures, never fail the list
+            logger.warning("Dataset stats unavailable: %s", type(exc).__name__)
+            return infos
+        out = []
+        for info in infos:
+            item = stats.get((info.namespace, info.name))
+            if item is not None:
+                info = dataclasses.replace(
+                    info,
+                    updated_at=(item.updated_at.astimezone(UTC) if item.updated_at else None),
+                    size_bytes=item.size_bytes,
+                )
+            out.append(info)
+        return out
 
     def preview(
         self,

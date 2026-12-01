@@ -57,6 +57,8 @@ class IDatasetPort:
     def inlined_row_count(name, *, namespace="default") -> int
     def list_snapshots() -> list[DatasetSnapshotInfo]
     def namespace_version(namespace) -> int | None
+    def history(name, *, namespace="default") -> list[DatasetSnapshotInfo]
+    def stats(*, namespace=None) -> list[DatasetStats]  # name, namespace, updated_at, size_bytes
     def drop(name, *, namespace="default") -> None
 ```
 
@@ -64,6 +66,17 @@ class IDatasetPort:
 process (the NATS client); DuckLake runs to completion and ignores it. `None`
 keeps the adapter's default. `DatasetService` passes it on only when given, so
 an adapter written before the keyword keeps working for other calls.
+
+`history` lists the snapshots that created the table or changed its rows or schema,
+oldest first (each a `snapshot_id` for `query`); `stats` gives every dataset's last
+change (`updated_at`, None once that snapshot expired) and `size_bytes`, in one call
+for a listing. DuckLake reads `ducklake_snapshot_changes` (as `namespace_version`)
+plus the table's `begin_snapshot`, and leaves out file maintenance
+(`MAINTENANCE_CHANGES`: flush, rewrite, merge), so compaction does not make a table
+look fresh. `size_bytes` sums the live data files and the live delete files on live
+data files: rows inlined in the catalog are in no file and not counted (a small table
+can be 0 bytes until flushed), nor are files kept for time travel. ADR
+`docs/adr/20261201_dataset_table_history_and_size.md`.
 
 `DatasetSpec` carries `name`, `namespace`, columns (`string|integer|bigint|double|boolean|date|timestamp|json`), partitions (`column` + `identity|year|month|day`), and `primary_key`. Primary-key columns must exist. DuckLake does not enforce uniqueness; the key only defines `MERGE INTO` matching for upsert, and ordinary appends can create duplicate keys.
 
@@ -256,6 +269,8 @@ in the adapter.
 | `List` | list | each `dataset/<ns>/<name>` | `list` |
 | `ListSnapshots` | list | `catalog/-` | `list_snapshots` |
 | `Describe` | read | `dataset/<ns>/<name>` | `describe` |
+| `History` | read | `dataset/<ns>/<name>` | `history` |
+| `Stats` | list | each `dataset/<ns>/<name>` | `stats` |
 | `NamespaceVersion` | read | `namespace/<ns>` | `namespace_version` |
 | `Query` | read | every `dataset/<ns>/<name>` the SQL references | `query` |
 | `QueryStream` | read | as `Query` | transfer, operation `query` |
@@ -305,7 +320,7 @@ in the adapter.
   spec's validation errors map to `INVALID_ARGUMENT`. Any other `ValueError`
   comes from a backend (DuckDB, pyarrow), may name paths or connection strings,
   and is an internal error: logged, never sent.
-* `list` keeps the datasets the caller may list.
+* `list` keeps the datasets the caller may list; `stats` the ones it may `Stats`.
 
 ## Tests
 

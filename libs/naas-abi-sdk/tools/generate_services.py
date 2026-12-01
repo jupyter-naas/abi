@@ -43,6 +43,7 @@ DOMAINS = {
             "DatasetSpec",
             "DatasetInfo",
             "DatasetSnapshotInfo",
+            "DatasetStats",
             "QueryResult",
         ],
     ),

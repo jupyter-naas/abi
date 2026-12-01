@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Any
 
 from pydantic import BaseModel, Field
@@ -25,6 +26,19 @@ class DatasetInfo(BaseModel):
     location: str
     # In the list only, best effort: None when the count failed (or not asked).
     rows: int | None = None
+    # When the last snapshot that changed the table was committed, and the size of
+    # its live files (rows inlined in the catalog not counted). Null when unknown.
+    updated_at: datetime | None = None
+    size_bytes: int | None = None
+
+
+class DatasetSnapshot(BaseModel):
+    snapshot_id: int
+    created_at: datetime
+
+
+class DatasetHistoryResponse(BaseModel):
+    snapshots: list[DatasetSnapshot]
 
 
 class DatasetListResponse(BaseModel):

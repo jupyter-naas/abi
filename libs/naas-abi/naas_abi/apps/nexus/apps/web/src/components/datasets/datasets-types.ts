@@ -23,8 +23,16 @@ export interface DatasetInfo {
   location: string;
   /** Rows in the table, from the list only, best effort: null or missing when not counted. */
   rows?: number | null;
-  /** Bytes in the table's data files (#1687): null or missing when unknown. */
+  /** Bytes of the table's live files (data + deletes); rows inlined in the catalog are not counted. Null or missing when unknown. */
   size_bytes?: number | null;
+  /** ISO datetime (UTC) of the last snapshot that changed the table: null or missing when unknown. */
+  updated_at?: string | null;
+}
+
+/** One snapshot of `GET /api/datasets/{namespace}/{name}/history`, oldest first. */
+export interface DatasetSnapshot {
+  snapshot_id: number;
+  created_at: string;
 }
 
 export interface DatasetQueryResult {
