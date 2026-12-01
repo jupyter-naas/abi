@@ -1103,7 +1103,7 @@ class RunService:
             return "Its agent session never started."
         try:
             self._check_agent_is_free(
-                await self._runs.of_task(run.task_id),
+                await self._task_runs(run.task_id),
                 run.agent,
                 await self._name_of(run),
             )
@@ -1512,7 +1512,7 @@ class RunService:
         as it is, and how it ended says so."""
         running = [
             r
-            for r in await self._runs.of_task(task_id)
+            for r in await self._task_runs(task_id)
             if r.live
             and r.agent in helpers
             and r.origin is Origin.STARTED
@@ -1557,7 +1557,7 @@ class RunService:
         (see `_stop_once_done`). Agents you linked go on."""
         sessions = [
             r
-            for r in await self._runs.of_task(task_id)
+            for r in await self._task_runs(task_id)
             if r.live and r.origin is Origin.STARTED and which(r)
         ]
         await asyncio.gather(
@@ -2063,6 +2063,14 @@ class RunService:
             for r in await self._runs.of_task(task.id)
             if is_real_run(r, task.stage_ops)
         ]
+
+    async def _task_runs(self, task_id: int) -> list[Run]:
+        """`_sessions_of` for a task read by its id; every run of a task that is gone."""
+        try:
+            task = await self._tasks.task(task_id)
+        except LookupError:
+            return await self._runs.of_task(task_id)
+        return await self._sessions_of(task)
 
     async def _live_in(self, task_id: int, session_id: str) -> Run | None:
         """The task's live run of an agent session."""

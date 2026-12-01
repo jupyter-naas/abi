@@ -660,6 +660,38 @@ async def test_a_run_of_a_move_that_never_saved_is_not_a_session_of_the_task():
     await started(w)  # it does not hold the agent
 
 
+async def test_a_run_of_a_move_that_never_saved_holds_no_resume_and_no_stop():
+    w = await setup(task(stage="in_progress", version=3), stop_wait=5.0)
+    build = await started(w)
+    at_rest(w, build)
+    await w.service.stop(build.id)
+    op = new_op_id()
+    await w.runs.save(
+        Run(
+            op_document_id(12, 3, op, "run"),
+            12,
+            10,
+            Role.BUILDS,
+            AgentPreset("claude"),
+            RunStatus.STARTING,
+            T0,
+            "in_progress",
+            "build",
+            op=op,
+            task_version=3,
+            real=False,
+        )
+    )
+
+    await w.service.resume(build.id)
+    await w.service.settled()
+    at_rest(w, build)
+    await moved(w, "review")  # does not wait on the orphan, which is still starting
+
+    assert (await session(w, build.id)).status is RunStatus.STOPPED
+    assert [sid for sid, _ in w.sessions.resumed] == [build.session_id]
+
+
 async def test_a_build_already_in_progress_is_linked_as_of_its_start():
     w = await setup(task(stage="in_progress"))
 
