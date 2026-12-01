@@ -39,7 +39,7 @@ Each domain is hexagonal:
 | `store/ops.py` | Op ids of the stage-change protocol |
 | `workflows/` | Workflows of a workspace, the seeded Standard workflows, validation |
 | `projects/` | Projects of a workspace, their instructions, branches and forge |
-| `runs/` | The runs models and the run, landing and pull request repositories that the board shares |
+| `runs/` | The stage engine (`domain/service.py`): what starts an agent session at a stage, what it is told (`briefs.py`, `moves.py`, the operation table `operations.py`), and what moves a task on; recipes, the join briefing, and the run, brief, recipe, landing and pull request repositories |
 | `board/` | The board of a workspace: tasks, their history, notes, files and uploads, links across projects, subtasks, the agents' operations, the board's settings |
 | `schedules/` | Schedules of a workspace: a task template, a cron expression in a time zone (read by the standard library), files for each run's task, and the run of each due time |
 | `conftest.py` | Test fixtures: document roots on SQLite and PostgreSQL, object storage on the file system |
@@ -133,6 +133,35 @@ ids count per project.
 - **Sweep rule** of the document adapter: `DocumentScheduleRepository.sweep` (the copy a stopped move left, and bytes
   no schedule names).
 
+## The runs' documents
+
+Runs are read by task or by project: no read takes every run of the platform.
+
+| Collection | Id | What |
+|---|---|---|
+| `runs` | `<run>`, or `<task>:<version>:<op>:run` | One agent session of one agent on a task, for one column. A run that starts with a move of its task holds the move's `op` and the card's `task_version`, and is `real` once the card is saved |
+| `run_briefs` | `<task>:<session>` | The join brief of an agent session you linked by hand, saved by CAS |
+| `project_recipes` | `<project>` | What a project's tasks run for each agent of its workflow, instead of its recipe: one document per project, saved by CAS |
+
+- **The stage engine** (`RunService`) starts, prompts, resumes, cancels and stops agent sessions through the `Runs`
+  port, and follows the board (its listeners) and the agent sessions (`session_changed`, the `RunEvents` port). A
+  run's agent session id is its only link to the agent: the sandbox, its checkout and the agent's events are the
+  `agent_session` service's.
+- **A start from Ready.** You start an agent of the next column while the task waits for you: the board moves the task
+  and calls back between the move's events and its card (`TaskBoard.begin`'s `in_flight`), where the engine writes the
+  run create-only with the move's op. Each attempt of the move writes its own run; the engine marks the last one real
+  and deletes the others. Readers take a run as real only when it is marked real or its `<op>@<task_version>` is in
+  its card's `stage_ops` (`is_real_run`).
+- **Adoption at start** (`RunService.adopt`), project by project: a STARTING run becomes FAILED (a start) or STOPPED (a
+  resume); a run of a move its card names is marked real; one its card can no longer name (an older card version, a
+  task gone) is deleted; one on the card's version is in flight, and is left.
+- **One engine per board.** A task's starts and resumes are decided one at a time within one process (`_task_lock`);
+  runs are saved by CAS. Two processes that run the engine for the same board could both start the same agent: the
+  API's composition runs one.
+- **Briefs name operations, not commands.** Each operation an agent is told to run is a name of `runs/domain/
+  operations.py` (`task.move`, `coordinator.escalate`…), a placeholder until the agent tools over MCP exist. A brief
+  names a secret by its name only: the grant of a secret to one sandbox is the `agent_session` service's.
+
 ## The multi-document write
 
 `WorkStore.write(writes)` is the one function through which every write of more than one document goes. The
@@ -194,8 +223,14 @@ These ports have an in-memory adapter and no ABI binding yet:
 | `workflows.SeedSource` | Workspace settings, with the API |
 | `projects.BranchLister`, `projects.ForgeDetector` | `source_control` adapters |
 | `projects.WorkflowDefaults` | `CatalogWorkflowDefaults` joins it to the workflows catalog; the composition comes with the API |
-| `runs.RunRepository`, `runs.LandingRepository`, `runs.PullRequestRepository` | Their document adapters, with the stage engine and landing |
-| `board.ArchiveRules`, `board.TargetRules`, `board.ColumnSessions`, `board.LandingStatus`, `board.Landings` | Adapters joining the board to the runs: with the stage engine and landing |
+| `runs.LandingRepository`, `runs.PullRequestRepository` | Their document adapters, with landing |
+| `runs.Runs` | The `agent_session` service's client (`InMemoryRuns` for tests) |
+| `runs.RunEvents` (primary: `RunService.session_changed`) | The `agent_session` bus topic, with the API |
+| `runs.OfferedModels` | The offered models of the workspace (the offer readers) |
+| `runs.SecretSource` | The secret service: the names of a project's secrets |
+| `runs.TaskSource`, `runs.ProjectSource`, `runs.WorkflowSource` | Already joined (`BoardTasks`, `CatalogProjects`, `CatalogRunWorkflows`); composed with the API |
+| `board.ColumnSessions`, `board.TargetRules` | Already joined to the runs (`RunsColumnSessions`, `RunsTargetRules`); composed with the API |
+| `board.ArchiveRules`, `board.LandingStatus`, `board.Landings` | Adapters joining the board to landing: with landing |
 | `board.Retargets` | What holds a task's repository (`source_control`) |
 | `board.ProjectSecrets`, `board.TaskSecrets` | The secret service and the grants of secrets to sandboxes |
 | `board.TaskProposals` | The coordinators |
