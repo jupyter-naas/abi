@@ -21,6 +21,8 @@ import type { DatasetInfo } from '@/components/datasets/datasets-types';
 import { useHistoryTab } from '@/components/datasets/dataset-history';
 import { useFreshnessBadges } from '@/components/datasets/use-freshness-badges';
 import { useNamespaceJobs } from '@/components/datasets/use-namespace-jobs';
+import { useLineageTab } from '@/components/datasets/dataset-lineage';
+import { useModuleBadges } from '@/components/datasets/dataset-module-badge';
 import type { JobsApi } from '@/app/settings/system/orchestrations/jobs-api';
 import { SystemFrame, SystemRefresh } from '../../system-frame';
 import { ROOT_CRUMB, encodeLocation } from '../data-model';
@@ -55,12 +57,14 @@ export function PlatformDatasetTable({
   const api = useMemo(() => injected ?? createPlatformDatasetsApi(), [injected]);
   // History, as in a workspace; the resources API has none (501), so no tab here.
   const history = useHistoryTab(api, namespace, table);
+  const namespaceJobs = useNamespaceJobs({ scope: 'platform', api: jobsApi });
+  const { lineageFor } = namespaceJobs;
+  const lineage = useLineageTab(namespaceJobs, namespace, { scope: 'platform' });
   const tabs = useMemo(
-    () => [...(history.tab ? [history.tab] : []), ...(extraTabs ?? [])],
-    [history.tab, extraTabs],
+    () => [...(history.tab ? [history.tab] : []), lineage, ...(extraTabs ?? [])],
+    [history.tab, lineage, extraTabs],
   );
   const stats = useMemo(() => (history.updatedAt ? { updatedAt: history.updatedAt } : undefined), [history.updatedAt]);
-  const { lineageFor } = useNamespaceJobs({ scope: 'platform', api: jobsApi });
   const router = useRouter();
   const pathname = usePathname();
   const [reloads, setReloads] = useState(0);
@@ -102,7 +106,8 @@ export function PlatformDatasetsDashboard({ api: injected, jobsApi }: { api?: Da
   const api = useMemo(() => injected ?? createPlatformDatasetsApi(), [injected]);
   // The platform's jobs, read once for the page: Fresh / Stale badges.
   const { lineageFor } = useNamespaceJobs({ scope: 'platform', api: jobsApi });
-  const { namespaceBadges, tableBadges } = useFreshnessBadges(lineageFor);
+  const { namespaceBadges: freshnessBadges, tableBadges } = useFreshnessBadges(lineageFor);
+  const namespaceBadges = useModuleBadges(freshnessBadges, lineageFor, { scope: 'platform' });
   const router = useRouter();
   const pathname = usePathname();
   const params = useSearchParams();

@@ -164,3 +164,47 @@ export function namespaceLineage(
     intervalsMs: scheduleIntervals(own, now),
   };
 }
+
+/** Where a module's jobs open in Orchestrations: the Jobs view filtered on it (`?module=`). */
+export function orchestrationsModuleHref(scope: DatasetsScope, workspaceId: string | null | undefined, moduleId: string): string {
+  const query = new URLSearchParams({ view: 'jobs', module: moduleId }).toString();
+  const base =
+    scope === 'workspace' && workspaceId
+      ? `/workspace/${encodeURIComponent(workspaceId)}/orchestrations`
+      : systemViewPath('orchestrations');
+  return `${base}?${query}`;
+}
+
+/**
+ * A module id as people read it: a remote module's `m_<slug>_<digest>` reads `<slug>` (the
+ * whole id in its tooltip, `full`); any other id reads as it is (`full` null).
+ */
+export function readableModule(moduleId: string): { label: string; full: string | null } {
+  const remote = REMOTE.exec(moduleId);
+  if (remote && remote[1]) return { label: remote[1], full: moduleId };
+  return { label: moduleId, full: null };
+}
+
+const SCHEDULED_KINDS = ['cron', 'every'];
+
+/** A job that runs on a schedule (a cron or every trigger). */
+export function isScheduledJob(job: Pick<DatasetJob, 'triggers'>): boolean {
+  return job.triggers.some((trigger) => SCHEDULED_KINDS.includes(trigger.kind));
+}
+
+/** How a job starts, in one line: its triggers' summaries ("Every 1 hour · …"), "Manual" without one. */
+export function triggersSummary(job: Pick<DatasetJob, 'triggers'>): string {
+  const summaries = job.triggers.map((trigger) => trigger.summary || trigger.spec || trigger.kind).filter(Boolean);
+  return summaries.length > 0 ? summaries.join(' · ') : 'Manual';
+}
+
+/** When a job runs next (the soonest of its triggers), null when paused or unknown. */
+export function jobNextAt(job: Pick<DatasetJob, 'triggers' | 'paused'>): string | null {
+  if (job.paused) return null;
+  let soonest: { iso: string; at: number } | null = null;
+  for (const trigger of job.triggers) {
+    const at = trigger.nextAt ? Date.parse(trigger.nextAt) : NaN;
+    if (!Number.isNaN(at) && (!soonest || at < soonest.at)) soonest = { iso: trigger.nextAt!, at };
+  }
+  return soonest?.iso ?? null;
+}

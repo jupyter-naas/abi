@@ -13,6 +13,7 @@ import { Header } from '@/components/shell/header';
 import { DatasetsDashboard } from '@/components/datasets/datasets-dashboard';
 import { useFreshnessBadges } from '@/components/datasets/use-freshness-badges';
 import { useNamespaceJobs } from '@/components/datasets/use-namespace-jobs';
+import { useModuleBadges } from '@/components/datasets/dataset-module-badge';
 import { DatasetsMenuBar } from './components/datasets-menu-bar';
 import { DatasetsDropZone } from './components/datasets-drop-zone';
 import { useIsMobile } from '@/hooks/use-is-mobile';
@@ -41,7 +42,8 @@ export default function DatasetsCatalog() {
   const { namespace } = parseDatasetsRoute(usePathname());
   // The jobs behind the namespaces, read once for the page: Fresh / Stale badges.
   const { lineageFor } = useNamespaceJobs({ scope: 'workspace', workspaceId: currentWorkspaceId });
-  const { namespaceBadges, tableBadges } = useFreshnessBadges(lineageFor);
+  const { namespaceBadges: freshnessBadges, tableBadges } = useFreshnessBadges(lineageFor);
+  const namespaceBadges = useModuleBadges(freshnessBadges, lineageFor, { scope: 'workspace', workspaceId: currentWorkspaceId });
 
   if (isMobile) return null;
 
