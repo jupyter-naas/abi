@@ -606,8 +606,11 @@ class IDocumentOutbox(Protocol):
     owns the storage implements it (not a remote client). It is not part of
     the module-facing port, and the outbox is not a collection."""
 
-    def outbox_partitions(self, limit: int) -> list[tuple[str, str]]:
-        """At most ``limit`` (namespace, partition) pairs holding events."""
+    def outbox_partitions(
+        self, limit: int, after: tuple[str, str] | None = None
+    ) -> list[tuple[str, str]]:
+        """At most ``limit`` (namespace, partition) pairs holding events, in
+        order, after the pair ``after`` (a page by key)."""
         ...
 
     def outbox_events(
@@ -624,4 +627,8 @@ class IDocumentOutbox(Protocol):
 
     def add_outbox_listener(self, callback: Callable[[], None]) -> None:
         """Call ``callback`` after each batch with events commits here."""
+        ...
+
+    def remove_outbox_listener(self, callback: Callable[[], None]) -> None:
+        """Stop calling ``callback``; no error when it is not registered."""
         ...

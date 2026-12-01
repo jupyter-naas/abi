@@ -36,9 +36,16 @@ from naas_abi_core.services.document.DocumentPort import (
 LEASE_NAMESPACE = "naas_abi_core.services.document"
 LEASE_COLLECTION = "outbox_relay"
 LEASE_ID = "lease"
-# Partitions read per pass, and events read per partition per pass.
+# Partitions read per page (a pass reads every page), and events read per
+# partition per pass.
 PARTITIONS_PER_PASS = 1000
 EVENTS_PER_READ = 100
+
+
+def lease_seconds_for(poll_interval: float) -> float:
+    """A lease long enough for its relay to renew it between two polls:
+    10 seconds, or three poll intervals when they are longer."""
+    return max(10.0, 3 * poll_interval)
 
 
 class OutboxBus(Protocol):
@@ -56,10 +63,12 @@ class DocumentOutboxRelay:
         bus: OutboxBus,
         *,
         poll_interval: float = 1.0,
-        lease_seconds: float = 10.0,
+        lease_seconds: float | None = None,
         max_backoff: float = 30.0,
         owner: str | None = None,
     ) -> None:
+        if lease_seconds is None:
+            lease_seconds = lease_seconds_for(poll_interval)
         if poll_interval <= 0 or lease_seconds <= 2 * poll_interval:
             raise ValueError(
                 "poll_interval must be positive and lease_seconds more than twice it"
@@ -97,14 +106,22 @@ class DocumentOutboxRelay:
         self._thread.start()
 
     def stop(self, timeout: float = 5.0) -> None:
-        """Stop the thread, then give the lease up so another relay takes over
-        at once."""
+        """Stop the thread. The thread gives the lease up on its way out, so
+        another relay takes over at once; a thread still in a send after
+        ``timeout`` keeps the lease, which then expires, and never overlaps
+        with the next relay."""
         thread, self._thread = self._thread, None
         self._stopping.set()
         self._wake.set()
-        if thread is not None:
-            thread.join(timeout)
-        self._release()
+        self._outbox.remove_outbox_listener(self.wake)
+        if thread is None:
+            self._release()
+            return
+        thread.join(timeout)
+        if thread.is_alive():
+            logger.warning(
+                "Document outbox relay: still sending at stop; its lease will expire"
+            )
 
     def wake(self) -> None:
         """A local batch with events committed: send them now."""
@@ -115,43 +132,55 @@ class DocumentOutboxRelay:
         return self._lease_version is not None and time.monotonic() < self._lease_until
 
     def _run(self) -> None:
-        while not self._stopping.is_set():
-            self._wake.clear()
-            try:
-                more = self.run_once()
-            except Exception as exc:  # noqa: BLE001 - the relay keeps running
-                logger.warning(f"Document outbox relay pass failed: {exc!r}")
-                more = False
-            if not more:
-                self._wake.wait(self._poll_interval)
+        try:
+            while not self._stopping.is_set():
+                self._wake.clear()
+                try:
+                    more = self.run_once()
+                except Exception as exc:  # noqa: BLE001 - the relay keeps running
+                    logger.warning(f"Document outbox relay pass failed: {exc!r}")
+                    more = False
+                if not more:
+                    self._wake.wait(self._poll_interval)
+        finally:
+            # Only once no send of this relay can still happen.
+            self._release()
 
     # --- one pass ----------------------------------------------------------
 
     def run_once(self) -> bool:
         """Send what the outbox holds, if this relay holds the lease. True
         when a partition still has events (read again at once)."""
-        partitions = self._outbox.outbox_partitions(PARTITIONS_PER_PASS)
-        # An empty outbox needs no lease: an idle engine writes nothing.
-        if not partitions or not self._renew():
-            return False
         more = False
-        now = time.monotonic()
-        for namespace, partition in partitions:
-            if self._stopping.is_set() or not self._renew():
-                return False
-            key = (namespace, partition)
-            retry_at, _ = self._backoff.get(key, (0.0, 0.0))
-            if retry_at > now:
-                continue
-            more |= self._send_partition(namespace, partition)
-        return more
+        after: tuple[str, str] | None = None
+        while True:
+            # Pages by key: partitions in backoff never hide the others.
+            partitions = self._outbox.outbox_partitions(PARTITIONS_PER_PASS, after)
+            # An empty outbox needs no lease: an idle engine writes nothing.
+            if not partitions or not self._renew():
+                return more
+            now = time.monotonic()
+            for namespace, partition in partitions:
+                if self._stopping.is_set() or not self._renew():
+                    return False
+                retry_at, _ = self._backoff.get((namespace, partition), (0.0, 0.0))
+                if retry_at > now:
+                    continue
+                more |= self._send_partition(namespace, partition)
+            if len(partitions) < PARTITIONS_PER_PASS:
+                return more
+            after = partitions[-1]
 
     def _send_partition(self, namespace: str, partition: str) -> bool:
-        events = self._outbox.outbox_events(namespace, partition, EVENTS_PER_READ)
+        """Send a partition's oldest events in order, then delete them. Any
+        failure (read, send or delete) puts this partition in backoff; the
+        other partitions go on."""
         sent: int | None = None
+        full = False
         try:
+            events = self._outbox.outbox_events(namespace, partition, EVENTS_PER_READ)
             for event in events:
-                if not self.holds_lease:
+                if not self.holds_lease or self._stopping.is_set():
                     break
                 topic, routing_key = outbox_route(namespace, partition, event.delivery)
                 send = (
@@ -161,22 +190,27 @@ class DocumentOutboxRelay:
                 )
                 send(topic, routing_key, event.envelope())
                 sent = event.seq
+            full = len(events) == EVENTS_PER_READ and sent == events[-1].seq
         except Exception as exc:  # noqa: BLE001 - this partition waits, the others go on
-            _, delay = self._backoff.get((namespace, partition), (0.0, 0.0))
-            delay = min(self._max_backoff, max(self._poll_interval, delay * 2))
-            self._backoff[(namespace, partition)] = (time.monotonic() + delay, delay)
-            logger.warning(
-                f"Document outbox relay: send failed for a partition of {namespace!r}, "
-                f"retry in {delay:g}s: {exc!r}"
-            )
+            self._fail(namespace, partition, "send", exc)
         else:
             self._backoff.pop((namespace, partition), None)
-        if sent is not None:
+        if sent is None:
+            return False
+        try:
             self._outbox.delete_outbox_events(namespace, partition, sent)
-        return (
-            sent is not None
-            and len(events) == EVENTS_PER_READ
-            and sent == events[-1].seq
+        except Exception as exc:  # noqa: BLE001 - sent again later: at least once
+            self._fail(namespace, partition, "delete", exc)
+            return False
+        return full
+
+    def _fail(self, namespace: str, partition: str, step: str, exc: Exception) -> None:
+        _, delay = self._backoff.get((namespace, partition), (0.0, 0.0))
+        delay = min(self._max_backoff, max(self._poll_interval, delay * 2))
+        self._backoff[(namespace, partition)] = (time.monotonic() + delay, delay)
+        logger.warning(
+            f"Document outbox relay: {step} failed for a partition of {namespace!r}, "
+            f"retry in {delay:g}s: {exc!r}"
         )
 
     # --- lease -------------------------------------------------------------

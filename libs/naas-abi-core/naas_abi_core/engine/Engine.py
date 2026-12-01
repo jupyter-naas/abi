@@ -687,17 +687,20 @@ class Engine(IEngine):
             return
         from naas_abi_core.services.document.DocumentOutboxRelay import (
             DocumentOutboxRelay,
+            lease_seconds_for,
         )
         from naas_abi_core.services.document.DocumentPort import IDocumentOutbox
 
         adapter = self.__services.document.adapter
         if not isinstance(adapter, IDocumentOutbox):
             return
+        poll_interval = self.__configuration.services.document.outbox_poll_interval
         relay = DocumentOutboxRelay(
             adapter,
             adapter,
             self.__services.bus,
-            poll_interval=self.__configuration.services.document.outbox_poll_interval,
+            poll_interval=poll_interval,
+            lease_seconds=lease_seconds_for(poll_interval),
         )
         relay.start()
         self.__outbox_relay = relay

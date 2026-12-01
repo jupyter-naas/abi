@@ -9,6 +9,7 @@ import threading
 import time
 from collections.abc import Callable, Iterator
 from contextlib import ExitStack
+from datetime import UTC, datetime
 from uuid import uuid4
 
 import pytest
@@ -222,8 +223,8 @@ def test_events_are_sent_in_order_per_partition(storage, documents, bus, subscri
     }
 
 
-class CrashBeforeDelete(Exception):
-    pass
+class CrashBeforeDelete(BaseException):
+    """The process dies: not an error the relay handles."""
 
 
 def test_a_crash_between_a_send_and_its_delete_sends_the_event_again(
@@ -306,3 +307,122 @@ def test_a_failed_send_keeps_the_order_and_is_tried_again(documents, bus, subscr
     events = subscribed.wait(4)
     assert [e.type for e in events] == ["b0", "a0", "a1", "a2"]
     assert subscribed.by_partition()["a"] == [1, 2, 3]
+
+
+class FailingOutbox:
+    """The adapter's outbox, with the reads or deletes of some partitions failing."""
+
+    def __init__(self, outbox, *, read=(), delete=()) -> None:
+        self.outbox, self.read, self.delete = outbox, set(read), set(delete)
+
+    def __getattr__(self, name):
+        return getattr(self.outbox, name)
+
+    def outbox_events(self, namespace, partition, limit):
+        if partition in self.read:
+            raise ValueError("a row that does not decode")
+        return self.outbox.outbox_events(namespace, partition, limit)
+
+    def delete_outbox_events(self, namespace, partition, through_seq):
+        if partition in self.delete:
+            raise ConnectionError("storage unavailable")
+        self.outbox.delete_outbox_events(namespace, partition, through_seq)
+
+
+def test_a_partition_whose_read_or_delete_fails_waits_while_the_others_go_on(
+    documents, bus, subscribed
+):
+    failing = FailingOutbox(documents, read={"a"}, delete={"b"})
+    relay = DocumentOutboxRelay(failing, documents, bus, poll_interval=0.1)
+    for partition in ("a", "b", "c"):
+        write(documents, partition, f"{partition}0", Event(partition))
+    relay.run_once()
+    assert sorted(e.type for e in subscribed.wait(2)) == ["b", "c"]
+    # a was not read and b not deleted: both wait, with their events kept.
+    assert set(relay._backoff) == {("module", "a"), ("module", "b")}
+    assert [e.seq for e in documents.outbox_events("module", "a", 10)] == [1]
+    assert [e.seq for e in documents.outbox_events("module", "b", 10)] == [1]
+    assert documents.outbox_events("module", "c", 10) == []
+    failing.read.clear()
+    failing.delete.clear()
+    time.sleep(0.15)
+    relay.run_once()
+    events = subscribed.wait(4)
+    # b is sent again (at least once), a for the first time.
+    assert sorted((e.partition, e.seq) for e in events) == [
+        ("a", 1),
+        ("b", 1),
+        ("b", 1),
+        ("c", 1),
+    ]
+    assert relay._backoff == {}
+
+
+def test_partitions_in_backoff_never_hide_the_others(
+    documents, bus, subscribed, monkeypatch
+):
+    from naas_abi_core.services.document import DocumentOutboxRelay as module
+
+    monkeypatch.setattr(module, "PARTITIONS_PER_PASS", 2)
+    failing = FailingOutbox(documents, read={"a", "b", "c"})
+    relay = DocumentOutboxRelay(failing, documents, bus, poll_interval=5.0)
+    for partition in ("a", "b", "c", "z"):
+        write(documents, partition, f"{partition}0", Event(partition))
+    relay.run_once()
+    write(documents, "z", "z1", Event("z"))
+    relay.run_once()  # a, b and c are in backoff: they fill the first page
+    assert [(e.partition, e.seq) for e in subscribed.wait(2)] == [("z", 1), ("z", 2)]
+
+
+class BlockingBus:
+    """A bus whose sends wait until ``release`` is set."""
+
+    def __init__(self, bus) -> None:
+        self.bus = bus
+        self.sending = threading.Event()
+        self.release = threading.Event()
+
+    def publish(self, topic, routing_key, payload):
+        self.sending.set()
+        self.release.wait(10)
+        self.bus.publish(topic, routing_key, payload)
+
+    def enqueue(self, topic, routing_key, payload):
+        self.bus.enqueue(topic, routing_key, payload)
+
+
+def test_stop_keeps_the_lease_while_a_send_still_runs(
+    storage, documents, bus, subscribed
+):
+    blocking = BlockingBus(bus)
+    first = DocumentOutboxRelay(documents, documents, blocking, owner="first")
+    other = storage()
+    second = DocumentOutboxRelay(other, other, bus, owner="second")
+    first.start()
+    write(documents, "a", "t1", Event("e1"), Event("e2"))
+    assert blocking.sending.wait(5)
+    first.stop(timeout=0.2)  # the send is still blocked
+    lease = documents.get(LEASE_NAMESPACE, LEASE_COLLECTION, LEASE_ID)
+    assert lease.data["owner"] == "first"
+    assert second.run_once() is False and not second.holds_lease
+    blocking.release.set()  # the send ends; the thread stops and gives the lease up
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline:
+        lease = documents.get(LEASE_NAMESPACE, LEASE_COLLECTION, LEASE_ID)
+        if lease.data["expires_at"] <= datetime.now(UTC):
+            break
+        time.sleep(0.02)
+    second.run_once()
+    assert second.holds_lease
+    events = subscribed.wait(2)
+    # e1 once (the stopping relay sent it, then deleted it), then e2.
+    assert [(e.type, e.seq) for e in events] == [("e1", 1), ("e2", 2)]
+
+
+def test_a_stopped_relay_leaves_no_listener(documents, bus):
+    for _ in range(2):
+        relay = DocumentOutboxRelay(documents, documents, bus)
+        relay.start()
+        assert documents._outbox_listeners == [relay.wake]
+        relay.stop()
+        assert documents._outbox_listeners == []

@@ -752,6 +752,10 @@ class DocumentSQL(ABC):
     def add_outbox_listener(self, callback: Callable[[], None]) -> None:
         self._outbox_listeners.append(callback)
 
+    def remove_outbox_listener(self, callback: Callable[[], None]) -> None:
+        if callback in self._outbox_listeners:
+            self._outbox_listeners.remove(callback)
+
     def notify_outbox(self) -> None:
         for callback in list(self._outbox_listeners):
             try:
@@ -759,13 +763,21 @@ class DocumentSQL(ABC):
             except Exception as exc:  # noqa: BLE001 - a listener never fails a committed batch
                 logger.warning(f"Document outbox listener failed: {exc!r}")
 
-    def outbox_partitions(self, limit: int) -> list[tuple[str, str]]:
+    def outbox_partitions(
+        self, limit: int, after: tuple[str, str] | None = None
+    ) -> list[tuple[str, str]]:
+        condition = ""
+        params: list[Any] = []
+        if after is not None:
+            condition = f" WHERE (namespace, partition) > ({self.p}, {self.p})"
+            params.extend(after)
+        params.append(limit)
         with self.transaction() as connection:
             return [
                 (row[0], row[1])
                 for row in connection.execute(
-                    f"SELECT DISTINCT namespace, partition FROM {self.outbox_table} ORDER BY namespace, partition LIMIT {self.p}",  # nosec B608
-                    (limit,),
+                    f"SELECT DISTINCT namespace, partition FROM {self.outbox_table}{condition} ORDER BY namespace, partition LIMIT {self.p}",  # nosec B608
+                    params,
                 ).fetchall()
             ]
 

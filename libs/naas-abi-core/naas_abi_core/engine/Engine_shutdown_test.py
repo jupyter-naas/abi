@@ -152,7 +152,7 @@ def test_shutdown_stops_module_jobs_before_the_nats_primaries(monkeypatch):
     assert order == ["stop_jobs", "stop_primary"]
 
 
-def _engine_with_document_services(adapter, bus) -> Engine:
+def _engine_with_document_services(adapter, bus, poll_interval=0.1) -> Engine:
     engine = _bare_engine([])
     services = MagicMock()
     services.document_available.return_value = True
@@ -161,7 +161,7 @@ def _engine_with_document_services(adapter, bus) -> Engine:
     services.bus = bus
     engine._Engine__services = services  # type: ignore[attr-defined]
     configuration = MagicMock()
-    configuration.services.document.outbox_poll_interval = 0.1
+    configuration.services.document.outbox_poll_interval = poll_interval
     engine._Engine__configuration = configuration  # type: ignore[attr-defined]
     return engine
 
@@ -211,3 +211,22 @@ def test_a_client_engine_runs_no_outbox_relay():
     engine = _engine_with_document_services(remote, MagicMock())
     engine._Engine__start_outbox_relay()  # type: ignore[attr-defined]
     assert engine._Engine__outbox_relay is None  # type: ignore[attr-defined]
+
+
+def test_a_long_outbox_poll_interval_gets_a_lease_long_enough(tmp_path):
+    """Every poll interval the configuration accepts (up to 60 s) starts the
+    relay: its lease is 10 s, or three poll intervals when longer."""
+    from naas_abi_core.services.document.adapters.secondary.DocumentSecondaryAdapterSQLite import (
+        DocumentSecondaryAdapterSQLite,
+    )
+
+    adapter = DocumentSecondaryAdapterSQLite(str(tmp_path / "documents.sqlite"))
+    try:
+        for poll_interval, lease in ((1.0, 10.0), (5.0, 15.0), (60.0, 180.0)):
+            engine = _engine_with_document_services(adapter, MagicMock(), poll_interval)
+            engine._Engine__start_outbox_relay()  # type: ignore[attr-defined]
+            relay = engine._Engine__outbox_relay  # type: ignore[attr-defined]
+            assert relay._lease_seconds == lease
+            engine.shutdown()
+    finally:
+        adapter.close()
