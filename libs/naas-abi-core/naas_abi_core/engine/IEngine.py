@@ -3,9 +3,6 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
 from naas_abi_core.services.activity_log.ActivityLogService import ActivityLogService
-from naas_abi_core.services.agent_session.AgentSessionService import (
-    AgentSessionService,
-)
 from naas_abi_core.services.bus.BusService import BusService
 from naas_abi_core.services.cache.CacheService import CacheService
 from naas_abi_core.services.coding_environment.CodingEnvironmentService import (
@@ -33,6 +30,11 @@ from naas_abi_core.services.vector_store.VectorStoreService import VectorStoreSe
 
 if TYPE_CHECKING:
     from naas_abi_core.module.Module import BaseModule
+
+    # Imported for its type only: the ACP library loads when the service does.
+    from naas_abi_core.services.agent_session.AgentSessionService import (
+        AgentSessionService,
+    )
 
 
 @runtime_checkable

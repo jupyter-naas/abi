@@ -22,7 +22,7 @@ services:
 
 from __future__ import annotations
 
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 from naas_abi_core.engine.engine_configuration.EngineConfiguration_GenericLoader import (
     GenericLoader,
@@ -31,10 +31,13 @@ from naas_abi_core.services.agent_session.AgentSessionPorts import (
     AgentTransport,
     Profile,
 )
-from naas_abi_core.services.agent_session.AgentSessionService import (
-    AgentSessionService,
-)
 from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+if TYPE_CHECKING:
+    # The ACP library loads only when the service is configured.
+    from naas_abi_core.services.agent_session.AgentSessionService import (
+        AgentSessionService,
+    )
 
 
 class AgentTransportLocalProcessConfiguration(BaseModel):
@@ -165,6 +168,9 @@ class AgentSessionServiceConfiguration(BaseModel):
         )
         from naas_abi_core.services.agent_session.AgentSessionRunner import (
             RunnerSettings,
+        )
+        from naas_abi_core.services.agent_session.AgentSessionService import (
+            AgentSessionService,
         )
 
         return AgentSessionService(
