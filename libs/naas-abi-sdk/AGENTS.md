@@ -277,6 +277,15 @@ seal is checked by asking the engine, `broker_control.py`).
   token of the audience `abi:nats` (ten minutes at most, exchanged again at half its
   life; an expired token is kept while the engine cannot be reached). Every call
   carries it in `Nats-Auth-Token`.
+- **Over a WebSocket (enrolled machines).** A machine outside the host logs in with the
+  key of its `machine/<name>` account at `ABI_NATS_URL=wss://<api host>/nats`: the
+  deployment's TLS edge sends `/nats` to the broker's WebSocket listener, which admits
+  machine keys only. `ws://` and `wss://` need the extra `naas-abi-sdk[websocket]`
+  (nats-py's aiohttp transport); `Transport` checks it when it is made
+  (`check_websocket_support`) and names the extra. `tls=<ssl.SSLContext>` in the
+  connection options verifies the server with a private CA; else the system's CAs
+  (`SSL_CERT_FILE`). After a refused login a caller closes its nats-py client
+  (`Transport.connect` does), or aiohttp warns "Unclosed client session".
 - **Host tokens.** A call to a module host (subjects `abi.agent.<project>.<sa>...`
   and `abi.mod.<project>.<sa>...`, `transport.host_recipient`) never carries the
   module's `abi:nats` token: the host reads every token it serves and `api`'s would
