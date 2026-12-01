@@ -2784,3 +2784,376 @@ async def test_a_subtask_s_builder_knows_its_family():
 
     brief = brief_of(w, run)
     assert "Part 14" in brief and "Fix the login redirect" in brief
+
+
+# A split task and its family
+
+
+def big_job(parent_stage="ready", a_stage="ready", b_stage="ready", **parent):
+    return (
+        task(
+            id=31,
+            title="Big job",
+            description="The whole job.",
+            stage=parent_stage,
+            subtasks=(32, 33),
+            **parent,
+        ),
+        task(
+            id=32,
+            title="Board model",
+            description="Fields.",
+            stage=a_stage,
+            parent_id=31,
+        ),
+        task(
+            id=33,
+            title="Conductor",
+            description="Starts subtasks.",
+            stage=b_stage,
+            parent_id=31,
+            after=(32,),
+        ),
+    )
+
+
+async def landed(w, task_id, onto="0f1e2d3c4b5a6978", commit="1a2b3c4d5e6f7081"):
+    """Built on its branch and landed: what the conductor and landing leave behind."""
+    branch = f"work/{task_id}-x"
+    await w.runs.save(
+        dataclasses.replace(
+            stored(
+                f"b{task_id}",
+                task_id,
+                "build",
+                RunStatus.STOPPED,
+                session_id=f"s-{task_id}",
+            ),
+            branch=branch,
+            base="main",
+        )
+    )
+    await w.landings.save(
+        TaskLanding(
+            task_id,
+            LandingStatus.LANDED,
+            branch,
+            T0,
+            "main",
+            commit,
+            onto=onto,
+            ended_at=T0,
+        )
+    )
+    w.tasks.put_in("done", task_id)
+
+
+async def test_a_parent_whose_subtasks_all_landed_gets_no_builder_on_the_go_but_one_when_sent_back():
+    w = await setup(*big_job())
+    await landed(w, 32)
+    await landed(w, 33)
+
+    await moved(
+        w, "in_progress", task_id=31
+    )  # the conductor sends it to its final review instead
+    assert w.sessions.started == []
+
+    w.tasks.put_in("review", 31)
+    await moved(w, "in_progress", task_id=31)  # its reviewer sent it back
+
+    [spec] = w.sessions.started
+    assert (spec.phase, spec.branch) == (Phase.BUILD, "work/31-big-job")
+    assert (
+        "#31 was split into subtasks, which landed on main before this build"
+        in spec.brief
+    )
+    assert "- #32 Board model: `0f1e2d3c4b5a..1a2b3c4d5e6f`" in spec.brief
+
+
+async def test_a_subtask_builds_on_its_own_branch_knowing_its_family():
+    w = await setup(*big_job(parent_stage="in_progress"))
+    await landed(w, 32)
+
+    await moved(w, "in_progress", task_id=33)
+
+    [spec] = w.sessions.started
+    assert (spec.task_id, spec.branch) == (33, "work/33-conductor")
+    assert (
+        'one subtask of #31 "Big job"' in spec.brief
+        and "> The whole job." in spec.brief
+    )
+    assert "- #32 Board model landed as 0f1e2d3c4b5a..1a2b3c4d5e6f" in spec.brief
+    assert "- #33 Conductor (this task): In progress, after #32" in spec.brief
+
+
+async def test_the_parent_s_final_review_reads_every_range_before_family_branches():
+    w = await setup(*big_job(parent_stage="in_progress", base="main"))
+    await landed(w, 32)
+    await landed(w, 33, onto="aaaabbbbcccc", commit="ddddeeeeffff")
+
+    await moved(w, "review", task_id=31)
+
+    [spec] = w.sessions.started
+    assert (spec.phase, spec.branch) == (Phase.REVIEW, None)
+    assert spec.brief.startswith(
+        'You\'re reviewing task #31 "Big job" for acme / web as a whole'
+    )
+    assert "- #33 Conductor: `aaaabbbbcccc..ddddeeeeffff`" in spec.brief
+
+    at_rest(w, phase_of(w, "review"))
+    await moved(w, "security", task_id=31)
+    last = w.sessions.started[-1].brief
+    assert "`task.approve`" in last and "as a whole" in last
+
+
+async def test_the_parent_s_review_after_its_own_build_reads_its_diff_and_its_subtasks():
+    w = await setup(*big_job(parent_stage="review"))
+    await landed(w, 32)
+    await landed(w, 33)
+    await moved(w, "in_progress", task_id=31)
+    at_rest(w, *[r for r in await w.runs.of_task(31) if r.live])
+
+    await moved(w, "review", task_id=31)
+
+    spec = w.sessions.started[-1]
+    assert spec.phase is Phase.REVIEW and spec.branch == "work/31-big-job"
+    assert "#31 was split into subtasks" in spec.brief
+
+
+async def test_a_subtask_s_reviewer_knows_its_family():
+    w = await setup(*big_job(parent_stage="in_progress", b_stage="in_progress"))
+    await landed(w, 32)
+    await moved(w, "in_progress", task_id=33)
+    at_rest(w, *[r for r in await w.runs.of_task(33) if r.live])
+
+    await moved(w, "review", task_id=33)
+
+    assert 'one subtask of #31 "Big job"' in w.sessions.started[-1].brief
+
+
+async def test_the_parent_s_review_after_its_own_build_is_a_fresh_reviewer_not_the_final_one_resumed():
+    """The final review read the subtasks' ranges on the base; resumed after the parent's own build, it would read
+    none of the builder's work."""
+    w = await setup(*big_job(parent_stage="in_progress", base="main"))
+    await landed(w, 32)
+    await landed(w, 33)
+    await moved(w, "review", task_id=31)
+    final = phase_of(w, "review")
+    at_rest(w, final)
+    await moved(w, "in_progress", task_id=31)  # sent back with findings
+    build = next(r for r in await w.runs.of_task(31) if r.agent == "build")
+    at_rest(w, build)
+
+    await moved(w, "review", task_id=31)
+
+    assert [sid for sid, _ in w.sessions.resumed] == []
+    spec = w.sessions.started[-1]
+    assert (spec.phase, spec.branch) == (Phase.REVIEW, "work/31-big-job")
+
+
+async def test_a_reviewer_still_resumes_on_the_same_branch():
+    w = await setup(task(stage="ready"))
+    await built(w)
+    await moved(w, "review")
+    review = phase_of(w, "review")
+    at_rest(w, review)
+    await moved(w, "in_progress")
+    at_rest(w, *[r for r in await w.runs.of_task(12) if r.live])
+
+    await moved(w, "review")
+
+    assert w.sessions.resumed[-1][0] == review.session_id
+
+
+async def test_a_final_reviewer_resumed_on_the_parent_reads_the_subtasks_ranges_again():
+    w = await setup(*big_job(parent_stage="in_progress", base="main"))
+    await landed(w, 32)
+    await moved(w, "review", task_id=31)  # by hand, before every subtask landed
+    final = phase_of(w, "review")
+    at_rest(w, final)
+    await moved(w, "in_progress", task_id=31)
+    await landed(w, 33, onto="aaaabbbbcccc", commit="ddddeeeeffff")
+
+    await moved(w, "review", task_id=31)
+
+    [(resumed_id, again)] = w.sessions.resumed
+    assert resumed_id == final.session_id
+    assert "- #33 Conductor: `aaaabbbbcccc..ddddeeeeffff`" in again
+
+
+async def test_a_family_s_first_build_makes_its_parent_s_new_branch_then_the_family_branch_from_it():
+    w = await setup(
+        *big_job(
+            parent_stage="in_progress",
+            a_stage="in_progress",
+            target="feature/big",
+            new_branch=True,
+            new_from="develop",
+        )
+    )
+
+    await started(w, task_id=32)
+
+    [spec] = w.sessions.started
+    assert (spec.family, spec.base, spec.new_branch, spec.new_from) == (
+        "work/31-big-job",
+        "feature/big",
+        True,
+        "develop",
+    )
+    assert w.tasks.by_id[31].made_from == "develop"
+
+
+async def test_a_subtask_build_that_failed_once_its_family_branch_was_cut_fixes_where_the_job_lands():
+    w = await setup(
+        *big_job(parent_stage="in_progress", a_stage="in_progress", target="develop")
+    )
+    w.sessions.fail("start", SessionFailed("setup failed", family_base="develop"))
+
+    failed = await started(w, task_id=32)
+
+    assert failed.status is RunStatus.FAILED
+    assert w.tasks.by_id[31].base == "develop"
+
+
+async def test_the_parent_s_final_review_reads_the_whole_job_on_its_family_branch():
+    w = await setup(
+        *big_job(parent_stage="in_progress", family_branch="work/31-big-job")
+    )
+    await landed(w, 32)
+    await landed(w, 33)
+
+    await moved(w, "review", task_id=31)
+
+    [spec] = w.sessions.started
+    assert (spec.phase, spec.branch) == (Phase.REVIEW, "work/31-big-job")
+    assert "as a whole" in spec.brief
+    review = phase_of(w, "review")
+    assert review.branch == "work/31-big-job"
+
+
+async def test_a_parent_sent_back_from_its_final_review_builds_on_its_family_branch():
+    w = await setup(
+        *big_job(parent_stage="in_progress", family_branch="work/31-big-job")
+    )
+    await landed(w, 32)
+    await landed(w, 33)
+    await moved(w, "review", task_id=31)
+    at_rest(w, phase_of(w, "review"))
+
+    await moved(w, "in_progress", task_id=31)
+
+    spec = w.sessions.started[-1]
+    assert (spec.phase, spec.branch) == (Phase.BUILD, "work/31-big-job")
+
+
+async def test_a_parent_s_qa_helper_checks_the_whole_job_on_its_family_branch():
+    w = await setup(
+        *big_job(
+            parent_stage="in_progress", family_branch="work/31-big-job", base="main"
+        )
+    )
+    await landed(w, 32)
+    await landed(w, 33)
+    await moved(w, "review", task_id=31)
+    at_rest(w, phase_of(w, "review"))
+    w.tasks.put_in("qa", 31)
+
+    helper = await started(w, "qa", task_id=31)
+
+    assert (helper.branch, helper.base) == ("work/31-big-job", "main")
+    assert "work/31-big-job" in w.sessions.started[-1].brief
+
+
+async def test_a_parent_whose_subtasks_have_not_all_landed_has_nothing_to_check_yet():
+    w = await setup(*big_job(parent_stage="qa", family_branch="work/31-big-job"))
+    await landed(w, 32)
+
+    with pytest.raises(RunRefused, match="Not every subtask has landed"):
+        await w.service.start(31, "qa")
+
+
+async def test_a_parent_whose_landed_subtasks_were_deleted_is_still_reviewed_on_its_family_branch():
+    w = await setup(
+        task(
+            id=31,
+            title="Big job",
+            stage="in_progress",
+            family_branch="work/31-big-job",
+            base="main",
+        )
+    )
+
+    await moved(w, "review", task_id=31)
+
+    [spec] = w.sessions.started
+    assert spec.branch == "work/31-big-job" and "main...HEAD" in spec.brief
+
+
+async def test_a_subtask_s_landing_agent_rebases_onto_its_family_branch_which_tracks_no_remote():
+    w = await setup(
+        *big_job(
+            parent_stage="in_progress", a_stage="done", family_branch="work/31-big-job"
+        )
+    )
+    await w.runs.save(
+        dataclasses.replace(
+            stored("b32", 32, "build", RunStatus.STOPPED, session_id="s-32"),
+            branch="work/32-board-model",
+            base="work/31-big-job",
+        )
+    )
+    landing = TaskLanding(
+        32,
+        LandingStatus.FAILED,
+        "work/32-board-model",
+        T0,
+        "work/31-big-job",
+        error="conflict",
+        git_refused=True,
+    )
+    await w.landings.save(landing)
+
+    w.service.landing_failed(landing)
+    await w.service.settled()
+
+    spec = w.sessions.started[-1]
+    assert (spec.phase, spec.branch, spec.base) == (
+        Phase.LANDING,
+        "work/32-board-model",
+        "work/31-big-job",
+    )
+    assert "family branch" in spec.brief
+
+
+async def test_the_parent_s_landing_agent_works_on_its_family_branch_with_no_build_of_its_own():
+    w = await setup(
+        *big_job(parent_stage="done", family_branch="work/31-big-job", base="main")
+    )
+    await w.runs.save(
+        dataclasses.replace(
+            stored("final", 31, "review", RunStatus.STOPPED, session_id="s-final"),
+            branch="work/31-big-job",
+            base="main",
+        )
+    )
+    landing = TaskLanding(
+        31,
+        LandingStatus.FAILED,
+        "work/31-big-job",
+        T0,
+        "main",
+        error=PUSH_REJECTED,
+        git_refused=True,
+    )
+    await w.landings.save(landing)
+
+    w.service.landing_failed(landing)
+    await w.service.settled()
+
+    spec = w.sessions.started[-1]
+    assert (spec.phase, spec.branch, spec.base) == (
+        Phase.LANDING,
+        "work/31-big-job",
+        "main",
+    )
