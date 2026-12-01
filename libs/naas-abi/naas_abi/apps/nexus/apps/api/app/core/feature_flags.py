@@ -42,6 +42,10 @@ KNOWN_FEATURE_KEYS: tuple[str, ...] = (
     "tasks",
     # The workspace's jobs and workflows: schedules, runs and failures (by module scope).
     "orchestrations",
+    # The inbox, the bell and web push (the core ``notification`` service). Off unless the
+    # platform offers it (Platform settings › Access › Features); it is a person's own, so
+    # it is read at the platform only (``services/notifications``), never per workspace.
+    "notifications",
 )
 
 # Settings always stayed reachable: the workspace feature sets an override made

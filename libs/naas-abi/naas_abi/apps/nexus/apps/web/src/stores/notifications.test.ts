@@ -1,0 +1,53 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+vi.mock('@/stores/auth', () => ({ authFetch: vi.fn() }));
+
+import { selectNotificationsOn, useNotificationsStore } from './notifications';
+
+function json(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+}
+
+beforeEach(() => {
+  useNotificationsStore.setState({ status: 'unknown', counts: null, revision: 0 });
+});
+
+describe('the notifications store', () => {
+  it('turns the feature on when the counts answer', async () => {
+    const fetcher = vi.fn(async () => json({ open_waits: 2, unread: 3 }));
+    await useNotificationsStore.getState().refresh(fetcher);
+    expect(fetcher).toHaveBeenCalledWith('/api/notifications/counts', { cache: 'no-store' });
+    expect(selectNotificationsOn(useNotificationsStore.getState())).toBe(true);
+    expect(useNotificationsStore.getState().counts).toEqual({ open_waits: 2, unread: 3 });
+  });
+
+  it('turns it off on a 404', async () => {
+    await useNotificationsStore.getState().refresh(vi.fn(async () => json({ detail: 'Not Found' }, 404)));
+    expect(useNotificationsStore.getState().status).toBe('off');
+  });
+
+  it('keeps what it shows when the read fails', async () => {
+    useNotificationsStore.setState({ status: 'on', counts: { open_waits: 1, unread: 0 } });
+    await useNotificationsStore.getState().refresh(vi.fn(async () => json({}, 500)));
+    expect(useNotificationsStore.getState()).toMatchObject({ status: 'on', counts: { open_waits: 1, unread: 0 } });
+  });
+
+  it('asks the inbox to read again when the counts changed', async () => {
+    useNotificationsStore.setState({ status: 'on', counts: { open_waits: 1, unread: 0 } });
+    await useNotificationsStore.getState().refresh(vi.fn(async () => json({ open_waits: 1, unread: 0 })));
+    expect(useNotificationsStore.getState().revision).toBe(0);
+    await useNotificationsStore.getState().refresh(vi.fn(async () => json({ open_waits: 2, unread: 1 })));
+    expect(useNotificationsStore.getState().revision).toBe(1);
+  });
+
+  it('drops an answer that arrives after a reset', async () => {
+    let answer: (response: Response) => void = () => undefined;
+    const pending = useNotificationsStore
+      .getState()
+      .refresh(() => new Promise<Response>((resolve) => (answer = resolve)));
+    useNotificationsStore.getState().reset('off');
+    answer(json({ open_waits: 1, unread: 1 }));
+    await pending;
+    expect(useNotificationsStore.getState()).toMatchObject({ status: 'off', counts: null });
+  });
+});

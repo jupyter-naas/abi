@@ -254,8 +254,10 @@ KERNEL_SERVICES = (
 # Bus topics may not start with these: their subjects belong to the platform.
 # ``triple_store`` is the topic the triple store broadcasts every graph's
 # changes on: the bus checks no subscriber, so a module reads graphs through
-# ``triple_store:Subscribe``, never by naming the topic.
-RESERVED_TOPIC_ROOTS = ("abi", "evt", "_INBOX", "triple_store")
+# ``triple_store:Subscribe``, never by naming the topic. ``notification`` carries
+# each person's inbox changes (the notification service's live messages, relayed
+# by Nexus to that person alone): no module reads or writes it.
+RESERVED_TOPIC_ROOTS = ("abi", "evt", "_INBOX", "triple_store", "notification")
 TOPIC_PREFIX = "abi:bus:topic/"
 
 # Names shared with naas_abi_sdk (claim_check, jobs, bus); a test keeps them equal.

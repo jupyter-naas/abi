@@ -20,6 +20,7 @@ from naas_abi.apps.nexus.apps.api.app.services.auth.credentials import (
     bearer_credential,
 )
 from naas_abi.apps.nexus.apps.api.app.services.iam import authz
+from naas_abi.apps.nexus.apps.api.app.services.notifications.runtime import user_room
 from naas_abi.apps.nexus.apps.api.app.services.view_as import runtime as view_as_runtime
 
 logger = logging.getLogger(__name__)
@@ -126,6 +127,10 @@ async def _accept(sid: str, user_id: str) -> bool:
         session["user_id"] = user_id
         session["workspaces"] = set()
         session["broadcast"] = set()
+
+    # The person's own room: what is theirs alone (their inbox's live changes,
+    # services/notifications) goes to their sockets only.
+    await sio.enter_room(sid, user_room(user_id))
 
     return True
 
