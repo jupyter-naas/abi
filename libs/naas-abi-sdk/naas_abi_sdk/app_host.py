@@ -9,6 +9,11 @@ process: no HTTP server, no port.
 Bodies stream (naas_abi_sdk.app_streams): a large upload reaches the app's
 ``receive()`` chunk by chunk as the app reads it, and a large, chunked or
 endless response (a download, server-sent events) leaves as the app sends it.
+
+WebSockets: Nexus sends an ``abi.app.v1.WebSocketOpen`` on the app's ``.ws``
+subject, and this host calls the ASGI app with a ``websocket`` scope. The
+answer (``WebSocketAccepted``) goes once the app accepts or refuses the
+socket; then the frames move as pulled batches (naas_abi_sdk.app_frames).
 """
 
 from __future__ import annotations
@@ -32,6 +37,19 @@ from nats.errors import MaxPayloadError
 
 from naas_abi_sdk import overflow
 from naas_abi_sdk.agent_host import _token_expiry
+from naas_abi_sdk.app_frames import (
+    ABNORMAL,
+    GOING_AWAY,
+    INTERNAL_ERROR,
+    MAX_MESSAGE_BYTES,
+    NORMAL,
+    RESTART,
+    TOO_LARGE,
+    FrameReader,
+    FrameSource,
+    PeerGone,
+    Received,
+)
 from naas_abi_sdk.app_streams import (
     INLINE_BYTES,
     BodySource,
@@ -43,7 +61,7 @@ from naas_abi_sdk.app_streams import (
 from naas_abi_sdk.apps import AppDescriptor
 from naas_abi_sdk.broker_flush import flush_to_broker
 from naas_abi_sdk.concurrency import DEFAULT_LIMIT, ConcurrentCalls
-from naas_abi_sdk.messages import is_stream_inbox, reply
+from naas_abi_sdk.messages import is_stream_inbox, reply, reply_allowed
 from naas_abi_sdk.transport import RPCError
 
 logger = logging.getLogger(__name__)
@@ -86,12 +104,43 @@ HOP_BY_HOP = frozenset(
 # A response's Content-Length crosses: Nexus sends it, so a reader can tell a
 # streamed body that ended early from a whole one.
 RESPONSE_HOP_BY_HOP = HOP_BY_HOP - {"content-length"}
+# WebSockets open at once in this process: one more is refused
+# (MODULE_UNAVAILABLE), so that Nexus tries another instance.
+MAX_SOCKETS = 256
+# The handshake's headers the app may not set: the server's own.
+_SOCKET_HEADERS_NOT_RETURNED = ("sec-websocket-",)
 
 ASGIApp = Callable[[dict, Callable[[], Awaitable[dict]], Callable[[dict], Awaitable[None]]], Awaitable[None]]  # fmt: skip
 
 
 def app_subject(project: str, service_account: str, instance_id: str, name: str) -> str:
     return f"abi.mod.{project}.{service_account or '-'}.{instance_id}.app.{name}.http"
+
+
+def socket_subject(
+    project: str, service_account: str, instance_id: str, name: str
+) -> str:
+    """Where Nexus opens a WebSocket to an app (``WebSocketOpen``)."""
+    return f"abi.mod.{project}.{service_account or '-'}.{instance_id}.app.{name}.ws"
+
+
+async def open_socket(
+    transport: Any,
+    project: str,
+    instance_id: str,
+    request: pb.WebSocketOpen,
+    *,
+    service_account: str,
+) -> pb.WebSocketAccepted:
+    """Open a WebSocket to the app ``request.app`` of one module instance
+    (what Nexus does for each browser handshake). The answer comes once the
+    app accepts or refuses it; RPCError on an error reply. A module whose
+    SDK has no WebSocket support has no subscriber (NoRespondersError)."""
+    return await transport.call(
+        socket_subject(project, service_account, instance_id, request.app),
+        request,
+        pb.WebSocketAccepted,
+    )
 
 
 async def call_app(
@@ -140,7 +189,9 @@ def _header(request: pb.HttpRequest, name: str) -> str:
     return next((h.value for h in request.headers if h.name.lower() == name), "")
 
 
-def _asgi_headers(request: pb.HttpRequest) -> list[tuple[bytes, bytes]]:
+def _asgi_headers(
+    request: pb.HttpRequest | pb.WebSocketOpen,
+) -> list[tuple[bytes, bytes]]:
     """The request's headers as ASGI wants them: latin-1 bytes, as HTTP has them."""
     try:
         return [
@@ -162,8 +213,34 @@ def _is_upload(msg: Any) -> bool:
         return False
 
 
+def _abi_block(request: pb.HttpRequest | pb.WebSocketOpen) -> dict:
+    """Who asked, as discovery verified it: ``scope["abi"]["user_id"]`` and
+    ``scope["abi"]["principal"]``; the container the user opened the app from,
+    the container its calls are made in (its name, empty without a verified
+    user), and the Nexus workspace id of earlier hosts, kept for the apps that
+    read it. The same for a request and a WebSocket."""
+    return {
+        "user_id": request.user_id,
+        "container": request.context.container,
+        "workspace_id": request.workspace_id,
+        # The actor, as discovery verified it: who holds the credential,
+        # which a service may have used to act for the user above.
+        "principal": {
+            "id": request.principal_id,
+            "kind": request.principal_kind,
+            "name": request.principal_name,
+        },
+    }
+
+
 class _AppFailed(Exception):
     """The app raised before it answered: never retried elsewhere, since it ran."""
+
+
+class SocketClosed(OSError):
+    """``send`` on a WebSocket that is closed, or whose peer is gone. An
+    ``OSError``, as servers raise it: Starlette turns it into
+    ``WebSocketDisconnect(1006)``."""
 
 
 async def _drain_subscription(subscription: Any) -> None:
@@ -185,11 +262,20 @@ class AppHost:
         max_concurrency: int = DEFAULT_LIMIT,
         max_uploads: int = MAX_UPLOADS,
         idle_seconds: float = IDLE_SECONDS,
+        max_sockets: int = MAX_SOCKETS,
+        max_message_bytes: int = MAX_MESSAGE_BYTES,
     ) -> None:
         self.session, self.apps = session, apps
         self.subscriptions: list[Any] = []
         self.closing = False
         self.idle_seconds = idle_seconds
+        self.max_sockets = max_sockets
+        # The largest WebSocket message, both ways: a larger one closes the
+        # socket with 1009.
+        self.max_message_bytes = max_message_bytes
+        # WebSockets opening or open: each holds a slot until its app returns.
+        self._sockets: set[_Socket] = set()
+        self._socket_tasks: set[asyncio.Task] = set()
         self.calls = ConcurrentCalls(max_concurrency)
         self.uploads = ConcurrentCalls(max_uploads)
         # (token, app) -> (reuse until, the verified caller)
@@ -216,18 +302,24 @@ class AppHost:
                     await lifespan.startup()
                     self._lifespans.append(lifespan)
             nc = await self._nc()
-            for name in self.apps:
+            address = (
+                self.session.client.project,
+                self.session.service_account,
+                self.session.instance_id,
+            )
+            for name, (_, asgi) in self.apps.items():
                 self.subscriptions.append(
                     await nc.subscribe(
-                        app_subject(
-                            self.session.client.project,
-                            self.session.service_account,
-                            self.session.instance_id,
-                            name,
-                        ),
-                        cb=self._receiver(name),
+                        app_subject(*address, name), cb=self._receiver(name)
                     )
                 )
+                if asgi is not None:  # only an ASGI app has WebSocket routes
+                    self.subscriptions.append(
+                        await nc.subscribe(
+                            socket_subject(*address, name),
+                            cb=self._socket_receiver(name),
+                        )
+                    )
             await flush_to_broker(nc)
         except BaseException:
             await self.close()
@@ -241,12 +333,16 @@ class AppHost:
         another instance; one cut off mid-call would wait out its timeout
         (504). A response still streaming may finish, unless it is idle
         (DRAIN_IDLE_SECONDS) or server-sent events: those end with an error,
-        and their readers reconnect to another instance. close() cancels
-        whatever is still running afterwards. A NATS connection already
-        closed or draining does not stop the shutdown.
+        and their readers reconnect to another instance. Open WebSockets
+        close with 1012 (service restart): the browser opens them again, on
+        another instance. close() cancels whatever is still running
+        afterwards. A NATS connection already closed or draining does not stop
+        the shutdown.
         """
         self.closing = True
         self._end_idle_streams()
+        for socket in list(self._sockets):
+            socket.end(RESTART, "The module is restarting")
         loop = asyncio.get_running_loop()
         deadline = loop.time() + timeout
 
@@ -275,6 +371,9 @@ class AppHost:
             await asyncio.wait(
                 set(self._streams), timeout=min(remaining(), DRAIN_IDLE_SECONDS / 4)
             )
+        # The sockets' apps end, and Nexus takes their close.
+        if self._socket_tasks and remaining() > 0:
+            await asyncio.wait(set(self._socket_tasks), timeout=remaining())
 
     def _end_idle_streams(self) -> None:
         """End, with an error, the streamed responses a drain need not wait
@@ -299,14 +398,23 @@ class AppHost:
     async def close(self) -> None:
         """Stop serving. A response still streaming (a download, server-sent
         events) ends with an error its reader sees, not a clean end, and the
-        host waits CLOSE_SECONDS at most for the readers to take it."""
+        host waits CLOSE_SECONDS at most for the readers to take it. An open
+        WebSocket closes with 1001 (going away)."""
         self.closing = True
         for subscription in self.subscriptions:
             with contextlib.suppress(Exception):
                 await subscription.unsubscribe()
         self.subscriptions.clear()
+        for socket in list(self._sockets):
+            socket.end(GOING_AWAY, "The module stopped")
         await self.calls.cancel()
         await self.uploads.cancel()
+        if self._socket_tasks:
+            await asyncio.wait(set(self._socket_tasks), timeout=CLOSE_SECONDS + 1)
+        for task in list(self._socket_tasks):
+            task.cancel()
+        if self._socket_tasks:
+            await asyncio.wait(set(self._socket_tasks), timeout=1)
         for source in list(self._sources):
             source.abort("MODULE_UNAVAILABLE", "The module stopped")
         for task in list(self._streams):
@@ -396,13 +504,45 @@ class AppHost:
 
         return receive
 
-    async def _refuse(self, msg: Any, code: str, message: str) -> None:
+    async def _refuse(
+        self, msg: Any, code: str, message: str, answer: type = pb.HttpResponse
+    ) -> None:
         if not msg.reply:
             return
-        response = pb.HttpResponse()
+        response = answer()
         response.error.code, response.error.message = code, message
         with contextlib.suppress(Exception):
             await reply(msg, response.SerializeToString())
+
+    def _socket_receiver(self, name: str) -> Callable[[Any], Awaitable[None]]:
+        """The ``.ws`` subscription's callback. Each socket runs in a task of
+        its own for as long as it is open; one more than ``max_sockets`` is
+        refused at once (MODULE_UNAVAILABLE: Nexus tries another instance)."""
+
+        async def receive(msg: Any) -> None:
+            if not reply_allowed(getattr(msg, "reply", None)):
+                logger.warning("Dropped a WebSocket open asking for a reply elsewhere")
+                return
+            if self.closing:
+                await self._refuse(
+                    msg, "MODULE_UNAVAILABLE", "App is draining", pb.WebSocketAccepted
+                )
+                return
+            if len(self._sockets) >= self.max_sockets:
+                await self._refuse(
+                    msg,
+                    "MODULE_UNAVAILABLE",
+                    "Too many open sockets",
+                    pb.WebSocketAccepted,
+                )
+                return
+            socket = _Socket(self, name, msg)
+            self._sockets.add(socket)  # counted at once
+            task = asyncio.create_task(socket.serve())
+            self._socket_tasks.add(task)
+            task.add_done_callback(self._socket_tasks.discard)
+
+        return receive
 
     # -- one request ----------------------------------------------------------
 
@@ -759,23 +899,7 @@ class _AsgiCall:
             "server": None,
             # A shallow copy of what the app's lifespan stored, as servers pass it.
             "state": dict(self.host._states.get(self.descriptor.name, {})),
-            # Who asked, as discovery verified it: request.scope["abi"]["user_id"]
-            # and request.scope["abi"]["principal"]; the container the user
-            # opened the app from, the container its calls are made in (its
-            # name, empty without a verified user), and the Nexus workspace id
-            # of earlier hosts, kept for the apps that read it.
-            "abi": {
-                "user_id": request.user_id,
-                "container": request.context.container,
-                "workspace_id": request.workspace_id,
-                # The actor, as discovery verified it: who holds the credential,
-                # which a service may have used to act for the user above.
-                "principal": {
-                    "id": request.principal_id,
-                    "kind": request.principal_kind,
-                    "name": request.principal_name,
-                },
-            },
+            "abi": _abi_block(request),
         }
 
     async def receive(self) -> dict:
@@ -864,6 +988,380 @@ class _AsgiCall:
         finally:
             self.sending = False
             self._touch()
+
+
+@dataclass
+class _Handshake:
+    """How the app answered a WebSocket: it accepted it, or refused it (it
+    closed it before it accepted it)."""
+
+    accepted: bool
+    subprotocol: str = ""
+    headers: list[tuple[str, str]] = field(default_factory=list)
+    close_code: int = 0
+    close_reason: str = ""
+
+
+class _Socket:
+    """One WebSocket through an ASGI app, from Nexus's ``WebSocketOpen`` until
+    the app returns.
+
+    The browser's frames are pulled from Nexus (``frames``) as the app reads
+    them, a queue ahead; the app's frames wait for Nexus to pull them
+    (``out``), and ``send`` waits while that queue is full. The host ends a
+    socket (``end``) when it drains (1012) or closes (1001), and when Nexus
+    stops pulling (the peer is gone): the app then gets ``websocket.disconnect``
+    from ``receive``, and ``send`` raises ``SocketClosed``.
+    """
+
+    def __init__(self, host: AppHost, name: str, msg: Any) -> None:
+        self.host, self.name, self.msg = host, name, msg
+        self.request = pb.WebSocketOpen()
+        self.headers_in: list[tuple[bytes, bytes]] = []
+        self.ready: asyncio.Future[_Handshake] = (
+            asyncio.get_running_loop().create_future()
+        )
+        self.out: FrameSource | None = None
+        self.frames: FrameReader | None = None
+        self.connected = False  # websocket.connect was received
+        self.accepted = False
+        # The app's direction is over (its close is queued, or the peer is
+        # gone): send raises.
+        self.closed = False
+        # What receive returns from now on, once the socket ended.
+        self.disconnect: dict | None = None
+        self.forced = asyncio.Event()  # ended by the host or a gone peer
+        self.task: asyncio.Task | None = None
+        self._watcher: asyncio.Task | None = None
+
+    # -- the socket's life ------------------------------------------------------
+
+    async def serve(self) -> None:
+        """Open the socket, answer Nexus, then wait for the app to return."""
+        try:
+            response = await self._handshake()
+            sent = await self._answer(response)
+            if not sent and response.accepted:
+                self.end(INTERNAL_ERROR, "Nexus never learnt of the socket")
+            if self.task is not None:
+                await asyncio.wait({self.task})
+        finally:
+            try:
+                await self._finish()
+            finally:
+                self.host._sockets.discard(self)
+
+    async def _handshake(self) -> pb.WebSocketAccepted:
+        response = pb.WebSocketAccepted()
+        msg = self.msg
+        try:
+            if len(msg.data) > MAX_REQUEST_BYTES or overflow.REQUEST_HEADER in (
+                msg.headers or {}
+            ):
+                raise RPCError("PAYLOAD_TOO_LARGE", "WebSocket open exceeds 1 MiB")
+            request = pb.WebSocketOpen.FromString(msg.data)
+            if self.host.closing:
+                raise RPCError("MODULE_UNAVAILABLE", "App is draining")
+            if request.app not in ("", self.name):
+                raise RPCError("INVALID_ARGUMENT", "Socket open names another app")
+            if not request.path.startswith("/"):
+                raise RPCError("INVALID_ARGUMENT", "App path must start with /")
+            if not is_stream_inbox(request.frames_inbox):
+                raise RPCError(
+                    "INVALID_ARGUMENT", "A frames inbox must be a stream inbox"
+                )
+            # The user and the actor are the ones discovery verified, never
+            # the request's fields (as for HTTP).
+            caller = await self.host._authorize(self.name, msg.headers or {})
+            request.user_id = caller.user_id
+            request.principal_id = caller.principal_id
+            request.principal_kind = caller.principal_kind
+            request.principal_name = caller.principal_name
+            if not caller.user_id:
+                request.workspace_id = ""
+                request.context.container = ""
+            self.request = request
+            self.headers_in = _asgi_headers(request)
+            if self.ready.done():  # the host ended it meanwhile
+                self.ready.result()
+            self.task = asyncio.create_task(self._run())
+            handshake = await self._wait_for_handshake()
+            if handshake.accepted:
+                assert self.out is not None
+                response.accepted = True
+                response.subprotocol = handshake.subprotocol
+                response.frames_inbox = self.out.inbox
+                for key, value in handshake.headers:
+                    response.headers.add(name=key, value=value)
+            else:
+                response.close_code = handshake.close_code
+                response.close_reason = handshake.close_reason
+        except RPCError as exc:
+            response = pb.WebSocketAccepted()
+            response.error.code, response.error.message = exc.code, str(exc)
+        except _AppFailed as exc:
+            logger.error("App %s failed", self.name, exc_info=exc.__cause__)
+            response = pb.WebSocketAccepted()
+            response.error.code, response.error.message = "APP_ERROR", "App failed"
+        except Exception:
+            logger.exception("App %s failed", self.name)
+            response = pb.WebSocketAccepted()
+            response.error.code, response.error.message = "APP_ERROR", "App failed"
+        return response
+
+    async def _wait_for_handshake(self) -> _Handshake:
+        """The app's accept or refusal; an app that gives neither within the
+        host's idle time is stopped."""
+        await asyncio.wait({self.ready}, timeout=self.host.idle_seconds)
+        if not self.ready.done():
+            self.ready.set_exception(
+                RPCError("DEADLINE_EXCEEDED", "The app did not accept the socket")
+            )
+            if self.task is not None:
+                self.task.cancel()
+        return self.ready.result()
+
+    async def _answer(self, response: pb.WebSocketAccepted) -> bool:
+        """Send the answer; when it cannot go, a short error instead."""
+        if not self.msg.reply:
+            return False
+        try:
+            await reply(self.msg, response.SerializeToString())
+            return True
+        except MaxPayloadError:
+            message = "The app's handshake headers are too large"
+        except Exception:
+            logger.warning(
+                "Could not send app %s's handshake", self.name, exc_info=True
+            )
+            message = "Could not send the app's handshake"
+        failed = pb.WebSocketAccepted()
+        failed.error.code, failed.error.message = "APP_ERROR", message
+        with contextlib.suppress(Exception):
+            await reply(self.msg, failed.SerializeToString())
+        return False
+
+    async def _run(self) -> None:
+        descriptor, app = self.host.apps[self.name]
+        assert app is not None
+        try:
+            await app(self.scope(descriptor), self.receive, self.send)
+        except (SocketClosed, asyncio.CancelledError):
+            pass
+        except Exception as exc:
+            if not self.ready.done():
+                failed = _AppFailed()
+                failed.__cause__ = exc
+                self.ready.set_exception(failed)
+            else:
+                logger.exception("App %s failed on a WebSocket", self.name)
+                self._close_out(INTERNAL_ERROR, "App failed")
+        finally:
+            if not self.ready.done():
+                # Neither accepted nor closed: refused, as servers do (403).
+                self.ready.set_result(
+                    _Handshake(False, close_code=INTERNAL_ERROR, close_reason="")
+                )
+            elif self.accepted and not self.closed:
+                self._close_out(NORMAL, "")  # returned without closing
+
+    async def _finish(self) -> None:
+        if self._watcher is not None:
+            self._watcher.cancel()
+        if self.task is not None and not self.task.done():
+            self.task.cancel()
+            await asyncio.gather(self.task, return_exceptions=True)
+        if self.frames is not None:
+            await self.frames.stop()
+        # The app returned: its slot is free while Nexus takes the close.
+        self.host._sockets.discard(self)
+        if self.out is not None:
+            if not self.closed:
+                self._close_out(INTERNAL_ERROR, "")
+            # Nexus takes the close, then the source lingers for a repeated
+            # pull and stops by itself.
+            with contextlib.suppress(asyncio.TimeoutError):
+                await asyncio.wait_for(self.out.settled(), CLOSE_SECONDS)
+            if self.host.closing or not self.out.done.is_set():
+                await self.out.stop()
+
+    def end(self, code: int, reason: str) -> None:
+        """End the socket from outside the app: the app's next ``receive``
+        is a disconnect with ``code``, and Nexus gets the close. Before the
+        app accepted it, the open fails with MODULE_UNAVAILABLE (Nexus may try
+        another instance)."""
+        if not self.ready.done():
+            self.ready.set_exception(RPCError("MODULE_UNAVAILABLE", reason))
+            if self.task is not None:
+                self.task.cancel()
+            return
+        if self.disconnect is None:
+            self.disconnect = {
+                "type": "websocket.disconnect",
+                "code": code,
+                "reason": reason,
+            }
+        if self.accepted and not self.closed:
+            self._close_out(code, reason)
+        self.forced.set()
+
+    def _close_out(self, code: int, reason: str) -> None:
+        """End the app's direction: Nexus gets the close after what is queued."""
+        self.closed = True
+        if self.out is not None:
+            self.out.send_close(code, reason)
+
+    async def _watch_peer(self) -> None:
+        """Nexus stopped pulling the app's frames: the browser left (its close
+        comes first, through ``frames``), or Nexus is gone."""
+        assert self.out is not None and self.frames is not None
+        await self.out.gone.wait()
+        if self.out.done.is_set():
+            return  # Nexus took the app's close
+        with contextlib.suppress(asyncio.TimeoutError):
+            await asyncio.wait_for(self.frames.ended.wait(), 1.0)
+        self.closed = True
+        if not self.frames.ended.is_set():
+            self.end(ABNORMAL, "The peer is gone")
+
+    # -- ASGI -------------------------------------------------------------------
+
+    def scope(self, descriptor: AppDescriptor) -> dict:
+        request = self.request
+        root_path = request.root_path.rstrip("/")
+        path = root_path + request.path
+        scheme = _header(request, "x-forwarded-proto") or "https"
+        return {
+            "type": "websocket",
+            "asgi": {"version": "3.0", "spec_version": "2.3"},
+            "http_version": "1.1",
+            "scheme": "ws" if scheme == "http" else "wss",
+            "path": path,
+            "raw_path": path.encode(),
+            "root_path": root_path,
+            "query_string": request.query.encode(),
+            "headers": self.headers_in,
+            "client": None,
+            "server": None,
+            "subprotocols": list(request.subprotocols),
+            "state": dict(self.host._states.get(descriptor.name, {})),
+            "abi": _abi_block(request),
+        }
+
+    def _disconnected(self, code: int, reason: str = "") -> dict:
+        self.disconnect = {
+            "type": "websocket.disconnect",
+            "code": code,
+            "reason": reason,
+        }
+        return self.disconnect
+
+    async def receive(self) -> dict:
+        if not self.connected:
+            self.connected = True
+            return {"type": "websocket.connect"}
+        if self.disconnect is not None:
+            return self.disconnect
+        if self.frames is None:
+            # Asked again before the app accepted or closed: nothing comes.
+            await self.forced.wait()
+            return self.disconnect or self._disconnected(ABNORMAL)
+        received = asyncio.ensure_future(self.frames.receive())
+        forced = asyncio.ensure_future(self.forced.wait())
+        try:
+            await asyncio.wait({received, forced}, return_when=asyncio.FIRST_COMPLETED)
+        finally:
+            forced.cancel()
+            if not received.done():
+                received.cancel()
+        if received.done() and not received.cancelled():
+            return self._event(received.result())
+        return self.disconnect or self._disconnected(ABNORMAL)
+
+    def _event(self, message: Received) -> dict:
+        """A message of the browser as an ASGI event."""
+        if not message.closed:
+            if not message.text:
+                return {"type": "websocket.receive", "bytes": message.data}
+            try:
+                return {"type": "websocket.receive", "text": message.data.decode()}
+            except UnicodeDecodeError:
+                self._close_out(1007, "Invalid UTF-8")
+                return self._disconnected(1007, "Invalid UTF-8")
+        if message.error == "TOO_LARGE":
+            self._close_out(TOO_LARGE, "Message too large")
+            return self._disconnected(TOO_LARGE, "Message too large")
+        if message.error:  # Nexus is gone
+            self.closed = True
+            return self._disconnected(ABNORMAL, message.reason)
+        # The browser closed: the app's direction ends too.
+        if not self.closed:
+            self._close_out(message.code, message.reason)
+        return self._disconnected(message.code, message.reason)
+
+    async def send(self, message: dict) -> None:
+        kind = message["type"]
+        if kind == "websocket.accept":
+            await self._accept(message)
+        elif kind == "websocket.close":
+            code = int(message.get("code") or NORMAL)
+            reason = message.get("reason") or ""
+            if not self.accepted:
+                if not self.ready.done():
+                    self.ready.set_result(
+                        _Handshake(False, close_code=code, close_reason=reason)
+                    )
+                self.closed = True
+            elif not self.closed:
+                self._close_out(code, reason)
+        elif kind == "websocket.send":
+            await self._send(message)
+        else:
+            # websocket.http.response.*: the scope offers no such extension.
+            raise RuntimeError(f"Unexpected ASGI message {kind!r} on a WebSocket")
+
+    async def _accept(self, message: dict) -> None:
+        if self.accepted or self.ready.done():
+            raise RuntimeError("The WebSocket is already accepted or closed")
+        nc = await self.host._nc()
+        self.out = FrameSource(nc, idle_seconds=self.host.idle_seconds)
+        await self.out.start()
+        self.frames = FrameReader(
+            nc,
+            self.request.frames_inbox,
+            max_message_bytes=self.host.max_message_bytes,
+        )
+        self.frames.start()
+        self.accepted = True
+        self._watcher = asyncio.create_task(self._watch_peer())
+        headers = [
+            (k.decode("latin-1"), v.decode("latin-1"))
+            for k, v in message.get("headers") or []
+            if k.decode("latin-1").lower() not in HOP_BY_HOP
+            and not k.decode("latin-1").lower().startswith(_SOCKET_HEADERS_NOT_RETURNED)
+        ]
+        self.ready.set_result(
+            _Handshake(True, message.get("subprotocol") or "", headers)
+        )
+
+    async def _send(self, message: dict) -> None:
+        if not self.accepted:
+            raise RuntimeError("Send on a WebSocket before it is accepted")
+        if self.closed or self.disconnect is not None or self.out is None:
+            raise SocketClosed("The WebSocket is closed")
+        data = message.get("bytes")
+        text = data is None
+        payload = (message.get("text") or "").encode() if text else bytes(data)
+        if len(payload) > self.host.max_message_bytes:
+            self._close_out(TOO_LARGE, "Message too large")
+            self._disconnected(TOO_LARGE, "Message too large")
+            self.forced.set()
+            raise SocketClosed("Message too large")
+        try:
+            await self.out.send(payload, text=text)
+        except PeerGone:
+            self.closed = True
+            raise SocketClosed("The peer is gone") from None
 
 
 class _Lifespan:
