@@ -104,13 +104,19 @@ export const SETTINGS_GROUPS: SettingsNavGroup[] = [
       { href: '/settings/ontologies', label: 'Ontologies', icon: BrainCircuit, feature: 'ontology' },
       { href: '/settings/search', label: 'Search', icon: Search, feature: 'search' },
       { href: '/settings/skills', label: 'Skills', icon: Zap, feature: 'skills' },
+    ],
+  },
+  {
+    // What the workspace's modules bring that no feature shows yet: the workflows and pipelines
+    // people run through the API and agents run as tools.
+    label: 'Resources',
+    items: [
       {
         href: '/settings/workflows',
         label: 'Workflows',
         icon: Workflow,
         kinds: ['workflows', 'pipelines'],
       },
-
     ],
   },
 ];

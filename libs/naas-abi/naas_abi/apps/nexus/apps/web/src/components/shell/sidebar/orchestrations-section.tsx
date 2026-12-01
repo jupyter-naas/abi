@@ -22,6 +22,7 @@ import {
   groupJobs,
   href,
   moduleOptions,
+  orchestrationsCount,
   parseOrchestrationsLayout,
   pickerLabel,
   shownJobs,
@@ -219,6 +220,11 @@ export function OrchestrationsSection({ collapsed, detailOnly }: { collapsed: bo
             </button>
           ))}
         </div>
+        {shared?.overview && jobs.length > 0 && (
+          <p className="px-1 text-xs text-muted-foreground" data-orchestrations-count="">
+            {orchestrationsCount(shown.length, jobs.length)}
+          </p>
+        )}
       </div>
       {!shared?.overview && (
         <div className="space-y-1 px-2 py-1">

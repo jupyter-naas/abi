@@ -165,7 +165,7 @@ describe('workspace settings nav', () => {
   });
 
   it('has no Infrastructure: the map of the code is the platform\'s, in Platform › System', () => {
-    expect(visibleSettingsGroups(null).map((group) => group.label)).toEqual(['General', 'Access', 'Features']);
+    expect(visibleSettingsGroups(null).map((group) => group.label)).toEqual(['General', 'Access', 'Features', 'Resources']);
     expect(settingsItemFor('/workspace/ws-1/settings/infrastructure/layers')).toBeUndefined();
   });
 

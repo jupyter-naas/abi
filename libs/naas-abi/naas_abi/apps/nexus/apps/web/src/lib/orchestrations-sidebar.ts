@@ -98,3 +98,9 @@ export function pickerLabel(kind: 'module' | 'type', facets: JobFacets): string 
   if (kind === 'module') return facets.module ? moduleLabel(facets.module) : 'All modules';
   return facets.type === 'all' ? 'All types' : TYPE_GROUP_LABELS[facets.type];
 }
+
+/** "12 of 192 orchestrations" when the pickers or the search keep some, "192 orchestrations" otherwise. */
+export function orchestrationsCount(shown: number, total: number): string {
+  const noun = total === 1 ? 'orchestration' : 'orchestrations';
+  return shown === total ? `${total} ${noun}` : `${shown} of ${total} ${noun}`;
+}

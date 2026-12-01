@@ -5,6 +5,7 @@ import {
   groupJobs,
   moduleOptions,
   parseOrchestrationsLayout,
+  orchestrationsCount,
   pickerLabel,
   shownJobs,
   withFacets,
@@ -60,5 +61,12 @@ describe('Orchestrations sidebar', () => {
     expect(pickerLabel('type', { module: null, type: 'all' })).toBe('All types');
     expect(pickerLabel('type', { module: null, type: 'automation' })).toBe('Automations');
     expect([parseOrchestrationsLayout('types'), parseOrchestrationsLayout('nope')]).toEqual(['types', 'alphabetical']);
+  });
+
+  it('says how many orchestrations the pickers and the search keep, of all', () => {
+    expect(orchestrationsCount(192, 192)).toBe('192 orchestrations');
+    expect(orchestrationsCount(12, 192)).toBe('12 of 192 orchestrations');
+    expect(orchestrationsCount(0, 192)).toBe('0 of 192 orchestrations');
+    expect(orchestrationsCount(1, 1)).toBe('1 orchestration');
   });
 });

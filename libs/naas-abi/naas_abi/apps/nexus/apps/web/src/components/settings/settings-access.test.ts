@@ -151,7 +151,7 @@ describe('who sees what in Settings', () => {
     expect(seen.tabs).toEqual(['Platform', 'Organization', 'Workspace', 'Account']);
     expect(seen.settings).toBe('/workspace/ws-1/settings/general');
     expect(seen.level).toBe('Workspace');
-    expect(Object.keys(seen.column)).toEqual(['Workspace', 'Access', 'Features']);
+    expect(Object.keys(seen.column)).toEqual(['Workspace', 'Access', 'Features', 'Resources']);
     expect(seen.column.Workspace).toEqual(expect.arrayContaining(['General', 'Users', 'Groups']));
     expect(seen.column.Access).toEqual(['Policies', 'Features', 'Core Services', 'Modules']);
 
