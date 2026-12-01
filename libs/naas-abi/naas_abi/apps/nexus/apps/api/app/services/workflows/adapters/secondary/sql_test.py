@@ -36,3 +36,11 @@ async def test_run_owners_are_recorded_read_and_listed_newest_first(nexus_db) ->
     await owners.record(RunOwner("acme", "a:1", "a", "bob", "ws-1", T0 + timedelta(hours=1)))
     reused = await owners.get("acme", "a:1")
     assert reused is not None and reused.user_id == "bob"
+
+    # Several at once, those with an owner (the Orchestrations feed reads a page's).
+    many = await owners.get_many({("acme", "a:3"), ("acme", "a:4"), ("acme", "a:9")})
+    assert {k: (o.user_id, o.workspace_id) for k, o in many.items()} == {
+        ("acme", "a:3"): ("bob", "ws-1"),
+        ("acme", "a:4"): ("ada", "ws-2"),
+    }
+    assert await owners.get_many(set()) == {}

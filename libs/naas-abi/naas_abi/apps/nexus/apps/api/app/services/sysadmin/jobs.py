@@ -368,3 +368,13 @@ class Failures:
     @property
     def count(self) -> int:
         return len(self.runs)
+
+
+def page_cursor(runs: Sequence[JobRun]) -> str | None:
+    """Where the page after ``runs`` (newest first) starts: the last start among them. A
+    run not started yet (QUEUED) sorts last and has none: the cursor skips it, never ends
+    the feed on it (the store pages on ``started_at``)."""
+    for run in reversed(runs):
+        if run.started_at:
+            return run.started_at
+    return None

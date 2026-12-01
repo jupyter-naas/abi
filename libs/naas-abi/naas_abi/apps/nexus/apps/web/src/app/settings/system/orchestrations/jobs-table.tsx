@@ -5,7 +5,7 @@
  * export), the ones needing attention first. The page holds the table state
  * (`useJobsTable`): its toolbar searches it.
  */
-import { CalendarClock, ListTree, Play, Workflow } from 'lucide-react';
+import { CalendarClock, ListTree, Play, Square, Workflow } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { EmptyState } from '@/components/ui/empty-state';
@@ -21,6 +21,7 @@ import { absoluteTime } from '../data/data-model';
 import { Hint } from '../data/data-ui';
 import {
   FAILED,
+  isActive,
   KIND_LABELS,
   TYPE_LABELS,
   attentionValue,
@@ -33,7 +34,7 @@ import {
 import type { JobView, RunSummary } from './jobs-types';
 import { Countdown, RunStatus, RunStrip } from './jobs-ui';
 
-export type JobColumn = 'name' | 'module' | 'kind' | 'type' | 'recent' | 'status';
+export type JobColumn = 'name' | 'module' | 'kind' | 'type' | 'recent' | 'last' | 'status';
 
 export const JOB_COLUMNS: SettingsColumn<JobColumn>[] = [
   { id: 'name', label: 'Orchestration' },
@@ -41,8 +42,15 @@ export const JOB_COLUMNS: SettingsColumn<JobColumn>[] = [
   { id: 'kind', label: 'Kind' },
   { id: 'type', label: 'Type' },
   { id: 'recent', label: 'Recent runs', sortable: false, className: 'jobs-th-plain' },
+  { id: 'last', label: 'Last run' },
   { id: 'status', label: 'Status' },
 ];
+
+/** When its last run started (or fired, queued), in ms; null when it never ran. */
+export function lastRunAt(job: Pick<JobView, 'last_run'>): number | null {
+  const at = job.last_run ? Date.parse(job.last_run.started_at ?? job.last_run.fired_at ?? '') : NaN;
+  return Number.isNaN(at) ? null : at;
+}
 
 /** What a job is doing now, as the Status column says and filters it. */
 export function jobState(job: JobView): string {
@@ -64,6 +72,11 @@ export function jobCellValues(job: JobView, column: JobColumn): string[] {
       return [TYPE_LABELS[triggerClass(job)]];
     case 'status':
       return [jobState(job)];
+    case 'last': {
+      // Filtered by day (the cell shows the time too).
+      const at = lastRunAt(job);
+      return [at === null ? 'Never' : new Date(at).toLocaleDateString()];
+    }
     default:
       return [];
   }
@@ -74,6 +87,8 @@ const jobSearchTexts = (job: JobView) => [job.name, job.module_id, job.descripti
 function jobSortValue(job: JobView, column: JobColumn): string | number {
   // Status sorts as "needs attention first" (failing, running, then by next tick).
   if (column === 'status') return attentionValue(job);
+  // Never run sorts as the oldest.
+  if (column === 'last') return lastRunAt(job) ?? 0;
   return jobCellValues(job, column).join(', ');
 }
 
@@ -84,7 +99,9 @@ export function useJobsTable(jobs: JobView[]): SettingsTable<JobView, JobColumn>
     cellValues: jobCellValues,
     searchTexts: jobSearchTexts,
     sortValue: jobSortValue,
-    initialSort: 'status',
+    // The most recently run first.
+    initialSort: 'last',
+    initialSortDir: 'desc',
   });
 }
 
@@ -163,6 +180,13 @@ function ScheduleSwitch({ job, disabled, onChange }: { job: JobView; disabled: b
   );
 }
 
+/** The newest run of `job` in progress (running or retrying), if any. */
+export function activeRun(job: Pick<JobView, 'recent' | 'last_run'>): RunSummary | null {
+  const recent = job.recent.find((r) => isActive(r.status));
+  if (recent) return recent;
+  return job.last_run && isActive(job.last_run.status) ? job.last_run : null;
+}
+
 /** A workflow or a pipeline: steps (the workflow icon); an automation: a calendar and a clock;
  *  another job: a list. */
 export function JobIcon({ job, size = 15 }: { job: JobView; size?: number }) {
@@ -189,6 +213,7 @@ export function JobsTable({
   canPause,
   pausing = null,
   onPause,
+  onStop,
 }: {
   table: SettingsTable<JobView, JobColumn>;
   /** How many orchestrations there are before the pickers: none at all is not "no match". */
@@ -203,6 +228,8 @@ export function JobsTable({
   /** The job being paused or resumed (its switch waits). */
   pausing?: string | null;
   onPause?: (job: JobView) => void;
+  /** Stop its run in progress (Run turns into Stop while it runs). */
+  onStop?: (run: RunSummary) => void;
 }) {
   if (!total) {
     return (
@@ -276,6 +303,13 @@ export function JobsTable({
                 <td>
                   <RunStrip runs={job.recent} slots={10} onOpen={onOpenRun} />
                 </td>
+                <td className="jobs-last-run" title={lastRunAt(job) === null ? undefined : absoluteTime(job.last_run?.started_at ?? job.last_run?.fired_at)}>
+                  {lastRunAt(job) === null ? (
+                    <span className="data-muted">Never</span>
+                  ) : (
+                    absoluteTime(job.last_run?.started_at ?? job.last_run?.fired_at)
+                  )}
+                </td>
                 <td>
                   <StatusCell job={job} />
                 </td>
@@ -291,7 +325,17 @@ export function JobsTable({
                   )}
                 </td>
                 <td className="text-right" onClick={(event) => event.stopPropagation()}>
-                  {runnable(job) ? (
+                  {runnable(job) && onStop && activeRun(job) ? (
+                    <Button
+                      variant="destructive"
+                      size="sm"
+                      onClick={() => onStop(activeRun(job)!)}
+                      aria-label={`Stop ${job.name}`}
+                      data-stop={job.key}
+                    >
+                      <Square size={12} aria-hidden="true" /> Stop
+                    </Button>
+                  ) : runnable(job) ? (
                     <Button variant="secondary" size="sm" onClick={() => onRun(job)} aria-label={`Run ${job.name} now`}>
                       <Play size={13} aria-hidden="true" /> Run
                     </Button>

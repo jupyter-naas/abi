@@ -3,7 +3,8 @@ runners, its runs whole to its readers and to whoever started them."""
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+import asyncio
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from fastapi import FastAPI
@@ -38,11 +39,13 @@ from naas_abi.apps.nexus.apps.api.app.services.sysadmin.tests import fixtures
 from naas_abi.apps.nexus.apps.api.app.services.workflows.adapters.secondary.in_memory import (
     InMemoryRunOwners,
 )
+from naas_abi.apps.nexus.apps.api.app.services.workflows.port import RunOwner
 
 NOW = datetime(2026, 10, 2, 13, 0, 0, tzinfo=UTC)
 WS = "/api/workspaces/ws-1/orchestrations"
 NIGHTLY = ModuleScope("job", "acme.jobs", "nightly")
 INGEST = ModuleScope("workflow", "acme.flows", "ingest")
+MAP_ITEM = ModuleScope("workflow", "acme.flows", "map_item")
 
 
 class World:
@@ -272,3 +275,52 @@ def test_a_platform_admin_alone_pauses_a_schedule_from_a_workspace(world, monkey
     assert member.post(f"{WS}/acme.jobs/nightly/pause", json={"paused": True}).status_code == 200
     assert pauses.paused_jobs == {"acme.jobs": {"nightly"}}
     assert _listed(member)["acme.jobs/nightly"]["paused"] is True
+
+
+def _started_from(world: World, run_id: str, workspace: str, user: str = "other") -> None:
+    """Record ``run_id`` (a run of the fixtures) as ``user``'s start from ``workspace``."""
+    run = next(r for r in world.runs.runs if r.run_id == run_id)
+    fired = datetime.fromisoformat(run.fired_at or NOW.isoformat())
+    owner = RunOwner(run.module_id, run_id, run.job, user, workspace, fired - timedelta(seconds=1))
+    asyncio.run(world.owners.record(owner))
+
+
+def test_every_run_of_a_workspace_leaves_out_what_another_workspace_started(world) -> None:
+    # ADR 20261130 §3: reading every run reads those started here and those nobody started
+    # (a schedule's, an event's); a run started from another workspace keeps what it carried.
+    world.iam.allow_scope("member", MAP_ITEM, world.scope)
+    world.reads_every_run("member", MAP_ITEM)
+    _started_from(world, "map_item:2", "ws-2")
+    _started_from(world, "map_item:1", "ws-1")
+    client = world.client("member")
+
+    elsewhere = client.get(f"{WS}/runs/acme.flows/map_item:2").json()
+    assert elsewhere["restricted"] is True
+    assert (elsewhere["error"], elsewhere["payload"]) == ("", None)
+    here = client.get(f"{WS}/runs/acme.flows/map_item:1").json()
+    assert here.get("restricted") is not True
+
+    feed = client.get(f"{WS}/runs", params={"module": "acme.flows", "job": "map_item"}).json()
+    errors = {r["run_id"]: r["error"] for r in feed["runs"]}
+    assert errors["map_item:2"] == ""
+    job = _listed(client)["acme.flows/map_item"]
+    assert all(r["error"] == "" for r in job["recent"] if r["run_id"] == "map_item:2")
+    failed = client.get(f"{WS}/failures", params={"since": "2026-01-01T00:00:00+00:00"}).json()
+    assert all(r["error"] == "" for r in failed["runs"] if r["run_id"] == "map_item:2")
+
+    assert client.post(f"{WS}/runs/acme.flows/map_item:2/cancel").status_code == 403
+
+
+def test_every_run_reads_whole_a_run_nobody_started_from_a_workspace(world) -> None:
+    world.reads_every_run("member", INGEST)
+    detail = world.client("member").get(f"{WS}/runs/acme.flows/ingest:5").json()
+    assert detail.get("restricted") is not True
+    assert detail["result"] is not None
+
+
+def test_the_starter_reads_their_run_whole_whatever_they_hold(world) -> None:
+    world.iam.allow_scope("member", MAP_ITEM, world.scope)
+    _started_from(world, "map_item:2", "ws-1", user="member")
+    detail = world.client("member").get(f"{WS}/runs/acme.flows/map_item:2").json()
+    assert detail.get("restricted") is not True
+    assert detail["error"] == "ValueError: bad item"

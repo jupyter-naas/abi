@@ -50,7 +50,7 @@ import {
 } from './jobs-model';
 import type { JobFailures, JobView, JobsOverview, JsonSchema, RunDetail, RunSummary } from './jobs-types';
 import { JobDetail } from './job-detail';
-import { JobsKpis, JobsUpNext } from './jobs-dashboard';
+import { JobsKpis } from './jobs-dashboard';
 import { JobsGantt, RunsFrameBar } from './jobs-gantt';
 import {
   DEFAULT_GANTT_WINDOW,
@@ -63,7 +63,6 @@ import {
   runsWithin,
   type GanttWindow,
   type RunsCache,
-  type RunKindFilter,
 } from './jobs-gantt-model';
 import { RunsTable } from './runs-table';
 import { JOB_EXPORT_HEADERS, JobsTable, jobExportRow, useJobsTable } from './jobs-table';
@@ -169,7 +168,6 @@ export function JobsTab({
   const [ganttWindow, setGanttWindow] = useState<GanttWindow>(DEFAULT_GANTT_WINDOW);
   // The Runs tab's frame: how many windows back it is (0: it ends now), and which runs.
   const [frameOffset, setFrameOffset] = useState(0);
-  const [runKind, setRunKind] = useState<RunKindFilter>('all');
   // Now, often: the frame slides with it (its marks on full hours, now at its right).
   const now = useNow(5_000);
   const runsCache = useRef<RunsCache>(emptyRunsCache(''));
@@ -468,11 +466,10 @@ export function JobsTab({
   };
 
   // The Runs tab: the orchestrations of the kind picked, their runs in the frame, its axis.
-  const kindJobs = picked.filter((j) =>
-    runKind === 'all' ? true : runKind === 'automations' ? triggerClass(j) === 'automation' : triggerClass(j) !== 'automation',
-  );
+  // The Type facet (sidebar or the buttons above the timeline) already narrowed `picked`.
+  const kindJobs = picked;
   const kindKeys = new Set(kindJobs.map((j) => j.key));
-  const narrowed = runKind !== 'all' || picked.length !== jobs.length;
+  const narrowed = picked.length !== jobs.length;
   const shownSpan = frameSpan(Number(ganttWindow), frameOffset, now);
   const ganttRuns = useMemo(
     () => runsWithin([...runsCache.current.runs.values()], shownSpan.start, shownSpan.end),
@@ -605,6 +602,7 @@ export function JobsTab({
                       canPause={mayPause}
                       pausing={pausing}
                       onPause={(j) => void togglePause(j)}
+                      onStop={setCancelling}
                     />
                   ) : (
                     <Loading label="Loading orchestrations…" />
@@ -613,8 +611,8 @@ export function JobsTab({
               ) : (
                 <div className="space-y-4">
                   <RunsFrameBar
-                    kind={runKind}
-                    onKind={setRunKind}
+                    kind={location.type}
+                    onKind={(type) => go({ type })}
                     window={ganttWindow}
                     onWindow={(w) => {
                       setGanttWindow(w);
@@ -647,7 +645,6 @@ export function JobsTab({
                     onOpenJob={(j) => go({ job: j.key, statuses: [] })}
                     onOpenRun={openRun}
                   />
-                  {frameOffset === 0 && <JobsUpNext jobs={kindJobs} onOpenJob={(j) => go({ job: j.key, statuses: [] })} />}
                   <RunsTable runs={ganttLoading && runsCache.current.from === null ? null : frameRuns} selected={location.run} showJob onOpen={openRun} />
                 </div>
               )}

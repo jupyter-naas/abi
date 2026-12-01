@@ -6,6 +6,7 @@ import {
   frameSpan,
   ganttAxis,
   ganttBar,
+  ganttDays,
   ganttRows,
   mergeRuns,
   parseGanttWindow,
@@ -97,5 +98,20 @@ describe('the runs cache', () => {
     const cache = mergeRuns(emptyRunsCache(''), [done('a/x:1', '2026-10-01T00:00:00Z')], past.start);
     expect(readBackTo(cache, past, NOW)).toBeNull();
     expect(readBackTo(cache, { start: past.start - 3_600_000, end: past.end }, NOW)).toBe(past.start - 3_600_000);
+  });
+});
+
+describe('the days above the hours', () => {
+  it('splits the axis at local midnights, each day clipped to it', () => {
+    const axis = ganttAxis(48, NOW);
+    const days = ganttDays(axis);
+    expect(days.length).toBeGreaterThanOrEqual(3);
+    expect(days[0].left).toBe(0);
+    const total = days.reduce((sum, d) => sum + d.width, 0);
+    expect(total).toBeCloseTo(100);
+    for (const day of days.slice(1)) {
+      expect(new Date(day.at).getHours()).toBe(0);
+      expect(new Date(day.at).getMinutes()).toBe(0);
+    }
   });
 });

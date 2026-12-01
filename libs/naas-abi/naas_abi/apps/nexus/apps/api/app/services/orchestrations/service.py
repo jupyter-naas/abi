@@ -8,7 +8,7 @@ told which orchestrations the caller sees (``keys``) and answers within them.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Collection, Sequence
+from collections.abc import Callable, Collection, Iterable, Sequence
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -19,6 +19,7 @@ from naas_abi.apps.nexus.apps.api.app.services.sysadmin.jobs import (
     RunNotFound,
     RunsPage,
     RunView,
+    page_cursor,
 )
 from naas_abi.apps.nexus.apps.api.app.services.workflows.port import RunOwner, RunOwnersPort
 
@@ -31,6 +32,22 @@ CLOCK_SKEW = timedelta(seconds=30)
 
 def run_key(run: JobRun) -> str:
     return f"{run.module_id}/{run.job}"
+
+
+def owns(owner: RunOwner, run: JobRun) -> bool:
+    """Whether ``owner`` names ``run``: the same orchestration, and not an older start
+    under a run id the stream reused (its fire comes after the start, give or take)."""
+    if owner.workflow != run.job:
+        return False
+    started = owner.started_at if owner.started_at.tzinfo else owner.started_at.replace(tzinfo=UTC)
+    try:
+        fired = datetime.fromisoformat(run.fired_at) if run.fired_at else None
+    except ValueError:
+        fired = None
+    if fired is None:
+        return True
+    fired = fired if fired.tzinfo else fired.replace(tzinfo=UTC)
+    return fired >= started - CLOCK_SKEW
 
 
 class OrchestrationsService:
@@ -93,7 +110,8 @@ class OrchestrationsService:
                 break
         if len(found) > limit:
             found = found[:limit]
-            cursor = found[-1].started_at
+            # Cut inside a page: go on from the last start kept (a QUEUED run has none).
+            cursor = page_cursor(found) or cursor
         return RunsPage(tuple(found), cursor)
 
     async def failures(self, keys: Collection[str], *, since: str | None = None) -> Failures:
@@ -112,19 +130,18 @@ class OrchestrationsService:
         owner = await self._owners.get(run.module_id, run.run_id)
         if owner is None or (owner.user_id, owner.workspace_id) != (user_id, workspace_id):
             return False
-        if owner.workflow != run.job:
-            return False
-        started = (
-            owner.started_at if owner.started_at.tzinfo else owner.started_at.replace(tzinfo=UTC)
-        )
-        try:
-            fired = datetime.fromisoformat(run.fired_at) if run.fired_at else None
-        except ValueError:
-            fired = None
-        if fired is None:
-            return True
-        fired = fired if fired.tzinfo else fired.replace(tzinfo=UTC)
-        return fired >= started - CLOCK_SKEW
+        return owns(owner, run)
+
+    async def origins(self, runs: Iterable[JobRun]) -> dict[str, str | None]:
+        """The workspace each run was started from, by run key; None for a run nobody
+        started from a workspace (a schedule's, an event's, a platform admin's)."""
+        found = list(runs)
+        owners = await self._owners.get_many({(r.module_id, r.run_id) for r in found})
+        origin: dict[str, str | None] = {}
+        for run in found:
+            owner = owners.get((run.module_id, run.run_id))
+            origin[run.key] = owner.workspace_id if owner and owns(owner, run) else None
+        return origin
 
     async def trigger(
         self,

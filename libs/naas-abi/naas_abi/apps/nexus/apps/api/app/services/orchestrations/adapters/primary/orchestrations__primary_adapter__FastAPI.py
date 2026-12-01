@@ -11,13 +11,14 @@ caller in the workspace, orchestration by orchestration (``access.py``):
   ``limit``), likewise.
 - ``GET /failures``: their runs that failed since ``since`` (the workspace's
   notification).
-- ``GET /runs/{module_id}/{run_id}``: one run, whole for whoever started it here or
-  holds the every-run action, ``restricted`` for the others; 404 when the caller sees
-  no orchestration it is of.
+- ``GET /runs/{module_id}/{run_id}``: one run, whole for whoever started it here, or
+  who holds the every-run action and the run was started here or from no workspace (a
+  schedule's, an event's); ``restricted`` for the others (a run another workspace started
+  keeps what it carried there); 404 when the caller sees no orchestration it is of.
 - ``POST /{module_id}/{job}/trigger``: start it (the start action), recorded as the
   caller's; audited.
 - ``POST /runs/{module_id}/{run_id}/cancel``: the start action, and the run is the
-  caller's or they read every run; audited.
+  caller's or they read it whole; audited.
 
 Open to the users of the workspace (``nexus:GetWorkspace``); each item is IAM's.
 """
@@ -145,9 +146,46 @@ async def _visible(service: Any, user: User, workspace_id: str) -> tuple[Any, di
     return overview, {k: a for k, a in access.items() if a.visible}
 
 
-def _summary(run: JobRun, access: Access) -> dict[str, Any]:
-    found = run_summary(run)
-    return found if access.can_read_runs else {**found, **_HIDDEN}
+def _whole(access: Access, origin: str | None, workspace_id: str) -> bool:
+    """Whether the every-run action reads this run whole here: one started from this
+    workspace or from none (another workspace's run keeps what it carried there)."""
+    return access.can_read_runs and origin in (None, workspace_id)
+
+
+class _Summaries:
+    """Run summaries as the caller reads them in the workspace: whole, or without what
+    the run carried (error, trace, skip reason)."""
+
+    def __init__(self, workspace_id: str, origins: dict[str, str | None]) -> None:
+        self.workspace_id = workspace_id
+        self.origins = origins
+
+    def __call__(self, run: JobRun, access: Access) -> dict[str, Any]:
+        found = run_summary(run)
+        whole = _whole(access, self.origins.get(run.key), self.workspace_id)
+        return found if whole else {**found, **_HIDDEN}
+
+
+async def _summaries(
+    service: Any, workspace_id: str, runs: Iterable[JobRun], access: dict[str, Access]
+) -> _Summaries:
+    """The summaries of ``runs``: their origins are read only for those whose every run
+    the caller reads (the others are summarized without what they carried anyway)."""
+    read = [r for r in runs if access.get(run_key(r), NO_ACCESS).can_read_runs]
+    origins = await service.origins(read) if read else {}
+    return _Summaries(workspace_id, origins)
+
+
+async def _reads_whole(
+    service: Any, access: Access, user: User, workspace_id: str, run: JobRun
+) -> bool:
+    """Whether the caller reads ``run`` whole here: they started it from this workspace,
+    or read every run of it and it was started here or from no workspace."""
+    if access.can_read_runs:
+        origin = (await service.origins([run])).get(run.key)
+        if _whole(access, origin, workspace_id):
+            return True
+    return bool(await service.started_by(user.id, workspace_id, run))
 
 
 @router.get("")
@@ -159,18 +197,24 @@ async def overview(
     found, visible = await _visible(service, user, workspace_id)
     # A schedule runs for the whole platform: its platform admins alone pause it.
     platform_admin = await is_platform_admin(user.id)
+    shown_views = [v for v in found.jobs if v.definition.key in visible]
+    summary = await _summaries(
+        service,
+        workspace_id,
+        (
+            r
+            for v in shown_views
+            for r in (*v.recent, *(x for x in (v.last_run, v.last_skipped) if x))
+        ),
+        visible,
+    )
     jobs = []
-    for view in found.jobs:
-        access = visible.get(view.definition.key)
-        if access is None:
-            continue
+    for view in shown_views:
+        access = visible[view.definition.key]
         shown = job_view(view)
-        if not access.can_read_runs:
-            shown["last_run"] = _summary(view.last_run, access) if view.last_run else None
-            shown["recent"] = [_summary(r, access) for r in view.recent]
-            shown["last_skipped"] = (
-                _summary(view.last_skipped, access) if view.last_skipped else None
-            )
+        shown["last_run"] = summary(view.last_run, access) if view.last_run else None
+        shown["recent"] = [summary(r, access) for r in view.recent]
+        shown["last_skipped"] = summary(view.last_skipped, access) if view.last_skipped else None
         jobs.append(
             {
                 **shown,
@@ -244,8 +288,9 @@ async def runs(
             limit=limit,
         )
     )
+    summary = await _summaries(service, workspace_id, page.runs, visible)
     return {
-        "runs": [_summary(r, visible.get(run_key(r), NO_ACCESS)) for r in page.runs],
+        "runs": [summary(r, visible.get(run_key(r), NO_ACCESS)) for r in page.runs],
         "next": page.next,
     }
 
@@ -260,11 +305,12 @@ async def failures(
     """The runs of the caller's orchestrations that failed since ``since``."""
     _, visible = await _visible(service, user, workspace_id)
     found = await _call(service.failures(set(visible), since=since or None))
+    summary = await _summaries(service, workspace_id, found.runs, visible)
     return {
         "since": found.since,
         "count": found.count,
         "more": found.more,
-        "runs": [_summary(r, visible.get(run_key(r), NO_ACCESS)) for r in found.runs],
+        "runs": [summary(r, visible.get(run_key(r), NO_ACCESS)) for r in found.runs],
     }
 
 
@@ -280,7 +326,7 @@ async def run(
     view = await _call(service.require_run(module_id, run_id, set(visible)))
     access = visible[run_key(view.run)]
     detail = run_detail(view)
-    if access.can_read_runs or await service.started_by(user.id, workspace_id, view.run):
+    if await _reads_whole(service, access, user, workspace_id, view.run):
         return detail
     return restricted(detail)
 
@@ -297,8 +343,7 @@ async def cancel(
     _, visible = await _visible(service, user, workspace_id)
     view = await _call(service.require_run(module_id, run_id, set(visible)))
     access = visible[run_key(view.run)]
-    mine = await service.started_by(user.id, workspace_id, view.run)
-    if not access.can_run or not (access.can_read_runs or mine):
+    if not access.can_run or not await _reads_whole(service, access, user, workspace_id, view.run):
         raise _error(403, "orchestrations", "You may not cancel this run here")
     await _call(service.cancel(user.id, module_id, run_id, via=_via(request)))
     return {"ok": True}

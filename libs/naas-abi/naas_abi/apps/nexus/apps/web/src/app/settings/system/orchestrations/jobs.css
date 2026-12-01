@@ -1278,3 +1278,113 @@ button.jobs-strip-cell:hover {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+/* Timeline, Dagster-like: a wider "Runs" column of names; at a day or more, a row of days above
+   the hours; every run a marker of its status (green done, red failed), the next tick grey,
+   now a strong grey bar over everything. */
+.orch-gantt-axis,
+.orch-gantt-row {
+  grid-template-columns: minmax(220px, 320px) 1fr;
+}
+
+.orch-gantt-axis {
+  align-items: end;
+  height: auto;
+  min-height: 24px;
+  z-index: 4;
+}
+
+.orch-gantt-col-title {
+  align-self: end;
+  padding-bottom: 4px;
+  font-size: 10px;
+  font-weight: var(--font-weight-semibold);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted-foreground-hex);
+}
+
+.orch-gantt-scale {
+  display: flex;
+  flex-direction: column;
+}
+
+.orch-gantt-days {
+  position: relative;
+  height: 22px;
+  border-bottom: 1px solid var(--border-hex);
+}
+
+.orch-gantt-day {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  overflow: hidden;
+  padding: 4px 6px 0;
+  font-size: 11px;
+  font-weight: var(--font-weight-semibold);
+  color: var(--foreground-hex, inherit);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  border-left: 1px solid var(--border-hex);
+}
+
+.orch-gantt-axis .orch-gantt-hours {
+  height: 22px;
+}
+
+.orch-gantt-mark-now {
+  color: var(--muted-foreground-hex);
+}
+
+.orch-gantt-rule {
+  z-index: 0;
+}
+
+.orch-gantt-row .orch-gantt-bar {
+  z-index: 1;
+  min-width: 4px;
+}
+
+.orch-gantt-bar.jobs-strip-succeeded {
+  background-color: var(--jobs-succeeded, #22c55e);
+}
+
+.orch-gantt-bar.jobs-strip-failed,
+.orch-gantt-bar.jobs-strip-timed_out {
+  background-color: var(--jobs-failed, #ef4444);
+}
+
+.orch-gantt-row .orch-gantt-tick {
+  z-index: 1;
+  width: 6px;
+  margin-left: -3px;
+  border: none;
+  border-radius: 2px;
+  background-color: var(--muted-foreground-hex);
+  opacity: 0.55;
+}
+
+.orch-gantt-now {
+  z-index: 3;
+  width: 2px;
+  margin-left: -1px;
+  pointer-events: none;
+  background-color: var(--muted-foreground-hex);
+}
+
+/* Orchestrations: the last run's date, on one line. */
+.jobs-last-run {
+  font-size: var(--font-size-xs);
+  color: var(--muted-foreground-hex);
+  white-space: nowrap;
+}
+
+/* A run's marker fills its row, a very light padding above and below. */
+.orch-gantt-row .orch-gantt-bar,
+.orch-gantt-row .orch-gantt-tick {
+  top: 2px;
+  bottom: 2px;
+  height: auto;
+  transform: none;
+}

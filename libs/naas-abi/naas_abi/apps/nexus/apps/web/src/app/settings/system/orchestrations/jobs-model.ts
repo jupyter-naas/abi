@@ -148,7 +148,7 @@ export const TYPE_LABELS: Record<TriggerClass, string> = {
 };
 
 export const TYPE_FILTERS: { value: TypeFilter; label: string }[] = [
-  { value: 'all', label: 'All types' },
+  { value: 'all', label: 'All jobs' },
   { value: 'automation', label: 'Automations' },
   { value: 'event', label: 'Events' },
   { value: 'manual', label: 'Manual' },

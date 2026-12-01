@@ -172,6 +172,26 @@ def test_runs_page_across_job_modules_with_a_cursor():
     assert [r.run_id for r in one_job.runs] == ["nightly:3", "nightly:2"]
 
 
+def test_a_page_ending_on_a_queued_run_goes_on_from_the_last_that_started():
+    from naas_abi.apps.nexus.apps.api.app.services.sysadmin.jobs import JobRun, RunTrigger
+
+    queued = JobRun(
+        "acme.jobs",
+        "nightly",
+        "nightly:4",
+        "QUEUED",
+        trigger=RunTrigger("manual"),
+        fired_at="2026-10-02T09:00:00+00:00",
+    )
+    service = _service(runs=InMemoryJobRunStore([*fixtures.job_runs(), queued]))
+
+    first = run(service.runs(module="acme.jobs", job="nightly", limit=3))
+
+    # Newest first, the run not started yet last: the cursor is the last start, not None.
+    assert [r.run_id for r in first.runs][-1] == "nightly:4"
+    assert first.next == first.runs[-2].started_at
+
+
 def test_runs_need_the_run_store():
     with pytest.raises(SourceUnavailable):
         run(_service(runs=SourceUnavailable("runs", "NATS mode is off")).runs())

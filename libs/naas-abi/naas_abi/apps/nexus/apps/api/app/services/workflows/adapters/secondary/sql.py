@@ -3,7 +3,7 @@ session per call: the workflows routes hold none."""
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from typing import Any
 
 from naas_abi.apps.nexus.apps.api.app.models import WorkflowRunOwnerModel
@@ -11,7 +11,7 @@ from naas_abi.apps.nexus.apps.api.app.services.workflows.port import (
     RunOwner,
     RunOwnersPort,
 )
-from sqlalchemy import select
+from sqlalchemy import select, tuple_
 
 
 def _owner(row: WorkflowRunOwnerModel) -> RunOwner:
@@ -45,6 +45,20 @@ class SqlRunOwners(RunOwnersPort):
         async with self._sessions() as db:
             row = await db.get(WorkflowRunOwnerModel, (module_id, run_id))
             return _owner(row) if row is not None else None
+
+    async def get_many(self, keys: Collection[tuple[str, str]]) -> dict[tuple[str, str], RunOwner]:
+        wanted = set(keys)
+        if not wanted:
+            return {}
+        async with self._sessions() as db:
+            result = await db.execute(
+                select(WorkflowRunOwnerModel).where(
+                    tuple_(WorkflowRunOwnerModel.module_id, WorkflowRunOwnerModel.run_id).in_(
+                        list(wanted)
+                    )
+                )
+            )
+            return {(o.module_id, o.run_id): o for o in map(_owner, result.scalars().all())}
 
     async def list_for(self, user_id: str, workspace_id: str, limit: int) -> list[RunOwner]:
         async with self._sessions() as db:

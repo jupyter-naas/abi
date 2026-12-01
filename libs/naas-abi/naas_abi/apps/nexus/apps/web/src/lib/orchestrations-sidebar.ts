@@ -103,7 +103,7 @@ export const TYPE_OPTIONS: { value: TriggerClass; label: string }[] = TYPE_ORDER
 /** The picker's label: its choice, or All. */
 export function pickerLabel(kind: 'module' | 'type', facets: JobFacets): string {
   if (kind === 'module') return facets.module ? moduleLabel(facets.module) : 'All modules';
-  return facets.type === 'all' ? 'All types' : TYPE_GROUP_LABELS[facets.type];
+  return facets.type === 'all' ? 'All jobs' : TYPE_GROUP_LABELS[facets.type];
 }
 
 /** "12 of 192 orchestrations" when the pickers or the search keep some, "192 orchestrations" otherwise. */

@@ -47,6 +47,7 @@ from naas_abi.apps.nexus.apps.api.app.services.sysadmin.jobs import (
     TriggerView,
     WorkflowDetail,
     WorkflowNotFound,
+    page_cursor,
 )
 from naas_abi.apps.nexus.apps.api.app.services.sysadmin.jobs_schedule import (
     describe,
@@ -420,7 +421,7 @@ class JobsAdminService:
             before=before,
             limit=limit,
         )
-        next_cursor = found[-1].started_at if len(found) == limit and found else None
+        next_cursor = page_cursor(found) if len(found) == limit and found else None
         return RunsPage(tuple(found), next_cursor)
 
     async def failures(self, *, since: str | None = None) -> Failures:

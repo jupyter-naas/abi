@@ -10,21 +10,21 @@ import { Button } from '@/components/ui/button';
 import { Tabs } from '@/components/ui/tabs';
 import { absoluteTime } from '../data/data-model';
 import { Hint } from '../data/data-ui';
-import { formatMs, runDuration, statusLabel } from './jobs-model';
+import { TYPE_FILTERS, formatMs, runDuration, statusLabel, type TypeFilter } from './jobs-model';
 import { KindIcon } from './jobs-table';
 import type { JobView, RunSummary } from './jobs-types';
 import {
   GANTT_WINDOWS,
-  RUN_KIND_FILTERS,
+  DAYS_FROM_HOURS,
+  ganttDays,
   ganttRows,
   markLabel,
   type GanttAxis,
   type GanttWindow,
-  type RunKindFilter,
 } from './jobs-gantt-model';
 
 /**
- * Above the timeline: which runs (All, Jobs, Automations) on the left; on the right, the frame's
+ * Above the timeline: which runs (All jobs, Automations, Events, Manual: the sidebar's Type) on the left; on the right, the frame's
  * width, then back a window, Now, forward a window (never past now).
  */
 export function RunsFrameBar({
@@ -35,8 +35,9 @@ export function RunsFrameBar({
   offset,
   onOffset,
 }: {
-  kind: RunKindFilter;
-  onKind: (kind: RunKindFilter) => void;
+  /** The Type facet, the sidebar's own (`?type=`): both pick the same. */
+  kind: TypeFilter;
+  onKind: (kind: TypeFilter) => void;
   window: GanttWindow;
   onWindow: (window: GanttWindow) => void;
   /** How many windows back the frame is (0: it ends now). */
@@ -45,7 +46,13 @@ export function RunsFrameBar({
 }) {
   return (
     <div className="orch-frame-bar" role="toolbar" aria-label="Runs frame">
-      <Tabs variant="segmented" label="Runs kind" value={kind} onChange={onKind} items={RUN_KIND_FILTERS} />
+      <Tabs
+        variant="segmented"
+        label="Runs kind"
+        value={kind}
+        onChange={onKind}
+        items={TYPE_FILTERS.map((f) => ({ id: f.value, label: f.label }))}
+      />
       <span className="orch-frame-controls">
         <Tabs
           variant="segmented"
@@ -100,15 +107,27 @@ export function JobsGantt({
 }) {
   const rows = ganttRows(jobs, runs, axis, now);
   const nowShown = axis.now >= 0 && axis.now <= 100;
+  // A day or more: a row of days above the hours, as Dagster's.
+  const days = hours >= DAYS_FROM_HOURS ? ganttDays(axis) : null;
   return (
     <section className="orch-gantt" aria-label="Timeline">
       <header className="orch-gantt-head">
         <h3 className="job-card-title">Timeline</h3>
       </header>
       <div className="orch-gantt-grid">
-        <div className="orch-gantt-axis" aria-hidden="true">
-          <span className="orch-gantt-label" />
-          <span className="orch-gantt-track">
+        <div className={`orch-gantt-axis${days ? ' orch-gantt-axis-days' : ''}`}>
+          <span className="orch-gantt-label orch-gantt-col-title">Runs</span>
+          <span className="orch-gantt-scale" aria-hidden="true">
+            {days && (
+              <span className="orch-gantt-days">
+                {days.map((day) => (
+                  <span key={day.at} className="orch-gantt-day" style={{ left: `${day.left}%`, width: `${day.width}%` }}>
+                    {day.width > 6 ? day.label : ''}
+                  </span>
+                ))}
+              </span>
+            )}
+          <span className="orch-gantt-track orch-gantt-hours">
             {/* An hour's label right by now's would overlap it: now's is shown. */}
             {axis.marks
               .filter((mark) => !nowShown || Math.abs(mark.left - axis.now) >= 4)
@@ -122,6 +141,7 @@ export function JobsGantt({
                 now
               </span>
             )}
+          </span>
           </span>
         </div>
         {rows.length === 0 && (

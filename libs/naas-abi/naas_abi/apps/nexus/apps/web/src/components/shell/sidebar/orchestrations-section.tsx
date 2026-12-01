@@ -191,7 +191,7 @@ export function OrchestrationsSection({ collapsed, detailOnly }: { collapsed: bo
             loading={false}
             error={null}
             label={pickerLabel('type', facets)}
-            allLabel="All types"
+            allLabel="All jobs"
             noun="types"
           />
         </div>

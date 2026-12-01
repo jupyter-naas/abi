@@ -37,11 +37,14 @@ the same as reading what it carried.
    - the **start** action lists the orchestration, starts it, and shows the status,
      times and duration of **every** run of it there; error, trace, input, result
      and logs are left out (a run detail answers `restricted: true`);
-   - the **every-run** action lists it and reads every run of it whole;
+   - the **every-run** action lists it and reads whole every run of it **started from
+     this workspace or from none** (a schedule's, an event's, a platform admin's from
+     Platform Settings); a run another workspace started stays as a runner sees it
+     (`restricted`), since a shared module's runs carry their own workspace's data;
    - a run the user started from the workspace is theirs to read whole (the run
      owners `workflows` records, now for jobs too);
-   - cancelling needs the start action, and the run must be theirs or they hold the
-     every-run action.
+   - cancelling needs the start action, and the caller must read the run whole (theirs,
+     or one the every-run action reads whole here).
 4. **`/api/workspaces/{id}/orchestrations` answers as `/api/admin/system/jobs` does**
    (same paths, same shapes, `type`, `can_run` and `can_read_runs` added): one web
    page serves Platform Settings and the workspace, with another API base.
@@ -59,7 +62,9 @@ the same as reading what it carried.
 ## Consequences
 
 - A workspace admin sees and runs every orchestration the workspace offers, and
-  reads every run of it; a member sees those a policy grants them, as for workflows.
+  reads whole every run of it started there or by no one; other workspaces' runs of a
+  shared module keep what they carried (an audit found the first version did not). A
+  member sees those a policy grants them, as for workflows.
 - Granting `RunJob` alone is safe to give widely: it shows that a job ran and how it
   went, never what it carried. `ReadJobRuns` and `ReadAll*Runs` are given with care.
 - The feed in a workspace filters the platform's feed: a page reads up to five pages

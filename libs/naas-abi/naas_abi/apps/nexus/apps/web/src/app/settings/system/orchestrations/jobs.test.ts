@@ -134,12 +134,16 @@ describe('JobsTab', () => {
     }
   });
 
-  it('lists jobs with schedules, failing ones first', async () => {
+  it('lists jobs with schedules, the most recently run first, with its date', async () => {
     const { api } = fakeApi();
     await open(api);
 
     const rows = [...document.querySelectorAll('[data-job]')].map((r) => r.getAttribute('data-job'));
-    expect(rows).toEqual(['ops.billing/sync', 'ops.reports/digest']);
+    const lastRuns = rows.map((key) => q(`[data-job="${key}"] .jobs-last-run`)?.getAttribute('title') ?? '');
+    expect(lastRuns.map((t) => Date.parse(t) || 0)).toEqual([...lastRuns.map((t) => Date.parse(t) || 0)].sort((a, b) => b - a));
+    expect(rows.sort()).toEqual(['ops.billing/sync', 'ops.reports/digest']);
+    const heads = [...document.querySelectorAll('table[aria-label="Orchestrations"] thead th')].map((th) => th.textContent);
+    expect(heads).toContain('Last run');
     expect(text()).toContain('Every day at 06:00 UTC');
     expect(text()).toContain('Every 10 minutes');
     expect(q('[data-job="ops.billing/sync"]')?.textContent).toContain('Failed');
@@ -234,6 +238,20 @@ describe('JobsTab', () => {
     expect(q('[aria-label="Selected run"]')?.textContent).toContain('Running');
   });
 
+  it('turns Run into Stop while an orchestration runs, and stops it once confirmed', async () => {
+    const { api } = fakeApi();
+    const running = run({ key: 'ops.reports/digest:7', run_id: 'digest:7', status: 'RUNNING' });
+    const busy = job({ recent: [running], last_run: running });
+    api.overview = vi.fn(() => ok({ project: 'zen', jobs: [busy], sources: {} }));
+    await open(api);
+
+    const row = q('[data-job="ops.reports/digest"]') as HTMLElement;
+    expect(button('Run', row)).toBeNull();
+    await mounted!.click(q('[data-stop="ops.reports/digest"]') as HTMLButtonElement);
+    await mounted!.click(button('Cancel run', q('[role="dialog"]') ?? document));
+    expect(api.cancel).toHaveBeenCalledWith('ops.reports', 'digest:7');
+  });
+
   it('cancels a running run', async () => {
     const { api, details } = fakeApi();
     details['ops.billing/sync:4'] = { ...details['ops.billing/sync:4'], status: 'RUNNING', finished_at: null, duration_ms: null };
@@ -267,9 +285,15 @@ describe('JobsTab', () => {
     expect(q('[role="toolbar"][aria-label="Runs frame"]')).not.toBeNull();
     await mounted!.type(q('input[placeholder="Search runs..."]'), 'sync');
     expect([...document.querySelectorAll('[data-run]')].map((r) => r.getAttribute('data-run'))).toEqual(['ops.billing/sync:4']);
-    // Jobs (not scheduled) leaves out the automations' runs: both are scheduled here.
-    await mounted!.click(button('Jobs', q('[aria-label="Runs kind"]') as HTMLElement));
-    expect(document.querySelectorAll('[data-run]')).toHaveLength(0);
+    // All, Automations, Events, Jobs: both orchestrations here run on a schedule.
+    const kinds = q('[aria-label="Runs kind"]') as HTMLElement;
+    expect([...kinds.querySelectorAll('[role="tab"]')].map((b) => b.textContent)).toEqual(['All jobs', 'Automations', 'Events', 'Manual']);
+    await mounted!.click(button('Automations', kinds));
+    expect(document.querySelectorAll('[data-run]')).toHaveLength(1);
+    for (const kind of ['Events', 'Manual']) {
+      await mounted!.click(button(kind, kinds));
+      expect(document.querySelectorAll('[data-run]')).toHaveLength(0);
+    }
   });
 });
 

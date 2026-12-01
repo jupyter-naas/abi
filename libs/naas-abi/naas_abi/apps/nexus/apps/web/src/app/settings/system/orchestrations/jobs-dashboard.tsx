@@ -1,17 +1,15 @@
 'use client';
 
 /**
- * A workspace's Orchestrations at a glance: the figures above its table (`JobsKpis`), and what
- * runs next under the Runs tab's timeline (`JobsUpNext`). Both read what the page shows (the
- * sidebar's pickers applied).
+ * A workspace's Orchestrations at a glance: the figures above its table (`JobsKpis`), read from
+ * what the page shows (the sidebar's pickers applied). What runs next shows on the Runs tab's
+ * timeline (each orchestration's next tick).
  */
 import { AlertTriangle, Activity, CalendarClock, CheckCircle2 } from 'lucide-react';
 import { KpiCard } from '@/components/ui/kpi-card';
 import { useNow } from '../data/data-ui';
 import { FAILED, formatMs, health, triggerClass } from './jobs-model';
 import type { JobFailures, JobView } from './jobs-types';
-import { KindIcon } from './jobs-table';
-import { Countdown } from './jobs-ui';
 
 const UP_NEXT = 5;
 
@@ -94,30 +92,5 @@ export function JobsKpis({
         hint={f.next ? f.next.name : 'Nothing scheduled'}
       />
     </section>
-  );
-}
-
-/** What runs next, under the timeline of the Runs tab. */
-export function JobsUpNext({ jobs, onOpenJob }: { jobs: JobView[]; onOpenJob: (job: JobView) => void }) {
-  const { upNext } = dashboardFigures(jobs);
-  if (!upNext.length) return null;
-  return (
-    <div className="orch-list" data-up-next="">
-      <h3 className="job-card-title">Up next</h3>
-      <ul>
-        {upNext.map((job) => (
-          <li key={job.key}>
-            <KindIcon job={job} />
-            <button type="button" className="orch-list-name" onClick={() => onOpenJob(job)}>
-              {job.name}
-            </button>
-            <span className="data-muted">{job.triggers[0]?.summary}</span>
-            <span className="orch-list-end">
-              <Countdown iso={job.next_at} />
-            </span>
-          </li>
-        ))}
-      </ul>
-    </div>
   );
 }

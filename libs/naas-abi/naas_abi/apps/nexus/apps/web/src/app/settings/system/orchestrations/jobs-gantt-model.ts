@@ -136,11 +136,9 @@ export function runsWithin(runs: RunSummary[], start: number, end: number): RunS
   });
 }
 
-/** "14:00", or "Mon 14:00" for a window over a day: a full hour. */
-export function markLabel(at: number, hours: number): string {
-  const date = new Date(at);
-  const time = date.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', hour12: false });
-  return hours > 24 ? `${date.toLocaleDateString(undefined, { weekday: 'short' })} ${time}` : time;
+/** "14:00": a full hour (a window of a day or more names its days in a row above). */
+export function markLabel(at: number, _hours?: number): string {
+  return new Date(at).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', hour12: false });
 }
 
 /** Where a frame moved `offset` windows back from now ends (0: now; a later frame is not shown). */
@@ -153,14 +151,6 @@ export function frameSpan(hours: number, offset: number, now: number): { start: 
   const anchor = frameAnchor(hours, offset, now);
   return { start: anchor - hours * HOUR, end: anchor + hours * HOUR * AHEAD };
 }
-
-/** The runs of the Runs tab: All, Jobs (by hand or on events), or Automations (scheduled). */
-export type RunKindFilter = 'all' | 'jobs' | 'automations';
-export const RUN_KIND_FILTERS: { id: RunKindFilter; label: string }[] = [
-  { id: 'all', label: 'All' },
-  { id: 'jobs', label: 'Jobs' },
-  { id: 'automations', label: 'Automations' },
-];
 
 /**
  * The runs read so far for the Runs tab, kept between reads: each run once (by key), and the time
@@ -209,4 +199,40 @@ export function mergeRuns(cache: RunsCache, runs: RunSummary[], to: number | nul
   for (const run of runs) merged.set(run.key, run);
   const from = to === null ? cache.from : cache.from === null ? to : Math.min(cache.from, to);
   return { ...cache, runs: merged, from };
+}
+
+/** A day of the axis: where it starts and how wide it is (percent), and its name. */
+export interface GanttDay {
+  at: number;
+  left: number;
+  width: number;
+  label: string;
+}
+
+/** Windows this long or longer get a row of days above their hours. */
+export const DAYS_FROM_HOURS = 24;
+
+/**
+ * The days `axis` crosses (local midnights), each clipped to the axis: "Mon 1 Dec". The header
+ * row above the hours of a 24 or 48 h window.
+ */
+export function ganttDays(axis: GanttAxis): GanttDay[] {
+  const span = axis.end - axis.start;
+  const days: GanttDay[] = [];
+  const first = new Date(axis.start);
+  first.setHours(0, 0, 0, 0);
+  for (let day = first; day.getTime() < axis.end; ) {
+    const next = new Date(day);
+    next.setDate(next.getDate() + 1);
+    const from = Math.max(day.getTime(), axis.start);
+    const to = Math.min(next.getTime(), axis.end);
+    days.push({
+      at: day.getTime(),
+      left: ((from - axis.start) / span) * 100,
+      width: ((to - from) / span) * 100,
+      label: day.toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' }),
+    });
+    day = next;
+  }
+  return days;
 }

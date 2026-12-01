@@ -60,7 +60,7 @@ describe('Orchestrations sidebar', () => {
     expect(moduleOptions(all).map((o) => o.value)).toEqual(['ops.billing', 'ops.flows', 'ops.reports']);
     expect(pickerLabel('module', { module: null, type: 'all' })).toBe('All modules');
     expect(pickerLabel('module', { module: 'ops.billing', type: 'all' })).toBe('billing');
-    expect(pickerLabel('type', { module: null, type: 'all' })).toBe('All types');
+    expect(pickerLabel('type', { module: null, type: 'all' })).toBe('All jobs');
     expect(pickerLabel('type', { module: null, type: 'automation' })).toBe('Automations');
     expect([parseOrchestrationsLayout('types'), parseOrchestrationsLayout('nope')]).toEqual(['types', 'alphabetical']);
   });
