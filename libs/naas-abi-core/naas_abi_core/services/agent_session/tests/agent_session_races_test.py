@@ -132,7 +132,7 @@ def turn_of(service, session_id: str, turn_id: str) -> list[str]:
     return [e.kind.value for e in events(service, session_id) if e.turn_id == turn_id]
 
 
-# 1 -----------------------------------------------------------------------------------
+# A prompt during the start or the resume ----------------------------------------------
 
 
 def test_a_prompt_during_the_start_waits_for_the_agent(make, tmp_path):
@@ -171,7 +171,7 @@ def test_a_prompt_during_a_resume_waits_for_the_load(make, tmp_path):
     assert_numbered(service, session.id)
 
 
-# 2 -----------------------------------------------------------------------------------
+# An error in background work ----------------------------------------------------------
 
 
 def test_an_error_in_a_turn_ends_it_and_stops_the_session(make):
@@ -193,7 +193,7 @@ def test_an_error_in_a_turn_ends_it_and_stops_the_session(make):
     assert_numbered(service, session.id)
 
 
-# 3 -----------------------------------------------------------------------------------
+# A prompt during an idle stop ---------------------------------------------------------
 
 
 def test_a_prompt_during_an_idle_stop_starts_a_new_agent(make, tmp_path):
@@ -221,7 +221,7 @@ def test_a_prompt_during_an_idle_stop_starts_a_new_agent(make, tmp_path):
     assert_numbered(service, session.id)
 
 
-# 4 -----------------------------------------------------------------------------------
+# A failed session write ---------------------------------------------------------------
 
 
 def test_a_failed_session_write_does_not_fence_the_runner(make):
@@ -264,7 +264,7 @@ def test_a_new_agent_starts_from_the_newest_stored_event(make):
     assert_numbered(service, session.id)
 
 
-# 5 -----------------------------------------------------------------------------------
+# Streams of closed and failed sessions ------------------------------------------------
 
 
 def test_a_stream_of_a_closed_session_ends_at_once(make):
@@ -297,7 +297,7 @@ def test_a_failed_session_s_stream_ends(make, tmp_path):
     assert seen[-4:-1] == ["turn_start", "user_message", "turn_end"]
 
 
-# 6, 7 --------------------------------------------------------------------------------
+# A cancel or a close during the start -------------------------------------------------
 
 
 def test_a_cancel_during_the_start_cancels_the_turn_only(make, tmp_path):
@@ -353,7 +353,7 @@ def test_a_cancel_just_after_a_prompt_is_not_lost(make):
     assert wait_turn_end(service, session.id, turn).data["stop_reason"] == "cancelled"
 
 
-# 8 -----------------------------------------------------------------------------------
+# A runner that stops with its store down ----------------------------------------------
 
 
 def test_a_runner_that_stops_with_the_store_down_holds_nothing_after(make):
@@ -375,7 +375,7 @@ def test_a_runner_that_stops_with_the_store_down_holds_nothing_after(make):
     assert wait_turn_end(service, session.id, turn).data["stop_reason"] == "end_turn"
 
 
-# Review round 2 ------------------------------------------------------------------------
+# A final status, recoveries, open turns, streams, stops ---------------------------------
 
 
 def statuses(service, session_id: str) -> list[str | None]:
@@ -534,3 +534,98 @@ def test_stop_closes_an_agent_that_still_opens(make, tmp_path):
         what="the late agent to stop",
     )
     assert service.store.get_session(session.id).runner is None
+
+
+# Store failures: a lost append reply, a failed session write after a turn's end ------
+
+
+class LostReplyStore(FlakyStore):
+    """An append that is stored, then gives an error (its reply is lost)."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.lose_reply: Any = None  # (event) -> bool, once
+
+    def append_event(self, event: SessionEvent) -> None:
+        super().append_event(event)
+        if self.lose_reply and self.lose_reply(event):
+            self.lose_reply = None
+            raise RuntimeError("timeout waiting for the reply")
+
+
+def ends_of(service, session_id: str, turn_id: str) -> list[SessionEvent]:
+    return [
+        e
+        for e in of_kind(service, session_id, EventKind.TURN_END)
+        if e.data["turn_id"] == turn_id
+    ]
+
+
+def test_a_lost_reply_of_a_turn_start_still_ends_the_turn(make):
+    store = LostReplyStore()
+    service = make(store=store)
+    session = service.start(workspace_id="ws-1", profile_id="fake")
+    wait_state(service, session.id, "idle")
+    store.lose_reply = lambda e: e.kind == EventKind.TURN_START
+    turn = service.prompt(session.id, "text")
+    wait_state(service, session.id, "stopped")  # the recovery is not fenced
+    assert [e.data["stop_reason"] for e in ends_of(service, session.id, turn)] == [
+        "error"
+    ]
+    assert len(of_kind(service, session.id, EventKind.TURN_START)) == 1
+    assert_numbered(service, session.id)
+
+
+def test_a_lost_reply_during_a_turn_does_not_leave_it_running(make):
+    store = LostReplyStore()
+    service = make(store=store)
+    session = service.start(workspace_id="ws-1", profile_id="fake")
+    wait_state(service, session.id, "idle")
+    store.lose_reply = lambda e: e.kind == EventKind.TEXT
+    turn = service.prompt(session.id, "text wait")
+    wait_state(service, session.id, "stopped")
+    stored = service.get(session.id)
+    assert stored.runner is None and stored.current_turn_id is None
+    assert len(ends_of(service, session.id, turn)) == 1
+    assert_numbered(service, session.id)
+
+
+def test_a_failed_session_write_after_a_turn_end_ends_it_once(make):
+    store = FlakyStore()
+    service = make(store=store)
+    session = service.start(workspace_id="ws-1", profile_id="fake")
+    wait_state(service, session.id, "idle")
+    store.fail_put = lambda s: store.last_kind == EventKind.TURN_END
+    turn = service.prompt(session.id, "text")
+    wait_state(service, session.id, "stopped")
+    time.sleep(0.3)
+    assert [e.data["stop_reason"] for e in ends_of(service, session.id, turn)] == [
+        "end_turn"
+    ]
+    assert_numbered(service, session.id)
+
+
+def test_an_outage_after_a_turn_end_ends_it_once_at_the_next_start(make):
+    store = FlakyStore()
+    service = make(store=store)
+    session = service.start(workspace_id="ws-1", profile_id="fake")
+    wait_state(service, session.id, "idle")
+
+    def go_down(s) -> bool:
+        if store.last_kind == EventKind.TURN_END:
+            store.down = True
+            return True
+        return False
+
+    store.fail_put = go_down
+    turn = service.prompt(session.id, "text")
+    wait_for(lambda: not service.runner._lives, what="the live session to go")
+    store.down = False
+    assert service.get(session.id).current_turn_id == turn  # left in the store
+    second = service.prompt(session.id, "text")
+    wait_turn_end(service, session.id, second)
+    assert [e.data["stop_reason"] for e in ends_of(service, session.id, turn)] == [
+        "end_turn"
+    ]
+    assert service.get(session.id).current_turn_id is None
+    assert_numbered(service, session.id)

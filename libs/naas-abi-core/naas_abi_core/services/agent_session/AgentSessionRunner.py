@@ -92,6 +92,9 @@ from naas_abi_core.services.agent_session.AgentSessionPorts import (
 CLIENT_NAME = "naas-abi"
 STDERR_IN_ERRORS = 2048
 CLOSE_TIMEOUT = 30.0
+# An operation that may wait for a predecessor (CLOSE_TIMEOUT) and stop an
+# agent: the caller waits longer than both.
+CALL_TIMEOUT = 3 * CLOSE_TIMEOUT
 SERVICE_ACTOR = "service"  # ``by`` of what the service closes itself
 
 
@@ -429,7 +432,7 @@ class AcpRunner:
             self._idle_task.cancel()
         try:
             with as_service_account("engine"):
-                self._call(self._interrupt_all("engine shutdown"), timeout=60)
+                self._call(self._interrupt_all("engine shutdown"), timeout=CALL_TIMEOUT)
         except Exception as exc:  # noqa: BLE001 - shutdown goes on
             logger.warning(
                 f"agent_session: interrupting the live sessions failed: {exc}"
@@ -444,7 +447,7 @@ class AcpRunner:
         self.instance_id = None
 
     def _call(
-        self, coro: Coroutine[Any, Any, Any], timeout: float | None = CLOSE_TIMEOUT
+        self, coro: Coroutine[Any, Any, Any], timeout: float | None = CALL_TIMEOUT
     ) -> Any:
         loop = self._require_loop()
         context = _current_context()
@@ -618,8 +621,12 @@ class AcpRunner:
         data: dict[str, Any],
         *,
         turn_id: str | None = None,
+        on_stored: Callable[[], None] | None = None,
         **changes: Any,
     ) -> SessionEvent:
+        """Store an event, move the session to it, publish it. ``on_stored``
+        runs once the event is stored, before the session write (which can
+        fail on its own)."""
         if live.fenced or live.session.state in FINAL_STATES:
             # After a final status, nothing more is written for the session.
             live.fenced = True
@@ -627,27 +634,50 @@ class AcpRunner:
         if kind != EventKind.TEXT:
             self._flush_text(live)
         now = self.clock.now()
-        event = SessionEvent(
-            session_id=live.session.id,
-            seq=live.session.last_seq + 1,
-            at=now,
-            turn_id=turn_id,
-            kind=kind,
-            data=fit_event_data(data, self.settings.max_event_bytes),
-        )
-        try:
-            self.store.append_event(event)
-        except StoreConflict as exc:
-            # Another writer's event at this seq fences this runner; only this
-            # very event, stored by an earlier attempt, is not a loss.
-            if not self._is_stored(event):
-                live.fenced = True
-                raise _Fenced() from exc
+        fitted = fit_event_data(data, self.settings.max_event_bytes)
+        for attempt in (1, 2, 3):
+            event = SessionEvent(
+                session_id=live.session.id,
+                seq=live.session.last_seq + 1,
+                at=now,
+                turn_id=turn_id,
+                kind=kind,
+                data=fitted,
+            )
+            try:
+                self.store.append_event(event)
+                break
+            except StoreConflict as exc:
+                # The seq is taken. Still this runner's session (an append of
+                # its own that was stored, but whose reply was lost)? Then
+                # this event, if it is the one stored, is written already;
+                # else it goes after the newest. Another runner's, or none:
+                # fenced.
+                if attempt == 3 or not self._caught_up(live):
+                    live.fenced = True
+                    raise _Fenced() from exc
+                if self._is_stored(event):
+                    break
+        if on_stored is not None:
+            on_stored()
         self._save(
             live, last_seq=event.seq, updated_at=now, last_activity_at=now, **changes
         )
         self.publisher.publish(event)
         return event
+
+    def _caught_up(self, live: _Live) -> bool:
+        """After a refused event: True when the stored session still names this
+        runner (and is not final), with ``live.session`` moved to its newest
+        stored event; False when another runner holds it, or none."""
+        current = self.store.get_session(live.session.id)
+        if current.runner != self.instance_id or current.state in FINAL_STATES:
+            return False
+        newest = self.store.newest_seq(
+            current.but(last_seq=max(current.last_seq, live.session.last_seq))
+        )
+        live.session = live.session.but(last_seq=newest, version=current.version)
+        return True
 
     def _is_stored(self, event: SessionEvent) -> bool:
         """Whether the store holds this very event at its seq."""
@@ -956,7 +986,9 @@ class AcpRunner:
         try:
             # A turn or requests that an earlier failure left open end first.
             left = session.current_turn_id
-            if left is not None:
+            if left is not None and self._turn_end_stored(session, left):
+                self._save(live, current_turn_id=None, open_requests=())
+            elif left is not None:
                 self._end_turn(
                     live,
                     left,
@@ -1308,13 +1340,8 @@ class AcpRunner:
             EventKind.TURN_END,
             {"turn_id": turn_id, "stop_reason": reason.value},
             turn_id=turn_id,
+            on_stored=lambda: self._turn_done(live, turn_id),
         )
-        live.active_turn = None
-        with self._lock:
-            if live.turn_id == turn_id:
-                live.turn_id = None
-                live.turn_content = None
-                live.turn_task = None
         self._status(
             live, state or SessionState.IDLE, detail, current_turn_id=None, **changes
         )
@@ -1327,18 +1354,45 @@ class AcpRunner:
         if turn_id is None or live.active_turn == turn_id:
             return
         content = live.turn_content or []
-        self._emit(live, EventKind.TURN_START, {"turn_id": turn_id}, turn_id=turn_id)
+
+        def started() -> None:
+            live.active_turn = turn_id  # stored: an error now ends it, once
+
+        self._emit(
+            live,
+            EventKind.TURN_START,
+            {"turn_id": turn_id},
+            turn_id=turn_id,
+            on_stored=started,
+        )
         self._emit(live, EventKind.USER_MESSAGE, {"content": content}, turn_id=turn_id)
         self._emit(
             live,
             EventKind.TURN_END,
             {"turn_id": turn_id, "stop_reason": reason.value},
             turn_id=turn_id,
+            on_stored=lambda: self._turn_done(live, turn_id),
         )
+
+    def _turn_done(self, live: _Live, turn_id: str) -> None:
+        """The turn's end is stored: nothing ends it again."""
+        live.active_turn = None
         with self._lock:
             if live.turn_id == turn_id:
                 live.turn_id = None
                 live.turn_content = None
+                live.turn_task = None
+
+    def _turn_end_stored(self, session: Session, turn_id: str) -> bool:
+        """Whether the store has the end of ``turn_id`` among the session's
+        newest events (an end whose session write failed)."""
+        recent = self.store.read_events(
+            session.id, after_seq=max(0, session.last_seq - 50), limit=100
+        )
+        return any(
+            e.kind == EventKind.TURN_END and e.data.get("turn_id") == turn_id
+            for e in recent
+        )
 
     async def _agent_lost(self, live: _Live, turn_id: str, exc: BaseException) -> None:
         with self._lock:
@@ -1513,8 +1567,9 @@ class AcpRunner:
         with self._lock:
             lives = list(self._lives.values())
         await asyncio.gather(*(self._interrupt(live, detail) for live in lives))
+
         # An agent that still opens has no live session to stop it: stop it here.
-        for opening in list(self._opening):
+        async def stop_opening(opening: asyncio.Future[AgentConnection]) -> None:
             try:
                 connection = await asyncio.wait_for(
                     asyncio.shield(opening), CLOSE_TIMEOUT
@@ -1522,6 +1577,8 @@ class AcpRunner:
                 await connection.close()
             except Exception as exc:  # noqa: BLE001 - shutdown goes on
                 logger.warning(f"agent_session: an opening agent did not stop: {exc}")
+
+        await asyncio.gather(*(stop_opening(o) for o in list(self._opening)))
 
     async def _adopt_leftovers(self) -> None:
         """Sessions in a live state that no live runner holds (a crashed engine,
@@ -1538,12 +1595,23 @@ class AcpRunner:
                 live = _Live(
                     session=claimed.but(last_seq=newest), context=_current_context()
                 )
-                live.turn_id = live.active_turn = session.current_turn_id
                 final = self._without_agent(live)
-                if session.current_turn_id is not None:
+                left = session.current_turn_id
+                if left is not None and self._turn_end_stored(live.session, left):
+                    # Its end is stored (a session write failed after it).
+                    self._status(
+                        live,
+                        final,
+                        "engine restart",
+                        runner=None,
+                        current_turn_id=None,
+                        open_requests=(),
+                    )
+                elif left is not None:
+                    live.turn_id = live.active_turn = left
                     self._end_turn(
                         live,
-                        session.current_turn_id,
+                        left,
                         StopReason.INTERRUPTED,
                         state=final,
                         detail="engine restart",

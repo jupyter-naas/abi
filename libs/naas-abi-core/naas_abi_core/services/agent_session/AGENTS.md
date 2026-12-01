@@ -149,14 +149,18 @@ effort; the store is the truth.
   client connection turns it on; the client still sends only stable methods.
   `usage_update` is used when the agent sends it; the service works without it.
 - **One writer.** While a session names this runner, only it writes the
-  session's events. A write that loses to another writer **fences** the live
-  session: the agent stops and nothing more is written. An event is refused
-  when its `seq` holds another event (only that very event, stored by an
-  earlier attempt, is not a loss); a session write is refused when the stored
-  session names another runner, or no runner while this one holds it. A
-  failed session write keeps its change in memory, so the next event follows
-  the one stored. Each new live session starts from the stored session at its
-  newest stored event.
+  session's events. When an event's `seq` is taken, the runner reads the
+  stored session: if it still names this runner (an append of its own was
+  stored, but its reply was lost), the runner skips the write when the stored
+  event is this very one, else writes it after the newest stored event. If
+  the session names another runner, or none, the live session is **fenced**:
+  the agent stops and nothing more is written. A session write is fenced the
+  same way. A failed session write keeps its change in memory, so the next
+  event follows the one stored. Each new live session starts from the stored
+  session at its newest stored event.
+- **A turn ends once.** The turn is done as soon as its `turn_end` is stored,
+  before the session write; a start of the agent, or an adoption, that finds
+  an open turn whose end is stored only clears it.
 - **Nothing after a final status.** Once a session's `closed` or `failed`
   status is written, every later write for it is refused: an idle stop, a
   recovery or an agent exit that ends after a close writes nothing.
