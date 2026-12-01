@@ -39,6 +39,7 @@ from naas_abi_core.services.source_control.SourceControlPorts import (
     BranchNotFoundError,
     RepoExistsError,
     RepoNotFoundError,
+    ValidationError,
 )
 from naas_abi_core.services.source_control.SourceControlService import (
     SourceControlService,
@@ -149,6 +150,56 @@ def test_over_nats_the_token_is_the_callers_whatever_the_request_names():
             server.stop()
     assert adapter.find_user(external_id=alice.id) == "alice"
     assert adapter.find_user(external_id="bob") is None
+
+
+def test_a_token_is_revoked_only_by_its_own_user():
+    sc, h, adapter = _service()
+    alice, bob = h.user("alice"), h.user("bob")
+    with h.as_(actor="api", on_behalf_of=alice):
+        sc.ensure_user(email="alice@example.com", username="alice")
+        minted = sc.mint_revocable_git_token(user_id="bob")
+    assert adapter.git_token_names("alice") == [minted.name]
+    with h.as_(actor="api", on_behalf_of=bob):
+        sc.ensure_user(email="bob@example.com", username="bob")
+        # Bob names alice's token: his own forge user has no such token.
+        sc.revoke_git_token(name=minted.name, user_id="alice")
+    assert adapter.git_token_names("alice") == [minted.name]
+    with h.as_(actor="api", on_behalf_of=alice):
+        sc.revoke_git_token(name=minted.name)
+        sc.revoke_git_token(name=minted.name)  # gone already: no harm
+    assert adapter.git_token_names("alice") == []
+
+
+def test_revoking_needs_a_policy_and_a_token_name():
+    sc, h, _ = _service()
+    h.service_account("ci-nightly")
+    with h.as_(actor="ci-nightly"), pytest.raises(ResourceNotFoundError):
+        sc.revoke_git_token(name="abi-ci-1")
+    alice = h.user("alice")
+    with h.as_(actor="api", on_behalf_of=alice):
+        sc.ensure_user(email="alice@example.com", username="alice")
+        with pytest.raises(ValidationError):
+            sc.revoke_git_token(name="../other")
+
+
+def test_over_nats_a_revocable_token_is_minted_and_revoked_for_the_caller():
+    sc, h, adapter = _service()
+    alice = h.user("alice")
+    with nats_server() as url:
+        server = PrimaryServer(url, SourceControlPrimaryAdapterNATS(sc, JWT_SECRET))
+        server.start()
+        remote = _facade(url, "api")
+        try:
+            with h.as_(actor="api", on_behalf_of=alice):
+                remote.ensure_user(email="alice@example.com", username="alice")
+                minted = remote.mint_revocable_git_token(user_id="bob")
+                assert minted.token and minted.token not in repr(minted)
+                assert adapter.git_token_names("alice") == [minted.name]
+                remote.revoke_git_token(name=minted.name)
+        finally:
+            remote.adapter.close()
+            server.stop()
+    assert adapter.git_token_names("alice") == []
 
 
 def test_a_repository_is_placed_in_the_container_of_the_call_and_others_cannot_claim_it():

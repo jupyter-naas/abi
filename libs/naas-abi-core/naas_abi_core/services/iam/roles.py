@@ -135,7 +135,7 @@ PLATFORM_TYPES: tuple[_PlatformRow, ...] = (
     _PlatformRow(
         "source_control",
         ("forge_user/${principal.id}",),
-        self_=("EnsureUser", "MintGitToken"),
+        self_=("EnsureUser", "MintGitToken", "RevokeGitToken"),
     ),
     _PlatformRow(
         "activity_log",

@@ -17,6 +17,7 @@ from naas_abi_core.services.source_control.SourceControlPorts import (
 )
 from naas_abi_core.services.source_control.tests.source_control__secondary_adapter__generic_test import (
     GenericSourceControlSecondaryAdapterTest,
+    GitTokenContract,
 )
 
 
@@ -24,6 +25,22 @@ class TestInMemoryAdapter(GenericSourceControlSecondaryAdapterTest):
     @pytest.fixture
     def adapter_class(self):
         return InMemoryAdapter
+
+
+class TestInMemoryGitTokens(GitTokenContract):
+    @pytest.fixture
+    def git_token_adapter(self):
+        return InMemoryAdapter()
+
+    @pytest.fixture
+    def forge_user(self, git_token_adapter) -> str:
+        git_token_adapter.ensure_user(
+            external_id="alice-id", email="alice@example.com", username="alice"
+        )
+        return "alice"
+
+    def token_names(self, adapter, user: str) -> list[str]:
+        return adapter.git_token_names(user)
 
 
 def _repo(adapter: InMemoryAdapter) -> str:
