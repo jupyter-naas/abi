@@ -143,6 +143,9 @@ MAX_LINKS = 20
 MAX_NOTE = 20_000
 GAP = 1024.0
 MIN_GAP = 1e-6
+# What a move writes between its events and its task's card, by the stage-change protocol: the run that starts with it.
+# Called with the card version as read and the move's op id.
+InFlight: TypeAlias = Callable[[int, str], Awaitable[None]]
 # The fields whose edits carry the version they started from.
 TEXT_FIELDS = ("title", "description")
 
@@ -1466,41 +1469,57 @@ class TaskBoard:
         )
 
     async def _save_with(
-        self, task: Task, events: Sequence[TaskEvent], op: str | None = None
+        self,
+        task: Task,
+        events: Sequence[TaskEvent],
+        op: str | None = None,
+        in_flight: InFlight | None = None,
     ) -> Task:
         """`_save_all` of one task."""
-        return (await self._save_all([task], events, op))[0]
+        return (await self._save_all([task], events, op, in_flight))[0]
 
     async def _save_all(
-        self, tasks: Sequence[Task], events: Sequence[TaskEvent], op: str | None = None
+        self,
+        tasks: Sequence[Task],
+        events: Sequence[TaskEvent],
+        op: str | None = None,
+        in_flight: InFlight | None = None,
     ) -> list[Task]:
         """Saves the tasks with the history events of the change, by the stage-change protocol (`store.ops`): the events
-        first, in flight, then the tasks with `<op>@<version read>` in their `stage_ops`, then the events marked real. A
-        stop in between leaves events that no reader takes as real, which the sweep removes. Entries leaving a task's
-        `stage_ops` have their events marked real first. Raises TaskChanged when a task was saved since it was read."""
+        first, in flight, then what `in_flight` writes for each task (the run that starts with the move: it gets the
+        card version read and the op), then the tasks with `<op>@<version read>` in their `stage_ops`, then the events
+        marked real. A stop in between leaves events and runs that no reader takes as real, which a sweep removes.
+        Entries leaving a task's `stage_ops` have their events marked real first. Raises TaskChanged when a task was
+        saved since it was read."""
         now = self._clock()
         saved = [dataclasses.replace(task, updated_at=now) for task in tasks]
-        if self._events is None or not events:
+        if (self._events is None or not events) and in_flight is None:
             done = await self._tasks.save_many(saved)
             self._changed()
             return done
         op = op or new_op_id()
         read = {task.id: task for task in tasks}
-        await self._events.add_many(
-            [
-                dataclasses.replace(
-                    e, op=op, task_version=read[e.task_id].version, real=False
-                )
-                for e in events
-            ]
-        )
-        for task in tasks:
-            _, leaving = kept_stage_ops(task.stage_ops, stage_op(op, task.version))
-            if leaving:
-                await self._events.mark_real(task.id, leaving)
+        if self._events is not None and events:
+            await self._events.add_many(
+                [
+                    dataclasses.replace(
+                        e, op=op, task_version=read[e.task_id].version, real=False
+                    )
+                    for e in events
+                ]
+            )
+        if in_flight is not None:
+            for task in tasks:
+                await in_flight(task.version, op)
+        if self._events is not None:
+            for task in tasks:
+                _, leaving = kept_stage_ops(task.stage_ops, stage_op(op, task.version))
+                if leaving:
+                    await self._events.mark_real(task.id, leaving)
         done = await self._tasks.save_many(saved, op)
-        for task in tasks:
-            await self._events.mark_real(task.id, [stage_op(op, task.version)])
+        if self._events is not None:
+            for task in tasks:
+                await self._events.mark_real(task.id, [stage_op(op, task.version)])
         self._changed()
         return done
 
@@ -1651,11 +1670,17 @@ class TaskBoard:
         return held
 
     async def begin(
-        self, task_id: int, waiting: str, column: str, by: Actor | None = None
+        self,
+        task_id: int,
+        waiting: str,
+        column: str,
+        by: Actor | None = None,
+        in_flight: InFlight | None = None,
     ) -> Task:
         """Accepts a manual start of one of `column`'s agents while the task waits for you in `waiting` (Ready): the
         task moves there, the column checked under the move lock. Starting it is yours: it resets the counts that hold
-        the task."""
+        the task. `in_flight` writes the run that starts with the move, between its events and its card (`_save_all`):
+        each attempt of the move calls it again, with the card version it read."""
 
         async def still(task: Task, workflow: Workflow) -> None:
             if task.stage != waiting:
@@ -1664,7 +1689,13 @@ class TaskBoard:
                 )
 
         return await self._moved(
-            task_id, column, None, _reset, check=still, actor=by_hand(by)
+            task_id,
+            column,
+            None,
+            _reset,
+            check=still,
+            actor=by_hand(by),
+            in_flight=in_flight,
         )
 
     async def _moved(
@@ -1677,6 +1708,7 @@ class TaskBoard:
         by_hand: bool = False,
         actor: Doer = BY_WORK,
         op: str | None = None,
+        in_flight: InFlight | None = None,
     ) -> Task:
         """`check` refuses the move from the task as it is when it would move, before anything changes; `counts` are the
         changes to the counts that hold it. A move `by_hand` (yours) carries the agents you linked by hand into the new
@@ -1716,6 +1748,7 @@ class TaskBoard:
                         by_hand,
                         actor,
                         op,
+                        in_flight,
                     )
                 except TaskChanged as changed:
                     if changed.won is not None or attempt == MAX_STAGE_ATTEMPTS:
@@ -1751,6 +1784,7 @@ class TaskBoard:
         by_hand: bool,
         actor: Doer,
         op: str | None = None,
+        in_flight: InFlight | None = None,
     ) -> Task:
         """Moves the task into another column, under the lock: its stay there starts now. `actor` made the move, for its
         history, written with it under `op` (a new one without it)."""
@@ -1787,6 +1821,7 @@ class TaskBoard:
             None if _final(workflow, stage) else before,
             event,
             op,
+            in_flight,
         )
 
     async def _move(
@@ -1797,6 +1832,7 @@ class TaskBoard:
         before: int | None,
         event: TaskEvent | None = None,
         op: str | None = None,
+        in_flight: InFlight | None = None,
     ) -> Task:
         """`event` is the move's history, saved with the task once the move can't be refused: nothing waits between the
         save and the move's listeners, which start and stop its sessions."""
@@ -1807,7 +1843,10 @@ class TaskBoard:
         if before is None:
             rank = column[-1].rank + GAP if column else GAP
             return await self._save_with(
-                dataclasses.replace(task, stage=stage, rank=rank), events, op
+                dataclasses.replace(task, stage=stage, rank=rank),
+                events,
+                op,
+                in_flight,
             )
         index = next((i for i, t in enumerate(column) if t.id == before), None)
         if index is None:
@@ -1825,7 +1864,10 @@ class TaskBoard:
             low = column[index - 1].rank if index > 0 else 0.0
             high = column[index].rank
         return await self._save_with(
-            dataclasses.replace(task, stage=stage, rank=(low + high) / 2), events, op
+            dataclasses.replace(task, stage=stage, rank=(low + high) / 2),
+            events,
+            op,
+            in_flight,
         )
 
     async def _check_agent_is_free(self, agent: AgentLink) -> None:
