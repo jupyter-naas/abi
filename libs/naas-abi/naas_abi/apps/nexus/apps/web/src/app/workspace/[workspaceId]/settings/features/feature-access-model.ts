@@ -195,6 +195,7 @@ export const FEATURE_DESCRIPTIONS: Record<string, string> = {
   maps: 'Maps, their feeds and layers.',
   marketplace: 'The modules people browse and add.',
   ontology: 'The ontologies and their entities.',
+  orchestrations: 'The jobs and workflows of the modules: their schedules, runs and failures.',
   search: 'The search across the workspace and the web.',
   settings: 'The workspace settings pages.',
   sheets: 'Spreadsheets.',
@@ -218,6 +219,7 @@ export const FEATURE_PAGES: Record<string, string> = {
   maps: '/settings/maps',
   marketplace: '/settings/modules',
   ontology: '/settings/ontologies',
+  orchestrations: '/settings/orchestrations',
   search: '/settings/search',
   skills: '/settings/skills',
 };

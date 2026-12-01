@@ -172,3 +172,19 @@ class InMemoryInputValidator:
         return list(
             self.refuse.get(str(payload.get("name", "")) if isinstance(payload, dict) else "", [])
         )
+
+
+class InMemoryJobPauses:
+    """Paused schedules, by module: what ``DocumentJobPauses`` keeps in documents."""
+
+    def __init__(self, paused: dict[str, set[str]] | None = None) -> None:
+        self.paused_jobs: dict[str, set[str]] = {k: set(v) for k, v in (paused or {}).items()}
+        self.by: list[tuple[str, str, bool, str]] = []
+
+    async def paused(self, module_id: str) -> set[str]:
+        return set(self.paused_jobs.get(module_id, set()))
+
+    async def set_paused(self, module_id: str, job: str, paused: bool, *, by: str) -> None:
+        jobs = self.paused_jobs.setdefault(module_id, set())
+        (jobs.add if paused else jobs.discard)(job)
+        self.by.append((module_id, job, paused, by))

@@ -5,7 +5,7 @@ const link = (page: string) => ({ href: `/workspace/ws-1/settings/${page}`, labe
 
 describe('the policy the Features and Access pages set (`?policy=`)', () => {
   it('drives Access › Features, Core Services, Modules and every page under Features, nothing else', () => {
-    for (const page of ['features', 'core-services', 'modules', 'agents', 'datasets', 'files', 'workflows'])
+    for (const page of ['features', 'core-services', 'modules', 'agents', 'datasets', 'files', 'orchestrations'])
       expect(policyDriven(link(page).href)).toBe(true);
     for (const page of ['general', 'users', 'policies', 'groups'])
       expect(policyDriven(link(page).href)).toBe(false);

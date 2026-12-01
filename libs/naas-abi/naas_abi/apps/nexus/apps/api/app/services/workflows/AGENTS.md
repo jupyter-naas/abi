@@ -1,7 +1,7 @@
 # Workflows domain
 
 Durable workflows over REST: at `/api/workflows` for platform admins and their scripts, and at
-`/api/workspaces/{workspace_id}/workflows` for any user of a workspace, by module scope ("In a workspace" below). At `/api/workflows`, for platform admins and their scripts (`Authorization: Bearer abi_pk_...`, a personal API key). A workflow is a job with `kind="workflow"`, typed input and output schemas and a journal of steps: it runs on the jobs runtime and shows in the System → Jobs tab. This domain is a thin use-case layer over [`sysadmin`](../sysadmin/AGENTS.md)'s jobs admin, which owns the ports (catalogs, run records, steps, control, audit, input validation) and their adapters; read its Jobs section first.
+`/api/workspaces/{workspace_id}/workflows` for any user of a workspace, by module scope ("In a workspace" below). At `/api/workflows`, for platform admins and their scripts (`Authorization: Bearer abi_pk_...`, a personal API key). A workflow is a job with `kind="workflow"`, typed input and output schemas and a journal of steps: it runs on the jobs runtime and shows in Platform Settings › Orchestrations. This domain is a thin use-case layer over [`sysadmin`](../sysadmin/AGENTS.md)'s jobs admin, which owns the ports (catalogs, run records, steps, control, audit, input validation) and their adapters; read its Jobs section first.
 
 ## Layout
 
@@ -30,7 +30,7 @@ Access is `require_superadmin` (`services/auth/.../auth__primary_adapter__depend
 
 A run's `status` is QUEUED, RUNNING, RETRYING, SUCCEEDED, SKIPPED, FAILED, TIMED_OUT or CANCELLED; a failed run answers 200 on `?wait` with its `status` and `error`: check `status`.
 
-- Starts and cancels are audited exactly like the Jobs tab's (service `jobs`, operations `trigger` / `cancel`, resource `<module>/<workflow>` or `<module>/<run id>`), with the user and `via` = `user` (a session) or `api_key` (their personal key, `details.via`). If the audit record cannot be written (503 `audit`) nothing is started or cancelled; a refused input is not audited, because nothing is triggered.
+- Starts and cancels are audited exactly like Orchestrations' (service `jobs`, operations `trigger` / `cancel`, resource `<module>/<workflow>` or `<module>/<run id>`), with the user and `via` = `user` (a session) or `api_key` (their personal key, `details.via`). If the audit record cannot be written (503 `audit`) nothing is started or cancelled; a refused input is not audited, because nothing is triggered.
 - Errors name their source: `{"detail": {"source", "reason"}}`: `workflows` (404, 409, 422), `audit`, `jobs` (the broker), `runs` and `steps` (the document service) for a 503.
 
 ```bash

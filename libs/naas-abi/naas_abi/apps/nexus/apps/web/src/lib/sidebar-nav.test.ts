@@ -44,7 +44,15 @@ describe('mergeNavOrder', () => {
 
   it('leaves a customised order where the user put search', () => {
     const custom = ['home', 'chat', 'tasks', 'apps', 'files', 'search', 'maps', 'ontology', 'graph', 'datasets', 'slides', 'documents', 'sheets', 'code', 'marketplace'];
-    expect(mergeNavOrder(custom)).toEqual(custom);
+    // Orchestrations, new since, comes after its catalog predecessor (Sheets).
+    const merged = mergeNavOrder(custom);
+    expect(merged.filter((id) => id !== 'orchestrations')).toEqual(custom);
+    expect(merged.indexOf('orchestrations')).toBe(merged.indexOf('sheets') + 1);
+  });
+
+  it('follows the new default when the saved order is the one before Orchestrations', () => {
+    const beforeOrchestrations = ['home', 'search', 'apps', 'files', 'chat', 'tasks', 'maps', 'ontology', 'graph', 'datasets', 'slides', 'documents', 'sheets', 'code', 'marketplace'];
+    expect(mergeNavOrder(beforeOrchestrations)).toEqual([...DEFAULT_NAV_ORDER]);
   });
 
   it('follows the new default when the saved order is the one before Tasks', () => {
@@ -64,7 +72,7 @@ describe('mergeNavOrder', () => {
     const custom = ['home', 'chat', 'apps', 'files', 'search', 'maps', 'ontology', 'graph', 'datasets', 'slides', 'documents', 'sheets', 'code', 'marketplace'];
     const merged = mergeNavOrder(custom);
     expect(merged.indexOf('tasks')).toBe(merged.indexOf('chat') + 1);
-    expect(merged.filter((id) => id !== 'tasks')).toEqual(custom);
+    expect(merged.filter((id) => id !== 'tasks' && id !== 'orchestrations')).toEqual(custom);
   });
 });
 

@@ -41,10 +41,10 @@ describe('the last Settings pages', () => {
   });
 
   it('keeps the last page of each level, for its tab', () => {
-    rememberSettingsPath('/settings/system/jobs');
+    rememberSettingsPath('/settings/system/orchestrations');
     rememberSettingsPath('/workspace/ws-1/settings/agents');
     rememberSettingsPath('/account/appearance');
-    expect(settingsLevelReturnPath('platform')).toBe('/settings/system/jobs');
+    expect(settingsLevelReturnPath('platform')).toBe('/settings/system/orchestrations');
     expect(settingsLevelReturnPath('workspace')).toBe('/workspace/ws-1/settings/agents');
     expect(settingsLevelReturnPath('account')).toBe('/account/appearance');
     expect(settingsLevelReturnPath('organization')).toBeNull();
@@ -62,7 +62,7 @@ describe('the last Settings pages', () => {
   it('forgets them all at sign-out, the Console\'s old one too, so the next person starts from their own landing', () => {
     rememberSettingsPath('/organizations/acme/settings/users');
     rememberSettingsPath('/settings/users');
-    sessionStorage.setItem('nexus-settings-return-path:console', '/settings/system/jobs');
+    sessionStorage.setItem('nexus-settings-return-path:console', '/settings/system/orchestrations');
     forgetSettingsPaths();
     expect(settingsReturnPath('/account/profile')).toBe('/account/profile');
     expect(settingsLevelReturnPath('organization')).toBeNull();

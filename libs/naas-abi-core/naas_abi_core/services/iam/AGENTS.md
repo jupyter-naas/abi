@@ -1298,7 +1298,7 @@ Everything a module exposes is grantable per container (a workspace, a module's 
 (`module_scopes.py`). Two kinds, both marked `module_scope: true` on their resource
 types (`ResourceType.module_scope`), so the UI finds them and no role holds them:
 
-- **The `module` catalog.** Every agent, app, workflow and pipeline of every module,
+- **The `module` catalog.** Every agent, app, workflow, pipeline and job of every module,
   engine or remote, is `<container>/module:<type>/<module>/<name>`, named in the container
   of the call (`scope_resource`). `<module>` is the module's stable identifier: an engine
   module's configured key (`naas_abi`, `naas_abi_marketplace.applications.github`, which is
@@ -1307,12 +1307,19 @@ types (`ResourceType.module_scope`), so the UI finds them and no role holds them
   agent's name, the app's folder or name, the workflow's job name (a process class's
   is `workflow.<slug>` or `pipeline.<slug>`).
 
-  | Type | Use | Own runs |
-  |---|---|---|
-  | `agent` | `UseAgent` (write): chat, `/v1`, the roster, as a sub-agent | |
-  | `app` | `OpenApp` (read): the listing, the iframe, links and grants | |
-  | `workflow` | `RunWorkflow` (write): the listing, a start, as an agent's tool | `ReadWorkflowRuns` (read) |
-  | `pipeline` | `RunPipeline` (write) | `ReadPipelineRuns` (read) |
+  | Type | Use | Own runs | Every run |
+  |---|---|---|---|
+  | `agent` | `UseAgent` (write): chat, `/v1`, the roster, as a sub-agent | | |
+  | `app` | `OpenApp` (read): the listing, the iframe, links and grants | | |
+  | `workflow` | `RunWorkflow` (write): the listing, a start, as an agent's tool | `ReadWorkflowRuns` (read) | `ReadAllWorkflowRuns` (read) |
+  | `pipeline` | `RunPipeline` (write) | `ReadPipelineRuns` (read) | `ReadAllPipelineRuns` (read) |
+  | `job` | `RunJob` (write): a plain job (not a workflow), started by hand | | `ReadJobRuns` (read) |
+
+  "Every run" (`ALL_RUNS_ACTION`) reads any run of the item in the container, a
+  schedule's or another person's, with its input, result and logs; the use action
+  alone shows the runs' status and times there (Nexus's Orchestrations, ADR
+  `20261130_workspace_orchestrations`). A job's run is nobody's, so a job has no
+  "own runs" action.
 
 - **Declared catalogs.** A module may ship a catalog of its own: `iam_catalog.yaml`
   beside its module class (an engine module: `BaseModule.iam_catalog`, registered by

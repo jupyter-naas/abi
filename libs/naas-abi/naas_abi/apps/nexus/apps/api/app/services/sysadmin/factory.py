@@ -394,6 +394,7 @@ def build_jobs_admin(engine: Any, audit_engine: Callable[[], Any]) -> Any:
         steps: Any = SourceUnavailable("steps", off)
         control: Any = SourceUnavailable("jobs", off)
         queue: Any = SourceUnavailable("queue", off)
+        pauses: Any = SourceUnavailable("pauses", off)
     else:
         # For the signed-in admin: a manual trigger or cancel carries a delegation
         # that names the user, whose policy the job's host checks
@@ -436,6 +437,12 @@ def build_jobs_admin(engine: Any, audit_engine: Callable[[], Any]) -> Any:
         queue = _resource_source(
             "queue", lambda: _adapter("nats_job_queue", "NatsJobQueue")(connect, project)
         )
+        pauses = _resource_source(
+            "pauses",
+            lambda: _adapter("document_job_pauses", "DocumentJobPauses")(
+                lambda: engine.services.document_admin, project
+            ),
+        )
     return JobsAdminService(
         catalogs=catalogs,
         runs=runs,
@@ -446,6 +453,7 @@ def build_jobs_admin(engine: Any, audit_engine: Callable[[], Any]) -> Any:
         trace_ui_url=telemetry_info(configuration).ui_url,
         steps=steps,
         validator=_adapter("json_schema_validator", "JsonSchemaValidator")(),
+        pauses=pauses,
     )
 
 

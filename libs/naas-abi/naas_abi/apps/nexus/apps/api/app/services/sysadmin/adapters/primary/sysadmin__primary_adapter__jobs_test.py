@@ -101,6 +101,7 @@ def client(control, audit):
         ("GET", "/runs/acme.jobs/nightly:3"),
         ("POST", "/runs/acme.jobs/sync:9/cancel"),
         ("POST", "/acme.jobs/nightly/trigger"),
+        ("POST", "/acme.jobs/nightly/pause"),
     ],
 )
 def test_every_route_is_for_super_admins_only(control, audit, method, path):
@@ -139,6 +140,7 @@ def test_overview_shape(client):
         "last_run",
         "recent",
         "last_skipped",
+        "paused",
     }
     assert nightly["triggers"] == [
         {
@@ -252,3 +254,22 @@ def test_failures_since_a_time(client):
     assert [r["run_id"] for r in body["runs"]] == ["report:1", "nightly:2"]
     assert set(body["runs"][0]) == RUN_KEYS
     assert client.get(f"{BASE}/failures").json()["count"] == 1  # the last day
+
+
+def test_pause_and_resume_a_schedule(control, audit):
+    from naas_abi.apps.nexus.apps.api.app.services.sysadmin.adapters.secondary.in_memory_jobs import (  # noqa: E501
+        InMemoryJobPauses,
+    )
+
+    pauses = InMemoryJobPauses()
+    client = _client(_admin(control, audit, pauses=pauses, overview_ttl=0))
+    assert client.post(BASE + "/acme.jobs/nightly/pause", json={"paused": True}).json() == {
+        "paused": True
+    }
+    jobs = {j["key"]: j for j in client.get(BASE).json()["jobs"]}
+    assert jobs["acme.jobs/nightly"]["paused"] is True
+    assert jobs["acme.jobs/sync"]["paused"] is False
+    # An event job has no schedule to pause.
+    assert client.post(BASE + "/acme.other/report/pause", json={"paused": True}).status_code == 409
+    client.post(BASE + "/acme.jobs/nightly/pause", json={"paused": False})
+    assert pauses.paused_jobs == {"acme.jobs": set()}

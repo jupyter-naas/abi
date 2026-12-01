@@ -19,6 +19,7 @@ export const SECTION_LABELS: Record<SidebarSection, string> = {
   slides: 'Slides',
   sheets: 'Sheets',
   tasks: 'Tasks',
+  orchestrations: 'Orchestrations',
   documents: 'Documents',
   apps: 'Apps',
   marketplace: 'Marketplace',

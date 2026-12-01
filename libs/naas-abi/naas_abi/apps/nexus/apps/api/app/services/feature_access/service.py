@@ -261,7 +261,7 @@ def check_offer_changes(changes: Sequence[OfferChange]) -> None:
         raise ValueError("No change to save")
     for change in changes:
         if change.kind not in SECTIONS:
-            raise ValueError(f"{change.kind!r} is not agents, apps, workflows or pipelines")
+            raise ValueError(f"{change.kind!r} is not agents, apps, workflows, pipelines or jobs")
         if not change.module.strip() or not change.name.strip():
             raise ValueError("Name the module and the item (* for the whole module)")
 

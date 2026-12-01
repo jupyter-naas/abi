@@ -123,7 +123,7 @@ async def save_feature_access(
 
 
 class OfferChangeBody(BaseModel):
-    kind: Literal["agents", "apps", "workflows", "pipelines"]
+    kind: Literal["agents", "apps", "workflows", "pipelines", "jobs"]
     module: str = Field(min_length=1, max_length=200)
     # ``*``: every item of the module (a shared module offered whole).
     name: str = Field(min_length=1, max_length=200)
