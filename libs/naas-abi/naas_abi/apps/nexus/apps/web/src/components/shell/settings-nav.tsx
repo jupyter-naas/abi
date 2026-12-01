@@ -18,8 +18,8 @@ import {
   Package,
   Database,
   ServerCog,
+  GraphStar,
 } from 'lucide-react';
-import { GraphStar } from '@/components/icons/graph-star';
 import { opensSection, type AccessSection } from '@/components/access/access-sections';
 import type { AccessView } from '@/lib/iam-admin/types';
 import type { ResourceKind, WorkspaceResources } from '@/lib/workspace-resources';

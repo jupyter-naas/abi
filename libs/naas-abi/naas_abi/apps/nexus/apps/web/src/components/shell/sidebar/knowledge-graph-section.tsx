@@ -1,5 +1,5 @@
 'use client';
-import { GraphStar } from '@/components/icons/graph-star';
+import { GraphStar } from 'lucide-react';
 import { usePathname, useParams } from 'next/navigation';
 import { graphMode } from '@/lib/graph-explorer';
 import { CollapsibleSection } from './collapsible-section';
