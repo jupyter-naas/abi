@@ -41,6 +41,7 @@ Each domain is hexagonal:
 | `projects/` | Projects of a workspace, their instructions, branches and forge |
 | `runs/` | The runs models and the run, landing and pull request repositories that the board shares |
 | `board/` | The board of a workspace: tasks, their history, notes, files and uploads, links across projects, subtasks, the agents' operations, the board's settings |
+| `schedules/` | Schedules of a workspace: a task template, a cron expression in a time zone (read by the standard library), files for each run's task, and the run of each due time |
 | `conftest.py` | Test fixtures: document roots on SQLite and PostgreSQL, object storage on the file system |
 
 ## Storage rules
@@ -110,6 +111,28 @@ ids count per project.
   reservations) and `DocumentTaskFileRepository.sweep` (idle uploads, bytes and parts no document names). A loop that
   runs them comes with the API.
 
+## The schedules' documents
+
+| Collection | Id | What |
+|---|---|---|
+| `schedules` | `<project>:<schedule>` | A schedule with its template, times, last run and file metadata (`files`, `file_ids`). Its `revision` is the schedule's version. Bytes in object storage: `work/schedules/<schedule>/<file>` |
+
+- **Ids** count on the platform (counters `schedules`, `schedule_files`). The schedules of a workspace are read
+  project by project (`ProjectDirectory.ids`); a schedule or a file is read by its id in any project. A find by file
+  id uses `contains` on `file_ids`, which can scan the collection.
+- **Bytes first, then the schedule**; a delete removes the schedule, then its bytes.
+- **A change of project** writes the schedule in the new project's partition with the same schedule id, then deletes
+  the old document by CAS. While both exist, the older document counts. A move whose old document changed meanwhile
+  deletes its copy and is refused (`ScheduleChanged`).
+- **A fire** (`Schedules.fire`, what a schedule's job calls, at least once for each due time) skips while the latest
+  task it made is open, looks for the task of its due time, else makes it: the board holds `schedule_id` and
+  `scheduled_for` unique together, so a repeat finds that task. Then it records the run on the schedule by CAS, on top
+  of what another process saved meanwhile.
+- **Jobs.** A schedule's job is registered after the schedule is saved and removed when it is paused or deleted;
+  `Schedules.sync_jobs` puts right what a stop between the two left.
+- **Sweep rule** of the document adapter: `DocumentScheduleRepository.sweep` (the copy a stopped move left, and bytes
+  no schedule names).
+
 ## The multi-document write
 
 `WorkStore.write(writes)` is the one function through which every write of more than one document goes. The
@@ -164,7 +187,10 @@ These ports have an in-memory adapter and no ABI binding yet:
 | `workflows.ProjectWorkflows` | `CatalogProjectWorkflows` joins it to the projects catalog; the composition comes with the API |
 | `workflows.TaskPlaces` | `BoardTaskPlaces` joins it to the board; its `still()` holds one process only |
 | `board.WorkflowSource` cache | `CatalogWorkflowSource` keeps the workflows it read until its own process's catalog changes them: another process's change is not seen until then, the same limit as `still()`. The API's composition shares or clears it across processes |
-| `workflows.SchedulePlaces` | The schedules' adapter |
+| `workflows.SchedulePlaces` | `SchedulesSchedulePlaces` joins it to the schedules; its `still()` holds one process only; the composition comes with the API |
+| `schedules.ScheduleJobs` | ABI's jobs, which fire each active schedule at its due times (at least once) |
+| `schedules.OwnerAccess` | The work service's access port, bound to IAM (`InMemoryOwnerAccess(allow_all=True)` until then) |
+| `schedules.TaskMaker` | Already joined (`BoardTaskMaker`); composed with the API |
 | `workflows.SeedSource` | Workspace settings, with the API |
 | `projects.BranchLister`, `projects.ForgeDetector` | `source_control` adapters |
 | `projects.WorkflowDefaults` | `CatalogWorkflowDefaults` joins it to the workflows catalog; the composition comes with the API |
