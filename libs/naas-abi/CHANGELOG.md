@@ -121,6 +121,15 @@
 
 <!-- version list -->
 
+## v7.10.2 (2026-12-01)
+
+### Bug Fixes
+
+- **nexus**: Workspace settings show only what the organization offers, as Features do
+  ([#1690](https://github.com/jupyter-naas/abi/pull/1690),
+  [`c9a2e9a`](https://github.com/jupyter-naas/abi/commit/c9a2e9a71f1313d642133c0ffc7a364305d0e569))
+
+
 ## v7.10.1 (2026-12-01)
 
 ### Bug Fixes
