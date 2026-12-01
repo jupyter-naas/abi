@@ -8,18 +8,18 @@ import {
   KeyRound,
   Users,
   Group,
-  Workflow,
+  Network,
   Zap,
   Search,
   Map,
   LayoutGrid,
   Files,
-  Waypoints,
   type LucideIcon,
   Package,
   Database,
   ServerCog,
 } from 'lucide-react';
+import { GraphStar } from '@/components/icons/graph-star';
 import { opensSection, type AccessSection } from '@/components/access/access-sections';
 import type { AccessView } from '@/lib/iam-admin/types';
 import type { ResourceKind, WorkspaceResources } from '@/lib/workspace-resources';
@@ -86,21 +86,23 @@ export const SETTINGS_GROUPS: SettingsNavGroup[] = [
       { href: '/settings/apps', label: 'Apps', icon: LayoutGrid, feature: 'apps', kinds: ['apps'] },
       // The dataset namespaces the workspace uses (its offer closes the others).
       { href: '/settings/datasets', label: 'Datasets', icon: Database, feature: 'datasets' },
+      // The jobs, workflows and pipelines it shows in Orchestrations, of the modules it offers.
+      {
+        href: '/settings/orchestrations',
+        label: 'Orchestrations',
+        icon: Network,
+        feature: 'orchestrations',
+        kinds: ['workflows', 'pipelines', 'jobs'],
+      },
       // Every kind of files: shown even when Workspace Files is off, which is turned on here.
       { href: '/settings/files', label: 'Files', icon: Files },
-      { href: '/settings/graphs', label: 'Graphs', icon: Waypoints, feature: 'graph' },
+      { href: '/settings/graphs', label: 'Graphs', icon: GraphStar, feature: 'graph' },
       { href: '/settings/maps', label: 'Maps', icon: Map, feature: 'maps' },
       // The chat's models: gone with the chat (Access None).
       { href: '/settings/models', label: 'Models', icon: Cpu, feature: 'chat' },
       { href: '/settings/ontologies', label: 'Ontologies', icon: BrainCircuit, feature: 'ontology' },
       { href: '/settings/search', label: 'Search', icon: Search, feature: 'search' },
       { href: '/settings/skills', label: 'Skills', icon: Zap, feature: 'skills' },
-      {
-        href: '/settings/workflows',
-        label: 'Workflows',
-        icon: Workflow,
-        kinds: ['workflows', 'pipelines'],
-      },
     ],
   },
 ];

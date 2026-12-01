@@ -48,8 +48,10 @@ RUNNERS_DESCRIPTION = (
 def workflow_runners_document() -> dict[str, Any]:
     statements = []
     for kind in ("workflows", "pipelines"):
-        sid, actions = SECTIONS[kind]
+        sid, _offered = SECTIONS[kind]
         type_name = module_scopes.WORKFLOW if kind == "workflows" else module_scopes.PIPELINE
+        # Start and read one's own runs: not everyone's (the offer's "every run").
+        actions = (module_scopes.USE_ACTION[type_name], module_scopes.RUNS_ACTION[type_name])
         statements.append(
             {
                 "sid": sid.replace("Offer", "Run"),

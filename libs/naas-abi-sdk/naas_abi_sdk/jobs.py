@@ -930,6 +930,17 @@ def runs_collection(project: str) -> str:
     return f"job_runs_{_hash(project)[:16]}"
 
 
+def job_pauses_collection(project: str) -> str:
+    """The jobs whose schedules are paused: one document per job (its name), in its
+    module's namespace, ``{"paused": true, "by": ..., "at": ...}``. A tick of a paused
+    schedule is recorded SKIPPED ("Paused"), never run; a manual trigger still runs.
+    Nexus writes them (Orchestrations, platform admins)."""
+    return f"job_pauses_{_hash(project)[:16]}"
+
+
+PAUSED_REASON = "Paused: its schedule is suspended"
+
+
 def running_inputs_collection(project: str) -> str:
     """The input claims of ``skip_if_running`` jobs: one document per job and
     input, naming the run that holds it."""

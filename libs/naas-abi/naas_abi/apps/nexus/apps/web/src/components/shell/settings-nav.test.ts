@@ -13,7 +13,7 @@ import { describeModuleResources, type WorkspaceResources } from '@/lib/workspac
 function resources(over: Partial<WorkspaceResources> = {}): WorkspaceResources {
   return {
     organization_id: 'org-1',
-    features: ['agents', 'apps', 'chat', 'datasets', 'files', 'graph', 'maps', 'ontology', 'search', 'skills', 'settings'],
+    features: ['agents', 'apps', 'chat', 'datasets', 'files', 'graph', 'maps', 'ontology', 'orchestrations', 'search', 'skills', 'settings'],
     modules: [],
     totals: { agents: 2, apps: 1, workflows: 0, pipelines: 1 },
     ...over,
@@ -26,6 +26,17 @@ const labels = (groups: ReturnType<typeof visibleSettingsGroups>) =>
   groups.flatMap((group) => group.items.map((item) => item.label));
 
 describe('workspace settings nav', () => {
+  it('shows Orchestrations by its feature, with its own icon; Workflows is the platform\'s now', () => {
+    const all = SETTINGS_GROUPS.flatMap((group) => group.items);
+    const orchestrations = all.find((item) => item.label === 'Orchestrations');
+    expect(orchestrations?.href).toBe('/settings/orchestrations');
+    expect(all.map((item) => item.label)).not.toContain('Workflows');
+    expect(settingsItemFor('/workspace/ws-1/settings/workflows')).toBeUndefined();
+    const shown = (features: string[]) => labels(visibleSettingsGroups(resources({ features }), undefined, SETTINGS_GROUPS));
+    expect(shown(['apps', 'settings'])).not.toContain('Orchestrations');
+    expect(shown(['apps', 'settings', 'orchestrations'])).toContain('Orchestrations');
+  });
+
   it('lists every entry the caller may use', () => {
     expect(
       labels(visibleSettingsGroups(resources(), undefined, SETTINGS_GROUPS, { access: IAM, readsAnalytics: true }))
@@ -118,32 +129,32 @@ describe('workspace settings nav', () => {
     expect(shown).toContain('Files');
   });
 
-  it('hides Apps and Workflows when the caller may use none of theirs', () => {
+  it('hides Apps and Orchestrations when the caller may use none of theirs', () => {
     const none = { agents: 0, apps: 0, workflows: 0, pipelines: 0 };
     const shown = labels(visibleSettingsGroups(resources({ totals: none })));
     expect(shown).not.toContain('Apps');
-    expect(shown).not.toContain('Workflows');
+    expect(shown).not.toContain('Orchestrations');
     // Agents the workspace builds itself stay manageable.
     expect(shown).toContain('Agents');
     const pipelines = labels(visibleSettingsGroups(resources({ totals: { ...none, pipelines: 2 } })));
-    expect(pipelines).toContain('Workflows');
+    expect(pipelines).toContain('Orchestrations');
   });
 
   it('never hides an entry for a kind whose source did not answer', () => {
     const none = { agents: 0, apps: 0, workflows: 0, pipelines: 0 };
     const down = resources({ totals: none, unavailable: ['workflows', 'pipelines'] });
     const shown = labels(visibleSettingsGroups(down));
-    // The jobs did not answer: Workflows stays; Apps, answered with none, does not.
-    expect(shown).toContain('Workflows');
+    // The jobs did not answer: Orchestrations stays; Apps, answered with none, does not.
+    expect(shown).toContain('Orchestrations');
     expect(shown).not.toContain('Apps');
-    expect(settingsItemShown(settingsItemFor('/workspace/ws-1/settings/workflows')!, down)).toBe(true);
+    expect(settingsItemShown(settingsItemFor('/workspace/ws-1/settings/orchestrations')!, down)).toBe(true);
   });
 
   it('follows the caller flags while the resources are unknown', () => {
     const shown = labels(visibleSettingsGroups(null, { apps: false, maps: true }));
     expect(shown).not.toContain('Apps');
     expect(shown).toContain('Maps');
-    expect(shown).toContain('Workflows');
+    expect(shown).toContain('Orchestrations');
   });
 
   it('finds the entry of a path, nested pages included', () => {

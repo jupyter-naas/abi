@@ -26,6 +26,7 @@ import {
   Mail,
   MessagesSquare,
   Network,
+  Workflow,
   Package,
   PackageCheck,
   Palette,
@@ -41,9 +42,9 @@ import {
   Users,
   Group,
   Waypoints,
-  Workflow,
   Zap,
 } from 'lucide-react';
+import { GraphStar } from '@/components/icons/graph-star';
 import { PLATFORM_ACCESS_PATH, platformAccessPath } from '@/components/access/access-paths';
 import { ACCESS_SECTIONS, type AccessSection } from '@/components/access/access-sections';
 import {
@@ -53,6 +54,7 @@ import {
   systemViewPath,
   type SystemView,
 } from '../system/system-tabs';
+import { PLATFORM_WORKFLOWS_PATH } from '../resources/workflows/workflows-path';
 import { PLATFORM_DRIVES_PATH } from '../drives/drives-model';
 import { PLATFORM_GENERAL_PATH } from '../general/general-model';
 import { PLATFORM_ORGANIZATIONS_PATH } from '../organizations/organizations-model';
@@ -102,7 +104,7 @@ export const PLATFORM_SETTINGS_INDEX = '/settings';
 const SYSTEM_ICONS: Record<SystemView, LucideIcon> = {
   overview: Gauge,
   services: Server,
-  jobs: Workflow,
+  orchestrations: Network,
   agents: Bot,
   modules: Blocks,
   nats: Cable,
@@ -122,7 +124,7 @@ export const SERVICE_ICONS: Record<string, LucideIcon> = {
   email: Mail,
   source_control: GitBranch,
   coding_environment: TerminalSquare,
-  triple_store: Network,
+  triple_store: GraphStar,
   vector_store: Boxes,
   document: Braces,
   dataset: Sheet,
@@ -198,6 +200,15 @@ export const USERS_ITEM: PlatformSettingsNavItem = {
 };
 
 /** The storage backends: where the platform stores files (read-only). */
+/** Resources › Workflows: every workflow and pipeline of the modules, read only. */
+export const WORKFLOWS_ITEM: PlatformSettingsNavItem = {
+  id: 'workflows',
+  label: 'Workflows',
+  href: PLATFORM_WORKFLOWS_PATH,
+  icon: Workflow,
+  needs: READ_SYSTEM,
+};
+
 export const DRIVES_ITEM: PlatformSettingsNavItem = {
   id: 'drives',
   label: 'Drives',
@@ -277,6 +288,7 @@ const PADDED_ITEM_IDS: ReadonlySet<string> = new Set([
   ORGANIZATIONS_ITEM.id,
   USERS_ITEM.id,
   DRIVES_ITEM.id,
+  WORKFLOWS_ITEM.id,
   MODELS_ITEM.id,
   ...ACCESS_ITEMS.map((item) => item.id),
   ...ORGANIZATION_OFFER_ITEMS.map((item) => item.id),
@@ -311,7 +323,7 @@ export const platformSettingsGroups: PlatformSettingsNavGroup[] = [
       systemItem('modules'),
       serviceItem('discovery'),
       systemItem('agents'),
-      systemItem('jobs'),
+      systemItem('orchestrations'),
       systemItem('nats'),
       serviceItem('bus'),
       LAYERS_ITEM,
@@ -330,7 +342,8 @@ export const platformSettingsGroups: PlatformSettingsNavGroup[] = [
   },
   {
     label: 'Resources',
-    items: [DRIVES_ITEM, ...servicePagesIn('resources').map((page) => serviceItem(page.service))],
+    // Workflows first: what the modules bring that no feature shows yet.
+    items: [WORKFLOWS_ITEM, DRIVES_ITEM, ...servicePagesIn('resources').map((page) => serviceItem(page.service))],
   },
   {
     label: 'Data',

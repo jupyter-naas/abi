@@ -80,7 +80,7 @@ describe('platformSettingsGroups', () => {
       ['Modules', '/settings/system/modules'],
       ['Discovery', '/settings/system/discovery'],
       ['Agents', '/settings/system/agents'],
-      ['Jobs', '/settings/system/jobs'],
+      ['Orchestrations', '/settings/system/orchestrations'],
       ['NATS', '/settings/system/nats'],
       ['Bus', '/settings/system/bus'],
       ['Layers', '/settings/system/layers'],
@@ -94,6 +94,8 @@ describe('platformSettingsGroups', () => {
       ['Activity log', '/settings/activity/log'],
     ]);
     expect(items('Resources')).toEqual([
+      // Workflows first: what the modules bring that no feature shows yet.
+      ['Workflows', '/settings/resources/workflows'],
       ['Drives', '/settings/drives'],
       ['Models', '/settings/resources/models'],
       ['Secrets', '/settings/resources/secrets'],
@@ -154,7 +156,7 @@ describe('platformSettingsGroups', () => {
 
 describe('what the caller sees', () => {
   it('shows a platform admin everything, General first', () => {
-    expect(ids(platformAdmin)).toHaveLength(43);
+    expect(ids(platformAdmin)).toHaveLength(44);
     expect(ids(platformAdmin)).toContain('users');
     expect(ids(platformAdmin)).toContain('drives');
     expect(visiblePlatformSettingsGroups(platformAdmin).map((group) => group.label)).toEqual(GROUPS);
@@ -251,7 +253,7 @@ describe('parsePlatformSettingsRoute', () => {
 
   it('parses System, Activity and service pages, the Access pages and a person under Users', () => {
     expect(parsePlatformSettingsRoute('/settings/system').item?.id).toBe('system-overview');
-    expect(parsePlatformSettingsRoute('/settings/system/jobs').item?.id).toBe('system-jobs');
+    expect(parsePlatformSettingsRoute('/settings/system/orchestrations').item?.id).toBe('system-orchestrations');
     expect(parsePlatformSettingsRoute('/settings/activity/events').item?.id).toBe('system-events');
     expect(parsePlatformSettingsRoute('/settings/system/bus').item?.id).toBe('service-bus');
     expect(parsePlatformSettingsRoute('/settings/resources/models').item?.id).toBe('service-model_registry');
@@ -264,7 +266,7 @@ describe('parsePlatformSettingsRoute', () => {
     expect(parsePlatformSettingsRoute('/settings/organizations').item?.id).toBe('organizations');
     expect(parsePlatformSettingsRoute('/settings/users').item?.id).toBe('users');
     expect(parsePlatformSettingsRoute('/settings/drives').item?.id).toBe('drives');
-    expect(parsePlatformSettingsRoute('/settings/system/jobs').table).toBeNull();
+    expect(parsePlatformSettingsRoute('/settings/system/orchestrations').table).toBeNull();
   });
 
   it('ignores workspace and organization settings', () => {

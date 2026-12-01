@@ -97,6 +97,7 @@ def test_every_type_naas_abi_lists_has_a_lister(loop):
         ("module", "app"),
         ("module", "workflow"),
         ("module", "pipeline"),
+        ("module", "job"),
     }
 
 

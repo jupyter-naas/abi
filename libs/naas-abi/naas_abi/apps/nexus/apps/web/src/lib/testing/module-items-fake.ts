@@ -19,7 +19,7 @@ export type FakeCatalog = {
 
 export function createModuleItemsFake() {
   let catalog: FakeCatalog = {};
-  let offered: Record<OfferKind, OfferItem[]> = { agents: [], apps: [], workflows: [], pipelines: [] };
+  let offered: Record<OfferKind, OfferItem[]> = { agents: [], apps: [], workflows: [], pipelines: [], jobs: [] };
   const saves: { changes: OfferChange[]; policyId: string | null }[] = [];
   const reads: (string | null)[] = [];
 
@@ -78,7 +78,7 @@ export function createModuleItemsFake() {
     reads,
     set(next: FakeCatalog) {
       catalog = next;
-      offered = { agents: [], apps: [], workflows: [], pipelines: [], ...next.offered };
+      offered = { agents: [], apps: [], workflows: [], pipelines: [], jobs: [], ...next.offered } as Record<OfferKind, OfferItem[]>;
       saves.length = 0;
       reads.length = 0;
     },

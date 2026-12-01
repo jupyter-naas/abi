@@ -2,8 +2,9 @@
 
 import { createPortal } from 'react-dom';
 import {
-  Search, BrainCircuit, Waypoints, Database, Map, Presentation, Store, Settings, X, Home,
+  Search, BrainCircuit, Database, Map, Presentation, Store, Settings, X, Home,
 } from 'lucide-react';
+import { GraphStar } from '@/components/icons/graph-star';
 import { useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
 import { cn } from '@/lib/utils';
@@ -26,7 +27,7 @@ const MORE_ITEMS: MoreItem[] = [
   { id: 'maps', label: 'Maps', icon: <Map size={18} />, href: '/maps', section: 'maps', feature: 'maps' },
   { id: 'search', label: 'Search', icon: <Search size={18} />, href: '/search', section: 'search', feature: 'search' },
   { id: 'ontology', label: 'Ontology', icon: <BrainCircuit size={18} />, href: '/ontology', section: 'ontology', feature: 'ontology' },
-  { id: 'graph', label: 'Knowledge Graph', icon: <Waypoints size={18} />, href: '/graph/explorer', section: 'graph', feature: 'graph' },
+  { id: 'graph', label: 'Knowledge Graph', icon: <GraphStar size={18} />, href: '/graph/explorer', section: 'graph', feature: 'graph' },
   { id: 'datasets', label: 'Datasets', icon: <Database size={18} />, href: '/datasets', section: 'datasets', feature: 'datasets' },
   { id: 'slides', label: 'Slides', icon: <Presentation size={18} />, href: '/slides', section: 'slides', feature: 'slides' },
   { id: 'marketplace', label: 'Marketplace', icon: <Store size={18} />, href: '/marketplace', section: 'marketplace', feature: 'marketplace' },

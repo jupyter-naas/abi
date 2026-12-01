@@ -40,7 +40,7 @@ The web pages are Platform Settings › System (`/settings/system[/<view>]`, `ap
 - NATS calls must stay bounded: a dashboard never waits on nats-py's reconnect loop.
 - `adapters/secondary/nats_integration_test.py` runs both NATS adapters against a real `nats-server -js -m`; run it after changing them.
 
-## Jobs (Jobs tab)
+## Jobs (Platform Settings › Orchestrations)
 
 - `jobs.py`: values (`JobDefinition` with structured `TriggerSpec`, `JobRun`, views) and ports: `JobCatalog` (engine owners, discovery), `JobRunStore` (run records), `StepStore` (a workflow run's journal), `InputValidator` (a workflow input against its schema), `JobControl` (trigger with an optional idempotency key, cancel), `JobQueue` (consumer depth). Errors: `JobNotFound` (`WorkflowNotFound`: the name is a plain job or unknown), `RunNotFound`, `RunNotCancellable`, `InvalidInput` (the schema issues).
 - Workflows are jobs. `JobDefinition.kind` is `job` or `workflow`; a workflow has `input_schema` / `output_schema` (JSON Schema objects, None when it declares none) and its Cron / Every triggers may carry an `input`. Both catalogs fill them from the descriptor (`job_catalogs.json_object` reads a schema or input given as an object or as JSON text). A descriptor without these fields is a plain job.

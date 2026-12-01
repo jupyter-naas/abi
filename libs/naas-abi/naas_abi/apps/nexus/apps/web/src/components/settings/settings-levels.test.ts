@@ -65,7 +65,7 @@ describe('the levels of Settings', () => {
   it('goes from the widest level to the narrowest, each with only what the caller opens', () => {
     expect(titles(all)).toEqual(['Platform', 'Organization', 'Workspace', 'Account']);
     expect(labels(all, 'organization')).toContain('Users');
-    expect(labels(all, 'platform')).toEqual(expect.arrayContaining(['General', 'Organizations', 'Users', 'Jobs']));
+    expect(labels(all, 'platform')).toEqual(expect.arrayContaining(['General', 'Organizations', 'Users', 'Orchestrations']));
     expect(labels(all, 'platform')).not.toContain('Roles & permissions');
     expect(labels(all, 'organization')).toEqual(expect.arrayContaining(['Users', 'Policies', 'Groups']));
     expect(labels(all, 'organization')).not.toContain('Roles & permissions');
@@ -149,7 +149,7 @@ describe('the levels of Settings', () => {
 describe('the level the column lists', () => {
   it('is the page\'s', () => {
     const levels = settingsLevels(all);
-    expect(currentSettingsLevel(levels, '/settings/system/jobs')?.id).toBe('platform');
+    expect(currentSettingsLevel(levels, '/settings/system/orchestrations')?.id).toBe('platform');
     expect(currentSettingsLevel(levels, '/organizations/acme/settings/members')?.id).toBe('organization');
     expect(currentSettingsLevel(levels, '/workspace/ws-1/settings/agents')?.id).toBe('workspace');
     expect(currentSettingsLevel(levels, '/account')?.id).toBe('account');
@@ -173,9 +173,9 @@ describe('the tabs of Settings', () => {
   });
 
   it('are the levels, widest first, the page\'s marked and staying on the page', () => {
-    const tabs = settingsTabs(settingsLevels(all), '/settings/system/jobs', { mobile: false, lastVisited: nothingVisited });
+    const tabs = settingsTabs(settingsLevels(all), '/settings/system/orchestrations', { mobile: false, lastVisited: nothingVisited });
     expect(tabs.map((tab) => [tab.label, tab.href, tab.active])).toEqual([
-      ['Platform', '/settings/system/jobs', true],
+      ['Platform', '/settings/system/orchestrations', true],
       ['Organization', '/organizations/acme/settings/general', false],
       ['Workspace', '/workspace/ws-1/settings/general', false],
       ['Account', '/account/profile', false],

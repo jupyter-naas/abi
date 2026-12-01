@@ -6,7 +6,7 @@
  * run can be cancelled; the API audits it and the owning host stops it.
  */
 import '../data/data.css';
-import '../jobs/jobs.css';
+import '../orchestrations/jobs.css';
 import './agents.css';
 
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -24,7 +24,7 @@ import { Loading } from '@/components/ui/spinner';
 import { Tabs } from '@/components/ui/tabs';
 import { toast } from '@/components/ui/toast';
 import { CopyButton, Property, Hint, RelativeTime, StatusPill, useNow } from '../data/data-ui';
-import { formatMs, moduleLabel } from '../jobs/jobs-model';
+import { formatMs, moduleLabel } from '../orchestrations/jobs-model';
 import { createAgentsApi, type AgentsApi } from './agents-api';
 import { STATUS_FILTERS, isActive, isCancellable, runDuration, splitKey, statusLabel, statusTone } from './agents-model';
 import type { AgentRunDetail, AgentRunSummary } from './agents-types';

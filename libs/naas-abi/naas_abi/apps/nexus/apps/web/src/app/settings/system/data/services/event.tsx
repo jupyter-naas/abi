@@ -14,12 +14,12 @@ import {
   KeyRound,
   Lock,
   Mail,
-  Network,
   Radio,
   Waypoints,
   Zap,
   type LucideIcon,
 } from 'lucide-react';
+import { GraphStar } from '@/components/icons/graph-star';
 import { absoluteTime, compactIri, dayLabel, formatBytes, formatCount, parseJson, tail } from '../data-model';
 import type { ResourceDetail } from '../data-types';
 import { Badge } from '@/components/ui/badge';
@@ -39,7 +39,7 @@ const DOMAIN_ICONS: Record<string, LucideIcon> = {
   nexus: Building2,
   object_storage: HardDrive,
   secret: Lock,
-  triple_store: Network,
+  triple_store: GraphStar,
   vector_store: Boxes,
 };
 

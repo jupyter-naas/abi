@@ -59,7 +59,14 @@ def test_an_offer_is_written_in_sections_and_read_back():
     )
     document = offer_document(offer)
     sids = [s["sid"] for s in document["statements"]]
-    assert sids == ["OfferAgents", "OfferApps", "OfferWorkflows", "OfferPipelines", "OfferFeatures"]
+    assert sids == [
+        "OfferAgents",
+        "OfferApps",
+        "OfferWorkflows",
+        "OfferPipelines",
+        "OfferJobs",
+        "OfferFeatures",
+    ]
     agents = document["statements"][0]
     assert agents["actions"] == ["module:UseAgent"]
     # One item by name, a shared module whole: never every module.
@@ -67,7 +74,14 @@ def test_an_offer_is_written_in_sections_and_read_back():
         "${scope}/module:agent/acme.sales/SalesAgent",
         "${scope}/module:agent/shared.search/*",
     ]
-    assert document["statements"][2]["actions"] == ["module:RunWorkflow", "module:ReadWorkflowRuns"]
+    assert document["statements"][2]["actions"] == [
+        "module:RunWorkflow",
+        "module:ReadWorkflowRuns",
+        "module:ReadAllWorkflowRuns",
+    ]
+    jobs = document["statements"][4]
+    assert jobs["actions"] == ["module:RunJob", "module:ReadJobRuns"]
+    assert jobs["resources"] == ["${scope}/module:job/shared.search/*"]
     assert offer_of(document) == offer
     assert in_offer_form(document)
     assert offer.offers("workflows", "shared.search", "nightly")

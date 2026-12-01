@@ -27,6 +27,8 @@ export const WORKSPACE_PAGE_DESCRIPTIONS: Record<string, string> = {
   '/settings/search': 'What Search looks into: its sources and topics',
   '/settings/skills': 'Reusable prompts, run in the chat with /<slug>',
   '/settings/workflows': 'The module workflows and pipelines of this workspace',
+  '/settings/orchestrations':
+    'Jobs, workflows and pipelines of the modules this workspace offers',
 };
 
 /** An organization's pages, by slug. */
@@ -75,6 +77,7 @@ export const PLATFORM_PAGE_DESCRIPTIONS: Record<string, string> = {
   theme: 'Every component of the design kit, in its states',
   organizations: 'Every organization on the platform',
   users: 'Every account, and what each holds at every level',
+  workflows: 'Every workflow and pipeline of the modules, read only',
   'access-groups': 'Groups of people, to give rights to many at once',
   'access-policies': 'The policies that decide who may do what, at every level',
   'access-features': 'The Nexus features an organization offers its workspaces',

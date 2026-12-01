@@ -25,6 +25,7 @@ export function SystemRefresh({ onClick }: { onClick: () => void }) {
 /**
  * A page of the Platform Settings shell that fills its height: the title, its
  * actions, then a body that scrolls (or lays out its own panes when `flush`).
+ * `bare`: the view draws its own title (it changes with what is open), no header here.
  */
 export function SystemFrame({
   title,
@@ -32,6 +33,7 @@ export function SystemFrame({
   badge,
   actions,
   flush = false,
+  bare = false,
   children,
 }: {
   title: string;
@@ -39,13 +41,16 @@ export function SystemFrame({
   badge?: React.ReactNode;
   actions?: React.ReactNode;
   flush?: boolean;
+  bare?: boolean;
   children: React.ReactNode;
 }) {
   return (
     <div className="system-page">
-      <div className="system-page-header">
-        <OrgSettingsPageHeader title={title} subtitle={subtitle} badge={badge} actions={actions} />
-      </div>
+      {!bare && (
+        <div className="system-page-header">
+          <OrgSettingsPageHeader title={title} subtitle={subtitle} badge={badge} actions={actions} />
+        </div>
+      )}
       <div className={flush ? 'system-body system-body-flush' : 'system-body'}>{children}</div>
     </div>
   );

@@ -209,6 +209,7 @@ FeatureKey = Literal[
     "sheets",
     # Workspace tasks (weekly iterations, board view). Owners and admins by default.
     "tasks",
+    "orchestrations",
 ]
 
 # Default catalog (excludes opt-in features like "code").
@@ -229,6 +230,7 @@ _ALL_FEATURES: list[FeatureKey] = [
     "documents",
     "sheets",
     "tasks",
+    "orchestrations",
 ]
 
 

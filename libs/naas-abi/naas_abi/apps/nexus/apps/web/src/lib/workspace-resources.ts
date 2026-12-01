@@ -1,7 +1,7 @@
 import { authFetch } from '@/stores/auth';
 
 /** Module resources the caller may use in a workspace, by their plural, as the API counts them. */
-export type ResourceKind = 'agents' | 'apps' | 'workflows' | 'pipelines';
+export type ResourceKind = 'agents' | 'apps' | 'workflows' | 'pipelines' | 'jobs';
 
 export interface ModuleResources {
   module: string;
@@ -9,6 +9,8 @@ export interface ModuleResources {
   apps: number;
   workflows: number;
   pipelines: number;
+  /** Plain jobs (Orchestrations); absent from an API before them. */
+  jobs?: number;
 }
 
 /**
@@ -20,7 +22,7 @@ export interface WorkspaceResources {
   organization_id: string | null;
   features: string[];
   modules: ModuleResources[];
-  totals: Record<ResourceKind, number>;
+  totals: Partial<Record<ResourceKind, number>> & Record<Exclude<ResourceKind, 'jobs'>, number>;
   /** Kinds a source did not answer for (discovery, the jobs): their totals may be short. */
   unavailable?: ResourceKind[];
 }

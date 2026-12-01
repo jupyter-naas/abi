@@ -436,6 +436,19 @@ async def _prepare_iam() -> None:
                 # Each organization and workspace has its access policy and its
                 # members and admins groups (made once for those that predate them).
                 await container_defaults.migrate(db)
+                # Features added since the offers were written, offered once by each
+                # offer that offers features (their levels decide who uses them).
+                try:
+                    from naas_abi.apps.nexus.apps.api.app.services.iam import (
+                        feature_introductions,
+                    )
+
+                    await feature_introductions.migrate(db)
+                except Exception:  # noqa: BLE001 - retried at the next start
+                    await db.rollback()
+                    log.exception(
+                        "The features introduced were not offered: the next start retries"
+                    )
                 # Once, after those: per-person attachments become groups (#1587).
                 # It stops with nothing recorded on a shape it does not know; one
                 # interrupted half way is finished next start. Who gains and loses

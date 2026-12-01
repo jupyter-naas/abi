@@ -79,6 +79,9 @@ from naas_abi.apps.nexus.apps.api.app.services.oidc.adapters.primary.oidc__prima
 from naas_abi.apps.nexus.apps.api.app.services.openai_gateway.handlers import (
     router as openai_gateway_router,
 )
+from naas_abi.apps.nexus.apps.api.app.services.orchestrations.handlers import (
+    router as workspace_orchestrations_router,
+)
 from naas_abi.apps.nexus.apps.api.app.services.platform.handlers import (
     router as platform_router,
 )
@@ -179,4 +182,9 @@ api_router.include_router(sysadmin_router, prefix="/admin/system", tags=["sysadm
 api_router.include_router(workflows_router, prefix="/workflows", tags=["workflows"])
 api_router.include_router(
     workspace_workflows_router, prefix="/workspaces/{workspace_id}/workflows", tags=["workflows"]
+)
+api_router.include_router(
+    workspace_orchestrations_router,
+    prefix="/workspaces/{workspace_id}/orchestrations",
+    tags=["orchestrations"],
 )

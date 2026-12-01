@@ -268,6 +268,7 @@ FeatureKey = Literal[
     "documents",
     "sheets",
     "tasks",
+    "orchestrations",
 ]
 
 
@@ -294,6 +295,7 @@ class FeatureFlagsConfig(BaseModel):
             "documents",
             "sheets",
             "tasks",
+            "orchestrations",
         ]
     )
     # The features each level uses, within each workspace's offer
@@ -330,6 +332,7 @@ class FeatureFlagsConfig(BaseModel):
                 "documents",
                 "sheets",
                 "tasks",
+                "orchestrations",
             ],
             "admin": [
                 "maps",
@@ -348,6 +351,7 @@ class FeatureFlagsConfig(BaseModel):
                 "documents",
                 "sheets",
                 "tasks",
+                "orchestrations",
             ],
             "member": [
                 "maps",

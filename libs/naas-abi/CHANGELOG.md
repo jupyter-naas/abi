@@ -132,6 +132,93 @@
 
 <!-- version list -->
 
+## v7.10.0 (2026-12-01)
+
+### Bug Fixes
+
+- **nexus**: A narrowed API key and a cancel never ride on remembered access
+  ([#1667](https://github.com/jupyter-naas/abi/pull/1667),
+  [`f968b19`](https://github.com/jupyter-naas/abi/commit/f968b19c475ee42fbaa48417029d8a4ca6be9131))
+
+- **nexus**: Access › Features describes Orchestrations and links its settings page
+  ([#1667](https://github.com/jupyter-naas/abi/pull/1667),
+  [`d76ab3a`](https://github.com/jupyter-naas/abi/commit/d76ab3aa1a140298936004db06d5e64b0e611c95))
+
+- **nexus**: Every run stays in the workspace it was started from; Runs timeline by day, Stop, Last
+  run ([#1667](https://github.com/jupyter-naas/abi/pull/1667),
+  [`5f1cf25`](https://github.com/jupyter-naas/abi/commit/5f1cf256c13c4fbeb174a704fa33d81de784d309))
+
+- **nexus**: Orchestrations offered everywhere but to members, view beside the search, icons on
+  every row ([#1667](https://github.com/jupyter-naas/abi/pull/1667),
+  [`93eee98`](https://github.com/jupyter-naas/abi/commit/93eee98ebc189a56700aeeff3fa37124022d9747))
+
+- **nexus**: Orchestrations wears the Network icon, the triple store graph-star
+  ([#1667](https://github.com/jupyter-naas/abi/pull/1667),
+  [`114d613`](https://github.com/jupyter-naas/abi/commit/114d6133e464e2ca7e44a4df2d33bd4098fff341))
+
+- **nexus**: Settings › Workflows back as on main, Orchestrations its own page with its own icon
+  ([#1667](https://github.com/jupyter-naas/abi/pull/1667),
+  [`f8868c3`](https://github.com/jupyter-naas/abi/commit/f8868c3ce4d12fc594618d915c1231dcee1f3374))
+
+- **nexus**: Workflows under a Resources group of workspace settings, the panel says how many
+  orchestrations it shows ([#1667](https://github.com/jupyter-naas/abi/pull/1667),
+  [`ac1106d`](https://github.com/jupyter-naas/abi/commit/ac1106d8d01336a56b0e001a82f934cc598192bc))
+
+### Features
+
+- **nexus**: Orchestrations as a workspace feature, with its sidebar and dashboard
+  ([#1670](https://github.com/jupyter-naas/abi/pull/1670),
+  [`4445034`](https://github.com/jupyter-naas/abi/commit/4445034d63271da80874317b907880cb638b9339))
+
+- **nexus**: Orchestrations in a workspace, by module scope
+  ([#1669](https://github.com/jupyter-naas/abi/pull/1669),
+  [`55a85f2`](https://github.com/jupyter-naas/abi/commit/55a85f2794314da3c75cc4f2e8b4a79d68b8b98c))
+
+- **nexus**: Orchestrations in tabs: Overview with a timeline, a table to pause and run, Runs as a
+  table ([#1667](https://github.com/jupyter-naas/abi/pull/1667),
+  [`0514ad2`](https://github.com/jupyter-naas/abi/commit/0514ad26befcfc145152d715359206c73c9e654f))
+
+- **nexus**: Orchestrations in two tabs, Runs on a movable timeline frame, new icons
+  ([#1667](https://github.com/jupyter-naas/abi/pull/1667),
+  [`f63d841`](https://github.com/jupyter-naas/abi/commit/f63d841023eff1243e609ffafce292847d7f2da7))
+
+- **nexus**: Orchestrations Overview tab, Runs over 7 days, lighter reads
+  ([#1667](https://github.com/jupyter-naas/abi/pull/1667),
+  [`aac2eeb`](https://github.com/jupyter-naas/abi/commit/aac2eeb6941f44727ddd3cce34a656ee9b47861a))
+
+- **nexus**: Orchestrations tables trimmed, Schedules/Sensors and Next run, the organization's
+  timezone ([#1667](https://github.com/jupyter-naas/abi/pull/1667),
+  [`e856bae`](https://github.com/jupyter-naas/abi/commit/e856bae57e8fd6deb78e07e19a964d5f0d2b6d32))
+
+- **nexus**: Orchestrations tabs Overview, Runs, Jobs, each named in the URL
+  ([#1667](https://github.com/jupyter-naas/abi/pull/1667),
+  [`15cd66f`](https://github.com/jupyter-naas/abi/commit/15cd66f5c67fa6c13ebc9951027e8a031cde1a76))
+
+- **nexus**: Pause an automation's schedules, from Orchestrations
+  ([#1667](https://github.com/jupyter-naas/abi/pull/1667),
+  [`e4bb24c`](https://github.com/jupyter-naas/abi/commit/e4bb24ca395649755054a3aa654912f22a8c058d))
+
+- **nexus**: Runs names wear their icon, Jobs on one line, no Events filter for now
+  ([#1667](https://github.com/jupyter-naas/abi/pull/1667),
+  [`1112fb7`](https://github.com/jupyter-naas/abi/commit/1112fb7bf4e2e4439e595231a117428b08551bcc))
+
+- **nexus**: Settings › Orchestrations picks what the workspace shows, of the modules it offers
+  ([#1667](https://github.com/jupyter-naas/abi/pull/1667),
+  [`e300352`](https://github.com/jupyter-naas/abi/commit/e300352868a2b5e5b7115278eea804579ab54aed))
+
+- **nexus**: Settings › System › Jobs becomes Orchestrations, laid out as a Settings page
+  ([#1668](https://github.com/jupyter-naas/abi/pull/1668),
+  [`e3446b8`](https://github.com/jupyter-naas/abi/commit/e3446b894d84401baa37638887bf71ffc544b372))
+
+- **nexus**: The rail shows a workspace's unseen orchestration failures
+  ([#1671](https://github.com/jupyter-naas/abi/pull/1671),
+  [`f56dfd7`](https://github.com/jupyter-naas/abi/commit/f56dfd7f4dfc4fabfc23e72dd23e98ac6f444b19))
+
+- **nexus**: Workflows becomes a Platform settings › Resources page, gone from workspace settings
+  ([#1667](https://github.com/jupyter-naas/abi/pull/1667),
+  [`2f3d8a2`](https://github.com/jupyter-naas/abi/commit/2f3d8a2f5b321991887b990ea8982ae78ad1ade8))
+
+
 ## v7.9.2 (2026-12-01)
 
 ### Bug Fixes

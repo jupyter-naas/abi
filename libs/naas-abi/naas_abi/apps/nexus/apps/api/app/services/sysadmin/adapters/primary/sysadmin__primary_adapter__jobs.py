@@ -28,6 +28,7 @@ from naas_abi.apps.nexus.apps.api.app.services.sysadmin.jobs import (
     JobNotFound,
     JobRun,
     JobView,
+    NotScheduled,
     RunNotCancellable,
     RunNotFound,
     RunStep,
@@ -43,6 +44,10 @@ from pydantic import BaseModel, Field
 T = TypeVar("T")
 
 jobs_router = APIRouter(dependencies=[Depends(require_superadmin)])
+
+
+class PauseRequest(BaseModel):
+    paused: bool
 
 
 class TriggerRequest(BaseModel):
@@ -72,6 +77,8 @@ async def _call(call: Awaitable[T]) -> T:
     except InvalidInput as exc:
         raise invalid_input(exc) from exc
     except RunNotCancellable as exc:
+        raise _error(409, "jobs", str(exc)) from exc
+    except NotScheduled as exc:
         raise _error(409, "jobs", str(exc)) from exc
     except AuditUnavailable as exc:
         raise _error(503, "audit", f"No change made: {exc.reason}") from exc
@@ -185,6 +192,7 @@ def job_view(view: JobView) -> dict[str, Any]:
         "last_run": run_summary(view.last_run) if view.last_run else None,
         "recent": [run_summary(r) for r in view.recent],
         "last_skipped": run_summary(view.last_skipped) if view.last_skipped else None,
+        "paused": view.paused,
     }
 
 
@@ -272,3 +280,18 @@ async def trigger_job(
 ) -> Any:
     run_id = await _call(admin.trigger(user.id, module_id, job, body.payload))
     return {"run_id": run_id, "key": f"{module_id}/{run_id}"}
+
+
+@jobs_router.post("/{module_id}/{job}/pause")
+async def pause_job(
+    module_id: str,
+    job: str,
+    body: PauseRequest,
+    user: User = Depends(get_current_user_required),
+    admin: JobsAdminService = Depends(get_jobs_admin),
+) -> Any:
+    """Pause (or resume) a job's schedules: their ticks are recorded SKIPPED by its
+    hosts, never run; a manual trigger still runs. Audited (``pause`` / ``resume``);
+    409 for a job with no schedule."""
+    await _call(admin.set_paused(user.id, module_id, job, body.paused))
+    return {"paused": body.paused}

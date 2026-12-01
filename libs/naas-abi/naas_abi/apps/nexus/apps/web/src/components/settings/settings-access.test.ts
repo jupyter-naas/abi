@@ -162,7 +162,7 @@ describe('who sees what in Settings', () => {
     expect(platform.column.Platform).toEqual(['General', 'Theme', 'Organizations', 'Users', 'Groups']);
     expect(platform.column.Resources).toContain('Drives');
     expect(platform.column.Access).toEqual(PLATFORM_ACCESS);
-    expect(platform.column.System).toEqual(expect.arrayContaining(['Overview', 'Jobs', 'Layers', 'Diagrams']));
+    expect(platform.column.System).toEqual(expect.arrayContaining(['Overview', 'Orchestrations', 'Layers', 'Diagrams']));
     // A policy's page and a person's keep the Platform column.
     expect((await seenBy(root, '/settings/access/policies/builtin.owner')).column.Access).toEqual(PLATFORM_ACCESS);
     expect((await seenBy(root, '/settings/users/usr_bob')).column.Platform).toContain('Users');
