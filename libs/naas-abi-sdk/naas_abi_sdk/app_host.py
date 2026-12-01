@@ -185,7 +185,7 @@ def _text(status: int, message: str) -> _Answer:
     return _Answer(status, [("content-type", "text/plain")], message.encode())
 
 
-def _header(request: pb.HttpRequest, name: str) -> str:
+def _header(request: pb.HttpRequest | pb.WebSocketOpen, name: str) -> str:
     return next((h.value for h in request.headers if h.name.lower() == name), "")
 
 
@@ -1350,8 +1350,10 @@ class _Socket:
         if self.closed or self.disconnect is not None or self.out is None:
             raise SocketClosed("The WebSocket is closed")
         data = message.get("bytes")
-        text = data is None
-        payload = (message.get("text") or "").encode() if text else bytes(data)
+        if data is None:
+            text, payload = True, (message.get("text") or "").encode()
+        else:
+            text, payload = False, bytes(data)
         if len(payload) > self.host.max_message_bytes:
             self._close_out(TOO_LARGE, "Message too large")
             self._disconnected(TOO_LARGE, "Message too large")
