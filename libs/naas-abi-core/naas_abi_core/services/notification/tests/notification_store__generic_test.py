@@ -72,10 +72,13 @@ def item(
     *,
     category: str = NEEDS_YOU,
     created: datetime = T0,
+    source: str = "engine",
+    updated: datetime | None = None,
     **values,
 ) -> Notification:
     return Notification(
-        id=item_id(recipient, key),
+        id=item_id(recipient, source, key),
+        source=source,
         recipient=recipient,
         category=category,
         key=key,
@@ -83,7 +86,7 @@ def item(
         body="A short body",
         link="/workspace/w1/tasks/1",
         created_at=created,
-        updated_at=created,
+        updated_at=updated or created,
         **values,
     )
 
@@ -160,11 +163,12 @@ def test_open_items_by_key_for_every_recipient(store):
         store.put(item(who, key="approve-1"))
     store.put(item("erin", key="approve-1", closed_at=T0))
     store.put(item("bob", key="other"))
-    assert sorted(i.recipient for i in store.open_with_key("approve-1")) == [
-        "bob",
-        "carol",
-        "dave",
-    ]
+    store.put(item("bob", key="approve-1", source="module/other"))
+    found = store.open_with_key("approve-1", "engine")
+    assert sorted(i.recipient for i in found) == ["bob", "carol", "dave"]
+    assert {i.source for i in found} == {"engine"}
+    [other] = store.open_with_key("approve-1", "module/other")
+    assert other.recipient == "bob" and other.id != found[0].id
 
 
 def test_counts_and_unread(store):
@@ -195,6 +199,8 @@ def test_remove_old_keeps_open_waits_and_unread_items(store):
     store.put(item(key="old-open-wait", created=old, read_at=old))
     store.put(item(key="old-unread", category=AGENT_FINISHED, created=old))
     store.put(item(key="new-read", category=AGENT_FINISHED, read_at=T0))
+    # A wait open for months, closed today: its age is from its last change.
+    store.put(item(key="long-wait-closed-now", created=old, updated=T0, closed_at=T0))
     assert store.remove_old(T0 - timedelta(days=90), 100) == 2
     left = {
         i.key
@@ -208,7 +214,7 @@ def test_remove_old_keeps_open_waits_and_unread_items(store):
             "bob", "needs_you", newest_first=False, limit=10, cursor=None
         ).items
     }
-    assert left == {"old-open-wait", "old-unread", "new-read"}
+    assert left == {"old-open-wait", "old-unread", "new-read", "long-wait-closed-now"}
 
 
 def test_preferences(store):
@@ -254,3 +260,27 @@ def test_document_store_uses_its_own_namespace(tmp_path):
     assert NAMESPACE in root.namespaces()
     assert NAMESPACE.startswith("naas_abi_core.")  # sealed to the engine
     adapter.close()
+
+
+def test_update_device_never_brings_back_a_removed_device(store):
+    device = store.put_device(
+        PushDevice(
+            id="d1",
+            recipient="bob",
+            endpoint="https://fcm.googleapis.com/fcm/send/x",
+            p256dh="key",
+            auth="auth",
+            label="Laptop",
+            added_at=T0,
+        )
+    )
+    updated = store.update_device(
+        device.__class__(**{**device.__dict__, "failures": 1})
+    )
+    assert updated.failures == 1 and updated.version > device.version
+    with pytest.raises(StoreConflict):
+        store.update_device(device)  # stale version
+    assert store.remove_device("bob", "d1")
+    with pytest.raises(StoreConflict):
+        store.update_device(updated)
+    assert store.list_devices("bob") == []

@@ -160,9 +160,11 @@ class NotificationDocumentStore(INotificationStore):
                         FieldSpec(name="recipient", type="string", indexed=True),
                         FieldSpec(name="bucket", type="string", indexed=True),
                         FieldSpec(name="key", type="string", indexed=True),
+                        FieldSpec(name="source", type="string", indexed=True),
                         FieldSpec(name="unread", type="bool", indexed=True),
                         FieldSpec(name="closed", type="bool", indexed=True),
                         FieldSpec(name="created_at", type="datetime", indexed=True),
+                        FieldSpec(name="updated_at", type="datetime", indexed=True),
                         FieldSpec(name="email_due_at", type="datetime", indexed=True),
                     ),
                 )
@@ -215,11 +217,16 @@ class NotificationDocumentStore(INotificationStore):
             [_item(d.id, d.data, d.version) for d in page.items], page.cursor
         )
 
-    def open_with_key(self, key: str) -> list[Notification]:
+    def open_with_key(self, key: str, source: str) -> list[Notification]:
         return [
             _item(d.id, d.data, d.version)
             for d in self._store().iterate(
-                ITEMS, where=[("key", "eq", key), ("closed", "eq", False)]
+                ITEMS,
+                where=[
+                    ("key", "eq", key),
+                    ("source", "eq", source),
+                    ("closed", "eq", False),
+                ],
             )
         ]
 
@@ -262,7 +269,7 @@ class NotificationDocumentStore(INotificationStore):
         removed = 0
         for doc in store.iterate(
             ITEMS,
-            where=[("bucket", "eq", BUCKET_RECENT), ("created_at", "lt", before)],
+            where=[("bucket", "eq", BUCKET_RECENT), ("updated_at", "lt", before)],
         ):
             if removed >= limit:
                 break
@@ -327,6 +334,18 @@ class NotificationDocumentStore(INotificationStore):
 
     def put_device(self, device: PushDevice) -> PushDevice:
         doc = self._store().put(DEVICES, device.id, _device_data(device))
+        return _device(doc.id, doc.data, doc.version)
+
+    def update_device(self, device: PushDevice) -> PushDevice:
+        current = self.get_device(device.recipient, device.id)
+        if current is None:
+            raise StoreConflict(device.id)  # removed (or another user's)
+        try:
+            doc = self._store().put(
+                DEVICES, device.id, _device_data(device), if_version=device.version
+            )
+        except (VersionConflict, DocumentNotFound) as exc:
+            raise StoreConflict(device.id) from exc
         return _device(doc.id, doc.data, doc.version)
 
     def remove_device(self, recipient: str, device_id: str) -> bool:

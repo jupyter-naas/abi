@@ -108,9 +108,10 @@ class NotificationsDisabled(NotificationError):
 # -- the domain objects ---------------------------------------------------------
 
 
-def item_id(recipient: str, key: str) -> str:
-    """The id of the one item of ``recipient`` for producer ``key``."""
-    return hashlib.sha256(f"{recipient}\x00{key}".encode()).hexdigest()[:32]
+def item_id(recipient: str, source: str, key: str) -> str:
+    """The id of the one item of ``recipient`` for ``key`` of producer
+    ``source``: each producer has its own keys."""
+    return hashlib.sha256(f"{recipient}\x00{source}\x00{key}".encode()).hexdigest()[:32]
 
 
 def device_id(recipient: str, endpoint: str) -> str:
@@ -359,8 +360,9 @@ class INotificationStore(ABC):
     ) -> InboxPage: ...
 
     @abstractmethod
-    def open_with_key(self, key: str) -> list[Notification]:
-        """Every item with ``key`` that is not closed, for every recipient."""
+    def open_with_key(self, key: str, source: str) -> list[Notification]:
+        """Every item of producer ``source`` with ``key`` that is not closed,
+        for every recipient."""
 
     @abstractmethod
     def unread(self, recipient: str, limit: int) -> list[Notification]:
@@ -376,8 +378,9 @@ class INotificationStore(ABC):
 
     @abstractmethod
     def remove_old(self, before: datetime, limit: int) -> int:
-        """Remove items created before ``before`` that are read or closed and
-        are not open waits; how many."""
+        """Remove items last changed (``updated_at``: read, closed, new text)
+        before ``before`` that are read or closed and are not open waits; how
+        many."""
 
     @abstractmethod
     def get_preferences(self, recipient: str) -> Preferences | None: ...
@@ -394,6 +397,12 @@ class INotificationStore(ABC):
     @abstractmethod
     def put_device(self, device: PushDevice) -> PushDevice:
         """Write ``device`` (last writer wins); the device as stored."""
+
+    @abstractmethod
+    def update_device(self, device: PushDevice) -> PushDevice:
+        """Write ``device`` only if it is still stored at ``device.version``;
+        ``StoreConflict`` if it changed or was removed. A removed device never
+        comes back this way."""
 
     @abstractmethod
     def remove_device(self, recipient: str, device_id: str) -> bool: ...

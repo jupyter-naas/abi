@@ -555,3 +555,161 @@ def test_cleanup_removes_old_read_or_closed_items(service, clock):
         keys = {i.key for i in service.list_recent().items}
         keys |= {i.key for i in service.list_needs_you().items}
     assert keys == {"open-wait", "unread"}
+
+
+# -- review round 1 ---------------------------------------------------------------
+
+
+def test_a_long_push_payload_keeps_the_devices(service, push):
+    """A link of 2000 non-ASCII characters still fits: the push drops its
+    body, its key, then its link. No device is removed."""
+    add_device(service)
+    notify(service, link="/w/" + "é" * 1990, body="é" * 900)
+    [(_, payload, _)] = push.sent
+    assert payload["link"] == "" and payload["body"] == ""
+    assert payload["tag"] == payload["id"]
+    with as_user("bob"):
+        assert len(service.list_devices()) == 1
+
+
+def test_a_payload_too_long_for_the_sender_is_a_failure_not_a_gone_device():
+    from naas_abi_core.services.notification.NotificationPorts import PushMessage
+    from naas_abi_core.services.notification.webpush import HttpxPushSender
+
+    p256dh, auth = browser_keys()
+    device = SimpleNamespace(
+        endpoint=ENDPOINT, p256dh=p256dh, auth=auth, id="d1", recipient="bob"
+    )
+    result = HttpxPushSender().send(
+        device,  # type: ignore[arg-type]
+        PushMessage(payload=b"x" * 5000, ttl_seconds=60, urgency="normal"),
+        generate_vapid_keys(),
+        "mailto:ops@example.com",
+    )
+    assert result.outcome == "failed"
+    bad = SimpleNamespace(endpoint=ENDPOINT, p256dh="bm90IGEga2V5", auth=auth)
+    result = HttpxPushSender().send(
+        bad,  # type: ignore[arg-type]
+        PushMessage(payload=b"{}", ttl_seconds=60, urgency="normal"),
+        generate_vapid_keys(),
+        "mailto:ops@example.com",
+    )
+    assert result.outcome == "gone"
+
+
+def producer(name: str):
+    from naas_abi_core.engine.call_context import service_account
+
+    return use_call_context(CallContext(principal=service_account(name)))
+
+
+def test_each_producer_has_its_own_keys(service):
+    with producer("module/a"):
+        [a] = notify(service, key="approval:42", title="From A")
+    with producer("module/b"):
+        [b] = notify(service, key="approval:42", title="From B")
+        assert service.close("approval:42") == 1  # its own only
+    assert a != b
+    with as_user("bob"):
+        [open_wait] = service.list_needs_you().items
+        assert open_wait.id == a and open_wait.title == "From A"
+        assert open_wait.source == "module/a"
+    with producer("module/a"):
+        assert service.close("approval:42") == 1
+
+
+def test_line_breaks_leave_the_title_key_and_label(service, mail, clock):
+    [identifier] = notify(
+        service, title="Approve\r\nBcc: x@example.com", key="k\n1", body="a\nb"
+    )
+    item = service.adapter.get(identifier)
+    assert item.title == "Approve Bcc: x@example.com"
+    assert item.key == "k 1" and item.body == "a\nb"
+    p256dh, auth = browser_keys()
+    with as_user("bob"):
+        device = service.add_device(ENDPOINT, p256dh, auth, "My\nphone")
+    assert device.label == "My phone"
+
+
+def test_the_title_with_a_line_break_goes_by_email(tmp_path, clock, live):
+    service = NotificationService(
+        NotificationMemoryStore(),
+        email=EngineEmailSender(
+            EmailService(FilesystemAdapter(directory=str(tmp_path))), Directory()
+        ),
+        gate=OpenGate(),
+        clock=clock,
+    )
+    notify(service, title="Line one\nline two")
+    clock.advance(minutes=16)
+    assert service.send_due_emails() == 1
+    [raw] = emails(tmp_path)
+    assert email_message(raw)["Subject"] == "Line one line two"
+
+
+def test_a_device_removed_during_a_push_stays_removed(service, push):
+    add_device(service)
+
+    class RemovingPush(FakePush):
+        def send(self, device, message, vapid, subject):
+            with as_user("bob"):
+                service.remove_device(device.id)  # the user, meanwhile
+            return super().send(device, message, vapid, subject)
+
+    service._push_sender = RemovingPush()
+    notify(service)
+    with as_user("bob"):
+        assert service.list_devices() == []
+
+
+def test_a_failed_email_is_due_again_after_the_text_changed(clock):
+    class Failing:
+        def __init__(self, service_ref):
+            self.service_ref = service_ref
+
+        def send(self, recipient, subject, text):
+            # The producer changes the text while the send fails.
+            notify(self.service_ref[0], title="New text")
+            raise RuntimeError("relay down")
+
+    ref: list = []
+    service = NotificationService(
+        NotificationMemoryStore(), email=Failing(ref), gate=OpenGate(), clock=clock
+    )
+    ref.append(service)
+    [identifier] = notify(service)
+    clock.advance(minutes=16)
+    assert service.send_due_emails() == 0
+    item = service.adapter.get(identifier)
+    assert item.title == "New text" and item.emailed_at is None
+    assert item.email_due_at == clock.now + timedelta(minutes=5)
+    assert item.email_attempts == 1
+
+
+def test_shutdown_stops_the_push_pool(clock, live):
+    service = NotificationService(
+        NotificationMemoryStore(),
+        gate=OpenGate(),
+        vapid_store=MemoryVapidKeyStore(),
+        publisher=live,
+        clock=clock,
+    )
+    add_device(service)
+    notify(service)  # the pool and the sender are made now
+    service.shutdown()
+    assert service._push_pool is None and service._push_sender is None
+
+
+def test_the_vapid_key_is_read_again_after_a_while(clock):
+    keys = MemoryVapidKeyStore()
+    service = NotificationService(
+        NotificationMemoryStore(), vapid_store=keys, clock=clock
+    )
+    with as_user("bob"):
+        first = service.vapid_public_key()
+        keys.private_key = (
+            generate_vapid_keys().private_key
+        )  # another engine wrote last
+        assert service.vapid_public_key() == first
+        clock.advance(minutes=6)
+        assert service.vapid_public_key() != first

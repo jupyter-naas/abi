@@ -66,13 +66,20 @@ notify(recipients, category, key, title, body, link,
        container=None, closable_by_recipient=False) -> list[str]   # ids kept
 ```
 
-- `recipients`: user principal ids (at most 500). One item per recipient and key.
+- `recipients`: user principal ids (at most 500). One item per recipient,
+  producer and key.
 - `key`: the producer's stable key for this notification, at most 200
-  characters. Use one key per wait (for example `agent_session:<session>:permission:<request>`).
-  A new wait uses a new key.
-- `title` (required, at most 200) and `body` (at most 1000): short text with
-  no secret. The push shows the first 120 and 240 characters on the lock
-  screen.
+  characters, one line. Use one key per wait (for example
+  `agent_session:<session>:permission:<request>`). A new wait uses a new key.
+  **Keys are each producer's own**: the producer is the calling principal
+  (the service account's name, `engine` for core services), and it is part of
+  the item id. Another producer's `approval:42` is another item, which this
+  producer can neither change nor close. Core services all call as `engine`:
+  start each key with the service's name.
+- `title` (required, at most 200, one line: a line break becomes a space, as
+  it is the email subject) and `body` (at most 1000, line breaks kept): short
+  text with no secret. The push shows the first 120 and 240 characters on the
+  lock screen.
 - `link`: a path in the web app (`/workspace/...`), never a full URL or another
   site. Email adds the web app's base URL.
 - `container`: the container the notification comes from (a workspace path),
@@ -88,9 +95,10 @@ its text and sends nothing again (no push, no new email). When it is closed,
 close(key) -> int   # how many items closed
 ```
 
-Closes the open items with that key for all recipients: one admin approves,
-and the wait goes from the inbox of each admin. It clears their pending email.
-Closing again does nothing. Call it when the wait gets its answer.
+Closes the open items with that key **of the calling producer** for all
+recipients: one admin approves, and the wait goes from the inbox of each
+admin. It clears their pending email. Closing again does nothing. Call it
+when the wait gets its answer, as the same principal that notified.
 
 ### Who may notify
 
@@ -110,7 +118,11 @@ dependency `"notification"`), as itself.
 ### Push text and links
 
 Push text is short and has no secret: the lock screen shows it. Each push has
-the title, the body, the link, the item id and a tag (the key). There is no
+the title, the body, the link, the item id and a tag (the key). A push is at
+most 3993 bytes of JSON: a longer one drops its body and uses the item id as
+its tag, then drops its link (the page opens the inbox); if it is still too
+long, no push goes. A message that cannot be encrypted is a failure and never
+removes a device; only invalid subscription keys, a 404 or a 410 do. There is no
 silent push (iOS needs a visible notification for each push): a wait closed
 later stays on the phone until the user opens it, and its link shows the
 current state.
@@ -147,12 +159,18 @@ send requests to another host. At most 20 devices per user.
   by default) and urgency `high` for `needs_you`, `normal` for the others. A
   404 or 410 removes the device. A 429 or 5xx is tried again up to 3 times
   (Retry-After, else 1 s then 2 s). Other failures count on the device
-  (`failures`); a success sets `last_success_at`.
+  (`failures`); a success sets `last_success_at`. The outcome is written with
+  a compare-and-set on the device as it is stored then, so a device the user
+  removed during a slow push stays removed. `shutdown()` stops the pool
+  (pushes waiting are dropped) and closes the HTTP client.
 - **VAPID key.** Made at the first start (`configure`), or at the first need,
   and kept in the secret service as `notification/VAPID_PRIVATE_KEY`; the
-  public key is derived from it. The value is never logged. A device added
-  with another key (`application_server_key`) gets no push: the user turns
-  push on again.
+  public key is derived from it. The value is never logged. The secret
+  service has no create-only write: two engines at the same first start can
+  each write a key, and the one written last stays. Each engine reads the key
+  again after 5 minutes, so both then use the stored one. A device added with
+  another key (`application_server_key`) gets no push: the user turns push on
+  again.
 - **Email.** `notify` sets `email_due_at` (now plus the delay, 15 minutes by
   default) only when the recipient's Email switch is on for the category.
   `mark_read` and `close` clear it. The job `notification_email` runs each
@@ -162,10 +180,12 @@ send requests to another host. At most 20 devices per user.
   and the switch is still on. The address is the user's email in IAM. The
   email has the title, the body, the link (base URL plus path) and the line
   "Change this in Account › Notifications". A failed send is tried again 5
-  minutes later, 3 times at most.
+  minutes later, 3 times at most; if the item changed meanwhile (new text),
+  it is read again, and it is due again while it is unread and open.
 - **Retention.** The job `notification_cleanup` runs each day: it removes
-  items read or closed and created more than 90 days ago. Open waits and
-  unread items stay.
+  items read or closed whose last change (`updated_at`: read, closed, new
+  text) is more than 90 days old. A wait open for months stays in "Recent"
+  for 90 days after it closes. Open waits and unread items stay.
 - **Live.** After each change the service publishes on the bus (pub/sub,
   topic `notification`, routing key the recipient's principal id) a small
   JSON message: `{"recipient", "change", "id", "counts": {"open_waits",
@@ -218,10 +238,11 @@ The document service only, namespace `naas_abi_core.services.notification`
 the engine (`own_storage`): callers are authorized on the notification
 catalog, not on its storage.
 
-- `items`: one document per (recipient, key), id `item_id(recipient, key)`
-  (a hash), so a create is create-only and concurrent `notify` calls make one
-  item. Indexed: `recipient`, `bucket` (`needs_you` for open waits, else
-  `recent`), `key`, `unread`, `closed`, `created_at`, `email_due_at`.
+- `items`: one document per (recipient, producer, key), id
+  `item_id(recipient, source, key)` (a hash), so a create is create-only and
+  concurrent `notify` calls make one item. Indexed: `recipient`, `bucket`
+  (`needs_you` for open waits, else `recent`), `key`, `source`, `unread`,
+  `closed`, `created_at`, `updated_at`, `email_due_at`.
 - `preferences`: one document per user. Missing: the defaults.
 - `devices`: one document per subscription, indexed by `recipient`.
 
@@ -271,5 +292,6 @@ uv run pytest libs/naas-abi-sdk/tests/test_notification.py
 
 1. Implement `INotificationStore` in `adapters/secondary/`.
 2. Writes with a version are compare-and-set; version 0 is create-only; a lost
-   write raises `StoreConflict`.
+   write raises `StoreConflict`. `update_device` never writes a device that
+   was removed.
 3. Add it to the `store` fixture of `tests/notification_store__generic_test.py`.

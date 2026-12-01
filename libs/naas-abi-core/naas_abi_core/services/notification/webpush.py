@@ -218,14 +218,19 @@ class HttpxPushSender:
         self, device: PushDevice, message: PushMessage, vapid: VapidKeys, subject: str
     ) -> PushResult:
         try:
-            body = encrypt(
-                message.payload,
-                b64url_decode(device.p256dh),
-                b64url_decode(device.auth),
-            )
+            ua_public = b64url_decode(device.p256dh)
+            auth_bytes = b64url_decode(device.auth)
+            load_public_key(ua_public)
+            if len(auth_bytes) != 16:
+                raise ValueError("the auth value is not 16 bytes")
         except ValueError as exc:
             # The stored keys are not usable: the subscription cannot work.
             return PushResult("gone", None, f"invalid subscription keys: {exc}")
+        try:
+            body = encrypt(message.payload, ua_public, auth_bytes)
+        except ValueError as exc:
+            # The message is wrong (too long), not the device: keep it.
+            return PushResult("failed", None, f"push not encrypted: {exc}")
         headers = {
             "TTL": str(max(0, int(message.ttl_seconds))),
             "Urgency": message.urgency,

@@ -77,9 +77,13 @@ class NotificationMemoryStore(INotificationStore):
         )
         return InboxPage(page, next_cursor)
 
-    def open_with_key(self, key: str) -> list[Notification]:
+    def open_with_key(self, key: str, source: str) -> list[Notification]:
         with self._lock:
-            return [i for i in self._items.values() if i.key == key and i.is_open]
+            return [
+                i
+                for i in self._items.values()
+                if i.key == key and i.source == source and i.is_open
+            ]
 
     def unread(self, recipient: str, limit: int) -> list[Notification]:
         with self._lock:
@@ -113,7 +117,7 @@ class NotificationMemoryStore(INotificationStore):
                 i.id
                 for i in self._items.values()
                 if i.bucket == BUCKET_RECENT
-                and i.created_at < before
+                and i.updated_at < before
                 and (not i.is_unread or not i.is_open)
             ][:limit]
             for notification_id in old:
@@ -141,6 +145,15 @@ class NotificationMemoryStore(INotificationStore):
         with self._lock:
             stored = self._devices.get((device.recipient, device.id))
             kept = replace(device, version=(stored.version if stored else 0) + 1)
+            self._devices[(device.recipient, device.id)] = kept
+            return kept
+
+    def update_device(self, device: PushDevice) -> PushDevice:
+        with self._lock:
+            stored = self._devices.get((device.recipient, device.id))
+            if stored is None or stored.version != device.version:
+                raise StoreConflict(device.id)
+            kept = replace(device, version=device.version + 1)
             self._devices[(device.recipient, device.id)] = kept
             return kept
 

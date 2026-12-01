@@ -2,7 +2,8 @@
 
 A module is a producer. It puts each notification in one of the four
 categories (``needs_you``, ``agent_finished``, ``mentions``, ``security``)
-with a stable key, and closes a wait by that key when it gets an answer. The
+with a stable key, and closes a wait by that key when it gets an answer. Keys
+are the module's own: another producer's key is another item. The
 module needs ``notification:Notify`` and ``notification:Close`` in its
 approved manifest. When the platform does not offer notifications, ``notify``
 keeps nothing, sends nothing and returns ``[]``.

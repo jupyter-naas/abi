@@ -103,15 +103,30 @@ MAX_EMAIL_ATTEMPTS = 3
 EMAIL_RETRY = timedelta(minutes=5)
 EMAIL_BATCH = 100
 _CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+_LINE_BREAKS = re.compile(r"[\t\r\n\u2028\u2029\x85]+")
+# How long a VAPID key read from the secret service is used before it is read
+# again: two engines that made a key at the same first start agree after it.
+VAPID_REREAD = timedelta(minutes=5)
 
 
 def _utcnow() -> datetime:
     return datetime.now(UTC)
 
 
-def _text(value: object, name: str, limit: int, *, required: bool = True) -> str:
+def _text(
+    value: object,
+    name: str,
+    limit: int,
+    *,
+    required: bool = True,
+    one_line: bool = True,
+) -> str:
+    """``value`` without control characters. A ``one_line`` field (all but a
+    body) gets a space for each line break: a title is an email subject."""
     if not isinstance(value, str):
         raise InvalidNotification(f"{name} must be a string")
+    if one_line:
+        value = _LINE_BREAKS.sub(" ", value)
     value = _CONTROL.sub("", value).strip()
     if required and not value:
         raise InvalidNotification(f"{name} is required")
@@ -130,15 +145,6 @@ def _link(value: object) -> str:
 
 def _clip(value: str, limit: int) -> str:
     return value if len(value) <= limit else value[: limit - 1].rstrip() + "…"
-
-
-def _background_runner() -> Callable[[Callable[[], None]], None]:
-    pool = ThreadPoolExecutor(max_workers=4, thread_name_prefix="abi-notification-push")
-
-    def run(work: Callable[[], None]) -> None:
-        pool.submit(work)
-
-    return run
 
 
 class NotificationService(ServiceBase, INotificationDomain):
@@ -189,7 +195,11 @@ class NotificationService(ServiceBase, INotificationDomain):
         self.vapid_subject = vapid_subject
         self._clock = clock
         self._push_runner = push_runner
+        self._push_pool: ThreadPoolExecutor | None = None
+        self._owns_sender = push_sender is None
+        self._push_lock = threading.Lock()
         self._vapid_keys: VapidKeys | None = None
+        self._vapid_read_at: datetime | None = None
         self._vapid_lock = threading.Lock()
         self._guard = ServiceGuard.of(CATALOG, self)
 
@@ -246,6 +256,18 @@ class NotificationService(ServiceBase, INotificationDomain):
             return False
 
     def shutdown(self) -> None:
+        """Stop the push pool (pushes waiting are dropped) and close what the
+        service made, then the store."""
+        with self._push_lock:
+            pool, self._push_pool = self._push_pool, None
+            sender = self._push_sender if self._owns_sender else None
+            if self._owns_sender:
+                self._push_sender = None
+        if pool is not None:
+            pool.shutdown(wait=False, cancel_futures=True)
+        close = getattr(sender, "close", None)
+        if callable(close):
+            close()
         self._store.shutdown()
 
     # -- producers ---------------------------------------------------------------------------
@@ -264,7 +286,7 @@ class NotificationService(ServiceBase, INotificationDomain):
         spec = category_spec(category)
         key = _text(key, "key", MAX_KEY)
         title = _text(title, "title", MAX_TITLE)
-        body = _text(body, "body", MAX_BODY, required=False)
+        body = _text(body, "body", MAX_BODY, required=False, one_line=False)
         link = _link(link)
         if container is not None:
             container = _text(container, "container", MAX_LINK, required=False) or None
@@ -295,7 +317,8 @@ class NotificationService(ServiceBase, INotificationDomain):
         key = _text(key, "key", MAX_KEY)
         self._guard.require("Close", SERVICE_TYPE)
         closed = 0
-        for item in self._store.open_with_key(key):
+        # A producer closes its own keys only.
+        for item in self._store.open_with_key(key, self._source()):
             if self._close_item(item) is not None:
                 closed += 1
         return closed
@@ -532,7 +555,7 @@ class NotificationService(ServiceBase, INotificationDomain):
         closable_by_recipient: bool,
         source: str,
     ) -> Notification | None:
-        identifier = item_id(recipient, key)
+        identifier = item_id(recipient, source, key)
         for _ in range(MAX_ATTEMPTS):
             existing = self._store.get(identifier)
             now = self._clock()
@@ -674,18 +697,33 @@ class NotificationService(ServiceBase, INotificationDomain):
                 f"notification: email of {claimed.id} not sent (attempt {attempts}"
                 f"{', tried again later' if retry else ', stopped'}): {exc}"
             )
-            try:
-                self._store.put(
-                    claimed.changed(
-                        emailed_at=None,
-                        email_attempts=attempts,
-                        email_due_at=now + EMAIL_RETRY if retry else None,
-                    )
-                )
-            except StoreConflict:
-                pass  # read or closed since: no retry needed
+            self._release_claim(claimed, attempts, now + EMAIL_RETRY if retry else None)
             return False
         return bool(delivered)
+
+    def _release_claim(
+        self, item: Notification, attempts: int, due: datetime | None
+    ) -> None:
+        """After a failed send: the email is not sent, so ``emailed_at`` goes,
+        and it is due again at ``due`` (None: given up). The item may have
+        changed meanwhile (new text from its producer): read it again. Read
+        or closed since, it needs no email."""
+        current: Notification | None = item
+        for _ in range(MAX_ATTEMPTS):
+            if current is None:
+                return
+            wanted = current.is_unread and (current.is_open or not current.is_wait)
+            try:
+                self._store.put(
+                    current.changed(
+                        emailed_at=None,
+                        email_attempts=attempts,
+                        email_due_at=due if wanted else None,
+                    )
+                )
+                return
+            except StoreConflict:
+                current = self._store.get(item.id)
 
     def _email_text(self, item: Notification) -> str:
         lines = [item.title, ""]
@@ -702,28 +740,47 @@ class NotificationService(ServiceBase, INotificationDomain):
         return "mailto:no-reply@localhost"
 
     def _vapid(self) -> VapidKeys:
-        if self._vapid_keys is not None:
+        """The VAPID key pair: read from the secret service, made there if it
+        has none. The secret service has no create-only write: two engines at
+        the same first start can each write a key, and the one written last
+        stays. A key read is used for ``VAPID_REREAD`` only, so each engine
+        then uses the stored key."""
+        now = self._clock()
+        if self._vapid_fresh(now):
+            assert self._vapid_keys is not None
             return self._vapid_keys
         store = self._vapid_store
         if store is None:
             raise PushNotConfigured("No secret service holds the VAPID key")
         with self._vapid_lock:
-            if self._vapid_keys is not None:
+            if self._vapid_fresh(now):
+                assert self._vapid_keys is not None
                 return self._vapid_keys
             with as_service_account("engine"):
                 private_key = store.get()
                 if private_key is None:
                     store.set(generate_vapid_keys().private_key)
-                    # Read back: if two engines made one at once, both use
-                    # the one stored last.
-                    private_key = store.get()
+                    private_key = store.get()  # what is kept, whoever wrote last
                     logger.info("notification: made a new VAPID key pair")
             if private_key is None:
                 raise PushNotConfigured("The VAPID key was not kept")
-            self._vapid_keys = vapid_keys_from(private_key)
+            if self._vapid_keys is None or self._vapid_keys.private_key != private_key:
+                self._vapid_keys = vapid_keys_from(private_key)
+            self._vapid_read_at = now
             return self._vapid_keys
 
-    def _push_message(self, item: Notification) -> PushMessage:
+    def _vapid_fresh(self, now: datetime) -> bool:
+        read_at = self._vapid_read_at
+        return (
+            self._vapid_keys is not None
+            and read_at is not None
+            and timedelta(0) <= now - read_at < VAPID_REREAD
+        )
+
+    def _push_message(self, item: Notification) -> PushMessage | None:
+        """The push of ``item``, at most ``MAX_PLAINTEXT`` bytes: a long one
+        loses its body and its key, then its link (the page opens the inbox).
+        None if it is still too long."""
         payload: dict[str, object] = {
             "title": _clip(item.title, PUSH_TITLE),
             "body": _clip(item.body, PUSH_BODY),
@@ -733,10 +790,14 @@ class NotificationService(ServiceBase, INotificationDomain):
             "category": item.category,
         }
         data = json.dumps(payload, ensure_ascii=False).encode()
-        if len(data) > MAX_PLAINTEXT:
-            payload["body"] = ""
-            payload["tag"] = item.id
+        for shorter in ({"body": "", "tag": item.id}, {"link": ""}):
+            if len(data) <= MAX_PLAINTEXT:
+                break
+            payload.update(shorter)
             data = json.dumps(payload, ensure_ascii=False).encode()
+        if len(data) > MAX_PLAINTEXT:
+            logger.warning(f"notification: push of {item.id} not sent: too long")
+            return None
         return PushMessage(
             payload=data,
             ttl_seconds=self.push_ttl_seconds,
@@ -747,37 +808,68 @@ class NotificationService(ServiceBase, INotificationDomain):
         if self._vapid_store is None:
             return
         message = self._push_message(item)
-        if self._push_runner is None:
-            self._push_runner = _background_runner()
+        if message is None:
+            return
         recipient = item.recipient
-        self._push_runner(lambda: self._deliver(recipient, message))
+        work = lambda: self._deliver(recipient, message)
+        if self._push_runner is not None:
+            self._push_runner(work)
+            return
+        with self._push_lock:
+            if self._push_pool is None:
+                self._push_pool = ThreadPoolExecutor(
+                    max_workers=4, thread_name_prefix="abi-notification-push"
+                )
+            self._push_pool.submit(work)
+
+    def _sender(self) -> IPushSender:
+        with self._push_lock:
+            if self._push_sender is None:
+                self._push_sender = HttpxPushSender()
+            return self._push_sender
 
     def _deliver(self, recipient: str, message: PushMessage) -> None:
         """Push ``message`` to each device of ``recipient`` (outside the
         producer's call). Never raises."""
         try:
             vapid = self._vapid()
-            if self._push_sender is None:
-                self._push_sender = HttpxPushSender()
+            sender = self._sender()
             subject = self._push_subject()
             for device in self._store.list_devices(recipient):
                 if device.application_server_key not in ("", vapid.public_key):
                     continue  # subscribed with an old key: cannot work
-                result = self._push_sender.send(device, message, vapid, subject)
+                result = sender.send(device, message, vapid, subject)
                 if result.outcome == "gone":
                     self._store.remove_device(recipient, device.id)
                 elif result.outcome == "sent":
-                    self._store.put_device(
-                        _with(device, last_success_at=self._clock(), failures=0)
-                    )
+                    self._record(device, success=True)
                 else:
                     logger.warning(
                         f"notification: push to device {device.id} failed "
                         f"({result.status}): {result.detail}"
                     )
-                    self._store.put_device(_with(device, failures=device.failures + 1))
+                    self._record(device, success=False)
         except Exception as exc:  # noqa: BLE001 - a push never breaks anything
             logger.warning(f"notification: push not delivered: {exc}")
+
+    def _record(self, device: PushDevice, *, success: bool) -> None:
+        """Write a push's outcome on the device as it is stored now. A device
+        removed meanwhile (by its user, during a slow push) stays removed."""
+        current: PushDevice | None = device
+        for _ in range(3):
+            current = self._store.get_device(device.recipient, device.id)
+            if current is None:
+                return
+            changed = (
+                _with(current, last_success_at=self._clock(), failures=0)
+                if success
+                else _with(current, failures=current.failures + 1)
+            )
+            try:
+                self._store.update_device(changed)
+                return
+            except StoreConflict:
+                continue  # changed or removed meanwhile: read it again
 
 
 def _limit(limit: int) -> int:
