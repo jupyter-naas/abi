@@ -117,6 +117,30 @@ def _app(seen):
         except WebSocketDisconnect as exc:
             seen["disconnect"] = exc.code
 
+    @api.websocket("/ws/flood")
+    async def flood(websocket: WebSocket):
+        """Sends until its send blocks (nobody pulls), then until it fails."""
+        await websocket.accept()
+        try:
+            while True:
+                await websocket.send_bytes(b"f" * 100_000)
+                seen["sent"] = seen.get("sent", 0) + 1
+        except WebSocketDisconnect as exc:
+            seen["send_failed"] = exc.code
+
+    @api.websocket("/ws/later")
+    async def later(websocket: WebSocket):
+        """Reads nothing until told, then everything."""
+        await websocket.accept()
+        await seen["read_now"].wait()
+        seen["messages"] = []
+        while True:
+            message = await websocket.receive()
+            if message["type"] == "websocket.disconnect":
+                seen["disconnect"] = message["code"]
+                return
+            seen["messages"].append(len(message["bytes"]))
+
     @api.websocket("/ws/large")
     async def large(websocket: WebSocket):
         await websocket.accept()
@@ -463,6 +487,70 @@ def test_a_frames_inbox_must_be_a_stream_inbox(broker, tmp_path):
                         nexus, "acme", "i-1", request, service_account="sa1"
                     )
                 assert refused.value.code == "INVALID_ARGUMENT"
+            finally:
+                await nexus.close()
+
+    asyncio.run(scenario())
+
+
+def test_a_drain_reaches_an_app_blocked_in_send(broker, tmp_path):
+    """Nexus pulls nothing: the app's queue is full and its send waits. A
+    drain still ends the socket at once: the send fails, and Nexus gets the
+    queued frames, then 1012."""
+    seen: dict = {}
+
+    async def scenario():
+        async with _module(broker, tmp_path, _app(seen)) as host:
+            nexus = _Nexus(broker)
+            try:
+                _, _, frames = await nexus.open("/ws/flood")
+                for _ in range(50):
+                    sent = seen.get("sent", 0)
+                    await asyncio.sleep(0.05)
+                    if sent and seen.get("sent", 0) == sent:
+                        break  # it stopped: its send waits for room
+                started = time.monotonic()
+                draining = asyncio.create_task(host.drain(10))
+                await asyncio.sleep(0.2)
+                assert "send_failed" in seen  # the drain reached the blocked send
+                end = None  # Nexus reads, as it does while the socket is open
+                while end is None or not end.closed:
+                    end = await asyncio.wait_for(frames.receive(), 5)
+                assert end.code == 1012  # after the frames already queued
+                await asyncio.wait_for(draining, 10)
+                assert time.monotonic() - started < 5
+                assert seen["send_failed"] == 1006
+            finally:
+                await nexus.close()
+
+    asyncio.run(scenario())
+
+
+def test_a_browser_close_reaches_an_app_that_reads_late(broker, tmp_path):
+    """The app reads nothing, its reader's queue is full, and the browser
+    closes (Nexus sends the close, then stops pulling). The app later reads
+    every message, then the browser's 1001, not 1006."""
+    seen: dict = {"read_now": asyncio.Event()}
+
+    async def scenario():
+        seen["read_now"] = asyncio.Event()
+        async with _module(broker, tmp_path, _app(seen)):
+            nexus = _Nexus(broker)
+            try:
+                _, browser, frames = await nexus.open("/ws/later")
+                for _ in range(5):
+                    await browser.send(b"m" * 250_000)
+                await asyncio.sleep(0.5)  # the module's reader is full
+                browser.send_close(1001, "tab closed")
+                await frames.stop()  # Nexus stops pulling the app's frames
+                await asyncio.sleep(2)  # past the old one-second wait
+                seen["read_now"].set()
+                for _ in range(100):
+                    if "disconnect" in seen:
+                        break
+                    await asyncio.sleep(0.05)
+                assert seen["messages"] == [250_000] * 5
+                assert seen["disconnect"] == 1001
             finally:
                 await nexus.close()
 

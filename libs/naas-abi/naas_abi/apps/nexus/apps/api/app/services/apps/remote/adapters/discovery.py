@@ -325,7 +325,9 @@ class DiscoveryRemoteAppDirectory:
             message.headers.add(name=name, value=value)
         nc = await client.transport.connect()
         source: Any = FrameSource(nc)
-        await source.start()
+        # Its idle clock starts at the accept: the module may wait for the
+        # app's accept about as long as the idle time.
+        await source.start(watch=False)
         message.frames_inbox = source.inbox
         random.shuffle(candidates)
         last = "No ready instance answered"
@@ -532,8 +534,11 @@ class _Pulled:
             await cancel_body(self.nc, self.inbox)
 
 
-# How long the module has to take the close of a socket the browser left.
-CLOSE_NOTICE_SECONDS = 2.0
+# How long the module has to take the close of a socket the browser left: a
+# module whose reader is full takes it at its next hold (KEEPALIVE_SECONDS).
+# Waited for in the background: the socket's slot is free at once.
+CLOSE_NOTICE_SECONDS = 15.0
+_closing: set[asyncio.Task] = set()
 
 
 class _NatsSocket:
@@ -548,7 +553,7 @@ class _NatsSocket:
         self.headers = tuple((h.name, h.value) for h in answer.headers)
         self._source = source
         # The module pulls from now on: its idle time starts here.
-        source.touch()
+        source.watch()
         self._frames = FrameReader(
             nc, answer.frames_inbox, max_message_bytes=MAX_SOCKET_MESSAGE_BYTES
         )
@@ -581,8 +586,16 @@ class _NatsSocket:
         self._closed = True
         self._source.send_close(code, reason)
         await self._frames.stop()
-        with contextlib.suppress(TimeoutError):
-            await asyncio.wait_for(self._source.settled(), CLOSE_NOTICE_SECONDS)
-        if not self._source.done.is_set():
-            await self._source.stop()
-        # Else it lingers for a repeated pull, then stops by itself.
+        task = asyncio.ensure_future(_release(self._source))
+        _closing.add(task)
+        task.add_done_callback(_closing.discard)
+
+
+async def _release(source: Any) -> None:
+    """Stop the browser's frames once the module took the close, or after
+    CLOSE_NOTICE_SECONDS; a source whose close was taken lingers for a
+    repeated pull, then stops by itself."""
+    with contextlib.suppress(TimeoutError):
+        await asyncio.wait_for(source.settled(), CLOSE_NOTICE_SECONDS)
+    if not source.done.is_set():
+        await source.stop()

@@ -439,3 +439,125 @@ def test_a_pull_cut_by_a_reconnect_is_sent_again_and_its_answer_read():
         assert time.monotonic() - started < 2
 
     asyncio.run(scenario())
+
+
+# -- review round 1 ------------------------------------------------------------------
+
+
+class _Connection:
+    """No broker: what a FrameSource needs of a connection to hold frames."""
+
+    max_payload = 32 * 1024  # parts of 16 KiB
+
+    def new_inbox(self):
+        return "_INBOX.test"
+
+
+def _pull_msg(sequence, **fields):
+    return type(
+        "Msg",
+        (),
+        {
+            "data": pb.FramePull(sequence=sequence, **fields).SerializeToString(),
+            "reply": f"_INBOX.reader.{sequence}",
+        },
+    )()
+
+
+def test_the_next_pull_is_served_while_the_last_answer_is_still_sent(monkeypatch):
+    """A publish can wait for a flush: the reader got batch 0 and asks for 1
+    before the holder's task for 0 is done. It is in turn, not refused."""
+    answers: list[pb.FrameBatch] = []
+    flushed = asyncio.Event()
+
+    async def slow_reply(msg, data):
+        answers.append(pb.FrameBatch.FromString(data))
+        if len(answers) == 1:
+            await flushed.wait()  # the first publish waits for a flush
+
+    monkeypatch.setattr(app_frames, "reply", slow_reply)
+
+    async def scenario():
+        source = FrameSource(_Connection())
+        await source.send(b"first")
+        await source._on_pull(_pull_msg(0))
+        await asyncio.sleep(0.05)
+        assert [f.data for f in answers[0].frames] == [b"first"]
+        await source.send(b"second")
+        await source._on_pull(_pull_msg(1))
+        await asyncio.sleep(0.05)
+        assert answers[1].error.code == ""
+        assert [f.data for f in answers[1].frames] == [b"second"]
+        flushed.set()
+        await source.stop()
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("end", ["close", "abort"])
+def test_a_close_or_an_abort_releases_a_sender_that_waits_for_room(end):
+    async def scenario():
+        source = FrameSource(_Connection(), queue_bytes=10)
+        await source.send(b"x" * 10)  # the queue is full
+        blocked = asyncio.create_task(source.send(b"y"))
+        await asyncio.sleep(0.05)
+        assert not blocked.done()
+        if end == "close":
+            source.send_close(1012, "restarting")
+        else:
+            source.abort("MODULE_UNAVAILABLE", "stopping")
+        with pytest.raises(PeerGone):
+            await asyncio.wait_for(blocked, 1)
+        await source.stop()
+
+    asyncio.run(scenario())
+
+
+def test_a_send_cancelled_after_a_part_ends_the_direction_and_drops_the_part():
+    async def scenario():
+        source = FrameSource(_Connection(), queue_bytes=16 * 1024)
+        await source.send(b"whole")
+        sending = asyncio.create_task(source.send(b"p" * (40 * 1024)))
+        await asyncio.sleep(0.05)  # one part queued, the next waits for room
+        sending.cancel()
+        await asyncio.gather(sending, return_exceptions=True)
+        assert source.ended
+        frames, sequence = [], 0
+        while source._queue:
+            frames += list(source._take(sequence).frames)
+            sequence += 1
+        assert frames[0].data == b"whole"
+        assert frames[1].more and frames[-1].close
+        assert (frames[-1].close_code, frames[-1].close_reason) == (
+            1011,
+            "A message was cut off",
+        )
+        await source.stop()
+
+    asyncio.run(scenario())
+
+
+def test_a_reader_whose_queue_is_full_still_gets_the_close(broker):
+    """The consumer reads nothing; the holder ends its direction. The
+    reader's next hold takes the close: the end comes after what is queued."""
+
+    async def scenario():
+        holder, reader, source = await _pair(broker)
+        frames = FrameReader(await reader.connect(), source.inbox, queue_bytes=1000)
+        frames.start()
+        try:
+            for n in range(3):
+                await source.send(bytes([n]) * 600)
+            await asyncio.sleep(0.5)  # the reader is full after two messages
+            source.send_close(1001, "tab closed")
+            await asyncio.wait_for(frames.ended.wait(), 3)
+            got = [await frames.receive() for _ in range(4)]
+            assert [len(m.data) for m in got[:3]] == [600, 600, 600]
+            assert (got[3].closed, got[3].code) == (True, 1001)
+        finally:
+            await frames.stop()
+            await source.stop()
+            await holder.close()
+            await reader.close()
+
+    asyncio.run(scenario())

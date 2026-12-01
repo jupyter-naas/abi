@@ -705,3 +705,39 @@ def test_an_internal_modules_app_opens_no_socket_without_its_account():
         asyncio.run(directory.open_socket("idp", "console", _socket_request()))
 
     assert raised.value.status == 404
+
+
+@nats_server
+def test_the_browsers_frames_wait_for_an_accept_that_comes_after_the_idle_time(broker, monkeypatch):
+    """The idle time scaled down to 0.5 s: the app accepts after 1.5 s. The
+    browser's frames are still held (their idle clock starts at the accept),
+    and the module pulls them."""
+    from naas_abi.apps.nexus.apps.api.app.services.apps.remote.port import SocketMessage
+    from naas_abi_sdk import app_frames
+    from naas_abi_sdk.app_frames import FrameReader, FrameSource
+
+    monkeypatch.setattr(app_frames, "IDLE_SECONDS", 0.5)
+    module: dict = {}
+
+    async def open_socket(transport, project, instance_id, request, *, service_account=""):
+        await asyncio.sleep(1.5)  # the app takes its time to accept
+        nc = await transport.connect()
+        module["out"] = out = FrameSource(nc, idle_seconds=60)
+        await out.start()
+        module["frames"] = FrameReader(nc, request.frames_inbox)
+        return pb.WebSocketAccepted(accepted=True, frames_inbox=out.inbox)
+
+    async def scenario():
+        directory, transport = _socket_directory(broker, open_socket)
+        try:
+            socket = await directory.open_socket("acme.research", "console", _socket_request())
+            await socket.send(SocketMessage(b"after a slow accept", text=True))
+            got = await asyncio.wait_for(module["frames"].receive(), 3)
+            assert (got.closed, got.data) == (False, b"after a slow accept")
+            await socket.close(1000)
+        finally:
+            await module["frames"].stop()
+            await module["out"].stop()
+            await transport.close()
+
+    asyncio.run(scenario())

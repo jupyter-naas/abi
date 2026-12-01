@@ -140,13 +140,13 @@ class FrameSource:
         self,
         nc: Any,
         *,
-        idle_seconds: float = IDLE_SECONDS,
+        idle_seconds: float | None = None,
         queue_bytes: int = QUEUE_BYTES,
     ) -> None:
         self.nc = nc
         # A stream inbox: no one but the reader can name it.
         self.inbox = stream_inbox(nc)
-        self.idle_seconds = idle_seconds
+        self.idle_seconds = idle_seconds or IDLE_SECONDS
         self.queue_bytes = queue_bytes
         self.gone = asyncio.Event()
         self.done = asyncio.Event()
@@ -164,13 +164,28 @@ class FrameSource:
         self._watchdog: asyncio.Task | None = None
         self._serving: asyncio.Task | None = None
         self._serving_sequence = -1
+        # The pull being served took its batch and only answers now: the
+        # reader may already send the next one (a publish can wait for a flush).
+        self._answering = False
+        self._answers: set[asyncio.Task] = set()
         self._last_pull = 0.0
 
-    async def start(self) -> None:
+    async def start(self, *, watch: bool = True) -> None:
+        """Answer pulls from now on. ``watch=False``: the idle clock starts
+        only at ``watch()`` (Nexus's source waits for the app's accept, which
+        may take longer than the idle time)."""
         self.touch()
         self._subscription = await self.nc.subscribe(self.inbox, cb=self._on_pull)
         await flush_to_broker(self.nc)
-        self._watchdog = asyncio.create_task(self._watch())
+        if watch:
+            self.watch()
+
+    def watch(self) -> None:
+        """Start the idle clock now: the reader is gone after ``idle_seconds``
+        with no pull."""
+        self.touch()
+        if self._watchdog is None and not self.gone.is_set():
+            self._watchdog = asyncio.create_task(self._watch())
 
     def touch(self) -> None:
         """Count now as a pull: the reader starts later than the source."""
@@ -181,21 +196,30 @@ class FrameSource:
         return chunk_bytes(getattr(self.nc, "max_payload", 1024 * 1024))
 
     async def send(self, data: bytes, *, text: bool = False) -> None:
+        """Queue one message. A send cut off after a part of the message is
+        queued (cancelled, or the reader gone) ends the direction with 1011:
+        the reader drops the part, and never joins it with the next message."""
         size = self.part_bytes
         async with self._sending:
             if self.ended or self.gone.is_set():
                 raise PeerGone()
-            start = 0
-            while True:
-                part = data[start : start + size]
-                start += size
-                more = start < len(data)
-                await self._wait_for_room()
-                if self.ended:
-                    raise PeerGone()
-                self._push(pb.WebSocketFrame(text=text, data=part, more=more))
-                if not more:
-                    return
+            start, parts = 0, 0
+            try:
+                while True:
+                    part = data[start : start + size]
+                    start += size
+                    more = start < len(data)
+                    await self._wait_for_room()
+                    if self.ended:
+                        raise PeerGone()
+                    self._push(pb.WebSocketFrame(text=text, data=part, more=more))
+                    parts += 1
+                    if not more:
+                        return
+            except BaseException:
+                if parts:
+                    self.send_close(INTERNAL_ERROR, "A message was cut off")
+                raise
 
     def send_close(self, code: int, reason: str = "") -> None:
         """End this direction with a close, after the frames already queued."""
@@ -203,6 +227,7 @@ class FrameSource:
             return
         self.ended = True
         self._push(_close_frame(sendable_code(code), reason))
+        self._room.set()  # a sender waiting for room learns of the end
 
     def abort(self, code: str, message: str) -> None:
         """End with an error now, dropping the frames not pulled yet."""
@@ -215,6 +240,7 @@ class FrameSource:
         self._queued = 0
         self._failure = RPCError(code, message)
         self._update()
+        self._room.set()  # a sender waiting for room learns of the end
 
     async def settled(self) -> None:
         """Return once the reader took the end, or left."""
@@ -233,9 +259,10 @@ class FrameSource:
             self._watchdog.cancel()
             await asyncio.gather(self._watchdog, return_exceptions=True)
             self._watchdog = None
-        if self._serving is not None:
-            self._serving.cancel()
-            await asyncio.gather(self._serving, return_exceptions=True)
+        for task in [self._serving, *self._answers]:
+            if task is not None:
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
         if self._subscription is not None:
             with contextlib.suppress(Exception):
                 await self._subscription.unsubscribe()
@@ -251,13 +278,13 @@ class FrameSource:
             self._ready.set()
         else:
             self._ready.clear()
-        if self._queued < self.queue_bytes:
+        if self._queued < self.queue_bytes or self.ended:
             self._room.set()
         else:
             self._room.clear()
 
     async def _wait_for_room(self) -> None:
-        while not self._room.is_set():
+        while not self._room.is_set() and not self.ended:
             room = asyncio.ensure_future(self._room.wait())
             gone = asyncio.ensure_future(self.gone.wait())
             try:
@@ -302,6 +329,11 @@ class FrameSource:
             return None  # answered on an inbox only
         if pull is None:
             return await self._answer(msg, _error("INVALID_ARGUMENT", "Bad pull"))
+        if self._serving is not None and not self._serving.done() and self._answering:
+            # It only answers: let it finish, and serve this one beside it.
+            self._answers.add(self._serving)
+            self._serving.add_done_callback(self._answers.discard)
+            self._serving = None
         if self._serving is not None and not self._serving.done():
             if pull.sequence != self._serving_sequence:
                 return await self._answer(
@@ -312,6 +344,7 @@ class FrameSource:
             self._serving.cancel()
             await asyncio.gather(self._serving, return_exceptions=True)
         self._serving_sequence = pull.sequence
+        self._answering = False
         self._serving = asyncio.create_task(self._serve(msg, pull))
         return None
 
@@ -324,8 +357,10 @@ class FrameSource:
             return await self._answer(
                 msg, _error("INVALID_ARGUMENT", "Pull out of sequence")
             )
-        if pull.hold:
+        if pull.hold and not self.ended:
             return await self._answer(msg, pb.FrameBatch(sequence=pull.sequence))
+        # A hold once the direction ended takes the frames (the close among
+        # them): a reader with a full queue still learns of the end.
         if not self._ready.is_set():
             ready = asyncio.ensure_future(self._ready.wait())
             gone = asyncio.ensure_future(self.gone.wait())
@@ -346,6 +381,7 @@ class FrameSource:
             self._last = batch
             if _final(batch):
                 self.done.set()
+        self._answering = True
         await self._answer(msg, batch)
         return None
 
@@ -455,8 +491,9 @@ class FrameReader:
         cancelled = False
         try:
             while True:
-                await self._wait_for_room()
-                batch = await self._pull(pb.FramePull(sequence=self._sequence))
+                batch = await self._wait_for_room()
+                if batch is None:
+                    batch = await self._pull(pb.FramePull(sequence=self._sequence))
                 if not batch.frames:
                     continue  # keepalive: nothing new yet
                 self._sequence += 1
@@ -507,15 +544,20 @@ class FrameReader:
                 self._finished = True
                 await cancel_frames(self.nc, self.inbox)
 
-    async def _wait_for_room(self) -> None:
+    async def _wait_for_room(self) -> pb.FrameBatch | None:
         """Wait while the consumer holds ``queue_bytes``; tell the holder that
-        this reader is still there every KEEPALIVE_SECONDS."""
+        this reader is still there every KEEPALIVE_SECONDS. A hold answered
+        with frames (the holder's direction ended) returns them: the end
+        reaches the consumer whatever it holds."""
         while self._held >= self.queue_bytes:
             self._taken.clear()
             with contextlib.suppress(asyncio.TimeoutError):
                 await asyncio.wait_for(self._taken.wait(), KEEPALIVE_SECONDS)
                 continue
-            await self._pull(pb.FramePull(sequence=self._sequence, hold=True))
+            batch = await self._pull(pb.FramePull(sequence=self._sequence, hold=True))
+            if batch.frames:
+                return batch
+        return None
 
     async def _pull(self, pull: pb.FramePull) -> pb.FrameBatch:
         """One answered pull: sent again after a timeout, after this side's

@@ -35,7 +35,7 @@ from naas_abi_proto.discovery.v1 import discovery_pb2 as discovery_pb
 from nats.errors import Error as NATSError
 from nats.errors import MaxPayloadError
 
-from naas_abi_sdk import overflow
+from naas_abi_sdk import app_frames, overflow
 from naas_abi_sdk.agent_host import _token_expiry
 from naas_abi_sdk.app_frames import (
     ABNORMAL,
@@ -1146,8 +1146,8 @@ class _Socket:
         assert app is not None
         try:
             await app(self.scope(descriptor), self.receive, self.send)
-        except (SocketClosed, asyncio.CancelledError):
-            pass
+        except SocketClosed:
+            pass  # a cancel goes on, after the finally
         except Exception as exc:
             if not self.ready.done():
                 failed = _AppFailed()
@@ -1179,11 +1179,15 @@ class _Socket:
             if not self.closed:
                 self._close_out(INTERNAL_ERROR, "")
             # Nexus takes the close, then the source lingers for a repeated
-            # pull and stops by itself.
-            with contextlib.suppress(asyncio.TimeoutError):
-                await asyncio.wait_for(self.out.settled(), CLOSE_SECONDS)
-            if self.host.closing or not self.out.done.is_set():
-                await self.out.stop()
+            # pull and stops by itself. A cancel (close()) stops it now.
+            lingers = False
+            try:
+                with contextlib.suppress(asyncio.TimeoutError):
+                    await asyncio.wait_for(self.out.settled(), CLOSE_SECONDS)
+                lingers = self.out.done.is_set() and not self.host.closing
+            finally:
+                if not lingers:
+                    await self.out.stop()
 
     def end(self, code: int, reason: str) -> None:
         """End the socket from outside the app: the app's next ``receive``
@@ -1218,8 +1222,11 @@ class _Socket:
         await self.out.gone.wait()
         if self.out.done.is_set():
             return  # Nexus took the app's close
+        # Its close comes before the cancel. A reader whose queue is full
+        # (the app does not read) takes it at its next hold.
+        wait = app_frames.KEEPALIVE_SECONDS + app_frames.PULL_TIMEOUT_SECONDS
         with contextlib.suppress(asyncio.TimeoutError):
-            await asyncio.wait_for(self.frames.ended.wait(), 1.0)
+            await asyncio.wait_for(self.frames.ended.wait(), wait)
         self.closed = True
         if not self.frames.ended.is_set():
             self.end(ABNORMAL, "The peer is gone")
