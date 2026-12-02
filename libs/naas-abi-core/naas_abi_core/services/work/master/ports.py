@@ -191,7 +191,9 @@ class MasterGit(Protocol):
 
     async def run(self, place: Place, run: GitRun) -> GitResult:
         """Runs git there. Raises GitUnavailable when the sandbox can't run it now, PlaceRefused when there is no such
-        sandbox or checkout."""
+        sandbox or checkout. An adapter passes each pair of `run.config` as `-c name=value` before the subcommand
+        (`git -c log.diffMerges=separate log ...`), never after it: the safety of a read (`READ_CONFIG`) depends on it,
+        and the shared contract can't check it without a real git."""
         ...
 
 

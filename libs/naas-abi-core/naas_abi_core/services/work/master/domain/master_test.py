@@ -634,6 +634,72 @@ async def test_the_process_that_runs_a_request_holds_it_and_renews_its_hold(
     assert (await parts["requests"].get(asked["id"])).running_until is None
 
 
+async def test_a_request_another_process_stopped_as_it_ran_keeps_what_it_did(
+    parts, clock
+):
+    parts["api"] = SlowApi(
+        {"DELETE /api/work/tasks/{id}": lambda body, id: (204, None)}
+    )
+    master = build(parts, wait=0.01)
+    asked = (await ask(master, "api", write("/api/work/tasks/12")))["request"]
+    approving = asyncio.create_task(master.approve(asked["id"]))
+    while (await parts["requests"].get(asked["id"])).running_until is None:
+        await asyncio.sleep(0.005)
+
+    clock.now = T0 + timedelta(minutes=3)  # its hold went by: another process stops it
+    await build(parts).stop_abandoned()
+    assert (await parts["requests"].get(asked["id"])).outcome.error == STOPPED
+
+    parts["api"].go.set()
+    done = await asyncio.wait_for(approving, 2)
+
+    stored = await parts["requests"].get(asked["id"])
+    assert (done.outcome.status, done.outcome.error) == (204, None)
+    assert (stored.outcome.status, stored.outcome.error) == (204, None)
+    assert stored.running_until is None
+
+
+class LostRenewal(InMemoryRequestLog):
+    """Writes the first renewal of a hold, then answers with an error: the write went through, its answer did not."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.lost = asyncio.Event()
+
+    async def save(self, request):
+        saved = await super().save(request)
+        renewal = (
+            request.state is RequestState.APPROVED
+            and request.finished_at is None
+            and request.decided_at is not None
+            and request.version > 1
+        )
+        if renewal and not self.lost.is_set():
+            self.lost.set()
+            raise ConnectionError("the answer of the write was lost")
+        return saved
+
+
+async def test_a_renewal_written_without_an_answer_keeps_what_the_request_did(
+    parts,
+):
+    parts["requests"] = LostRenewal()
+    parts["api"] = SlowApi(
+        {"DELETE /api/work/tasks/{id}": lambda body, id: (204, None)}
+    )
+    master = build(parts, wait=0.01, lease=timedelta(seconds=0.04))
+    asked = (await ask(master, "api", write("/api/work/tasks/12")))["request"]
+    approving = asyncio.create_task(master.approve(asked["id"]))
+    await asyncio.wait_for(parts["requests"].lost.wait(), 2)
+
+    parts["api"].go.set()
+    done = await asyncio.wait_for(approving, 2)
+
+    stored = await parts["requests"].get(asked["id"])
+    assert (done.outcome.status, done.outcome.error) == (204, None)
+    assert (stored.outcome.status, stored.finished_at is not None) == (204, True)
+
+
 async def test_the_log_keeps_every_request_newest_first(master):
     for n in range(3):
         asked = asyncio.create_task(ask(master, "api", write(f"/api/work/tasks/{n}")))

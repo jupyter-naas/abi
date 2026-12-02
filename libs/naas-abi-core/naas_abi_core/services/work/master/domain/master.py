@@ -432,7 +432,7 @@ class Master:
         Raises InvalidRequest once it was answered or expired."""
         request = await self._decide(request_id, RequestState.APPROVED, comment, by)
         request, outcome = await self._run_held(request, by)
-        request = await self._requests.save(request.finished(outcome, self._clock()))
+        request = await self._save_outcome(request, outcome)
         log.info(
             "request %s ran%s",
             request.id,
@@ -507,6 +507,25 @@ class Master:
             done.set()
             await renewing
         return held[0], outcome
+
+    async def _save_outcome(
+        self, request: MasterRequest, outcome: Outcome
+    ) -> MasterRequest:
+        """Records what the request did, also when this process lost its hold as it ran: another process stopped it
+        (`stop_abandoned`), or a renewal of the hold was written but gave no answer. The action ran, so its outcome is
+        saved on the request as it is read again, and replaces the STOPPED that another process recorded. Only this
+        process ran it: an approval runs once."""
+        while True:
+            try:
+                return await self._requests.save(
+                    request.finished(outcome, self._clock())
+                )
+            except RequestChanged:
+                log.warning(
+                    "request %s was saved by another process as it ran: its outcome is saved on the latest version",
+                    request.id,
+                )
+                request = await self._get(request.id)
 
     async def _run(self, request: MasterRequest, by: Actor | None) -> Outcome:
         action = request.action
