@@ -138,7 +138,7 @@ export function TopNav() {
             className={cn(
               'flex h-7 w-7 items-center justify-center rounded-md transition-all',
               'hover:bg-muted hover:text-foreground',
-              activityOpen ? 'text-foreground' : 'text-muted-foreground'
+              activityOpen ? 'bg-muted text-foreground' : 'text-muted-foreground'
             )}
             title="Activity"
             aria-label="Toggle activity panel"
@@ -153,7 +153,7 @@ export function TopNav() {
             className={cn(
               'flex h-7 w-7 items-center justify-center rounded-md transition-all',
               'hover:bg-muted hover:text-foreground',
-              panelOpen ? 'text-foreground' : 'text-muted-foreground'
+              panelOpen ? 'bg-muted text-foreground' : 'text-muted-foreground'
             )}
             title="Toggle Abi chat pane (⌘K)"
             aria-label="Toggle Abi chat pane"

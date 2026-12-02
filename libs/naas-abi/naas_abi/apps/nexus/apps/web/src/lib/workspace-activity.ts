@@ -33,6 +33,8 @@ export interface ActivityEntry {
   action: ActivityAction | string;
   resource_type: ActivityResourceType | string;
   resource_id: string;
+  /** What the resource was called (a task's title); empty on changes recorded before it was kept. */
+  resource_label?: string;
   summary: string;
 }
 
@@ -153,8 +155,29 @@ export function activityHref(workspaceId: string, entry: Pick<ActivityEntry, 're
   }
 }
 
-/** A short name for the entry's resource: an IRI's local name, a file's name, a job's name. */
-export function resourceLabel(entry: Pick<ActivityEntry, 'resource_type' | 'resource_id'>): string {
+/** The types whose creation is recorded with the new item's title as its summary. */
+const TITLED_ON_CREATE = new Set(['slides', 'documents', 'sheets', 'task', 'graph', 'ontology']);
+const UUID = /^(?:[0-9a-f]{32}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i;
+
+/** "market-sizing-deck" → "Market sizing deck". */
+function fromSlug(slug: string): string {
+  const words = slug.replace(/[-_]+/g, ' ').trim();
+  return words ? words.charAt(0).toUpperCase() + words.slice(1) : slug;
+}
+
+type Labelled = Pick<ActivityEntry, 'resource_type' | 'resource_id'> &
+  Partial<Pick<ActivityEntry, 'action' | 'summary' | 'resource_label'>>;
+
+/**
+ * A readable name for the entry's resource: the one the recorder kept (a task's title), else
+ * the title a creation was recorded with, else one made from the id: an IRI's local name, a
+ * file's or a table's name, a slug in words, a short reference for a task.
+ */
+export function resourceLabel(entry: Labelled): string {
+  const kept = entry.resource_label?.trim();
+  if (kept) return kept;
+  const summary = entry.summary?.trim();
+  if (entry.action === 'created' && summary && TITLED_ON_CREATE.has(entry.resource_type)) return summary;
   const id = entry.resource_id;
   const tail = (separators: RegExp) => id.split(separators).filter(Boolean).pop() || id;
   switch (entry.resource_type) {
@@ -163,10 +186,25 @@ export function resourceLabel(entry: Pick<ActivityEntry, 'resource_type' | 'reso
       return tail(/[/#:]/);
     case 'file':
     case 'orchestration':
+    case 'dataset':
       return tail(/\//);
+    case 'slides':
+    case 'documents':
+    case 'sheets':
+    case 'app':
+      return fromSlug(id);
+    case 'task':
+      return UUID.test(id) ? `#${id.replace(/-/g, '').slice(0, 8)}` : id;
     default:
       return id;
   }
+}
+
+/** The entry's summary, or '' when it only repeats the resource's label (a creation's title). */
+export function activitySummary(entry: Labelled): string {
+  const summary = entry.summary?.trim() ?? '';
+  if (!summary) return '';
+  return summary.toLowerCase() === resourceLabel(entry).toLowerCase() ? '' : summary;
 }
 
 const NOUNS: Record<string, string> = {

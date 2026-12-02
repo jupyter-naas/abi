@@ -824,13 +824,17 @@
   min-width: 0;
 }
 
+/* One run of text: the actor, the action and the resource wrap like a sentence. */
 .data-history-line {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
   margin: 0;
   font-size: var(--font-size-sm);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.data-history-line .data-pill {
+  margin-left: 6px;
+  vertical-align: middle;
 }
 
 .data-history-meta {

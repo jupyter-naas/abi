@@ -3,6 +3,7 @@ import {
   activityHref,
   activityScopeForRoute,
   createActivityApi,
+  activitySummary,
   describeActivity,
   resourceLabel,
   type ActivityEntry,
@@ -90,14 +91,62 @@ describe('describeActivity', () => {
 });
 
 describe('resourceLabel', () => {
-  it('names the resource shortly', () => {
-    const label = (resource_type: string, resource_id: string) => resourceLabel({ resource_type, resource_id });
+  const row = (resource_type: string, resource_id: string, more: Partial<ActivityEntry> = {}) =>
+    ({ action: 'updated', summary: '', resource_label: '', resource_type, resource_id, ...more }) as ActivityEntry;
+  const label = (resource_type: string, resource_id: string, more: Partial<ActivityEntry> = {}) =>
+    resourceLabel(row(resource_type, resource_id, more));
+  const UUID = '3f9c2a7be14d4c0b9a6e1d5f8c2b7a40';
+
+  it('shows the name the recorder kept, whatever the type', () => {
+    expect(label('task', UUID, { resource_label: 'Review churn drivers' })).toBe('Review churn drivers');
+    expect(label('slides', 'q3-roadmap', { resource_label: 'Q3 roadmap' })).toBe('Q3 roadmap');
+    expect(label('graph', 'http://example.org/graphs/sales', { resource_label: '  Sales  ' })).toBe('Sales');
+  });
+
+  it('names a resource from its id when nothing was kept', () => {
     expect(label('graph', 'http://example.org/graphs/sales')).toBe('sales');
     expect(label('ontology', 'http://example.org/ontology#Invoice')).toBe('Invoice');
     expect(label('ontology', 'abi:Invoice')).toBe('Invoice');
     expect(label('file', 'finance/q3/plan.md')).toBe('plan.md');
     expect(label('orchestration', 'acme.jobs/nightly')).toBe('nightly');
-    expect(label('dataset', 'acme/orders')).toBe('acme/orders');
+    expect(label('dataset', 'acme/orders')).toBe('orders');
+    expect(label('slides', 'market-sizing-deck')).toBe('Market sizing deck');
+    expect(label('documents', 'onboarding_guide')).toBe('Onboarding guide');
+    expect(label('app', 'budget-tracker')).toBe('Budget tracker');
+  });
+
+  it('never shows a task\'s raw id: its title from a creation, else a short reference', () => {
+    expect(label('task', UUID, { action: 'created', summary: 'Review churn drivers' })).toBe('Review churn drivers');
+    expect(label('task', UUID, { summary: 'Commented' })).toBe('#3f9c2a7b');
+    expect(label('task', UUID, { action: 'deleted' })).toBe('#3f9c2a7b');
+    expect(label('task', 't-42')).toBe('t-42');
+  });
+
+  it('takes a creation\'s summary as the title of decks, documents, workbooks and graphs', () => {
+    expect(label('slides', 'q3-roadmap-2', { action: 'created', summary: 'Q3 roadmap' })).toBe('Q3 roadmap');
+    expect(label('graph', 'http://example.org/graphs/competitors', { action: 'created', summary: 'Competitors' })).toBe(
+      'Competitors'
+    );
+    // A dataset's creation summary says how, not what.
+    expect(label('dataset', 'acme/orders', { action: 'created', summary: 'From CSV' })).toBe('orders');
+  });
+});
+
+describe('activitySummary', () => {
+  const summary = (more: Partial<ActivityEntry>) =>
+    activitySummary({ action: 'updated', resource_type: 'slides', resource_id: 'q3-roadmap', summary: '', ...more } as ActivityEntry);
+
+  it('drops a summary that only repeats the label', () => {
+    expect(summary({ action: 'created', summary: 'Q3 roadmap' })).toBe('');
+    expect(summary({ action: 'created', summary: 'Q3 roadmap', resource_label: 'Q3 roadmap' })).toBe('');
+    expect(summary({ summary: 'q3 roadmap ', resource_label: 'Q3 roadmap' })).toBe('');
+  });
+
+  it('keeps one that says more', () => {
+    expect(summary({ summary: 'Edited slide 4', resource_label: 'Q3 roadmap' })).toBe('Edited slide 4');
+    expect(summary({ resource_type: 'dataset', resource_id: 'acme/orders', action: 'created', summary: 'From CSV' })).toBe(
+      'From CSV'
+    );
   });
 });
 
