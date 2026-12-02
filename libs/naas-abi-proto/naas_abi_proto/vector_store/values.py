@@ -1,5 +1,5 @@
-"""Vector store metadata, payloads and filters on the wire: one JSON object as
-UTF-8 bytes.
+"""Vector store metadata, payloads and filters on the wire (and agent session
+event data and answers): one JSON object as UTF-8 bytes.
 
 ``google.protobuf.Struct`` made every number a double (42 came back as 42.0,
 integers above 2^53 rounded) and nested values arrived as Struct objects. JSON
@@ -21,6 +21,8 @@ JSON_OBJECT_FIELDS: dict[str, tuple[str, ...]] = {
     "abi.vector_store.v1.SearchResult": ("metadata", "payload"),
     "abi.vector_store.v1.SearchRequest": ("filter",),
     "abi.vector_store.v1.UpdateVectorRequest": ("metadata", "payload"),
+    "abi.agent_session.v1.AgentSessionEvent": ("data",),
+    "abi.agent_session.v1.AnswerRequest": ("content",),
 }
 
 

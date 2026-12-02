@@ -34,9 +34,9 @@ from naas_abi_core.services.vector_store.VectorStoreService import VectorStoreSe
 if TYPE_CHECKING:
     from naas_abi_core.module.Module import BaseModule
 
-    # Imported for its type only: the ACP library loads when the service does.
-    from naas_abi_core.services.agent_session.AgentSessionService import (
-        AgentSessionService,
+    # Imported for its type only.
+    from naas_abi_core.services.agent_session.AgentSessionPorts import (
+        AgentSessions,
     )
 
 
@@ -64,7 +64,7 @@ class IEngine:
         __source_control: SourceControlService | None
         __iam: IIAMService | None
         __identity: IIdentityService | None
-        __agent_session: AgentSessionService | None
+        __agent_session: AgentSessions | None
         __notification: INotificationDomain | None
 
         def __init__(
@@ -86,7 +86,7 @@ class IEngine:
             document: DocumentService | None = None,
             iam: IIAMService | None = None,
             identity: IIdentityService | None = None,
-            agent_session: AgentSessionService | None = None,
+            agent_session: AgentSessions | None = None,
             notification: INotificationDomain | None = None,
         ):
             self.__object_storage = object_storage
@@ -244,8 +244,9 @@ class IEngine:
             return self.__source_control is not None
 
         @property
-        def agent_session(self) -> AgentSessionService:
-            """Agent sessions: on the serving engine, when configured."""
+        def agent_session(self) -> AgentSessions:
+            """Agent sessions, when configured: the service on the serving engine,
+            its NATS client on a client engine."""
             assert self.__agent_session is not None, (
                 "Agent session service is not initialized"
             )
@@ -315,7 +316,7 @@ class IEngine:
             | ModelRegistryService
             | CodingEnvironmentService
             | SourceControlService
-            | AgentSessionService
+            | AgentSessions
             | IIAMService
             | IIdentityService
             | INotificationDomain

@@ -340,6 +340,7 @@ class Engine(IEngine):
                 entry.load() if entry.adapter == "nats_rpc" else None
                 for entry in services.secret.secret_adapters
             ],
+            agent_session=services.agent_session is not None,
         )
 
     def __serve(self) -> None:
@@ -745,9 +746,15 @@ class Engine(IEngine):
     def __start_agent_sessions(self) -> None:
         """Run agent sessions on this serving engine: a crashed runner's sessions
         are cleaned first (their running turns end ``interrupted``)."""
-        if self.__services.agent_session_available():
+        sessions = (
+            self.__services.agent_session
+            if self.__services.agent_session_available()
+            else None
+        )
+        # A client engine holds the NATS client: the serving engine runs them.
+        if sessions is not None and hasattr(sessions, "start_runner"):
             with as_service_account("engine"):
-                self.__services.agent_session.start_runner(self.__instance_id)
+                sessions.start_runner(self.__instance_id)
 
     def __stop_agent_sessions(self) -> None:
         """Before the lease goes: running turns end ``interrupted``, waits close,
@@ -755,8 +762,11 @@ class Engine(IEngine):
         services = getattr(self, "_Engine__services", None)
         if services is None or not services.agent_session_available():
             return
+        stop_runner = getattr(services.agent_session, "stop_runner", None)
+        if stop_runner is None:  # a client engine's NATS client
+            return
         try:
-            services.agent_session.stop_runner()
+            stop_runner()
         except Exception as exc:  # noqa: BLE001 - shutdown goes on
             logger.warning(f"Engine.shutdown: stopping agent sessions failed: {exc}")
 

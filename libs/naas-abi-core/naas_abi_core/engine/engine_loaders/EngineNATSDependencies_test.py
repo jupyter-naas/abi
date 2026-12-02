@@ -9,6 +9,9 @@ from naas_abi_core.engine.engine_loaders.EngineNATSDependencies import (
 from naas_abi_core.engine.IEngine import IEngine
 from naas_abi_core.engine.nats_rpc import NatsRPCClient
 from naas_abi_core.engine.nats_test_tokens import TEST_TOKENS
+from naas_abi_core.services.agent_session.adapters.secondary.AgentSessionSecondaryAdapterNATSClient import (
+    AgentSessionSecondaryAdapterNATSClient,
+)
 from naas_abi_core.services.cache.adapters.secondary.CacheFSAdapter import (
     CacheFSAdapter,
 )
@@ -263,12 +266,17 @@ def test_a_client_engine_gets_the_facades_a_serving_engine_gives_its_modules():
             )
             for service in services.all
             # compared below
-            if service is not services.iam and service is not services.identity
+            if service is not services.iam
+            and service is not services.identity
+            and service is not services.agent_session
         ]
 
     try:
         facades = client.build_clients(
-            MagicMock(), cache_tiers=["hot", "cold"], emit_message_events=True
+            MagicMock(),
+            cache_tiers=["hot", "cold"],
+            emit_message_events=True,
+            agent_session=True,
         )
         built = serving.build(owners)
         assert shape(facades) == shape(built)
@@ -279,6 +287,10 @@ def test_a_client_engine_gets_the_facades_a_serving_engine_gives_its_modules():
         # Identity too: it authorizes the caller of this process's context.
         assert built.identity is owners.identity
         assert isinstance(facades.identity, IdentitySecondaryAdapterNATSClient)
+        # Agent sessions: the service itself (its runner is this engine's), the
+        # serving engine's over NATS on a client.
+        assert built.agent_session is owners.agent_session
+        assert isinstance(facades.agent_session, AgentSessionSecondaryAdapterNATSClient)
         assert client.module_services is facades
         assert [tier for tier, _ in facades.cache.adapters] == ["hot", "cold"]
         assert facades.bus.emit_message_events
@@ -339,3 +351,14 @@ def test_module_triple_store_writes_pass_their_deadline_to_the_client():
     assert client.insert.call_args.kwargs == {"timeout_seconds": 900.0}
     assert client.remove.call_args.kwargs == {}
     assert client.clear_graph.call_args.kwargs == {"timeout_seconds": 900.0}
+
+
+def test_a_client_engine_reaches_agent_sessions_only_when_configured():
+    client = EngineNATSDependencies(NATSConfiguration(), TEST_TOKENS.source("engine"))
+    try:
+        facades = client.build_clients(
+            MagicMock(), cache_tiers=[], emit_message_events=False
+        )
+        assert not facades.agent_session_available()
+    finally:
+        client.close()

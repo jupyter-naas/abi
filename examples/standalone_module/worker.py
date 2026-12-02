@@ -59,6 +59,14 @@ class ABIModule(BaseModule):
                 "resources": ["abi:email:message/*", "abi:*/email:message/*"],
             },
             {
+                # Its agent sessions start in the demo workspace (a container):
+                # the default grant stays on the platform.
+                "sid": "DemoAgentSessions",
+                "effect": "Allow",
+                "actions": ["agent_session:*"],
+                "resources": [f"{DEMO_WORKSPACE}/agent_session:session/*"],
+            },
+            {
                 "sid": "DemoBus",
                 "effect": "Allow",
                 "actions": ["bus:*"],
@@ -117,6 +125,64 @@ class ABIModule(BaseModule):
         response = await getattr(getattr(self.client, domain), operation)(request)
         self.seen.add((domain, operation))
         return response
+
+    async def agent_session(self):
+        """A session with the fake ACP agent: started in the demo workspace,
+        a turn whose permission request is answered, then closed."""
+        domain = "agent_session"
+        pb = importlib.import_module(
+            "naas_abi_proto.agent_session.v1.agent_session_pb2"
+        )
+
+        async def call(op, **fields):
+            return await self.call(domain, op, **fields)
+
+        async def until(check, what):
+            for _ in range(300):
+                value = await check()
+                if value:
+                    return value
+                await asyncio.sleep(0.05)
+            raise AssertionError(f"Timed out waiting for {what}")
+
+        async def kinds(kind):
+            events = (await call("events", session_id=sid, limit=1000)).events
+            return [e for e in events if e.kind == kind]
+
+        with inside(DEMO_WORKSPACE):
+            session = (
+                await call("start", workspace_id="ws-demo", profile_id="fake")
+            ).session
+        sid = session.id
+        assert session.state == "starting" and session.workspace_id == "ws-demo"
+
+        async def idle():
+            return (await call("get", session_id=sid)).session.state == "idle"
+
+        await until(idle, "an idle session")
+        turn = (
+            await call(
+                "prompt",
+                session_id=sid,
+                content=[pb.ContentBlock(type="text", text="text permission")],
+            )
+        ).turn_id
+        (permission,) = await until(lambda: kinds("permission"), "a permission")
+        await call(
+            "answer",
+            session_id=sid,
+            request_id=json.loads(permission.data)["request_id"],
+            option_id="allow",
+        )
+        (end,) = await until(lambda: kinds("turn_end"), "the end of the turn")
+        assert json.loads(end.data) == {"turn_id": turn, "stop_reason": "end_turn"}
+        assert not (await call("cancel", session_id=sid)).cancelled  # no turn
+        assert (await call("resume", session_id=sid)).state == "idle"  # live
+        listed = await call("list", filter=pb.SessionFilter(workspace_id="ws-demo"))
+        assert [s.id for s in listed.items] == [sid]
+        # Every user's sessions is a platform admin's list: none for a module.
+        assert not (await call("list_all", filter=pb.SessionFilter())).items
+        assert (await call("close", session_id=sid)).session.state == "closed"
 
     async def object_storage(self):
         async def call(op, **fields):

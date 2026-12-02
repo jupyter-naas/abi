@@ -2,6 +2,18 @@
 
 OPERATIONS = {
     "activity_log": ["record", "query", "list_actors", "shutdown"],
+    "agent_session": [
+        "start",
+        "prompt",
+        "answer",
+        "cancel",
+        "resume",
+        "close",
+        "list",
+        "list_all",
+        "get",
+        "events",
+    ],
     "cache": [
         "get",
         "set",

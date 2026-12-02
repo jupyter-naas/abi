@@ -5,7 +5,7 @@ Inputs spool to temporary disk, within budgets: per session
 (a quarter of each, at least one upload). Only the operations a host declares
 in ``uploads`` take one; an ``authorize`` hook checks, at ``open``, that the
 caller may run such an operation on the metadata's resource before any byte is
-spooled. Only an explicit start calls the domain handler; closing an incomplete
+spooled (and so for the operations named in ``checked``, which take no upload). Only an explicit start calls the domain handler; closing an incomplete
 upload cannot modify its destination. No durable replay.
 Each session is one SERVER span continuing the caller's trace from ``open``; the
 handler runs inside it, and its real failure is recorded there, never replied.
@@ -200,6 +200,7 @@ class TransferHost(SessionHost):
         *,
         operations,
         uploads=(),
+        checked=(),
         authorize=None,
         chunk_bytes=64 * 1024,
         idle_seconds=60.0,
@@ -217,15 +218,18 @@ class TransferHost(SessionHost):
 
         ``uploads``: the operations that read an upload; ``write`` is refused on
         any other. ``authorize(operation, metadata)``: run as the caller at the
-        ``open`` of an upload operation, it raises to refuse it (the domain's own
-        check, on the metadata's resource). Upload budgets are finite.
+        ``open`` of an upload operation, and of each operation in ``checked``,
+        it raises to refuse it (the domain's own check, on the metadata's
+        resource). Upload budgets are finite.
         ``max_caller_sessions``: one caller's (actor and user) share of the
         sessions, a quarter of them by default."""
         if max_upload_bytes is None or max_buffered_upload_bytes is None:
             raise ValueError("Transfer upload budgets must be finite")
-        uploads = set(uploads)
+        uploads, checked = set(uploads), set(checked)
         if not uploads <= set(operations):
             raise ValueError("An upload operation must be one of the operations")
+        if not checked <= set(operations):
+            raise ValueError("A checked operation must be one of the operations")
         if max_caller_sessions is None:
             max_caller_sessions = max(1, max_sessions // CALLER_SHARE)
         if not math.isfinite(idle_seconds) or idle_seconds <= 0:
@@ -252,6 +256,7 @@ class TransferHost(SessionHost):
         self.owner = session_owner(owner)
         self.operations, self.chunk_bytes = set(operations), chunk_bytes
         self.uploads, self.authorize = uploads, authorize
+        self.checked = checked
         self.max_caller_sessions = max_caller_sessions
         # A caller's share of the spooled bytes: at least one whole upload.
         self.max_caller_buffered_bytes = max(
@@ -504,7 +509,9 @@ class TransferHost(SessionHost):
             ):
                 raise ValueError("Unsupported operation or oversized metadata")
             opener = for_request(context, request)
-            if request.operation in self.uploads and self.authorize is not None:
+            if self.authorize is not None and (
+                request.operation in self.uploads or request.operation in self.checked
+            ):
                 # Before any byte is spooled: may the caller run it at all?
                 await asyncio.to_thread(
                     self._authorized, opener, request.operation, request.metadata

@@ -17,6 +17,9 @@ from naas_abi_core.services.activity_log.ActivityLogService import ActivityLogSe
 from naas_abi_core.services.activity_log.adapters.secondary.ActivityLogSecondaryAdapterNATSClient import (
     ActivityLogSecondaryAdapterNATSClient,
 )
+from naas_abi_core.services.agent_session.adapters.secondary.AgentSessionSecondaryAdapterNATSClient import (
+    AgentSessionSecondaryAdapterNATSClient,
+)
 from naas_abi_core.services.bus.adapters.secondary.NATSJetStreamAdapter import (
     NATSJetStreamAdapter,
 )
@@ -206,6 +209,10 @@ class EngineNATSDependencies:
                     CodingEnvironmentSecondaryAdapterNATSClient,
                 )
             )
+        if owners.agent_session_available():
+            # The owner itself, as IAM: it checks the caller's CallContext in
+            # this process, and its runner is this engine's.
+            values["agent_session"] = owners.agent_session
         if owners.source_control_available():
             values["source_control"] = SourceControlService(
                 self._adapter(
@@ -314,6 +321,7 @@ class EngineNATSDependencies:
         cache_tiers: list[str],
         emit_message_events: bool,
         secret_routes: Sequence[ISecretAdapter | None] = (None,),
+        agent_session: bool = False,
     ) -> IEngine.Services:
         """A client engine's services: the serving engine's, through NATS.
 
@@ -323,6 +331,8 @@ class EngineNATSDependencies:
         register their models with it; lookups and inference go over NATS.
         ``secret_routes`` is the configured secret fanout in order: an upstream
         ``nats_rpc`` adapter, or None for one the serving engine exposes.
+        ``agent_session``: ``services.agent_session`` is configured; the client
+        then reaches the serving engine's sessions.
         """
         from naas_abi_core.services.model_registry.adapters.secondary.model_registry_client import (
             ModelRegistryNATSClient,
@@ -370,6 +380,10 @@ class EngineNATSDependencies:
             "model_registry": models,
             "notification": self._notification_client(),
         }
+        if agent_session:
+            values["agent_session"] = self._client(
+                AgentSessionSecondaryAdapterNATSClient
+            )
         if cache_tiers:
             values["cache"] = CacheService(
                 adapters=[
@@ -395,7 +409,9 @@ class EngineNATSDependencies:
         clients, self.clients = self.clients, []
         for client in reversed(clients):
             try:
-                client.close()
+                # A client whose ``close`` is a domain operation (agent sessions)
+                # names its connection teardown ``close_connection``.
+                getattr(client, "close_connection", client.close)()
             except Exception as exc:  # noqa: BLE001 - close every owned transport
                 logger.warning(
                     f"Error closing domain transport {type(client).__name__}: {exc}"
