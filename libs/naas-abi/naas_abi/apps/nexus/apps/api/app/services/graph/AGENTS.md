@@ -87,6 +87,15 @@ rule of its own.
   routes keep their own scope. Both overviews name each graph's owner workspace (its IAM
   placement) and carry `can_write` and the catalog's `updated_at` (`dcterms:modified`,
   else `created`), the properties of the web's graphs database.
+- **Snapshots of the triple store** (#1738, ADR `20261202_triple_store_snapshots`).
+  `/admin/snapshots` (`graph__primary_adapter__snapshots.py`, mounted on this router,
+  `require_superadmin`): `GET` lists them with the latest runs, `POST` starts the
+  snapshot job, `POST /{id}/restore` (`{graph}` or `{all: true}`, `confirm` = the id)
+  starts the restore job. Runs start through `snapshots.SnapshotJobs` (adapter
+  `adapters/secondary/snapshot_jobs_admin.py`, the jobs admin) and answer 202 with
+  the run id; checked first: 404 unknown snapshot or graph, 409 unfinished, 400
+  confirm, 501 a store without named graphs, 503 no snapshot service or job host.
+  Tests: `graph_snapshots_test.py`.
 
 ## Tests
 
