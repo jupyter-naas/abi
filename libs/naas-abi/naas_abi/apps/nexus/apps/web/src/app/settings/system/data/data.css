@@ -1094,7 +1094,9 @@
   cursor: pointer;
 }
 
-.grid {
+/* The data viewer's own: never `.grid`, Tailwind's grid utility, which this sheet loaded
+   by another page would turn into a column (the Apps gallery, #1706). */
+.data-grid-viewer {
   display: flex;
   flex-direction: column;
   gap: 6px;

@@ -65,7 +65,8 @@ function fakeApi() {
 
 let mounted: Mounted | null = null;
 beforeEach(() => {
-  search = '';
+  // Most tests look at the Jobs tab; the page itself opens on the Overview (#1706).
+  search = 'view=jobs';
   replace.mockClear();
   push.mockClear();
 });
@@ -340,6 +341,15 @@ describe('JobsTab', () => {
     await mounted!.click(button('Runs'));
     await mounted!.flush();
     expect([...document.querySelectorAll('[data-run]')].map((r) => r.getAttribute('data-run'))).toEqual(['ops.reports/digest:9']);
+  });
+
+  it('opens on the Overview when the URL names no tab (#1706)', async () => {
+    search = '';
+    const { api } = fakeApi();
+    await open(api);
+    const selected = document.querySelector('[role="tablist"][aria-label="Orchestrations views"] [aria-selected="true"]');
+    expect(selected?.textContent).toBe('Overview');
+    expect(q('[data-overview]')).not.toBeNull();
   });
 
   it('turns Run into Stop while an orchestration runs, and stops it once confirmed', async () => {

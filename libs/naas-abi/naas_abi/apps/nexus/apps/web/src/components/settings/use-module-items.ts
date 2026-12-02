@@ -8,7 +8,7 @@
  * items (`resources`). A table of switches: each change is one save, and said (`notice`).
  */
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { itemName } from '@/components/access/offer/offer-model';
+import { ceilingFor, itemName } from '@/components/access/offer/offer-model';
 import { reloadWorkspaceResources } from '@/hooks/use-workspace-resources';
 import {
   OFFER_KINDS,
@@ -116,7 +116,13 @@ export function useModuleItems({
       try {
         const read = await offerApi.read(workspaceId, policyId);
         const publishers = await iamApi.publishers(read.scope).catch(() => null);
-        const wanted = catalogModules(publishers, read.offered, kindsKey.split(',') as OfferKind[]);
+        // A workspace lists what its organization offers alone (#1690); an organization, all.
+        const wanted = catalogModules(
+          publishers,
+          read.offered,
+          kindsKey.split(',') as OfferKind[],
+          ceilingFor(read, isOrgTarget(workspaceId)),
+        );
         const failed: string[] = [];
         const found = await Promise.all(
           wanted.map(async (module) => {
@@ -143,7 +149,13 @@ export function useModuleItems({
     };
   }, [offerApi, iamApi, workspaceId, policyId, kindsKey, generation]);
 
-  const items = useMemo(() => (offer && listings ? catalogItems(listings, offer.offered) : []), [offer, listings]);
+  const items = useMemo(
+    () =>
+      offer && listings
+        ? catalogItems(listings, offer.offered, ceilingFor(offer, Boolean(workspaceId && isOrgTarget(workspaceId))))
+        : [],
+    [offer, listings, workspaceId],
+  );
   const byKey = useMemo(() => new Map(items.map((item) => [moduleItemKey(item), item])), [items]);
 
   const save = useCallback(

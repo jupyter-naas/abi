@@ -132,6 +132,33 @@
 
 <!-- version list -->
 
+## v7.10.4 (2026-12-01)
+
+### Bug Fixes
+
+- **nexus**: Orchestrations opens on the Overview, its failures notice aligned, the Apps gallery no
+  longer one column ([#1706](https://github.com/jupyter-naas/abi/pull/1706),
+  [`904c565`](https://github.com/jupyter-naas/abi/commit/904c56515c3f45c912fcd8c8bb70562fdc1c7b0d))
+
+
+## v7.10.3 (2026-12-01)
+
+### Bug Fixes
+
+- **nexus**: An offer save takes up to 1,000 changes, every module offered at once
+  ([#1702](https://github.com/jupyter-naas/abi/pull/1702),
+  [`a0ca136`](https://github.com/jupyter-naas/abi/commit/a0ca136f06f324c4c40e503c436651af7730a7d0))
+
+
+## v7.10.2 (2026-12-01)
+
+### Bug Fixes
+
+- **nexus**: Workspace settings show only what the organization offers, as Features do
+  ([#1690](https://github.com/jupyter-naas/abi/pull/1690),
+  [`c9a2e9a`](https://github.com/jupyter-naas/abi/commit/c9a2e9a71f1313d642133c0ffc7a364305d0e569))
+
+
 ## v7.10.1 (2026-12-01)
 
 ### Bug Fixes
