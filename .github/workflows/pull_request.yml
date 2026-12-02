@@ -22,6 +22,37 @@ jobs:
       - name: Audit uv.lock and the Nexus API's lock
         run: scripts/check_advisories.sh
 
+  # OpenShell's chart, rendered with ABI's values for the sandbox gateway on
+  # Kubernetes (.deploy/kubernetes/openshell): images by digest, telemetry off,
+  # the Kata runtime class, managed workspaces, OIDC and the operator mode. The
+  # script also shows that the check fails on each bad value.
+  openshell-chart:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e  # v6
+        with:
+          version: "0.13.7"
+      - name: Install Helm 3.22.1
+        env:
+          HELM_VERSION: v3.22.1
+          HELM_TGZ_SHA256: 896cf63684a42a723d61c980369d6e588330927deb13676ca0d85006dd6da0ea
+        run: |
+          mkdir -p "$RUNNER_TEMP/helm"
+          cd "$RUNNER_TEMP/helm"
+          curl -sSfLO "https://get.helm.sh/helm-${HELM_VERSION}-linux-amd64.tar.gz"
+          echo "${HELM_TGZ_SHA256}  helm-${HELM_VERSION}-linux-amd64.tar.gz" | sha256sum -c
+          tar xzf "helm-${HELM_VERSION}-linux-amd64.tar.gz" linux-amd64/helm
+          echo "$RUNNER_TEMP/helm/linux-amd64" >> "$GITHUB_PATH"
+      - name: Render the chart and check it
+        env:
+          PYTHON: uv run --no-project --python 3.12 --with pyyaml==6.0.3 python
+        run: .deploy/kubernetes/openshell/render_check.sh
+
   document-tests:
     runs-on: ubuntu-latest
     strategy:
