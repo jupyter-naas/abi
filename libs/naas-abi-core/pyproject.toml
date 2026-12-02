@@ -131,6 +131,8 @@ allow-direct-references = true
 dev = [
     "moto[s3]>=5.0.0",
     "mypy>=1.19.0",
+    # The WebSocket listener's broker tests (nats_websocket_integration_test.py).
+    "naas-abi-sdk[websocket]>=0.1.0",
     "pytest>=9.0.1",
     "python-semantic-release>=9.21.0",
     "testcontainers>=4.13.2",

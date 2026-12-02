@@ -74,6 +74,7 @@ model_registry, discovery, source_control, coding_environment) use
 | `exchange.py` | `TokenExchanger`: RFC 8693 token exchange: subjects, audiences, actors, scopes, renewal |
 | `tokens.py` | `TokenIssuer`: ES256 signing keys, their rotation, the JWKS and the tokens it signs |
 | `modules.py` | Module accounts `module/<project>/<module_id>`, manifest hashing, variable binding, namespace placements |
+| `machines.py` | Enrolled machines `machine/<name>`: the name pattern, the account name |
 | `broker.py` | `BrokerPermissions` of an account, derived from its effective policy |
 | `IAMPorts.py` | Records, errors, `IAMStore`, `IAuthorizer`, `PolicySource`, `IIAMService` |
 | `IAMService.py` | The domain service: decisions, cached effective policies, self-authorized CRUD, bootstrap |
@@ -240,7 +241,7 @@ attachments `att_`). Ids never change and are never reused.
 **Service accounts**
 
 A service account has a unique `name` and an optional owner (the user who
-created it, for scripts and CI).
+created it, for scripts, CI and enrolled machines).
 
 | Form | Example | Used by |
 |---|---|---|
@@ -249,9 +250,13 @@ created it, for scripts and CI).
 | `idp` | | Built-in, the built-in IdP (when it does not run as a module) |
 | `module/<project>/<module_id>` | `module/acme/people` | One per remote module |
 | `ci/<name>` | `ci/nightly-export` | Scripts and CI |
+| `machine/<name>` | `machine/ada-laptop` | An enrolled machine outside the host (a laptop, a devbox), over the broker's WebSocket listener (`machines.py`) |
 | `job/<module_id>` | | The jobs of an engine module (`builtin.job`) |
 
-Keys and manifests: "Service accounts, keys, tokens and manifests".
+A machine's `<name>` is strict (`machines.MACHINE_NAME`): lowercase letters, digits, `-`,
+`_` and `.`, starting with a letter or a digit, 63 characters at most, never a `/`.
+`create_service_account` refuses a `machine/` name that does not match. Other names are
+free text. Keys and manifests: "Service accounts, keys, tokens and manifests".
 
 **Status.** Every principal is `active`, `suspended` or `deleted`. Suspending
 takes effect at once: every check for that principal, as actor or as OBO user,
@@ -2161,8 +2166,8 @@ iam.broker_permissions(principal, key)  # records from authenticate_key; never c
   (personal): `key id` 16 lowercase base32 characters, `secret` 32 random bytes
   (base64url, no padding). Only `sha256(secret)` is stored (a fast hash suffices for 256
   bits of entropy), compared in constant time; the key is shown once. The value reaches
-  a module as `ABI_SERVICE_KEY`. At most five active per account; `ci/*` keys expire in 90
-  days by default, module keys never, personal keys within a year. Revocation takes effect at the next
+  a module as `ABI_SERVICE_KEY`. At most five active per account; `ci/*` and `machine/*` keys
+  expire in 90 days by default (`_KeySpec.expiry`), module keys never, personal keys within a year. Revocation takes effect at the next
   exchange and at the broker within seconds: the engine's connection warden ends
   the key's connections, and the callout refuses them when they reconnect. `rotate_key` gives the new key a fresh default life and, at the
   limit of five, revokes the old key first. `last_used_at` is written at most
@@ -2249,6 +2254,14 @@ iam.broker_permissions(principal, key)  # records from authenticate_key; never c
     installed package and never received from the module, is approved (`decided_by`
     `engine (first-party module)`). Whatever else the module submits waits for
     review, and a version an operator rejected stays rejected.
+- **Machine accounts** are `machine/<name>` (`machines.py`; an owner is optional). They hold
+  no policy at creation, so the broker gives them only the "Always" subjects until a policy
+  grants more, and never hosting subjects: a machine is not a module. Their keys expire in 90 days by default. The
+  broker's WebSocket listener, the only way in from outside the host, admits machine keys
+  only; the client port admits every service key (the listener rule, engine `AGENTS.md`).
+  Operators run `abi iam machine create|list|revoke`: `create` shows the key once,
+  `revoke` revokes one key or every active key and publishes the change notice, so a
+  running engine ends the machine's connections within seconds.
 - **Engine key.** `engine_service_key()` returns the key client-role engines
   exchange, kept in `IAMSecrets`; a lost one is replaced, not added to. The serving engine
   signs its own tokens and verifies against its own keys, with no NATS hop.
@@ -2285,6 +2298,7 @@ short:
 | Source | Publish | Subscribe |
 |---|---|---|
 | Always | IAM's read-only and self-service operations (`broker.IAM_ALWAYS`: `token`, `exchange_token`, `jwks`, `submit_manifest`, `get_manifest`, `find_service_account`, `authorize`, `authorize_declared`, `filter`, `grantable`, and `register_container`, `delete_container`, `get_container`, which IAM decides with the container type's own actions: create, delete, and any action of the type for a read; never `abi.iam.v1.changed`), the engine's broker control `abi.broker.v1.*`, reply and stream inboxes (`broker.REPLY_INBOXES`, `STREAM_INBOXES`), `abi.rpc.overflow.>` | its own inboxes `_INBOX.<key id>.m.>` |
+| Machine (`machine/<name>`) | the Always row only, until a policy is attached | its own inboxes only |
 | Hosting | the completion notices of its own jobs' runs (`abi.jobdone.<project>.<module hash>.<job hash>`) | `abi.agent.<project>.<sa>.>`, `abi.mod.<project>.<sa>.>`; its jobs' consumers |
 | `discovery:GetJobRun` on `job_run/<project>/<module>/...` | none | that module's (or job's) completion notices: a notice only wakes a waiter, which reads the run record again |
 | Each action with an Allow (any resource) and no Deny on every resource | that action's catalog `subjects` (a stream action adds the service's transfer subjects); a service without a registered catalog grants its whole `abi.svc.<service>.v1.>` | none |
@@ -2303,6 +2317,9 @@ shape: a module's connection names its inboxes `_INBOX.<key id>.m.<nuid>`, any o
 and to stream inboxes (`<inbox>.stream.<secret>`, `naas_abi_sdk.messages.stream_inbox`:
 pushed run updates, pulled bodies), never to a connection's own inboxes, which anyone who
 saw one of its reply subjects predicts.
+A machine account is not a module: it gets no hosting subjects, and holds no policy at
+creation, so its connections get the "Always" row and nothing else (`machines_test.py`).
+The broker's WebSocket listener admits it alone (the listener rule, engine `AGENTS.md`).
 `_derive` keeps `roles.DELEGATION_SIDS` out of the derivation: the module's side of a
 delegation opens no broker subject. Broker permissions lag policy by at most the callout
 user's life (five minutes, ten at most); services enforce every change at once, so the

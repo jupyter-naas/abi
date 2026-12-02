@@ -128,6 +128,32 @@ Alternatively call `await run_module(ABIModule, url=..., token=service_key, conf
 The configuration file contains fields for your dataclass, not engine configuration
 or credentials. `global_config` is a plain mapping.
 
+### Enrolled machines: the broker over a TLS WebSocket
+
+A machine outside the host (an enrolled laptop or devbox) connects to the
+broker's WebSocket listener through the deployment's TLS edge, with the key of
+its own service account `machine/<name>`:
+
+```bash
+pip install 'naas-abi-sdk[websocket]'   # nats-py's aiohttp transport
+abi iam machine create ada-laptop       # an operator: shows the key once
+export ABI_SERVICE_KEY=abi_sk_...       # the machine's key
+export ABI_NATS_URL=wss://<api host>/nats
+```
+
+`Transport` refuses a `ws://` or `wss://` URL at once without the extra, and
+names it. The server certificate is checked against the system's CAs;
+`SSL_CERT_FILE` names another CA file, or pass `tls=<ssl.SSLContext>` to
+`Transport` (and `run_module`). The stacks of `abi deploy local` and ABI's
+own `.deploy` serve the listener; `abi dev up` and `abi deploy dokploy` do
+not. The listener admits `machine/` keys only; a module key is refused there.
+A machine holds no policy at creation, so it gets only the broker's "Always"
+subjects (IAM's self-service requests, its own inboxes) until a policy grants
+more. Machine keys expire
+in 90 days by default. When a key is revoked (`abi iam machine revoke`), the
+engine ends the machine's connections within seconds and refuses its
+reconnects.
+
 ### Service key and permissions
 
 A module runs as its own service account, `module/<project>/<module_id>`, and

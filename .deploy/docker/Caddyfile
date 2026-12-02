@@ -11,6 +11,13 @@
     request_body @api_routes {
         max_size 64MiB
     }
+    # Enrolled machines: wss://<PUBLIC_API_HOST>/nats goes to the broker's
+    # WebSocket listener (nats.conf: no_tls, on the stack's network only). TLS
+    # ends here. The broker's auth callout admits machine keys only on it.
+    # Caddy keeps an upgraded connection open with no idle limit; the broker's
+    # pings keep it alive. The /api/* body limit does not apply.
+    @nats path /nats
+    reverse_proxy @nats nats:8080
     reverse_proxy abi:9879 {
         header_up X-Forwarded-Proto {scheme}
     }

@@ -2,6 +2,7 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
+from loguru import logger
 from naas_abi_core.engine.call_context import as_service_account
 from naas_abi_core.engine.nats_auth_callout import AuthCallout
 from naas_abi_core.engine.nats_connection_warden import Admissions, Connection
@@ -114,3 +115,58 @@ def test_a_refused_connection_is_not_recorded():
     )
     callout.answer(_request())
     assert len(admissions) == 0
+
+
+# -- the listener rule: the WebSocket listener admits machines only -------------
+
+
+def _account_key(name: str) -> tuple[IAMService, str]:
+    iam = IAMService(IAMStoreMemory())
+    iam.bootstrap()
+    with as_service_account("engine"):
+        account = iam.create_service_account(name)
+        return iam, iam.create_key(account.id).value
+
+
+def _answer_on(callout: AuthCallout, key: str, connection_type: str) -> dict:
+    request = _request(password=key)
+    request["nats"]["client_info"].update(id=9, type=connection_type)
+    return decode_jwt(callout.answer(request))["nats"]
+
+
+@pytest.mark.parametrize(
+    ("name", "connection_type", "admitted"),
+    [
+        ("machine/laptop", "websocket", True),
+        ("module/default/people", "websocket", False),
+        ("ci/nightly", "websocket", False),
+        ("module/default/people", "nats", True),
+        ("machine/laptop", "nats", True),
+    ],
+)
+def test_the_websocket_listener_admits_machine_accounts_only(
+    name, connection_type, admitted
+):
+    iam, key = _account_key(name)
+    admissions = Admissions()
+    callout = AuthCallout(
+        iam, KeyPair.create().seed, "nats://127.0.0.1:1", admissions=admissions
+    )
+    body = _answer_on(callout, key, connection_type)
+    assert ("jwt" in body) is admitted
+    assert (body.get("error") is None) is admitted
+    assert len(admissions) == (1 if admitted else 0)
+
+
+def test_a_refusal_on_the_listener_names_the_account_never_the_key():
+    iam, key = _account_key("module/default/people")
+    callout = AuthCallout(iam, KeyPair.create().seed, "nats://127.0.0.1:1")
+    records: list[str] = []
+    sink = logger.add(lambda message: records.append(str(message)), level="DEBUG")
+    try:
+        _answer_on(callout, key, "websocket")
+    finally:
+        logger.remove(sink)
+    logged = "".join(records)
+    assert "module/default/people" in logged and "websocket" in logged
+    assert key.split("_", 3)[3] not in logged

@@ -2,7 +2,14 @@
 
 ``ABI_SERVICE_KEY`` is the module's service key (``abi_sk_...``): it logs in
 to the broker and is exchanged for the engine's tokens. ``ABI_NATS_URL`` is
-the broker.
+the broker: ``nats://<host>:4222`` on the host's network, or, for an enrolled
+machine outside the host (a ``machine/<name>`` key), the broker's WebSocket
+listener behind the TLS edge::
+
+    ABI_NATS_URL=wss://<api host>/nats   # pip install 'naas-abi-sdk[websocket]'
+
+The server certificate is checked against the system's CAs; ``SSL_CERT_FILE``
+names another CA file (a private CA, a local install's ``tls internal``).
 """
 
 import argparse
