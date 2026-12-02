@@ -143,7 +143,9 @@ class DocumentWorkflowRepository:
         await self._write(writes)
 
     async def delete(self, workflow_id: int) -> None:
-        writes: list[Put | Delete] = [Delete(WORKFLOWS, self._id(workflow_id))]
+        writes: list[Put | Delete] = [
+            Delete(WORKFLOWS, self._id(workflow_id), self._partition)
+        ]
         if (await self._settings()).get("default") == workflow_id:
             writes.append(await self._settings_put(default=None))
         await self._write(writes)

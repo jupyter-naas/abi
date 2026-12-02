@@ -1,6 +1,7 @@
 import pytest
 
 from naas_abi_core.services.document.DocumentPort import DocumentStorageError
+from naas_abi_core.services.document.DocumentPort import Put as PortPut
 from naas_abi_core.services.work.store.documents import WorkStore
 from naas_abi_core.services.work.workflows.adapters.contracts.workflow_repository_contract import (
     STANDARD,
@@ -28,7 +29,9 @@ class TestDocumentWorkflowRepository(WorkflowRepositoryContract):
 
 
 class StopsAfter:
-    """The document service of a process that stops after `puts` puts."""
+    """The document service of a process that stops after `puts` puts. A batch is all or none: the process stops
+    before it when no put is left; else it commits, and the process stops before its reply when it took the last
+    puts."""
 
     def __init__(self, documents, puts: int) -> None:
         self._documents, self._left = documents, puts
@@ -42,8 +45,19 @@ class StopsAfter:
         self._left -= 1
         return self._documents.put(*args, **kwargs)
 
+    def batch(self, partition, operations, **kwargs):
+        if self._left == 0:
+            raise ConnectionError("stopped")
+        documents = self._documents.batch(partition, operations, **kwargs)
+        if self._left < len(operations):
+            self._left = 0
+            raise ConnectionError("stopped before the reply")
+        self._left -= len(operations)
+        return documents
 
-@pytest.mark.parametrize("puts", [1, 2, 3])
+
+# The counter, then one batch: Standard, its subtasks and the marker.
+@pytest.mark.parametrize("puts", [0, 1], ids=["before the counter", "before the batch"])
 async def test_a_seed_that_stopped_before_its_marker_is_written_again_the_same(
     work_store, puts
 ):
@@ -51,16 +65,28 @@ async def test_a_seed_that_stopped_before_its_marker_is_written_again_the_same(
         WorkStore(StopsAfter(work_store.documents, puts)), "w1"
     )
     with pytest.raises(ConnectionError):
-        await stopping.seed(
-            [STANDARD, SUBTASKS]
-        )  # the counter, then Standard, then its subtasks, then the marker
+        await stopping.seed([STANDARD, SUBTASKS])
 
     repository = DocumentWorkflowRepository(work_store, "w1")
     assert await repository.seeded() is False
+    assert await work_store.all(WORKFLOWS) == []
     assert await repository.seed([STANDARD, SUBTASKS]) is True
 
     assert await repository.workflows() == [STANDARD, SUBTASKS]
     assert (await repository.add(Workflow(0, "Lean", STANDARD.columns[-1:]))).id == 3
+
+
+async def test_a_seed_whose_reply_was_lost_is_done(work_store):
+    stopping = DocumentWorkflowRepository(
+        WorkStore(StopsAfter(work_store.documents, 2)), "w1"
+    )
+    with pytest.raises(ConnectionError):
+        await stopping.seed([STANDARD, SUBTASKS])
+
+    repository = DocumentWorkflowRepository(work_store, "w1")
+    assert await repository.seeded() is True
+    assert await repository.seed([STANDARD, SUBTASKS]) is False
+    assert await repository.workflows() == [STANDARD, SUBTASKS]
 
 
 async def test_taking_the_default_over_is_one_write_of_the_workspace_document(
@@ -85,7 +111,8 @@ async def test_taking_the_default_over_is_one_write_of_the_workspace_document(
 
 
 class Interrupts:
-    """A document service where `on_put(collection, document_id)` runs before each put."""
+    """A document service where `on_put(collection, document_id)` runs before each put, and before a batch for each
+    of its puts."""
 
     def __init__(self, documents, on_put) -> None:
         self._documents, self._on_put = documents, on_put
@@ -96,6 +123,12 @@ class Interrupts:
     def put(self, collection, document_id, *args, **kwargs):
         self._on_put(collection, document_id)
         return self._documents.put(collection, document_id, *args, **kwargs)
+
+    def batch(self, partition, operations, **kwargs):
+        for operation in operations:
+            if isinstance(operation, PortPut):
+                self._on_put(operation.collection, operation.id)
+        return self._documents.batch(partition, operations, **kwargs)
 
 
 async def test_an_add_as_the_default_reads_the_workspace_document_again_when_another_writer_changed_it(

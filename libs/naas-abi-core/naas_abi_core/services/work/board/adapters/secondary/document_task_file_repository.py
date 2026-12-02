@@ -462,7 +462,10 @@ class DocumentTaskFileRepository:
 
     async def _forget(self, project_id: int, file_ids: Sequence[int]) -> None:
         """The metadata, then the bytes."""
-        await self._store.write([Delete(FILES, str(file_id)) for file_id in file_ids])
+        partition = Partition.project(project_id)
+        await self._store.write(
+            [Delete(FILES, str(file_id), partition) for file_id in file_ids]
+        )
         for file_id in file_ids:
             await self._delete_object(file_prefix(project_id), str(file_id))
 

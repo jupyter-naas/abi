@@ -32,6 +32,7 @@ from naas_abi_core.services.work.coordinators.domain.models import (
 )
 from naas_abi_core.services.work.store.documents import (
     Collection,
+    Delete,
     Partition,
     Stored,
     WorkStore,
@@ -180,6 +181,17 @@ class OrganisationDocuments:
         """Several writes, through the multi-document write."""
         if writes:
             await self._store.write(writes)
+
+    async def delete(self, collection: Collection, document_ids: Iterable[str]) -> None:
+        """Deletes this organisation's documents with these ids, through the multi-document write: each one read first,
+        for its partition. A document that is gone, or of another organisation, is left as it is."""
+        await self.write(
+            [
+                Delete(collection, stored.id, stored.partition)
+                for document_id in document_ids
+                if (stored := await self.get(collection, document_id)) is not None
+            ]
+        )
 
     async def count(self, collection: Collection, *predicates: Predicate) -> int:
         return await self._store.count(collection, self.where(*predicates))
