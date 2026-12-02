@@ -66,6 +66,17 @@ class _MemoryAdapter(IVectorStorePort):
     ) -> list[SearchResult]:
         return []
 
+    def search_text(
+        self,
+        collection_name: str,
+        query: str,
+        fields: list[str] | None = None,
+        k: int = 10,
+        filter: dict[str, Any] | None = None,
+        include_vectors: bool = False,
+    ) -> list[SearchResult]:
+        raise NotImplementedError
+
     def get_vector(
         self,
         collection_name: str,

@@ -306,6 +306,41 @@ class VectorStoreService(ServiceBase):
             include_metadata=include_metadata,
         )
 
+    def search_text(
+        self,
+        collection_name: str,
+        query: str,
+        fields: list[str] | None = None,
+        k: int = 10,
+        filter: dict[str, Any] | None = None,
+        include_vectors: bool = False,
+    ) -> list[SearchResult]:
+        """Keyword search (the port's ``search_text``): the documents whose text fields
+        hold every word of ``query``, narrowed by exact ``filter`` values; unranked.
+
+        Checked as ``search``, once, on the collection. ``NotImplementedError`` when
+        the backend cannot (``supports_text_search``).
+        """
+        check_collection_name(collection_name)
+        if k <= 0:
+            raise ValueError("k must be a positive integer")
+        if not query.strip():
+            raise ValueError("The keyword query is empty")
+        self._ensure_initialized()
+        self.__collection("Search", collection_name)
+        return self.adapter.search_text(
+            collection_name,
+            query,
+            fields=fields,
+            k=k,
+            filter=filter,
+            include_vectors=include_vectors,
+        )
+
+    def supports_text_search(self) -> bool:
+        """Whether the backend searches by keyword (``search_text``)."""
+        return self.adapter.supports_text_search()
+
     def get_document(
         self, collection_name: str, document_id: str, include_vector: bool = True
     ) -> VectorDocument | None:

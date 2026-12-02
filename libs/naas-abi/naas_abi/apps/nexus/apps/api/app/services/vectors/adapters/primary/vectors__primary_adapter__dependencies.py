@@ -4,6 +4,12 @@ from fastapi import Depends, HTTPException, Request, status
 from naas_abi.apps.nexus.apps.api.app.services.vectors.adapters.secondary.chat_embeddings import (
     embed_with_chat_models,
 )
+from naas_abi.apps.nexus.apps.api.app.services.vectors.adapters.secondary.collection_models_factory import (  # noqa: E501
+    collection_model_store,
+)
+from naas_abi.apps.nexus.apps.api.app.services.vectors.adapters.secondary.model_registry_catalog import (  # noqa: E501
+    embedding_models_from_registry,
+)
 from naas_abi.apps.nexus.apps.api.app.services.vectors.adapters.secondary.workspace_names import (
     WorkspaceNames,
     workspace_names_from_database,
@@ -36,7 +42,12 @@ def get_vector_store(request: Request) -> VectorStoreService | None:
 def get_vectors_service(
     store: VectorStoreService | None = Depends(get_vector_store),
 ) -> VectorsService:
-    return VectorsService(store, embed_with_chat_models)
+    return VectorsService(
+        store,
+        embed_with_chat_models,
+        models=collection_model_store(),
+        catalog=embedding_models_from_registry,
+    )
 
 
 def get_workspace_names() -> WorkspaceNames:

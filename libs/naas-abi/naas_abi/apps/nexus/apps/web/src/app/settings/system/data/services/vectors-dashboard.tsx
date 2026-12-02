@@ -6,7 +6,7 @@
  * admin's routes (`createPlatformVectorsApi`), then the data browser for raw changes.
  *
  *   /settings/data/vector-store                          → the collections, as a database
- *   /settings/data/vector-store?collection=c(&tab=…)     → one collection: KPIs, Vectors · Search · Info
+ *   /settings/data/vector-store?collection=c(&tab=…)     → one collection: KPIs, Info · Search · Table
  *   /settings/data/vector-store?browse=1                 → the browser (and ?in=…&item=…)
  *
  * Each collection's Placement is the name of the workspace it is placed in, or "Platform". The
@@ -19,9 +19,16 @@ import { Button } from '@/components/ui/button';
 import { toast } from '@/components/ui/toast';
 import { VectorsDashboard } from '@/components/vectors/vectors-dashboard';
 import { NewCollectionDialog } from '@/components/vectors/new-collection-dialog';
-import { VectorCollectionPage, collectionTab, type CollectionTab } from '@/components/vectors/vector-collection-page';
+import {
+  DEFAULT_COLLECTION_TAB,
+  VectorCollectionPage,
+  collectionTab,
+  type CollectionTab,
+} from '@/components/vectors/vector-collection-page';
 import { createPlatformVectorsApi, type VectorsApi } from '@/components/vectors/vectors-api';
-import { platformPlacementLabel } from '@/components/vectors/vectors-model';
+import { platformPlacementLabel, QDRANT_METADATA_HINT } from '@/components/vectors/vectors-model';
+import type { ConfiguredService } from '@/lib/platform-services';
+import { authFetch } from '@/stores/auth';
 import type { VectorCollection } from '@/components/vectors/vectors-types';
 import { SystemFrame, SystemRefresh } from '../../system-frame';
 import { ROOT_CRUMB, encodeLocation } from '../data-model';
@@ -36,11 +43,35 @@ export function vectorsBrowserQuery(collection: string | null): string {
   return encodeLocation({ path, item: null }, new URLSearchParams()).toString();
 }
 
-/** A collection's page: `collection=…`, and its tab unless it is Vectors. */
-export function collectionQuery(name: string, tab: CollectionTab = 'vectors'): string {
+/** A collection's page: `collection=…`, and its tab unless it is the default one (Info). */
+export function collectionQuery(name: string, tab: CollectionTab = DEFAULT_COLLECTION_TAB): string {
   const query = new URLSearchParams({ collection: name });
-  if (tab !== 'vectors') query.set('tab', tab);
+  if (tab !== DEFAULT_COLLECTION_TAB) query.set('tab', tab);
   return query.toString();
+}
+
+/** The hint next to the Metadata label: Qdrant's word when the vector store is Qdrant, else none. */
+export function metadataHintFor(services: ConfiguredService[] | null | undefined): string | null {
+  const store = services?.find((service) => service.id === 'vector_store');
+  return store?.adapters.includes('qdrant') ? QDRANT_METADATA_HINT : null;
+}
+
+/** The configured vector store's hint (`GET /api/admin/services`); none while unknown or on failure. */
+function useMetadataHint(): string | null {
+  const [hint, setHint] = useState<string | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    authFetch('/api/admin/services')
+      .then(async (response) => {
+        if (!response.ok || cancelled) return;
+        setHint(metadataHintFor((await response.json()) as ConfiguredService[]));
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+  return hint;
 }
 
 function BrowseButton({ onClick, title }: { onClick: () => void; title: string }) {
@@ -67,6 +98,7 @@ function usePlatformNavigation() {
 export function PlatformVectorCollection({ api, name, tab }: { api: VectorsApi; name: string; tab: CollectionTab }) {
   const { go, replace } = usePlatformNavigation();
   const [reloads, setReloads] = useState(0);
+  const metadataHint = useMetadataHint();
   return (
     <SystemFrame title={TITLE} subtitle={SUBTITLE} bare>
       <div className="p-6">
@@ -77,6 +109,7 @@ export function PlatformVectorCollection({ api, name, tab }: { api: VectorsApi; 
           placementOf={platformPlacementLabel}
           canWrite
           canDrop
+          metadataHint={metadataHint}
           onBack={() => go('')}
           backLabel={TITLE}
           tab={tab}

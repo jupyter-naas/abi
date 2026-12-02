@@ -82,7 +82,8 @@ SERVICE = "nexus"
 # 24: vector collections (``vector_collection``, platform-level: ``ListVectorCollections``,
 #     ``GetVectorCollection``, ``ListCollectionVectors``, ``SearchVectorCollection``,
 #     ``DeleteVectorCollection``) and their writes from a workspace (``vector_collection_write``:
-#     ``CreateVectorCollection``, ``DeleteCollectionVectors``, admin).
+#     ``CreateVectorCollection``, ``DeleteCollectionVectors``, ``SetVectorCollectionModel``,
+#     admin).
 VERSION = 24
 
 _MODULES = (

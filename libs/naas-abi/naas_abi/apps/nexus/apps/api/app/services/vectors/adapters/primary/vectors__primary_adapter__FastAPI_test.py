@@ -29,8 +29,14 @@ from naas_abi.apps.nexus.apps.api.app.services.vectors.adapters.primary.vectors_
     get_vectors_service,
     get_workspace_names,
 )
+from naas_abi.apps.nexus.apps.api.app.services.vectors.adapters.secondary.collection_models_memory import (  # noqa: E501
+    InMemoryCollectionModelStore,
+)
 from naas_abi.apps.nexus.apps.api.app.services.vectors.service import VectorsService
-from naas_abi.apps.nexus.apps.api.app.services.vectors.vectors__schema import EmbeddingModel
+from naas_abi.apps.nexus.apps.api.app.services.vectors.vectors__schema import (
+    EmbeddingModel,
+    RegistryEmbeddingModel,
+)
 from naas_abi_core.engine.call_context import as_service_account, use_call_context
 from naas_abi_core.engine.IEngine import IEngine
 from naas_abi_core.services.iam import roles
@@ -46,6 +52,14 @@ SHARED = ("shared", "secret")
 # What a text embeds to, as the collection's model would (``hash-v1`` here).
 TEXTS = {"north": [1.0, 0.0, 0.0], "east": [0.0, 1.0, 0.0]}
 EMBEDDED: list[tuple[str, EmbeddingModel]] = []
+# The model registry's embedding models: two of the collections' dimension (3), one of
+# another, one that says none.
+REGISTRY = [
+    RegistryEmbeddingModel("acme-embed-small", "Acme small", "acme", 3),
+    RegistryEmbeddingModel("hash-v1", "Hash", "local", 3, default=True),
+    RegistryEmbeddingModel("acme-embed-large", "Acme large", "acme", 1024),
+    RegistryEmbeddingModel("acme-embed-any", "Acme any", "acme", None),
+]
 
 
 def _embed(text: str, model: EmbeddingModel) -> np.ndarray:
@@ -117,7 +131,9 @@ def world(monkeypatch):
             for name, container in (("chat_one", ws1), ("chat_two", ws2)):
                 nexus.iam.put_placement("vector_store", name, container)
                 nexus.iam.put_placement("vector_store", f"{name}/*", container)
-        yield SimpleNamespace(nexus=nexus, store=store, ws1=ws1)
+        yield SimpleNamespace(
+            nexus=nexus, store=store, ws1=ws1, models=InMemoryCollectionModelStore()
+        )
 
 
 def _http(world, user: str) -> TestClient:
@@ -130,7 +146,9 @@ def _http(world, user: str) -> TestClient:
 
     app.include_router(vectors_api.router, prefix="/vectors")
     app.dependency_overrides[get_current_user_required] = lambda: SimpleNamespace(id=user)
-    app.dependency_overrides[get_vectors_service] = lambda: VectorsService(world.store, _embed)
+    app.dependency_overrides[get_vectors_service] = lambda: VectorsService(
+        world.store, _embed, models=world.models, catalog=lambda: list(REGISTRY)
+    )
     return TestClient(app)
 
 
@@ -160,8 +178,10 @@ def test_a_workspace_lists_its_own_collections_and_those_its_offer_keeps(world) 
         "distance": listed["chat_one"]["distance"],
         "vectors": 5,
         "workspace_id": WS,
-        "embedding_model": None,
-        "text_search": False,
+        "embedding_model": "hash-v1",
+        "model_source": "vectors",
+        "text_search": True,
+        "keyword_search": True,
     }
     assert listed["chat_one"]["distance"]
     assert (listed["shared"]["workspace_id"], listed["shared"]["vectors"]) == (None, 2)
@@ -477,3 +497,190 @@ def test_the_platform_admin_deletes_vectors_and_collections_anywhere(world) -> N
     assert root.delete("/vectors/admin/collections/chat_two").status_code == 204
     with as_service_account("engine"):
         assert "chat_two" not in world.store.list_collections()
+
+
+# -- the embedding model of a collection (#1748) ----------------------------------------
+
+
+def _set_model(http, collection: str, model: str | None, workspace: str = WS):
+    return http.put(
+        f"/vectors/{collection}/model",
+        params={"workspace_id": workspace},
+        json={"embedding_model": model},
+    )
+
+
+def test_the_model_resolves_from_the_setting_then_the_vectors_then_none(world) -> None:
+    viewer, admin = _http(world, "viewer"), _http(world, "admin")
+
+    def model_of(name: str) -> tuple:
+        body = viewer.get(f"/vectors/{name}", params={"workspace_id": WS}).json()
+        return body["embedding_model"], body["model_source"], body["text_search"]
+
+    assert model_of("chat_one") == ("hash-v1", "vectors", True)
+    assert model_of("shared") == (None, "none", False)
+
+    # A setting wins over what the vectors record.
+    assert _set_model(admin, "chat_one", "acme-embed-small").status_code == 200
+    assert model_of("chat_one") == ("acme-embed-small", "setting", True)
+    listed = _listed(viewer, WS)
+    assert (listed["chat_one"]["embedding_model"], listed["chat_one"]["model_source"]) == (
+        "acme-embed-small",
+        "setting",
+    )
+    # Forgotten, the vectors' model is back.
+    assert _set_model(admin, "chat_one", None).status_code == 200
+    assert model_of("chat_one") == ("hash-v1", "vectors", True)
+
+
+def test_a_model_of_another_dimension_is_refused_and_an_unknown_one_too(world) -> None:
+    admin = _http(world, "admin")
+    wrong = _set_model(admin, "chat_one", "acme-embed-large")
+    assert wrong.status_code == 409
+    assert "1024" in wrong.json()["detail"]
+    assert _set_model(admin, "chat_one", "nowhere").status_code == 400
+    # A model that says no dimension takes the collection's.
+    assert _set_model(admin, "chat_one", "acme-embed-any").json()["model_source"] == "setting"
+
+
+@pytest.mark.parametrize("user", ["member", "viewer"])
+def test_a_member_or_viewer_does_not_set_the_model(world, user) -> None:
+    refused = _set_model(_http(world, user), "chat_one", "acme-embed-small")
+    assert refused.status_code == 403
+    assert refused.json()["detail"] == vectors_api.MODEL_REFUSED
+
+
+@pytest.mark.parametrize("user", ["owner", "admin"])
+def test_an_owner_or_admin_sets_the_model_of_the_workspace_s_own_only(world, user) -> None:
+    http = _http(world, user)
+    assert _set_model(http, "chat_one", "acme-embed-small").status_code == 200
+    # The platform's collection is not the workspace's to set.
+    refused = _set_model(http, "shared", "acme-embed-small")
+    assert refused.status_code == 403
+    assert refused.json()["detail"] == vectors_api.MODEL_NOT_HERE
+
+
+def test_a_superadmin_sets_any_model_on_platform_settings(world) -> None:
+    root = _platform(world, "root")
+    answer = root.put(
+        "/vectors/admin/collections/shared/model", json={"embedding_model": "acme-embed-small"}
+    )
+    assert answer.status_code == 200, answer.text
+    assert (answer.json()["embedding_model"], answer.json()["model_source"]) == (
+        "acme-embed-small",
+        "setting",
+    )
+    assert world.models.settings["shared"].updated_by == "root"
+    for user in ("owner", "admin"):
+        denied = _platform(world, user).put(
+            "/vectors/admin/collections/shared/model", json={"embedding_model": None}
+        )
+        assert denied.status_code == 403
+
+
+def test_semantic_search_embeds_with_the_setting_and_keeps_the_min_score(world) -> None:
+    assert _set_model(_http(world, "admin"), "chat_one", "acme-embed-small").status_code == 200
+    viewer = _http(world, "viewer")
+    body = _search(viewer, "chat_one", {"text": "east", "k": 5, "min_score": 0.9}).json()
+    assert EMBEDDED == [("east", EmbeddingModel("acme-embed-small", 3))]
+    assert [hit["id"] for hit in body["hits"]] == ["c2", "c3"]
+    assert all(hit["score"] >= 0.9 for hit in body["hits"])
+
+
+def test_keyword_search_over_the_text_field_with_exact_filters(world) -> None:
+    viewer = _http(world, "viewer")
+    body = _search(viewer, "chat_one", {"keyword": "CHUNK", "k": 10}).json()
+    assert body["mode"] == "keyword"
+    assert sorted(hit["id"] for hit in body["hits"]) == [f"c{i}" for i in range(5)]
+    narrowed = _search(
+        viewer, "chat_one", {"keyword": "chunk", "filters": {"chunk_index": 3}}
+    ).json()
+    assert [hit["id"] for hit in narrowed["hits"]] == ["c3"]
+    named = _search(viewer, "chat_one", {"keyword": "hash", "fields": ["embedding_model"]})
+    assert len(named.json()["hits"]) == 5
+    assert _search(viewer, "chat_one", {"keyword": "chunk", "text": "east"}).status_code == 422
+
+
+def test_keyword_search_says_when_the_store_cannot(world, monkeypatch) -> None:
+    monkeypatch.setattr(world.store.adapter, "supports_text_search", lambda: False)
+
+    def refuse(*args, **kwargs):
+        raise NotImplementedError
+
+    monkeypatch.setattr(world.store.adapter, "search_text", refuse)
+    viewer = _http(world, "viewer")
+    assert (
+        viewer.get("/vectors/chat_one", params={"workspace_id": WS}).json()["keyword_search"]
+        is False
+    )
+    assert _search(viewer, "chat_one", {"keyword": "chunk"}).status_code == 501
+
+
+def test_a_new_collection_takes_the_model_s_dimension_and_records_it(world) -> None:
+    admin = _http(world, "admin")
+    params = {"workspace_id": WS}
+    created = admin.post(
+        "/vectors/", params=params, json={"name": "people", "embedding_model": "hash-v1"}
+    )
+    assert created.status_code == 201, created.text
+    body = created.json()
+    assert (body["dimension"], body["embedding_model"], body["model_source"]) == (
+        3,
+        "hash-v1",
+        "setting",
+    )
+    assert body["workspace_id"] == WS
+    assert world.models.settings["people"].updated_by == "admin"
+    mismatch = admin.post(
+        "/vectors/",
+        params=params,
+        json={"name": "people2", "dimension": 8, "embedding_model": "hash-v1"},
+    )
+    assert mismatch.status_code == 409
+    # No model and no dimension: nothing to build the collection with.
+    assert admin.post("/vectors/", params=params, json={"name": "x"}).status_code == 400
+    # No model: a free dimension, vector and id search only.
+    free = admin.post("/vectors/", params=params, json={"name": "free", "dimension": 5}).json()
+    assert (free["dimension"], free["model_source"]) == (5, "none")
+
+
+def test_the_platform_admin_drops_a_collection_and_its_model(world) -> None:
+    root = _platform(world, "root")
+    root.put("/vectors/admin/collections/chat_two/model", json={"embedding_model": "hash-v1"})
+    assert "chat_two" in world.models.settings
+    assert root.delete("/vectors/admin/collections/chat_two").status_code == 204
+    assert "chat_two" not in world.models.settings
+
+
+def test_the_registry_s_embedding_models_default_first(world) -> None:
+    answer = _http(world, "viewer").get(
+        "/vectors/registry/embedding-models", params={"workspace_id": WS}
+    )
+    assert answer.status_code == 200, answer.text
+    models = answer.json()["models"]
+    assert [m["id"] for m in models] == [
+        "hash-v1",
+        "acme-embed-any",
+        "acme-embed-large",
+        "acme-embed-small",
+    ]
+    assert models[0] == {
+        "id": "hash-v1",
+        "name": "Hash",
+        "provider": "local",
+        "dimension": 3,
+        "default": True,
+    }
+    stranger = _http(world, "stranger").get(
+        "/vectors/registry/embedding-models", params={"workspace_id": WS}
+    )
+    assert stranger.status_code == 403
+    assert _platform(world, "root").get("/vectors/admin/embedding-models").status_code == 200
+    assert _platform(world, "admin").get("/vectors/admin/embedding-models").status_code == 403
+
+
+def test_keyword_fields_reach_the_payload_too(world) -> None:
+    viewer = _http(world, "viewer")
+    body = _search(viewer, "chat_one", {"keyword": "chunk", "fields": ["payload.text"]}).json()
+    assert len(body["hits"]) == 5
+    assert body["hits"][0]["payload"]["text"].startswith("chunk")

@@ -17,10 +17,25 @@ export interface VectorCollection {
   workspace_id: string | null;
   /** Platform Settings only: that workspace's name (null: the platform's, or a name unknown). */
   workspace_name?: string | null;
-  /** Only from `describe`: the model its vectors record, which a text search embeds with. */
+  /** The model a semantic search embeds the query with (a model registry id); null: none. */
   embedding_model?: string | null;
-  /** Only from `describe`: whether a text search is possible. */
+  /** Where that model comes from: the setting Nexus stores, the first vector's metadata, none. */
+  model_source?: ModelSource;
+  /** Whether a semantic search is possible (the collection has a model). */
   text_search?: boolean;
+  /** Whether the store searches it by keyword. */
+  keyword_search?: boolean;
+}
+
+export type ModelSource = 'setting' | 'vectors' | 'none';
+
+/** An embedding model of the model registry; `dimension` is null when it does not say it. */
+export interface EmbeddingModelOption {
+  id: string;
+  name: string;
+  provider: string;
+  dimension: number | null;
+  default: boolean;
 }
 
 /** A stored vector: its id, payload and metadata (the vector itself only when asked). */
@@ -38,14 +53,20 @@ export interface VectorPage {
   limit: number;
 }
 
-export type VectorSearchMode = 'vector' | 'id' | 'text';
+export type VectorSearchMode = 'vector' | 'id' | 'text' | 'keyword';
 
-/** Exactly one of a vector, a stored vector's id ("more like this") or a text. */
+/**
+ * Exactly one of a vector, a stored vector's id ("more like this"), a text embedded with the
+ * collection's model (semantic, at least `minScore`) or keywords (every word in the text
+ * `fields`, narrowed by exact `filters`, field → value).
+ */
 export type VectorSearchQuery =
   | { mode: 'vector'; vector: number[]; k: number }
   | { mode: 'id'; id: string; k: number }
-  | { mode: 'text'; text: string; k: number };
+  | { mode: 'text'; text: string; k: number; minScore?: number | null }
+  | { mode: 'keyword'; keyword: string; k: number; fields?: string[]; filters?: Record<string, string> };
 
+/** A search hit: its score is 1 for an unranked keyword hit. */
 export interface VectorHit {
   id: string;
   score: number;
@@ -59,8 +80,10 @@ export interface VectorSearchResult {
   hits: VectorHit[];
 }
 
+/** A new collection: its dimension, or the embedding model it records (which says it). */
 export interface NewVectorCollection {
   name: string;
-  dimension: number;
+  dimension?: number | null;
   distance: Distance;
+  embedding_model?: string | null;
 }

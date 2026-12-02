@@ -1,14 +1,14 @@
 'use client';
 
 /**
- * The Vectors tab: a collection's stored vectors as a settings table (Settings › Users' table:
- * its headers sort and filter, 20 a page, Export of the rows shown). One column per payload
- * field, then one per metadata field (`metadata.<key>`). The API pages with a cursor: "Load
- * more" reads the next page (`next_cursor`) after the rows loaded. Each row offers "More like
- * this" (a search by its id); owners and admins also select rows and delete them.
+ * The Table tab: a collection's stored vectors as a settings table (Settings › Users' table:
+ * its headers sort and filter, 20 a page, Export of the rows shown). One column per metadata
+ * key (a legacy nested payload's merged in, the metadata winning a clash). The API pages with
+ * a cursor: "Load more" reads the next page (`next_cursor`) after the rows loaded. Owners and admins select
+ * rows and delete them. Searching is the Search tab's: the table has no search box.
  */
 import { useMemo, useState } from 'react';
-import { ScanSearch, Trash2 } from 'lucide-react';
+import { Trash2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { ConfirmDialog } from '@/components/ui/dialogs';
 import { Spinner } from '@/components/ui/spinner';
@@ -23,20 +23,18 @@ import {
 import { TablePager } from '@/components/settings/users-table/table-pager';
 import { UsersExportMenu } from '@/components/settings/users-table/users-table-actions';
 import { downloadTableExport, type UsersExportFormat } from '@/components/settings/users-table/users-table-export';
-import { cellText, formatCount, plural, type DocumentFields } from './vectors-model';
+import { cellText, formatCount, METADATA_LABEL, plural, pointMetadata } from './vectors-model';
 import type { VectorDocument } from './vectors-types';
 import '@/app/organizations/[orgId]/settings/users/users.css';
 
 const ROW = 'row';
 const ID = 'id';
-const payloadColumn = (key: string) => `p:${key}`;
 const metadataColumn = (key: string) => `m:${key}`;
 
-/** The value of a column of a row: its id, a payload field or a metadata field. */
+/** The value of a column of a row: its id or a metadata key. */
 export function vectorCellValue(document: VectorDocument, column: string): unknown {
   if (column === ID) return document.id;
-  if (column.startsWith('p:')) return document.payload?.[column.slice(2)];
-  if (column.startsWith('m:')) return document.metadata?.[column.slice(2)];
+  if (column.startsWith('m:')) return pointMetadata(document)[column.slice(2)];
   return undefined;
 }
 
@@ -46,13 +44,12 @@ interface VectorRow {
   document: VectorDocument;
 }
 
-/** The table's columns: '#', the id, each payload field, each metadata field (`metadata.<key>`). */
-export function vectorColumns(fields: DocumentFields): SettingsColumn<string>[] {
+/** The table's columns: '#', the id, each metadata key. */
+export function vectorColumns(keys: string[]): SettingsColumn<string>[] {
   return [
     { id: ROW, label: '#', className: 'w-14' },
     { id: ID, label: 'ID' },
-    ...fields.payload.map((key) => ({ id: payloadColumn(key), label: key })),
-    ...fields.metadata.map((key) => ({ id: metadataColumn(key), label: `metadata.${key}` })),
+    ...keys.map((key) => ({ id: metadataColumn(key), label: key })),
   ];
 }
 
@@ -75,12 +72,15 @@ export function VectorsTable({
   onLoadMore,
   canDelete = false,
   onDelete,
-  onMoreLikeThis,
   exportName,
+  metadataHint,
 }: {
   /** Every vector loaded so far, in the store's order. */
   documents: VectorDocument[];
-  fields: DocumentFields;
+  /** Their metadata keys: one column each. */
+  fields: string[];
+  /** Next to the Metadata label (Platform Settings, the store's own word). */
+  metadataHint?: string | null;
   /** Vectors in the collection: "50 of 1,200 loaded". */
   total: number | null;
   /** More to read after these (the last page's `next_cursor`). */
@@ -90,8 +90,6 @@ export function VectorsTable({
   /** Owners and admins: rows to select and delete. */
   canDelete?: boolean;
   onDelete?: (ids: string[]) => Promise<void>;
-  /** Search the collection by this vector's id. */
-  onMoreLikeThis?: (id: string) => void;
   /** The export's file name, before its date. */
   exportName: string;
 }) {
@@ -109,8 +107,7 @@ export function VectorsTable({
     },
     searchTexts: ({ document }: VectorRow) => [
       document.id,
-      ...Object.values(document.payload ?? {}).map(cellText),
-      ...Object.values(document.metadata ?? {}).map(cellText),
+      ...Object.values(pointMetadata(document)).map(cellText),
     ],
     sortValue: (row: VectorRow, column: string) => {
       if (column === ROW) return row.position;
@@ -151,23 +148,19 @@ export function VectorsTable({
     }
   };
 
-  const span = columns.length + (canDelete ? 1 : 0) + (onMoreLikeThis ? 1 : 0);
+  const span = columns.length + (canDelete ? 1 : 0);
 
   return (
     <div className="space-y-4" data-vectors-table="">
       <div className="vector-collection-bar">
-        <input
-          type="search"
-          aria-label="Search the vectors loaded"
-          placeholder="Search the vectors loaded…"
-          value={table.search}
-          onChange={(event) => table.setSearch(event.target.value)}
-          className="h-8 w-64 border border-input bg-background px-2 text-xs"
-        />
         <span className="text-xs text-muted-foreground" data-loaded="">
           {total !== null && total > documents.length
             ? `${formatCount(documents.length)} of ${formatCount(total)} vectors loaded`
             : plural(documents.length, 'vector')}
+          {' · '}
+          <span data-metadata-label="">
+            Columns: {METADATA_LABEL.toLowerCase()} keys{metadataHint ? ` (${metadataHint})` : ''}
+          </span>
           {table.narrowed ? (
             <>
               {' · '}
@@ -200,7 +193,6 @@ export function VectorsTable({
             leading={
               canDelete ? <SelectAllCell selection={selection} keys={keys} noun="vector" disabled={deleting} /> : undefined
             }
-            trailing={onMoreLikeThis ? <th aria-label="Actions" /> : undefined}
           />
           <tbody>
             {shown.length === 0 && <SettingsTableNoMatch colSpan={span} noun="vectors" />}
@@ -215,20 +207,6 @@ export function VectorsTable({
                     <Cell value={vectorCellValue(document, column.id)} />
                   </td>
                 ))}
-                {onMoreLikeThis ? (
-                  <td className="text-right">
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      onClick={() => onMoreLikeThis(document.id)}
-                      data-action="more-like-this"
-                      title="Search the vectors nearest to this one"
-                    >
-                      <ScanSearch size={14} aria-hidden="true" />
-                      More like this
-                    </Button>
-                  </td>
-                ) : null}
               </tr>
             ))}
           </tbody>

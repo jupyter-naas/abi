@@ -1,8 +1,16 @@
 /**
- * Vectors, pure: the figures, the placement, a stored vector's fields, the search form's checks
- * and the new collection's. The views are `vectors-dashboard.tsx` and `vector-collection-page.tsx`.
+ * Vectors, pure: the figures, the placement, the embedding model, a point's metadata, a search
+ * hit's title, the search form's checks and the new collection's. The views
+ * are `vectors-dashboard.tsx` and `vector-collection-page.tsx`.
  */
-import type { VectorCollection, VectorDocument, VectorSearchMode, VectorSearchQuery } from './vectors-types';
+import type {
+  EmbeddingModelOption,
+  ModelSource,
+  VectorCollection,
+  VectorDocument,
+  VectorHit,
+  VectorSearchQuery,
+} from './vectors-types';
 
 const COUNT = new Intl.NumberFormat('en-US');
 
@@ -45,36 +53,133 @@ export function collectionSubtitle(collection: Pick<VectorCollection, 'dimension
   return parts.join(' · ');
 }
 
-/** The collections whose name, distance or placement holds every word of the search. */
+/** The collections whose name, distance or model holds every word of the search. */
 export function filterCollections<T extends VectorCollection>(collections: T[], query: string): T[] {
   const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
   if (words.length === 0) return collections;
   return collections.filter((c) => {
-    const text = [c.name, c.distance ?? ''].join(' ').toLowerCase();
+    const text = [c.name, c.distance ?? '', c.embedding_model ?? ''].join(' ').toLowerCase();
     return words.every((word) => text.includes(word));
   });
 }
 
-/** A stored vector's fields: the keys of its payloads and of its metadata, each A to Z. */
-export interface DocumentFields {
-  payload: string[];
-  metadata: string[];
+// -- the embedding model ------------------------------------------------------------------
+
+/** What a collection without a model is listed under, last. */
+export const NO_MODEL = 'No model';
+
+/** The collection's embedding model, '' when it has none. */
+export function modelOf(collection: Pick<VectorCollection, 'embedding_model'>): string {
+  return collection.embedding_model?.trim() ?? '';
 }
 
-export function documentFields(documents: Pick<VectorDocument, 'payload' | 'metadata'>[]): DocumentFields {
-  const payload = new Set<string>();
-  const metadata = new Set<string>();
-  for (const document of documents) {
-    for (const key of Object.keys(document.payload ?? {})) payload.add(key);
-    for (const key of Object.keys(document.metadata ?? {})) metadata.add(key);
+/** Where the model comes from, as the Info tab says it. */
+export function modelSourceLabel(source: ModelSource | undefined): string {
+  if (source === 'setting') return 'Set in Nexus';
+  if (source === 'vectors') return 'Recorded by its vectors';
+  return 'No model: semantic search is off';
+}
+
+export interface ModelGroup<T> {
+  /** The model, null for the collections without one. */
+  model: string | null;
+  label: string;
+  collections: T[];
+}
+
+/** The collections by embedding model: the models A to Z, then "No model"; each A to Z. */
+export function groupByModel<T extends VectorCollection>(collections: T[]): ModelGroup<T>[] {
+  const byModel = new Map<string, T[]>();
+  for (const collection of collections) {
+    const model = modelOf(collection);
+    byModel.set(model, [...(byModel.get(model) ?? []), collection]);
   }
-  const sorted = (keys: Set<string>) => [...keys].sort((a, b) => a.localeCompare(b));
-  return { payload: sorted(payload), metadata: sorted(metadata) };
+  const byName = (a: T, b: T) => a.name.localeCompare(b.name);
+  const models = [...byModel.keys()].filter(Boolean).sort((a, b) => a.localeCompare(b));
+  const groups: ModelGroup<T>[] = models.map((model) => ({
+    model,
+    label: model,
+    collections: [...(byModel.get(model) ?? [])].sort(byName),
+  }));
+  const none = byModel.get('');
+  if (none) groups.push({ model: null, label: NO_MODEL, collections: [...none].sort(byName) });
+  return groups;
 }
 
-/** How many field names the documents carry, payload and metadata together (a name once). */
-export function fieldCount(fields: DocumentFields): number {
-  return new Set([...fields.payload, ...fields.metadata]).size;
+/** "Qwen3 Embedding · ollama · 1,024 dims": a model in a picker. */
+export function modelOptionLabel(model: EmbeddingModelOption): string {
+  const parts = [model.name || model.id];
+  if (model.provider) parts.push(model.provider);
+  parts.push(model.dimension === null ? 'any dimension' : `${COUNT.format(model.dimension)} dims`);
+  return parts.join(' · ') + (model.default ? ' (default)' : '');
+}
+
+/** The models a collection of `dimension` may take: its dimension's, and those that say none. */
+export function modelsForDimension(models: EmbeddingModelOption[], dimension: number | null): EmbeddingModelOption[] {
+  return models.filter((model) => model.dimension === null || dimension === null || model.dimension === dimension);
+}
+
+// -- a search hit -------------------------------------------------------------------------
+
+/** The fields a hit's title is read from, in order; else its id. */
+export const TITLE_FIELDS = ['full_name', 'name', 'title', 'label'] as const;
+/** The field holding the point's long text (a CV, a chunk): shown on demand only. */
+export const TEXT_FIELD = 'text';
+
+/**
+ * A point's key/values are its metadata (the industry's word; Qdrant calls them its payload). The
+ * label of the column and the fields that show them.
+ */
+export const METADATA_LABEL = 'Metadata';
+/** Next to that label in Platform Settings when the vector store is Qdrant. */
+export const QDRANT_METADATA_HINT = 'Qdrant: payload';
+
+type PointParts = Pick<VectorHit, 'metadata' | 'payload'>;
+
+/**
+ * A point's metadata: its metadata keys, merged with those of a legacy nested `payload` (the
+ * core's separate field, dropped by S5); the metadata's own keys win a clash.
+ */
+export function pointMetadata(point: PointParts): Record<string, unknown> {
+  return { ...(point.payload ?? {}), ...(point.metadata ?? {}) };
+}
+
+/** A hit's readable title: the first of `full_name`, `name`, `title`, `label` it holds, else its id. */
+export function hitTitle(hit: Pick<VectorHit, 'id' | 'metadata' | 'payload'>): string {
+  const metadata = pointMetadata(hit);
+  for (const key of TITLE_FIELDS) {
+    const value = metadata[key];
+    if (typeof value === 'string' && value.trim()) return value.trim();
+    if (typeof value === 'number') return String(value);
+  }
+  return hit.id;
+}
+
+/** A hit's long text (its metadata's `text`), '' when it has none. */
+export function hitText(hit: PointParts): string {
+  const value = pointMetadata(hit)[TEXT_FIELD];
+  return typeof value === 'string' ? value : cellText(value);
+}
+
+/** Left out of the pretty-print: the `embedding_*` keys and the long `text`. */
+const hidden = (key: string) => key === TEXT_FIELD || key.startsWith('embedding_');
+
+/** What the Metadata cell shows: the point's metadata without `embedding_*` and `text`. */
+export function shownMetadata(hit: PointParts): Record<string, unknown> {
+  return Object.fromEntries(Object.entries(pointMetadata(hit)).filter(([key]) => !hidden(key)));
+}
+
+/** The Metadata cell: indented JSON, '' when nothing is left to show. */
+export function shownMetadataJson(hit: PointParts): string {
+  const shown = shownMetadata(hit);
+  return Object.keys(shown).length === 0 ? '' : JSON.stringify(shown, null, 2);
+}
+
+/** The metadata keys of the points (a legacy nested payload's merged in), A to Z. */
+export function metadataKeys(documents: PointParts[]): string[] {
+  const keys = new Set<string>();
+  for (const document of documents) for (const key of Object.keys(pointMetadata(document))) keys.add(key);
+  return [...keys].sort((a, b) => a.localeCompare(b));
 }
 
 /** A value as one line of text: what a cell shows, sorts, filters and exports; null is ''. */
@@ -85,9 +190,9 @@ export function cellText(value: unknown): string {
   return JSON.stringify(value);
 }
 
-/** Search results' scores: four decimals. */
+/** Search results' scores: three decimals. */
 export function formatScore(score: number): string {
-  return Number.isFinite(score) ? score.toFixed(4) : String(score);
+  return Number.isFinite(score) ? score.toFixed(3) : String(score);
 }
 
 export const MAX_K = 100;
@@ -99,54 +204,71 @@ export function parseK(text: string): number | null {
   return Number.isInteger(k) && k >= 1 && k <= MAX_K ? k : null;
 }
 
-/** A pasted vector (a JSON array of numbers) of the collection's dimension, or why not. */
-export function parseVector(text: string, dimension: number | null): { vector: number[] } | { error: string } {
-  const trimmed = text.trim();
-  if (!trimmed) return { error: 'Paste a vector: a JSON array of numbers.' };
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(trimmed);
-  } catch {
-    return { error: 'Not JSON: paste an array such as [0.1, 0.2, …].' };
-  }
-  if (!Array.isArray(parsed) || parsed.length === 0 || !parsed.every((n) => typeof n === 'number' && Number.isFinite(n)))
-    return { error: 'The vector must be a non-empty array of numbers.' };
-  if (dimension !== null && parsed.length !== dimension)
-    return { error: `The vector has ${plural(parsed.length, 'number')}; this collection takes ${dimension}.` };
-  return { vector: parsed as number[] };
-}
+/** The Search tab's modes: both take a text. */
+export type TextSearchMode = 'semantic' | 'keyword';
 
-/** What the search form holds: its mode, the input of each mode, and `k`. */
+/**
+ * What the search form holds: its mode, the text, `k`, the minimum score (semantic), and the
+ * keyword options: the metadata keys searched (comma separated; `text` when empty) and exact
+ * filters (`metadata key = value`, one a line).
+ */
 export interface SearchDraft {
-  mode: VectorSearchMode;
-  vector: string;
-  id: string;
+  mode: TextSearchMode;
   text: string;
   k: string;
+  minScore: string;
+  fields: string;
+  filters: string;
 }
 
-/** The query the form sends, or what stops it (`textSearch`: the collection records a model). */
+export const EMPTY_SEARCH: SearchDraft = { mode: 'semantic', text: '', k: String(DEFAULT_K), minScore: '', fields: '', filters: '' };
+
+/** `metadata key = value` lines as exact filters, or the first line that is not one. */
+export function parseFilters(text: string): { filters: Record<string, string> } | { error: string } {
+  const filters: Record<string, string> = {};
+  for (const line of text.split('\n')) {
+    if (!line.trim()) continue;
+    const at = line.indexOf('=');
+    const field = at < 0 ? '' : line.slice(0, at).trim();
+    const value = at < 0 ? '' : line.slice(at + 1).trim();
+    if (!field || !value) return { error: `Write each filter as metadata key = value: "${line.trim()}" is not one.` };
+    filters[field] = value;
+  }
+  return { filters };
+}
+
+/** The query the form sends, or what stops it (`textSearch`: the collection has a model). */
 export function searchQuery(
   draft: SearchDraft,
-  { dimension, textSearch }: { dimension: number | null; textSearch: boolean },
+  { textSearch, keywordSearch }: { textSearch: boolean; keywordSearch: boolean },
 ): { query: VectorSearchQuery } | { error: string } {
   const k = parseK(draft.k);
   if (k === null) return { error: `Top k is a whole number from 1 to ${MAX_K}.` };
-  if (draft.mode === 'vector') {
-    const parsed = parseVector(draft.vector, dimension);
-    return 'error' in parsed ? parsed : { query: { mode: 'vector', vector: parsed.vector, k } };
-  }
-  if (draft.mode === 'id') {
-    const id = draft.id.trim();
-    return id ? { query: { mode: 'id', id, k } } : { error: 'Give the id of a stored vector.' };
+  const text = draft.text.trim();
+  if (draft.mode === 'keyword') {
+    if (!keywordSearch) return { error: KEYWORD_SEARCH_UNAVAILABLE };
+    if (!text) return { error: 'Type the words to look for.' };
+    const parsed = parseFilters(draft.filters);
+    if ('error' in parsed) return parsed;
+    const fields = draft.fields
+      .split(',')
+      .map((field) => field.trim())
+      .filter(Boolean);
+    return { query: { mode: 'keyword', keyword: text, k, fields, filters: parsed.filters } };
   }
   if (!textSearch) return { error: TEXT_SEARCH_UNAVAILABLE };
-  const text = draft.text.trim();
-  return text ? { query: { mode: 'text', text, k } } : { error: 'Type the text to search for.' };
+  if (!text) return { error: 'Type the text to search for.' };
+  let minScore: number | null = null;
+  if (draft.minScore.trim()) {
+    minScore = Number(draft.minScore);
+    if (!Number.isFinite(minScore)) return { error: 'The minimum score is a number, such as 0.5.' };
+  }
+  return { query: { mode: 'text', text, k, minScore } };
 }
 
 export const TEXT_SEARCH_UNAVAILABLE =
-  'This collection records no embedding model: search it by vector or by the id of a stored vector.';
+  'This collection has no embedding model: set one on the Info tab to search it by meaning.';
+export const KEYWORD_SEARCH_UNAVAILABLE = 'The vector store cannot search this collection by keyword.';
 
 /** The rule `/api/vectors` checks a collection's name with (the vector store's). */
 export const COLLECTION_NAME = /^[A-Za-z0-9_][A-Za-z0-9_.~-]{0,254}$/;
@@ -157,9 +279,12 @@ export interface NewCollectionProblems {
   dimension?: string;
 }
 
-/** What stops a new collection, by field: nothing when it can be sent. */
+/**
+ * What stops a new collection, by field: nothing when it can be sent. `modelDimension`: the
+ * chosen model says the dimension, so none is asked for.
+ */
 export function newCollectionProblems(
-  { name, dimension }: { name: string; dimension: string },
+  { name, dimension, modelDimension = null }: { name: string; dimension: string; modelDimension?: number | null },
   taken: readonly string[] = [],
 ): NewCollectionProblems {
   const problems: NewCollectionProblems = {};
@@ -169,6 +294,7 @@ export function newCollectionProblems(
     problems.name = 'Letters, digits, _ . ~ and -, starting with a letter, a digit or _.';
   else if (taken.includes(trimmed)) problems.name = `A collection named ${trimmed} already exists.`;
   const size = Number(dimension);
+  if (modelDimension !== null) return problems;
   if (!dimension.trim()) problems.dimension = 'Give the dimension of its vectors.';
   else if (!Number.isInteger(size) || size < 1 || size > MAX_DIMENSION)
     problems.dimension = `A whole number from 1 to ${COUNT.format(MAX_DIMENSION)}.`;

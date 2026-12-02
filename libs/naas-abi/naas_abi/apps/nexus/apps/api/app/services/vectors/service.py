@@ -6,23 +6,39 @@ kernel's IAM decides it too: a collection the caller may not see is
 Which collections a workspace shows (its own, those its offer does not close) is
 ``access.py``'s, decided before these calls.
 
-Search takes a vector, a stored vector's id ("more like this"), or a text when the
-collection records the model its vectors were embedded with: the first vector's
-``metadata.embedding_model`` (and ``embedding_dimension``), as a conversation's file
-index writes them. The text is embedded by the ``Embedder`` given (a port: the chat
-domain's embeddings in production).
+Search takes a vector, a stored vector's id ("more like this"), a text embedded with
+the collection's model (semantic), or keywords (the store's ``search_text``).
+
+A collection's embedding model is resolved in order (ADR
+``20261202_vector_collection_embedding_model``): the setting Nexus stores
+(``CollectionModelStorePort``), else the model its first vector records
+(``metadata.embedding_model`` and ``embedding_dimension``, as a conversation's file
+index writes them), else none; ``model_source`` says which. The text is embedded by the
+``Embedder`` given (a port: the chat domain's embeddings in production); the models a
+collection may take are the registry's (``EmbeddingModelCatalog``, a port too).
 """
 
 from __future__ import annotations
 
+import asyncio
 import json
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Sequence
+from dataclasses import replace
+from datetime import UTC, datetime
 from typing import Any
 
 import numpy as np
+from naas_abi.apps.nexus.apps.api.app.services.vectors.collection_models import (
+    CollectionModelStorePort,
+)
 from naas_abi.apps.nexus.apps.api.app.services.vectors.vectors__schema import (
+    CollectionModelSetting,
     EmbeddingFailedError,
     EmbeddingModel,
+    ModelDimensionMismatchError,
+    ModelSource,
+    RegistryEmbeddingModel,
+    UnknownEmbeddingModelError,
     VectorCollectionData,
     VectorCollectionExistsError,
     VectorDocumentData,
@@ -42,16 +58,33 @@ from naas_abi_core.services.vector_store.VectorStoreService import VectorStoreSe
 
 # Embeds a query text with a collection's model.
 Embedder = Callable[[str, EmbeddingModel], np.ndarray]
+# The embedding models of the model registry.
+EmbeddingModelCatalog = Callable[[], list[RegistryEmbeddingModel]]
 
 NO_EMBEDDING_MODEL = (
     "Collection {name} records no embedding model: search it by vector or by a vector's id"
 )
+NO_DIMENSION = "Give the dimension of the collection's vectors, or a model that says it"
+
+
+def _now() -> datetime:
+    return datetime.now(UTC).replace(tzinfo=None)
 
 
 class VectorsService:
-    def __init__(self, vector_store: VectorStoreService | None, embed: Embedder | None = None):
+    def __init__(
+        self,
+        vector_store: VectorStoreService | None,
+        embed: Embedder | None = None,
+        *,
+        models: CollectionModelStorePort | None = None,
+        catalog: EmbeddingModelCatalog | None = None,
+    ):
         self._store = vector_store
         self._embed = embed
+        # Without a store of settings, a collection's model is what its vectors record.
+        self._models = models
+        self._catalog = catalog
 
     # -- reads ------------------------------------------------------------------------
 
@@ -70,20 +103,120 @@ class VectorsService:
             workspace_id=workspace_id,
         )
 
-    def describe(self, name: str, *, workspace_id: str | None = None) -> VectorCollectionData:
-        """``info`` with the embedding model the collection records, if any."""
-        data = self.info(name, workspace_id=workspace_id)
-        model = self.embedding_model(name, dimension=data.dimension)
-        if model is None:
-            return data
-        return VectorCollectionData(
-            name=data.name,
-            dimension=data.dimension,
-            distance=data.distance,
-            vectors=data.vectors,
-            workspace_id=data.workspace_id,
-            embedding_model=model.name,
+    def keyword_search(self) -> bool:
+        """Whether the store searches collections by keyword (``search_text``)."""
+        store = self._require_store()
+        try:
+            return bool(store.supports_text_search())
+        except Exception:  # noqa: BLE001 - a store that cannot say cannot do it
+            return False
+
+    async def describe(self, name: str, *, workspace_id: str | None = None) -> VectorCollectionData:
+        """``info`` with the collection's embedding model, where it comes from, and
+        whether it can be searched by keyword."""
+        data = await asyncio.to_thread(self.info, name, workspace_id=workspace_id)
+        setting = await self._setting(name)
+        return await self._with_model(data, setting)
+
+    async def describe_many(
+        self, collections: Iterable[tuple[str, str | None]]
+    ) -> list[VectorCollectionData]:
+        """``describe`` of each ``(name, workspace it is placed in)``; one dropped since
+        it was listed is left out."""
+        wanted = list(collections)
+
+        def infos() -> list[VectorCollectionData]:
+            found = []
+            for name, placed in wanted:
+                try:
+                    found.append(self.info(name, workspace_id=placed))
+                except CollectionNotFoundError:
+                    continue
+            return found
+
+        found = await asyncio.to_thread(infos)
+        settings = await self._models.get_many(data.name for data in found) if self._models else {}
+        return [await self._with_model(data, settings.get(data.name)) for data in found]
+
+    async def _with_model(
+        self, data: VectorCollectionData, setting: CollectionModelSetting | None
+    ) -> VectorCollectionData:
+        model, source = await self._resolve(data.name, data.dimension, setting)
+        return replace(
+            data,
+            embedding_model=model.name if model else None,
+            model_source=source,
+            keyword_search=await asyncio.to_thread(self.keyword_search),
         )
+
+    async def _setting(self, name: str) -> CollectionModelSetting | None:
+        return await self._models.get(name) if self._models else None
+
+    async def _resolve(
+        self, name: str, dimension: int | None, setting: CollectionModelSetting | None
+    ) -> tuple[EmbeddingModel | None, ModelSource]:
+        """The setting, else what the first vector records, else none."""
+        if setting is not None:
+            size = setting.dimension or dimension
+            if size:
+                return EmbeddingModel(name=setting.embedding_model, dimension=size), "setting"
+        recorded = await asyncio.to_thread(self.embedding_model, name, dimension=dimension)
+        if recorded is not None:
+            return recorded, "vectors"
+        return None, "none"
+
+    async def resolved_model(
+        self, name: str, *, dimension: int | None = None
+    ) -> tuple[EmbeddingModel | None, ModelSource]:
+        """The model a text query of the collection is embedded with, and its source."""
+        return await self._resolve(name, dimension, await self._setting(name))
+
+    # -- the model registry's embedding models ---------------------------------------
+
+    def embedding_models(self) -> list[RegistryEmbeddingModel]:
+        """The registry's embedding models: the default one first, then by name."""
+        found = list(self._catalog()) if self._catalog else []
+        return sorted(found, key=lambda m: (not m.default, m.name.lower(), m.id))
+
+    def _registry_model(self, model_id: str) -> RegistryEmbeddingModel:
+        for model in self.embedding_models():
+            if model.id == model_id:
+                return model
+        raise UnknownEmbeddingModelError(model_id)
+
+    async def set_model(
+        self, name: str, model_id: str | None, *, updated_by: str | None = None
+    ) -> VectorCollectionData:
+        """Record the collection's embedding model (a registry id), or forget it (None).
+        A model whose dimension is not the collection's is refused
+        (``ModelDimensionMismatchError``); one that says none takes the collection's."""
+        info = await asyncio.to_thread(self.info, name)
+        if model_id is None:
+            if self._models is not None:
+                await self._models.delete(name)
+            return await self.describe(name)
+        model = self._registry_model(model_id)
+        if (
+            model.dimension is not None
+            and info.dimension is not None
+            and model.dimension != info.dimension
+        ):
+            raise ModelDimensionMismatchError(model.id, model.dimension, info.dimension)
+        await self._require_models().put(
+            CollectionModelSetting(
+                collection=name,
+                embedding_model=model.id,
+                dimension=info.dimension or model.dimension,
+                updated_by=updated_by,
+                updated_at=_now(),
+            )
+        )
+        return await self.describe(name)
+
+    def _require_models(self) -> CollectionModelStorePort:
+        if self._models is None:
+            raise VectorServiceUnavailableError()
+        return self._models
 
     def embedding_model(self, name: str, *, dimension: int | None = None) -> EmbeddingModel | None:
         """The model the collection's first vector records (``metadata.embedding_model``),
@@ -153,17 +286,27 @@ class VectorsService:
         hits = self._search(name, query, k=k + 1, include_vectors=include_vectors)
         return [hit for hit in hits if hit.id != vector_id][:k]
 
-    def search_by_text(
-        self, name: str, text: str, *, k: int = 10, include_vectors: bool = False
+    async def search_by_text(
+        self,
+        name: str,
+        text: str,
+        *,
+        k: int = 10,
+        include_vectors: bool = False,
+        min_score: float | None = None,
     ) -> list[VectorHitData]:
-        """The vectors nearest ``text`` embedded with the collection's model; a
-        collection that records none refuses (``VectorRequestError``)."""
-        info = self._require_store().get_collection_info(check_collection_name(name))
-        model = self.embedding_model(name, dimension=info.dimension)
+        """Semantic search: the vectors nearest ``text`` embedded with the collection's
+        model, by its distance, at least ``min_score``; a collection with no model
+        refuses (``VectorRequestError``)."""
+        info = await asyncio.to_thread(
+            self._require_store().get_collection_info, check_collection_name(name)
+        )
+        model, _ = await self.resolved_model(name, dimension=info.dimension)
         if model is None or self._embed is None:
             raise VectorRequestError(NO_EMBEDDING_MODEL.format(name=name))
+        embed = self._embed
         try:
-            query = np.asarray(self._embed(text, model), dtype=np.float32)
+            query = np.asarray(await asyncio.to_thread(embed, text, model), dtype=np.float32)
         except Exception as exc:  # noqa: BLE001 - a provider's failure, said as such
             raise EmbeddingFailedError(
                 f"The embedding model {model.name} could not embed the query"
@@ -173,24 +316,95 @@ class VectorsService:
                 f"The embedding model {model.name} answered {query.size} components; "
                 f"{name} holds vectors of {info.dimension}"
             )
-        return self._search(name, query, k=k, include_vectors=include_vectors)
+        return await asyncio.to_thread(
+            self._search,
+            name,
+            query,
+            k=k,
+            include_vectors=include_vectors,
+            min_score=min_score,
+        )
+
+    def search_by_keyword(
+        self,
+        name: str,
+        text: str,
+        *,
+        fields: Sequence[str] | None = None,
+        filters: dict[str, Any] | None = None,
+        k: int = 10,
+        include_vectors: bool = False,
+    ) -> list[VectorHitData]:
+        """Keyword search: the vectors whose text fields (``text`` by default) hold
+        every word of ``text``, narrowed by exact ``filters``; unranked.
+        ``NotImplementedError`` when the store cannot."""
+        hits = self._require_store().search_text(
+            check_collection_name(name),
+            text,
+            fields=list(fields) if fields else None,
+            k=k,
+            filter=filters or None,
+            include_vectors=include_vectors,
+        )
+        return [_hit(hit, include_vectors) for hit in hits]
 
     def _search(
-        self, name: str, query: np.ndarray, *, k: int, include_vectors: bool
+        self,
+        name: str,
+        query: np.ndarray,
+        *,
+        k: int,
+        include_vectors: bool,
+        min_score: float | None = None,
     ) -> list[VectorHitData]:
         hits = self._require_store().search_similar(
-            name, query, k=k, include_vectors=include_vectors, include_metadata=True
+            name,
+            query,
+            k=k,
+            score_threshold=min_score,
+            include_vectors=include_vectors,
+            include_metadata=True,
         )
         return [_hit(hit, include_vectors) for hit in hits]
 
     # -- writes -----------------------------------------------------------------------
 
-    def create(
-        self, name: str, *, dimension: int, distance: str = "cosine"
+    async def create(
+        self,
+        name: str,
+        *,
+        dimension: int | None = None,
+        distance: str = "cosine",
+        embedding_model: str | None = None,
+        updated_by: str | None = None,
     ) -> VectorCollectionData:
         """A new, empty collection, placed in the container of the call (the
-        workspace's). ``VectorCollectionExistsError`` when the name is taken, whether
-        the caller sees that collection or not."""
+        workspace's). With ``embedding_model`` (a registry id), the collection records it
+        and takes its dimension (``ModelDimensionMismatchError`` when ``dimension`` says
+        otherwise). ``VectorCollectionExistsError`` when the name is taken, whether the
+        caller sees that collection or not."""
+        model = self._registry_model(embedding_model) if embedding_model else None
+        if model is not None and model.dimension is not None:
+            if dimension is not None and dimension != model.dimension:
+                raise ModelDimensionMismatchError(model.id, model.dimension, dimension)
+            dimension = model.dimension
+        if dimension is None:
+            raise VectorRequestError(NO_DIMENSION)
+        size = dimension
+        await asyncio.to_thread(self._create, name, size, distance)
+        if model is not None:
+            await self._require_models().put(
+                CollectionModelSetting(
+                    collection=name,
+                    embedding_model=model.id,
+                    dimension=size,
+                    updated_by=updated_by,
+                    updated_at=_now(),
+                )
+            )
+        return await self.describe(name)
+
+    def _create(self, name: str, dimension: int, distance: str) -> None:
         store = self._require_store()
         check_collection_name(name)
         if name in store.list_collections():
@@ -201,11 +415,14 @@ class VectorsService:
             store.ensure_collection(name, dimension, distance)
         except CollectionNotFoundError as exc:
             raise VectorCollectionExistsError(name) from exc
-        return self.info(name)
 
-    def delete(self, name: str) -> None:
-        """Drop the collection and every vector in it."""
-        self._require_store().delete_collection(check_collection_name(name))
+    async def delete(self, name: str) -> None:
+        """Drop the collection and every vector in it, and forget its model."""
+        await asyncio.to_thread(
+            self._require_store().delete_collection, check_collection_name(name)
+        )
+        if self._models is not None:
+            await self._models.delete(name)
 
     def delete_vectors(self, name: str, ids: Sequence[str]) -> VectorCollectionData:
         """Delete the vectors of ``ids``; answers the collection after."""
@@ -252,4 +469,10 @@ def _hit(hit: SearchResult, include_vectors: bool) -> VectorHitData:
     )
 
 
-__all__ = ["NO_EMBEDDING_MODEL", "Embedder", "VectorsService"]
+__all__ = [
+    "NO_DIMENSION",
+    "NO_EMBEDDING_MODEL",
+    "Embedder",
+    "EmbeddingModelCatalog",
+    "VectorsService",
+]

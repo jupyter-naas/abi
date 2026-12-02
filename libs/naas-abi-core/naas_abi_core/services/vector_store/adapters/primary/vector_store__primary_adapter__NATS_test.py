@@ -132,6 +132,17 @@ class _StubAdapter(IVectorStorePort):
                 break
         return results
 
+    def search_text(
+        self,
+        collection_name: str,
+        query: str,
+        fields: list[str] | None = None,
+        k: int = 10,
+        filter: dict[str, Any] | None = None,
+        include_vectors: bool = False,
+    ) -> list[SearchResult]:
+        raise NotImplementedError
+
     def get_vector(
         self, collection_name: str, vector_id: str, include_vector: bool = True
     ) -> VectorDocument | None:

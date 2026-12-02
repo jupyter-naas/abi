@@ -220,6 +220,21 @@ class VectorStoreSecondaryAdapterNATSClient(NatsRPCClient, IVectorStorePort):
             _raise_for_error(response.error)
         return [pb_to_search_result(result) for result in response.results.results]
 
+    def search_text(
+        self,
+        collection_name: str,
+        query: str,
+        fields: list[str] | None = None,
+        k: int = 10,
+        filter: dict[str, Any] | None = None,
+        include_vectors: bool = False,
+    ) -> list[SearchResult]:
+        """Not on the wire contract (``vector_store.proto``): keyword search runs where
+        the store's own adapter is (``supports_text_search`` is False here)."""
+        raise NotImplementedError(
+            "VectorStoreSecondaryAdapterNATSClient does not search by keyword"
+        )
+
     def get_vector(
         self, collection_name: str, vector_id: str, include_vector: bool = True
     ) -> VectorDocument | None:

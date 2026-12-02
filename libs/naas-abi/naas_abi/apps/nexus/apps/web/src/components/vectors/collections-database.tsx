@@ -3,24 +3,28 @@
 /**
  * Vector collections as a database (the Datasets pattern, `namespaces-database.tsx`): gallery,
  * table and list views, a search, filters, a sort, a grouping and the properties shown, saved
- * per workspace. A collection is one row: its dimension, distance, vectors and placement. The
- * collections record no change date: there is no Updated property.
+ * per workspace. A collection is one row: its embedding model, dimension, distance, vectors and
+ * placement. Two dropdowns of the bar ("All models", "All dimensions") are filters of the view,
+ * saved with it. The collections record no change date: there is no Updated property.
  */
 import { useMemo, useState } from 'react';
 import { LayoutGrid, List, Table2 } from 'lucide-react';
 import { DataCard } from '@/components/data-card';
 import { Badge } from '@/components/ui/badge';
-import { createSchema, type PropertyDef, type ViewConfig } from '@/components/database-view/model';
+import { createSchema, type Filter, type PropertyDef, type ViewConfig } from '@/components/database-view/model';
+import { MenuSelect } from '@/components/database-view/primitives';
 import { useDatabaseViews, type DatabaseViewsOptions } from '@/components/database-view/use-database-views';
 import { ViewBar, type ViewTypeDef } from '@/components/database-view/view-bar';
 import { DatabaseBody } from '@/components/database-view/views';
-import { formatCount, placementLabel } from './vectors-model';
+import { formatCount, modelOf, NO_MODEL, placementLabel } from './vectors-model';
 import type { VectorCollection } from './vectors-types';
 import { VectorsIcon } from './vectors-icon';
 import './vectors.css';
 
 export interface CollectionRecord {
   name: string;
+  /** Its embedding model; '' when it has none. */
+  model: string;
   dimension: number | null;
   distance: string | null;
   vectors: number;
@@ -29,7 +33,7 @@ export interface CollectionRecord {
   collection: VectorCollection;
 }
 
-export type CollectionKey = 'name' | 'placement' | 'distance' | 'dimension' | 'vectors';
+export type CollectionKey = 'name' | 'model' | 'placement' | 'distance' | 'dimension' | 'vectors';
 export type CollectionViewType = 'gallery' | 'table' | 'list';
 
 const one = (value: string | null | undefined): string[] => (value ? [value] : []);
@@ -42,6 +46,7 @@ export function collectionRecords(
 ): CollectionRecord[] {
   return collections.map((collection) => ({
     name: collection.name,
+    model: modelOf(collection),
     dimension: collection.dimension,
     distance: collection.distance,
     vectors: collection.vectors,
@@ -57,6 +62,7 @@ export function workspacePlacement(workspaceId: string | null): (collection: Vec
 
 const PROPERTIES: PropertyDef<CollectionRecord, CollectionKey>[] = [
   { key: 'name', label: 'Collection', type: 'title', values: (r) => [r.name] },
+  { key: 'model', label: 'Model', type: 'select', values: (r) => one(r.model) },
   { key: 'placement', label: 'Placement', type: 'select', values: (r) => [r.placement] },
   { key: 'distance', label: 'Distance', type: 'select', values: (r) => one(r.distance) },
   {
@@ -80,13 +86,14 @@ export const COLLECTIONS_SCHEMA = createSchema<CollectionRecord, CollectionKey>(
 const VIEW_TYPE_LABELS: Record<CollectionViewType, string> = { gallery: 'Gallery', table: 'Table', list: 'List' };
 
 const DEFAULT_VISIBLE: Record<CollectionViewType, CollectionKey[]> = {
-  gallery: ['placement', 'distance', 'dimension', 'vectors'],
-  table: ['placement', 'distance', 'dimension', 'vectors'],
-  list: ['placement', 'dimension', 'vectors'],
+  gallery: ['model', 'dimension', 'placement', 'distance', 'vectors'],
+  table: ['model', 'dimension', 'placement', 'distance', 'vectors'],
+  list: ['model', 'dimension', 'vectors'],
 };
 
 export const COLLECTION_VIEWS: DatabaseViewsOptions<CollectionKey, CollectionViewType> = {
-  storagePrefix: 'nexus.vectors.collections.views.v1',
+  // v2: the Model property (#1748), shown by default.
+  storagePrefix: 'nexus.vectors.collections.views.v2',
   viewTypeLabels: VIEW_TYPE_LABELS,
   propertyKeys: PROPERTIES.map((p) => p.key),
   titleKey: 'name',
@@ -123,7 +130,85 @@ function PropertyText({ record, propertyKey }: { record: CollectionRecord; prope
 }
 
 /** Shown as badges on a card; the others are facts. */
-const BADGE_KEYS: CollectionKey[] = ['placement', 'distance'];
+const BADGE_KEYS: CollectionKey[] = ['model', 'dimension', 'placement', 'distance'];
+
+// -- the bar's two dropdowns: filters of the view --------------------------------------------
+
+/** The dropdowns' filters, by a fixed id: one each, replaced as the choice changes. */
+export const MODEL_FILTER_ID = 'quick-model';
+export const DIMENSION_FILTER_ID = 'quick-dimension';
+/** "No model": the collections without one. */
+export const NO_MODEL_CHOICE = '__none__';
+
+type CollectionFilter = Filter<CollectionKey>;
+
+/** The view's filters with the dropdown's choice ('' for all: its filter dropped). */
+export function withQuickFilter(
+  filters: CollectionFilter[],
+  id: typeof MODEL_FILTER_ID | typeof DIMENSION_FILTER_ID,
+  choice: string,
+): CollectionFilter[] {
+  const others = filters.filter((filter) => filter.id !== id);
+  if (!choice) return others;
+  const property: CollectionKey = id === MODEL_FILTER_ID ? 'model' : 'dimension';
+  if (choice === NO_MODEL_CHOICE) return [...others, { id, property, operator: 'is_empty', value: '' }];
+  return [...others, { id, property, operator: 'is', value: choice }];
+}
+
+/** The dropdown's choice the view's filters hold ('' for all). */
+export function quickChoice(filters: CollectionFilter[], id: string): string {
+  const filter = filters.find((f) => f.id === id);
+  if (!filter) return '';
+  return filter.operator === 'is_empty' ? NO_MODEL_CHOICE : filter.value;
+}
+
+/** The dropdowns' options: the models A to Z (then "No model" when some have none), the dimensions in order. */
+export function quickOptions(records: CollectionRecord[]): { models: string[]; noModel: boolean; dimensions: string[] } {
+  const models = [...new Set(records.map((r) => r.model).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+  const sizes = [...new Set(records.map((r) => r.dimension).filter((d): d is number => d !== null))].sort((a, b) => a - b);
+  return { models, noModel: records.some((r) => !r.model), dimensions: sizes.map((d) => formatCount(d)) };
+}
+
+function QuickFilters({
+  records,
+  view,
+  onChange,
+}: {
+  records: CollectionRecord[];
+  view: ViewConfig<CollectionKey, CollectionViewType>;
+  onChange: (filters: CollectionFilter[]) => void;
+}) {
+  const options = useMemo(() => quickOptions(records), [records]);
+  return (
+    <>
+      <MenuSelect
+        value={quickChoice(view.filters, MODEL_FILTER_ID)}
+        onChange={(choice) => onChange(withQuickFilter(view.filters, MODEL_FILTER_ID, choice))}
+        className="w-36"
+      >
+        <option value="">All models</option>
+        {options.models.map((model) => (
+          <option key={model} value={model}>
+            {model}
+          </option>
+        ))}
+        {options.noModel ? <option value={NO_MODEL_CHOICE}>{NO_MODEL}</option> : null}
+      </MenuSelect>
+      <MenuSelect
+        value={quickChoice(view.filters, DIMENSION_FILTER_ID)}
+        onChange={(choice) => onChange(withQuickFilter(view.filters, DIMENSION_FILTER_ID, choice))}
+        className="w-32"
+      >
+        <option value="">All dimensions</option>
+        {options.dimensions.map((dimension) => (
+          <option key={dimension} value={dimension}>
+            {dimension}
+          </option>
+        ))}
+      </MenuSelect>
+    </>
+  );
+}
 
 function CollectionCard({
   record,
@@ -211,6 +296,9 @@ export function CollectionsDatabase({
         iconOnly
         singleRow
         flush
+        actions={
+          <QuickFilters records={records} view={view} onChange={(filters) => api.updateActiveView({ filters })} />
+        }
       />
       {api.hydrated || !workspaceId ? (
         count === 0 ? (
