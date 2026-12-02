@@ -43,6 +43,19 @@ class ReferenceOntology(BaseModel):
     imported_at: datetime
 
 
+class OntologyFileStats(BaseModel):
+    """What the Ontology page counts of one file, computed in the background: its
+    declarations (``types``, the ``owl:Ontology`` included) and how many carry a
+    label, a definition and an example; ``coverage`` the mean of those three ratios."""
+
+    types: int
+    label: int
+    definition: int
+    example: int
+    coverage: float | None = None
+    computed_at: str
+
+
 class OntologyFileItem(BaseModel):
     name: str
     path: str
@@ -60,6 +73,8 @@ class OntologyFileItem(BaseModel):
     # classes and properties to it from this workspace.
     workspace_id: str | None = None
     editable: bool = False
+    # The read model's counts of this ontology (#1737), None while being computed.
+    stats: OntologyFileStats | None = None
 
 
 class OntologyAccessTarget(BaseModel):

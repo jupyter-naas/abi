@@ -104,6 +104,8 @@ class AdminTableSummary(BaseModel):
     description: str
     rows: int | None = None
     columns: int | None = None
+    # A read model's table: derived from the triple store, rebuilt, never edited here.
+    derived: bool = False
 
 
 class AdminTableColumn(BaseModel):

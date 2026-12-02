@@ -571,6 +571,11 @@ class Settings(BaseSettings):
     # Env: GRAPH_QUERY_CACHE_TTL_SECONDS. 0 disables caching (always live).
     graph_query_cache_ttl_seconds: int = 300
 
+    # Where the graph read model (lists, KPIs, search of the Knowledge graph and Ontology
+    # pages; ``services/graph_read_model``) is kept: Nexus's tables (``sql``), or memory
+    # (``memory``: local development, rebuilt at each start). Env: GRAPH_READ_MODEL.
+    graph_read_model: Literal["sql", "memory"] = "sql"
+
     # The engine's dataset namespaces every workspace's viewers and members read (the
     # platform's modules' shared data). None by default: a namespace is shared only
     # by naming it here, so the engine's own (the event archive, what a kernel job

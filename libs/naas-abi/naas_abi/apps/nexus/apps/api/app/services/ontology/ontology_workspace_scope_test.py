@@ -222,6 +222,7 @@ async def test_a_deny_on_one_ontology_takes_it_out_of_every_read(team) -> None:
 
     service = SimpleNamespace(
         list_ontology_files=AsyncMock(side_effect=list_ontology_files),
+        ontology_stats=AsyncMock(return_value={}),
         list_classes=AsyncMock(side_effect=list_classes),
         workspace_dictionary=AsyncMock(return_value={}),
         list_items=AsyncMock(return_value=[]),

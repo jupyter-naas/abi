@@ -47,4 +47,14 @@ def triple_store_ontology_ports(
     return TripleStoreOntologyRegistry(triple_store), TripleStoreOntologyGraphs(triple_store)
 
 
-__all__ = ["engine_triple_store", "triple_store_ontology_ports"]
+def projected_ontology_registry(registry: OntologyRegistry, projector: Any) -> OntologyRegistry:
+    """``registry``, its writes projected into the graph read model (``projector``: an
+    ``IGraphProjector``, #1737). The registry stays the source of truth."""
+    from naas_abi.apps.nexus.apps.api.app.services.ontology.adapters.secondary.ontology_registry_projecting import (  # noqa: E501
+        ProjectingOntologyRegistry,
+    )
+
+    return ProjectingOntologyRegistry(registry, projector)
+
+
+__all__ = ["engine_triple_store", "projected_ontology_registry", "triple_store_ontology_ports"]

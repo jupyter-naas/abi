@@ -102,6 +102,23 @@ describe('KnowledgeGraphList', () => {
     expect(onClearFilters).toHaveBeenCalled();
   });
 
+  it('says when the counts were computed, once none is pending (#1737)', async () => {
+    const computedAt = new Date(Date.now() - 4 * 60_000).toISOString();
+    mounted = await mount(KnowledgeGraphList, listProps({ overview: overview(METRICS, { computed_at: computedAt, pending: [] }) }));
+    const note = mounted.host.querySelector('[data-testid="graphs-computed-at"]');
+    expect(note?.textContent).toBe('Counts computed 4 min ago');
+    expect(note?.getAttribute('title')).toBe(computedAt);
+  });
+
+  it('says nothing of when while graphs are being counted', async () => {
+    mounted = await mount(
+      KnowledgeGraphList,
+      listProps({ overview: overview(METRICS, { computed_at: null, pending: [METRICS[0].uri] }) }),
+    );
+    expect(mounted.host.querySelector('[data-testid="graphs-computed-at"]')).toBeNull();
+    expect(text(mounted)).toContain('Counting 1 of 3 graphs');
+  });
+
   it('offers no New graph to a caller who may not create one', async () => {
     mounted = await mount(
       KnowledgeGraphList,

@@ -64,6 +64,13 @@ from naas_abi.apps.nexus.apps.api.app.services.graph.query.sparql_safe import (
     sparql_string_literal,
 )
 from naas_abi.apps.nexus.apps.api.app.services.graph.read_ahead import read_ahead
+from naas_abi.apps.nexus.apps.api.app.services.graph_read_model.port import (
+    GRAPH,
+    GraphRecord,
+    GraphStats,
+    IGraphProjector,
+    IGraphReadModelReader,
+)
 from naas_abi.apps.nexus.graph_policy_config import is_nexus_system_graph
 from naas_abi.apps.nexus.ontology_iri import (
     InvalidGraphSlugError,
@@ -101,6 +108,12 @@ NEXUS_GRAPH_URI = URIRef("http://ontology.naas.ai/graph/nexus")
 SCHEMA_GRAPH_URI = URIRef("http://ontology.naas.ai/graph/schema")
 
 _PROTECTED_URIS = {SCHEMA_GRAPH_URI, NEXUS_GRAPH_URI}
+
+
+class GraphReadModel(IGraphProjector, IGraphReadModelReader):
+    """What the graph service needs of the read model: its two ports."""
+
+
 # When a graph's record was made and last changed: what the graphs' list says "Updated".
 DCTERMS_CREATED = URIRef("http://purl.org/dc/terms/created")
 DCTERMS_MODIFIED = URIRef("http://purl.org/dc/terms/modified")
@@ -649,6 +662,19 @@ def _batch_bfo_parents(
                 pass
 
     return parents
+
+
+def _stats_snapshot(graph_uri: str, stats: GraphStats | None) -> dict[str, Any] | None:
+    """A read model's stats as the Explorer's snapshot of the graph (``None``: pending)."""
+    if stats is None or not stats.data:
+        return None
+    return {
+        **stats.data,
+        "graph_uri": graph_uri,
+        "unavailable": list(stats.data.get("unavailable") or []),
+        "unreadable_predicates": list(stats.data.get("unreadable_predicates") or []),
+        "computed_at": stats.computed_at.isoformat(),
+    }
 
 
 def _invalidate_graph_cache(graph_uri: str) -> None:
@@ -2039,14 +2065,33 @@ class GraphService:
         self,
         triple_store_getter: Callable[[], TripleStoreService] | None = None,
         access_scope: GraphAccessScope | None = None,
+        read_model: GraphReadModel | None = None,
     ) -> None:
         self._triple_store_getter = triple_store_getter
         self.access_scope = access_scope
+        # The read model (#1737): told of every write, read by the list, KPI and search
+        # paths. None: those read the triple store, as before.
+        self.read_model = read_model
 
     # ── Internal ──────────────────────────────────────────────────────────────
 
     def for_scope(self, scope: GraphAccessScope) -> GraphService:
-        return GraphService(self._get_catalog_store, access_scope=scope)
+        return GraphService(self._get_catalog_store, access_scope=scope, read_model=self.read_model)
+
+    async def _projected(self, iri: str, change: str) -> None:
+        """Tell the read model of a successful write. Never raises: the write stands,
+        the reconciliation repairs a projection that failed."""
+        if self.read_model is None:
+            return
+        try:
+            if change == "written":
+                await self.read_model.graph_written(iri)
+            elif change == "removed":
+                await self.read_model.graph_removed(iri)
+            else:
+                await self.read_model.graph_data_changed(iri)
+        except Exception as exc:  # noqa: BLE001 - a projection never fails the write
+            logger.warning(f"Read model: projecting {iri} ({change}) failed: {exc}")
 
     def _get_triple_store(self) -> Any:
         if self.access_scope is None:
@@ -2087,12 +2132,7 @@ class GraphService:
         # scan of every graph that competes with them for Fuseki. Graphs still
         # computing are listed in ``pending``; the sidebar polls until empty.
         store = self._get_catalog_store()
-        snapshots = await asyncio.to_thread(
-            _explorer_snapshots,
-            store,
-            self._explorer_snapshot_keys(graphs_for_catalog),
-            _EXPLORER_SNAPSHOT_WAIT_SECONDS,
-        )
+        snapshots = await self._graph_snapshots(graphs_for_catalog)
         ready = [snap for snap in snapshots.values() if snap is not None]
         result = await asyncio.to_thread(
             lambda: catalog(
@@ -2128,12 +2168,7 @@ class GraphService:
         # the raw store with an explicit GRAPH IRI (as the catalog does).
         selected = resolve_graphs(packs, graph_uris)
         store = self._get_catalog_store()
-        snapshots = await asyncio.to_thread(
-            _explorer_snapshots,
-            store,
-            self._explorer_snapshot_keys(selected),
-            _EXPLORER_SNAPSHOT_WAIT_SECONDS,
-        )
+        snapshots = await self._graph_snapshots(selected)
         result = overview(
             store,
             packs,
@@ -2144,7 +2179,92 @@ class GraphService:
         result["permissions"] = {
             "can_create_graph": bool(self.access_scope and self.access_scope.can_create)
         }
+        # When the oldest of these counts was computed: the page says "computed N min ago".
+        computed = sorted(
+            snap["computed_at"] for snap in snapshots.values() if snap and snap.get("computed_at")
+        )
+        result["computed_at"] = computed[0] if computed else None
+        result["read_model"] = self.read_model is not None
         return result
+
+    async def _graph_snapshots(self, graph_uris: list[str]) -> dict[str, dict[str, Any] | None]:
+        """Each graph's counts, ``None`` while they are being computed. From the read
+        model (#1737) when there is one: never counted while the page waits, missing
+        ones counted in the background. Else the per-graph snapshot cache."""
+        if self.read_model is None:
+            return await asyncio.to_thread(
+                _explorer_snapshots,
+                self._get_catalog_store(),
+                self._explorer_snapshot_keys(graph_uris),
+                _EXPLORER_SNAPSHOT_WAIT_SECONDS,
+            )
+        found = await self.read_model.stats(graph_uris, GRAPH)
+        return {uri: _stats_snapshot(uri, found.get(uri)) for uri in graph_uris}
+
+    @workspace_graph_operation()
+    async def search_terms(
+        self,
+        workspace_id: str,
+        graph_uris: list[str],
+        class_uris: list[str],
+        text: str,
+        limit: int,
+    ) -> list[dict[str, Any]] | None:
+        """Classes and individuals whose label or IRI holds ``text``, from the read
+        model's term index (#1737), in the graphs the caller reads here (those asked
+        for, else all). ``None`` when the index cannot answer (no read model, or a graph
+        not indexed yet): the caller searches the store instead."""
+        from naas_abi.apps.nexus.apps.api.app.services.graph.explorer import resolve_graphs
+        from naas_abi.apps.nexus.apps.api.app.services.graph_read_model.port import (
+            CLASS,
+            TermQuery,
+        )
+
+        if self.read_model is None:
+            return None
+        packs = await self.list_graphs(workspace_id)
+        graphs = resolve_graphs(packs, graph_uris)
+        if not graphs:
+            return []
+        indexed = await self.read_model.stats(graphs, GRAPH)
+        if len(indexed) < len(graphs):
+            return None
+        terms = await self.read_model.search(
+            TermQuery(
+                text=text,
+                graphs=frozenset(graphs),
+                types=frozenset(class_uris),
+                limit=limit,
+            )
+        )
+        hits: dict[tuple[str, str], dict[str, Any]] = {}
+        for term in terms:
+            if term.kind == CLASS:
+                key = ("class", term.iri)
+                hit = hits.setdefault(
+                    key,
+                    {
+                        "uri": term.iri,
+                        "label": term.label,
+                        "kind": "class",
+                        "class_uri": term.iri,
+                        "class_label": term.label,
+                        "graph_uri": term.graph,
+                        "instance_count": 0,
+                    },
+                )
+                hit["instance_count"] += term.instances
+            else:
+                hits[(term.graph, term.iri)] = {
+                    "uri": term.iri,
+                    "label": term.label,
+                    "kind": "individual",
+                    "class_uri": term.type,
+                    "class_label": term.type_label or term.type,
+                    "graph_uri": term.graph,
+                    "instance_count": 0,
+                }
+        return list(hits.values())
 
     @workspace_graph_operation()
     async def explorer_instances(
@@ -2222,7 +2342,8 @@ class GraphService:
         # this coroutine froze the whole event loop — and because the sidebar and
         # the graph page both request /api/graph/list on load, that stall was
         # serialising every other request the browser had in flight.
-        packs = await asyncio.to_thread(self._list_graphs_sync)
+        records = await self.read_model.graph_catalog() if self.read_model is not None else None
+        packs = await asyncio.to_thread(self._list_graphs_sync, records)
         assert self.access_scope is not None
         return [
             GraphPackData(role_label=pack.role_label, graphs=visible)
@@ -2236,7 +2357,11 @@ class GraphService:
             )
         ]
 
-    def _list_graphs_sync(self) -> list[GraphPackData]:
+    def _list_graphs_sync(self, records: list[GraphRecord] | None = None) -> list[GraphPackData]:
+        """The catalog by role. From the read model's rows when given (#1737), else
+        from the ``KnowledgeGraph`` records of the ``nexus`` graph."""
+        if records is not None:
+            return self._packs_of_records(records)
         store = self._get_nexus_store()
         query = f"""
         PREFIX rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#>
@@ -2309,6 +2434,38 @@ class GraphService:
             packed_graphs.append(GraphPackData(role_label=role_label, graphs=graphs))
         return packed_graphs
 
+    def _packs_of_records(self, records: list[GraphRecord]) -> list[GraphPackData]:
+        role_graphs: dict[str, list[GraphInfoData]] = {}
+        seen_uris: set[str] = set()
+        for record in records:
+            seen_uris.add(record.iri)
+            role_label = (record.role or "unknown").strip().lower() or "unknown"
+            role_graphs.setdefault(role_label, []).append(
+                GraphInfoData(
+                    id=record.iri.split("/")[-1],
+                    uri=record.iri,
+                    label=record.label,
+                    role_label=role_label,
+                    updated_at=record.updated_at.isoformat() if record.updated_at else None,
+                )
+            )
+        extra_uris = self.access_scope.readable if self.access_scope is not None else set()
+        for graph_uri in extra_uris:
+            if graph_uri in seen_uris or URIRef(graph_uri) in _PROTECTED_URIS:
+                continue
+            graph_id = graph_uri.rstrip("/").split("/")[-1] or graph_uri
+            seen_uris.add(graph_uri)
+            role_graphs.setdefault("unknown", []).append(
+                GraphInfoData(id=graph_id, uri=graph_uri, label=graph_id, role_label="unknown")
+            )
+        return [
+            GraphPackData(
+                role_label=role_label,
+                graphs=sorted(role_graphs[role_label], key=lambda graph: graph.label.lower()),
+            )
+            for role_label in sorted(role_graphs)
+        ]
+
     @workspace_graph_operation()
     async def list_graph_roles(self, workspace_id: str) -> list[str]:
         packs = await self.list_graphs(workspace_id)
@@ -2326,9 +2483,11 @@ class GraphService:
         user_id: str,
         role_label: str | None = None,
     ) -> GraphInfoData:
-        return await asyncio.to_thread(
+        created = await asyncio.to_thread(
             self._create_graph_sync, workspace_id, label, description, user_id, role_label
         )
+        await self._projected(created.uri, "written")
+        return created
 
     def _create_graph_sync(
         self,
@@ -2393,6 +2552,7 @@ class GraphService:
 
         await asyncio.to_thread(discard)
         _invalidate_graph_cache(graph_uri)
+        await self._projected(graph_uri, "removed")
 
     @staticmethod
     def new_graph_iri(label: str) -> str:
@@ -2507,9 +2667,11 @@ class GraphService:
         upsert: a graph that exists in the store but was never registered as a
         ``KnowledgeGraph`` in the Nexus graph is registered as part of the edit.
         """
-        return await asyncio.to_thread(
+        updated = await asyncio.to_thread(
             self._update_graph_sync, graph_uri, label, description, role_label
         )
+        await self._projected(graph_uri, "written")
+        return updated
 
     def _update_graph_sync(
         self,
@@ -2584,6 +2746,7 @@ class GraphService:
             raise GraphProtectedError("Schema or Nexus graph cannot be cleared.")
         await asyncio.to_thread(self._get_triple_store().clear_graph, uri)
         _invalidate_graph_cache(graph_uri)
+        await self._projected(graph_uri, "data")
 
     def _remove_subject_and_object_triples(
         self,
@@ -2632,6 +2795,7 @@ class GraphService:
             NEXUS_GRAPH_URI,
         )
         _invalidate_graph_cache(graph_uri)
+        await self._projected(graph_uri, "removed")
 
     @workspace_graph_operation(write=True)
     async def create_individual(
@@ -2677,6 +2841,7 @@ class GraphService:
         store.insert(triples, graph_name=target_graph)
         _invalidate_graph_cache(graph_uri)
         type_label = _get_ontology_label(store, class_uri) if class_uri else "owl:NamedIndividual"
+        await self._projected(graph_uri, "data")
         return GraphNodeData(
             id=str(individual_uri),
             workspace_id=workspace_id,
@@ -2704,6 +2869,7 @@ class GraphService:
             named_graph=target_graph,
         )
         _invalidate_graph_cache(graph_uri)
+        await self._projected(graph_uri, "data")
 
     @workspace_graph_operation(write=True)
     async def add_data_property(
@@ -2725,6 +2891,7 @@ class GraphService:
         triples.add((URIRef(individual_uri), URIRef(predicate_uri), Literal(normalized_value)))
         store.insert(triples, graph_name=target_graph)
         _invalidate_graph_cache(graph_uri)
+        await self._projected(graph_uri, "data")
 
     @workspace_graph_operation(write=True)
     async def delete_data_property(
@@ -2744,6 +2911,7 @@ class GraphService:
         triples = Graph()
         triples.add((URIRef(individual_uri), URIRef(predicate_uri), Literal(value)))
         store.remove(triples, graph_name=target_graph)
+        await self._projected(graph_uri, "data")
 
     @workspace_graph_operation(write=True)
     async def update_data_property(
@@ -2767,6 +2935,7 @@ class GraphService:
         new_triples = Graph()
         new_triples.add((subj, pred, Literal(new_value)))
         store.insert(new_triples, graph_name=target_graph)
+        await self._projected(graph_uri, "data")
 
     @workspace_graph_operation(write=True)
     async def add_object_property(
@@ -2788,6 +2957,7 @@ class GraphService:
         triples.add((URIRef(individual_uri), URIRef(predicate_uri), URIRef(normalized_other)))
         store.insert(triples, graph_name=target_graph)
         _invalidate_graph_cache(graph_uri)
+        await self._projected(graph_uri, "data")
 
     @workspace_graph_operation(write=True)
     async def delete_object_property(
@@ -2808,6 +2978,7 @@ class GraphService:
         triples.add((URIRef(individual_uri), URIRef(predicate_uri), URIRef(other_uri)))
         store.remove(triples, graph_name=target_graph)
         _invalidate_graph_cache(graph_uri)
+        await self._projected(graph_uri, "data")
 
     @workspace_graph_operation(write=True)
     async def update_object_property(
@@ -2835,6 +3006,7 @@ class GraphService:
         new_triples.add((subj, URIRef(new_predicate_uri), URIRef(normalized_other)))
         store.insert(new_triples, graph_name=target_graph)
         _invalidate_graph_cache(graph_uri)
+        await self._projected(graph_uri, "data")
 
     @workspace_graph_operation()
     async def get_graph_kpis(self, workspace_id: str, graph_uri: str) -> GraphKpisData:
@@ -3002,6 +3174,7 @@ class GraphService:
         store = self._get_triple_store()
         await asyncio.to_thread(store.insert, individual_graph, graph_name=URIRef(graph_uri))
         _invalidate_graph_cache(graph_uri)
+        await self._projected(graph_uri, "data")
         return len(individual_graph)
 
     @workspace_graph_operation()

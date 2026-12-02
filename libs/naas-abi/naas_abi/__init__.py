@@ -1,7 +1,9 @@
+from datetime import timedelta
 from typing import Any, Literal
 
 from fastapi import FastAPI
 from naas_abi_core import logger
+from naas_abi_core.module.jobs import Cron, JobContext, job
 from naas_abi_core.module.Module import (
     BaseModule,
     ModuleConfiguration,
@@ -509,6 +511,10 @@ class NexusConfig(BaseModel):
     # a domain (``_resolve_the_ontology_namespace``). Existing IRIs never move.
     ontology_base_uri: str = "http://ontology.naas.ai/"
 
+    # Where the graph read model is kept: Nexus's tables (``sql``) or memory
+    # (``memory``, local development). The triple store stays the source of truth.
+    graph_read_model: Literal["sql", "memory"] = "sql"
+
     # Nexus has no login of its own: people sign in at an identity provider
     # (``identity.providers``). ``secrets_encryption_key`` encrypts workspace
     # secrets (generated into the secret store as NEXUS_SECRETS_KEY when empty).
@@ -899,6 +905,24 @@ class ABIModule(BaseModule):
         #         logger.error(
         #             f"Failed to convert {ttl_file} to Python: {e}", exc_info=True
         #         )
+
+    @job(
+        "graph_read_model_rebuild",
+        triggers=(Cron("0 */30 * * * *", time_zone="UTC"),),
+        timeout=timedelta(hours=2),
+        skip_if_running=True,
+    )
+    async def graph_read_model_rebuild(self, ctx: JobContext) -> dict[str, Any]:
+        """Reconcile Nexus's graph read model with the triple store (#1737): the
+        catalog of knowledge graphs and ontologies, their stats and the term index.
+        ``{"full": true}`` counts every graph again, not only stale ones."""
+        from naas_abi.apps.nexus.apps.api.app.services.graph_read_model.jobs import (
+            run_rebuild_job,
+        )
+
+        return await run_rebuild_job(
+            ctx.payload if isinstance(ctx.payload, dict) else None
+        )
 
     def on_load(self):
         super().on_load()

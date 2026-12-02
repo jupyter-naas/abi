@@ -28,6 +28,7 @@ from naas_abi.apps.nexus.apps.api.app.services.ontology.adapters.primary.ontolog
     ImportRequest,
     OntologyCreate,
     OntologyFileItem,
+    OntologyFileStats,
     OntologyItem,
     OntologyOverviewAggregateStats,
     OntologyOverviewGraph,
@@ -309,6 +310,7 @@ async def list_ontology_files(
     writer = bool(created) and await authz.allowed(
         "CreateOntologyEntity", user=current_user, workspace=workspace_id, id="-"
     )
+    counted = await ontology_service.ontology_stats([i.path for i in items])
     return {
         "items": [
             OntologyFileItem(
@@ -325,10 +327,25 @@ async def list_ontology_files(
                 iri=getattr(i, "iri", None),
                 workspace_id=getattr(i, "workspace_id", None),
                 editable=writer and i.path in created and i.workspace_id == workspace_id,
+                stats=_file_stats(counted.get(i.path)),
             )
             for i in items
         ]
     }
+
+
+def _file_stats(stats: Any) -> OntologyFileStats | None:
+    if stats is None or not stats.data:
+        return None
+    data = stats.data
+    return OntologyFileStats(
+        types=int(data.get("types") or 0),
+        label=int(data.get("label") or 0),
+        definition=int(data.get("definition") or 0),
+        example=int(data.get("example") or 0),
+        coverage=data.get("coverage"),
+        computed_at=stats.computed_at.isoformat(),
+    )
 
 
 # Creating an ontology given to others at once: each target is decided inline
