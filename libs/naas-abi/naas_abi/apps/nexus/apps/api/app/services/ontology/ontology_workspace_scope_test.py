@@ -646,3 +646,47 @@ async def test_an_icon_is_set_only_on_what_the_caller_reads(team) -> None:
     allowed_sets = [call.args[2] for call in icons.save_icon.await_args_list]
     assert allowed_sets and all(("file", agent) not in allowed for allowed in allowed_sets)
     assert all(("file", bfo) in allowed for allowed in allowed_sets)
+
+
+def test_ontology_writes_are_the_workspaces_activity(workspace_activity):
+    from datetime import datetime
+
+    from naas_abi.apps.nexus.apps.api.app.services.ontology.adapters.primary.ontology__primary_adapter__schemas import (  # noqa: E501
+        EntityCreate,
+    )
+
+    item = SimpleNamespace(
+        id="abi:Invoice",
+        name="Invoice",
+        type="entity",
+        description=None,
+        example=None,
+        parent_id=None,
+        parent_name=None,
+        created_at=datetime(2026, 12, 2),
+        updated_at=datetime(2026, 12, 2),
+    )
+    # A class goes to an ontology the workspace made (#1718): the service resolves it.
+    service = SimpleNamespace(
+        editable_ontology=AsyncMock(return_value=SimpleNamespace(iri="https://example.org/Sales")),
+        add_class=AsyncMock(return_value=item),
+        delete_item=AsyncMock(return_value=None),
+    )
+
+    async def run() -> None:
+        await http.create_entity(
+            EntityCreate(name="Invoice"),
+            workspace_id="ws-1",
+            ontology_service=service,
+            catalog_refs=[],
+        )
+        await http.delete_item("abi:Invoice", workspace_id="ws-1", ontology_service=service)
+
+    asyncio.run(run())
+    assert [
+        (e.workspace_id, e.action, e.resource_type, e.resource_id, e.summary)
+        for e in workspace_activity.entries
+    ] == [
+        ("ws-1", "created", "ontology", "abi:Invoice", "Invoice"),
+        ("ws-1", "deleted", "ontology", "abi:Invoice", ""),
+    ]

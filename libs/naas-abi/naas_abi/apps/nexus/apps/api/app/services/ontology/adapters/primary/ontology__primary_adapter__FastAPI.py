@@ -68,6 +68,9 @@ from naas_abi.apps.nexus.apps.api.app.services.ontology.service import (
     remember_listings,
 )
 from naas_abi.apps.nexus.apps.api.app.services.ontology.sharing import share_new_ontology
+from naas_abi.apps.nexus.apps.api.app.services.workspace_activity.recorder import (
+    record_activity,
+)
 from naas_abi.apps.nexus.apps.api.app.services.workspaces.access_targets import (
     AccessTarget,
     AccessTargetInvalidError,
@@ -388,6 +391,9 @@ async def create_ontology(
         if isinstance(exc, PermissionDeniedError):
             raise HTTPException(status_code=403, detail=str(exc)) from exc
         raise
+    await record_activity(
+        workspace_id, "created", "ontology", created.iri, created.label, label=created.label
+    )
     return CreatedOntology(
         iri=created.iri,
         name=created.name,
@@ -615,6 +621,7 @@ async def create_entity(
         )
     except (OntologyNameInvalidError, OntologyNameTakenError, OntologyQueryError) as exc:
         raise _term_errors(exc) from exc
+    await record_activity(workspace_id, "created", "ontology", item.id, data.name)
     return _item_to_schema(item)
 
 
@@ -639,6 +646,7 @@ async def create_relationship(
         )
     except (OntologyNameInvalidError, OntologyNameTakenError, OntologyQueryError) as exc:
         raise _term_errors(exc) from exc
+    await record_activity(workspace_id, "created", "ontology", item.id, data.name)
     return _item_to_schema(item)
 
 
@@ -650,6 +658,7 @@ async def delete_item(
 ) -> dict:
     """Delete an ontology item."""
     await ontology_service.delete_item(item_id=item_id)
+    await record_activity(workspace_id, "deleted", "ontology", item_id)
     return {"success": True}
 
 
@@ -667,6 +676,7 @@ async def import_reference_ontology(
         )
     except OntologyParseError as exc:
         raise HTTPException(status_code=500, detail="Failed to parse ontology file") from exc
+    await record_activity(workspace_id, "created", "ontology", ontology.file_path, ontology.name)
     return ReferenceOntology(
         id=ontology.id,
         name=ontology.name,

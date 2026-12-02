@@ -89,6 +89,12 @@ _ENTRIES: list[PlatformTableEntry] = [
             "Invitations",
             "Invitations to an organization or a workspace, pending, accepted or revoked.",
         ),
+        (
+            "workspace_activity",
+            "Workspace activity",
+            "Changes made in each workspace (graphs, datasets, decks, tasks, files, ...): who, "
+            "what and when, read by its members.",
+        ),
     ),
     *_section(
         "Sign-in & security",

@@ -54,6 +54,10 @@ from naas_abi.apps.nexus.apps.api.app.services.apps.projects.service import (
 from naas_abi.apps.nexus.apps.api.app.services.iam import authz, placements
 from naas_abi.apps.nexus.apps.api.app.services.iam.guards import declares, guard
 from naas_abi.apps.nexus.apps.api.app.services.view_as.runtime import audited_open
+from naas_abi.apps.nexus.apps.api.app.services.workspace_activity.recorder import (
+    record_activity,
+    settings_summary,
+)
 from naas_abi_core.services.source_control.SourceControlPorts import (
     SourceControlError,
 )
@@ -382,6 +386,14 @@ async def create_project(
         description=body.description,
         icon_emoji=body.icon_emoji or "✨",
     )
+    await record_activity(
+        body.workspace_id,
+        "created",
+        "app",
+        info.meta.slug,
+        info.meta.title,
+        label=info.meta.title,
+    )
     return _project(info)
 
 
@@ -400,6 +412,14 @@ async def import_module_app(
         app_id=body.app_id,
         author=_author(current_user),
         title=body.title,
+    )
+    await record_activity(
+        body.workspace_id,
+        "created",
+        "app",
+        info.meta.slug,
+        f"Copied from {body.app_id}",
+        label=info.meta.title,
     )
     return _project(info)
 
@@ -434,6 +454,13 @@ async def update_project(
         author=_author(current_user),
         title=body.title,
         archived=body.archived,
+    )
+    await record_activity(
+        body.workspace_id,
+        "updated",
+        "app",
+        slug,
+        settings_summary(title=body.title, archived=body.archived),
     )
     return _project(await _run(service.get_project, key))
 
@@ -474,6 +501,7 @@ async def write_file(
     else:
         data = body.content
     written = await _run(service.write_file, _key(body.workspace_id, slug), body.path, data)
+    await record_activity(body.workspace_id, "updated", "app", slug, f"Edited {written.path}")
     return FileEntryResponse(path=written.path, size=written.size)
 
 
@@ -485,6 +513,7 @@ async def delete_file(
     service: AppProjectsService = Depends(get_app_projects_service),
 ) -> dict[str, bool]:
     await _run(service.delete_file, _key(workspace_id, slug), path)
+    await record_activity(workspace_id, "updated", "app", slug, f"Deleted {path}")
     return {"deleted": True}
 
 
@@ -506,6 +535,7 @@ async def save_project(
     )
     if commit is None:
         return SaveResponse(saved=False)
+    await record_activity(body.workspace_id, "updated", "app", slug, f"Saved: {commit.message}")
     return SaveResponse(saved=True, commit=CommitResponse(**asdict(commit)))
 
 
@@ -521,6 +551,7 @@ async def discard_draft(
     await authz.require("UpdateAppProject", user=current_user, workspace=body.workspace_id, id=slug)
     key = _key(body.workspace_id, slug)
     await _run(service.discard, key)
+    await record_activity(body.workspace_id, "updated", "app", slug, "Discarded the draft")
     return _project(await _run(service.get_project, key))
 
 
@@ -603,6 +634,7 @@ async def submit_project(
         author=_author(current_user),
         module=body.module,
     )
+    await record_activity(body.workspace_id, "updated", "app", slug, "Submitted for review")
     return SubmissionResponse(**asdict(submission))
 
 
