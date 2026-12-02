@@ -17,7 +17,9 @@ from naas_abi.apps.nexus.apps.api.app.services.workspace_activity.port import Ac
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import create_async_engine
 
-MIGRATION = Path(__file__).parents[5] / "migrations" / "0075_workspace_activity.sql"
+MIGRATIONS = Path(__file__).parents[5] / "migrations"
+MIGRATION = MIGRATIONS / "0075_workspace_activity.sql"
+LABEL_MIGRATION = MIGRATIONS / "0076_workspace_activity_label.sql"
 
 T0 = datetime(2026, 12, 2, 9, 0, 0, 500)
 
@@ -57,6 +59,16 @@ async def test_rows_page_newest_first_with_the_actors_name(nexus_db) -> None:
     assert [e.id for e in one] == ["e-01"]
 
 
+async def test_a_rows_label_is_kept(nexus_db) -> None:
+    store = SqlActivityStore(lambda: nexus_db.kw["bind"])
+    await store.append(entry(1, label="Write spec"))
+    await store.append(entry(2))
+    assert [(e.id, e.label) for e in await store.page("ws-1")] == [
+        ("e-02", ""),
+        ("e-01", "Write spec"),
+    ]
+
+
 async def test_latest_and_touch_move_one_change(nexus_db) -> None:
     store = SqlActivityStore(lambda: nexus_db.kw["bind"])
     await store.append(entry(1, resource_id="deck", action="updated"))
@@ -64,11 +76,12 @@ async def test_latest_and_touch_move_one_change(nexus_db) -> None:
     latest = await store.latest("ws-1", "task", "deck")
     assert latest is not None and latest.id == "e-02"
     later = T0 + timedelta(minutes=5)
-    await store.touch("e-01", summary="Saved", at=later)
+    await store.touch("e-01", summary="Saved", label="Board deck", at=later)
     moved = await store.latest("ws-1", "task", "deck")
-    assert moved is not None and (moved.id, moved.summary, moved.created_at) == (
+    assert moved is not None and (moved.id, moved.summary, moved.label, moved.created_at) == (
         "e-01",
         "Saved",
+        "Board deck",
         later,
     )
 
@@ -80,7 +93,22 @@ async def test_the_migration_runs_twice_and_makes_the_table_the_store_writes(tmp
         await conn.run_sync(lambda sync: UserModel.__table__.create(sync))
     for _ in range(2):
         await run_migration_statements(split_statements(MIGRATION.read_text()), "sqlite", engine)
+    async with engine.begin() as conn:  # a row recorded before the label
+        await conn.execute(
+            text(
+                "INSERT INTO workspace_activity (id, workspace_id, action, resource_type,"
+                " resource_id, created_at) VALUES ('e-01', 'ws-1', 'created', 'task', 't-1',"
+                " '2026-12-02 09:00:01')"
+            )
+        )
     store = SqlActivityStore(lambda: engine)
-    await store.append(entry(1))
-    assert [e.id for e in await store.page("ws-1")] == ["e-01"]
+    for _ in range(2):
+        await run_migration_statements(
+            split_statements(LABEL_MIGRATION.read_text()), "sqlite", engine
+        )
+    await store.append(entry(2, label="Write spec"))
+    assert [(e.id, e.label) for e in await store.page("ws-1")] == [
+        ("e-02", "Write spec"),
+        ("e-01", ""),
+    ]
     await engine.dispose()

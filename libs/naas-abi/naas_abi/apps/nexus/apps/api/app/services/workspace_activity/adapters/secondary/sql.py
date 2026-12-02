@@ -1,4 +1,4 @@
-"""The workspace's changes in Nexus's ``workspace_activity`` table (migration 0075)."""
+"""The workspace's changes in Nexus's ``workspace_activity`` table (migrations 0075, 0076)."""
 
 from __future__ import annotations
 
@@ -35,6 +35,7 @@ def _entry(row: Any) -> ActivityEntry:
         summary=row.summary or "",
         created_at=_naive(row.created_at),
         actor_name=getattr(row, "actor_name", None) or "",
+        label=row.resource_label or "",
     )
 
 
@@ -54,6 +55,7 @@ class SqlActivityStore(ActivityStorePort):
                     resource_type=entry.resource_type,
                     resource_id=entry.resource_id,
                     summary=entry.summary,
+                    resource_label=entry.label,
                     created_at=entry.created_at,
                 )
             )
@@ -75,10 +77,12 @@ class SqlActivityStore(ActivityStorePort):
             row = (await conn.execute(query)).first()
         return _entry(row) if row is not None else None
 
-    async def touch(self, entry_id: str, *, summary: str, at: datetime) -> None:
+    async def touch(self, entry_id: str, *, summary: str, label: str, at: datetime) -> None:
         async with self._engine().begin() as conn:
             await conn.execute(
-                update(_T).where(_T.c.id == entry_id).values(summary=summary, created_at=at)
+                update(_T)
+                .where(_T.c.id == entry_id)
+                .values(summary=summary, resource_label=label, created_at=at)
             )
 
     async def page(

@@ -55,6 +55,9 @@ class ActivityEntry:
     summary: str
     created_at: datetime  # naive UTC
     actor_name: str = ""
+    # What the resource is called (a task's title, a deck's): its id may be unreadable.
+    # Empty on changes recorded before it was kept, or when nothing names the resource.
+    label: str = ""
 
     @property
     def cursor(self) -> tuple[datetime, str]:
@@ -81,8 +84,9 @@ class ActivityStorePort(ABC):
         """The newest change of one resource."""
 
     @abstractmethod
-    async def touch(self, entry_id: str, *, summary: str, at: datetime) -> None:
-        """Move a change to ``at`` with a new summary (a burst of saves is one change)."""
+    async def touch(self, entry_id: str, *, summary: str, label: str, at: datetime) -> None:
+        """Move a change to ``at`` with a new summary and label (a burst of saves is one
+        change)."""
 
     @abstractmethod
     async def page(

@@ -29,6 +29,7 @@ MAX_LIMIT = 100
 # How many store pages one read scans for rows the reader may see.
 MAX_SCANS = 5
 SUMMARY_MAX = 500
+LABEL_MAX = 255
 
 
 def _now() -> datetime:
@@ -70,25 +71,37 @@ class WorkspaceActivityService:
         resource_id: str,
         summary: str = "",
         *,
+        label: str = "",
         actor_id: str | None = None,
     ) -> None:
-        """Keep one change. Never raises: a change that was made stays made."""
+        """Keep one change. Never raises: a change that was made stays made.
+
+        ``label`` names the resource (a task's title); a change that names none takes
+        the label of the resource's latest change, so a deletion still says what went."""
         try:
             if action not in ACTIONS or resource_type not in RESOURCE_TYPES:
                 raise InvalidActivityQuery(f"Unknown activity {action} on {resource_type}")
             if not workspace_id or not resource_id:
                 return
             summary = (summary or "").strip()[:SUMMARY_MAX]
+            label = (label or "").strip()[:LABEL_MAX]
             at = self._now()
+            last = (
+                await self._store.latest(workspace_id, resource_type, resource_id)
+                if action == "updated" or not label
+                else None
+            )
+            label = label or (last.label if last is not None else "")
             if action == "updated":
-                last = await self._store.latest(workspace_id, resource_type, resource_id)
                 if (
                     last is not None
                     and last.action == "updated"
                     and last.actor_id == actor_id
                     and at - last.created_at < COALESCE_WINDOW
                 ):
-                    await self._store.touch(last.id, summary=summary or last.summary, at=at)
+                    await self._store.touch(
+                        last.id, summary=summary or last.summary, label=label, at=at
+                    )
                     return
             await self._store.append(
                 ActivityEntry(
@@ -100,6 +113,7 @@ class WorkspaceActivityService:
                     resource_id=resource_id,
                     summary=summary,
                     created_at=at,
+                    label=label,
                 )
             )
         except Exception:  # noqa: BLE001 - recording must never break a write

@@ -368,3 +368,19 @@ def test_a_comment_is_a_change_of_its_task(client_for, workspace_activity):
         ("created", "Write spec"),
         ("updated", "Commented"),
     ]
+
+
+def test_every_change_of_a_task_is_labelled_with_its_title(client_for, workspace_activity):
+    client = client_for("admin")
+    task = client.post(f"/api/tasks?workspace_id={WS}", json={"title": "Write spec"}).json()
+    client.post(f"/api/tasks/{task['id']}/comments?workspace_id={WS}", json={"body": "Ok"})
+    client.patch(f"/api/tasks/{task['id']}?workspace_id={WS}", json={"title": "Final spec"})
+    client.delete(f"/api/tasks/{task['id']}?workspace_id={WS}")
+
+    assert [(e.action, e.label) for e in workspace_activity.entries] == [
+        ("created", "Write spec"),
+        # The comment and the rename, a moment apart: one change, the new title.
+        ("updated", "Final spec"),
+        # A deleted task's title is the one its last change knew.
+        ("deleted", "Final spec"),
+    ]

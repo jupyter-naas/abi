@@ -30,6 +30,11 @@ table.
   `paused`, `resumed`), `resource_type`, `resource_id`, `summary` and `created_at`, with
   indexes on `(workspace_id, created_at)` and `(workspace_id, resource_type, resource_id,
   created_at)`.
+  - `resource_label` (migration 0076) is the name a reader recognises: a task's title
+    where its id is a uuid, a deck's title where its id is a slug. A change that passes
+    none (`record_activity(..., label=...)`) takes the label of the resource's latest
+    change, so a deletion still names what went. Rows from before it read as `''`, and
+    the panel names those from the id.
   - Members read it, the audit log is for super admins. Its rows carry no address, agent
     or failure, and it can have a retention of its own.
   - Mixing the two would put workspace reads on the security log's table, and every

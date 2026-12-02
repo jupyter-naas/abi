@@ -402,7 +402,9 @@ async def create_graph(
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except GraphServiceUnavailableError as exc:
         raise HTTPException(status_code=500, detail=str(exc)) from exc
-    await record_activity(payload.workspace_id, "created", "graph", graph.uri, graph.label)
+    await record_activity(
+        payload.workspace_id, "created", "graph", graph.uri, graph.label, label=graph.label
+    )
     return GraphInfo(
         id=graph.id,
         uri=graph.uri,

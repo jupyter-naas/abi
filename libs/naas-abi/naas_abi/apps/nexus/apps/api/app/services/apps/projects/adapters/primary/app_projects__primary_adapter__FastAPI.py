@@ -386,7 +386,14 @@ async def create_project(
         description=body.description,
         icon_emoji=body.icon_emoji or "✨",
     )
-    await record_activity(body.workspace_id, "created", "app", info.meta.slug, info.meta.title)
+    await record_activity(
+        body.workspace_id,
+        "created",
+        "app",
+        info.meta.slug,
+        info.meta.title,
+        label=info.meta.title,
+    )
     return _project(info)
 
 
@@ -407,7 +414,12 @@ async def import_module_app(
         title=body.title,
     )
     await record_activity(
-        body.workspace_id, "created", "app", info.meta.slug, f"Copied from {body.app_id}"
+        body.workspace_id,
+        "created",
+        "app",
+        info.meta.slug,
+        f"Copied from {body.app_id}",
+        label=info.meta.title,
     )
     return _project(info)
 

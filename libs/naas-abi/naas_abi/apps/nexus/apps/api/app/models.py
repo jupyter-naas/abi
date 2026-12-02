@@ -1316,4 +1316,7 @@ class WorkspaceActivityModel(Base):
     resource_type = Column(String(32), nullable=False)
     resource_id = Column(String(1024), nullable=False)
     summary = Column(String(500), nullable=False, default="")
+    # What the resource is called when the change was made (migration 0076): a task's
+    # id is a uuid, its title is what a reader recognises.
+    resource_label = Column(String(255), nullable=False, default="", server_default="")
     created_at = Column(DateTime(timezone=False), nullable=False, default=_utcnow)
