@@ -34,9 +34,9 @@ class InMemoryActivityStore(ActivityStorePort):
                 return entry
         return None
 
-    async def touch(self, entry_id: str, *, summary: str, at: datetime) -> None:
+    async def touch(self, entry_id: str, *, summary: str, label: str, at: datetime) -> None:
         self.entries = [
-            replace(e, summary=summary, created_at=at) if e.id == entry_id else e
+            replace(e, summary=summary, label=label, created_at=at) if e.id == entry_id else e
             for e in self.entries
         ]
 

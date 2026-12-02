@@ -19,6 +19,7 @@ import '@/app/settings/system/data/data.css';
 import {
   activityHref,
   activityScopeForRoute,
+  activitySummary,
   createActivityApi,
   describeActivity,
   resourceLabel,
@@ -135,6 +136,7 @@ export function ActivityPanel({
         <Tabs<ActivityFilter>
           label="Activity scope"
           variant="segmented"
+          fill
           value={filter}
           onChange={setChosen}
           items={[
@@ -178,10 +180,16 @@ export function ActivityPanel({
   );
 }
 
+/**
+ * One change: "<actor> <did> <resource>" as one run of text that wraps like a sentence, then
+ * what it did, when it says more than the name, and when. A deleted resource is not a link.
+ */
 function ActivityRow({ workspaceId, entry }: { workspaceId: string; entry: ActivityEntry }) {
   const actor = entry.actor || entry.actor_id || 'Someone';
-  const href = activityHref(workspaceId, entry);
+  const deleted = entry.action === 'deleted';
+  const href = deleted ? null : activityHref(workspaceId, entry);
   const label = resourceLabel(entry);
+  const summary = activitySummary(entry);
   return (
     <HistoryItem
       actor={actor}
@@ -189,17 +197,23 @@ function ActivityRow({ workspaceId, entry }: { workspaceId: string; entry: Activ
         <>
           <strong>{actor}</strong> {describeActivity(entry)}{' '}
           {href ? (
-            <Link href={href} className="data-link" title={entry.resource_id}>
+            <Link href={href} className="font-medium text-primary hover:underline" title={entry.resource_id}>
               {label}
             </Link>
           ) : (
-            <span title={entry.resource_id}>{label}</span>
+            <span
+              className={deleted ? 'text-muted-foreground line-through' : 'font-medium'}
+              title={entry.resource_id}
+              data-deleted={deleted ? 'true' : undefined}
+            >
+              {label}
+            </span>
           )}
         </>
       }
       meta={
         <>
-          {entry.summary ? <span className="truncate">{entry.summary} ·</span> : null} <RelativeTime iso={entry.at} />
+          {summary ? <span className="truncate">{summary} ·</span> : null} <RelativeTime iso={entry.at} />
         </>
       }
     />

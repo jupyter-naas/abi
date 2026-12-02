@@ -67,6 +67,19 @@ async def test_only_the_workspaces_members_read_its_activity(world, user, worksp
     assert response.status_code == 403
 
 
+async def test_a_change_reads_with_its_resources_label(world) -> None:
+    _, service = world
+    await service.record(
+        "ws-1", "created", "task", "t-1", "Write spec", label="Write spec", actor_id="member"
+    )
+    await service.record("ws-1", "created", "task", "t-2", "Older", actor_id="member")
+    entries = (await read(service, "member")).json()["entries"]
+    assert [(e["resource_id"], e["resource_label"]) for e in entries] == [
+        ("t-2", ""),
+        ("t-1", "Write spec"),
+    ]
+
+
 async def test_a_member_does_not_see_a_change_on_a_graph_they_cannot_read(world) -> None:
     _, service = world
     await service.record("ws-1", "updated", "graph", OURS, "Added 3 triples", actor_id="owner")

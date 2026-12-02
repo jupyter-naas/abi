@@ -459,7 +459,7 @@ async def create_task(
         task = await service.create_task(workspace_id, fields, user_id=current_user.id)
     except (TasksNotFoundError, TasksValidationError) as exc:
         raise _http_error(exc) from exc
-    await record_activity(workspace_id, "created", "task", task.id, task.title)
+    await record_activity(workspace_id, "created", "task", task.id, task.title, label=task.title)
     return _task_out(task)
 
 
@@ -476,7 +476,9 @@ async def update_task(
         task = await service.update_task(workspace_id, task_id, changes, user_id=current_user.id)
     except (TasksNotFoundError, TasksValidationError) as exc:
         raise _http_error(exc) from exc
-    await record_activity(workspace_id, "updated", "task", task.id, _changed(changes, task.title))
+    await record_activity(
+        workspace_id, "updated", "task", task.id, _changed(changes, task.title), label=task.title
+    )
     return _task_out(task)
 
 
@@ -491,7 +493,9 @@ async def archive_task(
         task = await service.set_archived(workspace_id, task_id, True, user_id=current_user.id)
     except TasksNotFoundError as exc:
         raise _http_error(exc) from exc
-    await record_activity(workspace_id, "updated", "task", task.id, f"Archived {task.title}")
+    await record_activity(
+        workspace_id, "updated", "task", task.id, f"Archived {task.title}", label=task.title
+    )
     return _task_out(task)
 
 
@@ -506,7 +510,9 @@ async def restore_task(
         task = await service.set_archived(workspace_id, task_id, False, user_id=current_user.id)
     except TasksNotFoundError as exc:
         raise _http_error(exc) from exc
-    await record_activity(workspace_id, "updated", "task", task.id, f"Restored {task.title}")
+    await record_activity(
+        workspace_id, "updated", "task", task.id, f"Restored {task.title}", label=task.title
+    )
     return _task_out(task)
 
 

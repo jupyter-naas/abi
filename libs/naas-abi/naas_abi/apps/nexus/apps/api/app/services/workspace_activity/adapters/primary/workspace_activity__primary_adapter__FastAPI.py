@@ -43,6 +43,8 @@ class ActivityEntryOut(BaseModel):
     action: str
     resource_type: str
     resource_id: str
+    # What the resource is called; empty on changes recorded before it was kept.
+    resource_label: str
     summary: str
 
 
@@ -60,6 +62,7 @@ def _out(entry: ActivityEntry) -> ActivityEntryOut:
         action=entry.action,
         resource_type=entry.resource_type,
         resource_id=entry.resource_id,
+        resource_label=entry.label,
         summary=entry.summary,
     )
 

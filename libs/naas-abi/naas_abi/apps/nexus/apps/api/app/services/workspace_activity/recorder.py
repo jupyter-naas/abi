@@ -1,5 +1,6 @@
 """What a service calls after a write: ``await record_activity(workspace, action,
-resource_type, resource_id, summary)``. The actor is the call's (``call_subject``),
+resource_type, resource_id, summary, label=title)``; ``label`` names the resource
+when its id does not (a task's uuid). The actor is the call's (``call_subject``),
 never a request field. Never raises: a failure is logged, the write stands.
 
 ``recorded(result, ...)`` records and hands ``result`` back, for a route that
@@ -59,6 +60,7 @@ async def record_activity(
     resource_id: str | None,
     summary: str = "",
     *,
+    label: str = "",
     actor_id: str | None = None,
 ) -> None:
     if not workspace_id or not resource_id:
@@ -68,7 +70,9 @@ async def record_activity(
         actor = actor_id if actor_id is not None else call_subject()
     except Exception:  # noqa: BLE001 - recording must never break a write
         return
-    await service.record(workspace_id, action, resource_type, resource_id, summary, actor_id=actor)
+    await service.record(
+        workspace_id, action, resource_type, resource_id, summary, label=label, actor_id=actor
+    )
 
 
 async def recorded(
@@ -78,8 +82,10 @@ async def recorded(
     resource_type: str,
     resource_id: str | None,
     summary: str = "",
+    *,
+    label: str = "",
 ) -> _T:
-    await record_activity(workspace_id, action, resource_type, resource_id, summary)
+    await record_activity(workspace_id, action, resource_type, resource_id, summary, label=label)
     return result
 
 

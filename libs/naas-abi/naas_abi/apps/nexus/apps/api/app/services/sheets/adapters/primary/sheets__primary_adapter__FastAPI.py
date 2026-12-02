@@ -1574,7 +1574,7 @@ async def create_project(
     except Exception:
         logger.exception("sheets runtime ensure failed for %s", slug)
 
-    await record_activity(body.workspace_id, "created", _KIND, slug, body.title)
+    await record_activity(body.workspace_id, "created", _KIND, slug, body.title, label=body.title)
     return project
 
 
@@ -1703,6 +1703,7 @@ async def update_project(
             _KIND,
             slug,
             settings_summary(title=body.title, archived=body.archived),
+            label=body.title or "",
         )
     except RepoNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc

@@ -84,6 +84,31 @@ async def test_saves_in_a_burst_are_one_change_and_others_are_not() -> None:
     assert len(store.entries) == 4
 
 
+async def test_a_change_keeps_its_resources_label_and_later_changes_inherit_it() -> None:
+    store = InMemoryActivityStore()
+    clock = Clock()
+    svc = service(store, clock=clock)
+    await svc.record("ws-1", "created", "task", "t-1", "Write spec", label="Write spec")
+    await svc.record("ws-1", "updated", "task", "t-1", "Commented", actor_id="a")
+    # A burst renames the resource: the one change carries the new label.
+    await svc.record("ws-1", "updated", "task", "t-1", "Renamed", label="Final spec", actor_id="a")
+    await svc.record("ws-1", "deleted", "task", "t-1")
+    # A change recorded before labels were stored has none to hand down.
+    await svc.record("ws-1", "deleted", "task", "t-old")
+    assert [(e.action, e.resource_id, e.label) for e in store.entries] == [
+        ("created", "t-1", "Write spec"),
+        ("updated", "t-1", "Final spec"),
+        ("deleted", "t-1", "Final spec"),
+        ("deleted", "t-old", ""),
+    ]
+
+
+async def test_a_label_is_trimmed_and_bounded() -> None:
+    store = InMemoryActivityStore()
+    await service(store).record("ws-1", "created", "task", "t-1", label=f"  {'x' * 600}  ")
+    assert store.entries[0].label == "x" * 255
+
+
 class Broken(InMemoryActivityStore):
     async def append(self, entry) -> None:
         raise RuntimeError("database down")

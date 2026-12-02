@@ -39,10 +39,14 @@ describe('TopNav', () => {
     await mounted.click(activity);
     expect(useWorkspaceStore.getState().activityPanelOpen).toBe(true);
     expect(activity?.getAttribute('aria-pressed')).toBe('true');
+    // On reads as on: a background, not only a darker icon.
+    expect(activity?.className).toContain('bg-muted');
     // The Abi pane stays as it was.
     expect(useWorkspaceStore.getState().contextPanelOpen).toBe(false);
 
     await mounted.click(activity);
     expect(useWorkspaceStore.getState().activityPanelOpen).toBe(false);
+    expect(activity?.getAttribute('aria-pressed')).toBe('false');
+    expect(activity?.className.split(' ')).not.toContain('bg-muted');
   });
 });

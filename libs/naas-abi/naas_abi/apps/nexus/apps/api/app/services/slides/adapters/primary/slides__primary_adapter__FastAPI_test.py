@@ -1346,3 +1346,5 @@ def test_a_decks_changes_are_the_workspaces_activity(monkeypatch, workspace_acti
         ("ws-test", "created", "slides", "board-deck", "Board deck"),
         ("ws-test", "updated", "slides", "board-deck", "Archived"),
     ]
+    # Each change names the deck by its title, not its slug.
+    assert [e.label for e in workspace_activity.entries] == ["Board deck", "Board deck"]
