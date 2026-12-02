@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useParams, usePathname, useRouter } from 'next/navigation';
-import { ChevronRight, FolderTree } from 'lucide-react';
+import { ChevronRight, FolderTree, Search } from 'lucide-react';
 import { pushOfficeCreate, useOfficeCreateStore } from '@/components/office/office-create-state';
 import type { OfficeCreateKind } from '@/components/office/office-create';
 import type { OfficeKind } from '@/components/office/office-kinds';
@@ -13,8 +13,8 @@ import '@/app/workspace/[workspaceId]/chat/components/chat-components.css';
 import { CollapsibleSection } from './collapsible-section';
 import { SidebarNewItem, type SidebarNewItemMenuOption } from './sidebar-new-item';
 import { SidebarToolbar, SidebarToolbarButton } from './sidebar-toolbar';
-import { buildOfficeTree, initialExpandedItems, type OfficeProjectTree } from './office-tree';
-import { OfficeTreeView, type OfficeTreeViewProps } from './office-tree-view';
+import { buildOfficeTree, filterOfficeItems, initialExpandedItems, type OfficeProjectTree } from './office-tree';
+import { OfficeAllRow, OfficeTreeView, type OfficeTreeViewProps } from './office-tree-view';
 import { getWorkspacePath } from './utils';
 
 /** The selection and view fields every office store carries. */
@@ -270,6 +270,10 @@ export function OfficeSection<V extends string>({
       }),
     [kind, archived, workspaceId, openSlug, openIsArchived, selectedTitle, trees],
   );
+  // The search under "All slides": the decks (and archived ones) whose title holds it.
+  const [search, setSearch] = useState('');
+  const shownItems = useMemo(() => filterOfficeItems(items, search), [items, search]);
+  const shownArchived = useMemo(() => filterOfficeItems(archivedItems, search), [archivedItems, search]);
 
   const patchProject = useCallback(
     async (slug: string, patch: { title?: string; archived?: boolean }) => {
@@ -347,8 +351,38 @@ export function OfficeSection<V extends string>({
       collapsed={collapsed}
       detailOnly={detailOnly}
     >
+      {/* New first, then "All slides", in either view; the view buttons under them. */}
+      {/* New, All and the view buttons on one left edge: the home row's (8px). */}
+      <div className="shell-sidebar-home-gutter">
+        <SidebarNewItem
+          label={config.newItem.label}
+          title={config.newItem.title}
+          onClick={() => createItem(catalog.defaultTemplateId(templates))}
+          disabled={creating}
+          menuLabel="Choose a template"
+          menuOptions={templateOptions}
+          menuOpen={templateMenuOpen}
+          onMenuOpenChange={setTemplateMenuOpen}
+        />
+      </div>
+      {actionError ? <p className="px-2 pb-1 text-xs text-red-600">{actionError}</p> : null}
+      <OfficeAllRow kind={kind} rootHref={base} currentPath={pathname} />
+      {/* Under "All slides", as under the other panels' Dashboard: the search and the view
+          buttons 8px apart, 4px above, 8px below. */}
+      <div className="shell-sidebar-home-gutter space-y-2 pb-2 pt-1">
+      <label className="relative block">
+        <Search size={13} className="absolute left-2 top-2.5 text-muted-foreground" aria-hidden="true" />
+        <input
+          aria-label={`Search ${config.label.toLowerCase()}`}
+          placeholder={`Search ${config.label.toLowerCase()}…`}
+          value={search}
+          onChange={(event) => setSearch(event.target.value)}
+          data-testid={`${prefix}-sidebar-search`}
+          className="w-full rounded-md border bg-background py-2 pl-7 pr-2 text-xs"
+        />
+      </label>
       <div data-testid={`${prefix}-sidebar-views`}>
-        <SidebarToolbar>
+        <SidebarToolbar className="px-0 pb-0">
           {[
             { ...views.tree, icon: <FolderTree size={14} /> },
             views.detail,
@@ -365,6 +399,7 @@ export function OfficeSection<V extends string>({
           ))}
         </SidebarToolbar>
       </div>
+      </div>
 
       {sidebarView === views.detail.id ? (
         detail ?? (
@@ -374,24 +409,12 @@ export function OfficeSection<V extends string>({
         )
       ) : (
         <>
-          <SidebarNewItem
-            label={config.newItem.label}
-            title={config.newItem.title}
-            onClick={() => createItem(catalog.defaultTemplateId(templates))}
-            disabled={creating}
-            menuLabel="Choose a template"
-            menuOptions={templateOptions}
-            menuOpen={templateMenuOpen}
-            onMenuOpenChange={setTemplateMenuOpen}
-          />
-
-          {actionError ? <p className="px-2 pb-1 text-xs text-red-600">{actionError}</p> : null}
-
           <OfficeTreeView
             {...treeProps}
-            items={items}
-            rootExpanded={rootExpanded}
+            items={shownItems}
+            rootExpanded={rootExpanded || search.trim() !== ''}
             onToggleRoot={() => setRootExpanded((open) => !open)}
+            hideAllRow
             onArchive={(slug) => void patchProject(slug, { archived: true })}
           />
 
@@ -412,7 +435,7 @@ export function OfficeSection<V extends string>({
               {showArchived ? (
                 <OfficeTreeView
                   {...treeProps}
-                  items={archivedItems}
+                  items={shownArchived}
                   rootExpanded
                   onToggleRoot={() => {}}
                   hideRoot
