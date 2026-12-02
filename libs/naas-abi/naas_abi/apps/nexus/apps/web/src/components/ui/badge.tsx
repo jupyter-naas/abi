@@ -30,3 +30,26 @@ export function Badge({
 }: HTMLAttributes<HTMLSpanElement> & VariantProps<typeof badgeVariants>) {
   return <span className={cn(badgeVariants({ variant, mono }), className)} {...props} />;
 }
+
+/**
+ * A mark on the corner of an icon button: a count ("3", "99+"), or a dot when there is
+ * none to show. Decorative: the button's accessible name says what it means. The button
+ * must be `relative`.
+ */
+export function CountBadge({ count, className }: { count?: string | null; className?: string }) {
+  return (
+    <span
+      aria-hidden="true"
+      data-count-badge=""
+      className={cn(
+        'pointer-events-none absolute flex items-center justify-center rounded-full bg-destructive ring-2 ring-background',
+        count
+          ? '-right-1 -top-1 h-4 min-w-4 px-1 text-[10px] font-semibold leading-none text-destructive-foreground'
+          : 'right-0.5 top-0.5 h-2 w-2',
+        className
+      )}
+    >
+      {count || null}
+    </span>
+  );
+}

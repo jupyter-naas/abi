@@ -8,6 +8,7 @@ import { cn } from '@/lib/utils';
 import { useWorkspaceStore } from '@/stores/workspace';
 import { useIsMobile } from '@/hooks/use-is-mobile';
 import { TOPNAV_HEIGHT } from '@/lib/shell-columns';
+import { NotificationBell } from '@/components/notifications/notification-bell';
 import { QuickOpen } from './quick-open';
 import { useTopNavContent } from './topnav-content';
 import { SECTION_HOME_HREF, SECTION_LABELS } from './sidebar/section-labels';
@@ -128,6 +129,8 @@ export function TopNav() {
 
         <div className="relative z-10 ml-auto flex items-center gap-1 pr-4">
           {actions}
+
+          {mounted && <NotificationBell placement="desktop" />}
 
           <button
             type="button"

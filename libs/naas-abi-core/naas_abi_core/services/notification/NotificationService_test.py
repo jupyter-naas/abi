@@ -647,6 +647,41 @@ def test_the_title_with_a_line_break_goes_by_email(tmp_path, clock, live):
     assert email_message(raw)["Subject"] == "Line one line two"
 
 
+def test_a_user_of_the_nexus_login_named_by_its_nexus_id_gets_the_email(
+    tmp_path, clock
+):
+    """Calls name a user of the old Nexus login, not linked yet, by its Nexus id:
+    the inbox is kept under that id, and the email still finds the user's address."""
+    from naas_abi_core.engine.call_context import as_service_account
+    from naas_abi_core.services.iam.adapters.secondary.IAMStoreMemory import (
+        IAMStoreMemory,
+    )
+    from naas_abi_core.services.iam.IAMService import (
+        LEGACY_NEXUS_ISSUER,
+        IAMService,
+    )
+
+    iam = IAMService(IAMStoreMemory())
+    iam.bootstrap()
+    with as_service_account("engine"):
+        iam.ensure_user(LEGACY_NEXUS_ISSUER, "user-1", email="ana@example.com")
+    directory = tmp_path / "email"
+    service = NotificationService(
+        NotificationMemoryStore(),
+        email=EngineEmailSender(
+            EmailService(FilesystemAdapter(directory=str(directory))), iam
+        ),
+        gate=OpenGate(),
+        clock=clock,
+    )
+    notify(service, recipients=("user-1",))
+    clock.advance(minutes=16)
+    with as_service_account("engine"):
+        assert service.send_due_emails() == 1
+    [raw] = emails(directory)
+    assert email_message(raw)["To"] == "ana@example.com"
+
+
 def test_a_device_removed_during_a_push_stays_removed(service, push):
     add_device(service)
 

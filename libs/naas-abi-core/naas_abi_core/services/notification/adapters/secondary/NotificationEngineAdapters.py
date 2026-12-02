@@ -66,11 +66,22 @@ class EngineEmailSender:
     def __init__(self, email: Any, iam: Any) -> None:
         self._email, self._iam = email, iam
 
+    def _principal(self, recipient: str) -> Any:
+        """The stored user an inbox belongs to. The recipient is the id calls name the
+        user by (``call_subject``): its principal id, or, for a user of the old Nexus
+        login not yet linked, its Nexus id, which only ``resolve_user`` knows."""
+        resolve = getattr(self._iam, "resolve_user", None)
+        if callable(resolve):
+            found = resolve(recipient)
+            if found is not None:
+                return found
+        return self._iam.get_principal(recipient)
+
     def send(self, recipient: str, subject: str, text: str) -> bool:
         try:
-            principal = self._iam.get_principal(recipient)
+            principal = self._principal(recipient)
         except Exception as exc:  # noqa: BLE001 - a missing user has no address
-            logger.debug(f"notification: no principal {recipient!r}: {exc}")
+            logger.warning(f"notification: no user {recipient!r} to mail: {exc}")
             return False
         address = getattr(principal, "email", None)
         if getattr(principal, "kind", "user") != "user" or not address:

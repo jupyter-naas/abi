@@ -193,6 +193,7 @@ export const FEATURE_DESCRIPTIONS: Record<string, string> = {
   files: 'The workspace’s own files (Workspace Files), and My Files.',
   graph: 'The knowledge graph: its views and graph explorer.',
   maps: 'Maps, their feeds and layers.',
+  notifications: 'Each person’s inbox, bell and web push; offered by the platform only.',
   marketplace: 'The modules people browse and add.',
   ontology: 'The ontologies and their entities.',
   orchestrations: 'The jobs and workflows of the modules: their schedules, runs and failures.',
