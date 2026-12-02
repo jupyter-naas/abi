@@ -7110,6 +7110,28 @@ async def test_archiving_a_parent_archives_its_landed_subtasks_in_done_with_it_a
     assert await family_board.tasks() == []
 
 
+async def test_a_repeated_add_by_key_gets_its_subtask_once_the_parent_is_archived(
+    family_board, rules
+):
+    """The first add's answer was lost, and the family was archived since: the repeat gets the subtask it made."""
+    parent = await family_board.create(1, "Big job")
+    added = await family_board.add_subtask(
+        parent.id, "Late one", idempotency_key="proposal:o1:7"
+    )
+    await family_board.move(added.id, "done")
+    rules.set(added.id, "landed")
+    await family_board.move(parent.id, "done")
+    archived = await family_board.archive_with_subtasks(parent.id)
+    assert [t.id for t in archived.with_it] == [added.id]
+
+    again = await family_board.add_subtask(
+        parent.id, "Late one", idempotency_key="proposal:o1:7"
+    )
+
+    assert again.id == added.id
+    assert [t.id for t in await family_board.subtasks(parent.id)] == [added.id]
+
+
 async def test_a_subtask_that_is_not_in_done_or_has_not_landed_stays_with_the_reason(
     family_board, rules
 ):

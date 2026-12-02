@@ -434,6 +434,37 @@ async def test_subtask_adds_it_under_a_task_of_the_project(desk):
     assert (await desk.chat())[-1] == (EntryKind.PROPOSAL, said, settled.task_id)
 
 
+async def test_a_subtask_whose_settle_was_lost_settles_on_a_repeat_once_its_parent_is_archived(
+    desk,
+):
+    proposal = await desk.propose()
+    store = desk.proposals._store
+    desk.proposals._store = Failing(store, "settle", RuntimeError("no answer"))
+    with pytest.raises(RuntimeError):
+        await desk.proposals.subtask(WEB_PLACE, proposal.id, desk.other, "Part of it.")
+    (added,) = [t for t, made in desk.tasks.tasks.items() if made.parent_id]
+    desk.tasks.archive(desk.other)
+    desk.proposals._store = store
+
+    settled = await desk.proposals.subtask(
+        WEB_PLACE, proposal.id, desk.other, "Part of it."
+    )
+
+    assert (settled.state, settled.task_id) == (Settled.SUBTASK, added)
+    assert [t for t, made in desk.tasks.tasks.items() if made.parent_id] == [added]
+
+
+async def test_a_first_subtask_under_an_archived_task_is_refused(desk):
+    proposal = await desk.propose()
+
+    with pytest.raises(ProposalRefused, match="gone or archived"):
+        await desk.proposals.subtask(
+            WEB_PLACE, proposal.id, desk.archived, "Part of it."
+        )
+
+    assert (await desk.store.get(proposal.id)).state is Settled.OPEN
+
+
 async def test_drop_notes_the_origin_with_the_reason(desk):
     proposal = await desk.propose()
     before = len(desk.tasks.tasks)

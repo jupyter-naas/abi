@@ -238,7 +238,9 @@ class Proposals:
         )
 
         async def act(proposal: Proposal) -> tuple[int | None, str]:
-            await self._in_project(proposal, parent)
+            # A repeat, after the settle of the first add was lost, finds its subtask also once the parent is
+            # archived: the port refuses a parent gone or archived only when the proposal made no subtask yet.
+            await self._in_project(proposal, parent, archived_ok=True)
             added = await self._tasks.subtask(
                 proposal,
                 parent,
@@ -278,9 +280,14 @@ class Proposals:
         await self._tell(settled, tail, AUTHOR)
         return settled
 
-    async def _in_project(self, proposal: Proposal, task_id: int) -> None:
+    async def _in_project(
+        self, proposal: Proposal, task_id: int, archived_ok: bool = False
+    ) -> None:
+        """`archived_ok`: a task gone or archived is left to the port to refuse."""
         project = await self._tasks.project_of(task_id)
         if project is None:
+            if archived_ok:
+                return
             raise ProposalRefused(
                 f"#{task_id} is gone or archived: name a task on the board."
             )

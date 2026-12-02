@@ -227,7 +227,11 @@ document holds an indexed `organisation`. Numbered ids count per organisation an
   `coordinator:<coordinator>:<key>` for the coordinator's create, whose coordinator key names its project, workspace or
   organisation): settling the same proposal twice makes one task (or one subtask). The key is looked up first: a
   repeat gets the task where it is now, takes no slot of the cap, logs nothing and wakes no one, and a key that made a
-  task of another project (or a subtask of another task) is refused. A repeat never deletes a task.
+  task of another project (or a subtask of another task) is refused. A repeat never deletes a task. A repeat of a
+  subtask from a proposal gets its subtask also once the parent is archived. Known limit: two `new --key k` at the
+  same time both miss the key, and both take a slot of the cap. The board makes one task and gives it to both, but
+  the second also logs "Created" and wakes the project coordinator again. The slot comes back when the cap's window
+  goes by.
 - **Escalation** (project → workspace → organisation) is ordered writes, safe to repeat: the log entry, then each
   moved wait, then the wake.
 - **Threads** are read in two reads (the open ones, then the ended ones it lists).
@@ -266,7 +270,13 @@ own wait is placed by `coordinator_of`: its project, its workspace, or none for 
 - One `MasterAgent` per organisation writes its `master_sessions` (no CAS on them).
 - The process that approves a request runs it and holds it (`running_until`, `RUN_LEASE`, renewed every quarter of
   it). A start (`Master.adopt`) and the expiry loop stop only an approved request whose hold went past: one that
-  another process still runs goes on there.
+  another process still runs goes on there. When the process that ran it lost its hold meanwhile (another process
+  stopped it, or a renewal was written without an answer), it reads the request again and saves what the request did
+  over the STOPPED: the action ran once, and its outcome is kept.
+- **Clocks.** A hold (`running_until`) is written by one process and compared with the clock of another. The clocks
+  of the processes must be synchronized (NTP), with a skew much smaller than `RUN_LEASE` (2 minutes): with a skew
+  larger than that, another process stops a request that still runs. The other leases (the sweep of stage changes
+  that are not real, the sweeps of requests and files) have the same rule.
 - A Master's git read runs with `--no-ext-diff --no-textconv`, `--no-show-signature` (log, show, reflog) and
   `--ignore-submodules=all` (status, diff, log, show), and with `-c log.diffMerges=separate` (`READ_CONFIG`): the
   repository's config chooses no program, no signature check and no submodule walk.

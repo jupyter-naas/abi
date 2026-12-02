@@ -1,6 +1,6 @@
 """Generic tests every ProposalTasks adapter must pass. Provide a `tasks` fixture and a `board` fixture: a harness with
-`add(project_id, archived=False, stage="in_progress") -> int` (a top-level task), `notes(task_id) -> [(author, body)]`
-and `made(task_id) -> {title, description, stage, from_task_id, parent_id}`. Projects 1 and 2 exist; project 1's
+`add(project_id, archived=False, stage="in_progress") -> int` (a top-level task), `archive(task_id)` (the task and its
+subtasks leave the board), `notes(task_id) -> [(author, body)]` and `made(task_id) -> {title, description, stage, from_task_id, parent_id}`. Projects 1 and 2 exist; project 1's
 workflow for new tasks has an Incoming column labelled Incoming."""
 
 import dataclasses
@@ -136,3 +136,21 @@ class ProposalTasksContract:
 
         assert again == first
         assert await board.notes(first) == [("coordinator", "Part of this job.")]
+
+    async def test_a_subtask_from_the_same_proposal_again_is_found_once_its_parent_is_archived(
+        self, tasks, board
+    ):
+        origin, parent = await board.add(1), await board.add(1)
+        first = await tasks.subtask(proposal(origin), parent, "Part of this job.")
+        await board.archive(parent)
+
+        again = await tasks.subtask(proposal(origin), parent, "Part of this job.")
+
+        assert again == first
+        assert await board.notes(first) == [("coordinator", "Part of this job.")]
+
+    async def test_a_first_subtask_of_an_archived_parent_is_refused(self, tasks, board):
+        parent = await board.add(1, archived=True)
+
+        with pytest.raises(ProposalRefused):
+            await tasks.subtask(proposal(await board.add(1)), parent, "x")

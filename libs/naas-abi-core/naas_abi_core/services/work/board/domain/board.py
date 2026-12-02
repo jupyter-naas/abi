@@ -3198,8 +3198,8 @@ class TaskBoard:
         `who` adds it in your place, as the parent's note names it ("The project coordinator"): its add resets none
         of the parent's counts and counts as no send-back, and a parent in a column that splits (Scoping) refuses it, as
         it does an agent's. It is yours, `owner_id`, else its parent owner's: one an agent or a coordinator adds is.
-        `idempotency_key` names the work that adds it (`proposal:<id>`): a repeat gets the subtask the first add made,
-        and changes nothing."""
+        `idempotency_key` names the work that adds it (`proposal:<organisation>:<id>`): a repeat gets the subtask the first
+        add made, and changes nothing, also once the parent is archived."""
         return (
             await self._add_subtask(
                 parent_id,
@@ -3256,12 +3256,13 @@ class TaskBoard:
             idempotency_key is not None
             and (made := await self._tasks.with_key(idempotency_key)) is not None
         ):
-            # Added already: whatever became of the parent since (a column that refuses adds), nothing changes.
+            # Added already: whatever became of the parent since (a column that refuses adds, or archived), nothing
+            # changes.
             if made.parent_id != parent_id:
                 raise InvalidTask(
                     f"That key added #{made.id}, a subtask of another task."
                 )
-            parent = await self._on_board(parent_id)
+            parent = await self.task(parent_id)
             return AddedSubtask(made, parent, parent)
         # Asking the project's sandbox takes a round-trip: never with the board locked.
         await self._check_can_split(await self._on_board(parent_id))

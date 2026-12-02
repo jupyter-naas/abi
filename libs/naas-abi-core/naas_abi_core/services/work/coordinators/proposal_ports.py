@@ -62,13 +62,14 @@ class ProposalTasks(Protocol):
     async def file(self, proposal: Proposal, author: str, note: str) -> tuple[int, str]:
         """A task of its own in the project's Incoming, from its origin as an agent's `task.new` makes it, with
         `note` on it signed `author`: its id and the column's label. It carries the proposal's idempotency key
-        (`proposal:<id>`): filing the same proposal again gets the task the first filing made, and no second note
+        (`proposal:<organisation>:<id>`): filing the same proposal again gets the task the first filing made, and no second note
         that is the same."""
         ...
 
     async def subtask(self, proposal: Proposal, parent_id: int, note: str) -> int:
         """A subtask of `parent_id` as late subtasks are added, the parent's note naming the project coordinator,
-        with `note` on it: its id."""
+        with `note` on it: its id. It carries the proposal's idempotency key: adding the same proposal again gets the
+        subtask the first add made, also once the parent is archived. A parent gone or archived is refused otherwise."""
         ...
 
     async def note(self, task_id: int, author: str, body: str) -> None:

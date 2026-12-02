@@ -71,6 +71,17 @@ class Harness:
             )
         return task.id
 
+    async def archive(self, task_id):
+        family = [await self._board.task(task_id), *await self._board.subtasks(task_id)]
+        await self._board._tasks.save_many(
+            [
+                dataclasses.replace(
+                    task, stage="done", archived_at=T0, archived_by="you"
+                )
+                for task in family
+            ]
+        )
+
     async def notes(self, task_id):
         return [(n.author, n.body) for n in await self._board.notes(task_id)]
 

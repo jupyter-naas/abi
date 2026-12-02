@@ -40,6 +40,12 @@ class InMemoryProposalTasks:
         )
         return task_id
 
+    def archive(self, task_id: int) -> None:
+        """The task and its subtasks leave the board."""
+        for made_id, made in self.tasks.items():
+            if made_id == task_id or made.parent_id == task_id:
+                made.archived = True
+
     async def project_of(self, task_id: int) -> int | None:
         task = self.tasks.get(task_id)
         return task.project_id if task is not None and not task.archived else None
@@ -68,9 +74,9 @@ class InMemoryProposalTasks:
 
     async def subtask(self, proposal: Proposal, parent_id: int, note: str) -> int:
         self._check()
-        if await self.project_of(parent_id) is None:
-            raise ProposalRefused(f"Task {parent_id} is gone or archived.")
         made = self._subtasks.get(proposal.id)
+        if made is None and await self.project_of(parent_id) is None:
+            raise ProposalRefused(f"Task {parent_id} is gone or archived.")
         if made is not None:
             if ("coordinator", note) not in self.tasks[made].notes:
                 self.tasks[made].notes.append(("coordinator", note))

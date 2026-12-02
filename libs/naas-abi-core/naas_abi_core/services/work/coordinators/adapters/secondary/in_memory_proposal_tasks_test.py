@@ -17,6 +17,9 @@ class Harness:
     async def add(self, project_id, archived=False, stage="in_progress"):
         return self._tasks.add(project_id, archived, stage)
 
+    async def archive(self, task_id):
+        self._tasks.archive(task_id)
+
     async def notes(self, task_id):
         return [(author, body) for author, body in self._tasks.tasks[task_id].notes]
 
