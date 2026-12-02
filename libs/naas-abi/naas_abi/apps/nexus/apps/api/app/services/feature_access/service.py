@@ -55,6 +55,7 @@ from naas_abi.apps.nexus.apps.api.app.services.iam import (
     given_maps,
     platform_offer,
 )
+from naas_abi.apps.nexus.apps.api.app.services.iam import runtime as iam_runtime
 from naas_abi.apps.nexus.apps.api.app.services.iam.authz import AUTHZ
 from naas_abi.apps.nexus.apps.api.app.services.iam.given_files import (
     LABELS,
@@ -66,6 +67,7 @@ from naas_abi.apps.nexus.apps.api.app.services.iam.given_files import (
 )
 from naas_abi.apps.nexus.apps.api.app.services.iam.names import (
     PLATFORM,
+    is_workspace_container,
     nexus_resource,
     org_container,
     org_of,
@@ -86,7 +88,7 @@ from naas_abi.apps.nexus.apps.api.app.services.sysadmin.resources import (
     AdminAuditLog,
 )
 from naas_abi.apps.nexus.apps.api.app.services.sysadmin.resources_service import run_audited
-from naas_abi_core.engine.call_context import current_call_context
+from naas_abi_core.engine.call_context import as_service_account, current_call_context
 from naas_abi_core.services.iam import module_scopes
 from naas_abi_core.services.iam.IAMPorts import (
     GrantableCatalog,
@@ -1546,6 +1548,112 @@ class FeatureAccessService:
         _log.info(f"Graphs of {workspace_id}: {detail}")
         policy = await run_in_threadpool(self._gateway.policy, access_id)
         return offer_of(policy.document)
+
+    async def give_graph(
+        self, user: Any, workspace_id: str, name: str, *, write: bool = False
+    ) -> Offer:
+        """Give one graph (``name``: as IAM placed it, ``given_graphs.name_in``) to the
+        workspace to read, and to write with ``write``, in one write of "<W> access" as
+        the caller (``GivenGraphs``, ``GivenGraphsWrite``). IAM refuses a graph the
+        caller does not hold so (``PermissionDeniedError``, 403) and nothing changes.
+        Answers the offer after."""
+        _container, record = await self._where(workspace_id)
+        access_id = getattr(record, "access_policy_id", None)
+
+        def apply(offer: Offer) -> Offer:
+            return replace(
+                offer,
+                graphs_read=offer.graphs_read | {name},
+                graphs_write=offer.graphs_write | {name} if write else offer.graphs_write,
+            )
+
+        mode = "write" if write else "read"
+        await self._set_offer(
+            user,
+            workspace_id,
+            access_id,
+            "workspace-offer.graphs",
+            workspace_id,
+            apply,
+            detail=f"give={name},{mode}",
+        )
+        policy = await run_in_threadpool(self._gateway.policy, access_id)
+        return offer_of(policy.document)
+
+    async def take_graph(self, user: Any, workspace_id: str, name: str) -> None:
+        """Take back what ``give_graph`` gave: taking away needs no hold."""
+        _container, record = await self._where(workspace_id)
+        access_id = getattr(record, "access_policy_id", None)
+
+        def apply(offer: Offer) -> Offer:
+            return replace(
+                offer,
+                graphs_read=offer.graphs_read - {name},
+                graphs_write=offer.graphs_write - {name},
+            )
+
+        await self._set_offer(
+            user,
+            workspace_id,
+            access_id,
+            "workspace-offer.graphs",
+            workspace_id,
+            apply,
+            detail=f"take={name}",
+        )
+
+    async def share_graph_with_organization(
+        self, user: Any, org_id: str, name: str, *, shared: bool = True
+    ) -> list[str]:
+        """Share one graph (``name``, as IAM placed it) with every workspace of the
+        organization, to read, or stop sharing it (``shared=False``): ``GivenGraphsOrg``
+        of the access policy of each (the sub-policies of "<O> access" a workspace owns),
+        written as the caller (ADR ``20261202_graph_shared_with_organization``). IAM
+        refuses a graph the caller does not hold (``PermissionDeniedError``): an
+        organization admin holds its workspaces' graphs. A workspace made later starts
+        with it (``container_defaults.organization_graphs``). Answers the containers of
+        the workspaces written."""
+        record = await self._defaults_of(org_container(org_id))
+        parent = getattr(record, "access_policy_id", None)
+        if not parent:
+            raise IAMNotFoundError("This organization has no access policy yet")
+
+        def workspaces() -> list[str]:
+            # Which workspaces the organization has is Nexus's to read ("<O> access" is
+            # the platform's); each write is the caller's.
+            with as_service_account("api"):
+                return [
+                    str(p.id)
+                    for p in iam_runtime.iam().list_sub_policies(parent)
+                    if is_workspace_container(str(getattr(p, "owner_scope", "")))
+                ]
+
+        policy_ids = await run_in_threadpool(workspaces)
+
+        def write(session: IIAMService) -> list[str]:
+            written: list[str] = []
+            for policy_id in policy_ids:
+                policy = session.get_policy(policy_id)
+                owner = str(policy.owner_scope)
+                offer = offer_of(policy.document)
+                names = offer.graphs_org | {name} if shared else offer.graphs_org - {name}
+                if names == offer.graphs_org:
+                    continue
+                session.update_policy(
+                    policy.id,
+                    expected_revision=policy.revision,
+                    document=with_offer(policy.document, replace(offer, graphs_org=names)),
+                )
+                written.append(owner)
+            return written
+
+        verb = "share" if shared else "unshare"
+        written = await self._change(
+            user, "organization-offer.graphs", org_id, write, detail=f"{verb}={name}"
+        )
+        AUTHZ.forget_offers()
+        _log.info(f"Graph {name} {verb}d with organization {org_id}: {written}")
+        return list(written or [])
 
     async def set_maps(
         self,

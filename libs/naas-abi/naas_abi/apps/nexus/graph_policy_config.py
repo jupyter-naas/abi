@@ -28,10 +28,13 @@ class WorkspaceGraphPolicyConfig(BaseModel):
     read_all: bool = False
     read: list[str] = Field(default_factory=list)
     write: list[str] = Field(default_factory=list)
+    # The graphs the workspace's organization shares with every one of its workspaces
+    # (read only): written by an organization admin, never by the workspace's own editor.
+    organization: list[str] = Field(default_factory=list)
     include_owned: bool = True
     allow_create: bool = True
 
-    @field_validator("read", "write")
+    @field_validator("read", "write", "organization")
     @classmethod
     def validate_graph_iris(cls, values: list[str]) -> list[str]:
         for value in values:

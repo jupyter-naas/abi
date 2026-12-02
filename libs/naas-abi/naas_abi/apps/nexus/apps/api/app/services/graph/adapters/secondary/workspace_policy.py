@@ -2,8 +2,8 @@
 
 Graph rights are IAM's (``graph_placements``, and the Graphs part of the workspace's
 offer, ``iam/given_graphs``). This module resolves which graphs a workspace offers its
-members: its own (IAM placed them in it), the ones its offer gives it, and, when it reads
-the whole catalog, every graph of the catalog; each narrowed to what the kernel lets the
+members: its own (IAM placed them in it), the ones its offer gives it (its organization's
+shared ones included), and, when it reads the whole catalog, every graph of the catalog; each narrowed to what the kernel lets the
 signed-in user read and write.
 """
 
@@ -80,6 +80,8 @@ def build_scope(
     lets the user read, and to write."""
     owned = owned if config.include_owned else set()
     offered = (catalog if config.read_all else set()) | set(config.read) | set(config.write) | owned
+    # What its organization shares with all its workspaces: read, never written here.
+    offered |= set(config.organization)
     offered = without_system_graphs(offered)
     readable = graph_iam.allowed("Query", offered, user=user)
     # The schema graph is read-only whatever IAM would say; sharing never writes it.
