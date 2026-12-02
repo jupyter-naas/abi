@@ -130,11 +130,13 @@ def _feature_groups() -> list[LevelGroup]:
     from typing import get_args
 
     from naas_abi.apps.nexus.apps.api.app.core.config import FeatureKey
+    from naas_abi.apps.nexus.apps.api.app.core.feature_flags import PLATFORM_ONLY_FEATURES
     from naas_abi.apps.nexus.apps.api.app.services.feature_access.service import feature_label
 
     found: dict[str, list[LevelAction]] = {
         key: [LevelAction(USE_FEATURE, "list", f"${{scope}}/nexus:feature/{key}")]
         for key in get_args(FeatureKey)
+        if key not in PLATFORM_ONLY_FEATURES
     }
     for a in NEXUS_ACTIONS:
         if a.feature is None:

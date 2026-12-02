@@ -1,8 +1,9 @@
 'use client';
 
 import { useRouter } from 'next/navigation';
-import { ArrowLeft, BellOff } from 'lucide-react';
+import { AlertCircle, ArrowLeft, BellOff } from 'lucide-react';
 import { Inbox } from '@/components/notifications/inbox';
+import { Button } from '@/components/ui/button';
 import { EmptyState } from '@/components/ui/empty-state';
 import { Loading } from '@/components/ui/spinner';
 import { useNotificationsStore } from '@/stores/notifications';
@@ -11,6 +12,7 @@ import { useNotificationsStore } from '@/stores/notifications';
 export default function InboxPage() {
   const router = useRouter();
   const status = useNotificationsStore((state) => state.status);
+  const refresh = useNotificationsStore((state) => state.refresh);
 
   const back = () => {
     if (window.history.length > 1) router.back();
@@ -44,6 +46,17 @@ export default function InboxPage() {
             icon={<BellOff size={20} />}
             title="Notifications are not offered here"
             description="This platform does not send notifications."
+          />
+        ) : status === 'error' ? (
+          <EmptyState
+            icon={<AlertCircle size={20} />}
+            title="Could not load your notifications"
+            description="The server did not answer. Check the connection, then try again."
+            action={
+              <Button size="sm" variant="secondary" onClick={() => void refresh()}>
+                Try again
+              </Button>
+            }
           />
         ) : (
           <Loading />

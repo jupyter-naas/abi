@@ -155,3 +155,29 @@ def test_the_gate_follows_the_platforms_offer() -> None:
     )
     with NexusIam(offered).installed():
         assert gate.enabled() is True
+
+
+def test_a_message_after_the_loop_closed_is_dropped_quietly() -> None:
+    import warnings
+
+    emits = Emits()
+    loop = asyncio.new_event_loop()
+    loop.close()
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")  # no "coroutine was never awaited"
+        assert runtime.relay_message(loop, message(), emit=emits)
+    assert emits.calls == []
+
+
+def test_organizations_and_workspaces_offer_no_notifications_switch() -> None:
+    from naas_abi.apps.nexus.apps.api.app.core.feature_flags import (
+        deployment_catalog,
+        offer_choices,
+    )
+
+    offered = FeatureFlagsConfig(
+        enabled_features=[*FeatureFlagsConfig().enabled_features, "notifications"]
+    )
+    with NexusIam(offered).installed():
+        assert "notifications" in deployment_catalog(offered)
+        assert "notifications" not in offer_choices(offered)

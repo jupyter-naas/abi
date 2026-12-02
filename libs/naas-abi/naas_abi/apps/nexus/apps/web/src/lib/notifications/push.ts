@@ -160,8 +160,7 @@ export async function turnOnPush(fetcher: Fetcher = authFetch): Promise<PushDevi
   const applicationServerKey = base64UrlToUint8Array(key);
 
   let subscription = await registration.pushManager.getSubscription();
-  if (subscription && !sameKey(subscription.options.applicationServerKey, applicationServerKey)) {
-    // Made with another key (the server's changed): it cannot be used any more.
+  if (subscription && !(await reusable(subscription, applicationServerKey, fetcher))) {
     await subscription.unsubscribe();
     subscription = null;
   }
@@ -183,19 +182,61 @@ export async function turnOnPush(fetcher: Fetcher = authFetch): Promise<PushDevi
   );
 }
 
+/** Remove one of the caller's devices; one already gone is fine. */
+async function forgetDevice(id: string, fetcher: Fetcher): Promise<void> {
+  try {
+    await removeDevice(id, fetcher);
+  } catch (error) {
+    if (!(error instanceof NotificationsError && error.status === 404)) throw error;
+  }
+}
+
+/**
+ * Whether the browser's subscription can be used again for the caller: only when the
+ * server lists it as the caller's own device (`current`) and it was made with the
+ * server's key. Another person's subscription on a shared browser, or one the caller
+ * removed, gets a new endpoint, so one endpoint never serves two people. One made with
+ * an older key cannot be used: its device row goes too.
+ */
+async function reusable(
+  subscription: PushSubscription,
+  applicationServerKey: Uint8Array,
+  fetcher: Fetcher,
+): Promise<boolean> {
+  const mine = (await fetchDevices(subscription.endpoint, fetcher)).find((device) => device.current);
+  if (!mine) return false;
+  if (sameKey(subscription.options.applicationServerKey, applicationServerKey)) return true;
+  await forgetDevice(mine.id, fetcher);
+  return false;
+}
+
+/**
+ * At sign-out: the server forgets this browser's device of the person signing out, then
+ * the browser drops the subscription, so their pushes stop showing on this machine.
+ * Best effort: the subscription is dropped even when the server cannot be reached.
+ */
+export async function releasePush(fetcher: Fetcher = authFetch): Promise<void> {
+  const subscription = await currentSubscription();
+  if (!subscription) return;
+  try {
+    const mine = (await fetchDevices(subscription.endpoint, fetcher)).find((device) => device.current);
+    if (mine) await forgetDevice(mine.id, fetcher);
+  } catch {
+    // The session may be gone already: the push service's 404/410 removes the device later.
+  }
+  try {
+    await subscription.unsubscribe();
+  } catch {
+    // Nothing more to do here.
+  }
+}
+
 /** Turn push off for this device: the server forgets it, then the browser drops it. */
 export async function turnOffPush(fetcher: Fetcher = authFetch): Promise<void> {
   const subscription = await currentSubscription();
   if (!subscription) return;
   const devices = await fetchDevices(subscription.endpoint, fetcher);
   const mine = devices.find((device) => device.current);
-  if (mine) {
-    try {
-      await removeDevice(mine.id, fetcher);
-    } catch (error) {
-      // Already gone on the server: still drop it here.
-      if (!(error instanceof NotificationsError && error.status === 404)) throw error;
-    }
-  }
+  if (mine) await forgetDevice(mine.id, fetcher);
   await subscription.unsubscribe();
 }

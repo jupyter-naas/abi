@@ -162,9 +162,14 @@ def relay_message(loop: asyncio.AbstractEventLoop, payload: bytes, emit: Any = N
         except Exception:  # noqa: BLE001 - best effort, as the bus message itself
             logger.exception("[notifications] sio.emit failed")
 
+    if loop.is_closed():
+        logger.debug("[notifications] event loop closed; live message dropped")
+        return True
+    coroutine = _emit()
     try:
-        asyncio.run_coroutine_threadsafe(_emit(), loop)
-    except RuntimeError:
+        asyncio.run_coroutine_threadsafe(coroutine, loop)
+    except RuntimeError:  # closed meanwhile
+        coroutine.close()
         logger.debug("[notifications] event loop closed; live message dropped")
     return True
 

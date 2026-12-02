@@ -52,6 +52,10 @@ KNOWN_FEATURE_KEYS: tuple[str, ...] = (
 # kept it (``feature_set_from_overrides``).
 PINNED_FEATURES: tuple[str, ...] = ("settings",)
 
+# Features of a person, not of a workspace: only the platform offers them ("Platform
+# access"); no organization or workspace offer switches them, and no level grants them.
+PLATFORM_ONLY_FEATURES: tuple[str, ...] = ("notifications",)
+
 
 def deployment_catalog(feature_flags_config: FeatureFlagsConfig) -> list[str]:
     """The features the platform offers, in ``KNOWN_FEATURE_KEYS`` order: "Platform
@@ -79,8 +83,13 @@ def offered_features(feature_flags_config: FeatureFlagsConfig) -> list[str]:
 def offer_choices(feature_flags_config: FeatureFlagsConfig) -> list[str]:
     """The features an offer switches (General › Features, a policy's Configuration): the
     deployment's enabled ones but the pinned, which whoever administers the workspace keeps
-    whatever the offer says (``user_features.ALWAYS_SHOWN``)."""
-    return [key for key in deployment_catalog(feature_flags_config) if key not in PINNED_FEATURES]
+    whatever the offer says (``user_features.ALWAYS_SHOWN``), and the platform's own
+    (``PLATFORM_ONLY_FEATURES``)."""
+    return [
+        key
+        for key in deployment_catalog(feature_flags_config)
+        if key not in PINNED_FEATURES and key not in PLATFORM_ONLY_FEATURES
+    ]
 
 
 def feature_enabled(feature_flags_config: FeatureFlagsConfig, key: str) -> bool:

@@ -8,7 +8,9 @@
 import { create } from 'zustand';
 import { fetchCounts, type Fetcher, type NotificationCounts } from '@/lib/notifications/api';
 
-export type NotificationsStatus = 'unknown' | 'on' | 'off';
+/** `error`: the first probe failed with another answer than 404 (a 503 when the engine
+ *  has no notification service, a 500, no network): the inbox says so and can try again. */
+export type NotificationsStatus = 'unknown' | 'on' | 'off' | 'error';
 
 interface NotificationsState {
   status: NotificationsStatus;
@@ -25,7 +27,7 @@ interface NotificationsState {
   refresh: (fetcher?: Fetcher) => Promise<void>;
 }
 
-// A reset while a read runs makes its answer stale.
+// A reset, or counts set from the server, while a read runs makes its answer stale.
 let generation = 0;
 
 const sameCounts = (a: NotificationCounts | null, b: NotificationCounts | null) =>
@@ -35,7 +37,10 @@ export const useNotificationsStore = create<NotificationsState>()((set, get) => 
   status: 'unknown',
   counts: null,
   revision: 0,
-  setCounts: (counts) => set({ status: 'on', counts }),
+  setCounts: (counts) => {
+    generation += 1;
+    set({ status: 'on', counts });
+  },
   bump: () => set((state) => ({ revision: state.revision + 1 })),
   reset: (status = 'off') => {
     generation += 1;
@@ -47,7 +52,8 @@ export const useNotificationsStore = create<NotificationsState>()((set, get) => 
     try {
       counts = await fetchCounts(fetcher);
     } catch {
-      // Offline or failing: keep what is shown.
+      // Offline or failing: keep what is shown; with nothing shown yet, say it failed.
+      if (mine === generation && get().status === 'unknown') set({ status: 'error' });
       return;
     }
     if (mine !== generation) return;
