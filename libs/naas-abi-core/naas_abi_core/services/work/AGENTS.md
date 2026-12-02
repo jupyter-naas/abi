@@ -76,8 +76,10 @@ Each domain is hexagonal:
 - **Counters.** One document per partition and name, moved by CAS (`WorkStore.next_number`). Workflow ids count per
   workspace; project, task and file ids count on the platform; note ids count per project.
 - **Idempotency keys.** A task made by a schedule fire, a proposal or a coordinator carries a key with a sparse
-  `unique`: a repeat finds the task. The board finds it in any project first; the `unique` holds per project only, so
-  two creates with one key at the same time in two projects can both go through.
+  `unique` (`idempotency_key`, or `schedule_id` with `scheduled_for`): a repeat finds the task. The board finds it in
+  any project first; the `unique` holds per project only (the task's partition), so two creates with one key at the
+  same time in two projects can both go through. For a schedule fire, that is two fires of one due time at the same
+  time, one before a move of the schedule to another project and one after it: the due time then runs two times.
 - **Unique names.** A copied `name_lower` field, unique together with its scope (`workspace`), in the scope's
   partition: projects and workflows live in their workspace's.
 - **Files.** Bytes go to object storage first, then the metadata document. A sweep removes orphan bytes.
@@ -139,7 +141,9 @@ ids count per project.
   deletes its copy too (`LookupError`), so a deleted schedule never comes back.
 - **A fire** (`Schedules.fire`, what a schedule's job calls, at least once for each due time) skips while the latest
   task it made is open, looks for the task of its due time, else makes it: the board holds `schedule_id` and
-  `scheduled_for` unique together, so a repeat finds that task. Then it records the run on the schedule by CAS, on top
+  `scheduled_for` unique together in a project, and finds them in any project first, so a repeat finds that task.
+  Only two fires of one due time at the same time, on the two sides of a move of the schedule to another project,
+  can both make a task (see "Idempotency keys"). Then it records the run on the schedule by CAS, on top
   of what another process saved meanwhile (the newer latest task stays). A refusal of the board (`RunFailed`) is
   recorded; when the board or the store does not answer, or the schedule changes while its owner's access is checked,
   `fire` raises, records nothing and leaves the due time, and the job fires again. `fire(at=…)` takes the time the job
@@ -321,13 +325,16 @@ accept, and a repeat of the same writes after a stop completes them.
 A refusal raises the port's exception (`VersionConflict`, `UniqueViolation`, `PartitionMismatch`) with `index`, the
 position of the refused write in `writes`.
 
-**`WorkStore.batch(partition, writes, events=())`** is the batch itself, for writes that must be all or none, and
-the change events that go with them (`Event`, in the document outbox in the same transaction). A write of another
-partition, more than 100 entries (writes and events), more than 2 MB, or a `must_exist` delete without `if_version`
-is a `ValueError` before any I/O. It repeats as `write` does; when every write holds its result already, the events
-are not sent again (they went with the batch that wrote them), and a consumer accepts a repeat of an event anyway
-(delivery is at least once). Do not use a gap in an event's `seq` to find a lost event: one partition's `publish`
-and `enqueue` events share one `seq`.
+**`WorkStore.batch(partition, writes, events=())`** is the batch itself, for writes that must be all or none, and the
+change events that go with them (`Event`, in the document outbox in the same transaction). A write of another
+partition, more than 100 entries (writes and events), more than 2 MB, or a `must_exist` delete without `if_version` is
+a `ValueError` before any I/O. It repeats as `write` does. When every write holds its result already, it returns the
+versions and does not send the events again (the port takes no batch without a write). So a caller gives events that
+its writes make sure of: data that only this change writes (its op id in it), so that writes that hold their result
+mean that this change's batch, events included, committed. When another writer can write the same data with other
+events or none, this call's events can be lost. A consumer accepts a repeat of an event (delivery is at least once).
+Do not use a gap in an event's `seq` to find a lost event: one partition's `publish` and `enqueue` events share one
+`seq`.
 
 **The stage-change protocol** (until the stage change is one batch): a change gets an op id (`store/ops.py`) and
 keeps its chosen target. It writes the event, then the run (create-only, ids from the task, the card version and the

@@ -276,3 +276,21 @@ async def test_a_must_exist_delete_with_its_version_is_refused_when_it_is_gone(
     assert await work_store.batch(P, gone) == [None]
     with pytest.raises(VersionConflict):
         await work_store.batch(P, gone)
+
+
+async def test_a_batch_whose_writes_another_writer_made_returns_and_sends_no_events(
+    work_store,
+):
+    """The limit of a repeat: writes that hold their result say nothing of the events. Here another writer wrote the
+    same data, with no events, so this call's events are not sent. A caller gives events that its writes make sure
+    of (data that only its change writes)."""
+    await work_store.batch(P, [Put(CARDS, "t1", P, {"title": "Login"}, if_version=0)])
+
+    versions = await work_store.batch(
+        P,
+        [Put(CARDS, "t1", P, {"title": "Login"}, if_version=0)],
+        [Event("task.created", {"task": 1})],
+    )
+
+    assert versions == [1]
+    assert outbox(work_store) == []

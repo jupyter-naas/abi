@@ -6,6 +6,7 @@ import pytest
 
 from naas_abi_core.services.document.DocumentPort import (
     MAX_BATCH_ENTRIES,
+    PartitionMismatch,
     VersionConflict,
 )
 from naas_abi_core.services.work.store.documents import (
@@ -262,3 +263,53 @@ async def test_a_move_to_another_partition_is_a_create_then_a_delete(work_store)
     assert [stored.data for stored in await work_store.all(CARDS)] == [
         {"title": "Login", "project": 8}
     ]
+
+
+@pytest.mark.parametrize("put_in", [Q, P], ids=["one batch", "one at a time"])
+async def test_a_delete_that_names_another_partition_is_refused_on_both_paths(
+    work_store, put_in
+):
+    """The same caller bug, the same refusal: t0 is in P, its delete names Q. With the put in Q, the writes are one
+    batch; with the put in P, they are in two partitions and go one document at a time."""
+    await work_store.put(CARDS, "t0", P, {"title": "Old"})
+    before = await _state(work_store)
+
+    with pytest.raises(PartitionMismatch) as refused:
+        await work_store.write(
+            [
+                Put(CARDS, "t1", put_in, {"title": "New"}, if_version=0),
+                Delete(CARDS, "t0", Q),
+            ]
+        )
+
+    assert refused.value.index == 1
+    after = await _state(work_store)
+    assert after["cards"]["t0"] == before["cards"]["t0"]  # never deleted
+    # One batch writes nothing; one at a time keeps the put before the refusal.
+    assert ("t1" in after["cards"]) == (put_in == P)
+
+
+async def test_a_delete_one_at_a_time_reads_again_when_the_document_changes_meanwhile(
+    work_store,
+):
+    await work_store.put(CARDS, "t0", P, {"title": "Old"})
+    documents = work_store.documents
+    changed = []
+
+    class ChangesBeforeTheDelete:
+        def __getattr__(self, name):
+            return getattr(documents, name)
+
+        def delete(self, collection, document_id, *, if_version=None):
+            if not changed:
+                changed.append(True)
+                there = documents.get(collection, document_id)
+                documents.put(collection, document_id, there.data)  # a new version
+            return documents.delete(collection, document_id, if_version=if_version)
+
+    await WorkStore(ChangesBeforeTheDelete()).write(
+        [Put(CARDS, "t1", Q, {"title": "New"}), Delete(CARDS, "t0", P)]
+    )
+
+    assert changed == [True]
+    assert {s.id for s in await work_store.all(CARDS)} == {"t1"}

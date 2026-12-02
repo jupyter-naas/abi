@@ -41,6 +41,7 @@ from naas_abi_core.services.document.DocumentPort import (
     Event,
     FieldSpec,
     OrderBy,
+    PartitionMismatch,
     Predicate,
     Value,
     VersionConflict,
@@ -363,8 +364,11 @@ class WorkStore:
           `index` the position of the refused write in `writes`, and writes nothing.
         - Safe to repeat, as `WorkStore.write` (a reply that was lost): when a write is refused because it holds its
           result already, each write that holds its result is dropped and the others are sent again as one batch,
-          with the events. When every write holds its result, the events are not sent again: they went with the batch
-          that wrote them. A change event is delivered at least once anyway.
+          with the events. When every write holds its result, the batch returns the versions and the events are not
+          sent again: the port takes no batch without a write. So give events that the writes make sure of: data that
+          only this change writes (its op id in it), so that writes that hold their result mean that this change's
+          batch, events included, committed. Data that another writer can write the same, with other events or none,
+          can lose this call's events.
 
         Returns the new version of each put, and None for each delete, in order.
         """
@@ -597,21 +601,42 @@ class WorkStore:
             raise
 
     def _delete_once(self, delete: Delete) -> None:
-        if (
-            delete.must_exist
-            and delete.if_version is None
-            and not self._documents.exists(delete.collection.name, delete.id)
-        ):
-            raise VersionConflict(f"{delete.collection.name}/{delete.id} is gone")
-        try:
-            self._documents.delete(
-                delete.collection.name, delete.id, if_version=delete.if_version
-            )
-        except VersionConflict:
-            if delete.must_exist or self._documents.exists(
-                delete.collection.name, delete.id
-            ):
-                raise
+        """Deletes the document, as a batch would: one of another partition is refused (`PartitionMismatch`), one that
+        is gone counts as done (except with `must_exist`). It reads the document first, then deletes the version
+        read (or the caller's): another write in between makes it read again."""
+        name = f"{delete.collection.name}/{delete.id}"
+        for _ in range(MAX_ATTEMPTS):
+            try:
+                there = self._documents.get(delete.collection.name, delete.id)
+            except DocumentNotFound:
+                if delete.must_exist:
+                    raise VersionConflict(f"{name} is gone") from None
+                return
+            held = there.data.get(PARTITION)
+            if held != delete.partition.value:
+                raise PartitionMismatch(
+                    f"{name} is in {held!r}, not {delete.partition.value!r}"
+                )
+            if delete.if_version is not None and there.version != delete.if_version:
+                raise VersionConflict(
+                    f"{name} is at version {there.version}, not {delete.if_version}"
+                )
+            try:
+                self._documents.delete(
+                    delete.collection.name, delete.id, if_version=there.version
+                )
+            except VersionConflict:
+                if delete.if_version is not None:
+                    if delete.must_exist or self._documents.exists(
+                        delete.collection.name, delete.id
+                    ):
+                        raise
+                    return
+                continue  # changed or deleted since it was read: read it again
+            return
+        raise VersionConflict(
+            f"{name} changed {MAX_ATTEMPTS} times while it was deleted: try again."
+        )
 
     def _move_counter(
         self, partition: Partition, name: str, move: Callable[[int], int]

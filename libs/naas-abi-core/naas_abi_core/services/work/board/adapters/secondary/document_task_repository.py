@@ -66,6 +66,9 @@ from naas_abi_core.services.work.store.ops import (
     stage_op,
 )
 
+# `idempotency_key`, and `schedule_id` with `scheduled_for`, are unique in a project only (the partition): `_made`
+# finds them in any project first, but two creates with one key at the same time in two projects can both go through
+# (for a schedule, two fires of one due time on the two sides of a move to another project).
 CARDS = Collection(
     "task_cards",
     "project",
