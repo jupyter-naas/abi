@@ -1,0 +1,69 @@
+# Vector collections in workspaces
+
+- **Status:** Accepted
+- **Date:** 2026-12-02
+- **Relates to:** `20261125_offer_gives_outside_resources.md` ("Datasets"), `20261201_workspace_dataset_writes.md`. Epic #1720, S1 #1721.
+
+## Context
+
+The engine's vector store (`naas_abi_core/services/vector_store`) holds collections and their vectors, with
+its own IAM catalog: `collection/<name>` (a placed container, `id_prefix`), `vector/<collection>/<id>`, and the
+service itself. A collection nobody placed is the platform's; Nexus places a conversation's file index
+(`chat_<conversation>`) in the conversation's workspace (`chat_index_placements.py`), and the kernel's create
+rule places a new collection in the container of the call.
+
+Nexus showed collections only in Platform Settings › Data › Vector store, to the platform admin. Epic #1720
+makes Vectors a workspace feature like Datasets: a page per workspace, the same components in Platform Settings,
+and an API over which both are built. It decided that workspace scoping follows Datasets, that writes are the
+workspace's owners' and admins', that deleting a collection stays the platform admin's, and that a text search
+needs the collection's embedding model.
+
+What differs from datasets: a dataset namespace belongs to no workspace, while a collection may be placed in
+one. So a workspace has collections of its own besides those it is offered.
+
+## Decision
+
+1. **Feature `vectors`.** A feature key (API `KNOWN_FEATURE_KEYS`, the `FeatureKey` of `naas_abi`), used by every
+   level (`VIEWER_FEATURES`, `MEMBER_FEATURES`), introduced once into every offer that offers features
+   (`feature_introductions`, `feature_vectors_offered_v1`). The web key comes with the page (S2).
+2. **Nexus catalog (version 24).** `vector_collection/<name>` is a platform-level type, as `dataset` is:
+   `ListVectorCollections`, `GetVectorCollection`, `ListCollectionVectors`, `SearchVectorCollection` (list and
+   read, in `PLATFORM_ACCESS` for every role's platform companions), and `DeleteVectorCollection` (admin, no role's:
+   the platform admin's). Writes from a workspace are `vector_collection_write/<name>`, placed in the workspace and
+   `admin`: `CreateVectorCollection`, `DeleteCollectionVectors`. Every action needs the `vectors` feature in the
+   workspace the request names.
+3. **What workspace W shows** (`services/vectors/access.py`), of the collections the kernel lets the caller list:
+   - a collection placed in W is W's: always shown, whatever W's offer says;
+   - a collection placed in another workspace is that workspace's: never shown in W, even to a member of both;
+   - any other (the platform's, an organization's) is shown unless W's offer, or its organization's, closes it.
+
+   The placement is read from IAM's placements of `vector_store` (the collection's exact key).
+4. **Offer section `OfferVectorsDeny`** (`iam/given_vectors.py`, `Offer.vectors_closed`): a Deny of the four read
+   actions on `${scope}/nexus:vector_collection/<name>`, in parts past `MAX_PATTERNS`. As for datasets, IAM decides a
+   collection on its platform name, so the Deny records the choice and Nexus applies it on every path (listing,
+   describe, vectors, search). Settings writes it (`GET|PUT /api/workspaces/{id}/offer/vectors`, the
+   organization's at `/api/organizations/{id}/offer/vectors`) as the caller; its rows are the collections the
+   caller lists that are placed in no workspace. Reopening lifts a Deny of the bound: the platform admin's.
+5. **Every call goes through `VectorStoreService` in the caller's call context**, so the kernel decides too: a
+   collection the caller may not see is 404, a write it may not make 403 (a collection the deployment shares
+   read-only). A collection created from W is created with W's container as the call's, so the kernel places it
+   in W; a name taken anywhere, seen or not, is 409 (the kernel refuses to take over a collection placed
+   elsewhere).
+6. **Search** takes a vector, a stored vector's id ("more like this", itself left out), or a text. A text is
+   embedded with the model the collection records: its vectors' `metadata.embedding_model` (and
+   `embedding_dimension`), as a conversation's file index writes them. A collection that records none answers 400
+   and the page offers vector and id search only. The embedder is a port of the service; production uses the chat
+   domain's embeddings.
+
+## Consequences
+
+- A workspace's people see its conversation indexes and the collections created there, and nothing of another
+  workspace's, without any setting.
+- A collection of the platform reaches workspace roles only where the kernel lets it: today the platform admin,
+  or a deployment grant or policy on `vector_store:collection/<name>`. There is no `shared_vector_collections`
+  setting yet (datasets have `shared_dataset_namespaces`); the offer's closures matter once one exists.
+- A workspace admin may delete vectors in W's own collections, never drop a collection: deleting a collection stays
+  the platform admin's, in Nexus as in the engine's catalog.
+- A collection created empty records no embedding model until vectors that carry `metadata.embedding_model` are
+  stored in it; until then it is searched by vector or id only.
+- Listing reads each shown collection's info (dimension, distance, size): one kernel call per collection.
