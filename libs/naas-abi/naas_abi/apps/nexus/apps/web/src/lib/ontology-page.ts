@@ -41,10 +41,13 @@ export function importName(iri: string): string {
 // Ontologies
 // ---------------------------------------------------------------------------
 
-/** What the ontology list API adds to a file: its imports and, once S4 lands, its source. */
+/** What the ontology list API adds to a file: its imports and its source (`module`, or
+ *  `workspace` for one created in a workspace: its IRI, the workspace that made it, and
+ *  whether the caller may add classes and properties to it from this workspace). */
 export type OntologyFileMeta = {
   imports?: string[] | null; source?: string | null;
   license?: string | null; contributors?: string[] | null; date?: string | null;
+  iri?: string | null; workspaceId?: string | null; editable?: boolean;
 };
 
 export interface OntologyRecord {

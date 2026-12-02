@@ -11,6 +11,16 @@ import { useWorkspaceStore } from '@/stores/workspace';
 import { ontologyMenuRoute } from '@/lib/ontology-page';
 import { ONTOLOGY_SPACING, ontologySpacing, ontologySpacingRoute } from '@/lib/ontology-spacing';
 import { Menu, MenuBar, type MenuEntry } from '@/components/ui/menu';
+import { termMenuState } from '@/lib/ontology-create';
+import { NewTermDialog, type NewTermKind } from './new-term-dialog';
+import { useOntologyMeta } from './use-ontology-inventory';
+
+/** The ontology open on the page: its detail page (`dashboardFile`), else the Files
+ *  sidebar's selection. */
+export function openOntologyPath(query: string): string | null {
+  const params = new URLSearchParams(query);
+  return params.get('dashboardFile') || (ontologyBrowser(query) === 'dictionary' ? null : params.get('ontology'));
+}
 
 export function OntologyMenuBar() {
   const router = useRouter();
@@ -19,6 +29,10 @@ export function OntologyMenuBar() {
   const workspaceId = useWorkspaceStore(state => state.currentWorkspaceId);
   const [refreshError, setRefreshError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
+  const [newTerm, setNewTerm] = useState<NewTermKind | null>(null);
+  const openPath = openOntologyPath(searchParams?.toString() || '');
+  const openMeta = useOntologyMeta(state => (state.workspaceId === workspaceId && openPath ? state.meta[openPath] : undefined));
+  const terms = termMenuState(openPath, openMeta);
   const root = `/workspace/${workspaceId}/ontology`;
   function navigate(view: string) {
     const query = searchParams?.toString() || '';
@@ -53,9 +67,9 @@ export function OntologyMenuBar() {
     } finally { setRefreshing(false); }
   }
   const fileItems: MenuEntry[] = [
-    { id: 'new-class', label: 'New Class', disabled: true },
-    { id: 'new-property', label: 'New Object Property', disabled: true },
-    { id: 'no-create', kind: 'note', label: 'Creation is unavailable until changes can be saved to an ontology file.' },
+    { id: 'new-class', label: 'New Class', disabled: !terms.enabled, onSelect: () => setNewTerm('class') },
+    { id: 'new-property', label: 'New Object Property', disabled: !terms.enabled, onSelect: () => setNewTerm('property') },
+    ...(terms.enabled ? [] : [{ id: 'no-create', kind: 'note' as const, label: terms.note }]),
     { id: 'sep-io', kind: 'separator' },
     { id: 'import', label: 'Import Ontology…', onSelect: () => filePage('import') },
     { id: 'export', label: 'Export Ontology…', onSelect: () => filePage('export') },
@@ -90,5 +104,7 @@ export function OntologyMenuBar() {
   >
     <Menu label="File" items={fileItems} />
     <Menu label="View" items={viewItems} />
+    {newTerm && openPath && <NewTermDialog kind={newTerm} ontology={openPath} onClose={() => setNewTerm(null)}
+      onCreated={() => { setNewTerm(null); useOntologyStore.setState(state => ({ graphRefreshTrigger: state.graphRefreshTrigger + 1 })); }} />}
   </MenuBar>;
 }
