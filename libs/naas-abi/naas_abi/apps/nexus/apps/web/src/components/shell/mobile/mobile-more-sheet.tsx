@@ -3,8 +3,8 @@
 import { createPortal } from 'react-dom';
 import {
   Search, BrainCircuit, Database, Map, Presentation, Store, Settings, X, Home,
+  GraphStar,
 } from 'lucide-react';
-import { GraphStar } from '@/components/icons/graph-star';
 import { useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
 import { cn } from '@/lib/utils';

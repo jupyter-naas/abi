@@ -88,6 +88,12 @@ jobs:
             examples/standalone_module/model_integration_test.py \
             examples/standalone_module/agent_integration_test.py \
             examples/standalone_module/checkpoint_integration_test.py
+      - name: Enrolled machines over the broker's TLS WebSocket listener
+        run: |
+          uv run --project libs/naas-abi-core --no-sync pytest --import-mode=importlib -q \
+            libs/naas-abi-core/naas_abi_core/engine/nats_websocket_integration_test.py \
+            libs/naas-abi-core/naas_abi_core/engine/nats_auth_callout_test.py \
+            libs/naas-abi-core/naas_abi_core/services/iam/machines_test.py
       - name: Engine lease and handover over a real broker
         run: |
           uv run --project libs/naas-abi-core --no-sync pytest --import-mode=importlib -q \

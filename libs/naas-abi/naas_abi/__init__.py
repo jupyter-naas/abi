@@ -16,6 +16,7 @@ from naas_abi_core.services.event.EventService import EventService
 from naas_abi_core.services.model_registry.ModelRegistryService import (
     ModelRegistryService,
 )
+from naas_abi_core.services.notification.NotificationService import NotificationService
 from naas_abi_core.services.object_storage.ObjectStorageService import (
     ObjectStorageService,
 )
@@ -647,6 +648,8 @@ class ABIModule(BaseModule):
             ActivityLogService,
             EventService,
             ModelRegistryService,
+            # Nexus's inbox, bell and web push (services/notifications).
+            NotificationService,
         ],
     )
 

@@ -12,6 +12,9 @@ A namespace the workspace does not use, or one dataset of it (closed in its offe
 access", or in its organization's "<O> access": ``OfferDatasetsDeny``,
 ``iam/given_datasets.py``) is hidden there the same way. IAM decides datasets on their platform names, so Nexus applies the
 closure here, before IAM is asked.
+
+A change from a workspace (``require_write``) needs all that, then the workspace's
+own ``*DatasetTable`` action: its owners and admins alone.
 """
 
 from __future__ import annotations
@@ -144,6 +147,25 @@ async def require_query(user: Any, workspace_id: str, sql: str, namespace: str) 
     )
 
 
+WRITE_REFUSED = "Only workspace owners and admins can change tables"
+
+
+async def require_write(
+    action: str, namespace: str, name: str, *, user: Any, workspace_id: str
+) -> None:
+    """``action`` (``CreateDatasetTable``, ``WriteDatasetTable``,
+    ``DropDatasetTable``) on ``namespace.name`` from ``workspace_id``: a table
+    the workspace reads (``GetDataset``: not closed in its offer, no Deny on it or
+    its namespace), and the caller one of the workspace's owners or admins. The
+    kernel then decides the write itself: a namespace the deployment shares stays
+    read-only (``PermissionDeniedError``)."""
+    await require_datasets("GetDataset", [(namespace, name)], user=user, workspace_id=workspace_id)
+    for ns, n in dict.fromkeys(_spellings([(namespace, name)])):
+        await AUTHZ.require(
+            action, user=user, workspace=workspace_id, id=[ns, n], denied=WRITE_REFUSED
+        )
+
+
 async def visible(items: Iterable[_T], *, user: Any, workspace_id: str | None = None) -> list[_T]:
     """The datasets (``.namespace``, ``.name``) the user may list, and whose
     namespace they may list; in ``workspace_id``, none of a namespace it does not use."""
@@ -170,11 +192,13 @@ async def visible(items: Iterable[_T], *, user: Any, workspace_id: str | None = 
 
 __all__ = [
     "NOT_OFFERED",
+    "WRITE_REFUSED",
     "Closed",
     "closed_datasets",
     "closed_namespaces",
     "referenced",
     "require_datasets",
     "require_query",
+    "require_write",
     "visible",
 ]

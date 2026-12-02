@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import re
+
 from naas_abi_core.engine.call_context import (
     ANONYMOUS_PRINCIPAL,
     as_service_account,
@@ -39,6 +41,7 @@ from naas_abi_core.services.source_control.SourceControlPorts import (
     Diff,
     FileContent,
     FileWrite,
+    GitToken,
     ISourceControlAdapter,
     MergeBlockedError,
     MergeResult,
@@ -108,6 +111,15 @@ def _check_token(token: str) -> None:
 def _check_username(username: str) -> None:
     if not username_ok(username):
         raise _invalid("username", username)
+
+
+# The name of a git token, as forges name them (``abi-<user>-<hex>``).
+_TOKEN_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}")
+
+
+def _check_token_name(name: str) -> None:
+    if not isinstance(name, str) or not _TOKEN_NAME.fullmatch(name):
+        raise _invalid("token name", name)
 
 
 def _repo_missing(repo_id: str):
@@ -268,6 +280,46 @@ class SourceControlService(ServiceBase):
             )
         _check_username(username)
         return self._adapter.mint_git_token(user_id=username, external_id=principal)
+
+    def mint_revocable_git_token(self, *, user_id: str | None = None) -> GitToken:
+        """A git token for the call's principal's forge user, with the name that
+        ``revoke_git_token`` takes. Checked as ``mint_git_token``
+        (``MintGitToken`` on the principal's own ``forge_user``). ``user_id``
+        is ignored: never take the user from a request."""
+        if not self._guard.enforcing:
+            # A facade: the owner it calls mints for the call's principal.
+            return self._adapter.mint_revocable_git_token(user_id=user_id or "")
+        principal, username = self._own_forge_user("MintGitToken")
+        return self._adapter.mint_revocable_git_token(
+            user_id=username, external_id=principal
+        )
+
+    def revoke_git_token(self, *, name: str, user_id: str | None = None) -> None:
+        """Revoke a git token of the call's principal's own forge user, by its
+        name: a token of another user is not reached (``RevokeGitToken`` on the
+        principal's own ``forge_user``). A token that is gone is not an error.
+        ``user_id`` is ignored, as for ``mint_git_token``."""
+        _check_token_name(name)
+        if not self._guard.enforcing:
+            self._adapter.revoke_git_token(user_id=user_id or "", name=name)
+            return
+        principal, username = self._own_forge_user("RevokeGitToken")
+        self._adapter.revoke_git_token(
+            user_id=username, name=name, external_id=principal
+        )
+
+    def _own_forge_user(self, action: str) -> tuple[str, str]:
+        """The call's principal and its forge user, once ``action`` is allowed
+        on the principal's own ``forge_user``."""
+        principal = self._principal()
+        self._guard.require(action, "forge_user", principal)
+        username = self._adapter.find_user(external_id=principal)
+        if username is None:
+            raise ValidationError(
+                "The caller has no forge user yet: call ensure_user first"
+            )
+        _check_username(username)
+        return principal, username
 
     # -- repositories ----------------------------------------------------------------
 

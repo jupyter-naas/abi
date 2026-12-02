@@ -346,12 +346,57 @@ def test_a_new_document_namespace_keeps_the_workspace_that_placed_it_first(tmp_p
 
     adapter.ensure_collection = ensured_while_another_workspace_commits
     try:
-        with h.as_(alice), use_call_context(
-            replace(current_call_context(), container=ws2)
-        ), pytest.raises(PermissionDeniedError):
+        with (
+            h.as_(alice),
+            use_call_context(replace(current_call_context(), container=ws2)),
+            pytest.raises(PermissionDeniedError),
+        ):
             owner.for_namespace("reports").ensure_collection(CollectionSpec(name="c"))
     finally:
         adapter.ensure_collection = ensure
 
     assert iam.resolve_placement("document", "reports") == ws1
     assert iam.resolve_placement("document", "reports/c") == ws1
+
+
+def test_a_batch_allows_only_what_its_single_puts_and_deletes_allow(tmp_path):
+    """Each operation of a batch is checked as its own Put or Delete, before
+    any write: a caller who may put but not delete cannot delete in a batch."""
+    from naas_abi_core.services.document.DocumentPort import Delete, Event, Put
+    from naas_abi_core.services.iam.IAMPorts import PermissionDeniedError
+    from naas_abi_core.services.iam.tests.iam_harness import IAMHarness, statement
+
+    contract = TestDocumentAuthorization()
+    owner, iam = contract._owner(tmp_path)
+    tasks = CollectionSpec(name="tasks", partition_key="project")
+    with internal_call():
+        owner.for_namespace("shared").ensure_collection(tasks)
+        owner.for_namespace("shared").put("tasks", "old", {"project": "a"})
+        owner.for_namespace("private").ensure_collection(tasks)
+    h = IAMHarness(iam)
+    bob = h.user("bob")
+    h.grant(
+        bob.id,
+        statement(
+            "Allow",
+            ["document:Put", "document:Get", "document:Count"],
+            contract._namespace("shared"),
+        ),
+    )
+    shared = owner.for_namespace("shared")
+    with h.as_(bob):
+        with pytest.raises(PermissionDeniedError):
+            shared.batch(
+                "a",
+                [Put("tasks", "new", {"project": "a"}), Delete("tasks", "old")],
+                events=[Event("task.deleted", {"id": "old"})],
+            )
+        assert shared.count("tasks") == 1
+        with pytest.raises(DocumentNotFound):
+            owner.for_namespace("private").batch(
+                "a", [Put("tasks", "new", {"project": "a"})]
+            )
+        written = shared.batch("a", [Put("tasks", "new", {"project": "a"})])
+        assert written[0] is not None and written[0].version == 1
+        assert shared.count("tasks") == 2
+    assert owner.adapter.outbox_events("shared", "a", 10) == []

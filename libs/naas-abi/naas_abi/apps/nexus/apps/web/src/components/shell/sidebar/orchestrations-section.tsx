@@ -20,6 +20,7 @@ import {
   TYPE_OPTIONS,
   facetsOf,
   groupJobs,
+  awayFromDashboard,
   href,
   moduleOptions,
   orchestrationsCount,
@@ -155,11 +156,12 @@ export function OrchestrationsSection({ collapsed, detailOnly }: { collapsed: bo
     );
   }
 
-  const onDashboard = onPage && !openJob && !params?.get('view');
+  // The page names its tab in the URL (`?view=overview`): the Dashboard is that tab, no job open.
+  const onDashboard = onPage && !awayFromDashboard(pathname, search, basePath);
   return (
     <div className="space-y-0.5" data-orchestrations-panel="">
       <Link
-        href={href(basePath, withFacets(search, facets, null, 'jobs'))}
+        href={href(basePath, withFacets(search, facets, null, 'overview'))}
         aria-current={onDashboard ? 'page' : undefined}
         className="shell-sidebar-home"
       >

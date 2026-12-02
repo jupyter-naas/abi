@@ -86,3 +86,87 @@ class BodyChunk(_message.Message):
     data: bytes
     last: bool
     def __init__(self, error: _Optional[_Union[_common_pb2.CallError, _Mapping]] = ..., sequence: _Optional[int] = ..., data: _Optional[bytes] = ..., last: bool = ...) -> None: ...
+
+class WebSocketOpen(_message.Message):
+    __slots__ = ("context", "app", "path", "query", "headers", "root_path", "user_id", "principal_id", "principal_kind", "principal_name", "workspace_id", "subprotocols", "frames_inbox")
+    CONTEXT_FIELD_NUMBER: _ClassVar[int]
+    APP_FIELD_NUMBER: _ClassVar[int]
+    PATH_FIELD_NUMBER: _ClassVar[int]
+    QUERY_FIELD_NUMBER: _ClassVar[int]
+    HEADERS_FIELD_NUMBER: _ClassVar[int]
+    ROOT_PATH_FIELD_NUMBER: _ClassVar[int]
+    USER_ID_FIELD_NUMBER: _ClassVar[int]
+    PRINCIPAL_ID_FIELD_NUMBER: _ClassVar[int]
+    PRINCIPAL_KIND_FIELD_NUMBER: _ClassVar[int]
+    PRINCIPAL_NAME_FIELD_NUMBER: _ClassVar[int]
+    WORKSPACE_ID_FIELD_NUMBER: _ClassVar[int]
+    SUBPROTOCOLS_FIELD_NUMBER: _ClassVar[int]
+    FRAMES_INBOX_FIELD_NUMBER: _ClassVar[int]
+    context: _common_pb2.CallContext
+    app: str
+    path: str
+    query: str
+    headers: _containers.RepeatedCompositeFieldContainer[Header]
+    root_path: str
+    user_id: str
+    principal_id: str
+    principal_kind: str
+    principal_name: str
+    workspace_id: str
+    subprotocols: _containers.RepeatedScalarFieldContainer[str]
+    frames_inbox: str
+    def __init__(self, context: _Optional[_Union[_common_pb2.CallContext, _Mapping]] = ..., app: _Optional[str] = ..., path: _Optional[str] = ..., query: _Optional[str] = ..., headers: _Optional[_Iterable[_Union[Header, _Mapping]]] = ..., root_path: _Optional[str] = ..., user_id: _Optional[str] = ..., principal_id: _Optional[str] = ..., principal_kind: _Optional[str] = ..., principal_name: _Optional[str] = ..., workspace_id: _Optional[str] = ..., subprotocols: _Optional[_Iterable[str]] = ..., frames_inbox: _Optional[str] = ...) -> None: ...
+
+class WebSocketAccepted(_message.Message):
+    __slots__ = ("error", "accepted", "subprotocol", "headers", "frames_inbox", "close_code", "close_reason")
+    ERROR_FIELD_NUMBER: _ClassVar[int]
+    ACCEPTED_FIELD_NUMBER: _ClassVar[int]
+    SUBPROTOCOL_FIELD_NUMBER: _ClassVar[int]
+    HEADERS_FIELD_NUMBER: _ClassVar[int]
+    FRAMES_INBOX_FIELD_NUMBER: _ClassVar[int]
+    CLOSE_CODE_FIELD_NUMBER: _ClassVar[int]
+    CLOSE_REASON_FIELD_NUMBER: _ClassVar[int]
+    error: _common_pb2.CallError
+    accepted: bool
+    subprotocol: str
+    headers: _containers.RepeatedCompositeFieldContainer[Header]
+    frames_inbox: str
+    close_code: int
+    close_reason: str
+    def __init__(self, error: _Optional[_Union[_common_pb2.CallError, _Mapping]] = ..., accepted: bool = ..., subprotocol: _Optional[str] = ..., headers: _Optional[_Iterable[_Union[Header, _Mapping]]] = ..., frames_inbox: _Optional[str] = ..., close_code: _Optional[int] = ..., close_reason: _Optional[str] = ...) -> None: ...
+
+class WebSocketFrame(_message.Message):
+    __slots__ = ("text", "data", "more", "close", "close_code", "close_reason")
+    TEXT_FIELD_NUMBER: _ClassVar[int]
+    DATA_FIELD_NUMBER: _ClassVar[int]
+    MORE_FIELD_NUMBER: _ClassVar[int]
+    CLOSE_FIELD_NUMBER: _ClassVar[int]
+    CLOSE_CODE_FIELD_NUMBER: _ClassVar[int]
+    CLOSE_REASON_FIELD_NUMBER: _ClassVar[int]
+    text: bool
+    data: bytes
+    more: bool
+    close: bool
+    close_code: int
+    close_reason: str
+    def __init__(self, text: bool = ..., data: _Optional[bytes] = ..., more: bool = ..., close: bool = ..., close_code: _Optional[int] = ..., close_reason: _Optional[str] = ...) -> None: ...
+
+class FramePull(_message.Message):
+    __slots__ = ("sequence", "cancel", "hold")
+    SEQUENCE_FIELD_NUMBER: _ClassVar[int]
+    CANCEL_FIELD_NUMBER: _ClassVar[int]
+    HOLD_FIELD_NUMBER: _ClassVar[int]
+    sequence: int
+    cancel: bool
+    hold: bool
+    def __init__(self, sequence: _Optional[int] = ..., cancel: bool = ..., hold: bool = ...) -> None: ...
+
+class FrameBatch(_message.Message):
+    __slots__ = ("error", "sequence", "frames")
+    ERROR_FIELD_NUMBER: _ClassVar[int]
+    SEQUENCE_FIELD_NUMBER: _ClassVar[int]
+    FRAMES_FIELD_NUMBER: _ClassVar[int]
+    error: _common_pb2.CallError
+    sequence: int
+    frames: _containers.RepeatedCompositeFieldContainer[WebSocketFrame]
+    def __init__(self, error: _Optional[_Union[_common_pb2.CallError, _Mapping]] = ..., sequence: _Optional[int] = ..., frames: _Optional[_Iterable[_Union[WebSocketFrame, _Mapping]]] = ...) -> None: ...

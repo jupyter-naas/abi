@@ -363,3 +363,11 @@ def test_get_diff_with_an_unknown_commit_is_invalid(adapter: LocalGitAdapter) ->
     head = adapter.list_branches(repo_id="abi/demo")[0].commit_sha
     with pytest.raises(ValidationError):
         adapter.get_diff(repo_id="abi/demo", base=head, head="0" * 40)
+
+
+def test_local_repositories_need_no_git_token(adapter: LocalGitAdapter) -> None:
+    minted = adapter.mint_revocable_git_token(user_id="alice")
+    assert (minted.name, minted.token) == ("local", "local")
+    # Nothing to revoke: a revoke does no harm, twice.
+    adapter.revoke_git_token(user_id="alice", name=minted.name)
+    adapter.revoke_git_token(user_id="alice", name=minted.name)

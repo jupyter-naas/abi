@@ -41,6 +41,8 @@
 //   abi.svc.source_control.v1.merge
 //   abi.svc.source_control.v1.list_workflow_runs
 //   abi.svc.source_control.v1.mint_git_token
+//   abi.svc.source_control.v1.mint_revocable_git_token
+//   abi.svc.source_control.v1.revoke_git_token
 //   abi.svc.source_control.v1.mint_repo_token
 //   abi.svc.source_control.v1.revoke_repo_token
 syntax = "proto3";
@@ -717,6 +719,35 @@ message MintGitTokenResponse {
     string token = 1;
     abi.common.v1.CallError error = 2;
   }
+}
+
+// ---------------------------------------------------------------------------
+// mint_revocable_git_token, revoke_git_token
+// ---------------------------------------------------------------------------
+
+// A git token and the name that revokes it. The token crosses NATS only in the
+// reply to the caller who minted it.
+message GitToken {
+  string name = 1;
+  string token = 2;
+}
+message MintRevocableGitTokenRequest {
+  abi.common.v1.CallContext context = 1;
+}
+message MintRevocableGitTokenResponse {
+  oneof result {
+    GitToken git_token = 1;
+    abi.common.v1.CallError error = 2;
+  }
+}
+// Revokes a token of the caller's own forge user, by its name. A token that is
+// gone already is not an error.
+message RevokeGitTokenRequest {
+  abi.common.v1.CallContext context = 1;
+  string name = 2;
+}
+message RevokeGitTokenResponse {
+  optional abi.common.v1.CallError error = 1;
 }
 
 // ---------------------------------------------------------------------------

@@ -251,7 +251,27 @@ export type OfficeTreeViewProps = RowActions & {
   emptyLabel?: string;
   /** Archived list: item rows only, no second root. */
   hideRoot?: boolean;
+  /** No "All slides" row: the section shows it above its view buttons (`OfficeAllRow`). */
+  hideAllRow?: boolean;
 };
+
+/** "All slides" / "All documents": the kind's gallery, current while the route is on it. Styled
+ *  as the other panels' Dashboard (`shell-sidebar-home`). */
+export function OfficeAllRow({ kind, rootHref, currentPath }: Pick<OfficeTreeViewProps, 'kind' | 'rootHref' | 'currentPath'>) {
+  const onGallery = isOfficeGalleryPath(currentPath, rootHref);
+  const AllIcon = kind.icon;
+  return (
+    <Link
+      href={rootHref}
+      data-testid={`${kind.id}-tree-all`}
+      aria-current={onGallery ? 'page' : undefined}
+      className="shell-sidebar-home"
+    >
+      <AllIcon size={14} aria-hidden="true" />
+      <span>{kind.allRowLabel}</span>
+    </Link>
+  );
+}
 
 export function OfficeTreeView({
   kind,
@@ -266,7 +286,8 @@ export function OfficeTreeView({
   onToggleDir,
   onOpenItem,
   emptyLabel = kind.emptyLabel,
-  hideRoot = false,
+  hideRoot,
+  hideAllRow = false,
   ...actions
 }: OfficeTreeViewProps) {
   const list =
@@ -315,25 +336,13 @@ export function OfficeTreeView({
     );
   }
 
-  const onGallery = isOfficeGalleryPath(currentPath, rootHref);
-  const AllIcon = kind.icon;
-
   return (
     <ul className="list-none space-y-0.5 p-0" data-testid={`${kind.id}-tree`}>
-      <li>
-        <Link
-          href={rootHref}
-          data-testid={`${kind.id}-tree-all`}
-          aria-current={onGallery ? 'page' : undefined}
-          className={cn(
-            treeRowClass(),
-            onGallery ? 'bg-muted font-medium text-foreground' : 'text-muted-foreground',
-          )}
-        >
-          <AllIcon size={12} className="flex-shrink-0 text-muted-foreground" />
-          <span className="truncate">{kind.allRowLabel}</span>
-        </Link>
-      </li>
+      {hideAllRow ? null : (
+        <li>
+          <OfficeAllRow kind={kind} rootHref={rootHref} currentPath={currentPath} />
+        </li>
+      )}
       <li>
         <TreeRow
           twisty={

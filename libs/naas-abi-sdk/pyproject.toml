@@ -1,6 +1,6 @@
 [project]
 name = "naas-abi-sdk"
-version = "0.9.0"
+version = "0.10.0"
 description = "Standalone ABI sdk package"
 requires-python = ">=3.10"
 dependencies = ["naas-abi-proto>=0.1.0", "nats-py>=2.16.0,<3"]
@@ -37,6 +37,9 @@ workflows = ["pydantic>=2,<3"]
 langgraph = ["langgraph-checkpoint>=3.0.1,<4"]
 # Agents written like naas_abi_core agents (naas_abi_sdk.agents).
 agent = ["langchain-core>=0.3.78,<2", "langgraph>=1,<2", "langgraph-checkpoint>=3.0.1,<4"]
+# The broker over a WebSocket (ABI_NATS_URL=wss://<api host>/nats): an enrolled
+# machine outside the host. nats-py needs aiohttp for ws:// and wss://.
+websocket = ["nats-py[aiohttp]>=2.16.0,<3"]
 # OpenTelemetry tracing over NATS (W3C trace context in message headers).
 otel = [
     "opentelemetry-api>=1.27,<2",

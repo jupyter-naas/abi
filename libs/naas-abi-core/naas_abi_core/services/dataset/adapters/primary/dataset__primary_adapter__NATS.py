@@ -69,6 +69,7 @@ from naas_abi_core.services.dataset.DatasetPort import (
     DatasetSnapshotInfo,
     DatasetSnapshotNotFoundError,
     DatasetSpec,
+    DatasetStats,
     IDatasetPort,
     PartitionSpec,
     PartitionTransform,
@@ -180,6 +181,15 @@ def _dataset_snapshot_info_to_pb(
 ) -> dataset_pb2.DatasetSnapshotInfo:
     pb = dataset_pb2.DatasetSnapshotInfo(snapshot_id=snapshot.snapshot_id)
     pb.created_at.FromDatetime(snapshot.created_at)
+    return pb
+
+
+def _dataset_stats_to_pb(stats: DatasetStats) -> dataset_pb2.DatasetStats:
+    pb = dataset_pb2.DatasetStats(
+        name=stats.name, namespace=stats.namespace, size_bytes=stats.size_bytes
+    )
+    if stats.updated_at is not None:
+        pb.updated_at.FromDatetime(stats.updated_at)
     return pb
 
 
@@ -314,6 +324,16 @@ class DatasetPrimaryAdapterNATS(ServiceWithTransfers):
             name="namespace_version",
             subject=f"{SUBJECT_PREFIX}.namespace_version",
             handler=self._handle_namespace_version,
+        )
+        await service.add_endpoint(
+            name="history",
+            subject=f"{SUBJECT_PREFIX}.history",
+            handler=self._handle_history,
+        )
+        await service.add_endpoint(
+            name="stats",
+            subject=f"{SUBJECT_PREFIX}.stats",
+            handler=self._handle_stats,
         )
         await service.add_endpoint(
             name="drop",
@@ -691,6 +711,41 @@ class DatasetPrimaryAdapterNATS(ServiceWithTransfers):
         if version is None:  # never held a dataset: no arm of the oneof
             return dataset_pb2.NamespaceVersionResponse()
         return dataset_pb2.NamespaceVersionResponse(version=version)
+
+    async def _handle_history(self, request: Request) -> None:
+        await self._handle(
+            request,
+            dataset_pb2.HistoryRequest,
+            dataset_pb2.HistoryResponse,
+            self._call_history,
+        )
+
+    def _call_history(
+        self, req: dataset_pb2.HistoryRequest
+    ) -> dataset_pb2.HistoryResponse:
+        snapshots = self._adapter.history(req.name, namespace=req.namespace)
+        return dataset_pb2.HistoryResponse(
+            snapshots=dataset_pb2.DatasetSnapshotInfoList(
+                items=[_dataset_snapshot_info_to_pb(snapshot) for snapshot in snapshots]
+            )
+        )
+
+    async def _handle_stats(self, request: Request) -> None:
+        await self._handle(
+            request,
+            dataset_pb2.StatsRequest,
+            dataset_pb2.StatsResponse,
+            self._call_stats,
+        )
+
+    def _call_stats(self, req: dataset_pb2.StatsRequest) -> dataset_pb2.StatsResponse:
+        namespace = req.namespace if req.HasField("namespace") else None
+        stats = self._adapter.stats(namespace=namespace)
+        return dataset_pb2.StatsResponse(
+            stats=dataset_pb2.DatasetStatsList(
+                items=[_dataset_stats_to_pb(item) for item in stats]
+            )
+        )
 
     async def _handle_drop(self, request: Request) -> None:
         await self._handle(

@@ -26,6 +26,7 @@ from naas_abi_core.services.source_control.SourceControlPorts import (
     DiffFile,
     FileContent,
     FileWrite,
+    GitToken,
     ISourceControlAdapter,
     MergeResult,
     Proposal,
@@ -652,6 +653,18 @@ class LocalGitAdapter(ISourceControlAdapter):
     def mint_git_token(self, *, user_id: str, external_id: str | None = None) -> str:
         del user_id, external_id
         return "local"
+
+    def mint_revocable_git_token(
+        self, *, user_id: str, external_id: str | None = None
+    ) -> GitToken:
+        # Local repositories need no token: one fixed name, nothing to revoke.
+        del user_id, external_id
+        return GitToken(name="local", token="local")
+
+    def revoke_git_token(
+        self, *, user_id: str, name: str, external_id: str | None = None
+    ) -> None:
+        del user_id, name, external_id
 
     def mint_repo_token(
         self, *, repo_id: str, permission: str = "write", ttl_seconds: int = 3600

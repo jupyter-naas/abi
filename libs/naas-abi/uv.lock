@@ -2097,7 +2097,7 @@ wheels = [
 
 [[package]]
 name = "naas-abi"
-version = "7.10.0"
+version = "7.11.0"
 source = { virtual = "." }
 dependencies = [
     { name = "aiosqlite" },
@@ -2192,7 +2192,7 @@ dev = [
 
 [[package]]
 name = "naas-abi-core"
-version = "6.6.0"
+version = "6.7.0"
 source = { editable = "../naas-abi-core" }
 dependencies = [
     { name = "click" },
@@ -2305,6 +2305,7 @@ provides-extras = ["ssh", "aws", "qdrant", "sqlite-vec", "all", "openrouter", "d
 dev = [
     { name = "moto", extras = ["s3"], specifier = ">=5.0.0" },
     { name = "mypy", specifier = ">=1.19.0" },
+    { name = "naas-abi-sdk", extras = ["websocket"], editable = "../naas-abi-sdk" },
     { name = "pytest", specifier = ">=9.0.1" },
     { name = "python-semantic-release", specifier = ">=9.21.0" },
     { name = "testcontainers", specifier = ">=4.13.2" },
@@ -2361,7 +2362,7 @@ dev = [
 
 [[package]]
 name = "naas-abi-proto"
-version = "0.6.1"
+version = "0.7.0"
 source = { editable = "../naas-abi-proto" }
 dependencies = [
     { name = "protobuf" },
@@ -2378,7 +2379,7 @@ dev = [
 
 [[package]]
 name = "naas-abi-sdk"
-version = "0.9.0"
+version = "0.10.0"
 source = { editable = "../naas-abi-sdk" }
 dependencies = [
     { name = "naas-abi-proto" },
@@ -2400,13 +2401,14 @@ requires-dist = [
     { name = "langgraph-checkpoint", marker = "extra == 'langgraph'", specifier = ">=3.0.1,<4" },
     { name = "naas-abi-proto", editable = "../naas-abi-proto" },
     { name = "nats-py", specifier = ">=2.16.0,<3" },
+    { name = "nats-py", extras = ["aiohttp"], marker = "extra == 'websocket'", specifier = ">=2.16.0,<3" },
     { name = "opentelemetry-api", marker = "extra == 'otel'", specifier = ">=1.27,<2" },
     { name = "opentelemetry-exporter-otlp-proto-http", marker = "extra == 'otel'", specifier = ">=1.27,<2" },
     { name = "opentelemetry-sdk", marker = "extra == 'otel'", specifier = ">=1.27,<2" },
     { name = "pydantic", marker = "extra == 'workflows'", specifier = ">=2,<3" },
     { name = "rdflib", marker = "extra == 'rdf'", specifier = ">=7,<8" },
 ]
-provides-extras = ["models", "agents", "rdf", "workflows", "langgraph", "agent", "otel"]
+provides-extras = ["models", "agents", "rdf", "workflows", "langgraph", "agent", "websocket", "otel"]
 
 [package.metadata.requires-dev]
 dev = [

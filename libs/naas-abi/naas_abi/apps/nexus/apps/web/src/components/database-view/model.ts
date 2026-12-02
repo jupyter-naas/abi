@@ -8,6 +8,9 @@
  * values, so they work the same whatever the row type is.
  */
 
+import { isBlank, type ColumnFilterState } from '@/lib/graph-query/filters';
+import { rowMatchesColumnFilter } from '@/components/settings/users-table/users-table-filter';
+
 // ---------------------------------------------------------------------------
 // Properties
 // ---------------------------------------------------------------------------
@@ -60,6 +63,9 @@ export interface ViewConfig<K extends string = string, T extends string = string
   filters: Filter<K>[];
   sort: SortRule<K> | null;
   groupBy: K | null;
+  /** The table's column filters (the header funnels, as in Settings' tables): ticked values
+   *  and conditions per property, on top of ``filters``. */
+  columnFilters?: Partial<Record<K, ColumnFilterState>>;
 }
 
 export interface RecordGroup<R> {
@@ -110,7 +116,11 @@ export interface DatabaseSchema<R, K extends string> {
   propertyText: (record: R, key: K) => string;
   /** Distinct values seen for a property across rows; option order when known. */
   facetValues: (records: R[], key: K) => string[];
-  applyFilters: (records: R[], filters: Filter<K>[]) => R[];
+  applyFilters: (
+    records: R[],
+    filters: Filter<K>[],
+    columnFilters?: Partial<Record<K, ColumnFilterState>>,
+  ) => R[];
   applySearch: (records: R[], search: string) => R[];
   applySort: (records: R[], sort: SortRule<K> | null) => R[];
   /**
@@ -168,7 +178,19 @@ export function createSchema<R, K extends string>(
     }
   };
 
-  const applyFilters = (records: R[], filters: Filter<K>[]) => {
+  const applyFilters = (
+    records: R[],
+    filters: Filter<K>[],
+    columnFilters?: Partial<Record<K, ColumnFilterState>>,
+  ) => {
+    const columns = Object.entries(columnFilters ?? {}).filter(
+      ([key, state]) => key in propertyByKey && !isBlank(state as ColumnFilterState),
+    ) as [K, ColumnFilterState][];
+    if (columns.length > 0) {
+      records = records.filter((record) =>
+        columns.every(([key, state]) => rowMatchesColumnFilter(propertyValues(record, key), state)),
+      );
+    }
     const active = filters.filter(
       (f) => f.property in propertyByKey && (!operatorNeedsValue(f.operator) || f.value.trim() !== ''),
     );

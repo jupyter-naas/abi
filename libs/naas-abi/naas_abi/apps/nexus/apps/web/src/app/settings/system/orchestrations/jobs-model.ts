@@ -215,7 +215,7 @@ export interface JobsLocation extends JobFacets {
 export function encodeJobsLocation(
   location: JobsLocation,
   params: URLSearchParams,
-  _defaultView: JobsView = 'jobs',
+  _defaultView: JobsView = 'overview',
 ): URLSearchParams {
   const next = new URLSearchParams(params.toString());
   // `kind` was the job/workflow filter before the type picker: dropped from old links.
@@ -229,7 +229,7 @@ export function encodeJobsLocation(
   return next;
 }
 
-export function decodeJobsLocation(params: URLSearchParams, defaultView: JobsView = 'jobs'): JobsLocation {
+export function decodeJobsLocation(params: URLSearchParams, defaultView: JobsView = 'overview'): JobsLocation {
   const asked = params.get('view');
   const view = VIEWS.find((v) => v === asked) ?? defaultView;
   const statuses = (params.get('status') ?? '').split(',').filter(Boolean);

@@ -12,8 +12,8 @@ import {
   Shield,
   Zap,
   type LucideIcon,
+  GraphStar,
 } from 'lucide-react';
-import { GraphStar } from '@/components/icons/graph-star';
 import { useAdminEventsLog } from '@/app/settings/system/events/admin-events-log';
 import {
   projectEventToFeedItem,

@@ -19,7 +19,7 @@ export type KitEntry = {
 
 export const KIT_CATALOG: readonly KitEntry[] = [
   { module: 'button', id: 'buttons', label: 'Buttons', use: 'Every action. Primary once per view; secondary, ghost, destructive; icon buttons in toolbars. 36px in headers (md), 32px inline (sm).' },
-  { module: 'badge', id: 'badges', label: 'Badges', use: 'A status, a kind, a count beside a label. Mono for identifiers.' },
+  { module: 'badge', id: 'badges', label: 'Badges', use: 'A status, a kind, a count beside a label. Mono for identifiers. CountBadge: a count or a dot on an icon button.' },
   { module: 'input', id: 'fields', label: 'Inputs', use: 'Input, Select, Textarea. Always inside a Field.' },
   { module: 'checkbox', id: 'fields', label: 'Checkbox', use: 'A yes/no choice in a form or a table row; indeterminate in a select-all header.' },
   { module: 'field', id: 'fields', label: 'Field', use: 'Label, control, hint or error. Replaces SettingsField, .org-settings-field, .account-profile-field.' },
@@ -36,7 +36,7 @@ export const KIT_CATALOG: readonly KitEntry[] = [
   { module: 'hover-tip', id: 'hover-tip', label: 'Hover tip', use: 'A title and what it is for, beside a link or a picker, after a pause (a link 1 s, a picker 1.5 s): the Settings column, its pickers. Stays inside the screen.' },
   { module: 'tree-row', id: 'tree', label: 'List and tree rows', use: 'Sidebar lists and trees: twisty, icon, label, hover actions.' },
   { module: 'split-pane', id: 'split', label: 'Split pane', use: 'The drag handle between two columns (sidebar, settings nav, AI pane).' },
-  { module: 'dialog', id: 'dialogs', label: 'Dialog', use: 'Every modal, five widths: sm, md, lg, xl, full. Focus trapped, Escape closes, ⌘↵ submits; dismissible={false} keeps it open while an action runs.' },
+  { module: 'dialog', id: 'dialogs', label: 'Dialog', use: 'Every modal, five widths: sm, md, lg, xl, full; side="right" for a full-height panel on the right. Focus trapped, Escape closes, ⌘↵ submits; dismissible={false} keeps it open while an action runs.' },
   { module: 'dialogs', id: 'dialogs', label: 'Confirm and prompt', use: 'useConfirm (with type-to-confirm) and usePrompt instead of window.confirm / prompt.' },
   { module: 'toast', id: 'toasts', label: 'Toast', use: 'toast.success / toast.error from anywhere; one stack for the whole app.' },
 ];

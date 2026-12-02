@@ -130,11 +130,13 @@ def _feature_groups() -> list[LevelGroup]:
     from typing import get_args
 
     from naas_abi.apps.nexus.apps.api.app.core.config import FeatureKey
+    from naas_abi.apps.nexus.apps.api.app.core.feature_flags import PLATFORM_ONLY_FEATURES
     from naas_abi.apps.nexus.apps.api.app.services.feature_access.service import feature_label
 
     found: dict[str, list[LevelAction]] = {
         key: [LevelAction(USE_FEATURE, "list", f"${{scope}}/nexus:feature/{key}")]
         for key in get_args(FeatureKey)
+        if key not in PLATFORM_ONLY_FEATURES
     }
     for a in NEXUS_ACTIONS:
         if a.feature is None:
@@ -311,6 +313,22 @@ def with_levels(document: Any, mode: Mode, levels: Mapping[str, str]) -> dict[st
         else getattr(document, "version", None)
     )
     return {"version": version, "statements": [*kept, *statements(levels, mode)]}
+
+
+def ceiling_levels(documents: Iterable[Any]) -> dict[str, Level] | None:
+    """Each group's highest level the policies above allow (``documents``: their caps, the
+    lowest of them); None when nothing is above (issue #1690: a workspace's Core Services
+    offer no level its organization caps)."""
+    found: dict[str, Level] | None = None
+    for document in documents:
+        levels = levels_of(document, "cap")
+        if found is None:
+            found = dict(levels)
+            continue
+        for key, level in levels.items():
+            if _RANK[level] < _RANK[found.get(key, "admin")]:
+                found[key] = level
+    return found
 
 
 def check_changes(changes: Mapping[str, str], mode: Mode) -> None:

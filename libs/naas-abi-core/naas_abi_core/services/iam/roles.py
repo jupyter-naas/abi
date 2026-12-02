@@ -29,6 +29,9 @@ from naas_abi_core.services.iam.catalog import (
 from naas_abi_core.services.iam.IAMPorts import Policy
 from naas_abi_core.services.iam.module_scopes import SERVICE as MODULE_SCOPES
 from naas_abi_core.services.iam.policy import PolicyDocument, Statement
+from naas_abi_core.services.notification.iam_catalog import (
+    SELF_ACTIONS as NOTIFICATION_SELF_ACTIONS,
+)
 
 VIEWER = "builtin.viewer"
 MEMBER = "builtin.member"
@@ -135,12 +138,19 @@ PLATFORM_TYPES: tuple[_PlatformRow, ...] = (
     _PlatformRow(
         "source_control",
         ("forge_user/${principal.id}",),
-        self_=("EnsureUser", "MintGitToken"),
+        self_=("EnsureUser", "MintGitToken", "RevokeGitToken"),
     ),
     _PlatformRow(
         "activity_log",
         ("actor/${principal.id}",),
         self_=("Query", "QueryStream", "Record"),
+    ),
+    # A user's own notifications. Notify and Close are producers' actions,
+    # never a self row: a user cannot notify another user.
+    _PlatformRow(
+        "notification",
+        ("inbox/${principal.id}",),
+        self_=NOTIFICATION_SELF_ACTIONS,
     ),
     _PlatformRow(
         "iam",
@@ -544,6 +554,11 @@ _API_FOR_USERS = (
         "repositories of slides, documents, sheets and code",
     ),
     ("CodingEnvironment", "coding_environment", "coding workspaces"),
+    (
+        "Notification",
+        "notification",
+        "each user's inbox, and the notifications Nexus sends as itself",
+    ),
 )
 # What the engine does while it boots, runs modules' jobs and schedulers.
 _ENGINE_SERVICES = (
@@ -563,6 +578,8 @@ _ENGINE_SERVICES = (
     ("SourceControl", "source_control"),
     ("CodingEnvironment", "coding_environment"),
     ("Identity", "identity"),
+    # Core services notify and close waits as the engine.
+    ("Notification", "notification"),
 )
 
 
@@ -609,6 +626,14 @@ def api_policy(registry: CatalogRegistry | None = None) -> Policy:
             actions=("secret:Get", "secret:Set"),
             resources=("abi:secret:secret/*",),
             sid="ConfiguredSeedCredentials",
+        ),
+        # coding_environment hands a secret to one sandbox for the user it acts
+        # for, unread (the user's own Use bounds it), wherever the key is placed.
+        Statement(
+            effect="Allow",
+            actions=("secret:Use",),
+            resources=("*",),
+            sid="SandboxCredentialsForUsers",
         ),
         Statement(
             effect="Allow",

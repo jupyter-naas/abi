@@ -467,6 +467,16 @@ class SourceControlPrimaryAdapterNATS(ServicePrimary):
             handler=self._handle_mint_git_token,
         )
         await service.add_endpoint(
+            name="mint_revocable_git_token",
+            subject=f"{SUBJECT_PREFIX}.mint_revocable_git_token",
+            handler=self._handle_mint_revocable_git_token,
+        )
+        await service.add_endpoint(
+            name="revoke_git_token",
+            subject=f"{SUBJECT_PREFIX}.revoke_git_token",
+            handler=self._handle_revoke_git_token,
+        )
+        await service.add_endpoint(
             name="mint_repo_token",
             subject=f"{SUBJECT_PREFIX}.mint_repo_token",
             handler=self._handle_mint_repo_token,
@@ -1194,6 +1204,37 @@ class SourceControlPrimaryAdapterNATS(ServicePrimary):
     ) -> source_control_pb2.MintGitTokenResponse:
         token = self._adapter.mint_git_token(user_id=req.user_id)
         return source_control_pb2.MintGitTokenResponse(token=token)
+
+    async def _handle_mint_revocable_git_token(self, request: Request) -> None:
+        await self._handle(
+            request,
+            source_control_pb2.MintRevocableGitTokenRequest,
+            source_control_pb2.MintRevocableGitTokenResponse,
+            self._call_mint_revocable_git_token,
+        )
+
+    def _call_mint_revocable_git_token(
+        self, req: source_control_pb2.MintRevocableGitTokenRequest
+    ) -> source_control_pb2.MintRevocableGitTokenResponse:
+        # The token goes only into the reply to its caller.
+        minted = self._adapter.mint_revocable_git_token(user_id="")
+        return source_control_pb2.MintRevocableGitTokenResponse(
+            git_token=source_control_pb2.GitToken(name=minted.name, token=minted.token)
+        )
+
+    async def _handle_revoke_git_token(self, request: Request) -> None:
+        await self._handle(
+            request,
+            source_control_pb2.RevokeGitTokenRequest,
+            source_control_pb2.RevokeGitTokenResponse,
+            self._call_revoke_git_token,
+        )
+
+    def _call_revoke_git_token(
+        self, req: source_control_pb2.RevokeGitTokenRequest
+    ) -> source_control_pb2.RevokeGitTokenResponse:
+        self._adapter.revoke_git_token(user_id="", name=req.name)
+        return source_control_pb2.RevokeGitTokenResponse()
 
     async def _handle_mint_repo_token(self, request: Request) -> None:
         await self._handle(

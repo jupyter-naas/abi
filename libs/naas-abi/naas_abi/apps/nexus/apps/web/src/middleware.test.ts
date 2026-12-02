@@ -38,6 +38,25 @@ describe('middleware auth redirects', () => {
     expect(response.headers.get('location')).toContain('/auth/login?redirect=');
   });
 
+  it('sends a visitor with no auth cookie from the inbox to the login', () => {
+    process.env.NODE_ENV = 'production';
+
+    const response = middleware(requestFor('/inbox'));
+    expect(response.status).toBe(307);
+    expect(response.headers.get('location')).toContain('/auth/login?redirect=%2Finbox');
+    expect(middleware(requestFor('/inbox', { 'nexus-auth-flag': 'true' })).headers.get('location')).toBeNull();
+  });
+
+  it('lets anyone load the push service worker and the web app manifest', () => {
+    process.env.NODE_ENV = 'production';
+
+    for (const path of ['/sw.js', '/manifest.webmanifest']) {
+      const response = middleware(requestFor(path));
+      expect(response.headers.get('location')).toBeNull();
+      expect(response.status).toBe(200);
+    }
+  });
+
   it('redirects the login when auth cookie is present when auth cookie is present', () => {
     process.env.NODE_ENV = 'production';
 

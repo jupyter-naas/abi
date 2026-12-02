@@ -1,4 +1,5 @@
 import { authFetch } from '@/stores/auth';
+import { ceilingAllows, isOffered, type OfferCeiling } from '@/components/access/offer/offer-model';
 import { enabledLabel, type ModuleItem } from '@/components/settings/module-items-model';
 import { OFFER_KINDS, type OfferKind, type OfferState } from '@/lib/access-model/workspace-offer';
 
@@ -129,6 +130,26 @@ export function offeredModules(offered: OfferState['offered'] | null | undefined
     for (const item of offered[kind] ?? []) found.add(item.module);
   }
   return found;
+}
+
+/**
+ * The rows the organization lets the workspace offer (`ceiling`, #1690), and those it offers
+ * already (to be taken back): an orchestration above the ceiling is not shown, as a feature the
+ * organization does not offer is not. All of them while nothing bounds it.
+ */
+export function rowsWithinCeiling<T extends Pick<WorkflowSetting, 'type' | 'module_id' | 'name'>>(
+  rows: T[],
+  ceiling: OfferCeiling,
+  offered: OfferState['offered'] | null | undefined,
+): T[] {
+  if (!ceiling) return rows;
+  return rows.filter((row) => {
+    const kind = workflowKind(row.type);
+    return (
+      (offered ? isOffered(offered, kind, row.module_id, row.name) : false) ||
+      ceilingAllows(ceiling, kind, row.module_id, row.name)
+    );
+  });
 }
 
 /** The rows of the modules offered (all of them while the offer is not read). */

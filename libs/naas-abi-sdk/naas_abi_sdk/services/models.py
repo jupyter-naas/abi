@@ -242,6 +242,14 @@ class DatasetSnapshotInfo:
 
 
 @dataclass
+class DatasetStats:
+    name: str = ""
+    namespace: str = "default"
+    updated_at: datetime | None = None
+    size_bytes: int = 0
+
+
+@dataclass
 class QueryResult:
     columns: list[str] = field(default_factory=list)
     rows: list[dict[str, Any]] = field(default_factory=list)
@@ -332,6 +340,35 @@ class CollectionSpec:
     name: str
     fields: tuple[FieldSpec, ...] = ()
     unique_together: tuple[tuple[str, ...], ...] = ()
+    # The data field holding each document's partition: set when the
+    # collection is created, never changed. Unique constraints apply per partition.
+    partition_key: str | None = None
+
+
+@dataclass(frozen=True)
+class Put:
+    # A batch put: if_version None (upsert), 0 (create only) or a version.
+    collection: str
+    id: str
+    data: dict[str, Any]
+    if_version: int | None = None
+
+
+@dataclass(frozen=True)
+class Delete:
+    # A batch delete; without a version, a missing document is no error.
+    collection: str
+    id: str
+    if_version: int | None = None
+
+
+@dataclass(frozen=True)
+class Event:
+    # A change event, written to the outbox with the batch. Its payload
+    # reaches every subscriber of the namespace: ids and small facts only.
+    type: str
+    payload: dict[str, Any] = field(default_factory=dict)
+    delivery: str = "publish"
 
 
 @dataclass
@@ -375,6 +412,7 @@ DTO_TYPES = {
     "abi.dataset.v1.DatasetSpec": DatasetSpec,
     "abi.dataset.v1.DatasetInfo": DatasetInfo,
     "abi.dataset.v1.DatasetSnapshotInfo": DatasetSnapshotInfo,
+    "abi.dataset.v1.DatasetStats": DatasetStats,
     "abi.dataset.v1.QueryResult": QueryResult,
     "abi.email.v1.EmailAttachment": EmailAttachment,
     "abi.email.v1.SentEmailSummary": SentEmailSummary,

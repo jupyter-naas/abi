@@ -96,6 +96,19 @@ Resource type: `secret/<key>` (`opaque`, so `/` is `%2F`), placed by key prefix.
 | `Get` | read | `secret/<key>` | `get` |
 | `Set` | write | `secret/<key>` | `set` |
 | `Remove` | write | `secret/<key>` | `remove` |
+| `Use` | write | `secret/<key>` | none: in process only |
+
+* **`Use` hands a secret on without showing it.** `Secret.use(key)` returns the
+  value only when the call's actor is a first-party account (`api`, `engine`)
+  acting for a user, and both may `Use` the key (`api` holds `secret:Use`
+  everywhere; the user bounds it). Any other actor, or a call for no user, gets
+  `None`; a key the user sees but may not use raises `PermissionDeniedError`.
+  `Get` is not needed and does not change: a member has `Use` (write), a viewer
+  has not. Its one caller is `coding_environment`'s `grant_secret`, which gives
+  the value to one sandbox as a credential that the sandbox's processes never
+  read. No NATS subject sends the value to a remote caller; `use` reads the
+  local adapters (a NATS secret adapter's owner checks `Get`). Tests:
+  `Secret_use_test.py`.
 
 * **Keys are validated before the check.** IAM percent-encodes an id, so any
   string matches a prefix pattern whatever follows the prefix; a store that

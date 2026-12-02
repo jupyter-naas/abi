@@ -38,6 +38,9 @@ def kernel_catalogs() -> tuple[ActionCatalog, ...]:
     from naas_abi_core.services.model_registry.iam_catalog import (
         CATALOG as MODEL_REGISTRY,
     )
+    from naas_abi_core.services.notification.iam_catalog import (
+        CATALOG as NOTIFICATION,
+    )
     from naas_abi_core.services.object_storage.iam_catalog import (
         CATALOG as OBJECT_STORAGE,
     )
@@ -61,6 +64,7 @@ def kernel_catalogs() -> tuple[ActionCatalog, ...]:
         EVENT,
         IDENTITY,
         MODEL_REGISTRY,
+        NOTIFICATION,
         SOURCE_CONTROL,
         # Data services.
         CACHE,
@@ -109,4 +113,3 @@ def register_listers(iam: Any, owners: Iterable[Any]) -> list[tuple[str, str]]:
                 continue
             registered.append((service, type_name))
     return registered
-

@@ -30,7 +30,7 @@ export function parseOrchestrationsLayout(value: string | null | undefined): Orc
 }
 
 /** The tab a workspace's Orchestrations opens on, left out of its URL. */
-const DEFAULT_VIEW: JobsView = 'jobs';
+const DEFAULT_VIEW: JobsView = 'overview';
 
 /** The pickers a URL holds (the page's own reading of it). */
 export function facetsOf(search: string): JobFacets {
@@ -50,6 +50,18 @@ export function withFacets(search: string, facets: JobFacets, job: string | null
 
 export function href(basePath: string, query: string): string {
   return query ? `${basePath}?${query}` : basePath;
+}
+
+/** The dashboard (Overview, no job nor run open), the sidebar's pickers kept. */
+export function dashboardHref(basePath: string, search: string): string {
+  return href(basePath, withFacets(search, facetsOf(search), null, 'overview'));
+}
+
+/** On Orchestrations (`basePath`) but not on its dashboard: another tab, a job or a run open. */
+export function awayFromDashboard(pathname: string | null, search: string, basePath: string): boolean {
+  if (!pathname || pathname.split('?')[0] !== basePath) return false;
+  const location = decodeJobsLocation(new URLSearchParams(search), DEFAULT_VIEW);
+  return location.view !== DEFAULT_VIEW || location.job !== null || location.run !== null;
 }
 
 /** The jobs the pickers and the search keep, A–Z. */

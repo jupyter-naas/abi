@@ -203,6 +203,24 @@ class SourceControlClient:
             "abi.svc.source_control.v1.mint_git_token", request, pb.MintGitTokenResponse
         )
 
+    async def mint_revocable_git_token(
+        self, request: pb.MintRevocableGitTokenRequest
+    ) -> pb.MintRevocableGitTokenResponse:
+        return await self._transport.call(
+            "abi.svc.source_control.v1.mint_revocable_git_token",
+            request,
+            pb.MintRevocableGitTokenResponse,
+        )
+
+    async def revoke_git_token(
+        self, request: pb.RevokeGitTokenRequest
+    ) -> pb.RevokeGitTokenResponse:
+        return await self._transport.call(
+            "abi.svc.source_control.v1.revoke_git_token",
+            request,
+            pb.RevokeGitTokenResponse,
+        )
+
     async def mint_repo_token(
         self, request: pb.MintRepoTokenRequest
     ) -> pb.MintRepoTokenResponse:

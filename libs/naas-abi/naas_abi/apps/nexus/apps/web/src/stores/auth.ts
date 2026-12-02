@@ -77,6 +77,36 @@ import {
   shouldUseSettingsCache,
 } from '@/lib/settings-cache';
 
+// How long the sign-out waits for this browser's push subscription to be released.
+const PUSH_RELEASE_WAIT_MS = 3000;
+
+/** Whether this browser can hold a push subscription at all (a service worker). */
+function mayHavePush(): boolean {
+  return typeof navigator !== 'undefined' && 'serviceWorker' in navigator;
+}
+
+/** Release this browser's push device for the person signing out, with the session they
+ *  still have (the CSRF token is read before the state is cleared). Never rejects. */
+async function releasePushAtSignOut(csrfToken: string | null): Promise<void> {
+  if (typeof window === 'undefined') return;
+  const fetcher = (url: string, options: RequestInit = {}) =>
+    fetch(url.startsWith('http') ? url : `${getApiUrl()}${url}`, {
+      ...options,
+      credentials: 'include',
+      headers: {
+        ...((options.headers as Record<string, string> | undefined) ?? {}),
+        ...(csrfToken ? { [CSRF_HEADER]: csrfToken } : {}),
+      },
+    });
+  try {
+    // Loaded here: push.ts reads this store.
+    const { releasePush } = await import('@/lib/notifications/push');
+    await releasePush(fetcher);
+  } catch {
+    // Best effort.
+  }
+}
+
 export const useAuthStore = create<AuthState>()(
   persist(
     (set, get) => ({
@@ -100,12 +130,24 @@ export const useAuthStore = create<AuthState>()(
         clearViewFlag();
         forgetSettingsPaths();
         const { csrfToken } = get();
+        // First, while the session still answers: this browser stops getting the pushes
+        // of the person signing out (lib/notifications/push.ts). It waits at most a few
+        // seconds; the sign-out goes on whatever happens.
+        const released = mayHavePush()
+          ? Promise.race([
+              releasePushAtSignOut(csrfToken),
+              new Promise<void>((resolve) => setTimeout(resolve, PUSH_RELEASE_WAIT_MS)),
+            ])
+          : Promise.resolve();
         // The API ends the session; the provider may end its own too.
-        void fetch(`${getApiUrl()}/api/auth/oidc/logout`, {
-          method: 'POST',
-          credentials: 'include',
-          headers: csrfToken ? { [CSRF_HEADER]: csrfToken } : {},
-        })
+        void released
+          .then(() =>
+            fetch(`${getApiUrl()}/api/auth/oidc/logout`, {
+              method: 'POST',
+              credentials: 'include',
+              headers: csrfToken ? { [CSRF_HEADER]: csrfToken } : {},
+            }),
+          )
           .then((r) => (r.ok ? r.json() : null))
           .then((data) => {
             if (data?.end_session_url && typeof window !== 'undefined') {

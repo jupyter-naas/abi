@@ -173,6 +173,12 @@ class _BlockedMergeAdapter(ISourceControlAdapter):
     def mint_git_token(self, **kwargs) -> str:
         return "git-token"
 
+    def mint_revocable_git_token(self, **kwargs):
+        raise NotImplementedError
+
+    def revoke_git_token(self, **kwargs) -> None:
+        raise NotImplementedError
+
     def mint_repo_token(self, **kwargs) -> RepoToken:
         raise NotImplementedError("no repository tokens")
 

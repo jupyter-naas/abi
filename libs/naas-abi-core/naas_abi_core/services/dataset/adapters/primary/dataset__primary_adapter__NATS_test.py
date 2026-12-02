@@ -32,6 +32,7 @@ from naas_abi_core.services.dataset.DatasetPort import (
     DatasetSnapshotInfo,
     DatasetSnapshotNotFoundError,
     DatasetSpec,
+    DatasetStats,
     IDatasetPort,
     QueryResult,
     WriteMode,
@@ -155,15 +156,47 @@ class _StubAdapter(IDatasetPort):
 
     def list_snapshots(self) -> builtins.list[DatasetSnapshotInfo]:
         return [
-            DatasetSnapshotInfo(snapshot_id=info.snapshot_id, created_at=datetime.now(UTC))
+            DatasetSnapshotInfo(
+                snapshot_id=info.snapshot_id, created_at=datetime.now(UTC)
+            )
             for info in self.datasets.values()
         ]
 
     def namespace_version(self, namespace: str) -> int | None:
         versions = [
-            info.snapshot_id for (ns, _), info in self.datasets.items() if ns == namespace
+            info.snapshot_id
+            for (ns, _), info in self.datasets.items()
+            if ns == namespace
         ]
         return max(versions, default=None)
+
+    def history(
+        self, name: str, *, namespace: str = "default"
+    ) -> builtins.list[DatasetSnapshotInfo]:
+        info = self.datasets.get((namespace, name))
+        if info is None:
+            raise DatasetNotFoundError(name, namespace)
+        return [
+            DatasetSnapshotInfo(
+                snapshot_id=info.snapshot_id,
+                created_at=datetime(2026, 12, 1, tzinfo=UTC),
+            )
+        ]
+
+    def stats(self, *, namespace: str | None = None) -> builtins.list[DatasetStats]:
+        return [
+            DatasetStats(
+                name=name,
+                namespace=ns,
+                # The first dataset's last change has expired: no time.
+                updated_at=(
+                    None if info.snapshot_id == 1 else datetime(2026, 12, 1, tzinfo=UTC)
+                ),
+                size_bytes=100 * info.snapshot_id,
+            )
+            for (ns, name), info in self.datasets.items()
+            if namespace is None or ns == namespace
+        ]
 
     def drop(self, name: str, *, namespace: str = "default") -> None:
         key = (namespace, name)
@@ -246,7 +279,9 @@ def test_successful_create_returns_info_with_no_error():
     spec = dataset_pb2.DatasetSpec(
         name="events",
         namespace="acme",
-        columns=[dataset_pb2.ColumnSpec(name="id", type=dataset_pb2.COLUMN_TYPE_STRING)],
+        columns=[
+            dataset_pb2.ColumnSpec(name="id", type=dataset_pb2.COLUMN_TYPE_STRING)
+        ],
     )
     request = _FakeRequest(
         data=dataset_pb2.CreateRequest(spec=spec).SerializeToString(),
@@ -308,12 +343,16 @@ def test_dataset_already_exists_maps_to_call_error_with_detail():
 
 def test_dataset_schema_error_maps_to_call_error_without_detail():
     class _SchemaErrorAdapter(_StubAdapter):
-        def write(self, name, rows, *, namespace="default", mode="append", snapshot_id=None):
+        def write(
+            self, name, rows, *, namespace="default", mode="append", snapshot_id=None
+        ):
             raise DatasetSchemaError("rows are not valid JSON")
 
     adapter = DatasetPrimaryAdapterNATS(_SchemaErrorAdapter(), SECRET)
     request = _FakeRequest(
-        data=dataset_pb2.WriteRequest(name="events", namespace="acme").SerializeToString(),
+        data=dataset_pb2.WriteRequest(
+            name="events", namespace="acme"
+        ).SerializeToString(),
         headers={AUTH_HEADER: _valid_token()},
         subject="abi.svc.dataset.v1.write",
     )
@@ -334,7 +373,9 @@ def test_dataset_snapshot_not_found_maps_to_call_error_with_detail():
 
     adapter = DatasetPrimaryAdapterNATS(_SnapshotMissingAdapter(), SECRET)
     request = _FakeRequest(
-        data=dataset_pb2.QueryRequest(sql="SELECT 1", namespace="acme").SerializeToString(),
+        data=dataset_pb2.QueryRequest(
+            sql="SELECT 1", namespace="acme"
+        ).SerializeToString(),
         headers={AUTH_HEADER: _valid_token()},
         subject="abi.svc.dataset.v1.query",
     )
@@ -395,6 +436,66 @@ def test_unexpected_exception_maps_to_internal_and_does_not_leak_message():
 # ---------------------------------------------------------------------------
 # Round trips (also exercises the Struct-based row encoding).
 # ---------------------------------------------------------------------
+
+
+def test_history_round_trips_and_answers_not_found():
+    stub = _StubAdapter()
+    stub.create(DatasetSpec(name="a", namespace="acme", columns=()))
+    adapter = DatasetPrimaryAdapterNATS(stub, SECRET)
+
+    def ask(name: str) -> dataset_pb2.HistoryResponse:
+        request = _FakeRequest(
+            data=dataset_pb2.HistoryRequest(
+                name=name, namespace="acme"
+            ).SerializeToString(),
+            headers={AUTH_HEADER: _valid_token()},
+            subject="abi.svc.dataset.v1.history",
+        )
+        asyncio.run(adapter._handle_history(request))
+        response = dataset_pb2.HistoryResponse()
+        response.ParseFromString(request.responses[0])
+        return response
+
+    found = ask("a")
+    assert not found.HasField("error")
+    assert [item.snapshot_id for item in found.snapshots.items] == [1]
+    assert found.snapshots.items[0].created_at.ToDatetime(tzinfo=UTC) == datetime(
+        2026, 12, 1, tzinfo=UTC
+    )
+    missing = ask("b")
+    assert missing.error.HasField("not_found")
+
+
+@pytest.mark.parametrize(
+    ("namespace", "names"), [("acme", ["a", "b"]), (None, ["a", "b", "c"])]
+)
+def test_stats_round_trip_with_an_unset_time_and_an_optional_namespace(
+    namespace: str | None, names: list[str]
+):
+    stub = _StubAdapter()
+    stub.create(DatasetSpec(name="a", namespace="acme", columns=()))
+    stub.create(DatasetSpec(name="b", namespace="acme", columns=()))
+    stub.create(DatasetSpec(name="c", namespace="other", columns=()))
+    adapter = DatasetPrimaryAdapterNATS(stub, SECRET)
+    message = dataset_pb2.StatsRequest()
+    if namespace is not None:
+        message.namespace = namespace
+    request = _FakeRequest(
+        data=message.SerializeToString(),
+        headers={AUTH_HEADER: _valid_token()},
+        subject="abi.svc.dataset.v1.stats",
+    )
+
+    asyncio.run(adapter._handle_stats(request))  # type: ignore[arg-type]
+
+    response = dataset_pb2.StatsResponse()
+    response.ParseFromString(request.responses[0])
+    assert not response.HasField("error")
+    items = {item.name: item for item in response.stats.items}
+    assert sorted(items) == names
+    assert not items["a"].HasField("updated_at")
+    assert items["b"].HasField("updated_at")
+    assert items["b"].size_bytes == 200
 
 
 def test_list_round_trips_datasets():

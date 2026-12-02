@@ -2,7 +2,8 @@ name: Pull Request Checks
 
 on:
   pull_request:
-    branches: [ main, master ]
+    # feat/work-platform is an integration branch: remove it when it merges into main.
+    branches: [ main, master, feat/work-platform ]
 
 jobs:
   # The locks that run hold no package with an advisory that
@@ -54,6 +55,11 @@ jobs:
           UV_PYTHON: ${{ matrix.python-version }}
           DOCUMENT_TEST_POSTGRES_DSN: postgresql://document_test:document_test@localhost:5432/document_test
         run: make test-document-core
+      - name: Run the work service on SQLite and PostgreSQL
+        env:
+          UV_PYTHON: ${{ matrix.python-version }}
+          DOCUMENT_TEST_POSTGRES_DSN: postgresql://document_test:document_test@localhost:5432/document_test
+        run: make test-work-core
       - name: Run the event log and activity log on PostgreSQL
         env:
           UV_PYTHON: ${{ matrix.python-version }}

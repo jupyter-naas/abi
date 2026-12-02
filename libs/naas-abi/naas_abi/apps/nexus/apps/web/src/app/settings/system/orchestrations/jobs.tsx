@@ -115,7 +115,12 @@ function FailuresNotice({ failures, onShow }: { failures: JobFailures; onShow: (
   const count = `${failures.count}${failures.more ? '+' : ''}`;
   return (
     <div data-failures>
-      <Notice tone="error" icon={<AlertTriangle size={14} aria-hidden="true" />}>
+      {/* Its line is centred on the button: the icon too, not at the top (#1706). */}
+      <Notice
+        tone="error"
+        className="items-center [&>span:first-child]:mt-0"
+        icon={<AlertTriangle size={14} aria-hidden="true" />}
+      >
         <div className="flex flex-wrap items-center gap-2">
           <span className="flex-1">
             {plural(failures.count, 'run', 'runs')}
@@ -169,7 +174,8 @@ export function JobsTab({
   const pathname = usePathname();
   const params = useSearchParams();
   // The tab it opens on: Orchestrations.
-  const defaultView: JobsLocation['view'] = 'jobs';
+  // The Overview is where Orchestrations opens (the sidebar's Dashboard too, #1706).
+  const defaultView: JobsLocation['view'] = 'overview';
   const [location, setLocation] = useState<JobsLocation>(() =>
     decodeJobsLocation(new URLSearchParams(params.toString()), defaultView),
   );

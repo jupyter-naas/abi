@@ -10,7 +10,7 @@ import { Notice } from '@/components/ui/notice';
 import { BinaryView } from './binary-view';
 import { CheckpointView } from './checkpoint-view';
 import { CodeView } from './code-view';
-import { DataGrid } from './data-grid';
+import { DataGrid } from '@/components/datasets/data-grid';
 import { EmailView } from './email-view';
 import { JsonTree } from './json-tree';
 import { MessageView } from './message-view';

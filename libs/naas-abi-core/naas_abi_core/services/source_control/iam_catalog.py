@@ -100,6 +100,13 @@ CATALOG = ActionCatalog(
         ),
         _action("ListWorkflowRuns", "list", ("repo",), "list_workflow_runs"),
         _action("EnsureUser", "admin", ("forge_user",), "ensure_user"),
-        _action("MintGitToken", "write", ("forge_user",), "mint_git_token"),
+        _action(
+            "MintGitToken",
+            "write",
+            ("forge_user",),
+            "mint_git_token",
+            "mint_revocable_git_token",
+        ),
+        _action("RevokeGitToken", "write", ("forge_user",), "revoke_git_token"),
     ),
 )

@@ -3,6 +3,7 @@ import localFont from 'next/font/local';
 import Script from 'next/script';
 import { AnalyticsPageTracker } from '@/components/analytics-page-tracker';
 import { AuthSessionManager } from '@/components/auth-session-manager';
+import { NotificationsLive } from '@/components/notifications/notifications-live';
 import { ThemeProvider } from '@/components/theme-provider';
 import { Toaster } from '@/components/ui/toast';
 import { ViewBanner } from '@/components/view-as/view-banner';
@@ -31,9 +32,13 @@ const DEFAULT_TITLE = 'ABI Nexus | naas.ai';
 const DEFAULT_DESCRIPTION =
   'The coordination platform where AI agents, knowledge, and humans connect into actionable intelligence.';
 const DEFAULT_OG_IMAGE = '/abi-logo-rounded.png';
+const DEFAULT_APP_NAME = 'Nexus';
+const DEFAULT_APPLE_ICON = '/icons/app/apple-touch-icon.png';
 
 async function fetchTenantBranding(): Promise<{
   title: string;
+  /** The name the Home Screen shows: the site's name, else the tab title. */
+  appName: string;
   description: string | null;
   ogImageUrl: string | null;
   faviconUrl: string | null;
@@ -47,17 +52,18 @@ async function fetchTenantBranding(): Promise<{
   try {
     const res = await fetch(`${apiBase}/api/tenant`, { next: { revalidate: 60 } });
     if (!res.ok) {
-      return { title: DEFAULT_TITLE, description: null, ogImageUrl: null, faviconUrl: null };
+      return { title: DEFAULT_TITLE, appName: DEFAULT_APP_NAME, description: null, ogImageUrl: null, faviconUrl: null };
     }
     const data = await res.json();
     return {
       title: (data.og_title ?? data.tab_title ?? DEFAULT_TITLE) as string,
+      appName: (data.name || data.tab_title || DEFAULT_APP_NAME) as string,
       description: (data.og_description ?? null) as string | null,
       ogImageUrl: (data.og_image_url ?? null) as string | null,
       faviconUrl: (data.favicon_url ?? null) as string | null,
     };
   } catch {
-    return { title: DEFAULT_TITLE, description: null, ogImageUrl: null, faviconUrl: null };
+    return { title: DEFAULT_TITLE, appName: DEFAULT_APP_NAME, description: null, ogImageUrl: null, faviconUrl: null };
   }
 }
 
@@ -66,7 +72,7 @@ export async function generateMetadata(): Promise<Metadata> {
     process.env.NEXT_PUBLIC_SITE_URL || 'http://localhost:3042'
   );
 
-  const { title, description, ogImageUrl, faviconUrl } = await fetchTenantBranding();
+  const { title, appName, description, ogImageUrl, faviconUrl } = await fetchTenantBranding();
   const resolvedDescription = description ?? DEFAULT_DESCRIPTION;
   const ogImage = ogImageUrl || DEFAULT_OG_IMAGE;
   const iconUrl = faviconUrl || '/favicon.ico';
@@ -89,7 +95,14 @@ export async function generateMetadata(): Promise<Metadata> {
     icons: {
       icon: iconUrl,
       shortcut: iconUrl,
-      apple: iconUrl,
+      apple: faviconUrl || DEFAULT_APPLE_ICON,
+    },
+    // Installable: the manifest reads the tenant's name and colors at request time.
+    manifest: '/manifest.webmanifest',
+    appleWebApp: {
+      capable: true,
+      title: appName,
+      statusBarStyle: 'default',
     },
   };
 }
@@ -163,6 +176,7 @@ export default function RootLayout({
             <ViewBanner />
             <WebSocketProvider>
               <AnalyticsPageTracker />
+              <NotificationsLive />
               {children}
             </WebSocketProvider>
             {/* The app's one toast stack: any component calls toast() from components/ui/toast. */}

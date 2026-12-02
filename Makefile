@@ -81,6 +81,7 @@ help:
 	@echo "  test-integration-core    Run core integration tests (testcontainers)"
 	@echo "  test-document-core       Run document tests (set DOCUMENT_TEST_POSTGRES_DSN for PostgreSQL)"
 	@echo "  test-event-core          Run event and activity log tests (set EVENT_TEST_POSTGRES_DSN, DOCUMENT_TEST_POSTGRES_DSN)"
+	@echo "  test-work-core           Run work service tests (set DOCUMENT_TEST_POSTGRES_DSN for PostgreSQL)"
 	@echo "  test-agent-memory-core   Run agent memory migration tests (set DOCUMENT_TEST_POSTGRES_DSN for PostgreSQL)"
 	@echo "  test-api-init            Test API initialization with production secrets"
 	@echo "  test-api-init-container  Test API initialization in containerized environment"
@@ -406,6 +407,12 @@ test-document-core:
 	@ uv run --project libs/naas-abi-core --all-extras python -m pytest -c libs/naas-abi-core/pyproject.toml libs/naas-abi-core/naas_abi_core/services/document libs/naas-abi-core/naas_abi_core/engine/engine_configuration/EngineConfiguration_DocumentService_test.py libs/naas-abi-core/naas_abi_core/engine/EngineProxy_test.py -q
 
 .PHONY: test-document-core
+
+# Work service domains and adapters, on SQLite documents and on PostgreSQL when the DSN is set
+test-work-core:
+	@ uv run --project libs/naas-abi-core --all-extras python -m pytest -c libs/naas-abi-core/pyproject.toml libs/naas-abi-core/naas_abi_core/services/work -q
+
+.PHONY: test-work-core
 
 # Event log and activity log adapters, on PostgreSQL when the DSNs are set
 test-event-core:

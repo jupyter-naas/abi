@@ -23,8 +23,9 @@ The engine's authorization model (principals, policies, evaluation, tokens) is c
   are reserved and deprecated: servers ignore them and clients leave them empty. Do
   not reuse them for anything. `workspace_id` (4) is what SDK 0.2 sends: kept so an
   engine can refuse a call that sets it (`INVALID_ARGUMENT`); clients leave it empty.
-- **Other fields that look like identity are not.** `HttpRequest.user_id` and
-  `principal_*` (app) are replaced by the app host from verified credentials;
+- **Other fields that look like identity are not.** `HttpRequest.user_id`,
+  `WebSocketOpen.user_id` and their `principal_*` (app) are replaced by the app host
+  from verified credentials;
   `user_id` in `source_control` and `coding_environment` requests is ignored, and so
   is any `X-User-*` header: the service derives the user from the call's context.
   `discovery.v1` reserves `caller_on_behalf_of` for the same reason.

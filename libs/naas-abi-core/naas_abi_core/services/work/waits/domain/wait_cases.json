@@ -1,0 +1,1332 @@
+{
+  "about": "What waits, as the wait rules (`rules.py`) must find it. Each case lists the live agent sessions, the board's tasks, runs (newest first within a task) and landings, each as overrides of `defaults`, and the waits it gives, sorted by id (`coordinator` is false unless a wait says otherwise). Every task follows Standard; a run gets the column and role of its agent from `agents`. The agent sessions are read at `now` (a case may give its own). The inbox's other items (the Master's requests and the Master's own session) are no task's wait and stay out.",
+  "now": "2026-10-12T10:00:00Z",
+  "projects": [
+    {
+      "id": 10,
+      "workspace_id": "w1"
+    },
+    {
+      "id": 20,
+      "workspace_id": "w2"
+    }
+  ],
+  "agents": {
+    "scoping": {
+      "column": "scoping",
+      "role": "plans"
+    },
+    "build": {
+      "column": "in_progress",
+      "role": "builds"
+    },
+    "review": {
+      "column": "review",
+      "role": "reviews"
+    },
+    "security": {
+      "column": "security",
+      "role": "reviews"
+    },
+    "qa": {
+      "column": "qa",
+      "role": "helps"
+    },
+    "pair": {
+      "column": "in_progress",
+      "role": "helps"
+    },
+    "landing": {
+      "column": "done",
+      "role": "lands"
+    }
+  },
+  "defaults": {
+    "agent": {
+      "status": "blocked",
+      "since": "2026-10-12T09:56:00Z",
+      "master": false,
+      "coordinator": null,
+      "background": null,
+      "session_id": "session-1",
+      "project_id": 10
+    },
+    "task": {
+      "id": 12,
+      "project_id": 10,
+      "stage": "in_progress",
+      "stage_since": "2026-10-12T09:30:00Z",
+      "updated_at": "2026-10-12T09:20:00Z",
+      "held": null,
+      "agents": [],
+      "ballot": null,
+      "after_hold": null
+    },
+    "session": {
+      "id": "ab12",
+      "task_id": 12,
+      "agent": "build",
+      "status": "running",
+      "started_at": "2026-10-12T09:40:00Z",
+      "ended_at": null,
+      "error": null,
+      "origin": "started",
+      "session_id": "session-1"
+    },
+    "landing": {
+      "task_id": 12,
+      "status": "landing",
+      "started_at": "2026-10-12T09:58:00Z",
+      "ended_at": null,
+      "error": null
+    }
+  },
+  "cases": [
+    {
+      "name": "a blocked agent on its task waits on its agent session, since its status changed",
+      "agents": [
+        {}
+      ],
+      "tasks": [
+        {}
+      ],
+      "sessions": [
+        {}
+      ],
+      "waits": [
+        {
+          "id": "agent:session-1",
+          "kind": "blocked",
+          "task": 12,
+          "project": 10,
+          "since": "2026-10-12T09:56:00Z",
+          "session": "session-1",
+          "workspace": "w1"
+        }
+      ]
+    },
+    {
+      "name": "an agent that finished in its own column is ready: its task waits for a move",
+      "agents": [
+        {
+          "status": "idle"
+        }
+      ],
+      "tasks": [
+        {}
+      ],
+      "sessions": [
+        {}
+      ],
+      "waits": [
+        {
+          "id": "agent:session-1",
+          "kind": "ready",
+          "task": 12,
+          "project": 10,
+          "since": "2026-10-12T09:56:00Z",
+          "session": "session-1",
+          "workspace": "w1"
+        }
+      ]
+    },
+    {
+      "name": "a working agent waits on no one",
+      "agents": [
+        {
+          "status": "working"
+        }
+      ],
+      "tasks": [
+        {}
+      ],
+      "sessions": [
+        {}
+      ],
+      "waits": []
+    },
+    {
+      "name": "an agent whose turn ended behind work it runs in the background works for 30 minutes: no wait",
+      "agents": [
+        {
+          "status": "idle",
+          "since": "2026-10-12T09:40:00Z",
+          "background": "1 shell"
+        }
+      ],
+      "tasks": [
+        {}
+      ],
+      "sessions": [
+        {}
+      ],
+      "waits": []
+    },
+    {
+      "name": "30 minutes after its turn ended behind the same background work, it waits on you, since its turn ended; on no task, it waits on no one; blocked, it is blocked as ever",
+      "now": "2026-10-12T10:10:00Z",
+      "agents": [
+        {
+          "status": "idle",
+          "since": "2026-10-12T09:40:00Z",
+          "background": "1 shell"
+        },
+        {
+          "status": "idle",
+          "since": "2026-10-12T09:00:00Z",
+          "background": "2 shells",
+          "session_id": "session-2"
+        },
+        {
+          "status": "blocked",
+          "since": "2026-10-12T09:00:00Z",
+          "background": "1 shell",
+          "session_id": "session-3"
+        }
+      ],
+      "tasks": [
+        {}
+      ],
+      "sessions": [
+        {}
+      ],
+      "waits": [
+        {
+          "id": "agent:session-1",
+          "kind": "background",
+          "task": 12,
+          "project": 10,
+          "since": "2026-10-12T09:40:00Z",
+          "session": "session-1",
+          "workspace": "w1"
+        },
+        {
+          "id": "agent:session-3",
+          "kind": "blocked",
+          "task": null,
+          "project": 10,
+          "since": "2026-10-12T09:00:00Z",
+          "session": "session-3",
+          "workspace": "w1"
+        }
+      ]
+    },
+    {
+      "name": "a task waiting in Incoming, where no agent starts, waits on no one, however long",
+      "tasks": [
+        {
+          "stage": "incoming",
+          "stage_since": "2026-10-05T09:00:00Z"
+        }
+      ],
+      "waits": []
+    },
+    {
+      "name": "a session still starting doesn't count: its agent has yet to read its brief",
+      "agents": [
+        {
+          "status": "idle"
+        }
+      ],
+      "tasks": [
+        {}
+      ],
+      "sessions": [
+        {
+          "status": "starting"
+        }
+      ],
+      "waits": []
+    },
+    {
+      "name": "a blocked agent counts even while its session starts",
+      "agents": [
+        {}
+      ],
+      "tasks": [
+        {}
+      ],
+      "sessions": [
+        {
+          "status": "starting"
+        }
+      ],
+      "waits": [
+        {
+          "id": "agent:session-1",
+          "kind": "blocked",
+          "task": 12,
+          "project": 10,
+          "since": "2026-10-12T09:56:00Z",
+          "session": "session-1",
+          "workspace": "w1"
+        }
+      ]
+    },
+    {
+      "name": "an agent linked without a session counts only while blocked",
+      "agents": [
+        {
+          "status": "idle",
+          "session_id": "session-2"
+        },
+        {
+          "session_id": "session-4"
+        }
+      ],
+      "tasks": [
+        {
+          "agents": [
+            "session-2",
+            "session-4"
+          ]
+        }
+      ],
+      "waits": [
+        {
+          "id": "agent:session-4",
+          "kind": "blocked",
+          "task": 12,
+          "project": 10,
+          "since": "2026-10-12T09:56:00Z",
+          "session": "session-4",
+          "workspace": "w1"
+        }
+      ]
+    },
+    {
+      "name": "the Master's session is never a task wait",
+      "agents": [
+        {
+          "master": true,
+          "session_id": "session-5"
+        },
+        {
+          "master": true,
+          "status": "idle",
+          "session_id": "session-6"
+        }
+      ],
+      "tasks": [
+        {}
+      ],
+      "waits": []
+    },
+    {
+      "name": "a coordinator's session blocked is the owner's own wait, on no task, in the project it was started for; idle, it is never ready",
+      "agents": [
+        {
+          "coordinator": {
+            "kind": "project",
+            "id": 10,
+            "label": "Coordinator · web"
+          },
+          "session_id": "session-7"
+        },
+        {
+          "status": "idle",
+          "coordinator": {
+            "kind": "project",
+            "id": 10,
+            "label": "Coordinator · web"
+          },
+          "session_id": "session-8"
+        },
+        {
+          "coordinator": {
+            "kind": "workspace",
+            "id": "w2",
+            "label": "Coordinator · globex"
+          },
+          "session_id": "session-9"
+        }
+      ],
+      "tasks": [
+        {}
+      ],
+      "waits": [
+        {
+          "id": "agent:session-7",
+          "kind": "blocked",
+          "task": null,
+          "project": 10,
+          "since": "2026-10-12T09:56:00Z",
+          "coordinator": true,
+          "session": "session-7",
+          "workspace": "w1"
+        },
+        {
+          "id": "agent:session-9",
+          "kind": "blocked",
+          "task": null,
+          "project": null,
+          "since": "2026-10-12T09:56:00Z",
+          "coordinator": true,
+          "session": "session-9",
+          "workspace": "w2"
+        }
+      ]
+    },
+    {
+      "name": "a task the board has no stage time for waits since it was last updated",
+      "tasks": [
+        {
+          "held": "Held.",
+          "stage_since": null
+        }
+      ],
+      "waits": [
+        {
+          "id": "task:12:held",
+          "kind": "held",
+          "task": 12,
+          "project": 10,
+          "since": "2026-10-12T09:20:00Z",
+          "session": null,
+          "workspace": "w1"
+        }
+      ]
+    },
+    {
+      "name": "a blocked agent on no task waits in the project it was started for; started for none, in none",
+      "agents": [
+        {
+          "session_id": "session-3",
+          "project_id": 10
+        },
+        {
+          "session_id": "session-10",
+          "project_id": null
+        },
+        {
+          "session_id": "session-11",
+          "project_id": 20
+        },
+        {
+          "status": "idle",
+          "session_id": "session-12"
+        }
+      ],
+      "waits": [
+        {
+          "id": "agent:session-10",
+          "kind": "blocked",
+          "task": null,
+          "project": null,
+          "since": "2026-10-12T09:56:00Z",
+          "session": "session-10",
+          "workspace": null
+        },
+        {
+          "id": "agent:session-11",
+          "kind": "blocked",
+          "task": null,
+          "project": 20,
+          "since": "2026-10-12T09:56:00Z",
+          "session": "session-11",
+          "workspace": "w2"
+        },
+        {
+          "id": "agent:session-3",
+          "kind": "blocked",
+          "task": null,
+          "project": 10,
+          "since": "2026-10-12T09:56:00Z",
+          "session": "session-3",
+          "workspace": "w1"
+        }
+      ]
+    },
+    {
+      "name": "an ended run no longer owns its agent session: an idle agent there is on no task",
+      "agents": [
+        {
+          "status": "idle"
+        }
+      ],
+      "tasks": [
+        {}
+      ],
+      "sessions": [
+        {
+          "status": "stopped",
+          "ended_at": "2026-10-12T09:45:00Z"
+        }
+      ],
+      "waits": []
+    },
+    {
+      "name": "an agent that finished in a final column waits on no one",
+      "agents": [
+        {
+          "status": "idle"
+        }
+      ],
+      "tasks": [
+        {
+          "stage": "done"
+        }
+      ],
+      "sessions": [
+        {
+          "agent": "landing"
+        }
+      ],
+      "waits": []
+    },
+    {
+      "name": "a finished agent whose task moved to a column that starts its own agents waits on no one",
+      "agents": [
+        {
+          "status": "idle"
+        }
+      ],
+      "tasks": [
+        {
+          "stage": "review",
+          "stage_since": "2026-10-12T09:55:00Z"
+        }
+      ],
+      "sessions": [
+        {}
+      ],
+      "waits": []
+    },
+    {
+      "name": "a finished agent whose task moved to a column without agents is ready",
+      "agents": [
+        {
+          "status": "idle"
+        }
+      ],
+      "tasks": [
+        {
+          "stage": "ready",
+          "stage_since": "2026-10-12T09:55:00Z"
+        }
+      ],
+      "sessions": [
+        {}
+      ],
+      "waits": [
+        {
+          "id": "agent:session-1",
+          "kind": "ready",
+          "task": 12,
+          "project": 10,
+          "since": "2026-10-12T09:56:00Z",
+          "session": "session-1",
+          "workspace": "w1"
+        }
+      ]
+    },
+    {
+      "name": "an agent that voted and waits on the others of its column waits on no one",
+      "agents": [
+        {
+          "status": "idle"
+        }
+      ],
+      "tasks": [
+        {
+          "stage": "review",
+          "ballot": {
+            "votes": {
+              "review": "security"
+            },
+            "waiting": [
+              "security"
+            ],
+            "blocked": []
+          }
+        }
+      ],
+      "sessions": [
+        {
+          "agent": "review"
+        }
+      ],
+      "waits": []
+    },
+    {
+      "name": "a held task waits since the latest thing that ended in its column, and its finished agent is ready",
+      "agents": [
+        {
+          "status": "idle",
+          "session_id": "session-13"
+        }
+      ],
+      "tasks": [
+        {
+          "held": "Sent back 5 times: the work service holds it until you move it."
+        }
+      ],
+      "sessions": [
+        {
+          "id": "cd34",
+          "started_at": "2026-10-12T09:48:00Z",
+          "session_id": "session-13"
+        },
+        {
+          "id": "ab12",
+          "status": "stopped",
+          "started_at": "2026-10-12T09:40:00Z",
+          "ended_at": "2026-10-12T09:47:00Z"
+        }
+      ],
+      "waits": [
+        {
+          "id": "agent:session-13",
+          "kind": "ready",
+          "task": 12,
+          "project": 10,
+          "since": "2026-10-12T09:56:00Z",
+          "session": "session-13",
+          "workspace": "w1"
+        },
+        {
+          "id": "task:12:held",
+          "kind": "held",
+          "task": 12,
+          "project": 10,
+          "since": "2026-10-12T09:47:00Z",
+          "session": null,
+          "workspace": "w1"
+        }
+      ]
+    },
+    {
+      "name": "a held task with nothing ended waits since it entered its column, or since its landing ended",
+      "tasks": [
+        {
+          "id": 12,
+          "held": "Held."
+        },
+        {
+          "id": 13,
+          "held": "Held too.",
+          "project_id": 20
+        }
+      ],
+      "landings": [
+        {
+          "task_id": 13,
+          "status": "failed",
+          "ended_at": "2026-10-12T09:59:00Z",
+          "error": "conflict"
+        }
+      ],
+      "waits": [
+        {
+          "id": "task:12:held",
+          "kind": "held",
+          "task": 12,
+          "project": 10,
+          "since": "2026-10-12T09:30:00Z",
+          "session": null,
+          "workspace": "w1"
+        },
+        {
+          "id": "task:13:held",
+          "kind": "held",
+          "task": 13,
+          "project": 20,
+          "since": "2026-10-12T09:59:00Z",
+          "session": null,
+          "workspace": "w2"
+        }
+      ]
+    },
+    {
+      "name": "a failed landing waits while the task sits in the column that lands, even final; not once moved back",
+      "tasks": [
+        {
+          "id": 12,
+          "stage": "done"
+        },
+        {
+          "id": 13,
+          "stage": "in_progress"
+        }
+      ],
+      "landings": [
+        {
+          "task_id": 12,
+          "status": "failed",
+          "ended_at": "2026-10-12T09:59:00Z",
+          "error": "git refused"
+        },
+        {
+          "task_id": 13,
+          "status": "failed",
+          "ended_at": "2026-10-12T09:59:00Z",
+          "error": "git refused"
+        }
+      ],
+      "waits": [
+        {
+          "id": "task:12:landing",
+          "kind": "landing",
+          "task": 12,
+          "project": 10,
+          "since": "2026-10-12T09:59:00Z",
+          "session": null,
+          "workspace": "w1"
+        }
+      ]
+    },
+    {
+      "name": "a held task in a final column waits only for its failed landing",
+      "tasks": [
+        {
+          "stage": "done",
+          "held": "Git refused 3 landings."
+        }
+      ],
+      "landings": [
+        {
+          "status": "failed",
+          "error": "git refused",
+          "started_at": "2026-10-12T09:58:00Z"
+        }
+      ],
+      "waits": [
+        {
+          "id": "task:12:landing",
+          "kind": "landing",
+          "task": 12,
+          "project": 10,
+          "since": "2026-10-12T09:58:00Z",
+          "session": null,
+          "workspace": "w1"
+        }
+      ]
+    },
+    {
+      "name": "a start that failed in the task's column, with nothing live, waits since it failed",
+      "tasks": [
+        {
+          "id": 12
+        },
+        {
+          "id": 13,
+          "stage": "review"
+        },
+        {
+          "id": 14
+        }
+      ],
+      "sessions": [
+        {
+          "task_id": 12,
+          "status": "failed",
+          "error": "offline",
+          "ended_at": "2026-10-12T09:41:00Z",
+          "session_id": null
+        },
+        {
+          "task_id": 13,
+          "id": "ef56",
+          "status": "failed",
+          "error": "offline",
+          "ended_at": "2026-10-12T09:41:00Z",
+          "session_id": null
+        },
+        {
+          "task_id": 14,
+          "id": "gh78",
+          "started_at": "2026-10-12T09:50:00Z",
+          "session_id": "session-14"
+        },
+        {
+          "task_id": 14,
+          "id": "ij90",
+          "status": "failed",
+          "started_at": "2026-10-12T09:45:00Z",
+          "session_id": null
+        }
+      ],
+      "waits": [
+        {
+          "id": "task:12:start",
+          "kind": "start",
+          "task": 12,
+          "project": 10,
+          "since": "2026-10-12T09:41:00Z",
+          "session": null,
+          "workspace": "w1"
+        }
+      ]
+    },
+    {
+      "name": "a failed start says nothing in a column without agents",
+      "tasks": [
+        {
+          "stage": "ready"
+        }
+      ],
+      "sessions": [
+        {
+          "status": "failed",
+          "column": "ready",
+          "session_id": null
+        }
+      ],
+      "waits": []
+    },
+    {
+      "name": "a missing vote waits since the agents that didn't vote ended",
+      "tasks": [
+        {
+          "stage": "review",
+          "ballot": {
+            "votes": {
+              "security": "qa"
+            },
+            "waiting": [],
+            "blocked": [
+              "review"
+            ]
+          }
+        }
+      ],
+      "sessions": [
+        {
+          "id": "cd34",
+          "agent": "security",
+          "status": "stopped",
+          "ended_at": "2026-10-12T09:52:00Z",
+          "session_id": "session-15"
+        },
+        {
+          "id": "ab12",
+          "agent": "review",
+          "status": "exited",
+          "ended_at": "2026-10-12T09:50:00Z",
+          "session_id": "session-13"
+        }
+      ],
+      "waits": [
+        {
+          "id": "task:12:vote",
+          "kind": "vote",
+          "task": 12,
+          "project": 10,
+          "since": "2026-10-12T09:50:00Z",
+          "session": null,
+          "workspace": "w1"
+        }
+      ]
+    },
+    {
+      "name": "two agents of one task waiting at once are two waits",
+      "agents": [
+        {
+          "session_id": "session-1"
+        },
+        {
+          "since": "2026-10-12T09:58:00Z",
+          "session_id": "session-13"
+        }
+      ],
+      "tasks": [
+        {
+          "stage": "review"
+        }
+      ],
+      "sessions": [
+        {
+          "id": "cd34",
+          "agent": "security",
+          "column": "review",
+          "started_at": "2026-10-12T09:41:00Z",
+          "session_id": "session-13"
+        },
+        {
+          "id": "ab12",
+          "agent": "review",
+          "session_id": "session-1"
+        }
+      ],
+      "waits": [
+        {
+          "id": "agent:session-1",
+          "kind": "blocked",
+          "task": 12,
+          "project": 10,
+          "since": "2026-10-12T09:56:00Z",
+          "session": "session-1",
+          "workspace": "w1"
+        },
+        {
+          "id": "agent:session-13",
+          "kind": "blocked",
+          "task": 12,
+          "project": 10,
+          "since": "2026-10-12T09:58:00Z",
+          "session": "session-13",
+          "workspace": "w1"
+        }
+      ]
+    },
+    {
+      "name": "a wait in a column where tasks split says so: no coordinator takes it, the inbox's rows included",
+      "agents": [
+        {}
+      ],
+      "tasks": [
+        {
+          "stage": "scoping",
+          "held": "Sent back too often."
+        }
+      ],
+      "sessions": [
+        {
+          "agent": "scoping"
+        }
+      ],
+      "waits": [
+        {
+          "id": "agent:session-1",
+          "kind": "blocked",
+          "task": 12,
+          "project": 10,
+          "since": "2026-10-12T09:56:00Z",
+          "split": true,
+          "session": "session-1",
+          "workspace": "w1"
+        },
+        {
+          "id": "task:12:held",
+          "kind": "held",
+          "task": 12,
+          "project": 10,
+          "since": "2026-10-12T09:30:00Z",
+          "split": true,
+          "session": null,
+          "workspace": "w1"
+        }
+      ]
+    },
+    {
+      "name": "a task whose build waits on its links to other tasks sits in In progress with nothing on it and waits on no one: no inbox row, no coordinator, no time",
+      "tasks": [
+        {
+          "stage": "in_progress",
+          "after_hold": "starts"
+        }
+      ],
+      "waits": []
+    },
+    {
+      "name": "a start that failed before the task's links held its build waits on no one: it starts by itself once they lift; without the hold, it waits on you",
+      "tasks": [
+        {
+          "after_hold": "starts"
+        },
+        {
+          "id": 13
+        }
+      ],
+      "sessions": [
+        {
+          "status": "failed",
+          "error": "The agent session service did not answer.",
+          "ended_at": "2026-10-12T09:45:00Z",
+          "session_id": null
+        },
+        {
+          "id": "cd34",
+          "task_id": 13,
+          "status": "failed",
+          "error": "The agent session service did not answer.",
+          "ended_at": "2026-10-12T09:45:00Z",
+          "session_id": null
+        }
+      ],
+      "waits": [
+        {
+          "id": "task:13:start",
+          "kind": "start",
+          "task": 13,
+          "project": 10,
+          "since": "2026-10-12T09:45:00Z",
+          "session": null,
+          "workspace": "w1"
+        }
+      ]
+    },
+    {
+      "name": "a landing that failed before the task's links held its landing waits on no one: it lands by itself once they lift",
+      "tasks": [
+        {
+          "stage": "done",
+          "after_hold": "lands"
+        }
+      ],
+      "landings": [
+        {
+          "status": "failed",
+          "error": "The agent session service did not answer.",
+          "ended_at": "2026-10-12T09:59:00Z"
+        }
+      ],
+      "waits": []
+    },
+    {
+      "name": "an agent that exited in its task's column, with nothing in its place, waits since it exited: a builder, a reviewer, a planner where tasks split (yours)",
+      "tasks": [
+        {
+          "id": 12
+        },
+        {
+          "id": 13,
+          "stage": "review"
+        },
+        {
+          "id": 14,
+          "stage": "scoping"
+        }
+      ],
+      "sessions": [
+        {
+          "task_id": 12,
+          "status": "exited",
+          "ended_at": "2026-10-12T09:50:00Z"
+        },
+        {
+          "task_id": 13,
+          "id": "cd34",
+          "agent": "review",
+          "status": "exited",
+          "ended_at": "2026-10-12T09:52:00Z"
+        },
+        {
+          "task_id": 14,
+          "id": "ef56",
+          "agent": "scoping",
+          "status": "exited",
+          "ended_at": "2026-10-12T09:54:00Z"
+        }
+      ],
+      "waits": [
+        {
+          "id": "task:12:ended",
+          "kind": "ended",
+          "task": 12,
+          "project": 10,
+          "since": "2026-10-12T09:50:00Z",
+          "session": null,
+          "workspace": "w1"
+        },
+        {
+          "id": "task:13:ended",
+          "kind": "ended",
+          "task": 13,
+          "project": 10,
+          "since": "2026-10-12T09:52:00Z",
+          "session": null,
+          "workspace": "w1"
+        },
+        {
+          "id": "task:14:ended",
+          "kind": "ended",
+          "task": 14,
+          "project": 10,
+          "since": "2026-10-12T09:54:00Z",
+          "split": true,
+          "session": null,
+          "workspace": "w1"
+        }
+      ]
+    },
+    {
+      "name": "an exited builder with a live agent linked to its task waits on no one; a link to an agent session the service no longer reports hides nothing",
+      "agents": [
+        {
+          "status": "working",
+          "session_id": "session-2"
+        }
+      ],
+      "tasks": [
+        {
+          "id": 12,
+          "agents": [
+            "session-2"
+          ]
+        },
+        {
+          "id": 13,
+          "agents": [
+            "session-16"
+          ]
+        }
+      ],
+      "sessions": [
+        {
+          "task_id": 12,
+          "status": "exited",
+          "ended_at": "2026-10-12T09:50:00Z"
+        },
+        {
+          "task_id": 13,
+          "id": "cd34",
+          "status": "exited",
+          "ended_at": "2026-10-12T09:50:00Z"
+        }
+      ],
+      "waits": [
+        {
+          "id": "task:13:ended",
+          "kind": "ended",
+          "task": 13,
+          "project": 10,
+          "since": "2026-10-12T09:50:00Z",
+          "session": null,
+          "workspace": "w1"
+        }
+      ]
+    },
+    {
+      "name": "an exited builder whose task has a session live again (resumed, restarted) waits on no one",
+      "tasks": [
+        {}
+      ],
+      "sessions": [
+        {
+          "id": "cd34",
+          "status": "starting",
+          "started_at": "2026-10-12T09:58:00Z",
+          "session_id": "session-2"
+        },
+        {
+          "status": "exited",
+          "ended_at": "2026-10-12T09:50:00Z"
+        }
+      ],
+      "waits": []
+    },
+    {
+      "name": "a builder the owner stopped waits on no one: the Stop is a choice",
+      "tasks": [
+        {}
+      ],
+      "sessions": [
+        {
+          "status": "stopped",
+          "ended_at": "2026-10-12T09:50:00Z"
+        }
+      ],
+      "waits": []
+    },
+    {
+      "name": "an exited builder on a task its links hold, or held, gives no ended wait: the hold says it",
+      "tasks": [
+        {
+          "id": 12,
+          "after_hold": "starts"
+        },
+        {
+          "id": 13,
+          "held": "Held."
+        }
+      ],
+      "sessions": [
+        {
+          "task_id": 12,
+          "status": "exited",
+          "ended_at": "2026-10-12T09:50:00Z"
+        },
+        {
+          "task_id": 13,
+          "id": "cd34",
+          "status": "exited",
+          "ended_at": "2026-10-12T09:50:00Z"
+        }
+      ],
+      "waits": [
+        {
+          "id": "task:13:held",
+          "kind": "held",
+          "task": 13,
+          "project": 10,
+          "since": "2026-10-12T09:50:00Z",
+          "session": null,
+          "workspace": "w1"
+        }
+      ]
+    },
+    {
+      "name": "a helper that exited in a column with only helpers (QA) waits on no one: it leaves nothing undone",
+      "tasks": [
+        {
+          "stage": "qa"
+        }
+      ],
+      "sessions": [
+        {
+          "agent": "qa",
+          "status": "exited",
+          "ended_at": "2026-10-12T09:50:00Z"
+        }
+      ],
+      "waits": []
+    },
+    {
+      "name": "only the latest session in the task's column counts, and only one that ended after the task came back to it",
+      "tasks": [
+        {
+          "id": 12,
+          "stage": "review"
+        },
+        {
+          "id": 13
+        },
+        {
+          "id": 14
+        }
+      ],
+      "sessions": [
+        {
+          "task_id": 12,
+          "status": "exited",
+          "ended_at": "2026-10-12T09:55:00Z"
+        },
+        {
+          "task_id": 12,
+          "id": "cd34",
+          "agent": "review",
+          "status": "exited",
+          "started_at": "2026-10-12T09:31:00Z",
+          "ended_at": "2026-10-12T09:45:00Z"
+        },
+        {
+          "task_id": 13,
+          "id": "ef56",
+          "status": "stopped",
+          "started_at": "2026-10-12T09:45:00Z",
+          "ended_at": "2026-10-12T09:50:00Z"
+        },
+        {
+          "task_id": 13,
+          "id": "gh78",
+          "status": "exited",
+          "ended_at": "2026-10-12T09:44:00Z"
+        },
+        {
+          "task_id": 14,
+          "id": "ij90",
+          "status": "exited",
+          "started_at": "2026-10-12T09:00:00Z",
+          "ended_at": "2026-10-12T09:20:00Z"
+        }
+      ],
+      "waits": [
+        {
+          "id": "task:12:ended",
+          "kind": "ended",
+          "task": 12,
+          "project": 10,
+          "since": "2026-10-12T09:45:00Z",
+          "session": null,
+          "workspace": "w1"
+        }
+      ]
+    },
+    {
+      "name": "a failed start after an exited session is a failed start alone",
+      "tasks": [
+        {}
+      ],
+      "sessions": [
+        {
+          "id": "cd34",
+          "status": "failed",
+          "error": "The agent session service did not answer.",
+          "started_at": "2026-10-12T09:52:00Z",
+          "ended_at": "2026-10-12T09:52:00Z",
+          "session_id": null
+        },
+        {
+          "status": "exited",
+          "ended_at": "2026-10-12T09:50:00Z"
+        }
+      ],
+      "waits": [
+        {
+          "id": "task:12:start",
+          "kind": "start",
+          "task": 12,
+          "project": 10,
+          "since": "2026-10-12T09:52:00Z",
+          "session": null,
+          "workspace": "w1"
+        }
+      ]
+    },
+    {
+      "name": "an agent session you linked by hand that exited waits on no one: closing it is your choice, as a Stop is",
+      "tasks": [
+        {}
+      ],
+      "sessions": [
+        {
+          "status": "exited",
+          "origin": "linked",
+          "ended_at": "2026-10-12T09:50:00Z"
+        }
+      ],
+      "waits": []
+    },
+    {
+      "name": "a helper that exited in a column that also has a builder waits on no one: it leaves nothing undone",
+      "tasks": [
+        {}
+      ],
+      "sessions": [
+        {
+          "id": "cd34",
+          "agent": "pair",
+          "status": "exited",
+          "started_at": "2026-10-12T09:48:00Z",
+          "ended_at": "2026-10-12T09:52:00Z"
+        },
+        {
+          "status": "stopped",
+          "ended_at": "2026-10-12T09:45:00Z"
+        }
+      ],
+      "waits": []
+    },
+    {
+      "name": "a builder that exited, then a helper beside it that exited later (a restart of the agent session service ends both), waits since the builder exited: the helper's exit hides nothing",
+      "tasks": [
+        {}
+      ],
+      "sessions": [
+        {
+          "id": "cd34",
+          "agent": "pair",
+          "status": "exited",
+          "started_at": "2026-10-12T09:40:00Z",
+          "ended_at": "2026-10-12T09:52:00Z"
+        },
+        {
+          "status": "exited",
+          "ended_at": "2026-10-12T09:51:00Z"
+        }
+      ],
+      "waits": [
+        {
+          "id": "task:12:ended",
+          "kind": "ended",
+          "task": 12,
+          "project": 10,
+          "since": "2026-10-12T09:51:00Z",
+          "session": null,
+          "workspace": "w1"
+        }
+      ]
+    }
+  ]
+}

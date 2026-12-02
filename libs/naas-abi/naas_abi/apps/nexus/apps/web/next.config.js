@@ -25,6 +25,19 @@ const nextConfig = {
     );
     return config;
   },
+  async headers() {
+    return [
+      // The push service worker: always the latest copy, allowed to control the whole site.
+      {
+        source: '/sw.js',
+        headers: [
+          { key: 'Cache-Control', value: 'no-cache, no-store, must-revalidate' },
+          { key: 'Service-Worker-Allowed', value: '/' },
+          { key: 'Content-Type', value: 'application/javascript; charset=utf-8' },
+        ],
+      },
+    ];
+  },
   async redirects() {
     return [
       // Workspace Settings → Theme was renamed Settings → General.

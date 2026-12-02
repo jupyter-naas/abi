@@ -32,6 +32,7 @@ from naas_abi_core.services.source_control.SourceControlPorts import (
     DiffFile,
     FileContent,
     FileWrite,
+    GitToken,
     ISourceControlAdapter,
     MergeBlockedError,
     MergeConflictError,
@@ -84,6 +85,7 @@ class _StubAdapter(ISourceControlAdapter):
 
     def __init__(self) -> None:
         self.repos: dict[str, dict] = {}
+        self.revoked: list[str] = []
         self._counter = 0
 
     def _next(self, prefix: str) -> str:
@@ -430,6 +432,16 @@ class _StubAdapter(ISourceControlAdapter):
     def mint_git_token(self, *, user_id: str, external_id: str | None = None) -> str:
         return self._next("git-token")
 
+    def mint_revocable_git_token(
+        self, *, user_id: str, external_id: str | None = None
+    ) -> GitToken:
+        return GitToken(name=self._next("abi-token"), token=self._next("git-token"))
+
+    def revoke_git_token(
+        self, *, user_id: str, name: str, external_id: str | None = None
+    ) -> None:
+        self.revoked.append(name)
+
     def mint_repo_token(
         self, *, repo_id: str, permission: str = "write", ttl_seconds: int = 3600
     ) -> RepoToken:
@@ -444,7 +456,7 @@ class _StubAdapter(ISourceControlAdapter):
 
     def revoke_repo_token(self, *, repo_id: str, token: str) -> None:
         self._repo(repo_id)
-        self.revoked = (repo_id, token)
+        self.repo_token_revoked = (repo_id, token)
 
 
 def _valid_token() -> str:
@@ -913,6 +925,33 @@ def test_list_workflow_runs_returns_runs():
     assert len(response.workflow_runs.workflow_runs) == 1
 
 
+def test_mint_revocable_git_token_returns_its_name_and_value():
+    stub = _StubAdapter()
+    adapter = SourceControlPrimaryAdapterNATS(stub, SECRET)
+    response = _call(
+        adapter,
+        "mint_revocable_git_token",
+        source_control_pb2.MintRevocableGitTokenRequest(),
+        source_control_pb2.MintRevocableGitTokenResponse,
+    )
+    assert not response.HasField("error")
+    assert response.git_token.name.startswith("abi-token-")
+    assert response.git_token.token.startswith("git-token-")
+
+
+def test_revoke_git_token_revokes_by_name():
+    stub = _StubAdapter()
+    adapter = SourceControlPrimaryAdapterNATS(stub, SECRET)
+    response = _call(
+        adapter,
+        "revoke_git_token",
+        source_control_pb2.RevokeGitTokenRequest(name="abi-alice-1a2b"),
+        source_control_pb2.RevokeGitTokenResponse,
+    )
+    assert not response.HasField("error")
+    assert stub.revoked == ["abi-alice-1a2b"]
+
+
 def test_mint_git_token_returns_token():
     stub = _StubAdapter()
     adapter = SourceControlPrimaryAdapterNATS(stub, SECRET)
@@ -1138,7 +1177,7 @@ def test_revoke_repo_token_round_trips():
         source_control_pb2.RevokeRepoTokenResponse,
     )
     assert not response.HasField("error")
-    assert stub.revoked == ("alice/proj", "fake-token-value")
+    assert stub.repo_token_revoked == ("alice/proj", "fake-token-value")
 
 
 def test_a_failing_repo_token_call_logs_no_token(monkeypatch):

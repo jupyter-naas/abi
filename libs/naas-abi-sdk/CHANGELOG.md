@@ -1,6 +1,26 @@
 # CHANGELOG
 
+## Next release: WebSockets for module apps
+
+- **apps**: An app's ASGI application can have WebSocket routes. The app host
+  subscribes to the app's `.ws` subject, authorizes the caller through discovery
+  and calls the app with a `websocket` scope (the same `abi` block as HTTP, and
+  `subprotocols`). The frames move as pulled batches (`app_frames.py`), with flow
+  control, keepalive and a lost-reply answer, and a socket stays open through a
+  reconnect of the NATS connection. Limits: 256 sockets per process
+  (`AppHost(max_sockets=)`), 1 MiB per message (`AppHost(max_message_bytes=)`,
+  1009 past it). A drain closes the sockets with 1012, a close with 1001.
+
 <!-- version list -->
+
+## v0.10.0 (2026-12-02)
+
+### Features
+
+- **dataset**: Table history and stats (last change, size) in the port and the Nexus API
+  ([#1687](https://github.com/jupyter-naas/abi/pull/1687),
+  [`7812ae7`](https://github.com/jupyter-naas/abi/commit/7812ae7cc82695dde290d4a23c3e635f9e15b613))
+
 
 ## v0.9.0 (2026-12-01)
 

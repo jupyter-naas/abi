@@ -83,6 +83,14 @@ def test_invoking_agents_reaches_their_subjects_in_the_project():
     assert "abi.agent.acme.*.*.*.v1.*" in permissions.publish
     assert "abi.mod.acme.*.*.model.*.chat" in permissions.publish
     assert "abi.mod.acme.*.*.app.*.http" not in permissions.publish
+    assert "abi.mod.acme.*.*.app.*.ws" not in permissions.publish
+
+
+def test_opening_apps_reaches_their_requests_and_their_websockets():
+    permissions = derive(allow(["discovery:OpenApp"]))
+    assert "abi.mod.acme.*.*.app.*.http" in permissions.publish
+    assert "abi.mod.acme.*.*.app.*.ws" in permissions.publish
+    assert "abi.mod.acme.*.*.model.*.chat" not in permissions.publish
 
 
 def test_another_account_reaches_the_projects_its_resources_name():
@@ -389,6 +397,8 @@ def test_a_topic_queue_is_consumed_never_created_or_changed():
         "$SYS.x",
         "evt.x",
         "triple_store",
+        "notification",
+        "notification.usr_1",
     ],
 )
 def test_a_topic_under_a_platform_root_grants_nothing(topic):

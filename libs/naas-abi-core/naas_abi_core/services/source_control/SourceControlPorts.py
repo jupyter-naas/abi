@@ -201,6 +201,15 @@ class MergeResult:
     message: str | None = None
 
 
+@dataclass(frozen=True)
+class GitToken:
+    """A git token of one forge user, and the name that revokes it
+    (``revoke_git_token``). ``repr`` never shows the token."""
+
+    name: str
+    token: str = field(repr=False)
+
+
 # ---------------------------------------------------------------------------
 # Normalized error taxonomy (part of the port contract)
 # ---------------------------------------------------------------------------
@@ -519,6 +528,22 @@ class ISourceControlAdapter(ABC):
     def mint_git_token(self, *, user_id: str, external_id: str | None = None) -> str:
         """Mint a scoped git access token for the forge user ``user_id`` (a
         username), bound to the principal ``external_id``."""
+        raise NotImplementedError()
+
+    @abstractmethod
+    def mint_revocable_git_token(
+        self, *, user_id: str, external_id: str | None = None
+    ) -> GitToken:
+        """As ``mint_git_token``, with the token's name, which
+        ``revoke_git_token`` takes to revoke it."""
+        raise NotImplementedError()
+
+    @abstractmethod
+    def revoke_git_token(
+        self, *, user_id: str, name: str, external_id: str | None = None
+    ) -> None:
+        """Revoke the git token ``name`` of the forge user ``user_id``. A token
+        that is gone already is not an error."""
         raise NotImplementedError()
 
     @abstractmethod

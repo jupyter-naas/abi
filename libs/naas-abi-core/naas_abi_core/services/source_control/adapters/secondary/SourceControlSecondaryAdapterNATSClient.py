@@ -45,6 +45,7 @@ from naas_abi_core.services.source_control.SourceControlPorts import (
     DiffFile,
     FileContent,
     FileWrite,
+    GitToken,
     ISourceControlAdapter,
     MergeBlockedError,
     MergeConflictError,
@@ -787,6 +788,39 @@ class SourceControlSecondaryAdapterNATSClient(NatsRPCClient, ISourceControlAdapt
         if response.HasField("error"):
             _raise_for_error(response.error)
         return response.token
+
+    def mint_revocable_git_token(
+        self, *, user_id: str = "", external_id: str | None = None
+    ) -> GitToken:
+        # The owner mints for the call's user; ``user_id`` is not sent.
+        del user_id, external_id
+        request = source_control_pb2.MintRevocableGitTokenRequest(
+            context=self._context()
+        )
+        response = self._call(
+            f"{SUBJECT_PREFIX}.mint_revocable_git_token",
+            request,
+            source_control_pb2.MintRevocableGitTokenResponse,
+        )
+        if response.HasField("error"):
+            _raise_for_error(response.error)
+        return GitToken(name=response.git_token.name, token=response.git_token.token)
+
+    def revoke_git_token(
+        self, *, user_id: str = "", name: str, external_id: str | None = None
+    ) -> None:
+        # The owner revokes a token of the call's user only.
+        del user_id, external_id
+        request = source_control_pb2.RevokeGitTokenRequest(
+            context=self._context(), name=name
+        )
+        response = self._call(
+            f"{SUBJECT_PREFIX}.revoke_git_token",
+            request,
+            source_control_pb2.RevokeGitTokenResponse,
+        )
+        if response.HasField("error"):
+            _raise_for_error(response.error)
 
     def mint_repo_token(
         self, *, repo_id: str, permission: str = "write", ttl_seconds: int = 3600

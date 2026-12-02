@@ -16,7 +16,7 @@ from naas_abi_core.apps.api.abi_api_key_auth import (
     register_app_html_token_validator,
     routed_path,
 )
-from starlette.requests import Request
+from starlette.requests import HTTPConnection, Request
 
 
 @pytest.fixture(autouse=True)
@@ -73,7 +73,7 @@ def test_app_html_middleware_stamps_cookie_for_scoped_jwt(
 ) -> None:
     monkeypatch.delenv("ABI_API_KEY", raising=False)
 
-    def _accept_jwt(token: str, request: Request) -> bool:
+    def _accept_jwt(token: str, request: HTTPConnection) -> bool:
         return token == "jwt-ok" and request.url.path.startswith("/app-html/")
 
     register_app_html_token_validator(_accept_jwt)
@@ -144,7 +144,7 @@ def test_app_html_middleware_accepts_registered_jwt_validator(
 ) -> None:
     monkeypatch.delenv("ABI_API_KEY", raising=False)
 
-    def _accept_jwt(token: str, request: Request) -> bool:
+    def _accept_jwt(token: str, request: HTTPConnection) -> bool:
         return token == "jwt-ok" and request.url.path.startswith("/app-html/")
 
     register_app_html_token_validator(_accept_jwt)
@@ -180,7 +180,7 @@ def test_a_link_is_checked_once_per_request_and_off_the_event_loop(
     monkeypatch.delenv("ABI_API_KEY", raising=False)
     calls: list[tuple[str, bool]] = []
 
-    def _validator(token: str, request: Request) -> bool:
+    def _validator(token: str, request: HTTPConnection) -> bool:
         try:
             asyncio.get_running_loop()
             on_loop = True
@@ -243,7 +243,7 @@ def test_app_html_access_keeps_the_routed_path_when_the_url_differs(
 
     seen: list[str] = []
 
-    def _validator(token: str, request: Request) -> bool:
+    def _validator(token: str, request: HTTPConnection) -> bool:
         seen.append(routed_path(request))
         return token == "link-for-a" and routed_path(request).startswith("/app-html/a/")
 

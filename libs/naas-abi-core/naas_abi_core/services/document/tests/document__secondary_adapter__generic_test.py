@@ -4,11 +4,18 @@ from datetime import UTC, datetime, timedelta, timezone
 
 import pytest
 from naas_abi_core.services.document.DocumentPort import (
+    MAX_BATCH_BYTES,
+    MAX_BATCH_ENTRIES,
     CollectionNotFound,
     CollectionSpec,
+    Delete,
     DocumentNotFound,
+    Event,
     FieldSpec,
     IDocumentAdapter,
+    IDocumentOutbox,
+    PartitionMismatch,
+    Put,
     UniqueViolation,
     VersionConflict,
 )
@@ -34,7 +41,493 @@ ROUND_TRIP_VALUES = [
 ]
 
 
-class DocumentSecondaryAdapterContract(ABC):
+TASKS = CollectionSpec(
+    name="tasks",
+    partition_key="project",
+    fields=(
+        FieldSpec(name="project", type="string"),
+        FieldSpec(name="slug", type="string", unique=True),
+        FieldSpec(name="stage", type="string", indexed=True),
+    ),
+    unique_together=(("stage", "rank"),),
+)
+NOTES = CollectionSpec(name="notes", partition_key="project")
+
+
+class PartitionContract:
+    """Partition key, unique per partition, atomic batch and outbox events.
+
+    ``outbox`` reads the events of the storage adapter behind ``adapter``
+    (the adapter itself for a storage adapter)."""
+
+    @pytest.fixture
+    def outbox(self, adapter) -> IDocumentOutbox:
+        assert isinstance(adapter, IDocumentOutbox)
+        return adapter
+
+    @pytest.fixture
+    def tasks(self, docs):
+        docs.ensure_collection("module", TASKS)
+        docs.ensure_collection("module", NOTES)
+        return docs
+
+    def test_the_partition_value_is_required_at_create(self, tasks):
+        for data in ({}, {"project": ""}, {"project": 5}, {"project": "x" * 1025}):
+            with pytest.raises(ValueError):
+                tasks.put("module", "tasks", "t1", data, None)
+        assert tasks.count("module", "tasks", ()) == 0
+        written = tasks.put("module", "tasks", "t1", {"project": "p" * 1024}, 0)
+        assert written.data == {"project": "p" * 1024}
+
+    def test_the_partition_value_cannot_change(self, tasks):
+        tasks.put("module", "tasks", "t1", {"project": "a", "title": "one"}, None)
+        for version in (None, 1):
+            with pytest.raises(PartitionMismatch):
+                tasks.batch(
+                    "module", "a", [Put("tasks", "t1", {"project": "b"}, version)], []
+                )
+        with pytest.raises(ValueError):
+            tasks.put("module", "tasks", "t1", {"title": "no partition"}, 1)
+        stored = tasks.get("module", "tasks", "t1")
+        assert (stored.data, stored.version) == ({"project": "a", "title": "one"}, 1)
+        assert tasks.put("module", "tasks", "t1", {"project": "a"}, 1).version == 2
+        # A move between partitions is a create and a delete.
+        tasks.batch("module", "b", [Put("tasks", "t1-b", {"project": "b"}, 0)], [])
+        tasks.batch("module", "a", [Delete("tasks", "t1", 2)], [])
+        assert tasks.count("module", "tasks", [("project", "eq", "a")]) == 0
+        assert tasks.get("module", "tasks", "t1-b").data == {"project": "b"}
+
+    def test_the_partition_key_is_set_at_create_and_never_changes(self, tasks):
+        assert tasks.collection_spec("module", "tasks").partition_key == "project"
+        tasks.ensure_collection("module", CollectionSpec(name="tasks"))
+        assert tasks.collection_spec("module", "tasks").partition_key == "project"
+        tasks.ensure_collection(
+            "module", CollectionSpec(name="tasks", partition_key="project")
+        )
+        with pytest.raises(ValueError):
+            tasks.ensure_collection(
+                "module", CollectionSpec(name="tasks", partition_key="owner")
+            )
+        with pytest.raises(ValueError):
+            tasks.ensure_collection(
+                "module", CollectionSpec(name="records", partition_key="project")
+            )
+        assert tasks.collection_spec("module", "records").partition_key is None
+        with pytest.raises(ValueError):
+            CollectionSpec(
+                name="other",
+                partition_key="project",
+                fields=(FieldSpec(name="project", type="int"),),
+            )
+        assert tasks.collection_spec("module", "tasks").partition_key == "project"
+
+    def test_an_eq_find_on_the_partition_field_reads_that_partition(self, tasks):
+        for index in range(7):
+            project = "a" if index % 2 else "b"
+            tasks.put(
+                "module",
+                "tasks",
+                f"t{index}",
+                {"project": project, "stage": "todo" if index < 4 else "done"},
+                None,
+            )
+        tasks.put("module", "records", "r", {"project": "a"}, None)
+        found = [
+            d.id
+            for d in tasks.find(
+                "module", "tasks", [("project", "eq", "a")], None, 100, None
+            ).items
+        ]
+        assert found == ["t1", "t3", "t5"]
+        assert tasks.count("module", "tasks", [("project", "eq", "b")]) == 4
+        assert (
+            tasks.count(
+                "module", "tasks", [("project", "eq", "b"), ("stage", "eq", "done")]
+            )
+            == 2
+        )
+        assert tasks.count("module", "tasks", [("project", "eq", "c")]) == 0
+        assert tasks.count("module", "tasks", [("project", "eq", 1)]) == 0
+        assert tasks.count("module", "tasks", [("project", "ne", "a")]) == 4
+        assert tasks.count("module", "tasks", [("project", "in", ["a", "b"])]) == 7
+        page = tasks.find(
+            "module", "tasks", [("project", "eq", "b")], ("stage", "desc"), 2, None
+        )
+        rest = tasks.find(
+            "module",
+            "tasks",
+            [("project", "eq", "b")],
+            ("stage", "desc"),
+            2,
+            page.cursor,
+        )
+        assert [d.id for d in page.items + rest.items] == ["t2", "t0", "t6", "t4"]
+        assert rest.cursor is None
+
+    def test_unique_constraints_apply_per_partition(self, tasks):
+        tasks.put("module", "tasks", "a1", {"project": "a", "slug": "x"}, None)
+        tasks.put("module", "tasks", "b1", {"project": "b", "slug": "x"}, None)
+        with pytest.raises(UniqueViolation):
+            tasks.put("module", "tasks", "a2", {"project": "a", "slug": "x"}, None)
+        row = {"stage": "todo", "rank": 1}
+        tasks.put("module", "tasks", "a3", {"project": "a", **row}, None)
+        tasks.put("module", "tasks", "b3", {"project": "b", **row}, None)
+        with pytest.raises(UniqueViolation):
+            tasks.put("module", "tasks", "a4", {"project": "a", **row}, None)
+        assert tasks.count("module", "tasks", ()) == 4
+
+    def test_unique_constraints_without_a_partition_key_stay_per_collection(
+        self, tasks
+    ):
+        tasks.ensure_collection(
+            "module",
+            CollectionSpec(
+                name="records",
+                fields=(FieldSpec(name="slug", type="string", unique=True),),
+            ),
+        )
+        tasks.put("module", "records", "a", {"project": "a", "slug": "x"}, None)
+        with pytest.raises(UniqueViolation):
+            tasks.put("module", "records", "b", {"project": "b", "slug": "x"}, None)
+
+    def test_a_batch_writes_several_collections_of_one_partition_in_order(self, tasks):
+        old = tasks.put("module", "notes", "n0", {"project": "a"}, None)
+        result = tasks.batch(
+            "module",
+            "a",
+            [
+                Put("tasks", "t1", {"project": "a", "title": "one"}, 0),
+                Delete("notes", "n0", old.version),
+                Put("notes", "n1", {"project": "a", "task": "t1"}),
+                Delete("notes", "absent"),
+            ],
+            [],
+        )
+        assert [type(item).__name__ for item in result] == [
+            "Document",
+            "NoneType",
+            "Document",
+            "NoneType",
+        ]
+        assert result[0] is not None and result[0].id == "t1"
+        assert result[0].version == 1
+        assert result[2] is not None and result[2].data == {
+            "project": "a",
+            "task": "t1",
+        }
+        assert tasks.get("module", "tasks", "t1") == result[0]
+        with pytest.raises(DocumentNotFound):
+            tasks.get("module", "notes", "n0")
+        updated = tasks.batch(
+            "module", "a", [Put("tasks", "t1", {"project": "a"}, 1)], []
+        )
+        assert updated[0] is not None and updated[0].version == 2
+        assert updated[0].created_at == result[0].created_at
+
+    @pytest.mark.parametrize(
+        "failure",
+        [
+            "version_conflict",
+            "create_only_conflict",
+            "delete_version_conflict",
+            "unique_violation",
+            "put_in_other_partition",
+            "missing_collection",
+        ],
+    )
+    def test_a_batch_is_all_or_none_and_names_the_failed_operation(
+        self, tasks, outbox, failure
+    ):
+        tasks.put("module", "tasks", "t1", {"project": "a", "slug": "taken"}, None)
+        tasks.put("module", "tasks", "other", {"project": "b"}, None)
+        failing, expected = {
+            "version_conflict": (
+                Put("tasks", "t1", {"project": "a"}, 7),
+                VersionConflict,
+            ),
+            "create_only_conflict": (
+                Put("tasks", "t1", {"project": "a"}, 0),
+                VersionConflict,
+            ),
+            "delete_version_conflict": (Delete("tasks", "t1", 7), VersionConflict),
+            "unique_violation": (
+                Put("tasks", "t2", {"project": "a", "slug": "taken"}),
+                UniqueViolation,
+            ),
+            "put_in_other_partition": (
+                Put("tasks", "t3", {"project": "b"}),
+                PartitionMismatch,
+            ),
+            "missing_collection": (
+                Put("absent", "x", {"project": "a"}),
+                CollectionNotFound,
+            ),
+        }[failure]
+        with pytest.raises(expected) as raised:
+            tasks.batch(
+                "module",
+                "a",
+                [
+                    Put("tasks", "new", {"project": "a"}),
+                    Put("notes", "n1", {"project": "a"}),
+                    failing,
+                    Put("notes", "n2", {"project": "a"}),
+                ],
+                [Event("task.created", {"id": "new"})],
+            )
+        assert raised.value.index == 2
+        assert "2" in str(raised.value)
+        assert tasks.count("module", "tasks", ()) == 2
+        assert tasks.count("module", "notes", ()) == 0
+        assert tasks.get("module", "tasks", "t1").version == 1
+        assert tasks.get("module", "tasks", "other").version == 1
+        assert outbox.outbox_events("module", "a", 100) == []
+
+    @pytest.mark.parametrize(
+        "operations, events",
+        [
+            ([], []),
+            ([], [Event("only.an.event")]),
+            ([Put("tasks", f"t{i}", {"project": "a"}) for i in range(101)], []),
+            (
+                [Put("tasks", f"t{i}", {"project": "a"}) for i in range(90)],
+                [Event("e")] * 11,
+            ),
+            (
+                [Put("tasks", "t1", {"project": "a"}), Delete("tasks", "t1")],
+                [],
+            ),
+            (
+                [
+                    Put("tasks", f"t{i}", {"project": "a", "body": "x" * 700_000})
+                    for i in range(3)
+                ],
+                [],
+            ),
+            ([Put("tasks", "t1", {"project": "a"})], [Event("")]),
+            ([Put("tasks", "t1", {"project": "a"})], [Event("x" * 201)]),
+            (
+                [Put("tasks", "t1", {"project": "a"})],
+                [Event("big", {"x": "y" * 70_000})],
+            ),
+            (
+                [Put("tasks", "t1", {"project": "a"})],
+                [Event("e", {}, "broadcast")],  # type: ignore[arg-type]
+            ),
+        ],
+        ids=[
+            "no-operation",
+            "events-only",
+            "101-operations",
+            "101-entries",
+            "a-document-twice",
+            "over-2-MB",
+            "empty-event-type",
+            "long-event-type",
+            "event-payload-over-64-KB",
+            "unknown-delivery",
+        ],
+    )
+    def test_batch_limits_are_refused_before_any_write(
+        self, tasks, outbox, operations, events
+    ):
+        assert MAX_BATCH_ENTRIES == 100 and MAX_BATCH_BYTES == 2 * 1024 * 1024
+        with pytest.raises(ValueError):
+            tasks.batch("module", "a", operations, events)
+        assert tasks.count("module", "tasks", ()) == 0
+        assert outbox.outbox_events("module", "a", 100) == []
+
+    def test_a_batch_takes_only_partitioned_collections_of_its_namespace(self, tasks):
+        with pytest.raises(ValueError) as raised:
+            tasks.batch(
+                "module",
+                "a",
+                [Put("tasks", "t1", {"project": "a"}), Put("records", "r", {})],
+                [],
+            )
+        assert raised.value.index == 1  # type: ignore[attr-defined]
+        with pytest.raises(CollectionNotFound):
+            tasks.batch("another", "a", [Put("tasks", "t1", {"project": "a"})], [])
+        with pytest.raises(ValueError):
+            tasks.batch("module", "", [Put("tasks", "t1", {"project": ""})], [])
+        assert tasks.count("module", "tasks", ()) == 0
+
+    def test_the_events_of_a_committed_batch_are_in_the_outbox(self, tasks, outbox):
+        tasks.batch(
+            "module",
+            "a",
+            [Put("tasks", "t1", {"project": "a"})],
+            [
+                Event("task.created", {"id": "t1", "version": 1}),
+                Event("task.wake", {"id": "t1"}, "enqueue"),
+            ],
+        )
+        tasks.batch(
+            "module",
+            "b",
+            [Put("tasks", "t2", {"project": "b"})],
+            [Event("task.created", {"id": "t2"})],
+        )
+        tasks.batch("module", "a", [Put("tasks", "t3", {"project": "a"})], [])
+        tasks.batch(
+            "module",
+            "a",
+            [Delete("tasks", "t3")],
+            [
+                Event(
+                    "task.deleted", {"id": "t3", "at": datetime(2026, 1, 1, tzinfo=UTC)}
+                )
+            ],
+        )
+        events = outbox.outbox_events("module", "a", 100)
+        assert [(e.seq, e.type, e.payload, e.delivery) for e in events] == [
+            (1, "task.created", {"id": "t1", "version": 1}, "publish"),
+            (2, "task.wake", {"id": "t1"}, "enqueue"),
+            (
+                3,
+                "task.deleted",
+                {"id": "t3", "at": datetime(2026, 1, 1, tzinfo=UTC)},
+                "publish",
+            ),
+        ]
+        assert {(e.namespace, e.partition) for e in events} == {("module", "a")}
+        assert all(e.created_at.utcoffset() == timedelta(0) for e in events)
+        assert [e.seq for e in outbox.outbox_events("module", "b", 100)] == [1]
+        assert ("module", "a") in outbox.outbox_partitions(100)
+        # The outbox is not a collection.
+        assert set(tasks.collections("module")) == {"records", "tasks", "notes"}
+        outbox.delete_outbox_events("module", "a", 2)
+        assert [e.seq for e in outbox.outbox_events("module", "a", 100)] == [3]
+        tasks.batch(
+            "module",
+            "a",
+            [Put("tasks", "t4", {"project": "a"})],
+            [Event("task.created", {"id": "t4"})],
+        )
+        # Sent events are gone; the sequence goes on.
+        assert [e.seq for e in outbox.outbox_events("module", "a", 100)] == [3, 4]
+
+    def test_event_seq_follows_the_commit_order_of_a_partition(
+        self, tasks, peer, outbox
+    ):
+        peer.ensure_collection("module", NOTES)
+        tasks.put("module", "notes", "counter", {"project": "a", "n": 0}, None)
+
+        def bump(adapter):
+            for _ in range(5):
+                while True:
+                    current = adapter.get("module", "notes", "counter")
+                    n = current.data["n"] + 1
+                    try:
+                        adapter.batch(
+                            "module",
+                            "a",
+                            [
+                                Put(
+                                    "notes",
+                                    "counter",
+                                    {"project": "a", "n": n},
+                                    current.version,
+                                )
+                            ],
+                            [Event("counter", {"n": n})],
+                        )
+                        break
+                    except VersionConflict:
+                        continue
+
+        with ThreadPoolExecutor(max_workers=4) as executor:
+            list(executor.map(bump, [tasks, peer, tasks, peer]))
+        events = outbox.outbox_events("module", "a", 100)
+        assert [e.seq for e in events] == list(range(1, 21))
+        assert [e.payload["n"] for e in events] == list(range(1, 21))
+
+    def test_concurrent_batches_of_one_partition_get_distinct_ordered_seqs(
+        self, tasks, peer, outbox
+    ):
+        peer.ensure_collection("module", NOTES)
+
+        def write(index):
+            adapter = tasks if index % 2 else peer
+            adapter.batch(
+                "module",
+                "a",
+                [Put("notes", f"n{index}", {"project": "a"})],
+                [Event("note", {"i": index}), Event("note", {"i": index})],
+            )
+
+        with ThreadPoolExecutor(max_workers=6) as executor:
+            list(executor.map(write, range(12)))
+        events = outbox.outbox_events("module", "a", 100)
+        assert [e.seq for e in events] == list(range(1, 25))
+        # The two events of one batch are adjacent.
+        pairs = [events[i : i + 2] for i in range(0, 24, 2)]
+        assert all(a.payload == b.payload for a, b in pairs)
+        assert sorted(a.payload["i"] for a, _ in pairs) == list(range(12))
+
+
+class SQLPartitionIdentity:
+    """SQL adapters keep (namespace, collection, id) as a document's identity,
+    so an id is held by one partition at a time and a write with the same id
+    in another partition is refused. This is not in the portable contract:
+    an adapter whose ids are unique per partition cannot see another
+    partition's id. The port rule is that ids are unique across partitions
+    by construction (random ids, or ids that start with the partition)."""
+
+    @pytest.fixture
+    def held(self, docs, outbox):
+        docs.ensure_collection("module", TASKS)
+        docs.put("module", "tasks", "t1", {"project": "a", "title": "one"}, None)
+        return docs
+
+    @pytest.mark.parametrize("if_version", [None, 1])
+    def test_an_upsert_or_update_into_another_partition_is_refused(
+        self, held, if_version
+    ):
+        with pytest.raises(PartitionMismatch):
+            held.put("module", "tasks", "t1", {"project": "b"}, if_version)
+        assert held.get("module", "tasks", "t1").data["project"] == "a"
+
+    def test_a_create_only_put_of_an_id_held_elsewhere_is_a_version_conflict(
+        self, held
+    ):
+        with pytest.raises(VersionConflict):
+            held.put("module", "tasks", "t1", {"project": "b"}, 0)
+        with pytest.raises(VersionConflict) as raised:
+            held.batch("module", "b", [Put("tasks", "t1", {"project": "b"}, 0)], [])
+        assert raised.value.index == 0
+
+    @pytest.mark.parametrize(
+        "operation",
+        [
+            Put("tasks", "t1", {"project": "b"}),
+            Put("tasks", "t1", {"project": "b"}, 1),
+            Delete("tasks", "t1"),
+            Delete("tasks", "t1", 1),
+        ],
+        ids=["upsert", "update", "delete", "versioned-delete"],
+    )
+    def test_a_batch_naming_a_document_of_another_partition_is_refused(
+        self, held, outbox, operation
+    ):
+        with pytest.raises(PartitionMismatch) as raised:
+            held.batch(
+                "module",
+                "b",
+                [Put("tasks", "new", {"project": "b"}), operation],
+                [Event("x")],
+            )
+        assert raised.value.index == 1
+        assert held.get("module", "tasks", "t1").version == 1
+        assert held.count("module", "tasks", ()) == 1
+        assert outbox.outbox_events("module", "b", 10) == []
+
+    def test_a_single_delete_by_id_reaches_any_partition(self, held):
+        held.delete("module", "tasks", "t1", None)
+        assert held.count("module", "tasks", ()) == 0
+
+
+class DocumentSecondaryAdapterContract(PartitionContract, ABC):
     @pytest.mark.parametrize("sign", [1, -1])
     def test_decimal_numeric_equality_ranges_uniqueness_and_paging(self, docs, sign):
         from naas_abi_core.services.document.DocumentService import DocumentService

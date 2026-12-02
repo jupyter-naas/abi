@@ -73,6 +73,8 @@ REQUIRED_METHODS = (
     "set_branch_protection",
     "merge",
     "mint_git_token",
+    "mint_revocable_git_token",
+    "revoke_git_token",
     "mint_repo_token",
     "revoke_repo_token",
 )
@@ -329,3 +331,40 @@ def _branch_head(service: SourceControlService, repo_id: str, name: str) -> str 
         if branch.name == name:
             return branch.commit_sha
     return None
+
+
+class GitTokenContract(ABC):
+    """Mint and revoke of git tokens, for an adapter test class that gives an
+    adapter (``git_token_adapter``) and one of its forge users (``forge_user``,
+    a username) whose tokens it can see (``token_names``)."""
+
+    @pytest.fixture
+    @abstractmethod
+    def git_token_adapter(self):
+        raise NotImplementedError()
+
+    @pytest.fixture
+    @abstractmethod
+    def forge_user(self, git_token_adapter) -> str:
+        raise NotImplementedError()
+
+    @abstractmethod
+    def token_names(self, adapter, user: str) -> list[str]:
+        raise NotImplementedError()
+
+    def test_a_minted_token_has_a_name_and_a_value(self, git_token_adapter, forge_user):
+        minted = git_token_adapter.mint_revocable_git_token(user_id=forge_user)
+        assert minted.name and minted.token
+        assert minted.token not in repr(minted)
+        assert minted.name in self.token_names(git_token_adapter, forge_user)
+
+    def test_revoke_removes_the_token_and_a_second_revoke_does_no_harm(
+        self, git_token_adapter, forge_user
+    ):
+        kept = git_token_adapter.mint_revocable_git_token(user_id=forge_user)
+        minted = git_token_adapter.mint_revocable_git_token(user_id=forge_user)
+        git_token_adapter.revoke_git_token(user_id=forge_user, name=minted.name)
+        git_token_adapter.revoke_git_token(user_id=forge_user, name=minted.name)
+        names = self.token_names(git_token_adapter, forge_user)
+        assert minted.name not in names
+        assert kept.name in names

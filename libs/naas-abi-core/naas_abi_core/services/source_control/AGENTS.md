@@ -81,7 +81,7 @@ Actions by resource (the NATS subject is the operation under
 |---|---|
 | list | `ListRepos`: each `repo`; `ListContents`, `ListCommits`, `ListWorkflowRuns`: `repo`; `ListBranches`: each `branch`; `ListProposals`: each `proposal`; `ListProposalCommits`, `ListComments`, `ListReviews`, `ListChecks`: `proposal` |
 | read | `GetFile`, `GetDiff`: `repo`; `GetProposal`, `GetProposalDiff`: `proposal` |
-| write | `EnsureRepo`: `repo` (creates; `create_repo` is the same action); `UpsertFile`, `UpsertFiles`: `branch/<repo>/<branch>`; `CreateBranch`, `DeleteBranch`: `branch`; `CreateProposal`: `proposal/<repo>/-` (creates); `AddComment`, `SubmitReview`, `Merge`: `proposal`; `MintRepoToken`: `repo` (`mint_repo_token` and `revoke_repo_token`); `MintGitToken`: `forge_user/<principal>` |
+| write | `EnsureRepo`: `repo` (creates; `create_repo` is the same action); `UpsertFile`, `UpsertFiles`: `branch/<repo>/<branch>`; `CreateBranch`, `DeleteBranch`: `branch`; `CreateProposal`: `proposal/<repo>/-` (creates); `AddComment`, `SubmitReview`, `Merge`: `proposal`; `MintRepoToken`: `repo` (`mint_repo_token` and `revoke_repo_token`); `MintGitToken` (`mint_git_token`, `mint_revocable_git_token`), `RevokeGitToken`: `forge_user/<principal>` |
 | admin | `DeleteRepo`, `AddCollaborator`: `repo`; `SetBranchProtection`: `branch`; `EnsureUser`: `forge_user/<principal>` |
 
 - **Resources.** `repo/<owner>%2F<name>` is a placed container (the service's id,
@@ -94,7 +94,19 @@ Actions by resource (the NATS subject is the operation under
   `login_name`); a username bound to another principal is refused
   (`AccessDeniedError`). `mint_git_token` mints for that forge user only:
   `user_id` and `external_id` in requests are ignored. Every user holds
-  `EnsureUser` and `MintGitToken` on their own forge user (`builtin.self`).
+  `EnsureUser`, `MintGitToken` and `RevokeGitToken` on their own forge user
+  (`builtin.self`).
+- **Git tokens that are revoked.** `mint_revocable_git_token` mints as
+  `mint_git_token` and also returns the token's name (`GitToken`; its `repr`
+  hides the value). `revoke_git_token(name=...)` revokes a token of the call's
+  own forge user only, so a name of another user's token reaches nothing. A
+  token that is gone already is not an error. Forgejo deletes it by name, with
+  BASIC auth as the user, as it mints (a throwaway password set by the admin);
+  LocalGit has no token to revoke; InMemory keeps the names
+  (`git_token_names`). The token crosses NATS only in the reply to its caller.
+  A sandbox that holds a token revokes it when the sandbox is deleted
+  (`coding_environment`). `mint_git_token` stays for its current callers: its
+  tokens are not revoked.
   An existing forge account is the caller's only when it is bound to it, or
   when it predates the binding (its `login_name` is empty or its own login), a
   first party (`api`, `engine`: `vouched_by_first_party()`) vouches for the

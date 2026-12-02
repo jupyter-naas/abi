@@ -1,19 +1,26 @@
 """Document domain/protobuf mapping, shared by the two transport adapters."""
 
+from __future__ import annotations
+
 from datetime import datetime
-from typing import cast
+from typing import Literal, cast
 
 from naas_abi_core.services.document.DocumentPort import (
+    BatchOperation,
     CollectionNotFound,
     CollectionSpec,
+    Delete,
     Document,
     DocumentAdapterError,
     DocumentNotFound,
     DocumentStorageError,
+    Event,
     FieldSpec,
     Operator,
     OrderBy,
+    PartitionMismatch,
     Predicate,
+    Put,
     UniqueViolation,
     VersionConflict,
 )
@@ -30,6 +37,7 @@ ERRORS = {
     "COLLECTION_NOT_FOUND": CollectionNotFound,
     "VERSION_CONFLICT": VersionConflict,
     "UNIQUE_VIOLATION": UniqueViolation,
+    "PARTITION_MISMATCH": PartitionMismatch,
     "STORAGE_ERROR": DocumentStorageError,
     "ADAPTER_ERROR": DocumentAdapterError,
     "INVALID_ARGUMENT": ValueError,
@@ -42,6 +50,7 @@ def encode_spec(spec: CollectionSpec) -> pb.CollectionSpec:
         name=spec.name,
         fields=[pb.FieldSpec(**f.model_dump()) for f in spec.fields],
         unique_together=[pb.UniqueGroup(fields=g) for g in spec.unique_together],
+        partition_key=spec.partition_key,
     )
 
 
@@ -60,6 +69,7 @@ def decode_spec(spec: pb.CollectionSpec) -> CollectionSpec:
             for f in spec.fields
         ),
         unique_together=tuple(tuple(g.fields) for g in spec.unique_together),
+        partition_key=spec.partition_key if spec.HasField("partition_key") else None,
     )
 
 
@@ -100,4 +110,57 @@ def decode_order(request) -> OrderBy:
         cast(OrderBy, (request.order_by.field, request.order_by.direction))
         if request.HasField("order_by")
         else None
+    )
+
+
+def encode_operation(operation: BatchOperation) -> pb.BatchOperation:
+    if isinstance(operation, Put):
+        return pb.BatchOperation(
+            put=pb.BatchPut(
+                collection=operation.collection,
+                id=operation.id,
+                data=encode_data(operation.data),
+                if_version=operation.if_version,
+            )
+        )
+    return pb.BatchOperation(
+        delete=pb.BatchDelete(
+            collection=operation.collection,
+            id=operation.id,
+            if_version=operation.if_version,
+        )
+    )
+
+
+def decode_operation(operation: pb.BatchOperation) -> BatchOperation:
+    kind = operation.WhichOneof("operation")
+    if kind == "put":
+        put = operation.put
+        return Put(
+            put.collection,
+            put.id,
+            decode_data(put.data),
+            put.if_version if put.HasField("if_version") else None,
+        )
+    if kind == "delete":
+        delete = operation.delete
+        return Delete(
+            delete.collection,
+            delete.id,
+            delete.if_version if delete.HasField("if_version") else None,
+        )
+    raise ValueError("A batch operation must be a put or a delete")
+
+
+def encode_event(event: Event) -> pb.BatchEvent:
+    return pb.BatchEvent(
+        type=event.type, payload=encode_data(event.payload), delivery=event.delivery
+    )
+
+
+def decode_event(event: pb.BatchEvent) -> Event:
+    return Event(
+        event.type,
+        decode_data(event.payload),
+        cast(Literal["publish", "enqueue"], event.delivery),
     )

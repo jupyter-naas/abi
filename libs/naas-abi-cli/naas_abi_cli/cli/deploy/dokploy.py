@@ -815,6 +815,10 @@ def setup_dokploy_deploy(
             values={
                 **DEFAULT_ENV_VALUES,
                 "NATS": nats,
+                # No WebSocket listener for enrolled machines yet: Traefik
+                # reaches only containers on dokploy-network, and nats there
+                # would open its client port to the server's other stacks.
+                "NATS_WEBSOCKET": False,
                 "INCLUDE_CODING": include_coding,
                 "INCLUDE_HEADSCALE": False,
             },

@@ -653,3 +653,164 @@ def test_migrate_access_that_cannot_run_says_so(access_move):
     result = access_move.invoke("--dry-run")
     assert result.exit_code != 0
     assert "cannot run" in result.output
+
+
+# -- enrolled machines --------------------------------------------------------------
+
+
+def test_a_machine_is_created_with_one_key_shown_once(cli, service, monkeypatch):
+    monkeypatch.setenv("PUBLIC_API_HOST", "api.example.com")
+    created = cli("machine", "create", "ada-laptop")
+    assert created.exit_code == 0
+    key = key_in(created)
+    # The key once, on a line of its own, and where to connect.
+    assert created.output.count(key.split("_", 3)[3]) == 1
+    assert "ABI_NATS_URL=wss://api.example.com/nats" in created.output
+    assert created.notified
+    record = service.store.find_service_account("machine/ada-laptop")
+    assert record.owner_id is None
+    principal, found = service.authenticate_key(key)
+    assert principal.id == record.id
+    assert found.expires_at is not None  # 90 days by default
+
+    listed = cli("machine", "list")
+    assert "machine/ada-laptop" in listed.stdout
+    assert f"{found.key_id}\tactive" in listed.stdout
+    assert key.split("_", 3)[3] not in listed.output
+
+
+def test_a_machine_names_its_owner_and_its_keys_life(cli, service):
+    with as_service_account("engine"):
+        owner = service.ensure_user("https://idp.example", "ada")
+    created = cli(
+        "machine",
+        "create",
+        "machine/build-1",
+        "--owner",
+        owner.id,
+        "--expires-in-days",
+        "7",
+    )
+    assert created.exit_code == 0
+    record = service.store.find_service_account("machine/build-1")
+    assert record.owner_id == owner.id
+    (found,) = service.store.list_keys(record.id)
+    days = (found.expires_at - found.created_at).days
+    assert 6 <= days <= 7
+
+
+@pytest.mark.parametrize("name", ["Ada", "a/b", "-x", "machine/"])
+def test_a_machine_name_outside_the_pattern_is_refused(cli, service, name):
+    result = CliRunner().invoke(
+        iam,
+        ["machine", "create", name],
+        obj={"iam_opener": lambda: (service, lambda: None)},
+    )
+    assert result.exit_code != 0
+    assert "abi_sk_" not in result.output
+
+
+def test_an_owner_that_is_not_a_user_is_refused(cli, service):
+    with as_service_account("engine"):
+        account = service.create_service_account("ci/nightly")
+    result = CliRunner().invoke(
+        iam,
+        ["machine", "create", "laptop", "--owner", account.id],
+        obj={"iam_opener": lambda: (service, lambda: None)},
+    )
+    assert result.exit_code != 0
+    assert service.store.find_service_account("machine/laptop") is None
+
+
+def test_the_machine_list_shows_machines_only(cli, service):
+    cli("machine", "create", "laptop")
+    cli("service-account", "create", "ci/nightly", "--key")
+    listed = cli("machine", "list").stdout
+    assert "machine/laptop" in listed
+    assert "ci/nightly" not in listed
+
+
+def test_revoking_a_machine_revokes_every_active_key_and_tells_the_engine(cli, service):
+    first = key_in(cli("machine", "create", "laptop"))
+    second = key_in(cli("key", "create", "machine/laptop"))
+
+    revoked = cli("machine", "revoke", "laptop")
+
+    assert revoked.exit_code == 0 and revoked.notified
+    assert revoked.output.count("\trevoked ") == 2
+    for value in (first, second):
+        with pytest.raises(KeyRefusedError):
+            service.authenticate_key(value)
+    keys = [
+        line
+        for line in cli("machine", "list").stdout.splitlines()
+        if line.startswith("  ")
+    ]
+    assert len(keys) == 2 and all("\trevoked\t" in line for line in keys)
+
+    again = cli("machine", "revoke", "laptop")
+    assert "no active key" in again.output and "\trevoked " not in again.output
+
+
+def test_revoking_one_key_of_a_machine_keeps_the_others(cli, service):
+    first = key_in(cli("machine", "create", "laptop"))
+    second = key_in(cli("key", "create", "machine/laptop"))
+    key_id = first.split("_")[2]
+
+    revoked = cli("machine", "revoke", "machine/laptop", key_id)
+
+    assert revoked.stdout.startswith(key_id + "\trevoked") and revoked.notified
+    with pytest.raises(KeyRefusedError):
+        service.authenticate_key(first)
+    assert service.authenticate_key(second)
+
+
+def test_a_key_that_fails_to_revoke_stops_neither_the_others_nor_the_notice(
+    cli, service, monkeypatch
+):
+    first = key_in(cli("machine", "create", "laptop"))
+    second = key_in(cli("key", "create", "machine/laptop"))
+    broken = first.split("_")[2]
+    revoke = service.revoke_key
+
+    def flaky(principal_id, key_id):
+        if key_id == broken:
+            raise RuntimeError("the store is down")
+        return revoke(principal_id, key_id)
+
+    monkeypatch.setattr(service, "revoke_key", flaky)
+    result = cli("machine", "revoke", "laptop")
+
+    assert result.exit_code != 0
+    assert f"Not revoked: {broken}: the store is down" in result.output
+    # The other key is revoked, and the running engine is told.
+    assert result.notified
+    with pytest.raises(KeyRefusedError):
+        service.authenticate_key(second)
+    assert service.authenticate_key(first)
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "PUBLIC_API_HOST=api.example.com",
+        "export PUBLIC_API_HOST=api.example.com",
+        "PUBLIC_API_HOST=api.example.com # the API host",
+        'PUBLIC_API_HOST="api.example.com"',
+    ],
+)
+def test_the_machine_url_reads_the_api_host_from_env_file(tmp_path, monkeypatch, line):
+    from naas_abi_cli.cli.iam import broker_websocket_url
+
+    monkeypatch.delenv("PUBLIC_API_HOST", raising=False)
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / ".env").write_text(f"OTHER=1\n{line}\n", encoding="utf-8")
+    assert broker_websocket_url() == "wss://api.example.com/nats"
+
+
+def test_the_machine_url_without_an_api_host_names_it(tmp_path, monkeypatch):
+    from naas_abi_cli.cli.iam import broker_websocket_url
+
+    monkeypatch.delenv("PUBLIC_API_HOST", raising=False)
+    monkeypatch.chdir(tmp_path)
+    assert broker_websocket_url() == "wss://<PUBLIC_API_HOST>/nats"
