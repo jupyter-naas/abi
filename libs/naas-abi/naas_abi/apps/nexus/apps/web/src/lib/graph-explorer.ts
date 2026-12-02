@@ -6,6 +6,11 @@ export interface ExplorerGraph {
   label: string;
   role_label: string;
   can_write?: boolean;
+  /** The catalog's last change of the graph (ISO), when it records one. */
+  updated_at?: string | null;
+  /** The workspace IAM placed the graph in (its owner), none when placed nowhere. */
+  owner_workspace_id?: string | null;
+  owner_workspace_name?: string | null;
 }
 export interface ExplorerClass {
   uri: string;
@@ -194,4 +199,25 @@ export function groupComposerViews<
 /** Poll delay while server-side snapshots compute: 5 s, doubling, capped at 30 s. */
 export function pendingPollDelay(attempt: number): number {
   return Math.min(5_000 * 2 ** attempt, 30_000);
+}
+
+/**
+ * Where the Knowledge graph page reads: a workspace's graphs (the workspace feature) or
+ * every graph of the catalog (Platform Settings › Data › Knowledge graph, platform
+ * administrators only).
+ */
+export type KnowledgeGraphTarget = { scope: 'workspace'; workspaceId: string } | { scope: 'platform' };
+
+export type ExplorerRead = 'catalog' | 'overview' | 'instances' | 'network';
+
+/** The Explorer route and body of a read: a workspace names itself, the platform reads the
+ *  admin routes (`/api/graph/admin/explorer/…`). */
+export function explorerRequest(
+  target: KnowledgeGraphTarget,
+  read: ExplorerRead,
+  body: Record<string, unknown>,
+): { endpoint: string; body: Record<string, unknown> } {
+  return target.scope === 'platform'
+    ? { endpoint: `admin/explorer/${read}`, body }
+    : { endpoint: `explorer/${read}`, body: { workspace_id: target.workspaceId, ...body } };
 }

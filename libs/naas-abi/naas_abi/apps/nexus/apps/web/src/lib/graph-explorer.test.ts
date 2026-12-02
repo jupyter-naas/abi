@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'vitest';
-import {classTerms,explorerQuery,explorerScope,explorerScopeHasMultipleGraphs,explorerShowsGraphHint,graphMode,groupComposerViews,groupSearchHitsByClass,toggleValue} from './graph-explorer';
+import {classTerms,explorerQuery,explorerRequest,explorerScope,explorerScopeHasMultipleGraphs,explorerShowsGraphHint,graphMode,groupComposerViews,groupSearchHitsByClass,toggleValue} from './graph-explorer';
 import {buildDictionaryTree} from './ontology-dictionary-tree';
 
 test('Explorer defaults to dashboard and supports direct instance links', () => {
@@ -84,4 +84,15 @@ test('Explorer tabs preserve the graph and class selection, including direct lin
   }
   assert.equal(explorerScope('view=network').dashboard, false);
   assert.equal(explorerScope('view=unrecognized').dashboard, true);
+});
+
+test('a workspace reads its own Explorer routes, the platform the admin ones', () => {
+  assert.deepEqual(explorerRequest({ scope: 'workspace', workspaceId: 'ws-1' }, 'overview', { graph_uris: ['urn:g'] }), {
+    endpoint: 'explorer/overview',
+    body: { workspace_id: 'ws-1', graph_uris: ['urn:g'] },
+  });
+  assert.deepEqual(explorerRequest({ scope: 'platform' }, 'instances', { graph_uris: [], limit: 50 }), {
+    endpoint: 'admin/explorer/instances',
+    body: { graph_uris: [], limit: 50 },
+  });
 });

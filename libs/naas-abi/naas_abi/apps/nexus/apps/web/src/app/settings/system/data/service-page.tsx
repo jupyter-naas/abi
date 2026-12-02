@@ -12,6 +12,10 @@ const PlatformDatasetsDashboard = dynamic(
   () => import('./services/dataset-dashboard').then((m) => m.PlatformDatasetsDashboard),
   { ssr: false, loading: () => <Loading /> },
 );
+const PlatformKnowledgeGraph = dynamic(
+  () => import('./services/knowledge-graph-dashboard').then((m) => m.PlatformKnowledgeGraph),
+  { ssr: false, loading: () => <Loading /> },
+);
 const PlatformDatasetTable = dynamic(
   () => import('./services/dataset-dashboard').then((m) => m.PlatformDatasetTable),
   { ssr: false, loading: () => <Loading /> },
@@ -32,7 +36,14 @@ function DatasetsServicePage({ service }: { service: string }) {
   return <PlatformDatasetsDashboard />;
 }
 
-/** A kernel service's page: its data browser. */
+/** The Knowledge graph: the workspace feature's page over every graph, the browser for raw changes. */
+function KnowledgeGraphServicePage({ service }: { service: string }) {
+  const params = useSearchParams();
+  if (wantsBrowser(new URLSearchParams(params.toString()))) return <DataExplorer key={service} service={service} />;
+  return <PlatformKnowledgeGraph />;
+}
+
+/** A kernel service's page: its data browser, or the feature page Datasets and graphs share. */
 export function ServicePage({ service }: { service: string }) {
   // The service's own view loads beside the browser, not after it (the registry is
   // imported here too, so it stays out of the page's first load).
@@ -41,7 +52,13 @@ export function ServicePage({ service }: { service: string }) {
   }, [service]);
   return (
     <Suspense fallback={<Loading />}>
-      {service === 'dataset' ? <DatasetsServicePage service={service} /> : <DataExplorer key={service} service={service} />}
+      {service === 'dataset' ? (
+        <DatasetsServicePage service={service} />
+      ) : service === 'triple_store' ? (
+        <KnowledgeGraphServicePage service={service} />
+      ) : (
+        <DataExplorer key={service} service={service} />
+      )}
     </Suspense>
   );
 }
