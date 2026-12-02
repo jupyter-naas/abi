@@ -27,6 +27,7 @@ from naas_abi.apps.nexus.apps.api.app.services.datasets.adapters.primary.dataset
     DatasetPartition,
     DatasetQueryRequest,
     DatasetQueryResponse,
+    DatasetRowsResponse,
     DatasetSnapshot,
 )
 from naas_abi.apps.nexus.apps.api.app.services.datasets.csv_tables import MAX_CSV_BYTES
@@ -125,23 +126,57 @@ async def list_datasets(
     current_user: User = Depends(get_current_user_required),
     datasets_service: DatasetsService = Depends(get_datasets_service),
 ):
+    items = await _visible(
+        datasets_service, user=current_user, workspace_id=workspace_id, namespace=namespace
+    )
+    # Last change and size, read once the listing holds only the caller's tables.
+    items = await asyncio.to_thread(datasets_service.with_stats, items)
+    # No row counts here: a count reads every table, so ``/rows`` gives them per
+    # namespace and the listing answers at once.
+    return DatasetListResponse(datasets=[_to_info(item) for item in items], total=len(items))
+
+
+async def _visible(
+    datasets_service: DatasetsService, *, user: User, workspace_id: str, namespace: str | None
+) -> list[DatasetInfoData]:
+    """The tables the caller may list in the workspace (``namespace``'s alone if given).
+
+    Namespaces are platform-wide (``dataset/<namespace>/<name>``): the listing keeps
+    what the caller may list, and a namespace refused as a whole (what a policy on
+    ``dataset/<namespace>`` denies, as the query is) or one the workspace does not use
+    (its offer closes it) is left out. Nothing else is read before this filter.
+    """
     try:
-        items = datasets_service.list(namespace=namespace)
+        items = await asyncio.to_thread(datasets_service.list, namespace=namespace)
     except Exception as exc:
         raise _http_error(exc) from exc
-    # Namespaces are platform-wide (``dataset/<namespace>/<name>``): the listing
-    # keeps what the caller may list, and a namespace refused as a whole (what a
-    # policy on ``dataset/<namespace>`` denies, as the query is) or one the workspace
-    # does not use (its offer closes it) is left out.
-    items = await access.visible(items, user=current_user, workspace_id=workspace_id)
-    # Rows per table, best effort: a failing count leaves them out, the list still answers.
+    return await access.visible(items, user=user, workspace_id=workspace_id)
+
+
+@router.get(
+    "/rows",
+    response_model=DatasetRowsResponse,
+    dependencies=[guard("ListDatasets", literal="-")],
+)
+async def namespace_rows(
+    workspace_id: str = Query(..., min_length=1, max_length=100),
+    namespace: str = Query(..., min_length=1, max_length=128),
+    current_user: User = Depends(get_current_user_required),
+    datasets_service: DatasetsService = Depends(get_datasets_service),
+):
+    """Rows per table of ``namespace``, for the tables the caller may list there.
+    Best effort: a failing count leaves its tables out. Kept until the namespace
+    changes, so asking again is cheap."""
+    items = await _visible(
+        datasets_service, user=current_user, workspace_id=workspace_id, namespace=namespace
+    )
     try:
         counts = await asyncio.to_thread(datasets_service.row_counts, items)
     except Exception:  # noqa: BLE001 - counts are a nicety
         counts = {}
-    return DatasetListResponse(
-        datasets=[_to_info(item, rows=counts.get((item.namespace, item.name))) for item in items],
-        total=len(items),
+    return DatasetRowsResponse(
+        namespace=namespace,
+        rows={name: rows for (ns, name), rows in counts.items() if ns == namespace},
     )
 
 
@@ -163,7 +198,7 @@ async def describe_dataset(
         "GetDataset", [(namespace, name)], user=current_user, workspace_id=workspace_id
     )
     try:
-        info = datasets_service.describe(name, namespace=namespace)
+        info = await asyncio.to_thread(datasets_service.describe, name, namespace=namespace)
     except Exception as exc:
         raise _http_error(exc) from exc
     # Its rows, best effort as in the list: a link to the table shows them at once.
@@ -193,7 +228,7 @@ async def dataset_history(
         "GetDataset", [(namespace, name)], user=current_user, workspace_id=workspace_id
     )
     try:
-        snapshots = datasets_service.history(name, namespace=namespace)
+        snapshots = await asyncio.to_thread(datasets_service.history, name, namespace=namespace)
     except Exception as exc:
         raise _http_error(exc) from exc
     return DatasetHistoryResponse(
@@ -224,7 +259,8 @@ async def preview_dataset(
     )
     try:
         return _to_query(
-            datasets_service.preview(
+            await asyncio.to_thread(
+                datasets_service.preview,
                 name,
                 namespace=namespace,
                 limit=limit,
@@ -256,7 +292,8 @@ async def query_namespace(
         raise _http_error(exc) from exc
     try:
         return _to_query(
-            datasets_service.query(
+            await asyncio.to_thread(
+                datasets_service.query,
                 payload.sql,
                 namespace=namespace,
                 limit=payload.limit,
@@ -281,7 +318,7 @@ async def _csv_body(request: Request) -> bytes:
 
 
 async def _written(datasets_service: DatasetsService, info: DatasetInfoData) -> DatasetInfo:
-    """``info`` with its row count, best effort (as the list carries it)."""
+    """``info`` with its row count, best effort (as a table's page carries it)."""
     try:
         counts = await asyncio.to_thread(datasets_service.row_counts, [info])
     except Exception:  # noqa: BLE001 - the count is a nicety

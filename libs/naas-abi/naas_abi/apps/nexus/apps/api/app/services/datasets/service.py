@@ -66,14 +66,24 @@ class DatasetsService:
         self._dataset = dataset
 
     def list(self, *, namespace: str | None = None) -> list[DatasetInfoData]:
+        """The catalog's tables (``namespace``'s alone if given), without their
+        stats: the caller keeps the ones it may list, then asks ``with_stats``."""
         dataset = self._require_dataset()
         if namespace is not None:
             self._require_identifier("namespace", namespace)
-        infos = [self._to_info(item) for item in dataset.list(namespace=namespace)]
-        return self._with_stats(infos, namespace=namespace)
+        return [self._to_info(item) for item in dataset.list(namespace=namespace)]
+
+    def with_stats(self, infos: list[DatasetInfoData]) -> list[DatasetInfoData]:
+        """``infos`` with their last change and size (``_with_stats``), read for
+        their own namespace when they share one; several namespaces take one
+        catalog read, which keeps only ``infos``' tables."""
+        namespaces = {info.namespace for info in infos}
+        only = next(iter(namespaces)) if len(namespaces) == 1 else None
+        return self._with_stats(infos, namespace=only)
 
     def row_counts(self, items: list[DatasetInfoData]) -> dict[tuple[str, str], int]:
-        """Rows per ``(namespace, name)``, best effort: one count query per namespace.
+        """Rows per ``(namespace, name)`` of ``items`` alone, best effort: one count
+        query per namespace, kept until the namespace changes (``row_counts.py``).
 
         A namespace whose count fails is left out (its tables have no count).
         """

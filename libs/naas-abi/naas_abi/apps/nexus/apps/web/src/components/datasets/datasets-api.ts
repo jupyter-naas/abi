@@ -30,8 +30,12 @@ export type CsvBody = string | Blob;
 
 export interface DatasetsApi {
   readonly scope: DatasetsScope;
-  /** Every table the scope may list, with its row count when it could be counted. */
+  /** Every table the scope may list. Platform's carry their row counts; a workspace's come
+   *  from `rows`, per namespace, so the list answers without reading the tables. */
   list(signal?: AbortSignal): Promise<DatasetInfo[]>;
+  /** Rows per table of a namespace (the tables the scope may list; an uncounted one is left
+   *  out). Only where the list leaves the counts out. */
+  rows?(namespace: string, signal?: AbortSignal): Promise<Record<string, number>>;
   describe(namespace: string, name: string, signal?: AbortSignal): Promise<DatasetInfo>;
   preview(namespace: string, name: string, options?: PreviewOptions, signal?: AbortSignal): Promise<DatasetQueryResult>;
   /** Read-only SQL in a namespace. */
@@ -92,6 +96,8 @@ export function createWorkspaceDatasetsApi(workspaceId: string, fetcher: Fetch =
   return {
     scope: 'workspace',
     list: async (signal) => (await get<{ datasets?: DatasetInfo[] }>('/', {}, signal)).datasets ?? [],
+    rows: async (namespace, signal) =>
+      (await get<{ rows?: Record<string, number> }>('/rows', { namespace }, signal)).rows ?? {},
     describe: (namespace, name, signal) => get<DatasetInfo>(`/${seg(namespace)}/${seg(name)}`, {}, signal),
     preview: (namespace, name, options = {}, signal) =>
       get<DatasetQueryResult>(

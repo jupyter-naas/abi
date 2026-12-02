@@ -30,6 +30,8 @@ export interface DatasetsDashboardProps {
   /** Every table of the scope, unfiltered. */
   tables: DatasetInfo[];
   loading?: boolean;
+  /** Row counts still coming in (a workspace's, per namespace): the Rows KPI says so. */
+  countingRows?: boolean;
   error?: string | null;
   /** A namespace's gallery (its tables), or null for the namespaces. */
   namespace?: string | null;
@@ -58,6 +60,7 @@ export function DatasetsDashboard({
   scope,
   tables,
   loading = false,
+  countingRows = false,
   error = null,
   namespace = null,
   filters = NO_FILTERS,
@@ -154,7 +157,7 @@ export function DatasetsDashboard({
         actions={actions}
       />
       {error ? <Notice tone="error">{error}</Notice> : null}
-      <DatasetsKpis totals={totals} />
+      <DatasetsKpis totals={totals} counting={countingRows} />
       {filtered && onClearFilters ? (
         <p className="datasets-filtered" role="status">
           <span>Filtered:</span>

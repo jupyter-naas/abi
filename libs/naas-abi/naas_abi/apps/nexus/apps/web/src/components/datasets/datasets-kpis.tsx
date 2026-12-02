@@ -6,8 +6,9 @@ import { VOLUME_NOTE, formatMo, formatRows, type DatasetsTotals } from './datase
 import './datasets.css';
 
 /** Namespaces · Tables · Rows · Volume over the tables given (the filtered ones). Volume is in
- *  decimal Mo, from `size_bytes`; its hint says what it leaves out (`VOLUME_NOTE`). */
-export function DatasetsKpis({ totals }: { totals: DatasetsTotals }) {
+ *  decimal Mo, from `size_bytes`; its hint says what it leaves out (`VOLUME_NOTE`). While the
+ *  rows are `counting`, Rows sums the namespaces counted so far and says so. */
+export function DatasetsKpis({ totals, counting = false }: { totals: DatasetsTotals; counting?: boolean }) {
   return (
     <div className="datasets-kpis" aria-label="Datasets figures">
       <KpiCard label="Namespaces" value={formatRows(totals.namespaces)} icon={Folder} />
@@ -16,7 +17,17 @@ export function DatasetsKpis({ totals }: { totals: DatasetsTotals }) {
         label="Rows"
         value={formatRows(totals.rows)}
         icon={Rows3}
-        hint={totals.rows === null ? (totals.tables > 0 ? 'Not counted' : undefined) : totals.rowsPartial ? 'Some tables not counted' : undefined}
+        hint={
+          counting && totals.tables > 0
+            ? 'Counting…'
+            : totals.rows === null
+              ? totals.tables > 0
+                ? 'Not counted'
+                : undefined
+              : totals.rowsPartial
+                ? 'Some tables not counted'
+                : undefined
+        }
       />
       <KpiCard
         label="Volume"

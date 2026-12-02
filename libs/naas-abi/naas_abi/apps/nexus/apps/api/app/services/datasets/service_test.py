@@ -104,7 +104,10 @@ def test_describe_missing(tmp_path) -> None:
 
 def test_list_and_describe_carry_the_last_change_and_the_size(tmp_path) -> None:
     service = _service(tmp_path)
-    (listed,) = service.list()
+    (bare,) = service.list()
+    # The list reads no stats: the route adds them once it holds the caller's tables.
+    assert bare.updated_at is None and bare.size_bytes is None
+    (listed,) = service.with_stats([bare])
     described = service.describe("hours", namespace="clockify")
     (last,) = service.history("hours", namespace="clockify")[-1:]
 
@@ -134,7 +137,7 @@ def test_a_backend_without_stats_leaves_them_null(tmp_path, error) -> None:
     warehouse = _service(tmp_path)._dataset
     service = DatasetsService(_NoStats(warehouse, error))  # type: ignore[arg-type]
 
-    (listed,) = service.list()
+    (listed,) = service.with_stats(service.list())
     described = service.describe("hours", namespace="clockify")
 
     for info in (listed, described):

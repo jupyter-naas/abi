@@ -24,7 +24,8 @@ class DatasetInfo(BaseModel):
     primary_key: list[str]
     snapshot_id: int
     location: str
-    # In the list only, best effort: None when the count failed (or not asked).
+    # On a table's page and after a write, best effort: None when the count failed.
+    # The list leaves it None: its counts come from ``/rows``, per namespace.
     rows: int | None = None
     # When the last snapshot that changed the table was committed, and the size of
     # its live files (rows inlined in the catalog not counted). Null when unknown.
@@ -44,6 +45,14 @@ class DatasetHistoryResponse(BaseModel):
 class DatasetListResponse(BaseModel):
     datasets: list[DatasetInfo]
     total: int
+
+
+class DatasetRowsResponse(BaseModel):
+    """Rows per table of one namespace, for the tables the caller may list; a
+    table whose count failed is left out."""
+
+    namespace: str
+    rows: dict[str, int]
 
 
 class DatasetQueryRequest(BaseModel):

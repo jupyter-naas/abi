@@ -28,6 +28,7 @@ export default function DatasetsCatalog() {
   const currentWorkspaceId = useWorkspaceStore((s) => s.currentWorkspaceId);
   const datasets = useDatasetsStore((s) => s.datasets);
   const loading = useDatasetsStore((s) => s.loading);
+  const countingRows = useDatasetsStore((s) => s.countingRows);
   const error = useDatasetsStore((s) => s.error);
   const fetchDatasets = useDatasetsStore((s) => s.fetchDatasets);
   const namespaces = useDatasetsStore((s) => s.namespaceFilter);
@@ -58,6 +59,7 @@ export default function DatasetsCatalog() {
             scope="workspace"
             tables={datasets}
             loading={loading}
+            countingRows={countingRows}
             error={error}
             namespace={namespace}
             filters={{ namespaces, query }}

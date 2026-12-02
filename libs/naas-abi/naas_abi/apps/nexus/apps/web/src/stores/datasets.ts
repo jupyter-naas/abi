@@ -17,6 +17,8 @@ export type {
 interface DatasetsState {
   datasets: DatasetInfo[];
   loading: boolean;
+  /** Row counts still loading (`fetchDatasets` fills them in per namespace after the list). */
+  countingRows: boolean;
   error: string | null;
   /** The workspace the datasets (and the filters) belong to. */
   workspaceId: string | null;
@@ -56,6 +58,25 @@ function requireWorkspaceId(workspaceId?: string | null): string {
   return id;
 }
 
+/** The list request in flight: the page and the sidebar both fetch on mount, one request serves
+ *  them. */
+let inflight: { workspaceId: string; promise: Promise<void> } | null = null;
+/** Bumped by each list: a row count of an older list (or workspace) is dropped. */
+let generation = 0;
+/** Namespaces counted at once: each count reads its tables, the dataset service serves them. */
+const ROW_COUNT_CONCURRENCY = 2;
+
+/** `rows` from `counts` on the tables of `namespace` (the others as they are). */
+export function withRowCounts(
+  datasets: DatasetInfo[],
+  namespace: string,
+  counts: Record<string, number>,
+): DatasetInfo[] {
+  return datasets.map((table) =>
+    table.namespace === namespace && counts[table.name] !== undefined ? { ...table, rows: counts[table.name] } : table,
+  );
+}
+
 /** The datasets API of a workspace (the current one when none is given). */
 export function datasetsApiFor(workspaceId?: string | null): DatasetsApi {
   return createWorkspaceDatasetsApi(requireWorkspaceId(workspaceId));
@@ -66,29 +87,64 @@ export const useDatasetsStore = create<DatasetsState>()(
     (set, get) => ({
       datasets: [],
       loading: false,
+      countingRows: false,
       error: null,
       workspaceId: null,
       collapsedNamespaces: [],
       namespaceFilter: [],
       searchQuery: '',
 
-      fetchDatasets: async (workspaceId) => {
+      fetchDatasets: (workspaceId) => {
         const id = requireWorkspaceId(workspaceId);
-        // Another workspace: its own tables and no filter carried over.
-        if (get().workspaceId !== id) {
-          set({ workspaceId: id, datasets: [], namespaceFilter: [], searchQuery: '' });
-        }
-        set({ loading: true, error: null });
-        try {
-          const datasets = await createWorkspaceDatasetsApi(id).list();
-          if (get().workspaceId === id) set({ datasets, loading: false });
-        } catch (error) {
-          if (get().workspaceId === id)
-            set({
-              loading: false,
-              error: error instanceof Error ? error.message : 'Failed to load datasets',
-            });
-        }
+        if (inflight?.workspaceId === id) return inflight.promise;
+        const run = async () => {
+          const mine = ++generation;
+          // Another workspace: its own tables and no filter carried over.
+          if (get().workspaceId !== id) {
+            set({ workspaceId: id, datasets: [], namespaceFilter: [], searchQuery: '' });
+          }
+          set({ loading: true, error: null });
+          const api = createWorkspaceDatasetsApi(id);
+          let datasets: DatasetInfo[];
+          try {
+            datasets = await api.list();
+          } catch (error) {
+            inflight = null;
+            if (get().workspaceId === id)
+              set({
+                loading: false,
+                countingRows: false,
+                error: error instanceof Error ? error.message : 'Failed to load datasets',
+              });
+            return;
+          }
+          // The list is in: a refresh from now on lists again (and drops these counts).
+          if (inflight?.workspaceId === id) inflight = null;
+          if (get().workspaceId !== id || mine !== generation) return;
+          // The rows counted for the previous list stay shown until their namespace is counted again.
+          const previous = new Map(get().datasets.map((t) => [`${t.namespace}.${t.name}`, t.rows]));
+          const kept = datasets.map((t) => ({ ...t, rows: t.rows ?? previous.get(`${t.namespace}.${t.name}`) ?? null }));
+          set({ datasets: kept, loading: false, countingRows: kept.length > 0 });
+          // Then the rows, namespace by namespace, without holding the list.
+          const pending = [...new Set(datasets.map((t) => t.namespace))];
+          const worker = async () => {
+            for (let ns = pending.shift(); ns !== undefined; ns = pending.shift()) {
+              try {
+                const counts = await api.rows!(ns);
+                if (get().workspaceId !== id || mine !== generation) return;
+                set({ datasets: withRowCounts(get().datasets, ns, counts) });
+              } catch {
+                // Uncounted: the namespace shows no rows ("Some tables not counted").
+              }
+              if (mine !== generation) return;
+            }
+          };
+          await Promise.all(Array.from({ length: ROW_COUNT_CONCURRENCY }, worker));
+          if (get().workspaceId === id && mine === generation) set({ countingRows: false });
+        };
+        const promise = run();
+        inflight = { workspaceId: id, promise };
+        return promise;
       },
 
       toggleNamespace: (namespace) =>

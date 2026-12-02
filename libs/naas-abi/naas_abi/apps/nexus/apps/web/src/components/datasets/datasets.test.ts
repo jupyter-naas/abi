@@ -155,6 +155,13 @@ describe('the datasets APIs', () => {
     expect(fetcher.mock.calls[1][0]).toBe('/api/datasets/hr/employees/preview?workspace_id=ws+1&limit=10&snapshot_id=3');
   });
 
+  it('reads a namespace\'s row counts from /rows', async () => {
+    const fetcher = vi.fn(async () => new Response(JSON.stringify({ namespace: 'hr', rows: { employees: 7 } }), { status: 200 }));
+    const api = createWorkspaceDatasetsApi('ws-1', fetcher);
+    expect(await api.rows!('hr')).toEqual({ employees: 7 });
+    expect((fetcher.mock.calls[0] as unknown[])[0]).toBe('/api/datasets/rows?workspace_id=ws-1&namespace=hr');
+  });
+
   it('turns a failure into an error with its reason', async () => {
     const fetcher = vi.fn(async () => new Response(JSON.stringify({ detail: 'Nope' }), { status: 403 }));
     await expect(createWorkspaceDatasetsApi('ws-1', fetcher).list()).rejects.toMatchObject({ message: 'Nope', status: 403 });
