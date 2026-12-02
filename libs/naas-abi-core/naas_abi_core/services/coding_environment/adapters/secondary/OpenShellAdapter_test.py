@@ -130,6 +130,34 @@ def test_the_tls_material_is_read_from_secrets_by_name():
 # -- workspaces, policy, provision --------------------------------------------------
 
 
+def test_an_operator_gets_no_membership_and_still_provisions(gateway):
+    """On a gateway with OIDC, the engine is an mTLS operator (OU=operator): an
+    admin of every workspace. The adapter adds no member, which a token with
+    the same subject would hold."""
+    address, state = gateway
+    state.roles = ["operator"]
+    adapter = _adapter(address)
+    status = adapter.provision_sandbox(_request())
+    assert status.phase == PHASE_RUNNING
+    workspace, _sandbox = status.id.split(".")
+    assert workspace in state.workspaces
+    assert state.members == set()
+    assert "AddWorkspaceMember" not in state.calls
+    adapter.provision_sandbox(_request(name="second"))
+    assert state.members == set()
+
+
+def test_an_mtls_client_that_is_not_an_operator_is_made_a_member(gateway):
+    """On a gateway without OIDC (the Docker driver), the client certificate
+    is an ordinary mTLS user: the adapter adds it as the workspace's admin."""
+    address, state = gateway
+    state.roles = ["openshell-user"]
+    adapter = _adapter(address)
+    status = adapter.provision_sandbox(_request())
+    workspace, _sandbox = status.id.split(".")
+    assert state.members == {(workspace, "abi-test-client")}
+
+
 def test_a_sandbox_is_made_in_the_workspace_of_its_abi_workspace(gateway):
     address, state = gateway
     adapter = _adapter(address)

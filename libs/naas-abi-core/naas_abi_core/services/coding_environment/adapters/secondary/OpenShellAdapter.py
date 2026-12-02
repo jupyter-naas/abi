@@ -453,7 +453,7 @@ class OpenShellAdapter(ISandboxAdapter):
         self._channel: Any = None
         self._tls: Any = None
         self._channel_lock = threading.RLock()
-        self._subject: str | None = None
+        self._identity: Any = None
         self._workspaces = _Workspaces()
         self._profiles = load_profiles(self._git)
 
@@ -545,17 +545,23 @@ class OpenShellAdapter(ISandboxAdapter):
 
     # -- OpenShell workspaces -------------------------------------------------------
 
-    def _own_subject(self) -> str:
-        if self._subject is None:
+    def _own_identity(self) -> Any:
+        """The gateway's view of the adapter's identity (``GetCurrentUser``)."""
+        if self._identity is None:
             pb = _openshell()[1]
-            self._subject = self._rpc(
-                "GetCurrentUser", pb.GetCurrentUserRequest()
-            ).subject
-        return self._subject
+            self._identity = self._rpc("GetCurrentUser", pb.GetCurrentUserRequest())
+        return self._identity
+
+    def _is_operator(self) -> bool:
+        """An mTLS operator (a certificate with ``OU=operator``, on a gateway
+        with ``operator_enabled``): an admin of every workspace."""
+        me = self._own_identity()
+        return me.identity_provider == "mtls" and "operator" in me.roles
 
     def _ensure_workspace(self, organization: str, workspace: str) -> str:
         """The OpenShell workspace of an ABI workspace: made, with the adapter's
-        identity as its admin, and ABI's provider profiles in it."""
+        identity as its admin (unless it is an operator), and ABI's provider
+        profiles in it."""
         name = _short("w", organization, workspace)
         with self._workspaces.lock:
             if name in self._workspaces.ready:
@@ -575,17 +581,22 @@ class OpenShellAdapter(ISandboxAdapter):
             )
         except WorkspaceNameConflictError:
             pass  # made before, by this process or another
-        try:
-            self._rpc(
-                "AddWorkspaceMember",
-                pb.AddWorkspaceMemberRequest(
-                    workspace_scope=self._selector(name),
-                    principal_subject=self._own_subject(),
-                    role=pb.WorkspaceRole.Value("WORKSPACE_ROLE_ADMIN"),
-                ),
-            )
-        except WorkspaceNameConflictError:
-            pass  # a member already
+        # An operator (a gateway with OIDC) is an admin of every workspace and
+        # gets no membership: a membership names only a subject, which an OIDC
+        # token with the same ``sub`` would then hold. Another mTLS client (a
+        # gateway without OIDC) is added as the workspace's admin.
+        if not self._is_operator():
+            try:
+                self._rpc(
+                    "AddWorkspaceMember",
+                    pb.AddWorkspaceMemberRequest(
+                        workspace_scope=self._selector(name),
+                        principal_subject=self._own_identity().subject,
+                        role=pb.WorkspaceRole.Value("WORKSPACE_ROLE_ADMIN"),
+                    ),
+                )
+            except WorkspaceNameConflictError:
+                pass  # a member already
         self._import_profiles(name)
         with self._workspaces.lock:
             self._workspaces.ready.add(name)

@@ -58,6 +58,9 @@ class FakeState:
     fail_ready: bool = False
     fail_next_attach: bool = False
     calls: list[str] = field(default_factory=list)
+    # The adapter's roles, as GetCurrentUser gives them: ["operator"] stands
+    # for an mTLS operator on a gateway with OIDC.
+    roles: list[str] = field(default_factory=list)
 
 
 class FakeOpenShell(pb_grpc.OpenShellServicer):
@@ -67,7 +70,9 @@ class FakeOpenShell(pb_grpc.OpenShellServicer):
     # -- identity and workspaces ---------------------------------------------------
 
     async def GetCurrentUser(self, request, context):
-        return pb.GetCurrentUserResponse(subject=SUBJECT, identity_provider="mtls")
+        return pb.GetCurrentUserResponse(
+            subject=SUBJECT, identity_provider="mtls", roles=self.s.roles
+        )
 
     async def CreateWorkspace(self, request, context):
         self.s.calls.append("CreateWorkspace")
@@ -82,6 +87,7 @@ class FakeOpenShell(pb_grpc.OpenShellServicer):
         return pb.CreateWorkspaceResponse(workspace=workspace)
 
     async def AddWorkspaceMember(self, request, context):
+        self.s.calls.append("AddWorkspaceMember")
         key = (_ws(request.workspace_scope), request.principal_subject)
         if key in self.s.members:
             await context.abort(grpc.StatusCode.ALREADY_EXISTS, "member already exists")
