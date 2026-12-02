@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from typing import Any
 
 import pytest
@@ -20,6 +21,7 @@ from naas_abi_core.services.source_control.SourceControlPorts import (
 )
 from naas_abi_core.services.source_control.tests.source_control__secondary_adapter__generic_test import (
     GenericSourceControlSecondaryAdapterTest,
+    GitTokenContract,
 )
 
 
@@ -836,3 +838,70 @@ def test_delete_repo_of_a_missing_repo_raises_repo_not_found() -> None:
 
     with pytest.raises(RepoNotFoundError):
         _adapter(session).delete_repo(repo_id="alice/gone")
+
+
+class FakeTokenForge:
+    """Forgejo's token endpoints for one user: mint, list and delete by name,
+    each with BASIC auth as the user (the password the admin just set)."""
+
+    def __init__(self) -> None:
+        self.tokens: dict[str, str] = {}  # name -> value
+        self.calls: list[dict] = []
+        self._password: str | None = None
+        self._n = 0
+
+    def request(self, method, url, headers=None, json=None, timeout=None):
+        self.calls.append(
+            {"method": method, "url": url, "headers": headers, "json": json}
+        )
+        path = url.split("/api/v1", 1)[1]
+        if method == "PATCH" and path == "/admin/users/alice":
+            self._password = json["password"]
+            return FakeResponse(200, {})
+        if not self._basic_ok(headers):
+            return FakeResponse(401, {"message": "auth required"}, "auth required")
+        if method == "POST" and path == "/users/alice/tokens":
+            self._n += 1
+            value = f"value-{self._n}"
+            self.tokens[json["name"]] = value
+            return FakeResponse(201, {"name": json["name"], "sha1": value})
+        found = re.fullmatch(r"/users/alice/tokens/([^/]+)", path)
+        if method == "DELETE" and found:
+            if self.tokens.pop(found.group(1), None) is None:
+                return FakeResponse(404, {"message": "not found"}, "not found")
+            return FakeResponse(204)
+        return FakeResponse(404, {"message": "not found"}, "not found")
+
+    def _basic_ok(self, headers) -> bool:
+        import base64
+
+        expected = base64.b64encode(f"alice:{self._password}".encode()).decode()
+        return (headers or {}).get("Authorization") == f"Basic {expected}"
+
+
+class TestForgejoGitTokens(GitTokenContract):
+    @pytest.fixture
+    def git_token_adapter(self):
+        return _adapter(FakeTokenForge())  # type: ignore[arg-type]
+
+    @pytest.fixture
+    def forge_user(self, git_token_adapter) -> str:
+        return "alice"
+
+    def token_names(self, adapter, user: str) -> list[str]:
+        return sorted(adapter._session.tokens)
+
+
+def test_a_revoke_deletes_the_token_by_name_as_the_user() -> None:
+    forge = FakeTokenForge()
+    adapter = _adapter(forge)  # type: ignore[arg-type]
+    minted = adapter.mint_revocable_git_token(user_id="alice", external_id="p-1")
+    assert minted.name.startswith("abi-alice-")
+    adapter.revoke_git_token(user_id="alice", name=minted.name, external_id="p-1")
+    delete = next(c for c in forge.calls if c["method"] == "DELETE")
+    assert delete["url"].endswith(f"/users/alice/tokens/{minted.name}")
+    assert delete["headers"]["Authorization"].startswith("Basic ")
+    # The admin's PATCH keeps the user's binding to its principal.
+    patches = [c for c in forge.calls if c["method"] == "PATCH"]
+    assert all(c["json"]["login_name"] == "p-1" for c in patches)
+    assert forge.tokens == {}

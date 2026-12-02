@@ -27,6 +27,7 @@ from naas_abi_core.services.dataset.DatasetPort import (
     DatasetSnapshotInfo,
     DatasetSnapshotNotFoundError,
     DatasetSpec,
+    DatasetStats,
     IDatasetPort,
     QueryResult,
     RowStream,
@@ -56,6 +57,15 @@ DUCKDB_TYPES = {
     "timestamp": "TIMESTAMP",
     "json": "JSON",
 }
+
+# Kinds of ``ducklake_snapshot_changes`` entries that rewrite a table's files
+# without changing its rows: not a change in ``history`` or ``stats``.
+MAINTENANCE_CHANGES = (
+    "inline_flush",
+    "rewrite_delete",
+    "merge_adjacent",
+    "compacted_table",
+)
 
 _T = TypeVar("_T")
 # Files no snapshot needs any more are deleted once scheduled for this long, so
@@ -752,6 +762,118 @@ class DatasetSecondaryAdapterDuckLake(IDatasetPort):
             ).fetchall()
             changed = row[0][0] if row and row[0][0] is not None else 0
             return max(latest, int(changed))
+
+        return self._read(read)
+
+    def _table_changes(self) -> str:
+        """``(snapshot_id, table_id)`` for every snapshot that created a table
+        or changed its rows or schema.
+
+        ``changes_made`` is ``kind:<object>,kind:<object>,...`` per snapshot
+        (the technique of ``namespace_version``): most kinds name the table by
+        id, ``created_table`` by its quoted name, so a table's creation is its
+        ``begin_snapshot``. Takes one parameter, the maintenance kinds.
+        """
+        metadata = self._ident(f"__ducklake_metadata_{CATALOG_ALIAS}")
+        return (
+            "SELECT snapshot_id, try_cast(split_part(change, ':', 2) AS BIGINT) "  # nosec B608
+            "AS table_id FROM (SELECT snapshot_id, "
+            "unnest(string_split(changes_made, ',')) AS change "
+            f"FROM {metadata}.ducklake_snapshot_changes) "
+            "WHERE NOT list_contains(?, split_part(change, ':', 1)) "
+            f"UNION SELECT begin_snapshot, table_id FROM {metadata}.ducklake_table"
+        )
+
+    def _live_table_id(self, con: Any, namespace: str, name: str) -> int:
+        """The id of the dataset's current table; DatasetNotFoundError when
+        there is none (``_read_spec``'s check)."""
+        self._read_spec(con, namespace, name)
+        metadata = self._ident(f"__ducklake_metadata_{CATALOG_ALIAS}")
+        row = con.execute(
+            f"SELECT t.table_id FROM {metadata}.ducklake_table t "  # nosec B608
+            f"JOIN {metadata}.ducklake_schema s ON t.schema_id = s.schema_id "
+            "WHERE s.schema_name = ? AND t.table_name = ? "
+            "AND t.end_snapshot IS NULL AND s.end_snapshot IS NULL",
+            [namespace, name],
+        ).fetchone()
+        if row is None:
+            raise DatasetNotFoundError(name, namespace)
+        return int(row[0])
+
+    def history(
+        self, name: str, *, namespace: str = "default"
+    ) -> builtins.list[DatasetSnapshotInfo]:
+        def read(con: Any) -> builtins.list[DatasetSnapshotInfo]:
+            table_id = self._live_table_id(con, namespace, name)
+            # Times from snapshots(), as list_snapshots: the metadata column is
+            # text on a SQLite catalog. An expired snapshot is not there.
+            rows = con.execute(
+                "SELECT s.snapshot_id, s.snapshot_time "  # nosec B608
+                f"FROM {self._ident(CATALOG_ALIAS)}.snapshots() s "
+                "WHERE s.snapshot_id IN (SELECT snapshot_id "
+                f"FROM ({self._table_changes()}) WHERE table_id = ?) "
+                "ORDER BY s.snapshot_id",
+                [builtins.list(MAINTENANCE_CHANGES), table_id],
+            ).fetchall()
+            return [
+                DatasetSnapshotInfo(snapshot_id=int(snapshot_id), created_at=created_at)
+                for snapshot_id, created_at in rows
+            ]
+
+        return self._read(read)
+
+    def stats(self, *, namespace: str | None = None) -> builtins.list[DatasetStats]:
+        def read(con: Any) -> builtins.list[DatasetStats]:
+            metadata = self._ident(f"__ducklake_metadata_{CATALOG_ALIAS}")
+            # The datasets ``list`` returns, with their live files (data, and
+            # deletes on them) and their last change still in the catalog.
+            sql = (
+                "WITH changed AS (SELECT c.table_id, "  # nosec B608
+                "arg_max(s.snapshot_time, s.snapshot_id) AS updated_at "
+                f"FROM ({self._table_changes()}) c "
+                f"JOIN {self._ident(CATALOG_ALIAS)}.snapshots() s "
+                "ON s.snapshot_id = c.snapshot_id GROUP BY c.table_id), "
+                "data AS (SELECT table_id, sum(file_size_bytes) AS bytes "
+                f"FROM {metadata}.ducklake_data_file WHERE end_snapshot IS NULL "
+                "GROUP BY table_id), "
+                # A delete file stays open when its data file ends (a replace
+                # ends both): only the deletes on a live data file count.
+                "deletes AS (SELECT x.table_id, sum(x.file_size_bytes) AS bytes "
+                f"FROM {metadata}.ducklake_delete_file x "
+                f"JOIN {metadata}.ducklake_data_file f "
+                "ON f.data_file_id = x.data_file_id AND f.end_snapshot IS NULL "
+                "WHERE x.end_snapshot IS NULL GROUP BY x.table_id) "
+                "SELECT s.schema_name, t.table_name, changed.updated_at, "
+                "coalesce(data.bytes, 0) + coalesce(deletes.bytes, 0) "
+                f"FROM {metadata}.ducklake_table t "
+                f"JOIN {metadata}.ducklake_schema s ON t.schema_id = s.schema_id "
+                f"JOIN {metadata}.ducklake_tag g ON g.object_id = t.table_id "
+                "AND g.key = 'comment' AND g.end_snapshot IS NULL "
+                "LEFT JOIN changed ON changed.table_id = t.table_id "
+                "LEFT JOIN data ON data.table_id = t.table_id "
+                "LEFT JOIN deletes ON deletes.table_id = t.table_id "
+                "WHERE t.end_snapshot IS NULL AND s.end_snapshot IS NULL "
+                "AND g.value LIKE ?"
+            )
+            parameters: builtins.list[Any] = [
+                builtins.list(MAINTENANCE_CHANGES),
+                SPEC_COMMENT_PREFIX + "%",
+            ]
+            if namespace is not None:
+                sql += " AND s.schema_name = ?"
+                parameters.append(namespace)
+            sql += " ORDER BY s.schema_name, t.table_name"
+            return [
+                DatasetStats(
+                    name=table,
+                    namespace=schema,
+                    updated_at=updated_at,
+                    size_bytes=int(size_bytes),
+                )
+                for schema, table, updated_at, size_bytes in con.execute(
+                    sql, parameters
+                ).fetchall()
+            ]
 
         return self._read(read)
 

@@ -70,6 +70,9 @@ from naas_abi_core.engine.engine_configuration.EngineConfiguration_KeyValueServi
 from naas_abi_core.engine.engine_configuration.EngineConfiguration_ModelRegistryService import (
     ModelRegistryServiceConfiguration,
 )
+from naas_abi_core.engine.engine_configuration.EngineConfiguration_NotificationService import (
+    NotificationServiceConfiguration,
+)
 from naas_abi_core.engine.engine_configuration.EngineConfiguration_ObjectStorageService import (
     ObjectStorageAdapterConfiguration,
     ObjectStorageAdapterFSConfiguration,
@@ -203,6 +206,11 @@ class ServicesConfiguration(BaseModel):
     )
     # Agent sessions (ACP agents): off unless configured.
     agent_session: AgentSessionServiceConfiguration | None = None
+    # In-app notifications, web push and delayed email; off until the
+    # platform offers the feature (the gate Nexus sets).
+    notification: NotificationServiceConfiguration = Field(
+        default_factory=NotificationServiceConfiguration
+    )
     event: EventServiceConfiguration = EventServiceConfiguration(
         event_adapter=EventAdapterConfiguration(
             adapter="sqlite",
@@ -261,6 +269,10 @@ class ServicesConfiguration(BaseModel):
             if self.agent_session is None:
                 return None
             return self.agent_session.local_storage(
+                document=self.document.document_adapter.local_storage()
+            )
+        if name == "notification":
+            return self.notification.local_storage(
                 document=self.document.document_adapter.local_storage()
             )
         if name == "cache":

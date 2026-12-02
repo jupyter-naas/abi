@@ -25,8 +25,6 @@ export const SLIDES_SECTION: OfficeSectionConfig<SlidesSidebarView> = {
       empty: 'Open a deck to see slides.',
     },
   },
-  newItem: { label: 'New Slides', title: 'New presentation' },
-  create: { overlay: 'deck' },
   patch: patchSlidesProject,
   openAgentPane: openSlidesAgentPane,
 };

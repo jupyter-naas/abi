@@ -267,3 +267,11 @@ def test_delete_repo_removes_the_checkout_and_an_empty_owner(
     assert (tmp_path / "git" / "team" / "two").is_dir()
     with pytest.raises(RepoNotFoundError):
         adapter.delete_repo(repo_id="abi/demo")
+
+
+def test_local_repositories_need_no_git_token(adapter: LocalGitAdapter) -> None:
+    minted = adapter.mint_revocable_git_token(user_id="alice")
+    assert (minted.name, minted.token) == ("local", "local")
+    # Nothing to revoke: a revoke does no harm, twice.
+    adapter.revoke_git_token(user_id="alice", name=minted.name)
+    adapter.revoke_git_token(user_id="alice", name=minted.name)

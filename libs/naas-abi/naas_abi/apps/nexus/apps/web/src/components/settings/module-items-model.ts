@@ -5,12 +5,14 @@
  * picked offers it (by name, or with its whole module). Pure: the hook is `use-module-items.ts`.
  */
 import {
+  ceilingAllows,
   draftKey,
   isOffered,
   itemsWithOffered,
   modulesOf,
   offerChanges,
   wholeModule,
+  type OfferCeiling,
   type OfferDrafts,
 } from '@/components/access/offer/offer-model';
 import { WHOLE_MODULE, type OfferChange, type OfferKind, type OfferState } from '@/lib/access-model/workspace-offer';
@@ -43,21 +45,30 @@ export const moduleItemKey = (item: Pick<ModuleItem, 'kind' | 'module' | 'name'>
 export const enabledLabel = (item: Pick<ModuleItem, 'offered'> | null): 'Enabled' | 'Disabled' =>
   !item || item.offered ? 'Enabled' : 'Disabled';
 
-/** The modules (and kinds among `kinds`) whose items a page lists, by module. */
+/** The modules (and kinds among `kinds`) whose items a page lists, by module: within the
+ *  `ceiling` (what the organization offers, #1690), and those already offered. */
 export function catalogModules(
   publishers: PublishersView | null,
   offered: OfferState['offered'],
   kinds: readonly OfferKind[],
+  ceiling: OfferCeiling = null,
 ): CatalogModule[] {
-  return modulesOf(publishers, offered).flatMap(({ module, kinds: has, grantable }) =>
+  return modulesOf(publishers, offered, ceiling).flatMap(({ module, kinds: has, grantable }) =>
     has.filter((kind) => kinds.includes(kind)).map((kind) => ({ kind, module, grantable })),
   );
 }
 
-/** Every item listed, and those offered by name the listing missed, each enabled or not. */
-export function catalogItems(listings: readonly CatalogListing[], offered: OfferState['offered']): ModuleItem[] {
+/** Every item listed that the `ceiling` allows (what the organization offers, #1690), and those
+ *  offered already (to be taken back), each enabled or not. */
+export function catalogItems(
+  listings: readonly CatalogListing[],
+  offered: OfferState['offered'],
+  ceiling: OfferCeiling = null,
+): ModuleItem[] {
   return listings.flatMap(({ kind, module, grantable, items }) =>
-    itemsWithOffered(items, offered[kind] ?? [], module).map((item) => ({
+    itemsWithOffered(items, offered[kind] ?? [], module)
+      .filter((item) => isOffered(offered, kind, module, item.name) || ceilingAllows(ceiling, kind, module, item.name))
+      .map((item) => ({
       kind,
       module,
       name: item.name,

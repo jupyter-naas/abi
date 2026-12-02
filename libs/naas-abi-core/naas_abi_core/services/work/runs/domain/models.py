@@ -1,0 +1,1394 @@
+"""The models of runs that other domains share: a task's workflow as runs follow it, runs (one agent session of a
+stage), landings, pull request records, and what a run knows of its task and project."""
+
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass, field
+from datetime import datetime
+from enum import StrEnum
+
+from naas_abi_core.services.work.runs.domain.providers import AgentPreset
+
+
+class Phase(StrEnum):
+    """What an agent is started as, from its role: where it works, and the git it may run without asking. Standard's
+    agents have the ids of these phases."""
+
+    SCOPING = "scoping"
+    BUILD = "build"
+    REVIEW = "review"
+    SECURITY = "security"  # a reviewer
+    QA = "qa"  # a reviewer that works with you where the task's result is
+    LANDING = "landing"
+    MASTER = "master"  # works on no task, with the work service's tools for its scope
+    COORDINATOR = (
+        "coordinator"  # works on no task, for a project, a workspace or an organisation
+    )
+
+
+@dataclass(frozen=True)
+class StageRecipe:
+    """What an agent of a workflow runs, and what its brief adds."""
+
+    provider: str
+    model: str | None = None
+    effort: str | None = None
+    prompt: str = ""
+
+    @property
+    def preset(self) -> AgentPreset:
+        return AgentPreset(self.provider, self.model, self.effort)
+
+
+# A task's workflow as runs follow it. The workflows domain owns workflows; runs read them through their sources.
+
+
+class Role(StrEnum):
+    """What an agent may do."""
+
+    PLANS = "plans"  # works in the project's checkout
+    BUILDS = "builds"  # works on the task's branch, in the task's sandbox
+    REVIEWS = "reviews"  # reads the task's branch and never commits
+    HELPS = "helps"  # works with you: runs the result where it is, changes no code, and waits for you
+    LANDS = "lands"  # clears the way when git refuses a landing, then lands again
+
+
+class Start(StrEnum):
+    """When an agent starts."""
+
+    ON_ENTRY = "on_entry"  # when a task enters its column, unless the task is held or was created with an agent linked
+    BY_HAND = "by_hand"  # only when you start it
+    ON_LANDING_REFUSAL = "on_landing_refusal"  # when git refuses the landing
+
+
+class By(StrEnum):
+    AGENTS = "agents"
+    YOU = "you"  # a wait-for-me gate: agents can't take it
+
+
+# What an agent of each role is started as: where it works, with the git it may run without asking.
+PHASE_OF_ROLE = {
+    Role.PLANS: Phase.SCOPING,
+    Role.BUILDS: Phase.BUILD,
+    Role.REVIEWS: Phase.REVIEW,
+    Role.HELPS: Phase.REVIEW,  # a helper works where a reviewer works, with read-only git
+    Role.LANDS: Phase.LANDING,
+}
+
+
+@dataclass(frozen=True)
+class StageAgent:
+    id: str  # unique in its workflow: runs record it, and the agent signs its notes with it
+    label: str  # how refusals and the board name it: "QA helper"
+    role: Role
+    start: Start = Start.ON_ENTRY
+    recipe: StageRecipe = StageRecipe("claude")
+
+    @property
+    def helps(self) -> bool:
+        """A helper works with you, like Standard's QA helper: it runs and checks the result where it is, changes no code,
+        and stops what it started when the task leaves its column. A reviewer reads the changes and decides on its own."""
+        return self.role is Role.HELPS
+
+    @property
+    def phase(self) -> Phase:
+        return PHASE_OF_ROLE[self.role]
+
+
+@dataclass(frozen=True)
+class Column:
+    id: str  # what agents move a task to, and what `TaskInfo.stage` holds
+    label: str
+    agents: tuple[StageAgent, ...] = ()  # none: the column waits for you
+    lands: bool = False  # entering it lands the task's branch
+    final: bool = False
+    split: bool = (
+        False  # a task here can be split, on a workflow that names one for subtasks
+    )
+    pull_request: bool = False  # entering it opens or updates the task's pull request
+
+
+@dataclass(frozen=True)
+class Edge:
+    """A move from `source` to `target`. It goes backward when `target` sits left of `source`."""
+
+    source: str
+    target: str
+    by: By = By.AGENTS
+    note: bool = (
+        False  # the agent must have written a note since the task entered `source`
+    )
+    approves: bool = False  # taking it records an approval
+
+
+@dataclass(frozen=True)
+class Workflow:
+    id: int
+    name: str
+    columns: tuple[Column, ...]
+    edges: tuple[Edge, ...] = ()
+    subtasks: int | None = (
+        None  # the workflow its subtasks follow; without one, its tasks can't be split
+    )
+    go: str | None = (
+        None  # entering this column releases a parent's subtasks; a late subtask takes the task back to it
+    )
+    final_review: str | None = None  # where a parent goes once every subtask has landed
+
+    def column(self, column_id: str) -> Column | None:
+        return next((column for column in self.columns if column.id == column_id), None)
+
+    def label(self, column_id: str) -> str:
+        """The column's label; its id for a column the workflow doesn't have."""
+        column = self.column(column_id)
+        return column.label if column else column_id
+
+    def index(self, column_id: str) -> int:
+        """Where the column sits from the left; past the last column for one the workflow doesn't have."""
+        return next(
+            (
+                index
+                for index, column in enumerate(self.columns)
+                if column.id == column_id
+            ),
+            len(self.columns),
+        )
+
+    def agents_in(self, column_id: str) -> tuple[StageAgent, ...]:
+        column = self.column(column_id)
+        return column.agents if column else ()
+
+    def agent(self, agent_id: str) -> StageAgent | None:
+        return next(
+            (
+                agent
+                for column in self.columns
+                for agent in column.agents
+                if agent.id == agent_id
+            ),
+            None,
+        )
+
+    def named(self, name: str) -> StageAgent | None:
+        """The agent `name` means: the agent with that id, or the first agent of the column with that id."""
+        if (agent := self.agent(name)) is not None:
+            return agent
+        agents = self.agents_in(name)
+        return agents[0] if agents else None
+
+    def standing_for(self, column_id: str) -> StageAgent | None:
+        """The agent work in `column_id` stands for: its own, or in a column without one (Ready), the next column's that
+        has one. A task's choice made there, and an agent you link there, are for it."""
+        later = self.columns[self.index(column_id) :]
+        return next((column.agents[0] for column in later if column.agents), None)
+
+    def column_of(self, agent_id: str) -> Column | None:
+        """The column the agent works in."""
+        return next(
+            (
+                column
+                for column in self.columns
+                if any(agent.id == agent_id for agent in column.agents)
+            ),
+            None,
+        )
+
+    def edges_from(self, column_id: str) -> tuple[Edge, ...]:
+        return tuple(edge for edge in self.edges if edge.source == column_id)
+
+    def edge(self, source: str, target: str) -> Edge | None:
+        return next(
+            (
+                edge
+                for edge in self.edges
+                if (edge.source, edge.target) == (source, target)
+            ),
+            None,
+        )
+
+    def backward(self, edge: Edge) -> bool:
+        return self.index(edge.target) < self.index(edge.source)
+
+    @property
+    def landing(self) -> Column | None:
+        """The column whose entry lands the task, if any."""
+        return next((column for column in self.columns if column.lands), None)
+
+    def lands_in(self, column_id: str) -> bool:
+        column = self.column(column_id)
+        return column is not None and column.lands
+
+    def opens_pull_request_in(self, column_id: str) -> bool:
+        """Whether entering the column opens or updates the task's pull request."""
+        column = self.column(column_id)
+        return column is not None and column.pull_request
+
+    def gives_secrets(self, column_id: str, stage: str) -> bool:
+        """Whether an agent of `column_id` gets its project's secrets while its task is in `stage`: not the landing
+        agent, which only clears git, nor any agent while the task is in the column that lands."""
+        return not (self.lands_in(column_id) or self.lands_in(stage))
+
+    @property
+    def stages(self) -> str:
+        """ "Scoping → Ready → In progress → …": its columns, in order."""
+        return " → ".join(column.label for column in self.columns)
+
+    def through(self, source: str, target: str) -> tuple[str, ...]:
+        """The columns a task goes through, moved on by agents, from `source` until it comes back to `target`: the
+        shortest way, `source` and `target` aside. Empty when agents never bring it back."""
+        before: dict[str, tuple[str, ...]] = {
+            source: ()
+        }  # the columns gone through to reach each one
+        queue = [source]
+        while queue:
+            current = queue.pop(0)
+            for edge in self.edges_from(current):
+                if (
+                    edge.by is not By.AGENTS
+                    or self.backward(edge)
+                    or edge.target in before
+                ):
+                    continue
+                if edge.target == target:
+                    return before[current][1:] + (
+                        (current,) if current != source else ()
+                    )
+                before[edge.target] = (*before[current], current)
+                queue.append(edge.target)
+        return ()
+
+
+# A task the board knows no workflow for: no agent starts on it, and nothing lands.
+NO_WORKFLOW = Workflow(0, "", ())
+
+
+class RunStatus(StrEnum):
+    STARTING = "starting"  # being started or resumed
+    RUNNING = "running"
+    NEEDS_YOU = "needs_you"  # stopped at a prompt before getting its brief
+    FAILED = "failed"  # never started
+    STOPPED = "stopped"  # the work service ended it
+    EXITED = "exited"  # its agent session ended on its own
+
+    @property
+    def live(self) -> bool:
+        return self in (RunStatus.STARTING, RunStatus.RUNNING, RunStatus.NEEDS_YOU)
+
+
+class Origin(StrEnum):
+    STARTED = "started"  # the work service started it
+    LINKED = "linked"  # you linked an agent session you started yourself
+
+
+@dataclass(frozen=True)
+class Run:
+    """One agent session on a task, by one agent of the task's workflow, for its column. Live, or kept as history once
+    ended. It lives in its task's project (`project_id`, never changed).
+
+    A run that starts with a move of its task (you start an agent of the next column from a column waiting for you)
+    is written by the stage-change protocol (`store.ops`): with the move's `op` and the task card's version it was
+    written on (`task_version`), not `real` until the card is saved. Readers take it as real only when it is marked real
+    or its `<op>@<task_version>` is in its task card's `stage_ops` (`is_real_run`). Every other run is real at once."""
+
+    id: str
+    task_id: int
+    project_id: int
+    role: Role  # what its agent was started as: where it works, and what it may run
+    preset: AgentPreset
+    status: RunStatus
+    started_at: datetime
+    column: str  # the column of the task's workflow it works for: leaving it stops the session
+    agent: str  # the id of its agent in the task's workflow; empty for an agent you linked in a column without one
+    branch: str | None = None  # the task's branch it works on, in the task's sandbox
+    error: str | None = (
+        None  # why it failed, or why the last stop or resume didn't work
+    )
+    origin: Origin = Origin.STARTED
+    session_id: str | None = (
+        None  # its agent session: what prompting, stopping and resuming it need
+    )
+    ended_at: datetime | None = None
+    end_reason: str | None = None  # how it ended, in a few words
+    base: str | None = (
+        None  # the branch its work was cut from: where the task lands once done
+    )
+    # The remote branch of `base` its work was cut from instead, `origin/main`: what its changes are compared with.
+    # None when it was cut from the local branch.
+    base_remote: str | None = None
+    asked_at: datetime | None = (
+        None  # when it was last started or resumed: the stay its agent works on began by then
+    )
+    reminded_at: datetime | None = (
+        None  # when it was last reminded to move or approve its task; cleared on resume
+    )
+    op: str | None = None  # the stage change it was written with, if any
+    task_version: int | None = (
+        None  # the task card's version that change was written on
+    )
+    real: bool = True
+    version: int = field(
+        default=0, compare=False
+    )  # the stored version it was read at; 0: never saved
+
+    @property
+    def live(self) -> bool:
+        return self.status.live
+
+    @property
+    def phase(self) -> Phase:
+        """What it was started as."""
+        return PHASE_OF_ROLE[self.role]
+
+
+class SessionState(StrEnum):
+    """An agent session's state, as the `agent_session` service reports it."""
+
+    STARTING = "starting"
+    READY = "ready"
+    RUNNING = "running"  # a turn is in progress
+    WAITING = "waiting"  # an open request: a permission, an access or a question waits for an answer
+    IDLE = "idle"  # its turn ended: it takes a prompt
+    RESUMING = "resuming"
+    CLOSED = "closed"
+    FAILED = "failed"
+
+    @property
+    def ended(self) -> bool:
+        return self in (SessionState.CLOSED, SessionState.FAILED)
+
+
+@dataclass(frozen=True)
+class SessionStart:
+    """What the stage engine asks the agent session service for: one agent session on a task, in the task's sandbox.
+    `run_id` is the idempotency key: a repeat of the same start gives the same session. `branch` is the task's branch
+    it works on (None: the project's checkout as it is); a build cuts it from `base` (None: the remote's default
+    branch), or makes it from `new_from` when `new_branch`; a subtask's build cuts it from its `family` branch, itself
+    cut from `base`. `brief` is its first prompt; `instructions` the instructions of its organisation, workspace and
+    project.
+
+    A coordinator or a Master (`Phase.COORDINATOR`, `Phase.MASTER`) works on no task (`task_id` None): its scope is a
+    project, a workspace (`project_id` None) or an organisation (`organisation_id`, and no workspace)."""
+
+    run_id: str
+    workspace_id: str | None
+    project_id: int | None
+    task_id: int | None
+    agent: str
+    phase: Phase
+    preset: AgentPreset
+    label: str
+    brief: str
+    instructions: str = ""
+    branch: str | None = None
+    base: str | None = None
+    base_fixed: bool = (
+        False  # the task's base is recorded: the sandbox cuts from it or fails
+    )
+    base_remote: str | None = None
+    new_branch: bool = False
+    new_from: str | None = None
+    family: str | None = None
+    parent_id: int | None = None
+    setup: str = ""  # the project's setup, run once in a new checkout
+    organisation_id: str | None = None  # an organisation coordinator's scope
+    on_behalf_of: str | None = None  # the principal id a Master runs for
+
+
+@dataclass(frozen=True)
+class SessionStarted:
+    """An agent session started or resumed. `waiting`: it stopped at a request before it took its prompt. For a build,
+    the branch its sandbox cut the task's branch from (`base`, and `base_remote` when it was the remote's), the family
+    branch's (`family_base`), and the branch a new branch was made from (`made_from`)."""
+
+    session_id: str
+    waiting: bool = False
+    base: str | None = None
+    base_remote: str | None = None
+    family_base: str | None = None
+    family_base_remote: str | None = None
+    made_from: str | None = None
+
+
+def is_real_run(run: Run, stage_ops: Iterable[str]) -> bool:
+    """The rule for readers of the stage-change protocol: a run is real when it is marked real, or when its
+    `<op>@<task_version>` is in its task card's `stage_ops`."""
+    if run.real:
+        return True
+    if run.op is None or run.task_version is None:
+        return False
+    return f"{run.op}@{run.task_version}" in tuple(stage_ops)
+
+
+class Availability(StrEnum):
+    """Whether an agent linked to a task can take a prompt now, as its agent session last reported it."""
+
+    READY = "ready"  # idle: its turn ended
+    WORKING = "working"  # a turn is in progress
+    BLOCKED = "blocked"  # stopped at a request (a permission, an access, a question)
+    UNKNOWN = "unknown"  # starting or resuming: the session can't tell yet
+    GONE = "gone"  # its session is closed, failed, or unknown
+
+
+AVAILABILITY = {
+    SessionState.IDLE: Availability.READY,
+    SessionState.READY: Availability.READY,
+    SessionState.RUNNING: Availability.WORKING,
+    SessionState.WAITING: Availability.BLOCKED,
+    SessionState.STARTING: Availability.UNKNOWN,
+    SessionState.RESUMING: Availability.UNKNOWN,
+    SessionState.CLOSED: Availability.GONE,
+    SessionState.FAILED: Availability.GONE,
+}
+
+
+def availability(state: SessionState | None) -> Availability:
+    """Whether the agent of a session can take a prompt, from its state (None: an unknown session)."""
+    return AVAILABILITY[state] if state is not None else Availability.GONE
+
+
+class BriefStatus(StrEnum):
+    WAITING = "waiting"  # the agent was busy: it goes out once the agent's turn ends
+    SENDING = "sending"  # the agent session is being prompted: it is never sent again
+    SENT = "sent"
+    FAILED = "failed"
+
+
+@dataclass(frozen=True)
+class Brief:
+    """Telling a running agent about the work service and the task it is linked to: the join brief. Each agent session
+    of a task keeps its latest one. It lives in its task's project."""
+
+    task_id: int
+    project_id: int
+    session_id: str
+    status: BriefStatus
+    requested_at: datetime
+    sent_at: datetime | None = None
+    error: str | None = None
+    version: int = field(default=0, compare=False)
+
+
+class OverrideMode(StrEnum):
+    """A project turns an agent off by following a workflow without it, not with a mode."""
+
+    INHERIT = "inherit"  # the workflow agent's recipe
+    CUSTOM = "custom"  # a recipe of the project's own
+
+
+@dataclass(frozen=True)
+class StageOverride:
+    """What a project's tasks run for one agent of its workflow, instead of the agent's own recipe."""
+
+    mode: OverrideMode
+    recipe: StageRecipe | None = None  # custom only
+
+
+@dataclass(frozen=True)
+class OfferedModel:
+    """A model the workspace's offer gives an agent: its provider (`claude`, `codex`…), its id, and its name."""
+
+    provider: str
+    model: str
+    label: str = ""
+
+
+@dataclass(frozen=True)
+class SecretInfo:
+    """A secret the agents of a task's project may use, as briefs tell them about it: its name, never its value. The
+    grant of a secret to one sandbox is the agent session service's."""
+
+    name: str
+    level: str  # "organisation" (every project), "workspace" or "project": the narrowest of its name wins
+    description: str
+    added_at: datetime
+
+
+@dataclass(frozen=True)
+class ChangesPlace:
+    """Where a task's changes are: its branch in the task's sandbox, and the branch it was cut from (its remote branch,
+    `origin/main`, when it was cut from that)."""
+
+    branch: str
+    base: str
+
+
+class LandingStatus(StrEnum):
+    LANDING = "landing"
+    LANDED = "landed"
+    FAILED = "failed"  # the task stays in Done with the reason, and can be retried
+    CONFLICT = (
+        "conflict"  # the rebase hit a conflict: the task went back to In progress
+    )
+    NOT_LANDED = "not_landed"  # its landing is off: Done keeps its checkout and branch until you discard them
+    DISCARDING = "discarding"
+    DISCARDED = "discarded"  # its checkout and branch are gone, without landing
+
+
+@dataclass(frozen=True)
+class TaskLanding:
+    """The latest attempt to land a task's branch onto its base, or what became of its work when its landing is off. It
+    lives in its task's project (`project_id`, never changed). `version` is the stored version it was read or saved at
+    (0: never saved): a save of a landing saved since is refused (`LandingChanged`)."""
+
+    task_id: int
+    project_id: int
+    status: LandingStatus
+    branch: str
+    started_at: datetime
+    base: str | None = None
+    commit: str | None = None
+    pushed_to: str | None = None
+    conflicts: tuple[str, ...] = ()
+    error: str | None = None
+    ended_at: datetime | None = None
+    # git refused it: the landing agent can clear the way. Any other failure (no answer, a checkout gone) needs a Retry.
+    git_refused: bool = False
+    onto: str | None = None  # the commit it landed onto: its work is onto..commit
+    # A new branch the task made: the pull request link its push printed, and what became of the branch when it wasn't
+    # pushed (no remote) or wasn't deleted with discarded work (it holds some), and why.
+    pull_request: str | None = None
+    branch_note: str | None = None
+    # A landing through the task's pull request names it (`pull_request` is its link), says what it waits for while
+    # checks run ("Waiting for checks on PR 41"), and, once merged, the note of what could not be done.
+    pull_number: int | None = None
+    waiting: str | None = None
+    version: int = field(default=0, compare=False)
+
+
+class PullState(StrEnum):
+    OPEN = "open"
+    MERGED = "merged"
+    CLOSED = "closed"
+
+
+class CheckState(StrEnum):
+    PENDING = "pending"
+    PASSING = "passing"
+    FAILING = "failing"
+    SKIPPED = "skipped"
+
+
+@dataclass(frozen=True)
+class PullCheck:
+    name: str
+    state: CheckState
+    link: str | None = None
+
+
+# How checks are worded, worst first, and whether a line naming them lists those in the state ("2 failing (test,
+# build)"): the card's summary, task listings and the helper's brief all read this.
+CHECK_WORDS = (
+    (CheckState.FAILING, "failing", True),
+    (CheckState.PENDING, "running", True),
+    (CheckState.PASSING, "passing", False),
+    (CheckState.SKIPPED, "skipped", False),
+)
+
+
+def checks_summary(checks: Iterable[PullCheck]) -> str:
+    """The worst state the checks are in and how many are in it ("2 failing", "1 running", "3 passing"); empty without."""
+    states = [check.state for check in checks]
+    for state, word, _ in CHECK_WORDS:
+        if count := states.count(state):
+            return f"{count} {word}"
+    return ""
+
+
+def checks_standing(checks: Iterable[PullCheck]) -> str:
+    """Every state the checks are in: "2 failing (test, build), 1 running (lint), 1 passing"."""
+    checks = list(checks)
+    parts = []
+    for state, word, named in CHECK_WORDS:
+        names = [check.name for check in checks if check.state is state]
+        if names:
+            parts.append(
+                f"{len(names)} {word}" + (f" ({', '.join(names)})" if named else "")
+            )
+    return ", ".join(parts)
+
+
+@dataclass(frozen=True)
+class PullStatus:
+    """A pull request as its forge answered: number, link, state, the branches, its head commit, whether it merges (None:
+    the forge hasn't worked it out) and its checks."""
+
+    number: int
+    url: str
+    state: PullState
+    head: str
+    base: str
+    head_commit: str
+    mergeable: bool | None = None
+    checks: tuple[PullCheck, ...] = ()
+
+
+@dataclass(frozen=True)
+class ForgeInfo:
+    """The repository a project is on. `host` has its port; `scheme` is http only for a self-hosted forge that answered
+    over nothing else."""
+
+    kind: str  # github, gitlab or gitea
+    host: str
+    owner: str
+    repo: str
+    scheme: str = "https"
+
+    @property
+    def origin(self) -> str:
+        return f"{self.scheme}://{self.host}"
+
+    @property
+    def web_url(self) -> str:
+        return f"{self.origin}/{self.owner}/{self.repo}"
+
+
+@dataclass(frozen=True)
+class PullRequestRecord:
+    """A task's pull request, or why it has none: a task has at most one record. `number` is None while there is no pull
+    request, with the `reason` (subtasks, landing off, a target the remote lacks, the project's switch) or when opening
+    it failed (`failed`: the task stays in the column, and a retry opens it). `pushed` is the commit last pushed for it,
+    which the next push leases against, `pushed_head` the branch it went to on the remote; `forge` is where the refresh
+    reads it. `read_at` is when the forge last answered. `conflict_head` is the head commit the task was last sent back to
+    its builder for, its pull request conflicting with its base: the same head conflicting again isn't sent back again.
+    `opened_base` is the branch its pull request was last opened into, or had its base set to: `base` is what the forge
+    says now, which a hand on the forge may have changed. `moved_on_forge`: its base was changed on the forge, which the
+    reason says; meanwhile `held_reason` and `held_failed` keep the reason and the failure the record had before, which
+    come back once its base is back (a failed read in between changes neither). It lives in its task's project
+    (`project_id`, never changed); `version` is the stored version it was read or saved at (0: never saved), and a save
+    of a record saved since is refused (`PullRequestChanged`)."""
+
+    task_id: int
+    project_id: int
+    number: int | None = None
+    url: str | None = None
+    state: PullState | None = None
+    head: str | None = None
+    base: str | None = None
+    head_commit: str | None = None
+    mergeable: bool | None = None
+    checks: tuple[PullCheck, ...] = ()
+    reason: str | None = None
+    failed: bool = False
+    pushed: str | None = None
+    pushed_head: str | None = None
+    forge: ForgeInfo | None = None
+    read_at: datetime | None = None
+    updated_at: datetime | None = None
+    conflict_head: str | None = None
+    opened_base: str | None = None
+    moved_on_forge: bool = False
+    held_reason: str | None = None
+    held_failed: bool = False
+    version: int = field(default=0, compare=False)
+
+    @property
+    def summary(self) -> str:
+        return checks_summary(self.checks)
+
+
+# Landing: what the git ports and the forge ports are asked, and what they answer.
+
+
+@dataclass(frozen=True)
+class Checkout:
+    """Where git runs for landing: the checkout of task `task_id` in its sandbox, or, with no task, the project's shared
+    checkout (where family branches and new branches live until they are pushed). The adapter of the git ports finds
+    it from the ids."""
+
+    project_id: int
+    task_id: int | None = None
+
+
+@dataclass(frozen=True)
+class SecretMasks:
+    """A secret a task's project gives its agents, by name, with the strings that count as its value: landing refuses a
+    branch when a commit that would land holds one. `repr` leaves the strings out, so no log prints them."""
+
+    name: str
+    masks: tuple[str, ...] = field(repr=False)
+
+
+@dataclass(frozen=True)
+class SecretFound:
+    """A commit that would land holds a secret's value: which secret, the commit's short id, and the file, never the
+    value."""
+
+    name: str
+    commit: str
+    path: str | None = None  # None: the commit's message
+
+
+@dataclass(frozen=True)
+class CommitChange:
+    """What one commit between a task's base and its branch brings, for the landing scan: a file it adds or changes, as
+    the commit leaves it, with that file in each of its parents; or, with no path, its message."""
+
+    commit: str
+    path: str | None
+    content: bytes = field(repr=False)
+    before: tuple[bytes, ...] = field(
+        default=(), repr=False
+    )  # the file in each parent: empty where it had none
+
+
+@dataclass(frozen=True)
+class LandSpec:
+    """What landing a task's branch needs: rebase it onto its base in the task's checkout, fast-forward the base, push
+    the base if it tracks a remote, then remove the task's checkout and its branch. A base that tracks a remote branch
+    is landed on there first, from the task's checkout, and the base of the project's checkout follows when it can.
+    First, no commit that would land may hold a value of `secrets`."""
+
+    task_id: int
+    project_id: int
+    branch: str
+    base: str | None = None  # None: what the project's checkout has checked out
+    secrets: tuple[SecretMasks, ...] = field(default=(), repr=False)
+    # A parent's family branch: its checkout is opened on the branch first when no agent opened it.
+    opens: bool = False
+    # `base` is a new branch the task made, from `made_from` (None: git says where from): once landed, it is pushed with
+    # an upstream, for a pull request.
+    new_branch: bool = False
+    made_from: str | None = None
+    # A subtask landing on its family branch: its parent `family_task`, whose checkout may have the family branch
+    # checked out. If it has, the branch fast-forwards there; checked out anywhere else, git's refusal stands.
+    family_task: int | None = None
+    # A new branch whose pull request was opened at QA: `lease` is the commit pushed for it last. Landing pushes over it
+    # with `--force-with-lease` against that commit, so a branch rebuilt since still goes through.
+    lease: str | None = None
+
+    @property
+    def project(self) -> Checkout:
+        return Checkout(self.project_id)
+
+    @property
+    def checkout(self) -> Checkout:
+        return Checkout(self.project_id, self.task_id)
+
+    @property
+    def family_checkout(self) -> Checkout | None:
+        if self.family_task is None:
+            return None
+        return Checkout(self.project_id, self.family_task)
+
+
+@dataclass(frozen=True)
+class LandResult:
+    base: str
+    commit: str | None = None  # the base's new head, once landed
+    pushed_to: str | None = (
+        None  # the remote branch the base was pushed to; None when it tracks none
+    )
+    conflicts: tuple[
+        str, ...
+    ] = ()  # the rebase stopped on these files and was aborted: nothing landed
+    onto: str | None = (
+        None  # the base's head before the fast-forward: its work is onto..commit
+    )
+    secrets_found: tuple[
+        SecretFound, ...
+    ] = ()  # commits that would land hold these values: nothing landed
+    # A new branch: the pull request link its push printed, or why it wasn't pushed (no remote), or that a retry found
+    # it pushed without its link kept.
+    pull_request: str | None = None
+    unpushed: str | None = None
+    # A base that tracks a remote branch lands there first: when the base of the project's checkout couldn't follow,
+    # why, and how to update it. None when it followed.
+    note: str | None = None
+    # The remote branch a conflict or a secret was found against (`origin/main`): what the builder rebases onto. None
+    # for a base that tracks none.
+    against: str | None = None
+
+
+@dataclass(frozen=True)
+class DiscardSpec:
+    """What throwing a task's work away needs: its checkout, uncommitted files included, and its branch. With
+    `new_branch`, `base` is a new branch the task made: it goes too, when it holds nothing the branch it was made from
+    lacks."""
+
+    task_id: int
+    project_id: int
+    branch: str
+    base: str | None = None
+    new_branch: bool = False
+
+    @property
+    def project(self) -> Checkout:
+        return Checkout(self.project_id)
+
+    @property
+    def checkout(self) -> Checkout:
+        return Checkout(self.project_id, self.task_id)
+
+
+@dataclass(frozen=True)
+class DiscardResult:
+    """What discarding left: why a new branch the task made stays, None when it went, or there was none."""
+
+    kept: str | None = None
+
+
+@dataclass(frozen=True)
+class BranchPush:
+    """Where a new branch was pushed, `origin/125-fix-login`, and the pull request link the remote printed; with no
+    remote to push it to, why it wasn't."""
+
+    pushed_to: str | None
+    pull_request: str | None = None
+    unpushed: str | None = None
+
+
+@dataclass(frozen=True)
+class BaseFollow:
+    """Whether the base of the project's checkout followed a landing onto its remote branch. `commit`: where that base
+    is afterwards (None when the project has no such branch, `missing`, or git couldn't say). It moved, or had nothing
+    to do (it holds the landed commit already), when nothing else is set; otherwise what kept it: uncommitted files of
+    the project's checkout the move would overwrite (`in_the_way`), commits the remote lacks (`own`, the first few as
+    `abc1234 Subject`, of `own_count`), checked out in another checkout (`elsewhere`, as git names it), no such branch
+    there (`missing`), or git's own reason (`refused`)."""
+
+    commit: str | None
+    in_the_way: tuple[str, ...] = ()
+    own: tuple[str, ...] = ()
+    own_count: int = 0
+    elsewhere: str | None = None
+    refused: str | None = None
+    missing: bool = False
+
+    @property
+    def followed(self) -> bool:
+        return not (
+            self.in_the_way
+            or self.own_count
+            or self.elsewhere
+            or self.refused
+            or self.missing
+        )
+
+
+class BaseState(StrEnum):
+    """What bringing a branch up to date with the remote branch it tracks came to."""
+
+    CURRENT = "current"  # it was at the remote's commit already
+    FAST_FORWARDED = "fast_forwarded"  # it moved to the remote's commit
+    NOTHING_TO_DO = "nothing_to_do"  # it is ahead of its remote, or tracks none
+    COULD_NOT = "could_not"  # see `BaseUpdate.reason`
+    # The remote couldn't be reached, or didn't answer in time: nothing moved, see `BaseUpdate.reason`.
+    FETCH_FAILED = "fetch_failed"
+
+
+@dataclass(frozen=True)
+class BaseUpdate:
+    """The outcome of bringing a branch up to date. `remote_branch` is the branch it follows (`origin/main`), when it
+    tracks one; `commit` where the local branch is afterwards, when git could say; `reason` is set when the state is
+    COULD_NOT or FETCH_FAILED: a sentence naming what stopped it.
+
+    Where a build is cut from: `cut_from` names the remote branch (`origin/main`) and `cut_at` its commit as last
+    fetched, whenever the branch tracks one that is there, whatever became of the local branch; both None when the
+    build is cut from the local branch as it is (it tracks none, its remote branch is gone, or was never fetched).
+    `unpushed` counts the local branch's commits that remote branch lacks, and `first_unpushed` names the first few of
+    them, oldest first, as `b93375b Subject`, for the task's note. `diverged`: the local branch has commits of its own and
+    lacks the remote branch's commit it is cut at, so a plain push of it is rejected."""
+
+    state: BaseState
+    remote_branch: str | None = None
+    commit: str | None = None
+    reason: str | None = None
+    cut_from: str | None = None
+    cut_at: str | None = None
+    unpushed: int = 0
+    first_unpushed: tuple[str, ...] = ()
+    diverged: bool = False
+
+
+@dataclass(frozen=True)
+class PushSpec:
+    """What pushing a task's branch for its pull request needs: first, no commit in `base..branch` may hold a value of
+    `secrets`. It pushes `branch` to the remote `base` tracks (else `origin`) as `head` (the branch itself when None; a
+    new branch the task makes, for a new-branch task), the first time with an upstream, after a send-back (`lease`: the
+    commit it pushed last) with `--force-with-lease` against that commit."""
+
+    task_id: int
+    project_id: int
+    branch: str
+    base: str
+    head: str | None = None
+    lease: str | None = None
+    secrets: tuple[SecretMasks, ...] = field(default=(), repr=False)
+    # Done pushes before it merges: the task's checkout must hold nothing uncommitted, as landing requires, since
+    # removing it after the merge loses it.
+    clean: bool = False
+
+    @property
+    def project(self) -> Checkout:
+        return Checkout(self.project_id)
+
+    @property
+    def checkout(self) -> Checkout:
+        return Checkout(self.project_id, self.task_id)
+
+
+@dataclass(frozen=True)
+class PushResult:
+    """What pushing left: where the pull request goes. `head` and `base` are branch names on the remote; `commit` the
+    commit pushed. With `secrets_found`, nothing was pushed; with `unpushed`, nothing was pushed either, and it says why
+    (the project has no such remote, the remote lacks the base, the branch has no commits ahead of it). With `nothing`,
+    that is why: the branch has no commit that both the base and the remote's target, as last fetched, lack, so a pull
+    request would hold nothing. `nothing` is the commit it was compared against: the remote target's, or else the
+    base's, whichever holds the whole branch."""
+
+    remote: str | None = None
+    head: str | None = None
+    base: str | None = None
+    commit: str | None = None
+    secrets_found: tuple[SecretFound, ...] = ()
+    unpushed: str | None = None
+    nothing: str | None = None
+
+
+@dataclass(frozen=True)
+class MergedSpec:
+    """What is left once a task's pull request is merged on its forge: fetch the remote the base tracks, fast-forward
+    `base` in the project's checkout, then remove the task's checkout, the local `branch` and, when `head` is given,
+    that branch on the remote. A merged pull request is the proof the branch landed: a rebase merge rewrites its
+    commits, so no ancestor check holds."""
+
+    task_id: int
+    project_id: int
+    branch: str
+    base: str
+    head: str | None = (
+        None  # the branch the pull request came from on the remote, deleted there if it is still there
+    )
+    # The commit the forge merged (the pull request's head). Nothing is removed unless the local branch holds no more
+    # than it and the task's checkout nothing uncommitted: work added since a merge by hand would be lost.
+    merged: str | None = None
+    # Nothing merged: the commit the work service pushed to `head` last. The remote branch is deleted only while it
+    # still points there, so commits someone else pushed on it stay.
+    lease: str | None = None
+
+    @property
+    def project(self) -> Checkout:
+        return Checkout(self.project_id)
+
+    @property
+    def checkout(self) -> Checkout:
+        return Checkout(self.project_id, self.task_id)
+
+
+@dataclass(frozen=True)
+class MergedResult:
+    """What was found after a pull request merged: the target's head (`commit`), where the work started (`onto`: its
+    work is onto..commit) and the remote branch it fast-forwarded from. `note` says what could not be done (the base
+    that could not fast-forward, a remote branch that stayed) and what to do about it; nothing is undone."""
+
+    commit: str | None = None
+    onto: str | None = None
+    pushed_to: str | None = None
+    note: str | None = None
+    # The branch or the task's checkout holds work the merged pull request doesn't (added or left uncommitted since a
+    # merge by hand): what it is. Nothing was fetched, moved or removed.
+    unmerged: str | None = None
+
+
+@dataclass(frozen=True)
+class LandedWork:
+    """A subtask's work that landed on its family's base, in a family without a family branch: the subtasks after it
+    build on that commit."""
+
+    task_id: int
+    commit: str
+
+
+@dataclass(frozen=True)
+class RetargetSpec:
+    """What moving a started task's landing onto another branch needs, in the project's checkout: the base its work was
+    cut from (`old`), the branch to land on now (`new`: a local one, one only a remote has, or with `create` one to make
+    at the commit the work was cut from: `old`'s, or its remote branch's), the task's work branches that haven't landed,
+    and the commits its subtasks landed on `old`. With `undo`, it puts back what an accepted change wrote, for one the
+    board refused after: `new` is the local branch that change answered, `made` the commit of the branch it made, if
+    any."""
+
+    project_id: int
+    old: str
+    new: str
+    branches: tuple[str, ...] = ()
+    landed: tuple[LandedWork, ...] = ()
+    create: bool = False
+    undo: bool = False
+    made: str | None = None
+    # The remote branch of `old` the work was cut from: where each work branch started is read against it, while the
+    # project's checkout has it. None for work cut from the local branch.
+    old_remote: str | None = None
+    # With `undo`: the work branches and the remote branch each remembered, which the change removed (`RetargetResult`).
+    remotes: tuple[tuple[str, str], ...] = ()
+
+    @property
+    def project(self) -> Checkout:
+        return Checkout(self.project_id)
+
+
+@dataclass(frozen=True)
+class RetargetResult:
+    base: str  # the local branch the work lands on now: `new`, or the local branch tracking a remote's `new`
+    made: str | None = (
+        None  # the commit of the local branch the change made: a new one, or one tracking a remote's
+    )
+    # Each work branch that remembered a remote branch of the old base, and that branch: the change removed them, and
+    # an undo writes them back.
+    remotes: tuple[tuple[str, str], ...] = ()
+
+
+@dataclass(frozen=True)
+class ForgeFound:
+    """The forge a checkout's remote is on, as it was detected, or why none was found."""
+
+    forge: ForgeInfo | None = None
+    reason: str | None = None
+
+
+class Ending(StrEnum):
+    """How a landing through the task's pull request ended."""
+
+    MERGED = (
+        "merged"  # the pull request is merged and the project's checkout is up to date
+    )
+    FAILED = "failed"  # a Retry fixes it, once the cause is gone: no agent can help
+    REFUSED = "refused"  # a conflict, or git refusing: the Done agent can clear the way
+    SECRETS = (
+        "secrets"  # a commit holds a secret's value: the task goes back to its builder
+    )
+    LEFT = "left"  # the task left the column that lands while the landing waited: the landing already ended
+    NOTHING = "nothing"  # the branch has no commits ahead of its target: landed with nothing merged, cleaned up
+
+
+@dataclass(frozen=True)
+class PullOutcome:
+    """What came of landing through the task's pull request. `number` and `url` name the pull request, whatever came of
+    it."""
+
+    ending: Ending
+    error: str | None = None
+    number: int | None = None
+    url: str | None = None
+    merged: MergedResult | None = None
+    found: tuple[SecretFound, ...] = ()
+
+
+@dataclass(frozen=True)
+class Summary:
+    """A task's summary, as briefs carry it: what its builder says it did, signed by the agent of the workflow that wrote
+    it, or "you"."""
+
+    text: str
+    by: str | None = None
+    at: datetime | None = None
+
+
+@dataclass(frozen=True)
+class LinkInfo:
+    """A link between tasks of any projects, as a task's agents are told about it: the other task's number, the link's
+    kind ("starts" or "lands"), whether the other landed, and, for a task of the same project, its title and project
+    ("acme / web"): an agent reads only its own project's tasks."""
+
+    id: int
+    kind: str
+    landed: bool
+    title: str | None = None
+    project: str | None = None
+
+
+@dataclass(frozen=True)
+class TaskInfo:
+    """What a run needs to know about its task."""
+
+    id: int
+    project_id: int
+    title: str
+    description: str
+    agents: tuple[str, ...]  # the agent sessions linked to it, live
+    choices: dict[
+        str, AgentPreset
+    ]  # what it runs instead of each agent's recipe, by agent id
+    stage: str = ""  # the id of a column of its workflow
+    held: str | None = (
+        None  # why agents no longer start on it by themselves (sent back too often)
+    )
+    archived: bool = False  # off the board: nothing starts, resumes or lands on it until you unarchive it
+    stage_since: datetime | None = None
+    parent_id: int | None = None  # the task it is a subtask of
+    subtasks: tuple[int, ...] = ()  # its subtasks, in the order they were added
+    after: tuple[int, ...] = ()  # the siblings it comes after
+    target: str | None = (
+        None  # effective target, resolved by the board: the parent's for a subtask
+    )
+    base: str | None = (
+        None  # effective fixed base, resolved by the board for the whole family: a subtask's family branch
+    )
+    # The remote branch of `base` its work was cut from, `origin/main`; None for a family branch, and for work cut from
+    # the local branch.
+    base_remote: str | None = None
+    # A parent's family branch, or a subtask's family's: where its subtasks build and land. None before the first
+    # subtask's build, and for families whose subtasks landed on the parent's base.
+    family_branch: str | None = None
+    # Resolved by the board for the whole family as `target` is: `target` names a branch the build makes from `new_from`
+    # (None: the project's default branch), and `made_from` is where it made it from.
+    new_branch: bool = False
+    new_from: str | None = None
+    made_from: str | None = None
+    lands: bool = True  # False: its work never lands
+    landed: bool = False  # its branch landed
+    workflow: Workflow = NO_WORKFLOW  # the one it follows, fixed when it was created
+    summary: Summary | None = (
+        None  # what its agents say they did; None while there is none
+    )
+    # Its workflow can still change: its build hasn't started. Read when a task is read on its own, for briefs.
+    workflow_open: bool = False
+    # The votes of its column's agents in this stay, by agent id: the column each voted for.
+    votes: Mapping[str, str] = field(default_factory=dict, hash=False)
+    updated_at: datetime | None = None  # when the board last saved it
+    owner_id: str | None = None  # the principal who owns it; None: no one
+    # What its links to tasks of any project hold back, wherever it is. `starts_after`: its build, while a starts-after
+    # link hasn't landed ("Waits for task 41 to land"); `lands_after`: its landing, while any link hasn't ("Lands after
+    # task 41"), its landing on: by number alone, as whoever reads a refusal may not see the other task. `linked`: the
+    # tasks it comes after; `linked_before`: those that come after it, for its agents' briefs.
+    starts_after: str | None = None
+    lands_after: str | None = None
+    linked: tuple[LinkInfo, ...] = ()
+    linked_before: tuple[LinkInfo, ...] = ()
+    # Its card's version and the last stage changes saved on it: what the rule for readers of runs reads.
+    version: int = 0
+    stage_ops: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class CommentInfo:
+    """A comment pinned to code lines, as agents are told about it: where, the code it quotes, and what it says."""
+
+    path: str
+    line: int
+    end_line: int
+    text: str  # the lines as they were when it was made, joined by newlines
+    body: str
+    old: bool = False  # on removed lines, numbered as in the file the task was cut from
+
+
+@dataclass(frozen=True)
+class NoteInfo:
+    """A note written on a task, as agents are told about it."""
+
+    author: str
+    body: str
+    created_at: datetime
+    from_task_id: int | None = (
+        None  # the task whose session added it, for a note from a sibling or a subtask
+    )
+    comments: tuple[CommentInfo, ...] = ()
+    by: str | None = None  # the name of who wrote a note signed "you"
+
+
+@dataclass(frozen=True)
+class FileInfo:
+    """A file attached to a task, as agents are told about it."""
+
+    name: str
+    size: int  # bytes
+    added_at: datetime
+    added_by: str = (
+        "you"  # or the agent of the workflow that attached it: `build`, `review`…
+    )
+
+
+class InstructionLevel(StrEnum):
+    ORGANISATION = "organisation"  # every project of the organisation
+    WORKSPACE = "workspace"
+    PROJECT = "project"
+
+
+@dataclass(frozen=True)
+class InstructionLayer:
+    """Instructions for the agents on a project, from one level: its organisation, its workspace, or the project."""
+
+    level: InstructionLevel
+    name: str  # the workspace's or the project's name; empty for the organisation
+    text: str
+
+
+@dataclass(frozen=True)
+class ProjectInfo:
+    id: int
+    name: str
+    workspace: str  # the workspace's name
+    instructions: tuple[
+        InstructionLayer, ...
+    ]  # the levels that apply, most general first
+    setup: str = ""
+    # The workflow its new tasks follow: what its tasks' agents run, until a task chooses otherwise.
+    workflow_id: int | None = None
+    workspace_id: str | None = None
+    # The forge its repository is on (None: none was detected), whether its tasks get pull requests, and the origin the
+    # owner confirmed its token may go to.
+    forge: ForgeInfo | None = None
+    pull_requests: bool = True
+    forge_trusted: str | None = None
+    # Where its tasks with no branch chosen are built and land; None, the remote's default branch.
+    default_branch: str | None = None
+
+
+class RunError(Exception):
+    pass
+
+
+class RunRefused(RunError, ValueError):
+    """The run cannot start, stop or resume (a session of that agent is live, the agent isn't offered, …)."""
+
+
+class TaskChanged(RunRefused):
+    """A landing you approved from a coordinator's request on the task as it was: it moved or was saved again since, so
+    nothing starts."""
+
+
+class RunNotFound(RunError, LookupError):
+    pass
+
+
+class RunChanged(RunError):
+    """A run was saved since it was read (CAS): read it again."""
+
+
+class SessionFailed(RunError):
+    """The agent session service refused, or failed, to start, resume, prompt or stop a session: the message says why.
+    A build that failed after its sandbox cut the task's branch says what it left there: the branch it was cut from
+    (`base`, `base_remote`), its family branch's (`family_base`, `family_base_remote`), and the branch a new branch was
+    made from (`made_from`). Missing metadata never means that a branch was cut."""
+
+    def __init__(
+        self,
+        *args: object,
+        base: str | None = None,
+        base_remote: str | None = None,
+        family_base: str | None = None,
+        family_base_remote: str | None = None,
+        made_from: str | None = None,
+    ) -> None:
+        super().__init__(*args)
+        self.base = base
+        self.base_remote = base_remote
+        self.family_base = family_base
+        self.family_base_remote = family_base_remote
+        self.made_from = made_from
+
+
+class SessionBlocked(SessionFailed):
+    """The agent session waits for an answer to a request: it takes no prompt until someone answers it."""
+
+
+class NoChanges(RunRefused):
+    """A task has no changes to show: `kind` says why (`nothing` built yet, `landed` with its `commit`, `gone` work)."""
+
+    def __init__(
+        self, message: str, kind: str = "nothing", commit: str | None = None
+    ) -> None:
+        super().__init__(message)
+        self.kind = kind
+        self.commit = commit
+
+
+class LandingFailed(RunError):
+    """Landing stopped, with the reason. Nothing that was committed is lost."""
+
+
+class PullFailed(RunError):
+    """A forge call for a task's pull request failed: the forge's refusal, or no access. The message is the reason for
+    the owner and holds no token."""
+
+
+class PullGone(PullFailed):
+    """The forge has no such pull request any more."""
+
+
+class PullConflict(PullFailed):
+    """The forge can't merge the pull request: its branch conflicts with the target. A Done agent rebases it."""
+
+
+class PullChecksFailed(PullFailed):
+    """A check of the pull request failed: the message names them."""
+
+
+class PullUnreachable(PullFailed):
+    """The forge, or what reaches it, did not answer."""
+
+
+class LandingChanged(RunError):
+    """A task's landing was saved since it was read (CAS): read it again."""
+
+
+class PullRequestChanged(RunError):
+    """A task's pull request record was saved since it was read (CAS): read it again."""
+
+
+class SandboxUnreachable(RunError, ConnectionError):
+    """The sandbox that holds a checkout git runs in for landing did not answer."""
+
+
+class WorkGone(LandingFailed):
+    """The task's checkout, or a parent's family branch, is gone. A landing that went through after the work service
+    stopped waiting for it leaves them so: the Lander then looks for it in the base's history."""
+
+
+class GitTimedOut(LandingFailed):
+    """A git command that was given a time limit didn't answer in time, and was stopped."""
+
+
+class GitRefused(LandingFailed):
+    """git refused to land the branch: leftovers in the task's checkout, the project's checkout with changes in the
+    way, the base checked out in another checkout or not a fast-forward, a push the remote rejected. The landing agent
+    can clear the way. Anything else that stops a landing (a checkout gone, its sandbox failing) is a plain
+    LandingFailed."""
+
+
+class NotLanded(GitRefused):
+    """The clean-up after a landing found the task's branch holding commits the branch it landed on lacks (one made in
+    the task's checkout after the push, say): it removes nothing, so that work stays, and a Retry lands it. Never a note
+    on a landed task."""
+
+
+class RetargetRefused(RunError):
+    """A started task's work can't land on the branch asked for: it lacks where the work started, or a commit a subtask
+    landed, or git can't make or find it. Nothing was written."""
+
+
+class SecretsUnopened(Exception):
+    """Some of a project's secrets can't be opened, so landing can't check a branch for them. By name, never a
+    value."""
+
+    def __init__(self, names: tuple[str, ...]) -> None:
+        super().__init__(", ".join(names))
+        self.names = tuple(names)
+
+
+class SecretsInPush(RunError):
+    """A push for a task's landing through its pull request found commits holding the value of a project secret:
+    nothing was pushed. Names the secret, the commit and the file, never the value."""
+
+    def __init__(self, found: tuple[SecretFound, ...]) -> None:
+        super().__init__(f"{len(found)} secret value(s) found in the branch")
+        self.found = found
+
+
+class NothingToLand(RunError):
+    """A push for a task's landing through its pull request found that its branch has no commits ahead of its target:
+    nothing was pushed, and there is nothing for the forge to merge. `commit` is the commit it was compared against:
+    the remote target's as fetched, or else the base's. `base` is the local branch the push was for, `target` its
+    branch on the remote."""
+
+    def __init__(self, commit: str, base: str, target: str) -> None:
+        super().__init__(f"no commits ahead of {target} ({commit[:8]})")
+        self.commit, self.base, self.target = commit, base, target
+
+
+class TokenUnreadable(RunError):
+    """The forge's token is a secret that can't be opened. The message says which and what to do, and holds no
+    value."""
+
+
+class InvalidRecipe(RunError, ValueError):
+    pass

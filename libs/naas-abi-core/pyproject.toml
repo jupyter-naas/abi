@@ -1,6 +1,6 @@
 [project]
 name = "naas-abi-core"
-version = "6.6.0"
+version = "6.7.0"
 description = "Abi framework allowing you to build your AI system."
 authors = [{ name = "Grace Lambert", email = "maxime@naas.ai" },{ name = "Alice Dupont", email = "florent@naas.ai" }, { name = "Emma Petit", email = "jeremy@naas.ai" }]
 requires-python = ">=3.11,<4"
@@ -113,6 +113,12 @@ microsoft = [
 otel = [
     "naas-abi-sdk[otel]>=0.1.0",
 ]
+# The OpenShell sandbox adapter of coding_environment. Pinned exactly: the
+# adapter uses the package's gRPC stubs, which are in a private module
+# (``openshell._proto``). Not in ``all``: a deployment that runs sandboxes adds it.
+openshell = [
+    "openshell==0.1.10",
+]
 [project.scripts]
 onto2py = "naas_abi_core.utils.onto2py.__main__:main"
 
@@ -127,6 +133,8 @@ allow-direct-references = true
 dev = [
     "moto[s3]>=5.0.0",
     "mypy>=1.19.0",
+    # The WebSocket listener's broker tests (nats_websocket_integration_test.py).
+    "naas-abi-sdk[websocket]>=0.1.0",
     "pytest>=9.0.1",
     "python-semantic-release>=9.21.0",
     "testcontainers>=4.13.2",

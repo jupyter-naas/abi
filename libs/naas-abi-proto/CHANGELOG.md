@@ -1,6 +1,23 @@
 # CHANGELOG
 
+## Next release: WebSockets for module apps
+
+- **app**: `WebSocketOpen` and `WebSocketAccepted` open a WebSocket to a remote
+  module's app, on `abi.mod.<project>.<sa>.<instance_id>.app.<name>.ws` (request and
+  reply). `WebSocketFrame`, `FramePull` and `FrameBatch` move its frames as pulled
+  batches in the two directions. New messages only: no field number changes, and
+  `contract_major` stays 1.
+
 <!-- version list -->
+
+## v0.7.0 (2026-12-02)
+
+### Features
+
+- **dataset**: Table history and stats (last change, size) in the port and the Nexus API
+  ([#1687](https://github.com/jupyter-naas/abi/pull/1687),
+  [`7812ae7`](https://github.com/jupyter-naas/abi/commit/7812ae7cc82695dde290d4a23c3e635f9e15b613))
+
 
 ## v0.6.1 (2026-11-27)
 

@@ -1,0 +1,1351 @@
+import asyncio
+from dataclasses import replace
+from datetime import UTC, datetime
+
+import pytest
+
+from naas_abi_core.services.work.actor import Actor
+from naas_abi_core.services.work.master.adapters.secondary.in_memory_agent_launcher import (
+    InMemoryAgentLauncher,
+)
+from naas_abi_core.services.work.master.adapters.secondary.in_memory_master_events import (
+    InMemoryMasterEvents,
+)
+from naas_abi_core.services.work.master.adapters.secondary.in_memory_master_models import (
+    InMemoryMasterModels,
+)
+from naas_abi_core.services.work.master.adapters.secondary.in_memory_master_projects import (
+    InMemoryMasterProjects,
+)
+from naas_abi_core.services.work.master.adapters.secondary.in_memory_master_sessions import (
+    InMemoryMasterSessions,
+)
+from naas_abi_core.services.work.master.adapters.secondary.in_memory_master_settings import (
+    InMemoryMasterSettings,
+)
+from naas_abi_core.services.work.master.adapters.secondary.in_memory_request_log import (
+    InMemoryRequestLog,
+)
+from naas_abi_core.services.work.master.domain.agent import OWNERS_FINISH, MasterAgent
+from naas_abi_core.services.work.master.domain.models import (
+    AgentState,
+    ApiAction,
+    InvalidRequest,
+    MasterEnd,
+    MasterEvent,
+    MasterFor,
+    MasterKey,
+    MasterKind,
+    MasterLaunch,
+    MasterLife,
+    MasterProject,
+    MasterRequest,
+    MasterSession,
+    MasterSettings,
+    NotMaster,
+    RequestState,
+    StartRefused,
+    owner_key,
+)
+
+pytestmark = pytest.mark.anyio
+
+OWNER = owner_key("o1")
+WEB = MasterProject(4, "web", "acme", "w1")
+SETTINGS = MasterSettings(4, "claude", "opus", "high")
+NOW = 1_800_000_000.0  # the clock, in epoch seconds
+STARTED = datetime.fromtimestamp(NOW, UTC)
+ADA = Actor("user:ada", "Ada")
+ACTION = ApiAction("DELETE", "/api/work/tasks/12")
+
+
+class Parts:
+    def __init__(self, settings=SETTINGS, *sessions):
+        self.settings = InMemoryMasterSettings(settings)
+        self.sessions = InMemoryMasterSessions(*sessions)
+        self.projects = InMemoryMasterProjects(
+            WEB, MasterProject(7, "api", "globex", "w2")
+        )
+        self.models = InMemoryMasterModels(
+            by_workspace={"w1": {("claude", "opus")}, "w2": set()}
+        )
+        self.now = NOW
+        self.launcher = InMemoryAgentLauncher(clock=lambda: self.now)
+        self.ids = iter(f"r{n}" for n in range(1, 100))
+        self.changes = 0
+        self.session_changes = 0
+        self.requests = InMemoryRequestLog()
+        self.events = InMemoryMasterEvents()
+
+    def agent(self, sight_grace=60.0, **options) -> MasterAgent:
+        agent = MasterAgent(
+            "o1",
+            self.settings,
+            self.sessions,
+            self.projects,
+            self.models,
+            self.launcher,
+            lambda: next(self.ids),
+            sight_grace,
+            requests=self.requests,
+            events=self.events,
+            clock=lambda: self.now,
+            finish_grace=0.0,
+            **options,
+        )
+        agent.on_change(self._changed)
+        agent.on_session(self._session)
+        return agent
+
+    def _changed(self):
+        self.changes += 1
+
+    def _session(self):
+        self.session_changes += 1
+
+
+@pytest.fixture
+def parts():
+    return Parts()
+
+
+async def started(agent: MasterAgent):
+    state = await agent.start()
+    await agent.settled()
+    return state
+
+
+LIVE = MasterSession(
+    OWNER,
+    4,
+    "claude",
+    "opus",
+    "high",
+    session_id="session-5",
+    live=True,
+    run_id="r1",
+    started_at=STARTED,
+)
+FRESH = MasterLaunch("r1", 4, "claude", "opus", "high")
+
+
+# Starting
+
+
+async def test_starting_launches_a_fresh_master_and_records_its_session(parts):
+    agent = parts.agent()
+
+    state = await agent.start()
+
+    assert state.starting and not state.live
+    await agent.settled()
+    assert parts.launcher.launches == [FRESH]
+    assert await parts.sessions.get(OWNER) == LIVE
+    state = await agent.state()
+    assert (state.live, state.starting, state.session_id, state.project_id) == (
+        True,
+        False,
+        "session-5",
+        4,
+    )
+    assert (state.provider, state.model, state.effort, state.error) == (
+        "claude",
+        "opus",
+        "high",
+        None,
+    )
+    # The gate and the waits hear whose session it is.
+    assert agent.owner_session() == "session-5" and agent.owner == OWNER
+    assert agent.sessions() == {"session-5": LIVE}
+    assert parts.changes >= 2 and parts.session_changes == 1
+
+
+async def test_a_master_runs_for_the_admin_who_starts_it(parts):
+    agent = parts.agent()
+
+    await agent.start(by=ADA)
+    await agent.settled()
+
+    assert parts.launcher.launches == [replace(FRESH, by=ADA)]
+
+
+async def test_only_the_admin_a_conversation_runs_for_picks_it_up_again():
+    """Another admin's Start starts a fresh conversation: their writes never run as the first admin's."""
+    bea = Actor("user:bea", "Bea")
+    before = replace(LIVE, live=False, session_id="session-3", by=ADA)
+
+    parts = Parts(SETTINGS, before)
+    await parts.agent().start(by=bea)
+    parts_ada = Parts(SETTINGS, before)
+    await parts_ada.agent().start(by=ADA)
+
+    for p in (parts, parts_ada):
+        while not p.launcher.launches:
+            await asyncio.sleep(0)
+    assert (parts.launcher.launches[0].resume, parts.launcher.launches[0].by) == (
+        None,
+        bea,
+    )
+    assert (
+        parts_ada.launcher.launches[0].resume,
+        parts_ada.launcher.launches[0].by,
+    ) == ("session-3", ADA)
+
+
+async def test_after_a_restart_a_start_cut_is_asked_again_for_the_admin_it_runs_for():
+    parts = Parts()
+    held(parts)
+    before = parts.agent()
+    await before.start(by=ADA)
+    while not parts.launcher.launches:
+        await asyncio.sleep(0)
+    await before.close()
+
+    agent = parts.agent()
+    await agent.adopt()
+    parts.launcher.answer.set()
+    await agent.settled()
+
+    assert [(launch.run_id, launch.by) for launch in parts.launcher.launches] == [
+        ("r1", ADA),
+        ("r1", ADA),
+    ]
+    assert (await parts.sessions.get(OWNER)).by == ADA
+    await agent.close()
+
+
+async def test_starting_resumes_the_last_conversation():
+    parts = Parts(SETTINGS, replace(LIVE, live=False, session_id="session-3"))
+    agent = parts.agent()
+    assert (await agent.state()).resumes
+
+    await started(agent)
+
+    assert parts.launcher.launches[0].resume == "session-3"
+    assert await parts.sessions.get(OWNER) == replace(LIVE, session_id="session-3")
+
+
+@pytest.mark.parametrize(
+    "before",
+    [
+        replace(LIVE, live=False, provider="codex"),  # another provider can't resume it
+        replace(LIVE, live=False, project_id=7),  # another project's
+        replace(LIVE, live=False, session_id=None),  # no conversation was ever known
+    ],
+    ids=["another provider", "another project", "none known"],
+)
+async def test_starting_with_no_conversation_to_resume_starts_fresh(before):
+    parts = Parts(SETTINGS, before)
+    agent = parts.agent()
+    assert not (await agent.state()).resumes
+
+    await started(agent)
+
+    assert parts.launcher.launches[0].resume is None
+
+
+async def test_one_master_at_a_time_starting_while_it_is_live_returns_the_live_one():
+    parts = Parts(SETTINGS, LIVE)
+    agent = parts.agent()
+
+    state = await started(agent)
+
+    assert (state.live, state.session_id) == (True, "session-5")
+    assert parts.launcher.launches == []
+
+
+async def test_one_master_at_a_time_starting_while_it_starts_returns_that_one(parts):
+    agent = parts.agent()
+
+    first, second = await asyncio.gather(agent.start(), agent.start())
+    await agent.settled()
+
+    assert first.starting and second.starting
+    assert len(parts.launcher.launches) == 1
+
+
+async def test_without_a_project_it_doesn_t_start():
+    parts = Parts(MasterSettings())
+
+    with pytest.raises(StartRefused, match="Choose the Master's project in Settings"):
+        await parts.agent().start()
+    assert parts.launcher.launches == []
+
+
+async def test_a_project_gone_is_refused():
+    parts = Parts(replace(SETTINGS, project_id=99))
+
+    with pytest.raises(StartRefused, match="project is gone"):
+        await parts.agent().start()
+
+
+async def test_a_start_the_service_refuses_says_why(parts):
+    parts.launcher.failure = "It couldn't start: no room for another agent"
+    agent = parts.agent()
+
+    await started(agent)
+
+    state = await agent.state()
+    assert (state.live, state.starting, state.error) == (
+        False,
+        False,
+        "It couldn't start: no room for another agent",
+    )
+    saved = await parts.sessions.get(OWNER)
+    assert (saved.live, saved.launching) == (False, False)
+    # The next start clears it.
+    await started(agent)
+    assert (await agent.state()).error is None
+
+
+async def test_a_failed_start_keeps_the_conversation_start_resumes():
+    before = replace(LIVE, live=False, session_id="session-3")
+    parts = Parts(SETTINGS, before)
+    parts.launcher.failure = "It couldn't start"
+    agent = parts.agent()
+
+    await agent.new()
+    await agent.settled()
+
+    assert await parts.sessions.get(OWNER) == before
+    assert (await agent.state()).resumes
+
+
+class HeldLauncher(InMemoryAgentLauncher):
+    """The service starts the Master, but the answer only comes once `answer` is set: a restart can come first."""
+
+    def __init__(self, **options) -> None:
+        super().__init__(**options)
+        self.answer = asyncio.Event()
+
+    async def launch(self, launch):
+        launched = await super().launch(launch)
+        await self.answer.wait()
+        return launched
+
+
+def held(parts: Parts) -> HeldLauncher:
+    parts.launcher = HeldLauncher(clock=lambda: parts.now)
+    return parts.launcher
+
+
+async def launched(
+    agent: MasterAgent, parts: Parts, coordinator: MasterFor | None = None
+) -> None:
+    if coordinator is None:
+        await agent.start()
+    else:
+        await agent.start_for(coordinator, 12, WHY)
+    while not parts.launcher.launches:
+        await asyncio.sleep(0)
+
+
+async def test_a_start_is_saved_with_its_run_before_the_service_is_asked_with_no_session_to_answer(
+    parts,
+):
+    held(parts)
+    agent = parts.agent()
+
+    await launched(agent, parts)
+
+    assert await parts.sessions.get(OWNER) == MasterSession(
+        OWNER,
+        4,
+        "claude",
+        "opus",
+        "high",
+        run_id="r1",
+        launching=True,
+        started_at=STARTED,
+    )
+    assert agent.sessions() == {} and agent.owner_session() is None
+    # A report naming it while the answer is on its way changes nothing: the answer decides.
+    agent.sessions_changed({"session-5"})
+    await asyncio.sleep(0)
+    assert (await parts.sessions.get(OWNER)).launching
+    parts.launcher.answer.set()
+    await agent.settled()
+    assert await parts.sessions.get(OWNER) == LIVE
+
+
+async def test_after_a_restart_between_a_start_and_its_answer_the_start_is_asked_again_with_its_run():
+    parts = Parts()
+    held(parts)
+    before = parts.agent()
+    await launched(before, parts)
+    await (
+        before.close()
+    )  # the work service restarts; the agent session service starts it all the same
+
+    agent = parts.agent()
+    await agent.adopt()
+
+    state = await agent.state()
+    assert (state.starting, state.live) == (True, False)
+    with pytest.raises(StartRefused):
+        await agent.stop()
+    await agent.start()  # returns the one starting: no second Master
+    parts.launcher.answer.set()
+    await agent.settled()
+
+    assert [launch.run_id for launch in parts.launcher.launches] == ["r1", "r1"]
+    assert await parts.sessions.get(OWNER) == LIVE
+    state = await agent.state()
+    assert (state.starting, state.live, state.session_id, state.error) == (
+        False,
+        True,
+        "session-5",
+        None,
+    )
+    await agent.close()
+
+
+async def test_after_a_restart_a_start_asked_again_that_fails_says_why_and_start_resumes():
+    before = MasterSession(
+        OWNER,
+        4,
+        "claude",
+        "opus",
+        "high",
+        session_id="session-3",
+        run_id="r1",
+        launching=True,
+        resume=True,
+    )
+    parts = Parts(SETTINGS, before)
+    parts.launcher.failure = "It couldn't start: the sandbox is gone"
+    agent = parts.agent()
+
+    await agent.adopt()
+    await agent.settled()
+
+    assert parts.launcher.launches == [replace(FRESH, resume="session-3")]
+    state = await agent.state()
+    assert (state.starting, state.live, state.error) == (
+        False,
+        False,
+        "It couldn't start: the sandbox is gone",
+    )
+    assert (await parts.sessions.get(OWNER)).launching is False
+    assert state.resumes
+
+
+# New and Stop
+
+
+async def test_new_stops_the_live_master_and_starts_a_fresh_conversation():
+    parts = Parts(SETTINGS, replace(LIVE, session_id="session-2"))
+    agent = parts.agent()
+
+    await agent.new()
+    await agent.settled()
+
+    assert parts.launcher.stops == ["session-2"]
+    assert parts.launcher.launches == [FRESH]
+    assert await parts.sessions.get(OWNER) == LIVE
+
+
+async def test_new_without_a_live_master_starts_fresh_even_with_a_conversation_to_resume():
+    parts = Parts(SETTINGS, replace(LIVE, live=False, session_id="session-3"))
+    agent = parts.agent()
+
+    await agent.new()
+    await agent.settled()
+
+    assert parts.launcher.stops == []
+    assert parts.launcher.launches[0].resume is None
+
+
+async def test_new_is_refused_before_the_live_master_stops_when_nothing_can_start():
+    parts = Parts(replace(SETTINGS, project_id=99), LIVE)
+
+    with pytest.raises(StartRefused, match="project is gone"):
+        await parts.agent().new()
+
+    assert parts.launcher.stops == [] and (await parts.sessions.get(OWNER)).live
+
+
+async def test_stopping_ends_the_master_and_keeps_its_conversation():
+    parts = Parts(SETTINGS, LIVE)
+    agent = parts.agent()
+    await agent.adopt()
+
+    state = await agent.stop()
+
+    assert parts.launcher.stops == ["session-5"]
+    assert not state.live and state.resumes
+    assert await parts.sessions.get(OWNER) == replace(LIVE, live=False)
+    assert agent.sessions() == {} and parts.session_changes == 1
+
+
+async def test_stopping_ends_its_answers_before_the_service_does(parts):
+    """The gate reads the session: it is saved not live before the service is asked."""
+    parts.sessions = InMemoryMasterSessions(LIVE)
+    seen = []
+
+    async def stop(session_id):
+        seen.append((await parts.sessions.get(OWNER)).live)
+
+    parts.launcher.stop = stop
+
+    await parts.agent().stop()
+
+    assert seen == [False]
+
+
+async def test_a_service_that_doesn_t_answer_a_stop_says_so_and_the_master_is_ended_all_the_same():
+    parts = Parts(SETTINGS, LIVE)
+    parts.launcher.answers = False
+    agent = parts.agent()
+
+    with pytest.raises(StartRefused, match="did not answer"):
+        await agent.stop()
+
+    assert (await parts.sessions.get(OWNER)).live is False
+
+
+async def test_stopping_without_a_live_master_does_nothing(parts):
+    state = await parts.agent().stop()
+
+    assert not state.live and parts.launcher.stops == []
+
+
+async def test_new_and_stop_wait_for_a_start_under_way(parts):
+    held(parts)
+    agent = parts.agent()
+    await launched(agent, parts)
+
+    with pytest.raises(StartRefused, match="starting"):
+        await agent.stop()
+    with pytest.raises(StartRefused, match="starting"):
+        await agent.new()
+    parts.launcher.answer.set()
+    await agent.settled()
+
+
+# The agent session service's reports
+
+
+async def test_a_session_the_service_no_longer_knows_ends_the_master_and_stops_nothing(
+    parts,
+):
+    agent = parts.agent(sight_grace=0)
+    await started(agent)
+
+    parts.launcher.forget("session-5")
+    agent.sessions_changed({"session-5"})
+    await agent.settled()
+
+    assert (await parts.sessions.get(OWNER)).live is False
+    assert agent.sessions() == {} and parts.session_changes == 2
+    assert parts.launcher.stops == []
+
+
+async def test_a_session_that_ended_ends_the_master(parts):
+    agent = parts.agent()
+    await started(agent)
+
+    parts.launcher.report("session-5", AgentState.FAILED)
+    agent.sessions_changed({"session-5"})
+    await agent.settled()
+
+    assert (await agent.state()).live is False and (await agent.state()).resumes
+
+
+async def test_a_master_just_started_has_time_to_show_up(parts):
+    agent = parts.agent(sight_grace=60)
+    await started(agent)
+
+    parts.launcher.forget("session-5")
+    agent.sessions_changed({"session-5"})
+    for _ in range(5):
+        await asyncio.sleep(0)
+
+    assert (await parts.sessions.get(OWNER)).live is True
+    await agent.close()
+
+
+async def test_a_session_gone_before_its_time_to_show_up_was_up_ends_the_master_once_it_is(
+    parts,
+):
+    """The service's report won't change again: the Master looks once more by itself."""
+    agent = parts.agent(sight_grace=0.05)
+    await started(agent)
+
+    parts.launcher.forget("session-5")
+    agent.sessions_changed({"session-5"})
+    await asyncio.sleep(0)
+    assert (await parts.sessions.get(OWNER)).live is True
+    await agent.settled()
+
+    assert (await parts.sessions.get(OWNER)).live is False
+
+
+async def test_a_session_gone_while_it_started_ends_the_master_with_no_report_after(
+    parts,
+):
+    """Every report during the start went unheard: the start itself looks, and once more when its time to show up is
+    over."""
+    held(parts)
+    agent = parts.agent(sight_grace=0.05)
+    await launched(agent, parts)
+    parts.launcher.forget("session-5")
+    parts.launcher.states.clear()
+
+    parts.launcher.answer.set()
+    await asyncio.sleep(0.01)
+    assert (await parts.sessions.get(OWNER)).live is True
+    await agent.settled()
+
+    assert (await parts.sessions.get(OWNER)).live is False
+
+
+async def test_another_session_s_change_reads_nothing(parts):
+    agent = parts.agent(sight_grace=0)
+    await started(agent)
+    parts.launcher.forget("session-5")
+
+    agent.sessions_changed({"session-1"})
+    await agent.settled()
+
+    assert (await parts.sessions.get(OWNER)).live is True
+
+
+async def test_after_a_restart_the_master_is_adopted_again_and_ends_once_its_session_has():
+    parts = Parts(SETTINGS, LIVE)
+    parts.launcher.report("session-5", AgentState.IDLE)
+    agent = parts.agent(sight_grace=0)
+    await agent.adopt()
+    await agent.settled()
+    assert (await agent.state()).live and agent.owner_session() == "session-5"
+
+    parts.launcher.forget("session-5")
+    agent.sessions_changed({"session-5"})
+    await agent.settled()
+
+    assert not (await agent.state()).live
+
+
+async def test_after_a_restart_a_master_whose_session_went_meanwhile_ends():
+    parts = Parts(SETTINGS, LIVE)
+    agent = parts.agent(sight_grace=0)
+
+    await agent.adopt()
+    await agent.settled()
+
+    assert not (await agent.state()).live
+
+
+# Settings
+
+
+async def test_settings_name_the_project_and_its_agent_recipe(parts):
+    agent = parts.agent()
+
+    saved = await agent.configure(MasterSettings(4, " claude ", " opus ", "high"))
+
+    assert saved == SETTINGS == await agent.settings()
+    assert parts.models.checked == ["w1"]
+    assert parts.session_changes == 0
+
+
+async def test_a_recipe_the_project_s_workspace_doesn_t_offer_is_refused(parts):
+    agent = parts.agent()
+
+    with pytest.raises(InvalidRequest):
+        await agent.configure(
+            MasterSettings(7, "claude", "opus")
+        )  # globex's workspace offers no opus
+    with pytest.raises(InvalidRequest):
+        await agent.configure(MasterSettings(4, "claude", effort="extreme"))
+    with pytest.raises(InvalidRequest, match="no project 99"):
+        await agent.configure(MasterSettings(99, "claude"))
+    assert await agent.settings() == SETTINGS
+
+
+async def test_settings_can_be_cleared(parts):
+    agent = parts.agent()
+
+    assert await agent.configure(MasterSettings(None, "codex")) == MasterSettings(
+        None, "codex"
+    )
+    assert parts.models.checked == [None]
+
+
+async def test_new_settings_reach_the_next_start_and_the_state_until_then(parts):
+    agent = parts.agent()
+
+    await agent.configure(MasterSettings(4, "codex", None, "low"))
+    state = await agent.state()
+
+    assert (state.project_id, state.provider, state.model, state.effort) == (
+        4,
+        "codex",
+        None,
+        "low",
+    )
+    await started(agent)
+    assert parts.launcher.launches[0] == MasterLaunch("r1", 4, "codex", None, "low")
+
+
+async def test_the_overview_reads_the_settings_once(parts):
+    reads = []
+    get = parts.settings.get
+
+    async def counted():
+        reads.append(1)
+        return await get()
+
+    parts.settings.get = counted
+
+    state, settings = await parts.agent().overview()
+
+    assert settings == SETTINGS and state.project_id == 4 and reads == [1]
+
+
+# Coordinators' Masters
+
+ACME = MasterFor(
+    MasterKind.WORKSPACE, "w1", "Coordinator · acme", "the acme coordinator"
+)
+ORG = MasterFor(
+    MasterKind.ORGANISATION,
+    "o1",
+    "Organisation coordinator",
+    "the organisation coordinator",
+)
+WHY = "The landing of task 44 keeps failing on a branch git refuses: I need git in its sandbox."
+
+
+def heard(
+    parts: Parts, key: MasterKey = ACME.key
+) -> list[tuple[MasterLife, str | None]]:
+    return [(e.life, e.detail) for e in parts.events.events if e.key == key]
+
+
+async def started_for(
+    agent: MasterAgent,
+    coordinator: MasterFor = ACME,
+    request_id: int | None = 12,
+    reason: str = WHY,
+):
+    state = await agent.start_for(coordinator, request_id, reason)
+    await agent.settled()
+    return state
+
+
+FOR_ACME = MasterSession(
+    ACME.key,
+    4,
+    "claude",
+    "opus",
+    "high",
+    session_id="session-5",
+    live=True,
+    run_id="r1",
+    label="Coordinator · acme",
+    sender="the acme coordinator",
+    request_id=12,
+    reason=WHY,
+    started_at=STARTED,
+)
+
+
+async def test_a_coordinator_s_master_starts_fresh_for_its_request_with_its_reason(
+    parts,
+):
+    agent = parts.agent()
+
+    state = await agent.start_for(ACME, 12, f"  {WHY}\n", by=ADA)
+
+    assert (state.starting, state.live, state.request_id, state.label) == (
+        True,
+        False,
+        12,
+        "Coordinator · acme",
+    )
+    await agent.settled()
+    assert parts.launcher.launches == [
+        MasterLaunch(
+            "r1",
+            4,
+            "claude",
+            "opus",
+            "high",
+            coordinator=ACME,
+            request_id=12,
+            reason=WHY,
+            by=ADA,
+        )
+    ]
+    assert await parts.sessions.get(ACME.key) == replace(FOR_ACME, by=ADA)
+    state = await agent.coordinator(ACME.key)
+    assert (state.live, state.starting, state.session_id, state.started_at) == (
+        True,
+        False,
+        "session-5",
+        STARTED,
+    )
+    assert agent.sessions() == {"session-5": replace(FOR_ACME, by=ADA)}
+    assert agent.owner_session() is None  # the owner's Master's session alone
+    assert heard(parts) == [(MasterLife.STARTING, None), (MasterLife.STARTED, None)]
+    assert parts.session_changes == 1
+
+
+async def test_the_owner_s_master_and_two_coordinators_masters_run_at_once(parts):
+    agent = parts.agent()
+
+    await started(agent)
+    await started_for(agent, ACME)
+    await started_for(agent, ORG, 13, "Check the base of every family branch.")
+
+    assert {session_id: s.key for session_id, s in agent.sessions().items()} == {
+        "session-5": OWNER,
+        "session-6": ACME.key,
+        "session-7": ORG.key,
+    }
+    assert len({launch.run_id for launch in parts.launcher.launches}) == 3
+    assert (await agent.state()).live
+    assert [(s.key, s.live, s.request_id) for s in await agent.coordinators()] == [
+        (ORG.key, True, 13),
+        (ACME.key, True, 12),
+    ]
+    # Stopping one leaves the others running.
+    await agent.stop_for(ACME.key)
+    assert set(agent.sessions()) == {"session-5", "session-7"}
+    assert (await agent.state()).live
+
+
+async def test_a_coordinator_s_master_is_fresh_even_with_an_earlier_conversation():
+    earlier = replace(
+        FOR_ACME, live=False, session_id="session-3", ended=MasterEnd.IDLE
+    )
+    parts = Parts(SETTINGS, earlier, replace(LIVE, live=False, session_id="session-2"))
+    agent = parts.agent()
+
+    await started_for(agent)
+
+    assert parts.launcher.launches[0].resume is None
+    saved = await parts.sessions.get(ACME.key)
+    assert (saved.session_id, saved.ended, saved.outcome) == ("session-5", None, None)
+
+
+async def test_a_second_master_for_the_same_coordinator_is_refused_live_or_starting(
+    parts,
+):
+    held(parts)
+    agent = parts.agent()
+    await launched(agent, parts, ACME)
+
+    with pytest.raises(StartRefused, match="Coordinator · acme has a Master already"):
+        await agent.start_for(ACME, 14, WHY)
+    parts.launcher.answer.set()
+    await agent.settled()
+    with pytest.raises(StartRefused, match="has a Master already"):
+        await agent.start_for(ACME, 14, WHY)
+    # Another coordinator's starts all the same: there is no total cap.
+    await started_for(agent, ORG)
+    assert len(parts.launcher.launches) == 2
+
+
+@pytest.mark.parametrize(
+    ("settings", "refusal"),
+    [
+        (MasterSettings(None), "Choose the Master's project"),
+        (MasterSettings(9), "project is gone"),
+    ],
+)
+async def test_a_coordinator_s_master_gets_the_owner_s_refusals(settings, refusal):
+    parts = Parts(settings)
+    agent = parts.agent()
+
+    with pytest.raises(StartRefused, match=refusal):
+        await agent.start_for(ACME, 12, WHY)
+
+    assert parts.launcher.launches == [] and await parts.sessions.get(ACME.key) is None
+    assert heard(parts) == []  # a refusal is the caller's to tell: nothing started
+
+
+@pytest.mark.parametrize("reason", ["", "  \n", "x" * 8_001])
+async def test_a_coordinator_s_master_needs_a_reason(parts, reason):
+    with pytest.raises(InvalidRequest):
+        await parts.agent().start_for(ACME, 12, reason)
+
+
+async def test_the_owner_s_master_is_no_coordinator_s(parts):
+    with pytest.raises(InvalidRequest):
+        await parts.agent().start_for(
+            MasterFor(MasterKind.OWNER, "o1", "Owner", "the owner"), 12, WHY
+        )
+
+
+async def test_a_coordinator_s_master_the_service_refuses_says_why_and_is_told(parts):
+    parts.launcher.failure = "It couldn't start: the provider is not logged in"
+    agent = parts.agent()
+
+    await started_for(agent)
+
+    state = await agent.coordinator(ACME.key)
+    assert (state.live, state.starting, state.ended, state.error) == (
+        False,
+        False,
+        MasterEnd.FAILED,
+        "It couldn't start: the provider is not logged in",
+    )
+    assert heard(parts) == [
+        (MasterLife.STARTING, None),
+        (MasterLife.FAILED, "It couldn't start: the provider is not logged in"),
+    ]
+    # It can be asked for again.
+    await started_for(agent)
+    assert (await agent.coordinator(ACME.key)).live
+
+
+async def test_finish_saves_the_outcome_ends_its_answers_then_stops_its_session(parts):
+    agent = parts.agent()
+    await started_for(agent)
+
+    finished = await agent.finish(
+        ACME.key, "  Reset task 44's base to main; it lands now.\n"
+    )
+
+    assert (finished.live, finished.ended, finished.outcome) == (
+        False,
+        MasterEnd.FINISHED,
+        "Reset task 44's base to main; it lands now.",
+    )
+    assert await parts.sessions.get(ACME.key) == finished
+    assert agent.sessions() == {}
+    await agent.settled()
+    assert parts.launcher.stops == ["session-5"]
+    assert heard(parts)[-1] == (
+        MasterLife.FINISHED,
+        "Reset task 44's base to main; it lands now.",
+    )
+    state = await agent.coordinator(ACME.key)
+    assert (state.live, state.ended, state.outcome) == (
+        False,
+        MasterEnd.FINISHED,
+        finished.outcome,
+    )
+
+
+async def test_the_owner_s_master_never_finishes(parts):
+    agent = parts.agent()
+    await started(agent)
+
+    with pytest.raises(InvalidRequest, match="the owner stops"):
+        await agent.finish(OWNER, "Done.")
+
+    assert OWNERS_FINISH
+    assert (await agent.state()).live
+
+
+@pytest.mark.parametrize("outcome", ["", " ", "x" * 4_001, None])
+async def test_finish_takes_an_outcome_within_its_limit(parts, outcome):
+    agent = parts.agent()
+    await started_for(agent)
+
+    with pytest.raises(InvalidRequest):
+        await agent.finish(ACME.key, outcome)
+
+    assert (await parts.sessions.get(ACME.key)).live
+
+
+async def test_finish_once_it_no_longer_runs_is_refused(parts):
+    agent = parts.agent()
+    await started_for(agent)
+    await agent.stop_for(ACME.key)
+
+    with pytest.raises(NotMaster):
+        await agent.finish(ACME.key, "Done.")
+
+
+async def test_the_owner_stops_a_coordinator_s_master(parts):
+    agent = parts.agent()
+    await started_for(agent)
+
+    state = await agent.stop_for(ACME.key)
+
+    assert (state.live, state.ended) == (False, MasterEnd.STOPPED)
+    assert parts.launcher.stops == ["session-5"]
+    await agent.settled()
+    assert heard(parts)[-1] == (MasterLife.STOPPED, None)
+    # Nothing to stop once it ended.
+    assert (await agent.stop_for(ACME.key)).ended is MasterEnd.STOPPED
+    assert len(parts.launcher.stops) == 1
+
+
+async def test_stop_for_is_refused_for_the_owner_s_master_and_while_it_starts(parts):
+    held(parts)
+    agent = parts.agent()
+    await launched(agent, parts, ACME)
+
+    with pytest.raises(InvalidRequest, match="the owner's Master"):
+        await agent.stop_for(OWNER)
+    with pytest.raises(StartRefused, match="starting"):
+        await agent.stop_for(ACME.key)
+    parts.launcher.answer.set()
+    await agent.settled()
+
+
+async def test_a_coordinator_s_master_stopped_where_the_service_doesn_t_answer_is_ended_all_the_same(
+    parts,
+):
+    agent = parts.agent()
+    await started_for(agent)
+    parts.launcher.answers = False
+
+    with pytest.raises(StartRefused, match="did not answer"):
+        await agent.stop_for(ACME.key)
+
+    assert not (await parts.sessions.get(ACME.key)).live and agent.sessions() == {}
+
+
+async def test_the_coordinators_tell_their_live_master_through_its_session(parts):
+    agent = parts.agent()
+    await started(agent)
+    await started_for(agent)
+
+    assert await agent.tell(ACME.key, "The acme coordinator: task 44 landed.") is True
+    assert parts.launcher.briefs == [
+        ("session-6", "The acme coordinator: task 44 landed.")
+    ]
+    parts.launcher.sends = False
+    assert await agent.tell(ACME.key, "Again.") is False
+    with pytest.raises(NotMaster):
+        await agent.tell(OWNER, "Hello")
+    with pytest.raises(NotMaster):
+        await agent.tell(ORG.key, "Hello")
+
+
+def idle(
+    parts: Parts,
+    since: float,
+    state: AgentState = AgentState.IDLE,
+    session_id: str = "session-5",
+) -> None:
+    parts.launcher.report(session_id, state, since)
+
+
+async def test_a_coordinator_s_master_idle_for_15_minutes_stops(parts):
+    agent = parts.agent()
+    await started_for(agent)
+    idle(parts, NOW + 60)
+
+    parts.now = NOW + 60 + 15 * 60 - 1
+    await agent.tick()
+    assert (await parts.sessions.get(ACME.key)).live
+
+    parts.now = NOW + 60 + 15 * 60
+    await agent.tick()
+    await agent.settled()
+
+    assert (await agent.coordinator(ACME.key)).ended is MasterEnd.IDLE
+    assert parts.launcher.stops == ["session-5"]
+    assert heard(parts)[-1] == (MasterLife.IDLE, None)
+
+
+async def test_a_coordinator_s_master_at_work_never_stops_idle(parts):
+    agent = parts.agent()
+    await started_for(agent)
+    idle(parts, NOW, AgentState.RUNNING)
+    parts.now = NOW + 60 * 60
+
+    await agent.tick()
+
+    assert (await parts.sessions.get(ACME.key)).live
+
+
+async def test_a_coordinator_s_master_with_a_write_request_waiting_never_stops_idle(
+    parts,
+):
+    agent = parts.agent()
+    await started_for(agent)
+    idle(parts, NOW)
+    request = await parts.requests.add(
+        MasterRequest(0, ACTION, "why", STARTED, master=ACME.key, master_run="r1")
+    )
+    # Another Master's request keeps nothing running.
+    await parts.requests.add(MasterRequest(0, ACTION, "why", STARTED, master=ORG.key))
+    parts.now = NOW + 60 * 60
+
+    await agent.tick()
+    assert (await parts.sessions.get(ACME.key)).live
+
+    # Answered, it has the idle stop's time again from the last look that saw it waiting.
+    await parts.requests.save(request.decided(RequestState.DENIED, None, STARTED))
+    parts.now += 15 * 60 - 1
+    await agent.tick()
+    assert (await parts.sessions.get(ACME.key)).live
+    parts.now += 1
+    await agent.tick()
+    assert not (await parts.sessions.get(ACME.key)).live
+
+
+async def test_the_owner_s_master_never_stops_on_its_own(parts):
+    agent = parts.agent()
+    await started(agent)
+    idle(parts, NOW)
+    parts.now = NOW + 24 * 60 * 60
+
+    await agent.tick()
+
+    assert (await agent.state()).live
+    assert parts.events.events == []  # the owner's Master tells nothing
+
+
+async def test_the_idle_stop_looks_every_while_once_watched(parts):
+    agent = MasterAgent(
+        "o1",
+        parts.settings,
+        parts.sessions,
+        parts.projects,
+        parts.models,
+        parts.launcher,
+        lambda: next(parts.ids),
+        clock=lambda: parts.now,
+        every=0.01,
+        idle_stop=0.0,
+    )
+    await started_for(agent)
+    idle(parts, NOW)
+
+    await agent.watch()
+    for _ in range(100):
+        if not (await parts.sessions.get(ACME.key)).live:
+            break
+        await asyncio.sleep(0.01)
+
+    assert not (await parts.sessions.get(ACME.key)).live
+    await agent.close()
+
+
+async def test_a_coordinator_s_master_whose_session_went_is_gone(parts):
+    agent = parts.agent(sight_grace=0.0)
+    await started_for(agent)
+
+    parts.launcher.forget("session-5")
+    agent.sessions_changed({"session-5"})
+    await agent.settled()
+
+    assert (await agent.coordinator(ACME.key)).ended is MasterEnd.GONE
+    assert heard(parts)[-1] == (MasterLife.GONE, None)
+    assert parts.launcher.stops == []
+
+
+async def test_after_a_restart_every_master_is_adopted_again(parts):
+    agent = parts.agent()
+    await started(agent)
+    await started_for(agent)
+    await started_for(agent, ORG)
+    await agent.close()
+
+    parts.launcher.forget("session-7")  # the organisation's Master went meanwhile
+    again = parts.agent(sight_grace=0.0)
+    await again.adopt()
+    await again.settled()
+
+    assert set(again.sessions()) == {"session-5", "session-6"}
+    assert again.owner_session() == "session-5"
+    assert (await again.coordinator(ORG.key)).ended is MasterEnd.GONE
+
+
+async def test_after_a_restart_cut_a_coordinator_s_master_s_start_it_is_asked_again_with_its_run():
+    parts = Parts()
+    held(parts)
+    before = parts.agent()
+    await launched(before, parts, ACME)
+    await (
+        before.close()
+    )  # the work service restarts; the agent session service starts it all the same
+
+    again = parts.agent()
+    await again.adopt()
+    assert (await again.coordinator(ACME.key)).starting
+    parts.launcher.answer.set()
+    await again.settled()
+
+    state = await again.coordinator(ACME.key)
+    assert (state.live, state.starting, state.session_id, state.request_id) == (
+        True,
+        False,
+        "session-5",
+        12,
+    )
+    [first, repeat] = parts.launcher.launches
+    assert (
+        repeat == replace(first, by=None)
+        and repeat.coordinator == ACME
+        and repeat.reason == WHY
+    )
+    assert heard(parts) == [(MasterLife.STARTING, None), (MasterLife.STARTED, None)]
+    await again.close()
+
+
+async def test_each_event_names_its_coordinator_and_its_request(parts):
+    agent = parts.agent()
+    await started_for(agent, ORG, 21, "Look at the family branches.")
+    await agent.finish(ORG.key, "All fine.")
+    await agent.settled()
+
+    assert parts.events.events == [
+        MasterEvent(ORG.key, "Organisation coordinator", 21, MasterLife.STARTING),
+        MasterEvent(ORG.key, "Organisation coordinator", 21, MasterLife.STARTED),
+        MasterEvent(
+            ORG.key, "Organisation coordinator", 21, MasterLife.FINISHED, "All fine."
+        ),
+    ]
+
+
+async def test_a_listener_that_fails_changes_nothing(parts):
+    class Failing:
+        async def told(self, event):
+            raise RuntimeError("the chat is gone")
+
+    parts.events = Failing()
+    agent = parts.agent()
+    agent.on_change(lambda: 1 / 0)
+
+    await started_for(agent)
+
+    assert (await agent.coordinator(ACME.key)).live
+
+
+async def test_open_pages_hear_any_master_s_session_change(parts):
+    agent = parts.agent()
+    await started(agent)
+    await started_for(agent)
+
+    assert parts.session_changes == 2
+    await agent.finish(ACME.key, "Done.")
+    assert parts.session_changes == 3
+
+
+# A request is one Master's life's, and an ended Master's session gets stopped
+
+
+async def test_a_second_master_for_a_coordinator_idle_stops_with_the_first_one_s_request_still_pending(
+    parts,
+):
+    agent = parts.agent()
+    await started_for(agent)
+    first = await parts.sessions.get(ACME.key)
+    await parts.requests.add(
+        MasterRequest(
+            0, ACTION, "why", STARTED, master=ACME.key, master_run=first.run_id
+        )
+    )
+    await agent.finish(ACME.key, "Done.")
+    await agent.settled()
+    await started_for(agent, ACME, 14)
+    second = await parts.sessions.get(ACME.key)
+    assert second.run_id != first.run_id
+    idle(parts, NOW, session_id=second.session_id)
+    parts.now = NOW + 15 * 60
+
+    await agent.tick()
+
+    assert (
+        await agent.coordinator(ACME.key)
+    ).ended is MasterEnd.IDLE  # the first one's request kept nothing running
+
+
+async def test_its_own_request_pending_keeps_the_second_master_running(parts):
+    agent = parts.agent()
+    await started_for(agent)
+    session = await parts.sessions.get(ACME.key)
+    await parts.requests.add(
+        MasterRequest(
+            0, ACTION, "why", STARTED, master=ACME.key, master_run=session.run_id
+        )
+    )
+    idle(parts, NOW)
+    parts.now = NOW + 60 * 60
+
+    await agent.tick()
+
+    assert (await parts.sessions.get(ACME.key)).live
+
+
+class FailingStop(InMemoryAgentLauncher):
+    """The service fails a stop once, with an error no one expected: its session runs on."""
+
+    def __init__(self, **options) -> None:
+        super().__init__(**options)
+        self.fail_next = False
+
+    async def stop(self, session_id):
+        if self.fail_next:
+            self.fail_next = False
+            raise RuntimeError("the link broke")
+        await super().stop(session_id)
+
+
+async def test_a_stop_after_finish_that_fails_says_so_and_the_next_report_stops_its_session(
+    parts,
+):
+    parts.launcher = FailingStop(clock=lambda: parts.now)
+    agent = parts.agent()
+    await started_for(agent)
+    parts.launcher.fail_next = True
+
+    await agent.finish(ACME.key, "Done.")
+    await agent.settled()
+
+    assert (
+        await agent.coordinator(ACME.key)
+    ).error == "Its agent session couldn't be stopped: the link broke"
+    assert parts.launcher.stops == []
+    agent.sessions_changed({"session-5"})  # the service still reports it
+    await agent.settled()
+    assert parts.launcher.stops == ["session-5"]
+    assert (await agent.coordinator(ACME.key)).error is None
+    agent.sessions_changed({"session-5"})  # stopped now: nothing more to stop
+    await agent.settled()
+    assert len(parts.launcher.stops) == 1
+
+
+async def test_an_idle_stop_the_service_refused_is_stopped_at_the_next_look(parts):
+    agent = parts.agent()
+    await started_for(agent)
+    idle(parts, NOW)
+    parts.now = NOW + 15 * 60
+    parts.launcher.answers = False
+
+    await agent.tick()
+
+    state = await agent.coordinator(ACME.key)
+    assert (state.live, state.ended, state.error) == (
+        False,
+        MasterEnd.IDLE,
+        "The agent session service did not answer.",
+    )
+    parts.launcher.answers = True
+    await agent.tick()
+    assert parts.launcher.stops == ["session-5"]
+
+
+async def test_after_a_restart_a_finished_master_still_running_has_its_session_stopped():
+    session = replace(FOR_ACME, live=False, ended=MasterEnd.FINISHED, outcome="Done.")
+    parts = Parts(SETTINGS, session)
+    parts.launcher.report(
+        "session-5", AgentState.IDLE
+    )  # the restart cut its stop: its agent still runs
+    agent = parts.agent()
+
+    await agent.adopt()
+    await agent.settled()
+
+    assert parts.launcher.stops == ["session-5"]
+    assert agent.sessions() == {}
+
+
+async def test_after_a_restart_an_ended_master_whose_session_is_gone_stops_nothing():
+    parts = Parts(SETTINGS, replace(FOR_ACME, live=False, ended=MasterEnd.STOPPED))
+    agent = parts.agent()
+
+    await agent.adopt()
+    await agent.settled()
+
+    assert parts.launcher.stops == []

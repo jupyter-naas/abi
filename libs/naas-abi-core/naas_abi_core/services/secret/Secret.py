@@ -21,6 +21,10 @@ Example:
 from typing import Any
 
 from naas_abi_core import logger
+from naas_abi_core.engine.call_context import (
+    current_call_context,
+    vouched_by_first_party,
+)
 from naas_abi_core.services.iam.enforcement import ResourceGuard
 from naas_abi_core.services.secret.iam_catalog import CATALOG, SECRET
 from naas_abi_core.services.secret.ontologies.modules.SecretEventOntology import (
@@ -113,6 +117,32 @@ class Secret(ServiceBase, ISecretService):
                 return value
 
         return default
+
+    def use(self, key: str) -> str | None:
+        """The value of ``key`` for a first-party service to hand on for its user
+        without showing it, such as a credential of one sandbox
+        (``coding_environment``'s ``grant_secret``).
+
+        Only when the call's actor is a first-party account (``api``,
+        ``engine``) acting for a user, and both may ``Use`` the key; ``Get`` is
+        not needed. Any other actor, or a call for no user, gets ``None``, as
+        for a missing key; a key the user may see but not use raises
+        ``PermissionDeniedError``. Never send the value to a remote caller.
+        """
+        if not SECRET_KEY_PATTERN.fullmatch(key if isinstance(key, str) else ""):
+            return None
+        context = current_call_context()
+        if not vouched_by_first_party(context) or context.on_behalf_of is None:
+            return None
+        try:
+            self._guard.require("Use", SECRET, key, not_found=_Invisible)
+        except _Invisible:
+            return None
+        for adapter in self.__adapters:
+            value = adapter.get(key, None)
+            if value is not None:
+                return value
+        return None
 
     def set(self, key: str, value: str):
         """Set a secret value across all configured adapters.

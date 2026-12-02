@@ -1,0 +1,773 @@
+"""Ports of runs: the stored runs, briefs, project recipes, landings and pull request records; the agent sessions the
+stage engine starts (`Runs`); and what runs read of the board, the projects, the secrets and the workspace's offer.
+Adapters in `adapters/`, shared tests in `adapters/contracts/`. Landing's ports: what carries out a landing in git
+(`Lands`, `Retargeting`), the git and forge ports they call (`Landing`, `BaseUpdates`, `RetargetGit`, `Forges`), and the
+secrets, tokens and issues they read."""
+
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterable
+from datetime import datetime
+from typing import Protocol
+
+from naas_abi_core.services.work.actor import Actor
+from naas_abi_core.services.work.runs.domain.models import (
+    BaseFollow,
+    BaseUpdate,
+    BranchPush,
+    Brief,
+    Checkout,
+    CommitChange,
+    DiscardResult,
+    DiscardSpec,
+    FileInfo,
+    ForgeFound,
+    ForgeInfo,
+    LandResult,
+    LandSpec,
+    MergedResult,
+    MergedSpec,
+    NoteInfo,
+    OfferedModel,
+    ProjectInfo,
+    PullRequestRecord,
+    PullStatus,
+    PushResult,
+    PushSpec,
+    RetargetResult,
+    RetargetSpec,
+    Run,
+    SecretInfo,
+    SecretMasks,
+    SessionStart,
+    SessionStarted,
+    SessionState,
+    StageAgent,
+    StageOverride,
+    StageRecipe,
+    TaskInfo,
+    TaskLanding,
+    Workflow,
+)
+from naas_abi_core.services.work.runs.domain.providers import AgentPreset
+
+# Called by the board while a task moves, after the move's events and before its card: with the task's card version as
+# it was read and the move's op id. The stage engine writes the run that starts with the move there.
+InFlight = Callable[[int, str], Awaitable[None]]
+
+
+class Runs(Protocol):
+    """The agent sessions of runs: the stage engine starts, prompts, resumes, cancels and stops an agent session here.
+    The `agent_session` service's client binds it; `InMemoryRuns` is for tests. Shared tests in
+    `adapters/contracts/runs_contract.py`."""
+
+    async def start(self, spec: SessionStart) -> SessionStarted:
+        """Starts an agent session for the run, in its task's sandbox, and gives it its brief as its first prompt. A
+        repeat with the same `run_id` gives the same session. Raises SessionFailed."""
+        ...
+
+    async def resume(self, session_id: str, prompt: str) -> SessionStarted:
+        """Starts the ended session's agent again with its conversation, then prompts it with `prompt` (none when
+        empty). Raises SessionFailed."""
+        ...
+
+    async def prompt(self, session_id: str, text: str) -> None:
+        """Sends one prompt to a live session. Raises SessionBlocked while it waits for an answer to a request,
+        SessionFailed when it can't take it."""
+        ...
+
+    async def cancel(self, session_id: str) -> None:
+        """Ends the turn in progress; the session stays open. Raises SessionFailed."""
+        ...
+
+    async def stop(self, session_id: str) -> None:
+        """Stops the session's agent for good: its history stays. Stopping a session that ended does nothing. Raises
+        SessionFailed."""
+        ...
+
+    async def state(self, session_id: str) -> SessionState | None:
+        """The session's state as last reported; None for a session it doesn't know."""
+        ...
+
+
+class RunRepository(Protocol):
+    """The runs of tasks, read by task or by project: never every run of the platform."""
+
+    async def save(self, run: Run) -> Run:
+        """Writes the run as read at `run.version` (0: a new run, create-only) and returns it with its new version.
+        Raises RunChanged when it was saved since, or exists already for a new one."""
+        ...
+
+    async def get(self, run_id: str) -> Run | None: ...
+
+    async def delete(self, run_id: str) -> None:
+        """Deleting a run that is gone does nothing."""
+        ...
+
+    async def of_task(self, task_id: int) -> list[Run]:
+        """Newest first."""
+        ...
+
+    async def of_tasks(self, task_ids: Iterable[int]) -> list[Run]:
+        """The runs of each of these tasks, newest first, in one read."""
+        ...
+
+    async def of_project(self, project_id: int) -> list[Run]:
+        """The runs of the project's tasks, newest first."""
+        ...
+
+    async def live_of_project(self, project_id: int) -> list[Run]:
+        """The project's runs that are live: starting, running, or stopped at a request (`NEEDS_YOU`)."""
+        ...
+
+
+class LandingRepository(Protocol):
+    """Each task's latest landing, in its project: read by task or by project, never every landing of the platform."""
+
+    async def save(self, landing: TaskLanding) -> TaskLanding:
+        """Writes the task's landing by CAS on `landing.version` (0: create-only) and gives it back at its new version.
+        A task keeps its latest one. Raises LandingChanged when the stored one is at another version."""
+        ...
+
+    async def get(self, task_id: int) -> TaskLanding | None: ...
+
+    async def of_project(self, project_id: int) -> list[TaskLanding]:
+        """The landings of the project's tasks, archived ones included."""
+        ...
+
+    async def delete(self, task_id: int) -> None:
+        """Forgets the task's landing; one gone is fine."""
+        ...
+
+
+class PullRequestRepository(Protocol):
+    """Each task's pull request record, in its project: read by task or by project."""
+
+    async def save(self, record: PullRequestRecord) -> PullRequestRecord:
+        """Writes the task's record by CAS on `record.version` (0: create-only) and gives it back at its new version.
+        Raises PullRequestChanged when the stored one is at another version."""
+        ...
+
+    async def get(self, task_id: int) -> PullRequestRecord | None: ...
+
+    async def of_project(self, project_id: int) -> list[PullRequestRecord]:
+        """The records of the project's tasks, by task id."""
+        ...
+
+    async def open_of_project(self, project_id: int) -> list[PullRequestRecord]:
+        """The project's records whose pull request is open: what the refresh reads."""
+        ...
+
+    async def delete(self, task_id: int) -> None:
+        """Forgets the task's record; one gone is fine."""
+        ...
+
+
+class RecipeRepository(Protocol):
+    """What each project runs instead of its workflow agents' recipes: one document per project, written by CAS."""
+
+    async def overrides(self, project_id: int) -> dict[str, StageOverride]:
+        """The project's overrides, by agent id."""
+        ...
+
+    async def save_override(
+        self, project_id: int, agent: str, override: StageOverride
+    ) -> None:
+        """Inherit forgets the project's override for that agent. Two saves at once both keep their change."""
+        ...
+
+
+class BriefRepository(Protocol):
+    """One brief per agent session of a task: saving replaces that session's previous one. Read by task or by
+    project."""
+
+    async def save(self, brief: Brief) -> Brief:
+        """Writes the brief as read at `brief.version` (0: whatever is stored) and returns it with its new version.
+        Raises RunChanged when it was saved since."""
+        ...
+
+    async def of_task(self, task_id: int) -> list[Brief]:
+        """Oldest first."""
+        ...
+
+    async def waiting(self, project_id: int) -> list[Brief]:
+        """The project's briefs waiting for their agent's turn to end, oldest first."""
+        ...
+
+    async def sending(self, project_id: int) -> list[Brief]:
+        """The project's briefs being sent, oldest first: the ones a stopped process left, which fail at start."""
+        ...
+
+
+class TaskSource(Protocol):
+    """The tasks runs are for (the board, through an adapter)."""
+
+    async def task(self, task_id: int) -> TaskInfo:
+        """Any task, archived or not, with its effective family target and base. Raises LookupError."""
+        ...
+
+    async def project_ids(self) -> list[int]:
+        """The projects of the board, for what is read project by project (`adopt`)."""
+        ...
+
+    async def tasks_in(self, project_id: int) -> list[TaskInfo]:
+        """The project's tasks on the board, archived ones aside."""
+        ...
+
+    async def archived_in(self, project_id: int) -> list[TaskInfo]:
+        """The project's archived tasks."""
+        ...
+
+    async def begin(
+        self,
+        task_id: int,
+        waiting: str,
+        column: str,
+        by: Actor | None = None,
+        in_flight: InFlight | None = None,
+    ) -> datetime:
+        """Moves a task waiting for you in `waiting` (Ready) into `column`, as a manual start of one of its agents:
+        when it entered it. `in_flight` writes the run that starts with the move, by the stage-change protocol. Raises
+        ValueError when the task left `waiting`."""
+        ...
+
+    async def take_over(self, task_id: int) -> None:
+        """You started or resumed one of a held task's agents: the counts that held it reset."""
+        ...
+
+    async def link_agent(
+        self,
+        task_id: int,
+        session_id: str,
+        stage: str | None = None,
+        since: datetime | None = None,
+        agent: str | None = None,
+    ) -> None:
+        """Links an agent session to the task, for `stage`, asked for at `since`, as the workflow's agent `agent`.
+        Raises LookupError for a task deleted or archived, ValueError for a session linked to another task."""
+        ...
+
+    async def unlink_agent(self, task_id: int, session_id: str) -> None: ...
+
+    async def notes(self, task_id: int) -> list[NoteInfo]: ...
+
+    async def files(self, task_id: int) -> list[FileInfo]: ...
+
+    async def add_note(self, task_id: int, body: str) -> None:
+        """A note signed by the work service."""
+        ...
+
+    async def record_base(
+        self,
+        task_id: int,
+        base: str | None,
+        family_base: str | None = None,
+        made_from: str | None = None,
+        base_remote: str | None = None,
+        family_base_remote: str | None = None,
+    ) -> None:
+        """The task lands where its work was cut from: its branch can't change any more. Raises ValueError when that
+        is not the branch its family lands on, LookupError for a task gone."""
+        ...
+
+    async def fix_family_branch(self, task_id: int) -> str | None:
+        """A subtask's family branch, named once its first build starts: None for a family without one."""
+        ...
+
+    async def send_back(self, task_id: int, column: str) -> None:
+        """Moves the task back to `column` as a system move: what stopped its landing goes back to its builder. Raises
+        LookupError for a task deleted or archived."""
+        ...
+
+    async def land_merged(
+        self,
+        task_id: int,
+        column: str,
+        expect: str,
+        entered: datetime | None,
+        note: str,
+    ) -> None:
+        """Its pull request was merged on the forge by hand: the note, then a system move to `column` (the one that
+        lands), only while the task is still in `expect`, which it entered at `entered`. Raises ValueError when it moved
+        meanwhile, LookupError for a task deleted or archived."""
+        ...
+
+    async def conflict_back(
+        self,
+        task_id: int,
+        column: str,
+        expect: str,
+        entered: datetime | None,
+        note: str,
+    ) -> None:
+        """Its pull request conflicts with its base: the note, then a system move back to its builder's `column`, only
+        while the task is still in `expect`, entered at `entered`. Raises as `land_merged`."""
+        ...
+
+    async def hold_merged(
+        self,
+        task_id: int,
+        number: int,
+        note: str,
+        expect: str,
+        entered: datetime | None,
+    ) -> None:
+        """Its pull request `number` was merged on the forge by hand while the task was in a column it doesn't land
+        from: the note, and a hold where it is. Raises as `land_merged`."""
+        ...
+
+    async def landing_refused(self, task_id: int) -> None:
+        """git refused the task's landing: counted on the task until it lands or changes stage. Raises LookupError."""
+        ...
+
+    async def task_landed(self, task_id: int) -> None:
+        """The task's branch landed. Raises LookupError for a task deleted."""
+        ...
+
+
+class WorkflowSource(Protocol):
+    """The workflows tasks follow, as runs read them: the workflows domain's, through an adapter. Shared tests in
+    `adapters/contracts/workflow_source_contract.py`."""
+
+    async def workflow(self, workflow_id: int) -> Workflow:
+        """Raises LookupError for an unknown workflow."""
+        ...
+
+
+class ProjectSource(Protocol):
+    async def project(self, project_id: int) -> ProjectInfo: ...
+
+
+class RecipeSource(Protocol):
+    async def recipe_for(
+        self, project_id: int, agent: StageAgent, choice: AgentPreset | None = None
+    ) -> StageRecipe:
+        """What `agent` runs on the project's tasks: its recipe, the project's own for it, then the task's `choice`."""
+        ...
+
+
+class SecretSource(Protocol):
+    """The secrets the agents of a project may use, by name: never their values."""
+
+    async def secrets(self, project_id: int) -> list[SecretInfo]: ...
+
+
+class OfferedModels(Protocol):
+    """The models the workspace's offer gives its agents. The offer readers bind it; `InMemoryOfferedModels` is for
+    tests."""
+
+    async def models(
+        self, workspace_id: str | None, provider: str
+    ) -> tuple[OfferedModel, ...] | None:
+        """The provider's models offered in the workspace; None when the offer doesn't list them (any model goes)."""
+        ...
+
+
+# Landing: what lands a task's branch, the git and forge ports it calls, and what it reads.
+
+
+class Lands(Protocol):
+    """What carries out a task's landing in git: `Lander`, over the `Landing` and `BaseUpdates` ports, in the task's
+    sandbox and the project's checkout. The landing services call it; tests give their own."""
+
+    async def land(self, spec: LandSpec) -> LandResult:
+        """Raises GitRefused (the landing agent can clear the way), LandingFailed, SandboxUnreachable."""
+        ...
+
+    async def discard(self, spec: DiscardSpec) -> DiscardResult:
+        """Raises LandingFailed, SandboxUnreachable."""
+        ...
+
+    async def push(self, spec: PushSpec) -> PushResult:
+        """Raises GitRefused, LandingFailed, SandboxUnreachable."""
+        ...
+
+    async def merged(self, spec: MergedSpec) -> MergedResult:
+        """Raises GitRefused, LandingFailed, SandboxUnreachable."""
+        ...
+
+
+class Retargeting(Protocol):
+    """What checks, in the project's checkout, that a started task's work can land on another branch, and remembers it:
+    `Retargeter`, over the `RetargetGit` port."""
+
+    async def retarget(self, spec: RetargetSpec) -> RetargetResult:
+        """Raises RetargetRefused with the reason, and what `RetargetGit` raises: SandboxUnreachable, GitRefused and
+        LandingFailed."""
+        ...
+
+
+class Landing(Protocol):
+    """git, as landing uses it: in the task's checkout (`Checkout(project, task)`) and in the project's checkout
+    (`Checkout(project)`). Every step is safe to run again. The `source_control` adapters bind it; `InMemoryLanding` is
+    for tests. Each method raises SandboxUnreachable when the sandbox does not answer."""
+
+    async def tracks(self, project: Checkout, base: str) -> tuple[str, str] | None:
+        """The remote and the branch on it that `base` tracks (`("origin", "main")`); None when it tracks none."""
+        ...
+
+    async def mark_landing(
+        self, project: Checkout, branch: str, upstream: str, onto: str, commit: str
+    ) -> None:
+        """Records on `branch` that it lands on `upstream` from `onto` as `commit`, before the push: a landing that
+        went through unheard is found landed (`landed_before`)."""
+        ...
+
+    async def push_landed(
+        self, checkout: Checkout, remote: str, branch: str, source: str = "HEAD"
+    ) -> None:
+        """Pushes `source` to `branch` on `remote`, from `checkout`, so the project's pre-push hook runs on what
+        lands. Raises GitRefused when the remote rejects it."""
+        ...
+
+    async def follow(self, project: Checkout, base: str, commit: str) -> BaseFollow:
+        """Brings `base` of the project's checkout to `commit` when git can; what kept it when it can't. Raises
+        LandingFailed when git fails."""
+        ...
+
+    async def current_branch(self, repo: Checkout) -> str | None:
+        """The branch checked out there; None on a detached HEAD."""
+        ...
+
+    async def uncommitted(self, checkout: Checkout) -> tuple[str, ...]:
+        """The files the task's checkout changed and did not commit. Raises WorkGone when it is gone."""
+        ...
+
+    async def rebase(self, checkout: Checkout, base: str) -> tuple[str, ...]:
+        """Rebases the checked-out branch onto `base`; the files in conflict, after aborting, or () once rebased."""
+        ...
+
+    async def head(self, repo: Checkout, ref: str) -> str:
+        """The commit `ref` points at. Raises GitRefused when there is no such ref."""
+        ...
+
+    async def fast_forward(self, project: Checkout, base: str, branch: str) -> str:
+        """Fast-forwards `base`, checked out in the project's checkout, to `branch`: its new head."""
+        ...
+
+    async def fast_forward_branch(
+        self, project: Checkout, base: str, branch: str
+    ) -> str:
+        """Fast-forwards `base`, not checked out there, to `branch`, leaving the checkout as it is: its new head."""
+        ...
+
+    async def checked_out_in(
+        self, project: Checkout, branch: str, checkout: Checkout
+    ) -> bool:
+        """Whether `checkout` has `branch` checked out."""
+        ...
+
+    async def in_the_way(self, checkout: Checkout, branch: str) -> tuple[str, ...]:
+        """The uncommitted files of `checkout` a fast-forward to `branch` would overwrite."""
+        ...
+
+    async def fast_forward_in(self, checkout: Checkout, branch: str) -> str:
+        """Fast-forwards the branch checked out in `checkout` to `branch`: its new head."""
+        ...
+
+    async def commit_of(self, repo: Checkout, branch: str) -> str:
+        """The commit `branch` points at. Raises GitRefused when it is gone."""
+        ...
+
+    async def move_back(
+        self, repo: Checkout, branch: str, landed: str, before: str
+    ) -> None:
+        """Puts `branch` back at `before`, while it is still at `landed`."""
+        ...
+
+    async def push(self, project: Checkout, base: str) -> str | None:
+        """Pushes `base` to the remote branch it tracks: that branch, or None when it tracks none."""
+        ...
+
+    async def push_new(
+        self,
+        project: Checkout,
+        branch: str,
+        made_from: str | None,
+        lease: str | None = None,
+    ) -> BranchPush:
+        """Pushes a new branch the task made with an upstream, for a pull request: where it went and the link the
+        remote printed, or why it stays (no remote). With `lease`, with `--force-with-lease` against that commit."""
+        ...
+
+    async def push_target(
+        self, project: Checkout, start: str
+    ) -> tuple[str, str] | None:
+        """Where a pull request into `start` goes: the remote and the branch on it (`start` tracks it, else `origin`);
+        None when the project has no remote."""
+        ...
+
+    async def remote_has(self, project: Checkout, remote: str, branch: str) -> bool:
+        """Whether `remote` has `branch`, as last fetched."""
+        ...
+
+    async def ahead(
+        self, repo: Checkout, branch: str, refs: tuple[str, ...]
+    ) -> tuple[int, str | None]:
+        """How many commits of `branch` none of `refs` holds, counted against the first ref that exists; with none
+        ahead, the commit of the ref that holds the whole branch."""
+        ...
+
+    async def push_branch(
+        self,
+        project: Checkout,
+        remote: str,
+        branch: str,
+        head: str,
+        lease: str | None,
+    ) -> str:
+        """Pushes `branch` to `head` on `remote`, with an upstream the first time and with `--force-with-lease` against
+        `lease`: the commit pushed. Raises GitRefused when the remote rejects it."""
+        ...
+
+    async def fetch_target(
+        self,
+        project: Checkout,
+        remote: str,
+        branch: str,
+        timeout: float | None = None,
+    ) -> str:
+        """Fetches `branch` of `remote`: its commit. Raises GitRefused, and GitTimedOut past `timeout` seconds."""
+        ...
+
+    async def bring_up(self, project: Checkout, base: str, ref: str) -> str:
+        """Fast-forwards `base` to `ref`, checked out or not: its new head. Raises GitRefused when it can't."""
+        ...
+
+    async def merged_range(
+        self, project: Checkout, ref: str, branch: str
+    ) -> tuple[str | None, str | None]:
+        """Where a rebase merge put the branch's commits on `ref`: the commit before them and the last."""
+        ...
+
+    async def unmerged_work(
+        self,
+        project: Checkout,
+        checkout: Checkout,
+        branch: str,
+        merged: str | None,
+    ) -> str | None:
+        """What `branch` or the task's checkout holds that the commit `merged` doesn't; None when nothing."""
+        ...
+
+    async def clean_up_merged(
+        self, project: Checkout, checkout: Checkout, branch: str
+    ) -> None:
+        """Removes the task's checkout and `branch` after its pull request merged."""
+        ...
+
+    async def delete_remote_branch(
+        self,
+        project: Checkout,
+        remote: str,
+        head: str,
+        lease: str | None = None,
+    ) -> str | None:
+        """Deletes `head` on `remote`, while it is still at `lease` when given: why it stayed, or None."""
+        ...
+
+    async def pushed_new(self, project: Checkout, branch: str) -> BranchPush | None:
+        """What a new branch kept of its latest push; None when it kept nothing."""
+        ...
+
+    async def drop_new_branch(self, project: Checkout, branch: str) -> str | None:
+        """Deletes a new branch the task made when it holds nothing the branch it was made from lacks; why it stays,
+        or None."""
+        ...
+
+    async def clean_up(
+        self, project: Checkout, checkout: Checkout, branch: str, base: str
+    ) -> None:
+        """Removes the task's checkout and `branch` once `base` holds it. Raises NotLanded when `branch` holds commits
+        `base` lacks, LandingFailed when git fails."""
+        ...
+
+    async def discard(self, project: Checkout, checkout: Checkout, branch: str) -> None:
+        """Removes the task's checkout, uncommitted files included, and `branch`, for good."""
+        ...
+
+    async def landed_before(
+        self, project: Checkout, branch: str, base: str
+    ) -> LandResult | None:
+        """A landing of `branch` that `base`'s history (or the branch's mark) records: one that went through unheard.
+        None when there is none."""
+        ...
+
+    def changes(
+        self, repo: Checkout, base: str, branch: str
+    ) -> AsyncIterator[CommitChange]:
+        """What each commit of `base..branch` brings, oldest first: what the secret scan reads."""
+        ...
+
+    async def open_checkout(
+        self, project: Checkout, checkout: Checkout, branch: str
+    ) -> None:
+        """Opens the task's checkout on `branch` when it has none. Raises WorkGone when `branch` is gone."""
+        ...
+
+
+class BaseUpdates(Protocol):
+    """Brings a branch of a checkout up to date with the remote branch it tracks, before landing on it. The
+    `source_control` adapters bind it; `InMemoryBaseUpdates` is for tests."""
+
+    async def bring_up_to_date(self, repo: Checkout, target: str) -> BaseUpdate:
+        """Fetches the remote branch `target` tracks, and fast-forwards `target` to it when it can. Never moves a
+        branch with commits of its own."""
+        ...
+
+
+class RetargetGit(Protocol):
+    """git, as a change of a started task's branch uses it, in the project's checkout. The `source_control` adapters
+    bind it; `InMemoryRetargetGit` is for tests.
+
+    Each method raises SandboxUnreachable when the project's checkout does not answer, and GitRefused or LandingFailed
+    (`WorkGone`, `GitTimedOut`) with git's reason when git refuses or fails. Nothing else: `RetargetService` gives the
+    board each of these as RetargetRefused, which the board's `Retargets` port says as InvalidTask."""
+
+    async def remotes(self, repo: Checkout) -> tuple[str, ...]: ...
+
+    async def has_branch(self, repo: Checkout, branch: str) -> bool: ...
+
+    async def has_remote_branch(self, repo: Checkout, name: str) -> bool:
+        """Whether `name` (`origin/release`) is a remote branch there."""
+        ...
+
+    async def track(self, repo: Checkout, branch: str, remote_branch: str) -> str:
+        """Makes `branch`, tracking `remote_branch`: its commit."""
+        ...
+
+    async def create_branch(self, repo: Checkout, branch: str, start: str) -> str:
+        """Makes `branch` at `start`, tracking nothing: its commit."""
+        ...
+
+    async def delete_branch(self, repo: Checkout, branch: str, commit: str) -> None:
+        """Deletes `branch` while it is still at `commit`."""
+        ...
+
+    async def merge_base(self, repo: Checkout, branch: str, other: str) -> str | None:
+        """Where `branch` and `other` meet; None when they share no commit."""
+        ...
+
+    async def holds(self, repo: Checkout, branch: str, commit: str) -> bool:
+        """Whether `commit` is in `branch`'s history."""
+        ...
+
+    async def cut_from(self, repo: Checkout, branch: str) -> str | None:
+        """The base `branch` remembers (`branch.<branch>.work-base`)."""
+        ...
+
+    async def cut_remote(self, repo: Checkout, branch: str) -> str | None:
+        """The remote branch of its base `branch` remembers it was cut from."""
+        ...
+
+    async def remember_base(
+        self,
+        repo: Checkout,
+        branch: str,
+        base: str,
+        remote: str | None = None,
+    ) -> None:
+        """`branch` remembers `base` as its base, and `remote` as the remote branch it was cut from (none: forgets
+        it)."""
+        ...
+
+
+class ProjectSecrets(Protocol):
+    """The values of a project's secrets, for the landing scan: the secret service binds it; `InMemoryProjectSecrets`
+    is for tests."""
+
+    async def masks(self, project_id: int) -> tuple[SecretMasks, ...]:
+        """Each secret the project's agents get, with the strings that count as its value. Raises SecretsUnopened, by
+        name, for those that can't be opened."""
+        ...
+
+    async def has_secrets(self, project_id: int) -> bool:
+        """Whether the project has any, from their metadata, without opening one."""
+        ...
+
+
+class ForgeTokens(Protocol):
+    """The token a project gives its forge's calls: a secret of the project (`GH_TOKEN`, `GITLAB_TOKEN`,
+    `GITEA_TOKEN`), through the secret service. `InMemoryForgeTokens` is for tests."""
+
+    async def has(self, project_id: int, name: str) -> bool:
+        """Whether the project has the secret, from its metadata."""
+        ...
+
+    async def value(self, project_id: int, name: str) -> str | None:
+        """Its value; None when the project has none. Raises TokenUnreadable when it can't be opened."""
+        ...
+
+    async def record_use(
+        self, project_id: int, name: str, task_id: int, stage: str
+    ) -> None:
+        """A forge call used the token for the task in `stage`: recorded without its value."""
+        ...
+
+
+class TaskIssues(Protocol):
+    """Which issue a task was made from, as the issue sources record it."""
+
+    async def closes(
+        self, task_id: int, host: str, owner: str, repo: str
+    ) -> int | None:
+        """The number of the issue of `owner/repo` on `host` the task was made from; None when it wasn't."""
+        ...
+
+
+class Forges(Protocol):
+    """The forges' pull requests: the `source_control` adapters (GitHub, GitLab) bind it; `InMemoryForges` is for tests.
+    Each call takes the project's token, or None for the adapter's own login. Raises PullUnreachable when the forge
+    does not answer, PullGone for a pull request that isn't there, PullFailed with the forge's reason otherwise."""
+
+    async def detect(self, repo: Checkout, branch: str | None) -> ForgeFound:
+        """The forge the remote of `branch` (else `origin`) is on, or why none was found."""
+        ...
+
+    async def open_or_update(
+        self,
+        forge: ForgeInfo,
+        head: str,
+        base: str,
+        title: str,
+        body: str,
+        token: str | None,
+    ) -> PullStatus:
+        """The open pull request from `head` into `base`, updated, or a new one."""
+        ...
+
+    async def pull_request(
+        self, forge: ForgeInfo, number: int, token: str | None
+    ) -> PullStatus: ...
+
+    async def merge(
+        self, forge: ForgeInfo, number: int, head_commit: str, token: str | None
+    ) -> None:
+        """Merges it with rebase, pinned to `head_commit`. Raises PullConflict, PullChecksFailed too."""
+        ...
+
+    async def close(
+        self, forge: ForgeInfo, number: int, comment: str | None, token: str | None
+    ) -> None:
+        """Closes it with `comment`; one closed already is fine."""
+        ...
+
+    async def reopen(self, forge: ForgeInfo, number: int, token: str | None) -> None:
+        """Reopens one closed without being merged."""
+        ...
+
+    async def set_base(
+        self, forge: ForgeInfo, number: int, base: str, token: str | None
+    ) -> None:
+        """Changes the branch an open one merges into."""
+        ...
+
+
+class LandingWait(Protocol):
+    """A landing through a pull request waiting for its checks: what it tells the landing while it waits."""
+
+    async def waiting(self, number: int, url: str | None, text: str) -> bool:
+        """It waits, saying `text`: False when the landing ended meanwhile (the task left the column)."""
+        ...
+
+    async def resume(self) -> bool:
+        """It goes on after a wait: False when the landing ended meanwhile."""
+        ...

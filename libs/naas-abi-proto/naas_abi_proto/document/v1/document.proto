@@ -21,7 +21,9 @@ message Values { repeated Value items = 1; }
 message Data { map<string, Value> fields = 1; }
 message FieldSpec { string name = 1; string type = 2; bool indexed = 3; bool unique = 4; }
 message UniqueGroup { repeated string fields = 1; }
-message CollectionSpec { string name = 1; repeated FieldSpec fields = 2; repeated UniqueGroup unique_together = 3; }
+// partition_key: the data field holding each document's partition; set when the
+// collection is created, never changed. Unique constraints apply per partition.
+message CollectionSpec { string name = 1; repeated FieldSpec fields = 2; repeated UniqueGroup unique_together = 3; optional string partition_key = 4; }
 message Document { string id = 1; Data data = 2; string created_at = 3; string updated_at = 4; int64 version = 5; }
 message Predicate { string field = 1; string operator = 2; Value value = 3; }
 message OrderBy { string field = 1; string direction = 2; }
@@ -80,3 +82,18 @@ message CountRequest {
   abi.common.v1.CallContext context = 1; string namespace = 2; string collection = 3; repeated Predicate where = 4;
 }
 message CountResponse { abi.common.v1.CallError error = 1; int64 count = 2; }
+
+// Puts and deletes in one partition, all or none, and events appended to the
+// outbox in the same transaction. At most 100 entries (operations and events)
+// and 2 MB of JSON. On a failure, failed_index is the failed operation.
+message BatchPut { string collection = 1; string id = 2; Data data = 3; optional int64 if_version = 4; }
+message BatchDelete { string collection = 1; string id = 2; optional int64 if_version = 3; }
+message BatchOperation { oneof operation { BatchPut put = 1; BatchDelete delete = 2; } }
+// delivery: "publish" (fan-out) or "enqueue" (durable, one consumer).
+message BatchEvent { string type = 1; Data payload = 2; string delivery = 3; }
+// document is unset for a delete.
+message BatchResult { Document document = 1; }
+message BatchRequest {
+  abi.common.v1.CallContext context = 1; string namespace = 2; string partition = 3; repeated BatchOperation operations = 4; repeated BatchEvent events = 5;
+}
+message BatchResponse { abi.common.v1.CallError error = 1; repeated BatchResult results = 2; optional int32 failed_index = 3; }

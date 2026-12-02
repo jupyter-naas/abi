@@ -52,6 +52,26 @@ on/off state of its own for an app.
   - A view refuses the route.
 - **A remote app is installed while a READY module serves it** (`_remote_app_info`): the Apps pages and the
   workspace settings list only installed apps, as for a loaded module's.
+- **Remote apps' WebSockets.** A page opens a WebSocket at a relative URL below its grant root:
+  `/app-remote/<grant>/<module_id>/<app>/<path>` (`remote/http_routes.py`, `serve_remote_app_socket`). The
+  catalog URL `/app-html/remote/…` takes none: a browser does not follow a redirect on a handshake. At the
+  handshake Nexus reads the grant (`_granted`'s rule: 401 when IAM refuses it or it opens another app),
+  refuses a link made in a view (403), forwards the headers through the HTTP allow-list (`_forwarded_headers`:
+  the app's own cookies only) and keeps the Nexus credentials out of the query (`_query`). It opens the socket
+  through `RemoteAppDirectory.open_socket` on a READY instance, with the call context of HTTP (a delegation for
+  the grant's user, narrowed to the grant's scope), and on another instance when the first refuses before its
+  app ran (`MODULE_UNAVAILABLE`, `LEASE_EXPIRED`, `UNAVAILABLE`, no responders). It accepts the browser's
+  socket only after the module's app accepted, with the app's subprotocol (one the browser asked for) and
+  the handshake headers through `_returned_headers`. A refusal is a denial response with its status (the
+  app's refusal 403, not published 404, no instance 503) when the server can send one, else a close (1008 for
+  401 and 403, 1011 otherwise). `Origin` is not checked: the page's origin is opaque (`null`), and the grant
+  is the credential. While the socket is open the grant is read again every `GRANT_RECHECK_SECONDS` (60): a
+  grant revoked or expired, or of a user now suspended, closes the socket with 1008 both ways. Limits: open
+  sockets per module per API worker (`MAX_SOCKETS_PER_MODULE`, 256, 503 past it) and the message size
+  (`MAX_SOCKET_MESSAGE_BYTES`, 1 MiB, 1009). When the browser leaves, the module gets its close code (1001
+  for a browser gone without one) and Nexus stops pulling; when the module ends the socket, the browser gets
+  its code (1006 is sent as 1011). uvicorn's WebSocket lines on `uvicorn.error` hold the path: they are
+  redacted (`RedactWebSocketGrantFilter`, with `RedactGrantFilter` on `uvicorn.access`).
 - **No per-workspace switch.** The app-config routes (`GET|POST /api/apps/{ws}`, `GET|PATCH|DELETE
   /api/apps/{ws}/{app_id}`) and `AppsService` are gone; `app_configs` is read by nothing here (the upgrade reads it
   once and drops it). The `nexus` actions they asked (`GetApp`, `InstallApp`, `UpdateApp`, `UninstallApp`) stay
@@ -81,6 +101,25 @@ on/off state of its own for an app.
   portal, no longer accept each other's tokens once each has its own secret. `nexus:UseApp` stays declared,
   deprecated (`../iam/catalog/apps.py`), asked by no route.
 
+- **WebSocket frames move as pulled batches (2026-12-01).** Decision: each side holds the frames it sends
+  on a stream inbox of its own (`naas_abi_sdk.app_frames.FrameSource`), and the other side pulls them, one
+  batch per pull with every queued frame up to one message's size, with the rules of the HTTP bodies
+  (`app_streams.py`): sequence numbers, the same batch again for a lost reply, a keepalive, "peer gone",
+  cancel. The queues are bounded and a reader with a full queue sends `hold` pulls. A push with a credit
+  window was left out: it needs a second protocol beside the bodies' one, and its credits must survive a
+  reconnect. `HttpRequest` is not reused: a socket is no request. Consequences: the latency of a frame is
+  one pull's round trip when a pull waits; a slow side stops the other end to end (a slow app stops Nexus,
+  which stops reading the browser); an idle socket costs a pull every keepalive in each direction; a socket
+  outlives a reconnect of either side's NATS connection (an IAM kick), since a reader sends its pull again
+  at once and the holder answers the same sequence again.
+
+- **A socket is checked while it is open, and never opened from a view (2026-12-01).** Decision: Nexus
+  reads the grant again every 60 s and closes the socket with 1008 when IAM no longer honours it (revoked,
+  expired, its user suspended). A link made in a view opens no WebSocket (403), where HTTP allows GET and
+  HEAD: a socket carries writes both ways, and Nexus cannot tell a read from a write in it. Consequences: a
+  revoked grant or a suspended user keeps an open socket for at most a minute; each open socket asks IAM
+  once a minute per API worker; an app opened in "view as" shows no live data that needs a socket.
+
 ## In a view
 
 `access-token`, `remote-grant` and `app-projects/{slug}/preview-token` are reads sent by POST that a view allows
@@ -89,7 +128,7 @@ the request) is the person's and: ends no later than the view (`not_after`), is 
 (`OpenedLink.view`), is revoked when the view ends (`links.revoke_view_links`, asked by `ViewAsService`), is audited as
 `iam.view_as_open_app` (`view_as.runtime.audited_open`, fail-closed), and is forwarded by the remote proxy
 (`remote/http_routes.py`, at `/app-remote/…` and `/app-html/remote/…`) for GET and HEAD only: any other method is
-"Read-only: you are viewing as <name>" (403), and the fresh grant the catalog URL makes stays the view's. Consequences: each open in a view mints a grant key for the person, which counts toward their link quota
+"Read-only: you are viewing as <name>" (403), it opens no WebSocket (the same 403), and the fresh grant the catalog URL makes stays the view's. Consequences: each open in a view mints a grant key for the person, which counts toward their link quota
 (`LinkLimitReached`, 429); the links of a view are revoked with it, so the quota comes back. Details:
 `../view_as/AGENTS.md`, "Apps opened in a view".
 
@@ -107,3 +146,10 @@ without a secret, the dev origin's gate; `pages_sso_test.py`: the token and its 
 dev map, the loopback check, the secrets map (a malformed one included) and the start-up warning. The settings:
 `../../core/config_test.py` (`PAGES_SSO_SECRETS` malformed or in `.env`, the old secret kept only in `.env`) and
 `libs/naas-abi/naas_abi/ABIModule_test.py` (`pages_sso_secrets` from the YAML, the old `pages_sso_secret`).
+
+Remote apps' WebSockets: `remote/http_routes_socket_test.py` (the grant at the handshake and every 60 s on a fake
+clock, the 403 in a view, the header allow-lists both ways, the denial statuses, the close in both directions, the
+1009 limit, the per-module cap, the log lines); `remote/adapters/discovery_test.py` (`open_socket`: the request,
+frames both ways over a real broker, the retry elsewhere, the statuses, a refusal not retried). End to end, with a
+real `nats-server`, an SDK module's FastAPI WebSocket route and the route on uvicorn, a reconnect of the module's
+connection included: `remote/remote_sockets_integration_test.py` (marked `integration`).

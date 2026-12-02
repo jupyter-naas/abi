@@ -1,0 +1,238 @@
+// NATS-RPC contract for the notification kernel domain.
+// Mirrors naas_abi_core/services/notification/NotificationPorts.py
+// (INotificationDomain).
+//
+// Subjects: abi.svc.notification.v1.<operation>, one per Request below.
+// Producers: notify, close. Every other operation is on the caller's own
+// inbox: who calls is the verified token, never a field.
+syntax = "proto3";
+
+package abi.notification.v1;
+
+import "google/protobuf/timestamp.proto";
+import "naas_abi_proto/common/v1/common.proto";
+
+message Notification {
+  string id = 1;
+  string recipient = 2;  // a user principal id
+  // needs_you, agent_finished, mentions or security
+  string category = 3;
+  string key = 4;  // the producer's key: one item per (recipient, key)
+  string title = 5;
+  string body = 6;
+  string link = 7;  // a path in the web app
+  optional string container = 8;
+  string source = 9;  // who notified
+  bool closable_by_recipient = 10;
+  google.protobuf.Timestamp created_at = 11;
+  google.protobuf.Timestamp updated_at = 12;
+  google.protobuf.Timestamp read_at = 13;  // unset: unread
+  google.protobuf.Timestamp closed_at = 14;  // unset: open
+}
+
+message InboxPage {
+  repeated Notification items = 1;
+  optional string cursor = 2;  // unset: the last page
+}
+
+message Counts {
+  int32 open_waits = 1;
+  int32 unread = 2;
+}
+
+message Switches {
+  bool email = 1;
+  bool push = 2;
+}
+
+message Preferences {
+  map<string, Switches> categories = 1;
+}
+
+// A browser's push subscription, without its keys.
+message PushDevice {
+  string id = 1;
+  string endpoint = 2;
+  string label = 3;
+  google.protobuf.Timestamp added_at = 4;
+  // The VAPID public key the browser subscribed with.
+  string application_server_key = 5;
+  google.protobuf.Timestamp last_success_at = 6;
+  int32 failures = 7;
+}
+
+message PushDevices {
+  repeated PushDevice devices = 1;
+}
+
+message NotificationIds {
+  repeated string ids = 1;
+}
+
+// -- producers -----------------------------------------------------------------
+
+message NotifyRequest {
+  abi.common.v1.CallContext context = 1;
+  repeated string recipients = 2;
+  string category = 3;
+  string key = 4;
+  string title = 5;
+  string body = 6;
+  string link = 7;
+  optional string container = 8;
+  bool closable_by_recipient = 9;
+}
+message NotifyResponse {
+  oneof result {
+    NotificationIds ids = 1;  // empty when the platform does not offer it
+    abi.common.v1.CallError error = 2;
+  }
+}
+
+message CloseRequest {
+  abi.common.v1.CallContext context = 1;
+  string key = 2;
+}
+message CloseResponse {
+  optional abi.common.v1.CallError error = 1;
+  int32 closed = 2;
+}
+
+// -- the caller's own inbox --------------------------------------------------------
+
+message ListNeedsYouRequest {
+  abi.common.v1.CallContext context = 1;
+  int32 limit = 2;
+  optional string cursor = 3;
+}
+message ListNeedsYouResponse {
+  oneof result {
+    InboxPage page = 1;
+    abi.common.v1.CallError error = 2;
+  }
+}
+
+message ListRecentRequest {
+  abi.common.v1.CallContext context = 1;
+  int32 limit = 2;
+  optional string cursor = 3;
+}
+message ListRecentResponse {
+  oneof result {
+    InboxPage page = 1;
+    abi.common.v1.CallError error = 2;
+  }
+}
+
+message GetRequest {
+  abi.common.v1.CallContext context = 1;
+  string id = 2;
+}
+message GetResponse {
+  oneof result {
+    Notification notification = 1;
+    abi.common.v1.CallError error = 2;
+  }
+}
+
+message CountsRequest {
+  abi.common.v1.CallContext context = 1;
+}
+message CountsResponse {
+  oneof result {
+    Counts counts = 1;
+    abi.common.v1.CallError error = 2;
+  }
+}
+
+message MarkReadRequest {
+  abi.common.v1.CallContext context = 1;
+  repeated string ids = 2;
+  bool all = 3;
+}
+message MarkReadResponse {
+  optional abi.common.v1.CallError error = 1;
+  int32 changed = 2;
+}
+
+message CloseWaitRequest {
+  abi.common.v1.CallContext context = 1;
+  string id = 2;
+}
+message CloseWaitResponse {
+  oneof result {
+    Notification notification = 1;
+    abi.common.v1.CallError error = 2;
+  }
+}
+
+message GetPreferencesRequest {
+  abi.common.v1.CallContext context = 1;
+}
+message GetPreferencesResponse {
+  oneof result {
+    Preferences preferences = 1;
+    abi.common.v1.CallError error = 2;
+  }
+}
+
+message SetPreferencesRequest {
+  abi.common.v1.CallContext context = 1;
+  Preferences preferences = 2;  // the categories to change
+}
+message SetPreferencesResponse {
+  oneof result {
+    Preferences preferences = 1;
+    abi.common.v1.CallError error = 2;
+  }
+}
+
+message ListDevicesRequest {
+  abi.common.v1.CallContext context = 1;
+}
+message ListDevicesResponse {
+  oneof result {
+    PushDevices devices = 1;
+    abi.common.v1.CallError error = 2;
+  }
+}
+
+message AddDeviceRequest {
+  abi.common.v1.CallContext context = 1;
+  string endpoint = 2;
+  string p256dh = 3;
+  string auth = 4;
+  string label = 5;
+}
+message AddDeviceResponse {
+  oneof result {
+    PushDevice device = 1;
+    abi.common.v1.CallError error = 2;
+  }
+}
+
+message RemoveDeviceRequest {
+  abi.common.v1.CallContext context = 1;
+  string id = 2;
+}
+message RemoveDeviceResponse {
+  optional abi.common.v1.CallError error = 1;
+}
+
+message VapidPublicKeyRequest {
+  abi.common.v1.CallContext context = 1;
+}
+message VapidPublicKeyResponse {
+  optional abi.common.v1.CallError error = 1;
+  string public_key = 2;
+}
+
+message SendTestRequest {
+  abi.common.v1.CallContext context = 1;
+}
+message SendTestResponse {
+  oneof result {
+    Notification notification = 1;
+    abi.common.v1.CallError error = 2;
+  }
+}

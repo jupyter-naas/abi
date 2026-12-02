@@ -62,8 +62,12 @@ CATALOG = ActionCatalog(
         service_action("Get", "read", (DOCUMENT,), _subject("get")),
         service_action("Find", "read", (COLLECTION,), _subject("find")),
         service_action("Count", "read", (COLLECTION,), _subject("count")),
-        service_action("Put", "write", (DOCUMENT,), _subject("put")),
-        service_action("Delete", "write", (DOCUMENT,), _subject("delete")),
+        # A batch is its puts and deletes: each operation is checked as its
+        # own Put or Delete, so either action reaches the batch subject.
+        service_action("Put", "write", (DOCUMENT,), _subject("put"), _subject("batch")),
+        service_action(
+            "Delete", "write", (DOCUMENT,), _subject("delete"), _subject("batch")
+        ),
     ),
 )
 

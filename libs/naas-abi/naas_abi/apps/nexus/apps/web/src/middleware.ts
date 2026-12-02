@@ -10,6 +10,8 @@ import { WEB_PASS_COOKIE } from './lib/web-pass';
  *
  * Routing hierarchy:
  *   /account/*                        -> authed
+ *   /inbox                            -> authed (the notifications inbox on a phone)
+ *   /sw.js, /manifest.webmanifest     -> public (the push service worker, the web app manifest)
  *   /settings, /settings/{general,organizations,users,access,drives,system,activity,resources,data,tables}/... -> authed, Platform Settings
  *   /settings/<table>, /settings/modules, /settings/console, /settings/system/{data,traffic,traces,events},
  *   /workspace/[id]/admin/{system,events} -> redirected there (old links)
@@ -169,6 +171,8 @@ export function middleware(request: NextRequest) {
     pathname.startsWith('/workspace/') ||
     pathname.startsWith('/organizations/') ||
     pathname.startsWith('/account/') ||
+    pathname === '/inbox' ||
+    pathname.startsWith('/inbox/') ||
     isPlatformSettingsPath(pathname) ||
     pathname === '/no-workspace' ||
     pathname.startsWith('/no-workspace/');

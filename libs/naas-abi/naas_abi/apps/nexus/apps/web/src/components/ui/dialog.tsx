@@ -15,6 +15,9 @@ const widths = {
 
 export type DialogSize = keyof typeof widths;
 
+/** Centred, or a panel along the right edge, full height (an inbox, a detail beside the page). */
+export type DialogSide = 'center' | 'right';
+
 /** Open dialogs, oldest first: only the topmost one answers the keyboard. */
 const openDialogs: object[] = [];
 
@@ -28,7 +31,8 @@ const FOCUSABLE =
  * submits when `onSubmit` is given. With dialogs stacked (a confirm over a dialog), only the
  * topmost one answers the keyboard. Escape is marked handled, and the panel carries
  * `data-state="open"`, so page-level Escape handlers (leaving Settings) leave it alone. While an action runs,
- * `dismissible={false}` keeps it open (no Escape, backdrop or close button). Other attributes
+ * `dismissible={false}` keeps it open (no Escape, backdrop or close button). `side="right"`
+ * opens it as a panel along the right edge, full height, at the size's width. Other attributes
  * (`data-*`, `id`) go on the dialog element.
  */
 export function Dialog({
@@ -38,6 +42,7 @@ export function Dialog({
   icon,
   tone = 'neutral',
   size = 'md',
+  side = 'center',
   onClose,
   onSubmit,
   footer,
@@ -52,6 +57,7 @@ export function Dialog({
   icon?: ReactNode;
   tone?: 'neutral' | 'danger';
   size?: DialogSize;
+  side?: DialogSide;
   onClose: () => void;
   onSubmit?: () => void;
   /** Buttons, right-aligned; a leading hint can sit first (it takes the free space). */
@@ -119,7 +125,12 @@ export function Dialog({
   if (!open || typeof document === 'undefined') return null;
 
   return createPortal(
-    <div className="fixed inset-0 z-[9999] flex items-center justify-center p-4">
+    <div
+      className={cn(
+        'fixed inset-0 z-[9999] flex',
+        side === 'right' ? 'items-stretch justify-end' : 'items-center justify-center p-4'
+      )}
+    >
       <div
         aria-hidden="true"
         onClick={() => close.current()}
@@ -135,8 +146,11 @@ export function Dialog({
         aria-labelledby={rest['aria-label'] || typeof title === 'string' ? undefined : titleId}
         tabIndex={-1}
         className={cn(
-          'relative z-10 flex max-h-full w-full flex-col border border-border bg-background shadow-2xl outline-none animate-in zoom-in-95 fade-in duration-200',
-          widths[size],
+          'relative z-10 flex max-h-full w-full flex-col border-border bg-background shadow-2xl outline-none',
+          side === 'right'
+            ? 'h-full border-l pb-[env(safe-area-inset-bottom,0px)] pt-[env(safe-area-inset-top,0px)]'
+            : 'border animate-in zoom-in-95 fade-in duration-200',
+          side === 'right' && size === 'full' ? 'max-w-[calc(100vw-4rem)]' : widths[size],
           className
         )}
       >

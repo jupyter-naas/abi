@@ -452,6 +452,75 @@ class DatasetSecondaryAdapterContract(ABC):
         dropped = adapter.namespace_version("acme")
         assert dropped is not None and dropped > replaced
 
+    def test_history_lists_the_snapshots_that_changed_the_table_oldest_first(
+        self, adapter: IDatasetPort
+    ):
+        events = DatasetSpec(
+            name="events",
+            namespace="acme",
+            columns=(ColumnSpec(name="id", type="integer"),),
+        )
+        created = adapter.create(self._spec()).snapshot_id
+        adapter.create(events)
+        first = adapter.write(
+            "github_commits", list(self._commits(3)), namespace="acme"
+        ).snapshot_id
+        adapter.write("events", [{"id": 1}], namespace="acme")
+        second = adapter.write(
+            "github_commits", list(self._commits(2, start=3)), namespace="acme"
+        ).snapshot_id
+
+        history = adapter.history("github_commits", namespace="acme")
+
+        assert [item.snapshot_id for item in history] == [created, first, second]
+        assert history[0].created_at <= history[-1].created_at
+        # Each one is a snapshot to time travel to.
+        assert adapter.query(
+            "SELECT count(*) AS n FROM github_commits",
+            namespace="acme",
+            snapshot_id=first,
+        ).rows == [{"n": 3}]
+
+        # Rewriting files changes no row: not a change.
+        adapter.flush("github_commits", namespace="acme")
+        adapter.compact("github_commits", namespace="acme")
+        assert adapter.history("github_commits", namespace="acme") == history
+
+    def test_history_of_a_missing_dataset_is_not_found(self, adapter: IDatasetPort):
+        with pytest.raises(DatasetNotFoundError):
+            adapter.history("missing", namespace="acme")
+
+    def test_stats_give_the_last_change_and_a_size_that_grows(
+        self, adapter: IDatasetPort
+    ):
+        events = DatasetSpec(
+            name="events",
+            namespace="other",
+            columns=(ColumnSpec(name="id", type="integer"),),
+        )
+        adapter.create(self._spec())
+        adapter.create(events)
+        # Above DuckLake's default inlining limit (1000 rows): in files.
+        adapter.write("github_commits", list(self._commits(1500)), namespace="acme")
+        (before,) = adapter.stats(namespace="acme")
+        adapter.write(
+            "github_commits", list(self._commits(1500, start=1500)), namespace="acme"
+        )
+
+        stats = adapter.stats()
+        (after,) = adapter.stats(namespace="acme")
+
+        assert sorted((item.namespace, item.name) for item in stats) == [
+            ("acme", "github_commits"),
+            ("other", "events"),
+        ]
+        assert (after.namespace, after.name) == ("acme", "github_commits")
+        assert 0 < before.size_bytes < after.size_bytes
+        last = adapter.history("github_commits", namespace="acme")[-1]
+        assert after.updated_at == last.created_at
+        assert before.updated_at is not None and before.updated_at <= after.updated_at
+        assert adapter.stats(namespace="missing") == []
+
     def test_long_operations_accept_a_callers_deadline(self, adapter: IDatasetPort):
         adapter.create(self._spec())
         row = {

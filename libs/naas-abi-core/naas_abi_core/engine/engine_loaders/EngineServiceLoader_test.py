@@ -124,6 +124,7 @@ def test_local_backends_cover_every_service_a_nats_engine_owns():
         "event",
         "iam",
         "kv",
+        "notification",
         "object_storage",
         "source_control",
         "triple_store",

@@ -247,12 +247,34 @@ async def _end_remote_app_grants(user_id: str) -> None:
         logger.warning(f"Web passes of user {user_id} were not ended at logout: {exc}")
 
 
+async def _push_endpoint(request: Request) -> str | None:
+    """The push endpoint the browser names in the logout body (``{"push_endpoint"}``),
+    if any: the body is optional, and a bad one is ignored."""
+    try:
+        body = await request.json()
+    except Exception:  # noqa: BLE001 - no body, or not JSON
+        return None
+    endpoint = body.get("push_endpoint") if isinstance(body, dict) else None
+    return endpoint if isinstance(endpoint, str) else None
+
+
 @router.post("/logout")
 async def logout(request: Request, db: AsyncSession = Depends(get_db)) -> JSONResponse:
     if getattr(request.state, "nexus_csrf_failed", False):
         raise HTTPException(status_code=403, detail="CSRF token missing or invalid")
     session = getattr(request.state, "nexus_session", None)
     if session is not None:
+        # This browser stops getting the pushes of the person signing out. The browser
+        # sends the logout at once and does not wait for this (never raises).
+        endpoint = await _push_endpoint(request)
+        if endpoint:
+            from naas_abi.apps.nexus.apps.api.app.services.notifications import (
+                runtime as notifications_runtime,
+            )
+
+            await notifications_runtime.release_device_at_sign_out(
+                request, session.user_id, endpoint
+            )
         # The sign-out ends the session's view with it (recorded as "sign-out").
         await view_as_runtime.end_on_sign_out(session)
     end_session_url = await runtime.RUNTIME.service(db).logout(

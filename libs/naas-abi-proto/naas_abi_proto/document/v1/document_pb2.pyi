@@ -67,14 +67,16 @@ class UniqueGroup(_message.Message):
     def __init__(self, fields: _Optional[_Iterable[str]] = ...) -> None: ...
 
 class CollectionSpec(_message.Message):
-    __slots__ = ("name", "fields", "unique_together")
+    __slots__ = ("name", "fields", "unique_together", "partition_key")
     NAME_FIELD_NUMBER: _ClassVar[int]
     FIELDS_FIELD_NUMBER: _ClassVar[int]
     UNIQUE_TOGETHER_FIELD_NUMBER: _ClassVar[int]
+    PARTITION_KEY_FIELD_NUMBER: _ClassVar[int]
     name: str
     fields: _containers.RepeatedCompositeFieldContainer[FieldSpec]
     unique_together: _containers.RepeatedCompositeFieldContainer[UniqueGroup]
-    def __init__(self, name: _Optional[str] = ..., fields: _Optional[_Iterable[_Union[FieldSpec, _Mapping]]] = ..., unique_together: _Optional[_Iterable[_Union[UniqueGroup, _Mapping]]] = ...) -> None: ...
+    partition_key: str
+    def __init__(self, name: _Optional[str] = ..., fields: _Optional[_Iterable[_Union[FieldSpec, _Mapping]]] = ..., unique_together: _Optional[_Iterable[_Union[UniqueGroup, _Mapping]]] = ..., partition_key: _Optional[str] = ...) -> None: ...
 
 class Document(_message.Message):
     __slots__ = ("id", "data", "created_at", "updated_at", "version")
@@ -301,3 +303,73 @@ class CountResponse(_message.Message):
     error: _common_pb2.CallError
     count: int
     def __init__(self, error: _Optional[_Union[_common_pb2.CallError, _Mapping]] = ..., count: _Optional[int] = ...) -> None: ...
+
+class BatchPut(_message.Message):
+    __slots__ = ("collection", "id", "data", "if_version")
+    COLLECTION_FIELD_NUMBER: _ClassVar[int]
+    ID_FIELD_NUMBER: _ClassVar[int]
+    DATA_FIELD_NUMBER: _ClassVar[int]
+    IF_VERSION_FIELD_NUMBER: _ClassVar[int]
+    collection: str
+    id: str
+    data: Data
+    if_version: int
+    def __init__(self, collection: _Optional[str] = ..., id: _Optional[str] = ..., data: _Optional[_Union[Data, _Mapping]] = ..., if_version: _Optional[int] = ...) -> None: ...
+
+class BatchDelete(_message.Message):
+    __slots__ = ("collection", "id", "if_version")
+    COLLECTION_FIELD_NUMBER: _ClassVar[int]
+    ID_FIELD_NUMBER: _ClassVar[int]
+    IF_VERSION_FIELD_NUMBER: _ClassVar[int]
+    collection: str
+    id: str
+    if_version: int
+    def __init__(self, collection: _Optional[str] = ..., id: _Optional[str] = ..., if_version: _Optional[int] = ...) -> None: ...
+
+class BatchOperation(_message.Message):
+    __slots__ = ("put", "delete")
+    PUT_FIELD_NUMBER: _ClassVar[int]
+    DELETE_FIELD_NUMBER: _ClassVar[int]
+    put: BatchPut
+    delete: BatchDelete
+    def __init__(self, put: _Optional[_Union[BatchPut, _Mapping]] = ..., delete: _Optional[_Union[BatchDelete, _Mapping]] = ...) -> None: ...
+
+class BatchEvent(_message.Message):
+    __slots__ = ("type", "payload", "delivery")
+    TYPE_FIELD_NUMBER: _ClassVar[int]
+    PAYLOAD_FIELD_NUMBER: _ClassVar[int]
+    DELIVERY_FIELD_NUMBER: _ClassVar[int]
+    type: str
+    payload: Data
+    delivery: str
+    def __init__(self, type: _Optional[str] = ..., payload: _Optional[_Union[Data, _Mapping]] = ..., delivery: _Optional[str] = ...) -> None: ...
+
+class BatchResult(_message.Message):
+    __slots__ = ("document",)
+    DOCUMENT_FIELD_NUMBER: _ClassVar[int]
+    document: Document
+    def __init__(self, document: _Optional[_Union[Document, _Mapping]] = ...) -> None: ...
+
+class BatchRequest(_message.Message):
+    __slots__ = ("context", "namespace", "partition", "operations", "events")
+    CONTEXT_FIELD_NUMBER: _ClassVar[int]
+    NAMESPACE_FIELD_NUMBER: _ClassVar[int]
+    PARTITION_FIELD_NUMBER: _ClassVar[int]
+    OPERATIONS_FIELD_NUMBER: _ClassVar[int]
+    EVENTS_FIELD_NUMBER: _ClassVar[int]
+    context: _common_pb2.CallContext
+    namespace: str
+    partition: str
+    operations: _containers.RepeatedCompositeFieldContainer[BatchOperation]
+    events: _containers.RepeatedCompositeFieldContainer[BatchEvent]
+    def __init__(self, context: _Optional[_Union[_common_pb2.CallContext, _Mapping]] = ..., namespace: _Optional[str] = ..., partition: _Optional[str] = ..., operations: _Optional[_Iterable[_Union[BatchOperation, _Mapping]]] = ..., events: _Optional[_Iterable[_Union[BatchEvent, _Mapping]]] = ...) -> None: ...
+
+class BatchResponse(_message.Message):
+    __slots__ = ("error", "results", "failed_index")
+    ERROR_FIELD_NUMBER: _ClassVar[int]
+    RESULTS_FIELD_NUMBER: _ClassVar[int]
+    FAILED_INDEX_FIELD_NUMBER: _ClassVar[int]
+    error: _common_pb2.CallError
+    results: _containers.RepeatedCompositeFieldContainer[BatchResult]
+    failed_index: int
+    def __init__(self, error: _Optional[_Union[_common_pb2.CallError, _Mapping]] = ..., results: _Optional[_Iterable[_Union[BatchResult, _Mapping]]] = ..., failed_index: _Optional[int] = ...) -> None: ...

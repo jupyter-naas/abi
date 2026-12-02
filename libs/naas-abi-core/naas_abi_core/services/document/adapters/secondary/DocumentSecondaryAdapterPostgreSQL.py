@@ -44,6 +44,8 @@ class DocumentSecondaryAdapterPostgreSQL(DocumentSQL):
             postgres=True,
             documents=f'"{schema}".abi_documents',
             collections=f'"{schema}".abi_document_collections',
+            outbox=f'"{schema}".abi_document_outbox',
+            sequences=f'"{schema}".abi_document_outbox_sequences',
         )
         self._statement_timeout = statement_timeout
         self._pool = ConnectionPool(
@@ -79,6 +81,30 @@ class DocumentSecondaryAdapterPostgreSQL(DocumentSQL):
             )
             connection.execute(
                 f'CREATE TABLE IF NOT EXISTS {self.documents_table} (namespace TEXT COLLATE "C" NOT NULL, collection TEXT COLLATE "C" NOT NULL, id TEXT COLLATE "C" NOT NULL, data JSONB NOT NULL, created_at TIMESTAMPTZ NOT NULL, updated_at TIMESTAMPTZ NOT NULL, version BIGINT NOT NULL, PRIMARY KEY (namespace, collection, id))'
+            )
+            # Partitions: a column with a constant default is added without
+            # rewriting the table; existing rows read the one partition ''.
+            # Checked first, so a boot never waits for ALTER TABLE's lock.
+            if (
+                connection.execute(
+                    "SELECT 1 FROM information_schema.columns WHERE table_schema = %s AND table_name = 'abi_documents' AND column_name = 'partition'",
+                    (schema,),
+                ).fetchone()
+                is None
+            ):
+                connection.execute(
+                    f"ALTER TABLE {self.documents_table} ADD COLUMN partition TEXT COLLATE \"C\" NOT NULL DEFAULT ''"
+                )
+            self.ensure_index(
+                connection,
+                "abi_documents_partition",
+                f"CREATE INDEX IF NOT EXISTS abi_documents_partition ON {self.documents_table} (namespace, collection, partition, id)",
+            )
+            connection.execute(
+                f'CREATE TABLE IF NOT EXISTS {self.outbox_table} (namespace TEXT COLLATE "C" NOT NULL, partition TEXT COLLATE "C" NOT NULL, seq BIGINT NOT NULL, type TEXT NOT NULL, payload TEXT NOT NULL, delivery TEXT NOT NULL, created_at TIMESTAMPTZ NOT NULL, PRIMARY KEY (namespace, partition, seq))'
+            )
+            connection.execute(
+                f'CREATE TABLE IF NOT EXISTS {self.sequences_table} (namespace TEXT COLLATE "C" NOT NULL, partition TEXT COLLATE "C" NOT NULL, seq BIGINT NOT NULL, PRIMARY KEY (namespace, partition))'
             )
             self.ensure_index(
                 connection,

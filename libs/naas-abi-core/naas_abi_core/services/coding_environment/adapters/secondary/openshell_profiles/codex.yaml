@@ -1,0 +1,32 @@
+# Codex with an OpenAI API key (the stock codex profile is for an OAuth login).
+# Codex first opens a WebSocket to /v1/responses: the websocket endpoint lets
+# it through; without it, Codex falls back to HTTPS.
+id: abi-codex
+display_name: Codex
+description: Codex CLI with an OpenAI API key
+category: agent
+inference_capable: true
+credentials:
+  - name: api_key
+    description: OpenAI API key used by Codex
+    env_vars: [OPENAI_API_KEY]
+    required: true
+    auth_style: bearer
+    header_name: authorization
+discovery:
+  credentials: [api_key]
+endpoints:
+  - host: api.openai.com
+    port: 443
+    protocol: rest
+    access: read-write
+    enforcement: enforce
+  - host: api.openai.com
+    port: 443
+    path: /v1/responses
+    protocol: websocket
+    enforcement: enforce
+    rules:
+      - allow: { method: GET, path: /v1/responses }
+      - allow: { method: WEBSOCKET_TEXT, path: /v1/responses }
+binaries: [/usr/local/bin/codex]

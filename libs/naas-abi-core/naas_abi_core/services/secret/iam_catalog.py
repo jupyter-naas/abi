@@ -31,6 +31,15 @@ CATALOG = ActionCatalog(
     actions=(
         service_action("List", "list", (SECRET,), _subject("list")),
         service_action("Get", "read", (SECRET,), _subject("get")),
+        # Hand the value on for the user without showing it (a credential of one
+        # sandbox). In process only: no subject, the value never goes to a
+        # remote caller. A member has it, a viewer has not.
+        service_action(
+            "Use",
+            "write",
+            (SECRET,),
+            description="Give the secret to a sandbox as a credential, unread.",
+        ),
         service_action("Set", "write", (SECRET,), _subject("set")),
         service_action("Remove", "write", (SECRET,), _subject("remove")),
     ),

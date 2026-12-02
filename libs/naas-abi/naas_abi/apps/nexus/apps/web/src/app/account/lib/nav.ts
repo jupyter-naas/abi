@@ -7,6 +7,8 @@ export type AccountSettingsNavItem = {
   icon: LucideIcon;
   /** When false, keep the route but hide the item from account nav. */
   enabled?: boolean;
+  /** Listed only when the platform offers this feature (the probe of its API). */
+  feature?: 'notifications';
 };
 
 export const accountSettingsNav: AccountSettingsNavItem[] = [
@@ -15,9 +17,15 @@ export const accountSettingsNav: AccountSettingsNavItem[] = [
   // Deactivated (not implemented yet):
   { href: '/account/api-keys', label: 'API Keys', icon: Key, enabled: false },
   { href: '/account/security', label: 'Security', icon: Shield, enabled: false },
-  { href: '/account/notifications', label: 'Notifications', icon: Bell, enabled: false },
+  { href: '/account/notifications', label: 'Notifications', icon: Bell, feature: 'notifications' },
 ];
 
-export const accountSettingsNavVisible = accountSettingsNav.filter(
-  (item) => item.enabled !== false
-);
+/** The items listed, given the features the platform offers. */
+export function accountSettingsNavFor({ notifications = false }: { notifications?: boolean } = {}): AccountSettingsNavItem[] {
+  return accountSettingsNav.filter(
+    (item) => item.enabled !== false && (item.feature !== 'notifications' || notifications)
+  );
+}
+
+/** The items listed before any feature is known. */
+export const accountSettingsNavVisible = accountSettingsNavFor();

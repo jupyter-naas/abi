@@ -50,6 +50,10 @@ REVIEWED = {
         2,
         "body pulls and their cancel: a sequence number or a flag",
     ),
+    "naas-abi-sdk/naas_abi_sdk/app_frames.py": (
+        2,
+        "WebSocket frame pulls and their cancel: a sequence number and two flags",
+    ),
     "naas-abi-core/naas_abi_core/engine/nats_overflow.py": (
         1,
         "overflow fetch: transfer read/start/close requests, a few bytes each",

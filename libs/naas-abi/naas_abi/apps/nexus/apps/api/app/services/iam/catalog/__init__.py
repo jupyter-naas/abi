@@ -76,7 +76,9 @@ SERVICE = "nexus"
 #     "Organization view"; its admins their roles attached at it).
 # 22: chat models (``model``, ``UseModel``): no role's, granted by the level policies
 #     that chat and bounded by each workspace's offer (``OfferModels``).
-VERSION = 22
+# 23: dataset writes from a workspace (``dataset_table``: ``CreateDatasetTable``,
+#     ``WriteDatasetTable``, ``DropDatasetTable``), admin: its owners and admins.
+VERSION = 23
 
 _MODULES = (
     organizations,

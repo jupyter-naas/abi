@@ -54,6 +54,40 @@ def document_host(broker, tmp_path):  # noqa: F811 - imported pytest fixture
 @BROKER_8_MIB
 class TestDocumentNATS(DocumentSecondaryAdapterContract):
     @pytest.fixture
+    def outbox(self, document_host, tmp_path):
+        """The outbox behind the primary: another adapter on its file."""
+        backend = DocumentSecondaryAdapterSQLite(str(tmp_path / "documents.sqlite"))
+        try:
+            yield backend
+        finally:
+            backend.close()
+
+    def test_a_failed_batch_names_its_operation_once(self, adapter):
+        from naas_abi_core.services.document.DocumentPort import (
+            Put,
+            VersionConflict,
+        )
+
+        adapter.ensure_collection(
+            "module", CollectionSpec(name="tasks", partition_key="project")
+        )
+        adapter.ensure_collection("module", CollectionSpec(name="records"))
+        operations = [Put("tasks", "t1", {"project": "a"})]
+        with pytest.raises(ValueError) as invalid:
+            adapter.batch("module", "a", [*operations, Put("records", "r", {})], [])
+        with pytest.raises(VersionConflict) as conflict:
+            adapter.batch(
+                "module",
+                "a",
+                [*operations, Put("tasks", "t2", {"project": "a"}, 3)],
+                [],
+            )
+        for raised in (invalid.value, conflict.value):
+            assert raised.index == 1  # type: ignore[attr-defined]
+            assert str(raised).startswith("Batch operation 1: ")
+            assert str(raised).count("Batch operation") == 1
+
+    @pytest.fixture
     def peer(self, document_host):
         client = DocumentSecondaryAdapterNATSClient(
             document_host, TEST_TOKENS.source("peer")

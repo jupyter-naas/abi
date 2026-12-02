@@ -3,7 +3,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { OfficeCoverFit } from './office-cover-thumb';
 import { DOCUMENTS_KIND, OFFICE_KINDS, SHEETS_KIND, SLIDES_KIND, type OfficeKind } from './office-kinds';
-import { OfficeIndexCard, OfficeIndexGallery, OfficeTemplateStrip } from './office-index-gallery';
+import { OfficeIndexCard, OfficeIndexGallery, OfficeTemplateCards, OfficeTemplateStrip } from './office-index-gallery';
 
 vi.mock('next/link', () => ({
   default: ({ children, ...props }: Record<string, unknown> & { children?: unknown }) =>
@@ -236,5 +236,37 @@ describe('OfficeTemplateStrip (slides)', () => {
     expect(html).not.toContain('>abi/');
     expect(html).not.toContain('/api/slides/projects');
     expect(html.indexOf('Blank')).toBeLessThan(html.indexOf('House style'));
+  });
+});
+
+describe('OfficeTemplateCards (the Templates tab)', () => {
+  const template = (id: string, name: string) => ({
+    id,
+    name,
+    description: '',
+    preview_bg: '#fff',
+    preview_panel: '#fff',
+    preview_accent: '#000',
+    preview_ink: '#000',
+    sections: [],
+    assets: [],
+  });
+  const render = (search?: string) =>
+    renderToStaticMarkup(
+      createElement(OfficeTemplateCards, {
+        kind: DOCUMENTS_KIND,
+        templates: [template('acme/house-style-v1', 'House style'), template('acme/industry-v2', 'Industry')],
+        onSelect: () => {},
+        className: 'grid',
+        search,
+      }),
+    );
+
+  it('lists every template, and only those whose name holds the search', () => {
+    expect(render()).toContain('House style');
+    expect(render()).toContain('Industry');
+    const html = render('indus');
+    expect(html).toContain('Industry');
+    expect(html).not.toContain('House style');
   });
 });
