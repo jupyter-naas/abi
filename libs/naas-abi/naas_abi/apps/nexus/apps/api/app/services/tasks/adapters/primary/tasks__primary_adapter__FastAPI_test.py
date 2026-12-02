@@ -338,3 +338,33 @@ def test_created_tasks_carry_the_route_workspace(client_for):
         f"/api/tasks/{task['id']}?workspace_id={WS}", json={"title": "Still mine"}
     )
     assert patched.json()["workspace_id"] == WS
+
+
+def test_task_changes_are_the_workspaces_activity(client_for, workspace_activity):
+    client = client_for("admin")
+    task = client.post(f"/api/tasks?workspace_id={WS}", json={"title": "Write spec"}).json()
+    client.patch(f"/api/tasks/{task['id']}?workspace_id={WS}", json={"stage": "review"})
+    client.post(f"/api/tasks/{task['id']}/archive?workspace_id={WS}")
+    client.delete(f"/api/tasks/{task['id']}?workspace_id={WS}")
+    client_for("viewer").post(f"/api/tasks?workspace_id={WS}", json={"title": "T"})  # refused
+
+    assert [
+        (e.workspace_id, e.action, e.resource_type, e.resource_id, e.summary)
+        for e in workspace_activity.entries
+    ] == [
+        (WS, "created", "task", task["id"], "Write spec"),
+        # The edit and the archive, a moment apart: one change, the latest summary.
+        (WS, "updated", "task", task["id"], "Archived Write spec"),
+        (WS, "deleted", "task", task["id"], ""),
+    ]
+
+
+def test_a_comment_is_a_change_of_its_task(client_for, workspace_activity):
+    client = client_for("admin")
+    task = client.post(f"/api/tasks?workspace_id={WS}", json={"title": "Write spec"}).json()
+    client.post(f"/api/tasks/{task['id']}/comments?workspace_id={WS}", json={"body": "Ok"})
+
+    assert [(e.action, e.summary) for e in workspace_activity.entries] == [
+        ("created", "Write spec"),
+        ("updated", "Commented"),
+    ]

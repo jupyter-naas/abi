@@ -51,6 +51,11 @@ from naas_abi.apps.nexus.apps.api.app.services.iam.office_guards import (
     project_guard,
     readable_projects,
 )
+from naas_abi.apps.nexus.apps.api.app.services.workspace_activity.recorder import (
+    record_activity,
+    recorded,
+    settings_summary,
+)
 from naas_abi_core.services.coding_environment.adapters.secondary.CoderAdapter import (
     _sanitize_coder_username,
 )
@@ -1569,6 +1574,7 @@ async def create_project(
     except Exception:
         logger.exception("sheets runtime ensure failed for %s", slug)
 
+    await record_activity(body.workspace_id, "created", _KIND, slug, body.title)
     return project
 
 
@@ -1690,7 +1696,14 @@ async def update_project(
         )
 
     try:
-        return await run_in_threadpool(_update)
+        return await recorded(
+            await run_in_threadpool(_update),
+            body.workspace_id,
+            "updated",
+            _KIND,
+            slug,
+            settings_summary(title=body.title, archived=body.archived),
+        )
     except RepoNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except SourceControlError as exc:
@@ -1988,7 +2001,9 @@ async def put_deck(
         )
 
     try:
-        return await run_in_threadpool(_put)
+        return await recorded(
+            await run_in_threadpool(_put), body.workspace_id, "updated", _KIND, slug, "Edited"
+        )
     except RepoNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except SourceControlError as exc:
@@ -2157,7 +2172,14 @@ async def apply_template(
         )
 
     try:
-        return await run_in_threadpool(_apply)
+        return await recorded(
+            await run_in_threadpool(_apply),
+            body.workspace_id,
+            "updated",
+            _KIND,
+            slug,
+            f"Applied the {body.template_id} template",
+        )
     except RepoNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except SourceControlError as exc:
@@ -3080,7 +3102,9 @@ async def _run_workbook_tab_mutation(
         )
 
     try:
-        return await run_in_threadpool(_run)
+        return await recorded(
+            await run_in_threadpool(_run), workspace_id, "updated", _KIND, slug, "Edited its sheets"
+        )
     except HTTPException:
         raise
     except RepoNotFoundError as exc:

@@ -1310,3 +1310,39 @@ def test_versions_from_commits_tracks_running_total_per_commit() -> None:
         "5": "0.2.0",
         "6": "0.2.1",
     }
+
+
+def test_a_decks_changes_are_the_workspaces_activity(monkeypatch, workspace_activity) -> None:
+    client = _slides_client(monkeypatch, SourceControlService(InMemoryAdapter()))
+    created = client.post(
+        "/slides/projects",
+        json={
+            "workspace_id": "ws-test",
+            "title": "Board deck",
+            "slug": "board-deck",
+            "template_id": "minimal-light-v1",
+        },
+    )
+    assert created.status_code == 200, created.text
+    inserted = client.post(
+        "/slides/projects/board-deck/slides/insert",
+        json={"workspace_id": "ws-test", "after_index": 0, "layout": "content", "title": "Risks"},
+    )
+    assert inserted.status_code == 200, inserted.text
+    assert workspace_activity.entries[-1].summary == "Edited its slides"
+    archived = client.patch(
+        "/slides/projects/board-deck", json={"workspace_id": "ws-test", "archived": True}
+    )
+    assert archived.status_code == 200, archived.text
+    missing = client.patch(
+        "/slides/projects/no-such-deck", json={"workspace_id": "ws-test", "title": "Nope"}
+    )
+    assert missing.status_code == 404
+
+    assert [
+        (e.workspace_id, e.action, e.resource_type, e.resource_id, e.summary)
+        for e in workspace_activity.entries
+    ] == [
+        ("ws-test", "created", "slides", "board-deck", "Board deck"),
+        ("ws-test", "updated", "slides", "board-deck", "Archived"),
+    ]

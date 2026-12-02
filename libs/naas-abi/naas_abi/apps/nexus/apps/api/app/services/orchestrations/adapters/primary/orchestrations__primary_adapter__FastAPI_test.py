@@ -277,6 +277,54 @@ def test_a_platform_admin_alone_pauses_a_schedule_from_a_workspace(world, monkey
     assert _listed(member)["acme.jobs/nightly"]["paused"] is True
 
 
+def test_runs_and_pauses_are_the_activity_of_who_sees_the_orchestration(
+    world, monkeypatch, workspace_activity
+) -> None:
+    import asyncio
+
+    from naas_abi.apps.nexus.apps.api.app.services.orchestrations.adapters.primary import (
+        orchestrations__primary_adapter__FastAPI as routes,
+    )
+    from naas_abi.apps.nexus.apps.api.app.services.sysadmin.adapters.secondary.in_memory_jobs import (  # noqa: E501
+        InMemoryJobPauses,
+    )
+    from naas_abi.apps.nexus.apps.api.app.services.workspace_activity.adapters.secondary.iam_read_access import (  # noqa: E501
+        IamReadAccess,
+    )
+
+    world.service._jobs._pauses = InMemoryJobPauses()
+    world.iam.allow_scope("member", NIGHTLY, world.scope)
+
+    async def is_platform_admin(user_id: str) -> bool:
+        return user_id == "member"
+
+    monkeypatch.setattr(routes, "is_platform_admin", is_platform_admin)
+    monkeypatch.setattr(routes, "get_orchestrations_service", lambda: world.service)
+    member = world.client("member")
+    assert member.post(f"{WS}/acme.jobs/nightly/trigger", json={}).status_code == 202
+    assert member.post(f"{WS}/acme.jobs/nightly/pause", json={"paused": True}).status_code == 200
+    assert member.post(f"{WS}/acme.jobs/nightly/pause", json={"paused": False}).status_code == 200
+    assert world.client("other").post(f"{WS}/acme.jobs/nightly/trigger").status_code == 403
+
+    assert [
+        (e.workspace_id, e.action, e.resource_type, e.resource_id, e.summary)
+        for e in workspace_activity.entries
+    ] == [
+        ("ws-1", "run", "orchestration", "acme.jobs/nightly", "Started a run"),
+        ("ws-1", "paused", "orchestration", "acme.jobs/nightly", "Paused its schedules"),
+        ("ws-1", "resumed", "orchestration", "acme.jobs/nightly", "Resumed its schedules"),
+    ]
+    # Read by who sees the orchestration in the workspace, as its page lists it.
+    ids = {"acme.jobs/nightly", "acme.jobs/unknown"}
+
+    def readable(user: str) -> set[str]:
+        caller = User.model_construct(id=user, email=f"{user}@example.com", name=user)
+        return asyncio.run(IamReadAccess().readable(caller, "ws-1", "orchestration", ids))
+
+    assert readable("member") == {"acme.jobs/nightly"}
+    assert readable("other") == set()
+
+
 def _started_from(world: World, run_id: str, workspace: str, user: str = "other") -> None:
     """Record ``run_id`` (a run of the fixtures) as ``user``'s start from ``workspace``."""
     run = next(r for r in world.runs.runs if r.run_id == run_id)
