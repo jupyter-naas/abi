@@ -16,8 +16,12 @@ not exist:
 
 The service decides who sees and acts on a session (``agent_session:*``, checked
 inside it as ``api`` for the signed-in user): a session it does not show the
-caller is a 404 (``SessionNotFoundError``), one the caller sees but may not act
-on a 403. A session is personal: only its owner acts; a platform admin reads.
+caller is a 404 (``SessionNotFoundError``), and so is one it does not let the
+caller read (the list leaves it out too); one the caller reads but may not act
+on is a 403. A session is personal: only its owner acts; a platform admin reads.
+The feature comes before the checks of the body's values: with the feature off,
+every route is a 404 (only FastAPI's own 422 for a body of the wrong shape comes
+first).
 A start runs in the container of the workspace it names (never the request's
 other values), so the session is placed there and its ``workspace_id`` is that
 workspace. In a view (``view_as``), the person's sessions are private: the list
@@ -35,7 +39,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import replace
-from typing import Any, Literal, TypeVar
+from typing import Annotated, Any, Literal, TypeVar
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response
 from fastapi.concurrency import run_in_threadpool
@@ -62,6 +66,7 @@ from naas_abi_core.services.agent_session.AgentSessionPorts import (
     SessionState,
 )
 from naas_abi_core.services.agent_session.AgentSessionService import AgentSessionService
+from naas_abi_core.services.iam.IAMPorts import PermissionDeniedError
 from pydantic import BaseModel, ConfigDict, Field
 
 FEATURE = "agent_session"
@@ -128,7 +133,13 @@ async def _session(service: AgentSessionService, user: User, session_id: str) ->
     """The session, if the caller sees it and may use the feature in its workspace."""
     if viewing():
         raise _not_found()  # the person's sessions are private to them
-    session = await _call(service.get, session_id)
+    try:
+        session = await _call(service.get, session_id)
+    except PermissionDeniedError as exc:
+        # A session the caller may not read is one it does not see (a level that
+        # caps ``service:agent_session`` leaves it out of the list too): a 404,
+        # whatever the feature. A write the caller may not do stays a 403.
+        raise _not_found() from exc
     await _require_feature(user, session.workspace_id)
     return session
 
@@ -169,10 +180,11 @@ class TextBlock(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     type: Literal["text"] = "text"
-    text: str
+    text: str = Field(min_length=1)
 
 
-Content = str | list[TextBlock]
+# A prompt says something: an empty text, or no block, is a 422.
+Content = Annotated[str, Field(min_length=1)] | Annotated[list[TextBlock], Field(min_length=1)]
 
 
 def _content(content: Content) -> str | list[dict[str, Any]]:
@@ -297,11 +309,11 @@ async def answer_request(
     service: AgentSessionService = Depends(_service),
 ) -> Response:
     """Answer an open permission (``option_id``) or question (``action``)."""
+    await _session(service, user, session_id)  # first: with the feature off, a 404
     if (body.option_id is None) == (body.action is None):
         raise HTTPException(status_code=422, detail="Give option_id or action, not both")
     if body.content is not None and body.action != "accept":
         raise HTTPException(status_code=422, detail="Only an accept has content")
-    await _session(service, user, session_id)
     answer = Answer(option_id=body.option_id, action=body.action, content=body.content)
     await _call(service.answer, session_id, request_id, answer)
     return Response(status_code=204)

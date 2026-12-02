@@ -269,6 +269,16 @@ def _routes(sid: str, request_id: str = "r-1") -> list[tuple[str, str, dict | No
     ]
 
 
+def _bodies_checked_later(sid: str) -> list[tuple[str, str, dict | None]]:
+    """Bodies of the right shape that a route refuses (422) once the feature is
+    known: with the feature off, a 404 comes first."""
+    return [
+        ("POST", f"{PREFIX}/{sid}/answers/r-1", {}),
+        ("POST", f"{PREFIX}/{sid}/answers/r-1", {"option_id": "allow", "action": "accept"}),
+        ("POST", f"{PREFIX}/{sid}/answers/r-1", {"action": "decline", "content": {"a": 1}}),
+    ]
+
+
 def _send(client: TestClient, user: str, method: str, url: str, body: dict | None):
     return client.request(method, url, json=body, headers={"X-Test-User": user})
 
@@ -284,7 +294,7 @@ def test_every_route_is_a_404_when_the_feature_is_not_offered(world, monkeypatch
     client = TestClient(build_app(nexus, service))
     sid = _started(client)  # a session of the time the feature was offered
     monkeypatch.setattr(live_settings(), "feature_flags", flags(offered=False))
-    for method, url, body in _routes(sid):
+    for method, url, body in _routes(sid) + _bodies_checked_later(sid):
         answer = _send(client, "alice", method, url, body)
         assert answer.status_code == 404, (method, url, answer.text)
         assert answer.json() == {"detail": "Not found"}
@@ -294,9 +304,29 @@ def test_every_route_is_a_404_for_a_level_that_does_not_use_the_feature(world):
     nexus, service, _ = world
     client = TestClient(build_app(nexus, service))
     sid = _started(client, "alice")
-    for method, url, body in _routes(sid):
+    for method, url, body in _routes(sid) + _bodies_checked_later(sid):
         answer = _send(client, WITHOUT_FEATURE, method, url, body)
         assert answer.status_code == 404, (method, url, answer.text)
+
+
+def test_a_session_the_caller_may_not_read_is_a_404(world, monkeypatch):
+    # The caller sees the session (it may do other things on it), but may not read
+    # it: a 404, as with the feature off, not a 403 that comes before the feature.
+    nexus, service, _ = world
+    client = TestClient(build_app(nexus, service))
+    sid = _started(client, "alice")
+    nexus.deny(
+        "alice",
+        ["agent_session:GetSession"],
+        ["${scope}/agent_session:session/*"],
+        nexus.workspace("org-1", "ws-1"),
+    )
+    for offered in (True, False):
+        monkeypatch.setattr(live_settings(), "feature_flags", flags(offered=offered))
+        for method, url, body in _routes(sid)[2:]:
+            answer = _send(client, "alice", method, url, body)
+            assert answer.status_code == 404, (offered, method, url, answer.text)
+            assert answer.json() == {"detail": "Not found"}
 
 
 def test_every_route_is_a_404_when_the_service_is_not_configured(world):
@@ -371,6 +401,11 @@ def test_invalid_input_is_a_422(world):
         ("GET", f"{PREFIX}?workspace_id=ws-1&cursor=not-a-cursor", None),
         ("POST", f"{PREFIX}/{sid}/prompt", {"content": [{"type": "image", "data": "x"}]}),
         ("POST", f"{PREFIX}/{sid}/prompt", {}),
+        ("POST", f"{PREFIX}/{sid}/prompt", {"content": ""}),
+        ("POST", f"{PREFIX}/{sid}/prompt", {"content": []}),
+        ("POST", f"{PREFIX}/{sid}/prompt", {"content": [{"type": "text", "text": ""}]}),
+        ("POST", PREFIX, {"workspace_id": "ws-1", "profile_id": "fake", "prompt": ""}),
+        ("POST", PREFIX, {"workspace_id": "ws-1", "profile_id": "fake", "prompt": []}),
         ("POST", f"{PREFIX}/{sid}/answers/r-1", {}),
         ("POST", f"{PREFIX}/{sid}/answers/r-1", {"option_id": "allow", "action": "accept"}),
         ("POST", f"{PREFIX}/{sid}/answers/r-1", {"action": "decline", "content": {"a": 1}}),

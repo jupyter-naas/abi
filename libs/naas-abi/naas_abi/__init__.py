@@ -210,6 +210,8 @@ FeatureKey = Literal[
     # Workspace tasks (weekly iterations, board view). Owners and admins by default.
     "tasks",
     "orchestrations",
+    # Agent sessions (/api/agent-sessions). Opt-in: not in _ALL_FEATURES.
+    "agent_session",
 ]
 
 # Default catalog (excludes opt-in features like "code").
