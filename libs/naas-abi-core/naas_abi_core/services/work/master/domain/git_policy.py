@@ -211,11 +211,30 @@ def with_options(argv: Sequence[str], *options: str) -> tuple[str, ...]:
     return (*argv[:slot], *options, *argv[slot:end], *options, *argv[end:])
 
 
+# What a read gets, by subcommand: a diff never goes through a program the repository configures, a log never checks a
+# signature (`log.showSignature` runs `gpg.program`), and no read looks into a submodule (its own configuration may
+# name filters).
+NO_DIFF_PROGRAM = ("--no-ext-diff", "--no-textconv")
+NO_SIGNATURE = ("--no-show-signature",)
+NO_SUBMODULES = ("--ignore-submodules=all",)
+SIGNED = {"log", "show", "reflog"}
+WITH_SUBMODULES = {"status", "diff", "log", "show"}
+# What a read runs with as `git -c`, before its subcommand: a merge's diff, when asked for, is never redone with the
+# merge driver the repository configures (`log.diffMerges=remerge`).
+READ_CONFIG = ("log.diffMerges=separate",)
+
+
 def read_argv(argv: Sequence[str]) -> tuple[str, ...]:
-    """The argv a read runs with: a diff never goes through a program the repository configures."""
-    if argv and argv[0] in DIFFS:
-        return with_options(argv, "--no-ext-diff", "--no-textconv")
-    return tuple(argv)
+    """The argv a read runs with: `NO_DIFF_PROGRAM` for a diff, `NO_SIGNATURE` for a log, `NO_SUBMODULES` for a read
+    that would look into submodules. Its config is `READ_CONFIG`."""
+    if not argv:
+        return tuple(argv)
+    options = (
+        *(NO_DIFF_PROGRAM if argv[0] in DIFFS else ()),
+        *(NO_SIGNATURE if argv[0] in SIGNED else ()),
+        *(NO_SUBMODULES if argv[0] in WITH_SUBMODULES else ()),
+    )
+    return with_options(argv, *options) if options else tuple(argv)
 
 
 # A URL's credentials, found by a scan rather than a pattern: it runs in linear time, whatever git printed. For each

@@ -429,7 +429,12 @@ class MasterAgent:
             return
         settings = await self._settings.get()
         project = await self._where(settings)
-        resume = None if fresh else _resumable(current, settings)
+        # A conversation is picked up again only by the admin it runs for: another admin's writes never run as theirs.
+        resume = (
+            None
+            if fresh or not _runs_for(current, by)
+            else _resumable(current, settings)
+        )
         launch = MasterLaunch(
             self._new_id(),
             project.id,
@@ -459,6 +464,7 @@ class MasterAgent:
             reason=reason,
             started_at=datetime.fromtimestamp(self._clock(), UTC),
             resume=launch.resume is not None,
+            by=by,
         )
         await self._save(session)
         runtime.starting, runtime.launching, runtime.error = True, True, None
@@ -499,6 +505,7 @@ class MasterAgent:
             coordinator=coordinator,
             request_id=session.request_id,
             reason=session.reason,
+            by=session.by,
         )
         self._runtime(key).launching = True
         await self._launch(key, launch, None)
@@ -816,6 +823,13 @@ def _resumable(session: MasterSession | None, settings: MasterSettings) -> str |
     ):
         return None
     return session.session_id
+
+
+def _runs_for(session: MasterSession | None, by: Actor | None) -> bool:
+    """Whether the Master's session runs for `by`: the same principal, or no one named either time."""
+    if session is None:
+        return True
+    return (session.by.id if session.by else None) == (by.id if by else None)
 
 
 def _stop_error(error: Exception) -> str:

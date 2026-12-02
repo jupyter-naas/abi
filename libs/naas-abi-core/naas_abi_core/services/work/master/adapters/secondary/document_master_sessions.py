@@ -1,6 +1,6 @@
 """The Masters of one organisation, in the work service's documents: `master_sessions/<key>` (`owner:o1`, `project:3`,
 `workspace:w1`, `organisation:o1`), one per key, in the key's partition (the owner's Master: its organisation's). Each
-holds an indexed copy of its `organisation`: a read finds only the Masters of the adapter's organisation. Only the
+holds an indexed copy of its `organisation`, and the admin it runs for (`by`, from shape 2): a read finds only the Masters of the adapter's organisation. Only the
 organisation's `MasterAgent` writes them, under each Master's lock, so a save replaces the document as it is."""
 
 from __future__ import annotations
@@ -8,6 +8,7 @@ from __future__ import annotations
 from typing import Any
 
 from naas_abi_core.services.document.DocumentPort import FieldSpec, Value
+from naas_abi_core.services.work.actor import Actor, actor_json
 from naas_abi_core.services.work.master.domain.models import (
     MasterEnd,
     MasterKey,
@@ -30,6 +31,8 @@ SESSIONS = Collection(
         FieldSpec(name="organisation", type="string", indexed=True),
         FieldSpec(name="started_at", type="datetime"),
     ),
+    schema=2,
+    upcasts={1: lambda data: {**data, "by": None}},  # shape 2: the admin it runs for
 )
 
 
@@ -64,6 +67,7 @@ def _data(organisation_id: str, session: MasterSession) -> dict[str, Value]:
         "ended": session.ended.value if session.ended is not None else None,
         "outcome": session.outcome,
         "resume": session.resume,
+        "by": actor_json(session.by),
     }
 
 
@@ -87,6 +91,7 @@ def _session(stored: Stored) -> MasterSession:
         ended=MasterEnd(data["ended"]) if data.get("ended") else None,
         outcome=data.get("outcome"),
         resume=bool(data.get("resume")),
+        by=Actor(data["by"]["id"], data["by"]["name"]) if data.get("by") else None,
     )
 
 

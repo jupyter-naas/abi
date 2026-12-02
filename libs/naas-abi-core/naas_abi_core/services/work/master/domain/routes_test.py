@@ -68,3 +68,19 @@ def test_a_live_stream_never_ends_so_it_is_refused():
 def test_only_http_methods_the_api_uses():
     with pytest.raises(InvalidRequest, match="GET, POST"):
         check_route("TRACE", "/api/work/board")
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/api/users#",
+        "/api/work/master#x",
+        "/api/work/master%23",
+        "/api/work/tasks/44#notes",
+        "/api/work/board?x=1#y",
+    ],
+)
+def test_a_path_with_a_fragment_is_refused(path):
+    """A client drops what follows `#`: `/api/users#` would call `/api/users`, which the Master never reaches."""
+    with pytest.raises(InvalidRequest, match="holds a `#`"):
+        check_route("GET", path)

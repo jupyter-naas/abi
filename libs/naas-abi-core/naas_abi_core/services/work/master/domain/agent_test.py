@@ -169,6 +169,51 @@ async def test_a_master_runs_for_the_admin_who_starts_it(parts):
     assert parts.launcher.launches == [replace(FRESH, by=ADA)]
 
 
+async def test_only_the_admin_a_conversation_runs_for_picks_it_up_again():
+    """Another admin's Start starts a fresh conversation: their writes never run as the first admin's."""
+    bea = Actor("user:bea", "Bea")
+    before = replace(LIVE, live=False, session_id="session-3", by=ADA)
+
+    parts = Parts(SETTINGS, before)
+    await parts.agent().start(by=bea)
+    parts_ada = Parts(SETTINGS, before)
+    await parts_ada.agent().start(by=ADA)
+
+    for p in (parts, parts_ada):
+        while not p.launcher.launches:
+            await asyncio.sleep(0)
+    assert (parts.launcher.launches[0].resume, parts.launcher.launches[0].by) == (
+        None,
+        bea,
+    )
+    assert (
+        parts_ada.launcher.launches[0].resume,
+        parts_ada.launcher.launches[0].by,
+    ) == ("session-3", ADA)
+
+
+async def test_after_a_restart_a_start_cut_is_asked_again_for_the_admin_it_runs_for():
+    parts = Parts()
+    held(parts)
+    before = parts.agent()
+    await before.start(by=ADA)
+    while not parts.launcher.launches:
+        await asyncio.sleep(0)
+    await before.close()
+
+    agent = parts.agent()
+    await agent.adopt()
+    parts.launcher.answer.set()
+    await agent.settled()
+
+    assert [(launch.run_id, launch.by) for launch in parts.launcher.launches] == [
+        ("r1", ADA),
+        ("r1", ADA),
+    ]
+    assert (await parts.sessions.get(OWNER)).by == ADA
+    await agent.close()
+
+
 async def test_starting_resumes_the_last_conversation():
     parts = Parts(SETTINGS, replace(LIVE, live=False, session_id="session-3"))
     agent = parts.agent()
@@ -733,7 +778,7 @@ async def test_a_coordinator_s_master_starts_fresh_for_its_request_with_its_reas
             by=ADA,
         )
     ]
-    assert await parts.sessions.get(ACME.key) == FOR_ACME
+    assert await parts.sessions.get(ACME.key) == replace(FOR_ACME, by=ADA)
     state = await agent.coordinator(ACME.key)
     assert (state.live, state.starting, state.session_id, state.started_at) == (
         True,
@@ -741,7 +786,7 @@ async def test_a_coordinator_s_master_starts_fresh_for_its_request_with_its_reas
         "session-5",
         STARTED,
     )
-    assert agent.sessions() == {"session-5": FOR_ACME}
+    assert agent.sessions() == {"session-5": replace(FOR_ACME, by=ADA)}
     assert agent.owner_session() is None  # the owner's Master's session alone
     assert heard(parts) == [(MasterLife.STARTING, None), (MasterLife.STARTED, None)]
     assert parts.session_changes == 1

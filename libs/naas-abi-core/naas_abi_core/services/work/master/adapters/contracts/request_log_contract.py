@@ -81,6 +81,21 @@ class RequestLogContract:
         read = await requests.get(request.id)
         assert read == done and read.version == saved.version
 
+    async def test_the_hold_of_the_process_that_runs_it_is_kept(self, requests):
+        request = await requests.add(asked())
+        held = await requests.save(
+            replace(
+                request.decided(RequestState.APPROVED, None, T0),
+                running_until=T0 + timedelta(minutes=2),
+            )
+        )
+
+        assert (await requests.get(request.id)).running_until == T0 + timedelta(
+            minutes=2
+        )
+        await requests.save(held.finished(Outcome(status=204), T0))
+        assert (await requests.get(request.id)).running_until is None
+
     async def test_a_save_on_an_old_version_is_refused(self, requests):
         request = await requests.add(asked())
         await requests.save(request.decided(RequestState.APPROVED, None, T0))

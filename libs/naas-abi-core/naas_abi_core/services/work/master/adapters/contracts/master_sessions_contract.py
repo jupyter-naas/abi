@@ -3,6 +3,7 @@
 from dataclasses import replace
 from datetime import UTC, datetime
 
+from naas_abi_core.services.work.actor import Actor
 from naas_abi_core.services.work.master.domain.models import (
     MasterEnd,
     MasterKey,
@@ -82,6 +83,20 @@ class MasterSessionsContract:
             "r9",
             True,
         )
+
+    async def test_the_admin_it_runs_for_is_kept(self, sessions):
+        await sessions.save(
+            MasterSession(
+                OWNER,
+                3,
+                "claude",
+                run_id="r9",
+                launching=True,
+                by=Actor("user:ada", "Ada"),
+            )
+        )
+
+        assert (await sessions.get(OWNER)).by == Actor("user:ada", "Ada")
 
     async def test_a_coordinator_s_master_is_kept_whole_with_its_request_and_reason(
         self, sessions

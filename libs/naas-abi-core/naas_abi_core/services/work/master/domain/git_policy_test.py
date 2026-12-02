@@ -146,20 +146,43 @@ def test_an_empty_command_or_a_nul_is_refused():
 
 
 NO_DIFF_PROGRAM = ("--no-ext-diff", "--no-textconv")
+NO_SUBMODULES = "--ignore-submodules=all"
+NO_SIGNATURE = "--no-show-signature"
+DIFF = (*NO_DIFF_PROGRAM, NO_SUBMODULES)
+LOG = (*NO_DIFF_PROGRAM, NO_SIGNATURE, NO_SUBMODULES)
 
 
 def test_reads_that_show_diffs_never_run_a_diff_program():
-    assert read_argv(["diff", "--stat"]) == ("diff", *NO_DIFF_PROGRAM, "--stat")
-    assert read_argv(["log", "-p"]) == ("log", *NO_DIFF_PROGRAM, "-p")
-    assert read_argv(["status"]) == ("status",)
+    assert read_argv(["diff", "--stat"]) == ("diff", *DIFF, "--stat")
+    assert read_argv(["log", "-p"]) == ("log", *LOG, "-p")
+    assert read_argv(["status"]) == (
+        "status",
+        NO_SUBMODULES,
+        NO_SUBMODULES,
+    )  # first and last: see below
+
+
+def test_reads_ignore_submodules_and_never_check_a_signature():
+    """The policy refuses what would undo these (`--no-ignore-submodules`, `--submodule=diff`, `--show-signature`):
+    a read gets them, so that the repository's configuration (`log.showSignature`, a submodule's filters) runs
+    nothing."""
+    assert read_argv(["show", "HEAD"]) == ("show", *LOG, "HEAD")
+    assert read_argv(["status", "--short"]) == (
+        "status",
+        NO_SUBMODULES,
+        "--short",
+        NO_SUBMODULES,
+    )
+    assert read_argv(["rev-parse", "HEAD"]) == ("rev-parse", "HEAD")
+    assert read_argv(["merge-base", "a", "b"]) == ("merge-base", "a", "b")
 
 
 def test_added_options_go_right_after_the_subcommand_where_nothing_takes_them():
     # The revision parser refuses an option after a path: they come first only.
-    assert read_argv(["log", "-p", "a.txt"]) == ("log", *NO_DIFF_PROGRAM, "-p", "a.txt")
+    assert read_argv(["log", "-p", "a.txt"]) == ("log", *LOG, "-p", "a.txt")
     assert read_argv(["diff", "HEAD~1", "HEAD", "--src-prefix"]) == (
         "diff",
-        *NO_DIFF_PROGRAM,
+        *DIFF,
         "HEAD~1",
         "HEAD",
         "--src-prefix",
@@ -190,12 +213,23 @@ def test_a_reflog_is_a_log_and_its_options_go_after_show():
         "reflog",
         "show",
         *NO_DIFF_PROGRAM,
+        NO_SIGNATURE,
         "-p",
         "-1",
     )
-    assert read_argv(["reflog", "-p"]) == ("reflog", *NO_DIFF_PROGRAM, "-p")
-    assert read_argv(["reflog"]) == ("reflog", *NO_DIFF_PROGRAM)
-    assert read_argv(["reflog", "show"]) == ("reflog", "show", *NO_DIFF_PROGRAM)
+    assert read_argv(["reflog", "-p"]) == (
+        "reflog",
+        *NO_DIFF_PROGRAM,
+        NO_SIGNATURE,
+        "-p",
+    )
+    assert read_argv(["reflog"]) == ("reflog", *NO_DIFF_PROGRAM, NO_SIGNATURE)
+    assert read_argv(["reflog", "show"]) == (
+        "reflog",
+        "show",
+        *NO_DIFF_PROGRAM,
+        NO_SIGNATURE,
+    )
     assert read_argv(["reflog", "exists", "HEAD"]) == ("reflog", "exists", "HEAD")
     # As a request keeps it: a tuple.
     ignore = "--ignore-submodules=all"

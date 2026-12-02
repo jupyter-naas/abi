@@ -19,6 +19,8 @@ from naas_abi_core.services.work.master.domain.models import (
 
 pytestmark = pytest.mark.anyio
 
+OWNER_KEY = owner_key("o1")
+
 
 class TestDocumentMasterSessions(MasterSessionsContract):
     @pytest.fixture
@@ -63,3 +65,14 @@ async def test_an_organisation_reads_and_writes_only_its_own_masters(work_store)
         await o2.save(
             MasterSession(MasterKey(MasterKind.ORGANISATION, "o1"), 3, "claude")
         )
+
+
+async def test_a_master_saved_before_shape_2_runs_for_no_one_named(work_store):
+    """Shape 1 had no `by`: it reads as None."""
+    sessions = DocumentMasterSessions(work_store, "o1")
+    await sessions.save(MASTER)
+    stored = work_store.documents.get(SESSIONS.name, "owner:o1")
+    old = {k: v for k, v in stored.data.items() if k != "by"}
+    work_store.documents.put(SESSIONS.name, "owner:o1", {**old, "_schema": 1})
+
+    assert (await sessions.get(OWNER_KEY)).by is None

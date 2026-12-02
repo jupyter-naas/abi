@@ -28,6 +28,11 @@ def check_route(method: str, path: str) -> tuple[str, str]:
         raise InvalidRequest(f"`master.api` takes {', '.join(METHODS)}, not {method}.")
     route, _, _ = path.partition("?")
     decoded = unquote(route)
+    if "#" in path or "#" in decoded:
+        # A client drops a fragment before it sends the request: `/api/users#` would reach `/api/users`.
+        raise InvalidRequest(
+            f"{path} holds a `#`: a path of the work service's API never does."
+        )
     if (
         not decoded.startswith("/api/")
         or "\\" in decoded

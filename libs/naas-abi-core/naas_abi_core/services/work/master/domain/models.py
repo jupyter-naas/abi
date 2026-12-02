@@ -16,6 +16,9 @@ from naas_abi_core.services.work.actor import Actor
 WAIT = 90.0
 # A request nobody answered goes: it never runs once expired.
 EXPIRE_AFTER = timedelta(minutes=30)
+# How long an approved request stays held by the process that runs it: the process renews it while it runs (every
+# quarter of it), and a request whose hold went past is one whose process is gone.
+RUN_LEASE = timedelta(minutes=2)
 MAX_WHY = 2_000
 MAX_BODY = 256_000  # one answer holds about 1 MB
 
@@ -187,6 +190,9 @@ class MasterSession:
     ended: MasterEnd | None = None  # how a coordinator's Master last ended
     outcome: str | None = None  # what it finished with
     resume: bool = False  # the start under way resumes `session_id`
+    # The admin it runs for, as its start named them: a start that a restart cut is asked again for them, and only
+    # they pick its conversation up again.
+    by: Actor | None = None
 
 
 class StartRefused(MasterError):
@@ -353,11 +359,13 @@ Action = ApiAction | GitAction
 @dataclass(frozen=True)
 class GitRun:
     """git in a place: `argv` after `git`, never through a shell. A read runs without a command the repository
-    configures: no clean or smudge filter, no signature check."""
+    configures: no clean or smudge filter, no signature check. `config` holds `name=value` pairs that git gets as
+    `-c name=value` before the subcommand, where they win over the repository's configuration."""
 
     argv: tuple[str, ...]
     timeout: float = 120.0
     read: bool = False
+    config: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -411,6 +419,9 @@ class MasterRequest:
     )  # a coordinator's Master: its coordinator's label
     # The run id the asking Master was started under: which of a coordinator's Masters, one after the other, asked.
     master_run: str | None = field(default=None, kw_only=True)
+    # Approved and not finished: until when the process that runs it holds it (`RUN_LEASE`). None once it finished, and
+    # for a request approved before holds were kept.
+    running_until: datetime | None = field(default=None, kw_only=True)
     # The stored version it was read at (0: never stored). Equality ignores it.
     version: int = field(default=0, compare=False, kw_only=True)
 
@@ -441,7 +452,15 @@ class MasterRequest:
         )
 
     def finished(self, outcome: Outcome, now: datetime) -> "MasterRequest":
-        return replace(self, outcome=outcome, finished_at=now)
+        return replace(self, outcome=outcome, finished_at=now, running_until=None)
+
+    def abandoned(self, now: datetime) -> bool:
+        """Approved, not finished, and no process holds it now: the process that ran it is gone."""
+        return (
+            self.state is RequestState.APPROVED
+            and self.finished_at is None
+            and (self.running_until is None or self.running_until <= now)
+        )
 
     def asked_by(self, session: MasterSession) -> bool:
         """Whether this Master asked for it. The owner's Master goes by its key: its Start picks its conversation up

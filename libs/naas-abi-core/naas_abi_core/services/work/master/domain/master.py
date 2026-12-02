@@ -10,7 +10,10 @@ One write needs no approval: the Master's instructions to a coordinator (`master
 only ever acts within its own limits. They go in its chat as the Master's.
 
 More than one process may answer: a decision is saved only on the version it was read at (`RequestLog.save`), so a
-request is approved, denied or expires once, and a wait looks at its request again every `poll` seconds."""
+request is approved, denied or expires once, and a wait looks at its request again every `poll` seconds. The process
+that approves a request runs it and holds it while it runs (`MasterRequest.running_until`, renewed every quarter of
+`lease`): a start (`adopt`) and the expiry loop stop only an approved request whose hold went past, whose process is
+gone, never one that another process still runs."""
 
 import asyncio
 import contextlib
@@ -18,13 +21,14 @@ import json
 import logging
 from collections.abc import Callable
 from dataclasses import replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from naas_abi_core.services.work.actor import Actor
 from naas_abi_core.services.work.master.domain.agent import MasterAgent
 from naas_abi_core.services.work.master.domain.fitting import encoded_size, fit_text
 from naas_abi_core.services.work.master.domain.git_policy import (
+    READ_CONFIG,
     is_read,
     read_argv,
     redact,
@@ -33,6 +37,7 @@ from naas_abi_core.services.work.master.domain.git_policy import (
 from naas_abi_core.services.work.master.domain.models import (
     MAX_BODY,
     MAX_WHY,
+    RUN_LEASE,
     WAIT,
     Action,
     ApiAction,
@@ -142,10 +147,12 @@ class Master:
         coordinators: MasterCoordinators | None = None,
         agents: MasterAgent | None = None,
         poll: float = POLL,
+        lease: timedelta = RUN_LEASE,
     ) -> None:
         """`wait` is how long a write waits for an admin's answer before handing back its id. `coordinators`: what
         `master.coordinator-*` reaches (none: it is refused). `agents`: the Masters' lives, which `finish` ends (none: it
-        is refused). `poll`: how often a wait reads its request again, for an answer another process gave."""
+        is refused). `poll`: how often a wait reads its request again, for an answer another process gave. `lease`: how long this
+        process holds a request it runs; it renews the hold every quarter of it."""
         self._sessions = sessions
         self._requests = requests
         self._api = api
@@ -156,6 +163,7 @@ class Master:
         self._coordinators = coordinators
         self._agents = agents
         self._poll = poll
+        self._lease = lease
         self._answered: dict[int, asyncio.Event] = {}
         self._closing = False
         self._listeners: list[Callable[[], None]] = []
@@ -315,7 +323,9 @@ class Master:
         place = await self._place(args)
         if is_read(argv):
             read = read_argv(argv)
-            result = await self._git.run(place, GitRun(read, read=True))
+            result = await self._git.run(
+                place, GitRun(read, read=True, config=READ_CONFIG)
+            )
             return {
                 "git": git_json(_redacted(read, result)),
                 "place": place_json(place),
@@ -421,7 +431,7 @@ class Master:
         """Runs the request, an `api` call as `by` who approves it, and records what it did and who approved it.
         Raises InvalidRequest once it was answered or expired."""
         request = await self._decide(request_id, RequestState.APPROVED, comment, by)
-        outcome = await self._run(request, by)
+        request, outcome = await self._run_held(request, by)
         request = await self._requests.save(request.finished(outcome, self._clock()))
         log.info(
             "request %s ran%s",
@@ -454,15 +464,49 @@ class Master:
                 raise InvalidRequest(
                     f"Request {request_id} is {request.state.value} already: it can't be answered again."
                 )
+            decided = request.decided(state, comment, self._clock(), by)
+            if state is RequestState.APPROVED:
+                decided = replace(decided, running_until=self._clock() + self._lease)
             try:
-                request = await self._requests.save(
-                    request.decided(state, comment, self._clock(), by)
-                )
+                request = await self._requests.save(decided)
             except RequestChanged:
                 continue  # read it again: answered or expired since
             break
         self._changed()
         return request
+
+    async def _run_held(
+        self, request: MasterRequest, by: Actor | None
+    ) -> tuple[MasterRequest, Outcome]:
+        """Runs the request and renews this process's hold on it meanwhile. Gives the request as last saved."""
+        held = [request]
+        done = asyncio.Event()
+
+        async def renew() -> None:
+            while True:
+                with contextlib.suppress(TimeoutError):
+                    await asyncio.wait_for(done.wait(), self._lease.total_seconds() / 4)
+                    return
+                try:
+                    held[0] = await self._requests.save(
+                        replace(held[0], running_until=self._clock() + self._lease)
+                    )
+                except RequestChanged:
+                    log.warning(
+                        "request %s was saved by another process as it ran: its hold is not renewed",
+                        request.id,
+                    )
+                    return
+                except Exception:
+                    log.exception("renewing the hold on request %s failed", request.id)
+
+        renewing = asyncio.create_task(renew())
+        try:
+            outcome = await self._run(request, by)
+        finally:
+            done.set()
+            await renewing
+        return held[0], outcome
 
     async def _run(self, request: MasterRequest, by: Actor | None) -> Outcome:
         action = request.action
@@ -511,13 +555,20 @@ class Master:
             event.set()
 
     async def adopt(self) -> None:
-        """As the work service starts: what went past its expiry while it was down expires, and an approved request the
-        service stopped in the middle of says so. The others stay pending, and run only once approved."""
+        """As the work service starts: what went past its expiry while it was down expires, and an approved request
+        whose process stopped in the middle of it says so. An approved request that another process still holds goes on
+        running there. The others stay pending, and run only once approved."""
         await self.expire_due()
+        await self.stop_abandoned()
+
+    async def stop_abandoned(self) -> None:
+        """An approved request that no process holds any longer (`MasterRequest.abandoned`) finishes as stopped."""
         for request in await self._requests.unfinished():
+            if not request.abandoned(self._clock()):
+                continue
             with contextlib.suppress(
                 RequestChanged
-            ):  # another process finished it since
+            ):  # another process finished it or renewed its hold since
                 await self._requests.save(
                     request.finished(Outcome(error=STOPPED), self._clock())
                 )
@@ -528,11 +579,13 @@ class Master:
             await self._expire_if_due(request)
 
     async def keep_expiring(self, every: float = EXPIRE_EVERY) -> None:
-        """Expires requests as they fall due, so open pages hear of it."""
+        """Expires requests as they fall due, and stops the approved ones whose process is gone, so open pages hear
+        of it."""
         while True:
             await asyncio.sleep(every)
             try:
                 await self.expire_due()
+                await self.stop_abandoned()
             except Exception:
                 log.exception("expiring the Master's requests failed")
 

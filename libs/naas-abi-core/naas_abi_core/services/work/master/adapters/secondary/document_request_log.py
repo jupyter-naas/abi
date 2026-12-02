@@ -7,7 +7,10 @@
 
 A save is a CAS on the version the request was read at (`RequestChanged`): an approval, a denial or an expiry is saved
 once. A save with an output writes the output first, then the request, through `WorkStore.write`: a reader never sees
-`has_output` before the output is there."""
+`has_output` before the output is there.
+
+From shape 2, a request holds `running_until`: until when the process that runs it holds it. A request of shape 1 holds
+none."""
 
 from __future__ import annotations
 
@@ -51,6 +54,8 @@ REQUESTS = Collection(
         FieldSpec(name="decided_at", type="datetime"),
         FieldSpec(name="finished_at", type="datetime"),
     ),
+    schema=2,
+    upcasts={1: lambda data: {**data, "running_until": None}},
 )
 OUTPUTS = Collection("master_request_outputs", "organisation")
 COUNTER = "master_requests"
@@ -110,6 +115,7 @@ def _data(
         "master": asked["master"] if asked else key_text(request.master),
         "master_label": asked.get("master_label") if asked else request.master_label,
         "master_run": asked.get("master_run") if asked else request.master_run,
+        "running_until": request.running_until,
     }
 
 
@@ -138,6 +144,7 @@ def _request(stored: Stored, output: str | None, omitted: bool) -> MasterRequest
         master=key_of(data["master"]),
         master_label=data.get("master_label"),
         master_run=data.get("master_run"),
+        running_until=data["running_until"],
         version=stored.version,
     )
 

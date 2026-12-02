@@ -4,6 +4,7 @@ import math
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
+import anyio
 import pytest
 
 from naas_abi_core.services.work.actor import Actor
@@ -225,7 +226,10 @@ async def test_a_read_only_git_command_runs_at_once_in_the_task_s_sandbox(
 ):
     reply = await ask(master, "git", {"argv": ["log", "--oneline"], "task": 45})
 
-    assert reply["git"]["stdout"] == "ran log --no-ext-diff --no-textconv --oneline\n"
+    assert (
+        reply["git"]["stdout"]
+        == "ran log --no-ext-diff --no-textconv --no-show-signature --ignore-submodules=all --oneline\n"
+    )
     assert reply["place"] == {
         "project_id": 2,
         "task_id": 45,
@@ -233,6 +237,7 @@ async def test_a_read_only_git_command_runs_at_once_in_the_task_s_sandbox(
     }
     [(place, run)] = parts["git"].runs
     assert place == SANDBOX_45 and run.read
+    assert run.config == ("log.diffMerges=separate",)  # a merge's diff is never redone
     assert await master.pending() == []
 
 
@@ -565,6 +570,68 @@ async def test_a_request_the_service_stopped_in_the_middle_of_says_so(parts):
     await build(parts).adopt()
 
     assert (await parts["requests"].get(request.id)).outcome.error == STOPPED
+
+
+async def test_a_start_leaves_alone_a_request_another_process_still_runs(parts, clock):
+    request = await parts["requests"].add(
+        MasterRequest(
+            0, ApiAction("DELETE", "/api/work/tasks/12"), "x", T0, master=OWNER
+        )
+    )
+    held = request.decided(RequestState.APPROVED, None, T0)
+    await parts["requests"].save(replace(held, running_until=T0 + timedelta(minutes=2)))
+    clock.now = T0 + timedelta(minutes=1)
+
+    await build(parts).adopt()
+
+    assert (await parts["requests"].get(request.id)).outcome is None
+
+    clock.now = T0 + timedelta(minutes=3)
+    await build(parts).stop_abandoned()
+
+    assert (await parts["requests"].get(request.id)).outcome.error == STOPPED
+
+
+class SlowApi(InMemoryApiDispatcher):
+    """Answers once `go` is set."""
+
+    def __init__(self, routes) -> None:
+        super().__init__(routes)
+        self.go = asyncio.Event()
+
+    async def call(self, method, path, body=None, as_actor=None):
+        await self.go.wait()
+        return await super().call(method, path, body, as_actor)
+
+
+async def test_the_process_that_runs_a_request_holds_it_and_renews_its_hold(
+    parts, clock
+):
+    parts["api"] = SlowApi(
+        {"DELETE /api/work/tasks/{id}": lambda body, id: (204, None)}
+    )
+    lease = timedelta(seconds=0.04)
+    master = build(parts, wait=0.01, lease=lease)
+    asked = (await ask(master, "api", write("/api/work/tasks/12")))["request"]
+    approving = asyncio.create_task(master.approve(asked["id"]))
+
+    async def held_until(at):
+        while (await parts["requests"].get(asked["id"])).running_until != at:
+            await asyncio.sleep(0.005)
+
+    with anyio.fail_after(2):
+        await held_until(T0 + lease)
+    clock.now = T0 + timedelta(minutes=1)
+    with anyio.fail_after(2):
+        await held_until(clock.now + lease)
+    await build(parts).adopt()
+    assert (await parts["requests"].get(asked["id"])).outcome is None
+
+    parts["api"].go.set()
+    done = await approving
+
+    assert (done.outcome.status, done.running_until) == (204, None)
+    assert (await parts["requests"].get(asked["id"])).running_until is None
 
 
 async def test_the_log_keeps_every_request_newest_first(master):

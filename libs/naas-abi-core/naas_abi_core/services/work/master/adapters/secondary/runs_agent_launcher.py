@@ -59,7 +59,8 @@ class RunsAgentLauncher:
     async def launch(self, launch: MasterLaunch) -> Launched:
         """A fresh Master gets its brief as its first prompt, a coordinator's with who it is for and why, and the
         instructions of its project's organisation, workspace and project; a resumed one, nothing: its conversation has
-        them."""
+        them. `Runs.resume` takes no actor: the agent asks for a resume only for the admin the conversation runs for
+        (`MasterSession.by`), and starts afresh for any other."""
         try:
             if launch.resume is not None:
                 started = await self._runs.resume(launch.resume, "")

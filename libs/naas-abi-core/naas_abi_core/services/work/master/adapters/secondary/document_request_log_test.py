@@ -52,3 +52,19 @@ async def test_each_organisation_counts_and_reads_its_own_requests(work_store):
     assert [r.why for r in await o2.latest(10)] == ["o2's"]
     assert [r.why for r in await o2.pending()] == ["o2's"]
     assert (await o2.get(1)).why == "o2's"
+
+
+async def test_a_request_saved_before_shape_2_is_held_by_no_process(work_store):
+    requests = DocumentRequestLog(work_store, "o1")
+    request = await requests.add(asked())
+    stored = work_store.documents.get(REQUESTS.name, f"o1:{request.id}")
+    kept = {k: v for k, v in stored.data.items() if k != "running_until"}
+    work_store.documents.put(
+        REQUESTS.name,
+        f"o1:{request.id}",
+        {**kept, "state": RequestState.APPROVED.value, "_schema": 1},
+    )
+
+    read = await requests.get(request.id)
+
+    assert (read.running_until, read.abandoned(T0)) == (None, True)

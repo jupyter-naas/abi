@@ -223,8 +223,11 @@ document holds an indexed `organisation`. Numbered ids count per organisation an
 - **Approve steps** saves the answer with the follow-ups it owes (a task note, a chat entry, a wake) in the same
   write; each follow-up is marked done as it runs. A sweep (`Requests.sweep`, on the tick) runs what a stop left,
   after a delay. A follow-up runs at least once.
-- **Proposals and coordinator-made tasks carry an idempotency key** (`proposal:<id>`, the coordinator's create):
-  settling the same proposal twice makes one task (or one subtask).
+- **Proposals and coordinator-made tasks carry an idempotency key** (`proposal:<organisation>:<id>`, and
+  `coordinator:<coordinator>:<key>` for the coordinator's create, whose coordinator key names its project, workspace or
+  organisation): settling the same proposal twice makes one task (or one subtask). The key is looked up first: a
+  repeat gets the task where it is now, takes no slot of the cap, logs nothing and wakes no one, and a key that made a
+  task of another project (or a subtask of another task) is refused. A repeat never deletes a task.
 - **Escalation** (project → workspace → organisation) is ordered writes, safe to repeat: the log entry, then each
   moved wait, then the wake.
 - **Threads** are read in two reads (the open ones, then the ended ones it lists).
@@ -252,15 +255,21 @@ own wait is placed by `coordinator_of`: its project, its workspace, or none for 
 
 | Collection | Id | What |
 |---|---|---|
-| `master_sessions` | `owner:<org>`, `project:<id>`, `workspace:<id>`, `organisation:<id>` | One Master per key, in the key's partition (the owner's: its organisation's), with an indexed `organisation`; saved before its start with its `run_id`, so a restart asks again with the same id |
+| `master_sessions` | `owner:<org>`, `project:<id>`, `workspace:<id>`, `organisation:<id>` | One Master per key, in the key's partition (the owner's: its organisation's), with an indexed `organisation`; saved before its start with its `run_id`, so a restart asks again with the same id. From shape 2, `by`: the admin it runs for; a conversation is picked up again only for that admin, and a restart asks again for them |
 | `master_settings` | `<org>` | The Masters' project and recipe, per organisation (organisation partition) |
-| `master_requests` | `<org>:<n>` | A Master's write request and its decision, with a copied `has_output`; `n` counts per organisation (counter `master_requests`) |
+| `master_requests` | `<org>:<n>` | A Master's write request and its decision, with a copied `has_output`; `n` counts per organisation (counter `master_requests`). From shape 2, `running_until`: the hold of the process that runs an approved request |
 | `master_request_outputs` | `<org>:<n>` | What an approved request printed: read only when asked for |
 
 - A Master's write is a `work` API call through the `ApiDispatcher` port; it never writes a document itself.
 - Approve, deny and expire are a CAS on the request's version: a request is answered once across processes. A save
   with an output writes the output, then the request, through `WorkStore.write`.
 - One `MasterAgent` per organisation writes its `master_sessions` (no CAS on them).
+- The process that approves a request runs it and holds it (`running_until`, `RUN_LEASE`, renewed every quarter of
+  it). A start (`Master.adopt`) and the expiry loop stop only an approved request whose hold went past: one that
+  another process still runs goes on there.
+- A Master's git read runs with `--no-ext-diff --no-textconv`, `--no-show-signature` (log, show, reflog) and
+  `--ignore-submodules=all` (status, diff, log, show), and with `-c log.diffMerges=separate` (`READ_CONFIG`): the
+  repository's config chooses no program, no signature check and no submodule walk.
 
 ## The multi-document write
 
