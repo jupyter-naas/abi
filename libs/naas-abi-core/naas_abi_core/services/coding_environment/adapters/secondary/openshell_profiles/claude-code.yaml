@@ -1,0 +1,26 @@
+# Claude Code in ABI's agent image (docker/images/agent-sandbox). The image
+# puts the real binary at /usr/local/bin/claude, and the ACP adapter runs it
+# through CLAUDE_CODE_EXECUTABLE: OpenShell checks the kernel path of the
+# process, so the binary must be this file, not a link.
+# The CLI's telemetry hosts are not here: they stay denied.
+id: abi-claude-code
+display_name: Claude Code
+description: Claude Code CLI with an Anthropic API key
+category: agent
+inference_capable: true
+credentials:
+  - name: api_key
+    description: Anthropic API key used by Claude Code
+    env_vars: [ANTHROPIC_API_KEY]
+    required: true
+    auth_style: header
+    header_name: x-api-key
+discovery:
+  credentials: [api_key]
+endpoints:
+  - host: api.anthropic.com
+    port: 443
+    protocol: rest
+    access: read-write
+    enforcement: enforce
+binaries: [/usr/local/bin/claude]

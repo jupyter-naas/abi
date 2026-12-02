@@ -1,0 +1,26 @@
+# Git over HTTP(S) to the platform's Forgejo, with a token from
+# source_control. The adapter puts the forge's host and port in place of
+# ${GIT_HOST} and ${GIT_PORT} (its `git_url`). Git sends the placeholder as
+# the password of BASIC auth (a credential helper reads ABI_GIT_TOKEN); the
+# sandbox proxy puts the token in its place. git-remote-http(s) is matched by
+# its ancestry: git.
+id: abi-forgejo-git
+display_name: Forgejo git
+description: Git clone, fetch and push to the platform's Forgejo
+category: source_control
+credentials:
+  - name: token
+    description: Forgejo access token of the sandbox's owner
+    env_vars: [ABI_GIT_TOKEN]
+    required: true
+    auth_style: basic
+    header_name: authorization
+discovery:
+  credentials: [token]
+endpoints:
+  - host: ${GIT_HOST}
+    port: ${GIT_PORT}
+    protocol: rest
+    access: read-write
+    enforcement: enforce
+binaries: [/usr/bin/git]

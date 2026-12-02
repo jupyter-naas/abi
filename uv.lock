@@ -3679,7 +3679,7 @@ wheels = [
 
 [[package]]
 name = "naas-abi"
-version = "4.1.2"
+version = "7.10.0"
 source = { editable = "libs/naas-abi" }
 dependencies = [
     { name = "aiosqlite" },
@@ -3767,7 +3767,7 @@ dev = [
 
 [[package]]
 name = "naas-abi-cli"
-version = "3.3.3"
+version = "5.2.2"
 source = { editable = "libs/naas-abi-cli" }
 dependencies = [
     { name = "naas-abi" },
@@ -3793,7 +3793,7 @@ dev = [
 
 [[package]]
 name = "naas-abi-core"
-version = "3.6.2"
+version = "6.6.0"
 source = { editable = "libs/naas-abi-core" }
 dependencies = [
     { name = "click" },
@@ -3899,6 +3899,7 @@ requires-dist = [
     { name = "naas-abi-sdk", extras = ["models"], marker = "extra == 'nats'", editable = "libs/naas-abi-sdk" },
     { name = "naas-abi-sdk", extras = ["otel"], marker = "extra == 'otel'", editable = "libs/naas-abi-sdk" },
     { name = "nats-py", marker = "extra == 'nats'", specifier = ">=2.16.0" },
+    { name = "openshell", marker = "extra == 'openshell'", specifier = "==0.1.10" },
     { name = "pandas", specifier = ">=2.3.3" },
     { name = "pandas-stubs", specifier = ">=2.3.2.250926" },
     { name = "paramiko", marker = "extra == 'ssh'", specifier = ">=3.5.1,<4.0.0" },
@@ -3928,7 +3929,7 @@ requires-dist = [
     { name = "types-pyyaml", specifier = ">=6.0.12.20250915" },
     { name = "types-tqdm", specifier = ">=4.67.0.20250809" },
 ]
-provides-extras = ["ssh", "aws", "qdrant", "sqlite-vec", "all", "openrouter", "dagster", "redis", "rabbitmq", "nats", "microsoft", "otel"]
+provides-extras = ["ssh", "aws", "qdrant", "sqlite-vec", "all", "openrouter", "dagster", "redis", "rabbitmq", "nats", "microsoft", "otel", "openshell"]
 
 [package.metadata.requires-dev]
 dev = [
@@ -3942,7 +3943,7 @@ dev = [
 
 [[package]]
 name = "naas-abi-idp"
-version = "0.2.0"
+version = "0.3.3"
 source = { editable = "libs/naas-abi-idp" }
 dependencies = [
     { name = "authlib" },
@@ -3964,6 +3965,7 @@ requires-dist = [
 [package.metadata.requires-dev]
 dev = [
     { name = "httpx", specifier = ">=0.27" },
+    { name = "pyjwt", extras = ["crypto"], specifier = ">=2.10,<3" },
     { name = "pytest", specifier = ">=8" },
     { name = "ruff" },
     { name = "uvicorn", specifier = ">=0.30" },
@@ -3971,7 +3973,7 @@ dev = [
 
 [[package]]
 name = "naas-abi-marketplace"
-version = "4.0.0"
+version = "5.0.0"
 source = { editable = "libs/naas-abi-marketplace" }
 dependencies = [
     { name = "ijson" },
@@ -4058,7 +4060,7 @@ dev = [
 
 [[package]]
 name = "naas-abi-proto"
-version = "0.4.0"
+version = "0.6.1"
 source = { editable = "libs/naas-abi-proto" }
 dependencies = [
     { name = "protobuf" },
@@ -4075,7 +4077,7 @@ dev = [
 
 [[package]]
 name = "naas-abi-sdk"
-version = "0.5.0"
+version = "0.9.0"
 source = { editable = "libs/naas-abi-sdk" }
 dependencies = [
     { name = "naas-abi-proto" },

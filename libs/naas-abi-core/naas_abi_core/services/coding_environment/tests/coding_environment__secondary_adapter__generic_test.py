@@ -28,3 +28,27 @@ class GenericCodingEnvironmentSecondaryAdapterTest(ABC):
             assert callable(getattr(adapter_class, method, None)), (
                 f"adapter is missing required method: {method}"
             )
+
+
+SANDBOX_REQUIRED_METHODS = (
+    "open_process",
+    "provision_sandbox",
+    "find_sandbox",
+    "grant_credential",
+    "git_token_names",
+)
+
+
+class GenericSandboxAdapterTest(GenericCodingEnvironmentSecondaryAdapterTest):
+    """A sandbox adapter: the base port and the sandbox port."""
+
+    def test_adapter_is_a_sandbox_adapter(self, adapter_class):
+        from naas_abi_core.services.coding_environment.CodingEnvironmentPorts import (
+            ISandboxAdapter,
+        )
+
+        assert issubclass(adapter_class, ISandboxAdapter)
+        for method in SANDBOX_REQUIRED_METHODS:
+            assert callable(getattr(adapter_class, method, None)), (
+                f"sandbox adapter is missing required method: {method}"
+            )
