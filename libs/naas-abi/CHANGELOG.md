@@ -121,6 +121,15 @@
 
 <!-- version list -->
 
+## v7.11.1 (2026-12-02)
+
+### Bug Fixes
+
+- **nexus**: Apps page header shows a badge with the count of apps listed
+  ([#1724](https://github.com/jupyter-naas/abi/pull/1724),
+  [`edf890e`](https://github.com/jupyter-naas/abi/commit/edf890ec419ab03d72b56fb4af8a184774397090))
+
+
 ## v7.11.0 (2026-12-02)
 
 ### Bug Fixes
