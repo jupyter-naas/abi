@@ -17,6 +17,7 @@ import {
   type LucideIcon,
   Package,
   Database,
+  Boxes,
   ServerCog,
   GraphStar,
 } from 'lucide-react';
@@ -103,6 +104,8 @@ export const SETTINGS_GROUPS: SettingsNavGroup[] = [
       { href: '/settings/ontologies', label: 'Ontologies', icon: BrainCircuit, feature: 'ontology' },
       { href: '/settings/search', label: 'Search', icon: Search, feature: 'search' },
       { href: '/settings/skills', label: 'Skills', icon: Zap, feature: 'skills' },
+      // The vector collections of no workspace it uses (its offer closes the others; its own stay).
+      { href: '/settings/vectors', label: 'Vectors', icon: Boxes, feature: 'vectors' },
     ],
   },
 ];

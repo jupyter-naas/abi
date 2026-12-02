@@ -13,7 +13,7 @@ import { describeModuleResources, type WorkspaceResources } from '@/lib/workspac
 function resources(over: Partial<WorkspaceResources> = {}): WorkspaceResources {
   return {
     organization_id: 'org-1',
-    features: ['agents', 'apps', 'chat', 'datasets', 'files', 'graph', 'maps', 'ontology', 'orchestrations', 'search', 'skills', 'settings'],
+    features: ['agents', 'apps', 'chat', 'datasets', 'files', 'graph', 'maps', 'ontology', 'orchestrations', 'search', 'skills', 'settings', 'vectors'],
     modules: [],
     totals: { agents: 2, apps: 1, workflows: 0, pipelines: 1 },
     ...over,
@@ -35,6 +35,14 @@ describe('workspace settings nav', () => {
     const shown = (features: string[]) => labels(visibleSettingsGroups(resources({ features }), undefined, SETTINGS_GROUPS));
     expect(shown(['apps', 'settings'])).not.toContain('Orchestrations');
     expect(shown(['apps', 'settings', 'orchestrations'])).toContain('Orchestrations');
+  });
+
+  it('shows Vectors, the offer of the platform\'s collections, by its feature', () => {
+    const vectors = SETTINGS_GROUPS.flatMap((group) => group.items).find((item) => item.label === 'Vectors');
+    expect(vectors?.href).toBe('/settings/vectors');
+    const shown = (features: string[]) => labels(visibleSettingsGroups(resources({ features }), undefined, SETTINGS_GROUPS));
+    expect(shown(['datasets', 'settings'])).not.toContain('Vectors');
+    expect(shown(['datasets', 'settings', 'vectors'])).toContain('Vectors');
   });
 
   it('lists every entry the caller may use', () => {
