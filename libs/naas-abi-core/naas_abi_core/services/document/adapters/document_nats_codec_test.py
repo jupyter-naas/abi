@@ -92,6 +92,27 @@ def test_a_collection_spec_round_trips():
     assert decode_spec(_over_the_wire(encode_spec(spec))) == spec
 
 
+def test_compound_indexes_round_trip_in_their_order():
+    from naas_abi_core.services.document.DocumentPort import IndexSpec
+
+    spec = CollectionSpec(
+        name="cards",
+        partition_key="project",
+        fields=(
+            FieldSpec(name="project", type="string"),
+            FieldSpec(name="stage", type="string"),
+            FieldSpec(name="rank", type="float"),
+        ),
+        indexes=(
+            IndexSpec(equal=("project", "stage"), sort="rank"),
+            IndexSpec(equal=("stage",), sort="rank"),
+        ),
+    )
+
+    assert decode_spec(_over_the_wire(encode_spec(spec))) == spec
+    assert not encode_spec(CollectionSpec(name="c")).indexes
+
+
 def test_predicates_and_order_round_trip():
     where = (
         ("n", "gte", 2**62),

@@ -44,6 +44,10 @@ MAX_BATCH_ENTRIES = 100
 MAX_BATCH_BYTES = 2 * 1024 * 1024
 MAX_EVENT_TYPE_LENGTH = 200
 MAX_EVENT_PAYLOAD_BYTES = 64 * 1024
+# A compound index: at most this many equality fields, then one sort field.
+# With the document id as the last key, that is 8 paths: the limit of the
+# strictest supported backend (a composite index of 8 paths).
+MAX_INDEX_EQUAL_FIELDS = 6
 
 
 class DocumentError(Exception):
@@ -128,6 +132,42 @@ class FieldSpec(BaseModel):
         return validate_name(value)
 
 
+class IndexSpec(BaseModel):
+    """A compound index: one or more equality fields, then one sort field.
+
+    It serves a ``find`` with an ``eq`` on each ``equal`` field, ordered by
+    ``sort`` (for example one board column: ``equal=("project", "stage")``,
+    ``sort="rank"``), and a ``count`` with those ``eq``. It is not unique, and
+    the order of the fields is part of the index."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    equal: tuple[str, ...]
+    sort: str
+
+    @model_validator(mode="after")
+    def valid_fields(self) -> IndexSpec:
+        if not 1 <= len(self.equal) <= MAX_INDEX_EQUAL_FIELDS or len(
+            set(self.equal)
+        ) != len(self.equal):
+            raise ValueError(
+                f"An index needs 1 to {MAX_INDEX_EQUAL_FIELDS} distinct equality fields"
+            )
+        for name in self.equal:
+            validate_name(name)
+        validate_name(self.sort)
+        if self.sort in self.equal:
+            raise ValueError(
+                f"The sort field {self.sort!r} of an index cannot be one of its equality fields"
+            )
+        return self
+
+    @property
+    def fields(self) -> tuple[str, ...]:
+        """The index keys in order: the equality fields, then the sort field."""
+        return (*self.equal, self.sort)
+
+
 class CollectionSpec(BaseModel):
     """Optional type declarations and additive index/uniqueness constraints."""
 
@@ -139,6 +179,9 @@ class CollectionSpec(BaseModel):
     # The data field that holds each document's partition value. Set only
     # when ensure_collection creates the collection; it never changes.
     partition_key: str | None = None
+    # Compound indexes (see IndexSpec). Declarations add up: an index is
+    # never removed, and the same index declared again does nothing.
+    indexes: tuple[IndexSpec, ...] = ()
 
     @field_validator("name")
     @classmethod
@@ -167,13 +210,42 @@ class CollectionSpec(BaseModel):
                 )
             for name in group:
                 validate_name(name)
+        for index in self.indexes:
+            if index.sort == self.partition_key:
+                raise ValueError(
+                    f"The partition key {index.sort!r} cannot be the sort field of an index"
+                )
         return self
 
 
+def validate_indexes(spec: CollectionSpec) -> None:
+    """The rules a collection's compound indexes follow once its declarations
+    are merged: each field of an index is declared with a type of
+    ``SORTABLE_TYPES`` (one scalar type, so a sort means the same on every
+    backend; bytes in base64 do not sort by byte value, json has no single
+    type), and the partition key, a string, is never a sort field."""
+    types = {field.name: field.type for field in spec.fields}
+    if spec.partition_key is not None:
+        # The partition field always holds a string.
+        types.setdefault(spec.partition_key, "string")
+    for index in spec.indexes:
+        for name in index.fields:
+            if types.get(name) not in SORTABLE_TYPES:
+                raise ValueError(
+                    f"Index field {name!r} of {spec.name!r} needs a declared type: one of {', '.join(SORTABLE_TYPES)}"
+                )
+        if index.sort == spec.partition_key:
+            raise ValueError(
+                f"The partition key {index.sort!r} cannot be the sort field of an index"
+            )
+
+
 def spec_json(spec: CollectionSpec) -> str:
-    """The catalog form of a spec. A collection without a partition key keeps
-    the form it had before partition keys existed."""
-    return spec.model_dump_json(exclude_none=True)
+    """The catalog form of a spec. A collection without a partition key, or
+    without compound indexes, keeps the form it had before they existed."""
+    return spec.model_dump_json(
+        exclude_none=True, exclude=None if spec.indexes else {"indexes"}
+    )
 
 
 @dataclass(frozen=True)

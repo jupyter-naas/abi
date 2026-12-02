@@ -21,9 +21,12 @@ message Values { repeated Value items = 1; }
 message Data { map<string, Value> fields = 1; }
 message FieldSpec { string name = 1; string type = 2; bool indexed = 3; bool unique = 4; }
 message UniqueGroup { repeated string fields = 1; }
+// A compound index: 1 to 6 equality fields, then one sort field (not unique).
+message IndexSpec { repeated string equal = 1; string sort = 2; }
 // partition_key: the data field holding each document's partition; set when the
 // collection is created, never changed. Unique constraints apply per partition.
-message CollectionSpec { string name = 1; repeated FieldSpec fields = 2; repeated UniqueGroup unique_together = 3; optional string partition_key = 4; }
+// indexes: compound indexes; declarations add up, none is removed.
+message CollectionSpec { string name = 1; repeated FieldSpec fields = 2; repeated UniqueGroup unique_together = 3; optional string partition_key = 4; repeated IndexSpec indexes = 5; }
 message Document { string id = 1; Data data = 2; string created_at = 3; string updated_at = 4; int64 version = 5; }
 message Predicate { string field = 1; string operator = 2; Value value = 3; }
 message OrderBy { string field = 1; string direction = 2; }

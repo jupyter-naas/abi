@@ -51,7 +51,8 @@ error names the missing methods (`missing: batch`). Add `batch` (see "Adding a
 new adapter") before upgrading. Custom adapters must also pass static signature checks and the full
 shared adapter contract. Boot does not issue probe writes to certify an adapter.
 
-`CollectionSpec` declares optional typed fields and `unique_together`. Undeclared
+`CollectionSpec` declares optional typed fields, `unique_together` and compound
+`indexes` (see "Compound indexes"). Undeclared
 fields remain storable and queryable. Declared fields can be absent/null; other
 values must match their declared type (float fields also accept integers).
 Adding or changing a field's declared type validates existing documents
@@ -209,6 +210,109 @@ the SQLite and PostgreSQL adapters implement it, the NATS client does not.
   processes' batches every `outbox_poll_interval` seconds (default 1).
 - A relay that pauses longer than its lease (GC, a stopped VM) can overlap with
   its successor for one send; order and at-least-once still hold per relay.
+
+## Compound indexes
+
+`CollectionSpec(indexes=(IndexSpec(equal=("project", "stage"), sort="rank"),))`
+declares a compound index: one or more equality fields, then one sort field. It
+serves one board column: `find(project = P AND stage = S, order_by rank)`, and
+the `count` of the column. The index is not unique (`unique_together` is), and
+the order of its fields is part of it.
+
+**Port rule.** A module that filters with `eq` and sorts by another field
+declares a compound index for that query. A Cosmos DB adapter needs it (an
+`ORDER BY` with filters needs a composite index there). The SQL adapters only
+run faster with it. Each limit below is a port rule, so a declaration that one
+backend refuses fails on every adapter with `ValueError`:
+
+- `equal` holds 1 to 6 distinct field names, and `sort` is one other field. So
+  an index has at most 7 fields: with the id as the last key, the 8 paths of a
+  Cosmos DB composite index (a sort with the id as tie-breaker needs the id in
+  the index too).
+- At `ensure_collection`, on the merged declarations and before any DDL, each
+  field of an index has a `FieldSpec` of type `string`, `int`, `float`, `bool`
+  or `datetime` (the partition key counts as a declared string). A sorted key
+  has one type on SQL Server (an index on computed columns) and on Cosmos DB,
+  and bytes in base64 do not sort by byte value.
+- The partition key can be an equality field (its key is then the `partition`
+  column). It cannot be the sort field.
+- A failed declaration changes nothing: the catalog, the data and the indexes
+  stay as they were.
+
+Declarations merge additively: a declaration that omits an index keeps it, the
+same index declared again does nothing, and there is no removal. The catalog
+JSON names `indexes` only when there are some, so the catalog of a collection
+without them does not change and an older ABI can still read it.
+
+**Covered queries.** An index covers a `find` or `count` that has an `eq` with a
+non-null scalar value on each of its equality fields (a string on the partition
+key) and, when the query is ordered, is ordered by its sort field (`asc` or
+`desc`). Other predicates stay filters. Of several indexes that cover a query,
+the one with the most equality fields is used, then the first declared. `find`
+takes no index hint. Only a covered query gets the SQL form below; every other
+query keeps its SQL. Results, order and pages are the same with and without the
+index: `eq` keeps its meaning (`1` equals `1.0`, a boolean differs from a
+number, a value of another type matches nothing), missing and null values sort
+first, and the cursor keeps its format and its query fingerprint, so a cursor
+made before the index existed continues after it.
+
+**In the SQL adapters.** Each index is one partial B-tree index
+(`WHERE namespace = ... AND collection = ...`), named from the namespace, the
+collection, its fields and a kind that no field or unique index has. Its keys
+are each equality key, then the sort field's sort parts (type rank, number,
+text), then `id` with the id collation. The existing indexes keep their SQL, so
+no index is rebuilt; `drop_collection` drops the new ones too.
+
+- SQLite: the equality key is `document_json_key_v2(<field>)`, the form that
+  `eq` already compiles to, and the sort parts are those of `find`'s
+  `ORDER BY`: a covered query keeps its SQL, and the planner takes the compound
+  index with its statistics (the `ANALYZE` queue takes new indexes as any
+  other). SQLite uses a row-value range of an index only on plain columns, so a
+  cursor page reads the column through the index from its start and filters
+  the cursor condition; it still has no sort.
+- PostgreSQL: the planner ignores the statistics of partial indexes, so every
+  JSON-expression clause gets a default estimate, and a choice among indexes
+  that each match a clause is a near tie. The equality key of a field is
+  therefore one expression that no other index has: the SHA-256 of
+  `<type rank>:<number>:<text>`, with `trim_scale` so that 1 and 1.0 have the
+  same key. A covered `eq` compares that digest with the value's digest:
+  without `COALESCE` and without the GIN hint, so only the B-tree serves it,
+  and the key stays 32 bytes for a value of any length. For scalars, equal
+  digests are JSON equality (the trust the unique index puts in SHA-256). The
+  sort text key is its first 256 characters, as for `indexed=True`: a covered
+  `ORDER BY` puts that bounded text before the full text, which gives the same
+  order (a C-collated prefix orders as the full text, and the full text breaks
+  its ties), and the planner adds an Incremental Sort on ties only. The cursor
+  condition uses the same keys, and the planner makes an index condition of it.
+  Keys stay bounded (SQL Server allows at most 1,700 bytes for an index key):
+  6 digests, a sort text of at most 256 characters and the id. Keep ids short.
+  `trim_scale` needs PostgreSQL 13 or later.
+
+**Measured** (the column read of a board: 20,000 documents, one project of
+1,000, a column of 500, `find(project = P AND stage = S, order_by rank asc,
+limit 100)`, 30 rounds after 3 warm-up rounds; single-field indexes on
+`project`, `stage` and `rank` before, the same plus the compound index after;
+SQLite after `ANALYZE`, PostgreSQL 17 `postgres:17-alpine` with server
+defaults in a local container; one shared 8-vCPU development VM, Intel Xeon
+Platinum 8259CL, so the numbers vary with its load):
+
+| Store | Document | Before p50 / p95 | After p50 / p95 | Server time (`EXPLAIN ANALYZE`), before / after |
+| --- | --- | --- | --- | --- |
+| SQLite | 1 KB | 42.9 / 49.6 ms | 2.1 / 2.4 ms | |
+| SQLite | 5 KB | 84.0 / 98.3 ms | 3.8 / 5.1 ms | |
+| PostgreSQL 17 | 1 KB | 13.9 / 14.8 ms | 9.6 / 11.5 ms | 7.7 / 1.0 ms |
+| PostgreSQL 17 | 5 KB | 554.2 / 602.9 ms | 42.9 / 50.9 ms | 535.6 / 26.4 ms |
+
+Before, SQLite reads the column through the `project` equality index and sorts
+it in a temporary B-tree. PostgreSQL scans the GIN index (1 KB) or the table
+(5 KB, its estimate for the two containment clauses), then sorts the column.
+After, both read the first 100 entries of the compound index in order;
+PostgreSQL adds an Incremental Sort on ties of the bounded text. On
+PostgreSQL most of the time that is left is outside the index: the client
+decodes 100 documents, and the server time grows with the document size. So
+keep the documents of a hot list small (a card, not the whole record). An
+earlier run of the same script, at a higher load of the machine, gave the same
+plans and up to about 3 times the p95.
 
 ## Portable values
 
@@ -675,6 +779,24 @@ commit, a send repeated after a crash, one active relay, and a failed send
 retried in order. The adapter tests also boot a store made before partitions
 and check that no index is rebuilt, and that SQLite uses a field's equality
 index after `ensure_collection`.
+
+`CompoundIndexContract` (SQLite, PostgreSQL and the NATS client) covers
+compound indexes: the declared indexes read back, each rule raises `ValueError`
+and changes nothing, the merge is additive, and two collections with the same
+data, one with the index and one without, give the same results, order and
+pages (`asc`, `desc` and unordered; every sort type; ties, missing and null
+values; documents without an equality field; an `eq` of another type; `1` and
+`1.0`; a range on the sort field; an extra predicate; `max_bytes` pages; a
+partitioned collection), and a cursor made before the index continues after
+it. `document_sql_test.py` pins the SHA-256 of the existing index SQL and
+checks that a query no index covers keeps its SQL. The adapter tests check the
+plans of a covered column read, `desc`, its next page and its count (20,000
+documents on SQLite after `ANALYZE`, 4,000 on PostgreSQL after `ANALYZE`): the
+compound index, no temporary B-tree on SQLite, no Sort node over the column on
+PostgreSQL, and the `partition` column as the first key in a partitioned
+collection. Each adapter also boots a store made before compound indexes: same
+catalog, documents and indexes (same SQL; same `rootpage` or `oid`), and a new
+declaration adds its own index only.
 
 The PostgreSQL fixture creates a random test schema and removes it afterward. It
 requires an existing test database and schema-creation permission; without the

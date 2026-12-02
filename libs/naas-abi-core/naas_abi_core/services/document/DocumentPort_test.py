@@ -174,6 +174,133 @@ def test_a_partition_key_field_must_be_a_string():
     )
 
 
+@pytest.mark.parametrize(
+    "declaration",
+    [
+        {"equal": (), "sort": "rank"},
+        {"equal": ("a", "b", "c", "d", "e", "f", "g"), "sort": "rank"},
+        {"equal": ("stage", "stage"), "sort": "rank"},
+        {"equal": ("stage",), "sort": "stage"},
+        {"equal": ("",), "sort": "rank"},
+        {"equal": ("stage",), "sort": "a\x00b"},
+        {"equal": ("stage",)},
+        {"equal": ("stage",), "sort": "rank", "unique": True},
+    ],
+)
+def test_an_index_needs_one_to_six_distinct_equality_fields_and_another_sort_field(
+    declaration,
+):
+    from naas_abi_core.services.document.DocumentPort import IndexSpec
+
+    with pytest.raises(ValueError):
+        IndexSpec.model_validate(declaration)
+
+
+def test_an_index_holds_at_most_seven_fields_in_its_declared_order():
+    from naas_abi_core.services.document.DocumentPort import IndexSpec
+
+    index = IndexSpec(equal=("a", "b", "c", "d", "e", "f"), sort="rank")
+    assert index.fields == ("a", "b", "c", "d", "e", "f", "rank")
+    assert IndexSpec(equal=("stage", "project"), sort="rank") != IndexSpec(
+        equal=("project", "stage"), sort="rank"
+    )
+
+
+def test_the_partition_key_can_be_an_equality_field_but_not_the_sort_field():
+    from naas_abi_core.services.document.DocumentPort import IndexSpec
+
+    CollectionSpec(
+        name="cards",
+        partition_key="project",
+        indexes=(IndexSpec(equal=("project", "stage"), sort="rank"),),
+    )
+    with pytest.raises(ValueError, match="partition key"):
+        CollectionSpec(
+            name="cards",
+            partition_key="project",
+            indexes=(IndexSpec(equal=("stage",), sort="project"),),
+        )
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        (),  # undeclared
+        (FieldSpec(name="stage", type="string"),),  # rank undeclared
+        (
+            FieldSpec(name="stage", type="string"),
+            FieldSpec(name="rank", type="bytes"),
+        ),
+        (
+            FieldSpec(name="stage", type="json"),
+            FieldSpec(name="rank", type="int"),
+        ),
+    ],
+)
+def test_index_fields_need_a_declared_scalar_type(fields):
+    from naas_abi_core.services.document.DocumentPort import (
+        IndexSpec,
+        validate_indexes,
+    )
+
+    spec = CollectionSpec(
+        name="cards",
+        fields=fields,
+        indexes=(IndexSpec(equal=("stage",), sort="rank"),),
+    )
+    with pytest.raises(ValueError, match="declared type"):
+        validate_indexes(spec)
+    for kind in ("string", "int", "float", "bool", "datetime"):
+        validate_indexes(
+            spec.model_copy(
+                update={
+                    "fields": (
+                        FieldSpec(name="stage", type=kind),
+                        FieldSpec(name="rank", type=kind),
+                    )
+                }
+            )
+        )
+
+
+def test_an_undeclared_partition_key_counts_as_a_string_equality_field():
+    from naas_abi_core.services.document.DocumentPort import (
+        IndexSpec,
+        validate_indexes,
+    )
+
+    validate_indexes(
+        CollectionSpec(
+            name="cards",
+            partition_key="project",
+            fields=(FieldSpec(name="rank", type="float"),),
+            indexes=(IndexSpec(equal=("project",), sort="rank"),),
+        )
+    )
+
+
+def test_the_catalog_form_names_indexes_only_when_there_are_some():
+    from naas_abi_core.services.document.DocumentPort import IndexSpec, spec_json
+
+    plain = CollectionSpec(name="c", partition_key="p")
+    assert spec_json(plain) == (
+        '{"name":"c","fields":[],"unique_together":[],"partition_key":"p"}'
+    )
+    indexed = CollectionSpec(
+        name="c",
+        partition_key="p",
+        fields=(
+            FieldSpec(name="p", type="string"),
+            FieldSpec(name="rank", type="float"),
+        ),
+        indexes=(IndexSpec(equal=("p",), sort="rank"),),
+    )
+    assert spec_json(indexed).endswith(
+        '"partition_key":"p","indexes":[{"equal":["p"],"sort":"rank"}]}'
+    )
+    assert CollectionSpec.model_validate_json(spec_json(indexed)) == indexed
+
+
 # --- Portable values (collections with a partition key, and batches) -----------
 
 PARTITIONED = CollectionSpec(

@@ -14,8 +14,10 @@ from naas_abi_core.services.document.DocumentPort import (
     UniqueViolation,
 )
 from naas_abi_core.services.document.tests.document__secondary_adapter__generic_test import (
+    CARDS,
     DocumentSecondaryAdapterContract,
     SQLPartitionIdentity,
+    board_reads,
 )
 
 
@@ -42,6 +44,66 @@ class TestDocumentSecondaryAdapterPostgreSQL(
         value = "".join(random.Random(1258).choices(string.ascii_letters, k=5000))
         docs.put("module", "records", "after", {"x": value}, None)
         assert docs.get("module", "records", "after").data["x"] == value
+
+    @pytest.mark.parametrize("partitioned", [False, True])
+    def test_a_covered_column_read_and_count_use_the_compound_index(
+        self, adapter, partitioned
+    ):
+        """The column read of a board, asc and desc, its next page and its
+        count: an Index Scan on the compound index, with no Sort node over the
+        column (an Incremental Sort on ties of the bounded sort text is
+        allowed), though the project and stage each have an index too."""
+        import json
+        import re
+
+        spec = CARDS.model_copy(
+            update={"partition_key": "project" if partitioned else None}
+        )
+        adapter.ensure_collection("module", spec)
+        now = "2026-01-01T00:00:00+00:00"
+        with adapter.transaction(write=True) as connection:
+            with connection.cursor().copy(
+                f"COPY {adapter.documents_table} (namespace, collection, id, data, created_at, updated_at, version, partition) FROM STDIN"
+            ) as copy:
+                # 4,000 cards: 8 projects of 500, two stages of 250.
+                for index in range(4000):
+                    project = f"p{index // 500}"
+                    copy.write_row(
+                        (
+                            "module",
+                            "cards",
+                            f"c{index:05}",
+                            json.dumps(
+                                {
+                                    "project": project,
+                                    "stage": f"s{index % 2}",
+                                    "rank": f"r{index * 7919 % 4000:05}",
+                                    "body": "x" * 200,
+                                }
+                            ),
+                            now,
+                            now,
+                            1,
+                            project if partitioned else "",
+                        )
+                    )
+            connection.execute(f"ANALYZE {adapter.documents_table}")
+        name = adapter.index_statements("module", spec)[-1][0]
+        reads = board_reads(adapter, spec)
+        with adapter.transaction() as connection:
+            for query, params in reads:
+                plan = "\n".join(
+                    row[0]
+                    for row in connection.execute(f"EXPLAIN {query}", params).fetchall()
+                )
+                assert re.search(rf"Index Scan (Backward )?using {name} ", plan), plan
+                assert not re.search(r"(^|-> +)Sort ", plan, re.MULTILINE), plan
+            definition = connection.execute(
+                "SELECT pg_get_indexdef(to_regclass(%s))",
+                (adapter.qualified_index_name(name),),
+            ).fetchone()[0]
+        keys = definition.split(" USING btree (", 1)[1]
+        assert keys.startswith("partition, " if partitioned else "sha256(")
 
     def test_pool_reuses_connections_after_rollback_and_releases_on_close(
         self, adapter
@@ -294,4 +356,105 @@ def test_a_store_made_before_partitions_boots_with_its_indexes_and_documents():
         with psycopg.connect(dsn) as connection:
             connection.execute(
                 sql.SQL("DROP SCHEMA {} CASCADE").format(sql.Identifier(schema))
+            )
+
+
+@pytest.mark.integration
+def test_a_store_made_before_compound_indexes_boots_and_adds_only_its_new_index():
+    """A store with field, unique and unique-group indexes (their SQL is
+    pinned in document_sql_test) boots with the same catalog, documents and
+    indexes (same definition, oid and fingerprint). Declaring a compound
+    index then adds that index alone."""
+    import json
+
+    import psycopg
+    from naas_abi_core.services.document.DocumentPort import IndexSpec
+    from psycopg import sql
+
+    dsn = os.environ.get("DOCUMENT_TEST_POSTGRES_DSN")
+    if not dsn:
+        pytest.skip("Set DOCUMENT_TEST_POSTGRES_DSN to run the PostgreSQL contract")
+    schema = "document_test_" + uuid4().hex
+    people = CollectionSpec(
+        name="people",
+        fields=(
+            FieldSpec(name="email", type="string", unique=True),
+            FieldSpec(name="age", type="int", indexed=True),
+        ),
+        unique_together=(("first", "last"),),
+    )
+    tasks = CollectionSpec(
+        name="tasks",
+        partition_key="project",
+        fields=(
+            FieldSpec(name="project", type="string"),
+            FieldSpec(name="stage", type="string", indexed=True),
+            FieldSpec(name="rank", type="string"),
+        ),
+        unique_together=(("stage", "rank"),),
+    )
+
+    def state():
+        with psycopg.connect(dsn) as reader:
+            return (
+                reader.execute(
+                    "SELECT c.relname, c.oid, pg_get_indexdef(c.oid), obj_description(c.oid, 'pg_class') FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = %s AND c.relname LIKE 'abi\\_doc\\_%%' ORDER BY c.relname",
+                    (schema,),
+                ).fetchall(),
+                reader.execute(
+                    f'SELECT * FROM "{schema}".abi_document_collections ORDER BY name'  # nosec B608 - a random test schema
+                ).fetchall(),
+                reader.execute(
+                    f'SELECT namespace, collection, id, data, created_at, updated_at, version, partition FROM "{schema}".abi_documents ORDER BY id'  # nosec B608 - a random test schema
+                ).fetchall(),
+            )
+
+    try:
+        first = DocumentSecondaryAdapterPostgreSQL(dsn, schema=schema)
+        for spec in (people, tasks):
+            first.ensure_collection("module", spec)
+        first.put("module", "people", "p1", {"email": "a@example.com", "age": 7}, None)
+        first.put(
+            "module", "tasks", "t1", {"project": "a", "stage": "s", "rank": "r"}, 0
+        )
+        first.close()
+        before = state()
+        assert [json.loads(row[2]).get("indexes") for row in before[1]] == [None, None]
+        adapter = DocumentSecondaryAdapterPostgreSQL(dsn, schema=schema)
+        try:
+            for spec in (people, tasks):
+                adapter.ensure_collection("module", spec)
+            assert state() == before
+            column = IndexSpec(equal=("project", "stage"), sort="rank")
+            adapter.ensure_collection(
+                "module", CollectionSpec(name="tasks", indexes=(column,))
+            )
+            after = state()
+            added = set(after[0]) - set(before[0])
+            assert set(before[0]) <= set(after[0])  # same definition and oid
+            assert [row[0] for row in added] == [
+                adapter.index_name("module", "tasks", column.fields, "sorted")
+            ]
+            assert after[1][0] == before[1][0]  # people
+            assert json.loads(after[1][1][2])["indexes"] == [
+                {"equal": ["project", "stage"], "sort": "rank"}
+            ]
+            assert after[2] == before[2]
+            rows = adapter.find(
+                "module",
+                "tasks",
+                [("project", "eq", "a"), ("stage", "eq", "s")],
+                ("rank", "asc"),
+                10,
+                None,
+            ).items
+            assert [row.id for row in rows] == ["t1"]
+        finally:
+            adapter.close()
+    finally:
+        with psycopg.connect(dsn) as connection:
+            connection.execute(
+                sql.SQL("DROP SCHEMA IF EXISTS {} CASCADE").format(
+                    sql.Identifier(schema)
+                )
             )
