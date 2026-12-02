@@ -1,5 +1,13 @@
 # CHANGELOG
 
+## Next release: WebSockets for module apps
+
+- **app**: `WebSocketOpen` and `WebSocketAccepted` open a WebSocket to a remote
+  module's app, on `abi.mod.<project>.<sa>.<instance_id>.app.<name>.ws` (request and
+  reply). `WebSocketFrame`, `FramePull` and `FrameBatch` move its frames as pulled
+  batches in the two directions. New messages only: no field number changes, and
+  `contract_major` stays 1.
+
 <!-- version list -->
 
 ## v0.7.0 (2026-12-02)

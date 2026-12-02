@@ -16,6 +16,15 @@ never the user's credential and never a header. The module gets the
 user's id and the workspace. Headers pass on allow-lists both ways. The
 module's cookies stay on its own path, under names of their own, and only those
 come back to it.
+
+A page opens a WebSocket at a relative URL below its grant root:
+``/app-remote/<grant>/<module_id>/<app>/<path>`` takes the handshake
+(``serve_remote_app_socket``), checks the grant as for HTTP, and relays the
+frames over NATS both ways once the module's app accepted the socket. The
+grant is checked again every GRANT_RECHECK_SECONDS while the socket is open.
+A link made in a view opens no WebSocket: a socket would let the page write
+as the person. The catalog URL takes no WebSocket: a browser does not follow
+a redirect on a handshake.
 """
 
 from __future__ import annotations
@@ -25,12 +34,13 @@ import contextlib
 import logging
 import re
 from collections.abc import AsyncIterator, Callable, Iterator
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from urllib.parse import unquote_plus, urljoin, urlsplit
 
 import jwt
-from fastapi import HTTPException, Request
-from fastapi.responses import RedirectResponse, Response, StreamingResponse
+from fastapi import HTTPException, Request, WebSocket
+from fastapi.responses import JSONResponse, RedirectResponse, Response, StreamingResponse
 from fastapi.security.utils import get_authorization_scheme_param
 from naas_abi.apps.nexus.apps.api.app.core import config as nexus_config
 from naas_abi.apps.nexus.apps.api.app.services.apps import links
@@ -49,6 +59,8 @@ from naas_abi.apps.nexus.apps.api.app.services.apps.remote.grant import (
 )
 from naas_abi.apps.nexus.apps.api.app.services.apps.remote.port import (
     INLINE_BYTES,
+    MAX_SOCKET_MESSAGE_BYTES,
+    MAX_SOCKETS_PER_MODULE,
     MAX_STREAMS_PER_MODULE,
     MAX_UPLOADS_PER_MODULE,
     AppRequest,
@@ -56,6 +68,11 @@ from naas_abi.apps.nexus.apps.api.app.services.apps.remote.port import (
     RemoteApp,
     RemoteAppStreamFailed,
     RemoteAppUnavailable,
+    RemoteSocket,
+    RemoteSocketClosed,
+    RemoteSocketRefused,
+    SocketMessage,
+    SocketRequest,
 )
 from naas_abi.apps.nexus.apps.api.app.services.iam.authz import AUTHZ
 from naas_abi.apps.nexus.apps.api.app.services.iam.runtime import IAMUnavailableError
@@ -79,7 +96,9 @@ from naas_abi_core.engine.nats_auth import (
     PERSONAL_KEY_PREFIX,
     SERVICE_KEY_PREFIX,
 )
+from starlette.requests import HTTPConnection
 from starlette.types import ASGIApp, Receive, Scope, Send
+from starlette.websockets import WebSocketDisconnect
 
 _log = logging.getLogger(__name__)
 
@@ -194,7 +213,7 @@ def _is_forwarded(name: str) -> bool:
     return name.startswith("x-") and not name.startswith(_NOT_THE_APPS)
 
 
-def _forwarded_headers(request: Request) -> tuple[tuple[str, str], ...]:
+def _forwarded_headers(request: HTTPConnection) -> tuple[tuple[str, str], ...]:
     headers = [
         (name, value) for name, value in request.headers.items() if _is_forwarded(name.lower())
     ]
@@ -211,7 +230,7 @@ def _forwarded_headers(request: Request) -> tuple[tuple[str, str], ...]:
     return tuple(headers)
 
 
-def _bearer(request: Request) -> str:
+def _bearer(request: HTTPConnection) -> str:
     scheme, token = get_authorization_scheme_param(request.headers.get("authorization"))
     return token if scheme.lower() == "bearer" else ""
 
@@ -247,7 +266,7 @@ async def _container_of(workspace_id: str) -> str:
 
 
 def _query(
-    request: Request, *, presented: tuple[str, ...] = (), dropped: tuple[str, ...] = ()
+    request: HTTPConnection, *, presented: tuple[str, ...] = (), dropped: tuple[str, ...] = ()
 ) -> str:
     """The query as the browser sent it, byte for byte, less any Nexus
     credential in ``token`` and the ``dropped`` parameters (Nexus's own). An
@@ -693,6 +712,270 @@ async def open_remote_app(module_id: str, app: str, request: Request, path: str 
     return RedirectResponse(f"{target}?{query}" if query else target, status_code=307)
 
 
+# -- WebSockets ---------------------------------------------------------------
+
+# While a socket is open, its grant is read again this often: a grant revoked or
+# expired, or of a user now suspended, ends the socket with 1008.
+GRANT_RECHECK_SECONDS = 60.0
+# Checks of an open socket's grant that may fail in a row before it closes.
+GRANT_CHECK_FAILURES = 3
+# The re-check's clock (a test replaces it).
+_sleep = asyncio.sleep
+_sockets = _Slots(MAX_SOCKETS_PER_MODULE, "Too many open sockets to this app")
+# Close codes (RFC 6455, section 7.4.1).
+_NORMAL, _GOING_AWAY, _POLICY, _TOO_LARGE, _ERROR = 1000, 1001, 1008, 1009, 1011
+# A side that cannot send any more waits this long for the other side's close,
+# which tells why the socket ended better than "gone".
+_END_GRACE_SECONDS = 1.0
+
+
+@dataclass(frozen=True)
+class _End:
+    """Why a relayed socket ended: who ended it (the browser, the module, or
+    Nexus itself), with the code and reason the other side gets."""
+
+    side: str
+    code: int
+    reason: str = ""
+
+
+def _close_code(code: int) -> int:
+    """``code`` as a close frame may carry it (1005, 1006 and 1015 only report)."""
+    if code in (0, 1005):
+        return _NORMAL
+    if code in (1006, 1015) or not 1000 <= code <= 4999:
+        return _ERROR
+    return code
+
+
+def _close_reason(reason: str) -> str:
+    """At most 123 bytes of UTF-8, as a close frame holds."""
+    return reason.encode()[:123].decode(errors="ignore")
+
+
+async def _deny(websocket: WebSocket, status: int, detail: str) -> None:
+    """Refuse a handshake: with its HTTP status when the server can send one
+    (the WebSocket denial response), else with a close before the accept,
+    which the server answers 403."""
+    if "websocket.http.response" in websocket.scope.get("extensions", {}):
+        await websocket.send_denial_response(
+            JSONResponse({"detail": detail}, status_code=status, headers=SECURITY_HEADERS)
+        )
+    else:
+        code = _POLICY if status in (401, 403) else _ERROR
+        await websocket.close(code=code, reason=_close_reason(detail))
+
+
+async def serve_remote_app_socket(
+    websocket: WebSocket, grant: str, module_id: str, app: str, path: str = ""
+) -> None:
+    """A page's WebSocket to its app, at a URL below its grant root.
+
+    The grant is checked as for HTTP, and again every GRANT_RECHECK_SECONDS. A
+    link made in a view opens none (403): a socket would let the page write as
+    the person. The ``Origin`` is not checked: the page's origin is opaque
+    (``null``), and the grant is the credential. The browser's socket is
+    accepted only once the module's app accepted it, with its subprotocol and
+    its headers through the same allow-list as HTTP."""
+    granted = await asyncio.to_thread(read_remote_app_grant, grant)
+    if granted is None or (granted.module_id, granted.app) != (module_id, app):
+        await _deny(websocket, 401, _EXPIRED)
+        return
+    if granted.view is not None:
+        await _deny(websocket, 403, read_only_detail(granted.view.person))
+        return
+    try:
+        release = _sockets.acquire(module_id)
+    except HTTPException as exc:
+        await _deny(websocket, exc.status_code, str(exc.detail))
+        return
+    try:
+        socket = await _open_socket(websocket, grant, granted, module_id, app, path)
+        if socket is not None:
+            await _relay(websocket, socket, grant, module_id, app)
+    finally:
+        release()
+
+
+async def _open_socket(
+    websocket: WebSocket,
+    grant: str,
+    granted: RemoteAppGrant,
+    module_id: str,
+    app: str,
+    path: str,
+) -> RemoteSocket | None:
+    """The module's socket, once the browser's is accepted; None when the
+    handshake was refused."""
+    root = grant_root(grant, module_id, app)
+    request = SocketRequest(
+        path="/" + path,
+        # The grant authenticated the handshake: it never reaches the app.
+        query=_query(websocket, presented=(grant, _bearer(websocket))),
+        headers=_forwarded_headers(websocket),
+        subprotocols=tuple(websocket.scope.get("subprotocols") or ()),
+        user_id=granted.user_id,
+        workspace_id=granted.workspace_id,
+        container=await _container_of(granted.workspace_id),
+        root_path=root,
+    )
+    # As for HTTP: for the grant's user, narrowed to opening this app.
+    acting = CallContext(
+        principal=service_account("api"),
+        on_behalf_of=user(granted.user_id),
+        scope=granted.scope,
+        triggered_via="api",
+    )
+    try:
+        with use_call_context(acting):
+            socket = await get_remote_app_directory().open_socket(module_id, app, request)
+    except RemoteAppUnavailable as exc:
+        if exc.status >= 500:
+            _log.warning("Remote app %s/%s: %s", module_id, app, exc.reason)
+        await _deny(websocket, exc.status, exc.reason)
+        return None
+    except RemoteSocketRefused as exc:
+        await _deny(websocket, 403, exc.reason or "The app refused the socket")
+        return None
+    try:
+        # A subprotocol the browser did not ask for would fail its handshake.
+        subprotocol = socket.subprotocol if socket.subprotocol in request.subprotocols else None
+        headers = [
+            (name.lower().encode("latin-1"), value.encode("latin-1"))
+            for name, value in _returned_headers(socket.headers, root, request.path)
+        ]
+        await websocket.accept(subprotocol=subprotocol, headers=headers)
+    except BaseException:
+        await asyncio.shield(socket.close(_GOING_AWAY, ""))
+        raise
+    return socket
+
+
+async def _relay(
+    websocket: WebSocket, socket: RemoteSocket, grant: str, module_id: str, app: str
+) -> None:
+    """The frames both ways, until a side ends the socket or its grant
+    expires; then the other side gets the close."""
+    tasks = [
+        asyncio.ensure_future(_browser_to_module(websocket, socket)),
+        asyncio.ensure_future(_module_to_browser(websocket, socket)),
+        asyncio.ensure_future(_watch_grant(grant, module_id, app)),
+    ]
+    end = _End("nexus", _GOING_AWAY, "")  # Nexus stops (the relay is cancelled)
+    try:
+        done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+        first = next(task for task in tasks if task in done)
+        if first.exception() is not None:
+            _log.warning("A remote app's socket relay failed", exc_info=first.exception())
+            end = _End("nexus", _ERROR, "")
+        else:
+            end = first.result()
+    finally:
+        # One unit, shielded: a cancel of this handler (the server, or the
+        # browser gone) never stops the clean-up halfway, and the module
+        # always gets the close.
+        cleanup = asyncio.ensure_future(_end_relay(tasks, websocket, socket, end))
+        _cleanups.add(cleanup)
+        cleanup.add_done_callback(_cleanups.discard)
+        await asyncio.shield(cleanup)
+
+
+_cleanups: set[asyncio.Task] = set()
+
+
+async def _end_relay(
+    tasks: list[asyncio.Future], websocket: WebSocket, socket: RemoteSocket, end: _End
+) -> None:
+    """The module's close first: a send that waits in the middle of a
+    message then ends without a close of its own (1011, "cut off"), and the
+    module gets the real code. Then the relay's tasks stop, and the browser
+    gets the close unless it ended the socket itself."""
+    code, reason = _close_code(end.code), _close_reason(end.reason)
+    try:
+        # The module gets the browser's code; a socket the module ended is released.
+        await socket.close(code, reason)
+    finally:
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        if end.side != "browser":
+            with contextlib.suppress(Exception):
+                await websocket.close(code=code, reason=reason)
+
+
+async def _browser_to_module(websocket: WebSocket, socket: RemoteSocket) -> _End:
+    """The browser's messages to the module. A slow module stops this loop,
+    and the server then stops reading the browser."""
+    try:
+        while True:
+            message = await websocket.receive()
+            if message["type"] == "websocket.disconnect":
+                code = message.get("code") or 1005
+                # A browser gone without a close went away: never an "error" of the app's.
+                return _End(
+                    "browser", _GOING_AWAY if code == 1006 else code, message.get("reason") or ""
+                )
+            text = message.get("text")
+            data = text.encode() if text is not None else (message.get("bytes") or b"")
+            if len(data) > MAX_SOCKET_MESSAGE_BYTES:
+                return _End("nexus", _TOO_LARGE, "Message too large")
+            await socket.send(SocketMessage(data, text=text is not None))
+    except RemoteSocketClosed:
+        await _sleep(_END_GRACE_SECONDS)  # the module's own close, if it sent one, wins
+        return _End("nexus", _ERROR, "The app is gone")
+    except (WebSocketDisconnect, OSError, RuntimeError):
+        return _End("browser", _GOING_AWAY, "")
+
+
+async def _module_to_browser(websocket: WebSocket, socket: RemoteSocket) -> _End:
+    """The app's messages to the browser. A slow browser stops this loop, and
+    the module's app then waits in its ``send``."""
+    while True:
+        message = await socket.receive()
+        if message.closed:
+            return _End("module", message.code, message.reason)
+        try:
+            if message.text:
+                await websocket.send_text(message.data.decode())
+            else:
+                await websocket.send_bytes(message.data)
+        except UnicodeDecodeError:
+            return _End("nexus", 1007, "Invalid UTF-8")
+        except (WebSocketDisconnect, OSError, RuntimeError):
+            return _End("browser", _GOING_AWAY, "")
+
+
+async def _watch_grant(grant: str, module_id: str, app: str) -> _End:
+    """The grant, read again every GRANT_RECHECK_SECONDS: revoked, expired, or
+    of a suspended user, it ends the socket (1008). A check that fails (IAM
+    not there) is tried again at the next tick: only GRANT_CHECK_FAILURES in
+    a row end it (1011), so that one IAM error does not close every socket of
+    the worker at once."""
+    failures = 0
+    while True:
+        await _sleep(GRANT_RECHECK_SECONDS)
+        try:
+            granted = await asyncio.to_thread(read_remote_app_grant, grant)
+        except Exception:
+            failures += 1
+            _log.warning(
+                "A remote app's grant could not be checked (%d in a row)", failures, exc_info=True
+            )
+            if failures >= GRANT_CHECK_FAILURES:
+                return _End("nexus", _ERROR, "The app link could not be checked")
+            continue
+        failures = 0
+        if (
+            granted is None
+            or (granted.module_id, granted.app) != (module_id, app)
+            or granted.view is not None
+        ):
+            return _End("nexus", _POLICY, _EXPIRED)
+
+
+# -- logs ---------------------------------------------------------------------
+
+
 class RedactGrantFilter(logging.Filter):
     """Hides credentials in uvicorn's access log, whose third argument is the
     path with its query: a remote app's grant, and the value of a credential
@@ -705,10 +988,32 @@ class RedactGrantFilter(logging.Filter):
         return True
 
 
+class RedactWebSocketGrantFilter(logging.Filter):
+    """Hides credentials in uvicorn's WebSocket lines on ``uvicorn.error``
+    (``'%s - "WebSocket %s" [accepted]'``, ``403``, a denial's status), whose
+    second argument is the path with its query."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        args = record.args
+        if (
+            isinstance(record.msg, str)
+            and '"WebSocket %s"' in record.msg
+            and isinstance(args, tuple)
+            and len(args) >= 2
+            and isinstance(args[1], str)
+        ):
+            record.args = (args[0], redact_request_target(args[1]), *args[2:])
+        return True
+
+
 def redact_grants_in_access_log() -> None:
+    """The access log, and uvicorn's WebSocket lines: never a grant."""
     access = logging.getLogger("uvicorn.access")
     if not any(isinstance(f, RedactGrantFilter) for f in access.filters):
         access.addFilter(RedactGrantFilter())
+    error = logging.getLogger("uvicorn.error")
+    if not any(isinstance(f, RedactWebSocketGrantFilter) for f in error.filters):
+        error.addFilter(RedactWebSocketGrantFilter())
 
 
 class RemoteAppPreflight:

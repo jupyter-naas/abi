@@ -22,6 +22,16 @@
   module, the manifest's `catalog` for a remote one); see core
   `services/iam/AGENTS.md`, "Module scopes".
 
+## Next release: WebSockets for module apps
+
+- **discovery**: `discovery:OpenApp` also reaches `abi.mod.*.*.*.app.*.ws`, in the
+  catalog and in the broker's permissions: the subject where Nexus opens a remote
+  app's WebSocket.
+- **api**: The module route guard checks a WebSocket's handshake too. It built a
+  `Request` from the WebSocket scope, which Starlette refuses, so a module's
+  WebSocket route mounted through `api(app)` failed at every handshake. It now opens
+  with a valid credential (`?token=`) and closes with 1008 without one.
+
 <!-- version list -->
 
 ## v6.7.0 (2026-12-02)

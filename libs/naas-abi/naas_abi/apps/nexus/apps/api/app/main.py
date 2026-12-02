@@ -1218,6 +1218,7 @@ def _register_routes(app: FastAPI) -> None:
         open_remote_app,
         redirect_remote_app_root,
         serve_remote_app,
+        serve_remote_app_socket,
     )
 
     # Every method: a user's request is redirected with a 307, which keeps it,
@@ -1247,6 +1248,12 @@ def _register_routes(app: FastAPI) -> None:
         redirect_remote_app_root,
         methods=["GET", "HEAD"],
         include_in_schema=False,
+    )
+    # A page's WebSockets, at relative URLs below its grant root. The catalog URL
+    # takes none: a browser does not follow a redirect on a handshake.
+    app.add_api_websocket_route(
+        "/app-remote/{grant}/{module_id}/{app}/{path:path}",
+        serve_remote_app_socket,
     )
     # The built-in identity provider, at its issuer URL: public (a login page
     # has nobody to authenticate yet), forwarded over NATS to the one module
