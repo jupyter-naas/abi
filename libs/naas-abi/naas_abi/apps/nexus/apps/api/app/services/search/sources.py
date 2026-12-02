@@ -20,6 +20,7 @@ FEATURE_SOURCES: tuple[str, ...] = (
     "slides",
     "sheets",
     "datasets",
+    "vectors",
     "ontology",
     "graph",
     "maps",

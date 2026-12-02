@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
-  Map as MapIcon, Search, MessageSquare, BrainCircuit, Files, Database, Code, Presentation, FileText, Table2, SquareKanban, Network, LayoutGrid, Store, Settings, Home, MoreHorizontal,
+  Map as MapIcon, Search, MessageSquare, BrainCircuit, Files, Database, Boxes, Code, Presentation, FileText, Table2, SquareKanban, Network, LayoutGrid, Store, Settings, Home, MoreHorizontal,
   GraphStar,
 } from 'lucide-react';
 import { useRouter, usePathname } from 'next/navigation';
@@ -42,7 +42,7 @@ type SectionDef = {
   label: string;
   description: string;
   href: string;
-  feature?: 'maps' | 'chat' | 'files' | 'datasets' | 'apps' | 'marketplace' | 'search' | 'ontology' | 'graph' | 'code' | 'slides' | 'documents' | 'sheets' | 'tasks' | 'orchestrations';
+  feature?: 'maps' | 'chat' | 'files' | 'datasets' | 'vectors' | 'apps' | 'marketplace' | 'search' | 'ontology' | 'graph' | 'code' | 'slides' | 'documents' | 'sheets' | 'tasks' | 'orchestrations';
   extraHref?: string;
 };
 
@@ -56,6 +56,7 @@ const SECTIONS: SectionDef[] = [
   { id: 'ontology',    icon: <BrainCircuit size={18} />,  label: 'Ontology',    description: 'Explore ontology classes and relations', href: '/ontology',    feature: 'ontology' },
   { id: 'graph',       icon: <GraphStar size={18} />,     label: 'Knowledge Graph', description: 'Browse the knowledge graph',        href: '/graph', feature: 'graph' },
   { id: 'datasets',    icon: <Database size={18} />,      label: 'Datasets',    description: 'Manage structured datasets',            href: '/datasets',    feature: 'datasets' },
+  { id: 'vectors',     icon: <Boxes size={18} />,         label: 'Vectors',     description: 'Vector collections: inspect and search embeddings', href: '/vectors', feature: 'vectors' },
   { id: 'slides',      icon: <Presentation size={18} />,  label: 'Slides',      description: 'Create and edit presentation decks',    href: '/slides',      feature: 'slides' },
   { id: 'documents',   icon: <FileText size={18} />,      label: 'Documents',   description: 'Create and edit rich documents',        href: '/documents',   feature: 'documents' },
   { id: 'sheets',      icon: <Table2 size={18} />,        label: 'Sheets',      description: 'Spreadsheets with HTML source and XLSX export', href: '/sheets', feature: 'sheets' },
@@ -140,6 +141,7 @@ export function Sidebar() {
   const canChat = useFeature('chat');
   const canFiles = useFeature('files');
   const canDatasets = useFeature('datasets');
+  const canVectors = useFeature('vectors');
   const canApps = useFeature('apps');
   const canMarketplace = useFeature('marketplace');
   const canSearch = useFeature('search');
@@ -252,6 +254,7 @@ export function Sidebar() {
     if (feature === 'chat') return !!canChat;
     if (feature === 'files') return !!canFiles;
     if (feature === 'datasets') return !!canDatasets;
+    if (feature === 'vectors') return !!canVectors;
     if (feature === 'apps') return !!canApps;
     if (feature === 'marketplace') return !!canMarketplace;
     if (feature === 'search') return !!canSearch;
@@ -287,7 +290,7 @@ export function Sidebar() {
       .filter((s) => isFeatureEnabled(s.feature))
       .sort((a, b) => (index.get(a.id) ?? 999) - (index.get(b.id) ?? 999));
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sidebarNavOrder, canMaps, canChat, canFiles, canDatasets, canApps, canMarketplace, canSearch, canOntology, canGraph, canCode, canSlides, canDocuments, canSheets, canTasks, canOrchestrations]);
+  }, [sidebarNavOrder, canMaps, canChat, canFiles, canDatasets, canVectors, canApps, canMarketplace, canSearch, canOntology, canGraph, canCode, canSlides, canDocuments, canSheets, canTasks, canOrchestrations]);
 
   const dockLayout = layoutDockNav(
     navMeasure?.available ?? Number.POSITIVE_INFINITY,
@@ -315,6 +318,7 @@ export function Sidebar() {
       case 'graph':    return getWorkspacePath(currentWorkspaceId, '/graph/explorer');
       case 'files':    return getWorkspacePath(currentWorkspaceId, '/files');
       case 'datasets': return getWorkspacePath(currentWorkspaceId, '/datasets');
+      case 'vectors':  return getWorkspacePath(currentWorkspaceId, '/vectors');
       case 'code':     return getWorkspacePath(currentWorkspaceId, '/code');
       case 'slides':   return getWorkspacePath(currentWorkspaceId, '/slides');
       case 'documents': return getWorkspacePath(currentWorkspaceId, '/documents');

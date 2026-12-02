@@ -57,6 +57,7 @@ export function QuickOpen() {
   const canChat = useFeature('chat');
   const canFiles = useFeature('files');
   const canDatasets = useFeature('datasets');
+  const canVectors = useFeature('vectors');
   const canAgents = useFeature('agents');
   const canApps = useFeature('apps');
   const canMarketplace = useFeature('marketplace');
@@ -78,6 +79,7 @@ export function QuickOpen() {
     ontology: canOntology,
     graph: canGraph,
     datasets: canDatasets,
+    vectors: canVectors,
     slides: canSlides,
     documents: canDocuments,
     code: canCode,
@@ -212,6 +214,7 @@ export function QuickOpen() {
     canChat,
     canFiles,
     canDatasets,
+    canVectors,
     canAgents,
     canApps,
     canMarketplace,

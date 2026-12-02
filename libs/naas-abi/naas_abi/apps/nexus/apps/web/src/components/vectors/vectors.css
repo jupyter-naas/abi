@@ -1,0 +1,137 @@
+/* Vectors, shared by the workspace feature and Platform Settings › Data › Vector store.
+   The cards themselves are components/data-card.css. */
+
+.vectors-dashboard,
+.vector-collection {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  min-width: 0;
+}
+
+.vectors-collections-db {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.vectors-collections-db__empty {
+  padding: 24px 0;
+  font-size: var(--font-size-sm);
+  color: var(--muted-foreground-hex);
+  text-align: center;
+}
+
+/* A workspace's pages: highlights in the workspace's colour, not the platform's. */
+.vectors-dashboard[data-scope='workspace'] .data-card {
+  cursor: pointer;
+}
+
+.vectors-dashboard[data-scope='workspace'] .data-card:hover {
+  border-color: color-mix(in srgb, var(--workspace-accent, var(--color-primary)) 55%, transparent);
+}
+
+.vectors-dashboard[data-scope='workspace'] .data-card:focus-visible {
+  outline: 2px solid var(--workspace-accent, var(--color-primary));
+  outline-offset: 1px;
+}
+
+.vectors-dashboard[data-scope='workspace'] .data-card-icon {
+  color: var(--workspace-accent, var(--color-primary));
+  background-color: color-mix(in srgb, var(--workspace-accent, var(--color-primary)) 10%, transparent);
+}
+
+.vector-collection-stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: var(--space-3);
+}
+
+.vector-collection-panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.vector-collection-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.vector-collection-bar__end {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.vector-id {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+  word-break: break-all;
+}
+
+.vector-cell {
+  display: block;
+  max-width: 280px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vector-cell--empty {
+  color: var(--muted-foreground-hex);
+}
+
+.vector-search-form {
+  display: grid;
+  gap: var(--space-3);
+  max-width: 720px;
+}
+
+.vector-search-form textarea {
+  min-height: 96px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+}
+
+.vector-search-k {
+  width: 96px;
+}
+
+.vector-info {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 8px 24px;
+  margin: 0;
+  font-size: var(--font-size-sm);
+}
+
+.vector-info dt {
+  color: var(--muted-foreground-hex);
+}
+
+.vector-info dd {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.vector-danger {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-4);
+  border: 1px solid color-mix(in srgb, var(--destructive-hex, #dc2626) 35%, transparent);
+}
+
+.vector-danger p {
+  margin: 0;
+  font-size: var(--font-size-sm);
+  color: var(--muted-foreground-hex);
+}

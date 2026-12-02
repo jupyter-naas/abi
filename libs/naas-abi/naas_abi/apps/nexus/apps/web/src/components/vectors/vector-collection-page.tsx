@@ -1,0 +1,390 @@
+'use client';
+
+/**
+ * One vector collection, one component for both pages (the Datasets table page pattern): the
+ * workspace feature (`/workspace/{id}/vectors/{collection}`) and Platform Settings › Data ›
+ * Vector store (#1723). The page gives the API (its scope), who may write, and where the back
+ * arrow leads.
+ *
+ * A back arrow and the title, the KPIs (Vectors · Dimension · Distance · Payload fields: the
+ * keys of the first page), then the tabs Vectors · Search · Info. The tab is the page's to keep
+ * (`tab`, `onTabChange`: the URL's `?tab=`), else the component's.
+ */
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { Boxes, Braces, FileQuestion, Info, Ruler, Rows3, Search, Sigma, Trash2 } from 'lucide-react';
+import { Button } from '@/components/ui/button';
+import { ConfirmDialog } from '@/components/ui/dialogs';
+import { EmptyState } from '@/components/ui/empty-state';
+import { KpiCard } from '@/components/ui/kpi-card';
+import { Notice } from '@/components/ui/notice';
+import { PageHeader } from '@/components/ui/page-header';
+import { SettingsBackButton } from '@/components/settings/settings-ui';
+import { Loading } from '@/components/ui/spinner';
+import { Tabs, type TabItem } from '@/components/ui/tabs';
+import type { VectorsApi } from './vectors-api';
+import { VectorsTable } from './vectors-table';
+import { VectorSearchPanel } from './vector-search';
+import {
+  DEFAULT_K,
+  documentFields,
+  fieldCount,
+  formatCount,
+  placementLabel,
+  type DocumentFields,
+  type SearchDraft,
+} from './vectors-model';
+import type { VectorCollection, VectorDocument } from './vectors-types';
+import './vectors.css';
+
+export const COLLECTION_TABS = ['vectors', 'search', 'info'] as const;
+export type CollectionTab = (typeof COLLECTION_TABS)[number];
+
+/** `?tab=` as a tab of the page: Vectors unless it names another. */
+export function collectionTab(value: string | null | undefined): CollectionTab {
+  return (COLLECTION_TABS as readonly string[]).includes(value ?? '') ? (value as CollectionTab) : 'vectors';
+}
+
+/** Vectors read per page of the API. */
+export const PAGE_LIMIT = 50;
+
+function message(failure: unknown, fallback: string): string {
+  return failure instanceof Error && failure.message ? failure.message : fallback;
+}
+
+function statusOf(failure: unknown): number {
+  const status = (failure as { status?: unknown })?.status;
+  return typeof status === 'number' ? status : 0;
+}
+
+/** The collection's vectors, page after page (`next_cursor`), and the fields of the first page. */
+export function useVectorPages(api: VectorsApi, name: string) {
+  const [documents, setDocuments] = useState<VectorDocument[]>([]);
+  const [nextCursor, setNextCursor] = useState<string | null>(null);
+  const [firstFields, setFirstFields] = useState<DocumentFields | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    setDocuments([]);
+    setNextCursor(null);
+    setFirstFields(null);
+    setLoading(true);
+    setError(null);
+    api
+      .vectors(name, { limit: PAGE_LIMIT }, controller.signal)
+      .then((page) => {
+        if (controller.signal.aborted) return;
+        setDocuments(page.vectors);
+        setNextCursor(page.next_cursor);
+        setFirstFields(documentFields(page.vectors));
+      })
+      .catch((failure: unknown) => {
+        if (!controller.signal.aborted) setError(message(failure, 'Could not read the vectors.'));
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setLoading(false);
+      });
+    return () => controller.abort();
+  }, [api, name]);
+
+  const loadMore = useCallback(async () => {
+    if (!nextCursor || loadingMore) return;
+    setLoadingMore(true);
+    setError(null);
+    try {
+      const page = await api.vectors(name, { limit: PAGE_LIMIT, cursor: nextCursor });
+      setDocuments((current) => {
+        const seen = new Set(current.map((document) => document.id));
+        return [...current, ...page.vectors.filter((document) => !seen.has(document.id))];
+      });
+      setNextCursor(page.next_cursor);
+    } catch (failure) {
+      setError(message(failure, 'Could not read more vectors.'));
+    } finally {
+      setLoadingMore(false);
+    }
+  }, [api, name, nextCursor, loadingMore]);
+
+  /** Vectors deleted: out of the rows loaded. */
+  const forget = useCallback((ids: string[]) => {
+    const gone = new Set(ids);
+    setDocuments((current) => current.filter((document) => !gone.has(document.id)));
+  }, []);
+
+  return { documents, nextCursor, firstFields, loading, loadingMore, error, loadMore, forget };
+}
+
+const EMPTY_DRAFT: SearchDraft = { mode: 'vector', vector: '', id: '', text: '', k: String(DEFAULT_K) };
+
+export interface VectorCollectionPageProps {
+  api: VectorsApi;
+  name: string;
+  /** The workspace the page is in: its own collections are "This workspace", and writable. */
+  workspaceId?: string | null;
+  /** A collection's Placement, when the page words it otherwise (Platform Settings). */
+  placementOf?: (collection: VectorCollection) => string;
+  /** Owners and admins: delete vectors (in the workspace's own collections). */
+  canWrite?: boolean;
+  /** The platform admin: drop the collection (Info). */
+  canDrop?: boolean;
+  /** The arrow before the title: back to the collections. */
+  onBack?: () => void;
+  backLabel?: string;
+  /** The tab shown, when the page keeps it (the URL); else the component does. */
+  tab?: CollectionTab;
+  onTabChange?: (tab: CollectionTab) => void;
+  /** The collection dropped: the page leaves. */
+  onDropped?: () => void;
+  /** Top-right of the header. */
+  actions?: ReactNode;
+}
+
+export function VectorCollectionPage({
+  api,
+  name,
+  workspaceId = null,
+  placementOf,
+  canWrite = false,
+  canDrop = false,
+  onBack,
+  backLabel = 'Vectors',
+  tab: shownTab,
+  onTabChange,
+  onDropped,
+  actions,
+}: VectorCollectionPageProps) {
+  const [ownTab, setOwnTab] = useState<CollectionTab>('vectors');
+  const tab = shownTab ?? ownTab;
+  const openTab = useCallback(
+    (next: CollectionTab) => {
+      if (onTabChange) onTabChange(next);
+      else setOwnTab(next);
+    },
+    [onTabChange],
+  );
+
+  // The collection: its figures, its placement, the model its vectors record.
+  const [collection, setCollection] = useState<VectorCollection | null>(null);
+  const [describing, setDescribing] = useState(true);
+  const [describeError, setDescribeError] = useState<{ message: string; status: number } | null>(null);
+  useEffect(() => {
+    const controller = new AbortController();
+    setCollection(null);
+    setDescribing(true);
+    setDescribeError(null);
+    api
+      .describe(name, controller.signal)
+      .then((described) => {
+        if (!controller.signal.aborted) setCollection(described);
+      })
+      .catch((failure: unknown) => {
+        if (!controller.signal.aborted)
+          setDescribeError({ message: message(failure, 'Could not read the collection.'), status: statusOf(failure) });
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setDescribing(false);
+      });
+    return () => controller.abort();
+  }, [api, name]);
+
+  const pages = useVectorPages(api, name);
+  const allFields = useMemo(() => documentFields(pages.documents), [pages.documents]);
+
+  // The search form, kept across tabs; a row's "More like this" fills it and runs it.
+  const [draft, setDraft] = useState<SearchDraft>(EMPTY_DRAFT);
+  const [runToken, setRunToken] = useState(0);
+  const moreLikeThis = useCallback(
+    (id: string) => {
+      setDraft((current) => ({ ...current, mode: 'id', id }));
+      setRunToken((token) => token + 1);
+      openTab('search');
+    },
+    [openTab],
+  );
+
+  const placement = collection ? (placementOf ?? ((c: VectorCollection) => placementLabel(c, workspaceId)))(collection) : null;
+  // A workspace writes its own collections only: the others are read-only there (the API says so too).
+  const writable =
+    canWrite && !!collection && (api.scope !== 'workspace' || (!!workspaceId && collection.workspace_id === workspaceId));
+
+  const deleteVectors = async (ids: string[]) => {
+    const after = await api.deleteVectors(name, ids);
+    pages.forget(ids);
+    // The answer's figures; the model and `text_search` only come from `describe`: kept.
+    setCollection((current) => ({
+      ...after,
+      embedding_model: current?.embedding_model ?? null,
+      text_search: current?.text_search ?? false,
+    }));
+  };
+
+  const [dropping, setDropping] = useState(false);
+  const [confirmDrop, setConfirmDrop] = useState(false);
+  const [dropError, setDropError] = useState<string | null>(null);
+  const drop = async () => {
+    setDropping(true);
+    setDropError(null);
+    try {
+      await api.drop(name);
+      setConfirmDrop(false);
+      onDropped?.();
+    } catch (failure) {
+      setDropError(message(failure, 'Could not delete the collection.'));
+    } finally {
+      setDropping(false);
+    }
+  };
+
+  const header = (
+    <PageHeader
+      leading={onBack ? <SettingsBackButton label={backLabel} onClick={onBack} /> : undefined}
+      title={name}
+      description={placement ? `${placement} · vector collection` : undefined}
+      actions={actions}
+    />
+  );
+
+  if (describeError?.status === 404) {
+    return (
+      <div className="vector-collection" data-scope={api.scope}>
+        {header}
+        <EmptyState
+          framed
+          icon={<FileQuestion size={20} />}
+          title="Collection not found"
+          description={`${name} does not exist, or it is not shown here.`}
+          action={
+            onBack ? (
+              <Button variant="secondary" size="sm" onClick={onBack}>
+                Back to {backLabel}
+              </Button>
+            ) : undefined
+          }
+        />
+      </div>
+    );
+  }
+
+  const fields = pages.firstFields;
+  const items: TabItem<CollectionTab>[] = [
+    {
+      id: 'vectors',
+      label: 'Vectors',
+      icon: <Rows3 size={14} aria-hidden="true" />,
+      count: collection ? formatCount(collection.vectors) : undefined,
+    },
+    { id: 'search', label: 'Search', icon: <Search size={14} aria-hidden="true" /> },
+    { id: 'info', label: 'Info', icon: <Info size={14} aria-hidden="true" /> },
+  ];
+
+  let panel: ReactNode;
+  if (tab === 'vectors') {
+    panel = pages.loading ? (
+      <Loading label="Loading vectors…" />
+    ) : pages.documents.length === 0 && !pages.error ? (
+      <EmptyState framed icon={<Rows3 size={20} />} title="No vectors yet" description="The collection is empty." />
+    ) : (
+      <>
+        {pages.error ? <Notice tone="error">{pages.error}</Notice> : null}
+        <VectorsTable
+          documents={pages.documents}
+          fields={allFields}
+          total={collection?.vectors ?? null}
+          nextCursor={pages.nextCursor}
+          loadingMore={pages.loadingMore}
+          onLoadMore={() => void pages.loadMore()}
+          canDelete={writable}
+          onDelete={deleteVectors}
+          onMoreLikeThis={moreLikeThis}
+          exportName={name}
+        />
+      </>
+    );
+  } else if (tab === 'search') {
+    panel = describing ? (
+      <Loading label="Loading the collection…" />
+    ) : (
+      <VectorSearchPanel
+        api={api}
+        collection={collection ?? { name, dimension: null, text_search: false }}
+        draft={draft}
+        onDraftChange={setDraft}
+        runToken={runToken}
+        onMoreLikeThis={moreLikeThis}
+      />
+    );
+  } else {
+    panel = describing ? (
+      <Loading label="Loading the collection…" />
+    ) : (
+      <div className="vector-collection-panel" data-info="">
+        <dl className="vector-info">
+          <dt>Name</dt>
+          <dd className="vector-id">{name}</dd>
+          <dt>Placement</dt>
+          <dd>{placement ?? '—'}</dd>
+          <dt>Embedding model</dt>
+          <dd data-embedding-model="">{collection?.embedding_model || 'None recorded: search by vector or by id'}</dd>
+          <dt>Distance</dt>
+          <dd>{collection?.distance ?? '—'}</dd>
+          <dt>Dimension</dt>
+          <dd>{formatCount(collection?.dimension)}</dd>
+          <dt>Vectors</dt>
+          <dd>{formatCount(collection?.vectors)}</dd>
+        </dl>
+        {canDrop ? (
+          <div className="vector-danger" data-drop-collection="">
+            <p>Deleting the collection drops every vector in it, wherever it is used.</p>
+            <Button
+              variant="destructive"
+              size="sm"
+              onClick={() => {
+                setDropError(null);
+                setConfirmDrop(true);
+              }}
+              data-action="drop-collection"
+            >
+              <Trash2 size={14} aria-hidden="true" />
+              Delete collection
+            </Button>
+          </div>
+        ) : null}
+      </div>
+    );
+  }
+
+  return (
+    <div className="vector-collection" data-scope={api.scope}>
+      {header}
+      {describeError ? <Notice tone="error">{describeError.message}</Notice> : null}
+      <div className="vector-collection-stats" aria-label="Collection figures">
+        <KpiCard label="Vectors" value={formatCount(collection?.vectors)} icon={Boxes} />
+        <KpiCard label="Dimension" value={formatCount(collection?.dimension)} icon={Ruler} />
+        <KpiCard label="Distance" value={collection?.distance ?? '—'} icon={Sigma} />
+        <KpiCard
+          label="Payload fields"
+          value={fields ? formatCount(fieldCount(fields)) : '—'}
+          icon={Braces}
+          hint={fields ? 'Payload and metadata keys of the first page' : undefined}
+        />
+      </div>
+      <Tabs items={items} value={tab} onChange={openTab} label="Collection views" />
+      <div className="vector-collection-panel" role="tabpanel" aria-label={tab}>
+        {panel}
+      </div>
+      <ConfirmDialog
+        open={confirmDrop}
+        title={`Delete ${name}?`}
+        description="The collection and every vector in it are dropped for good."
+        confirmLabel="Delete collection"
+        confirmText={name}
+        busy={dropping}
+        error={dropError}
+        onConfirm={() => void drop()}
+        onCancel={() => setConfirmDrop(false)}
+      />
+    </div>
+  );
+}

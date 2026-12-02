@@ -1,0 +1,83 @@
+'use client';
+
+/**
+ * Vectors in a workspace: the shared dashboard (`components/vectors`) over the collections the
+ * workspace shows (its own, and the others its offer leaves open). New collection is its owners'
+ * and admins'. Platform Settings › Data › Vector store renders the same dashboard (#1723).
+ */
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Plus } from 'lucide-react';
+import { useRouter } from 'next/navigation';
+import { Button } from '@/components/ui/button';
+import { toast } from '@/components/ui/toast';
+import { Header } from '@/components/shell/header';
+import { VectorsDashboard } from '@/components/vectors/vectors-dashboard';
+import { NewCollectionDialog } from '@/components/vectors/new-collection-dialog';
+import { workspacePlacement } from '@/components/vectors/collections-database';
+import { useVectorsStore, vectorsApiFor } from '@/stores/vectors';
+import { useWorkspaceStore } from '@/stores/workspace';
+import { useCanWriteVectors } from './lib/vectors-access';
+import { vectorsCollectionPath } from './lib/vectors-route';
+import './vectors.css';
+
+export default function VectorsCatalog() {
+  const router = useRouter();
+  const workspaceId = useWorkspaceStore((s) => s.currentWorkspaceId);
+  const collections = useVectorsStore((s) => s.collections);
+  const listedFor = useVectorsStore((s) => s.workspaceId);
+  const loading = useVectorsStore((s) => s.loading);
+  const error = useVectorsStore((s) => s.error);
+  const fetchCollections = useVectorsStore((s) => s.fetchCollections);
+  const canWrite = useCanWriteVectors();
+  const [creating, setCreating] = useState(false);
+
+  useEffect(() => {
+    if (workspaceId) void fetchCollections(workspaceId);
+  }, [workspaceId, fetchCollections]);
+
+  const api = useMemo(() => (workspaceId ? vectorsApiFor(workspaceId) : null), [workspaceId]);
+  const placementOf = useMemo(() => workspacePlacement(workspaceId), [workspaceId]);
+  const shown = listedFor === workspaceId ? collections : [];
+  const open = useCallback(
+    (name: string) => router.push(vectorsCollectionPath(workspaceId, name)),
+    [router, workspaceId],
+  );
+
+  return (
+    <div className="vectors-root">
+      <Header title="Vectors" />
+      <div className="vectors-body">
+        <VectorsDashboard
+          scope="workspace"
+          collections={shown}
+          loading={loading}
+          error={error}
+          workspaceId={workspaceId}
+          placementOf={placementOf}
+          onOpen={(collection) => open(collection.name)}
+          actions={
+            canWrite && api ? (
+              <Button size="sm" onClick={() => setCreating(true)} data-action="new-collection">
+                <Plus size={14} aria-hidden="true" />
+                New collection
+              </Button>
+            ) : undefined
+          }
+        />
+      </div>
+      {creating && api ? (
+        <NewCollectionDialog
+          api={api}
+          taken={shown.map((collection) => collection.name)}
+          onClose={() => setCreating(false)}
+          onCreated={(created) => {
+            setCreating(false);
+            toast.success(`${created.name} created`);
+            void fetchCollections(workspaceId);
+            open(created.name);
+          }}
+        />
+      ) : null}
+    </div>
+  );
+}
