@@ -7,7 +7,7 @@ import { useWorkspaceStore } from '@/stores/workspace';
 
 import {
   officeSurfaceFromPath,
-  pickDocumentsOfficeAgent,
+  pickFeaturePaneAgent,
   pickPaneOfficeAgent,
   pickWorkspaceDefaultAgent,
 } from './pick-workspace-default-agent';
@@ -54,7 +54,7 @@ describe('pickWorkspaceDefaultAgent', () => {
 
 });
 
-describe('pickDocumentsOfficeAgent', () => {
+describe("pickFeaturePaneAgent on 'documents'", () => {
   it('prefers listed Nexus Documents over the workspace default', () => {
     const orchestrator = { id: 'default', isDefault: true, name: 'Orchestrator' };
     const sections = {
@@ -63,13 +63,13 @@ describe('pickDocumentsOfficeAgent', () => {
       name: 'Documents',
       class_name: 'naas_abi.agents.DocumentsAgent/DocumentsAgent',
     };
-    expect(pickDocumentsOfficeAgent([orchestrator, sections])?.id).toBe('documents');
+    expect(pickFeaturePaneAgent([orchestrator, sections], 'documents')?.id).toBe('documents');
   });
 
   it('falls back to the workspace default when Documents is not on the roster', () => {
     const orchestrator = { id: 'default', isDefault: true, name: 'Orchestrator' };
     const abi = { id: 'abi', isDefault: false, name: 'Abi' };
-    expect(pickDocumentsOfficeAgent([abi, orchestrator])?.id).toBe('default');
+    expect(pickFeaturePaneAgent([abi, orchestrator], 'documents')?.id).toBe('default');
   });
 
   it('ignores an office agent that is not Nexus Documents', () => {
@@ -80,7 +80,7 @@ describe('pickDocumentsOfficeAgent', () => {
       name: 'Office Documents',
       class_name: 'acme.office.agents.SheetDocumentsAgent/SheetDocumentsAgent',
     };
-    expect(pickDocumentsOfficeAgent([orchestrator, other])?.id).toBe('default');
+    expect(pickFeaturePaneAgent([orchestrator, other], 'documents')?.id).toBe('default');
   });
 });
 
