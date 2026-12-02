@@ -3,6 +3,8 @@ import { siteIdentitySections, siteName, type SiteIdentity } from './general-mod
 
 const SITE: SiteIdentity = {
   name: 'Acme Portal',
+  domain: 'acme.example',
+  ontology_namespace: 'https://ontology.acme.example/',
   tab_title: 'Acme | Nexus',
   favicon_url: 'https://acme.example/favicon.ico',
   logo_url: '/logos/acme.png',
@@ -70,6 +72,25 @@ describe('siteIdentitySections', () => {
     expect(addresses?.rows).toEqual([
       { key: null, label: 'Web address', value: { kind: 'url', url: 'https://nexus.acme.example' } },
       { key: null, label: 'API address', value: { kind: 'url', url: 'https://api.acme.example' } },
+      { key: null, label: 'Ontology namespace', value: { kind: 'text', text: 'https://ontology.acme.example/' } },
     ]);
+  });
+
+  it('shows the domain in the site identity, under the name', () => {
+    const identity = siteIdentitySections(SITE, ADDRESSES).find((s) => s.id === 'identity');
+    expect(identity?.rows.slice(0, 2).map((r) => r.label)).toEqual(['Name', 'Domain']);
+    expect(row('identity', 'Domain')).toEqual({
+      key: 'domain',
+      label: 'Domain',
+      value: { kind: 'text', text: 'acme.example' },
+    });
+  });
+
+  it('shows no domain and no namespace as not set', () => {
+    const sections = siteIdentitySections({ ...SITE, domain: null, ontology_namespace: undefined }, ADDRESSES);
+    const find = (id: string, label: string) =>
+      sections.find((s) => s.id === id)?.rows.find((r) => r.label === label)?.value;
+    expect(find('identity', 'Domain')).toEqual({ kind: 'unset' });
+    expect(find('addresses', 'Ontology namespace')).toEqual({ kind: 'unset' });
   });
 });

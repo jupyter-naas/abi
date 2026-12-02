@@ -67,4 +67,17 @@ describe('Platform › General is laid out as Organization › General', () => {
     ]);
     expect(m.host.querySelector('.org-settings-card-heading-title')).toBeNull();
   });
+
+  it('shows the domain and the ontology namespace, read-only', async () => {
+    site = { ...site, domain: 'example.org', ontology_namespace: 'https://ontology.example.org/' };
+    const m = await open();
+    const rows = [...m.host.querySelectorAll('.platform-general-row')];
+    const value = (label: string) =>
+      rows.find((r) => r.querySelector('dt')?.textContent?.startsWith(label))?.querySelector('dd');
+    expect(value('Domain')?.textContent).toBe('example.org');
+    expect(value('Ontology namespace')?.textContent).toBe('https://ontology.example.org/');
+    const labels = rows.map((r) => r.querySelector('dt')?.firstChild?.textContent);
+    expect(labels.indexOf('Ontology namespace')).toBe(labels.indexOf('API address') + 1);
+    expect(m.host.querySelector('input, textarea, select')).toBeNull();
+  });
 });

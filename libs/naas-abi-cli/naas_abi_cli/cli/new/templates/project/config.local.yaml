@@ -108,6 +108,10 @@ modules:
         # The name the emails Nexus sends (invitations) call the application:
         email_app_name: "ABI Platform"
         tenant:
+          # The platform's domain (a host name), shown in Platform Settings > General.
+          # The ontology namespace is https://ontology.<domain>/ unless
+          # nexus_config.ontology_base_uri names one ("http://ontology.naas.ai/" with neither).
+          # domain: "example.org"
           tab_title: "ABI AI Platform"
           primary_color: "#34D399"
           accent_color: "#34D399"

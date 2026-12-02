@@ -75,6 +75,10 @@ modules:
         # code, and `abi dev code` prints it). The `users:` below are made at the
         # provider when the API starts, and keep the roles configured here.
         tenant:
+          # The platform's domain (a host name), shown in Platform Settings > General.
+          # The ontology namespace is https://ontology.<domain>/ unless
+          # nexus_config.ontology_base_uri names one ("http://ontology.naas.ai/" with neither).
+          # domain: "example.org"
           tab_title: "ABI"
           # Social sharing preview - shown when the platform URL is shared in
           # Slack, Twitter/X, iMessage, LinkedIn, etc.
