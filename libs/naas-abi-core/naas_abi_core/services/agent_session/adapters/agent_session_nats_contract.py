@@ -41,12 +41,13 @@ AUTH_HEADER = "Nats-Auth-Token"
 RETRYABLE = frozenset({"CAPACITY", "UNAVAILABLE"})
 
 
-def raise_for_error(code: str, message: str, session_id: str = "") -> None:
+def raise_for_error(code: str, message: str, session_id: str | None) -> None:
     """Raise what the primary encoded: the service's own refusal by its code,
-    ``SessionNotFoundError`` for ``NOT_FOUND``, IAM's ``PermissionDeniedError``,
-    else ``RuntimeError``."""
-    if code == "NOT_FOUND":
-        error = SessionNotFoundError(session_id or "-")
+    ``SessionNotFoundError`` for ``NOT_FOUND`` on a session (IAM's
+    ``ResourceNotFoundError`` for a call that names none: a start, a list),
+    IAM's ``PermissionDeniedError``, else ``RuntimeError``."""
+    if code == "NOT_FOUND" and session_id:
+        error = SessionNotFoundError(session_id)
         error.args = (message,)
         raise error
     raise_authorization_error(code, message)

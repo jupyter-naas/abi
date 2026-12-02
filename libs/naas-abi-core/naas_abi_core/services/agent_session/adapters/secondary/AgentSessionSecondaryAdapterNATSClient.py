@@ -2,18 +2,31 @@
 engine (``AgentSessionPrimaryAdapterNATS``).
 
 A client engine's ``services.agent_session``. Each operation is one request
-and reply (``nats_rpc.NatsRPCClient``), made for the current call's user; the
-service's refusals come back as the same exceptions (``raise_for_error``).
-Calls are never replayed: a timeout can hide a completed operation.
+and reply (on a private ``nats_rpc.NatsRPCClient``), made for the current
+call's user; the service's refusals come back as the same exceptions
+(``raise_for_error``). Calls are never replayed: a timeout can hide a
+completed operation. ``close(session_id)`` closes a session;
+``close_connection()`` closes the client's NATS connection (the engine does it
+at shutdown).
 
 ``stream`` follows a session over a ``follow`` transfer stream: stored events
-after ``after_seq``, then live ones. The first ``open`` is made in the call, so
-a refusal (``SessionNotFoundError``...) is raised there. A thread of the stream
-then reads the frames. When the stream ends without its last frame (the
-serving engine drained, a transfer expired, the connection dropped), it opens
-the follow again from the last ``seq`` it got, and drops what it got already:
-no gap and no duplicate. It gives up after ``reconnect_seconds`` with no
-engine to answer (``ServiceNotRunningError``).
+after ``after_seq``, then live ones (``FollowStream``). The first ``open`` is
+made in the call, so a refusal (``SessionNotFoundError``...) is raised there.
+A thread of the stream then reads the frames into a bounded buffer: when the
+reader is slow, the thread waits, and so does the server. When the stream ends
+without its last frame (the serving engine drained, a transfer expired, the
+connection dropped), it opens the follow again from the last ``seq`` it got,
+and drops what it got already: no gap and no duplicate.
+
+- A transfer that the engine ends (a drain) is opened again at once.
+- A transfer that fails is opened again after a backoff (0.05 s, doubled, at
+  most 2 s). The give-up timer starts at the first failure and is reset only
+  by an event, or by a transfer that stayed up for ``reconnect_seconds``.
+  After ``reconnect_seconds`` of failures: ``ServiceNotRunningError``.
+- A refusal at an open, a frame or an event this client cannot read (an event
+  kind it does not know), or a gap in the ``seq``: raised to the reader at once.
+- Close the stream after use (a context manager). A stream that is dropped
+  without ``close`` stops its thread when it is garbage collected.
 """
 
 from __future__ import annotations
@@ -23,10 +36,12 @@ import contextvars
 import queue
 import threading
 import time
+import weakref
 from collections.abc import Callable, Iterator
 from contextlib import AbstractContextManager
-from typing import Any
+from typing import Any, Self
 
+from google.protobuf.message import DecodeError
 from naas_abi_proto.agent_session.v1 import agent_session_pb2 as pb
 from nats.errors import NoRespondersError
 
@@ -64,7 +79,14 @@ from naas_abi_core.services.iam.IAMPorts import (
     ResourceNotFoundError,
 )
 
+# Events a follow holds for its reader; past it, the reading thread waits.
+FOLLOW_BUFFER = 1000
+FIRST_DELAY_SECONDS = 0.05
+MAX_DELAY_SECONDS = 2.0
+
 _END = object()
+
+Opened = tuple[AbstractContextManager, Iterator[bytes], float]
 
 
 def _final(exc: BaseException) -> bool:
@@ -74,23 +96,25 @@ def _final(exc: BaseException) -> bool:
     return isinstance(exc, AgentSessionError) and exc.code not in RETRYABLE
 
 
-class AgentSessionSecondaryAdapterNATSClient(NatsRPCClient, AgentSessions):
-    """Calls a remote ``AgentSessionPrimaryAdapterNATS`` over NATS."""
+class FollowUnreadableError(RuntimeError):
+    """A follow frame or event this client cannot take (an event kind it does
+    not know), or a gap in the ``seq``: raised to the reader, never retried."""
 
-    def __init__(
+
+class _Left(Exception):
+    """The reader closed the follow."""
+
+
+class _AgentSessionRPC(NatsRPCClient):
+    """The wire: request and reply, and ``follow`` transfers."""
+
+    def call(
         self,
-        nats_url: str,
-        credentials: TokenSource,
-        timeout_seconds: float = 10.0,
-        *,
-        reconnect_seconds: float = 60.0,
-    ) -> None:
-        super().__init__(
-            nats_url, credentials, timeout_seconds, auth_header=AUTH_HEADER
-        )
-        self.reconnect_seconds = reconnect_seconds
-
-    def _rpc(self, operation: str, request: Any, response_cls: Any, session_id=""):
+        operation: str,
+        request: Any,
+        response_cls: Any,
+        session_id: str | None,
+    ) -> Any:
         request.context.CopyFrom(self._context())
         try:
             response = self._call(
@@ -101,6 +125,51 @@ class AgentSessionSecondaryAdapterNATSClient(NatsRPCClient, AgentSessions):
         if response.HasField("error"):
             raise_for_error(response.error.code, response.error.message, session_id)
         return response
+
+    def open_follow(
+        self, session_id: str, after_seq: int, stop: Callable[[], bool]
+    ) -> Opened:
+        """One ``follow`` transfer, opened and started: its context (leaving it
+        closes the transfer), its frames, and when it opened. Refusals raise."""
+        stream = self._transfer_stream(
+            TRANSFER_PREFIX,
+            FOLLOW,
+            pb.Follow(session_id=session_id, after_seq=after_seq).SerializeToString(),
+            lambda error: raise_for_error(error.code, error.message, session_id),
+            stop=stop,
+        )
+        frames = stream.__enter__()
+        if frames is None:
+            stream.__exit__(None, None, None)
+            raise ServiceNotRunningError("No engine serves agent sessions")
+        return stream, frames, time.monotonic()
+
+
+class AgentSessionSecondaryAdapterNATSClient(AgentSessions):
+    """Calls a remote ``AgentSessionPrimaryAdapterNATS`` over NATS."""
+
+    def __init__(
+        self,
+        nats_url: str,
+        credentials: TokenSource,
+        timeout_seconds: float = 10.0,
+        *,
+        reconnect_seconds: float = 60.0,
+    ) -> None:
+        self._rpc = _AgentSessionRPC(
+            nats_url, credentials, timeout_seconds, auth_header=AUTH_HEADER
+        )
+        self.reconnect_seconds = reconnect_seconds
+
+    def close_connection(self) -> None:
+        """Close this client's NATS connection (never a session)."""
+        self._rpc.close()
+
+    def __enter__(self) -> Self:
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        self.close_connection()
 
     # -- AgentSessions -------------------------------------------------------------------
 
@@ -119,7 +188,7 @@ class AgentSessionSecondaryAdapterNATSClient(NatsRPCClient, AgentSessions):
         )
         if title is not None:
             request.title = title
-        response = self._rpc("start", request, pb.StartResponse, "-")
+        response = self._rpc.call("start", request, pb.StartResponse, None)
         return pb_to_session(response.session)
 
     def prompt(
@@ -128,31 +197,27 @@ class AgentSessionSecondaryAdapterNATSClient(NatsRPCClient, AgentSessions):
         request = pb.PromptRequest(
             session_id=session_id, content=content_to_pb(content)
         )
-        return self._rpc("prompt", request, pb.PromptResponse, session_id).turn_id
+        return self._rpc.call("prompt", request, pb.PromptResponse, session_id).turn_id
 
     def answer(self, session_id: str, request_id: str, answer: Answer) -> None:
         request = answer_to_pb(
             answer, pb.AnswerRequest(session_id=session_id, request_id=request_id)
         )
-        self._rpc("answer", request, pb.AnswerResponse, session_id)
+        self._rpc.call("answer", request, pb.AnswerResponse, session_id)
 
     def cancel(self, session_id: str) -> bool:
         request = pb.CancelRequest(session_id=session_id)
-        return self._rpc("cancel", request, pb.CancelResponse, session_id).cancelled
+        response = self._rpc.call("cancel", request, pb.CancelResponse, session_id)
+        return response.cancelled
 
     def resume(self, session_id: str) -> SessionState:
         request = pb.ResumeRequest(session_id=session_id)
-        response = self._rpc("resume", request, pb.ResumeResponse, session_id)
+        response = self._rpc.call("resume", request, pb.ResumeResponse, session_id)
         return SessionState(response.state)
 
-    def close(self, session_id: str | None = None) -> Session:  # type: ignore[override]
-        """Close a session. Without a session id: close this client's
-        connection (``NatsRPCClient.close``), as the engine does at shutdown."""
-        if session_id is None:
-            super().close()
-            return None  # type: ignore[return-value]
+    def close(self, session_id: str) -> Session:
         request = pb.CloseRequest(session_id=session_id)
-        response = self._rpc("close", request, pb.CloseResponse, session_id)
+        response = self._rpc.call("close", request, pb.CloseResponse, session_id)
         return pb_to_session(response.session)
 
     @staticmethod
@@ -189,7 +254,7 @@ class AgentSessionSecondaryAdapterNATSClient(NatsRPCClient, AgentSessions):
         request = pb.ListRequest(
             filter=self._filter(workspace_id, state, cursor, limit)
         )
-        return self._page(self._rpc("list", request, pb.ListResponse))
+        return self._page(self._rpc.call("list", request, pb.ListResponse, None))
 
     def list_all(
         self,
@@ -202,12 +267,12 @@ class AgentSessionSecondaryAdapterNATSClient(NatsRPCClient, AgentSessions):
         request = pb.ListAllRequest(
             filter=self._filter(workspace_id, state, cursor, limit)
         )
-        return self._page(self._rpc("list_all", request, pb.ListAllResponse))
+        response = self._rpc.call("list_all", request, pb.ListAllResponse, None)
+        return self._page(response)
 
     def get(self, session_id: str) -> Session:
-        response = self._rpc(
-            "get", pb.GetRequest(session_id=session_id), pb.GetResponse, session_id
-        )
+        request = pb.GetRequest(session_id=session_id)
+        response = self._rpc.call("get", request, pb.GetResponse, session_id)
         return pb_to_session(response.session)
 
     def events(
@@ -216,31 +281,134 @@ class AgentSessionSecondaryAdapterNATSClient(NatsRPCClient, AgentSessions):
         request = pb.EventsRequest(
             session_id=session_id, after_seq=after_seq, limit=limit
         )
-        response = self._rpc("events", request, pb.EventsResponse, session_id)
+        response = self._rpc.call("events", request, pb.EventsResponse, session_id)
         return [pb_to_event(e) for e in response.events]
 
     def stream(self, session_id: str, *, after_seq: int = 0) -> SessionEventStream:
-        return FollowStream(self, session_id, max(0, after_seq))
-
-    # -- follow ------------------------------------------------------------------------
-
-    def _open_follow(
-        self, session_id: str, after_seq: int, stop: Callable[[], bool]
-    ) -> tuple[AbstractContextManager, Iterator[bytes]]:
-        """One ``follow`` transfer, opened and started: its context (leaving it
-        closes the transfer) and its frames. Refusals raise here."""
-        stream = self._transfer_stream(
-            TRANSFER_PREFIX,
-            FOLLOW,
-            pb.Follow(session_id=session_id, after_seq=after_seq).SerializeToString(),
-            lambda error: raise_for_error(error.code, error.message, session_id),
-            stop=stop,
+        return FollowStream(
+            self._rpc, session_id, max(0, after_seq), self.reconnect_seconds
         )
-        frames = stream.__enter__()
-        if frames is None:
-            stream.__exit__(None, None, None)
-            raise ServiceNotRunningError("No engine serves agent sessions")
-        return stream, frames
+
+
+class _Follower:
+    """The reading thread of a ``FollowStream``. It holds no reference to its
+    stream, so a stream dropped without ``close`` can be collected (its
+    finalizer sets ``left``)."""
+
+    def __init__(
+        self,
+        rpc: _AgentSessionRPC,
+        session_id: str,
+        after_seq: int,
+        reconnect_seconds: float,
+    ) -> None:
+        self.rpc, self.session_id = rpc, session_id
+        self.reconnect_seconds = reconnect_seconds
+        self.last = after_seq  # the newest seq received
+        self.items: queue.Queue[Any] = queue.Queue(maxsize=FOLLOW_BUFFER)
+        self.left = threading.Event()
+        self.failing_since: float | None = None
+        self.delay = FIRST_DELAY_SECONDS
+
+    def open(self) -> Opened:
+        return self.rpc.open_follow(self.session_id, self.last, self.left.is_set)
+
+    def put(self, item: Any) -> None:
+        """Wait for room in the buffer; ``_Left`` once the reader is gone."""
+        while not self.left.is_set():
+            try:
+                self.items.put(item, timeout=0.2)
+                return
+            except queue.Full:
+                continue
+        raise _Left()
+
+    def run(self, opened: Opened) -> None:
+        try:
+            while True:
+                got, failure = self.read(opened)
+                if failure is None and got is None:
+                    self.put(_END)  # the session's end
+                    return
+                now = time.monotonic()
+                if got or now - opened[2] >= self.reconnect_seconds:
+                    self.failing_since, self.delay = None, FIRST_DELAY_SECONDS
+                if failure is not None:
+                    self.failed(failure, now)
+                elif not got:
+                    self.left.wait(FIRST_DELAY_SECONDS)  # ended with nothing
+                opened = self.reopen()
+        except _Left:
+            return
+        except BaseException as exc:  # noqa: BLE001 - the reader raises it
+            try:
+                self.put(exc)
+            except _Left:
+                return
+
+    def read(self, opened: Opened) -> tuple[int | None, BaseException | None]:
+        """Put the transfer's new events. ``(None, None)`` at the session's
+        end; ``(n, None)`` when the transfer ended first (a drain) after ``n``
+        events; ``(n, error)`` when it failed."""
+        stream, frames, _ = opened
+        got = 0
+        try:
+            for frame in frames:
+                try:
+                    events, end = decode_frame(frame)
+                except (ValueError, DecodeError) as exc:
+                    raise FollowUnreadableError(
+                        f"An unreadable follow frame: {exc}"
+                    ) from exc
+                for event in events:
+                    if event.seq <= self.last:
+                        continue  # got already, before a reopen
+                    if event.seq != self.last + 1:
+                        raise FollowUnreadableError(
+                            f"The follow skipped to seq {event.seq}"
+                        )
+                    self.put(event)
+                    self.last = event.seq
+                    got += 1
+                if end:
+                    return None, None
+            if self.left.is_set():
+                raise _Left()
+            return got, None
+        except (FollowUnreadableError, _Left):
+            raise
+        except Exception as exc:  # noqa: BLE001 - open it again from the last seq
+            logger.debug(
+                f"agent_session follow of {self.session_id} failed "
+                f"({type(exc).__name__}); opening it again"
+            )
+            return got, exc
+        finally:
+            try:
+                stream.__exit__(None, None, None)
+            except Exception as exc:  # noqa: BLE001 - idle expiry releases it
+                logger.debug(f"Closing a follow failed: {type(exc).__name__}")
+
+    def failed(self, failure: BaseException, now: float) -> None:
+        """Count a failure; give up after ``reconnect_seconds``, else back off."""
+        self.failing_since = self.failing_since or now
+        if now - self.failing_since >= self.reconnect_seconds:
+            raise ServiceNotRunningError("No engine serves agent sessions") from failure
+        if self.left.wait(self.delay):
+            raise _Left()
+        self.delay = min(self.delay * 2, MAX_DELAY_SECONDS)
+
+    def reopen(self) -> Opened:
+        """Open the follow again after the last seq."""
+        while True:
+            if self.left.is_set():
+                raise _Left()
+            try:
+                return self.open()
+            except Exception as exc:
+                if _final(exc):
+                    raise
+                self.failed(exc, time.monotonic())
 
 
 class FollowStream(SessionEventStream):
@@ -248,36 +416,34 @@ class FollowStream(SessionEventStream):
 
     def __init__(
         self,
-        client: AgentSessionSecondaryAdapterNATSClient,
+        rpc: _AgentSessionRPC,
         session_id: str,
         after_seq: int,
+        reconnect_seconds: float,
     ) -> None:
-        self._client, self._session_id = client, session_id
-        self._last = after_seq  # the newest seq received
-        self._items: queue.SimpleQueue[Any] = queue.SimpleQueue()
-        self._left = threading.Event()
+        follower = _Follower(rpc, session_id, after_seq, reconnect_seconds)
+        opened = follower.open()  # in the call: its refusal is the caller's
+        self._follower = follower
         self.ended = False
-        # The first open in the call: its refusal is the caller's.
-        opened = client._open_follow(session_id, after_seq, self._left.is_set)
         # The thread runs as the caller (its user, container and trace).
         context = contextvars.copy_context()
-        self._thread = threading.Thread(
+        threading.Thread(
             target=context.run,
-            args=(self._run, opened),
+            args=(follower.run, opened),
             name="agent-session-follow",
             daemon=True,
-        )
-        self._thread.start()
+        ).start()
+        weakref.finalize(self, follower.left.set)
 
     @property
     def next_seq(self) -> int:
-        return self._last + 1
+        return self._follower.last + 1
 
     def read(self, timeout: float | None = None) -> SessionEvent | None:
         if self.ended:
             return None
         try:
-            item = self._items.get(timeout=timeout)
+            item = self._follower.items.get(timeout=timeout)
         except queue.Empty:
             return None
         if item is _END:
@@ -290,68 +456,4 @@ class FollowStream(SessionEventStream):
 
     def close(self) -> None:
         self.ended = True
-        self._left.set()
-
-    # -- the reading thread ------------------------------------------------------------
-
-    def _run(self, opened: tuple[AbstractContextManager, Iterator[bytes]]) -> None:
-        try:
-            while True:
-                if self._read(*opened):
-                    self._items.put(_END)
-                    return
-                if self._left.is_set():
-                    return
-                opened = self._reopen()
-        except BaseException as exc:  # noqa: BLE001 - the reader raises it
-            self._items.put(exc)
-
-    def _read(self, stream: AbstractContextManager, frames: Iterator[bytes]) -> bool:
-        """Put the frames' new events; True at the session's end, False when
-        the transfer ended first (drained, expired, dropped) or the reader left."""
-        try:
-            for frame in frames:
-                events, end = decode_frame(frame)
-                for event in events:
-                    if event.seq <= self._last:
-                        continue  # got already, before a reopen
-                    if event.seq != self._last + 1:
-                        raise RuntimeError(f"Follow skipped to seq {event.seq}")
-                    self._last = event.seq
-                    self._items.put(event)
-                if end:
-                    return True
-            return False
-        except Exception as exc:  # noqa: BLE001 - open it again from the last seq
-            logger.debug(
-                f"agent_session follow of {self._session_id} stopped "
-                f"({type(exc).__name__}); opening it again"
-            )
-            return False
-        finally:
-            try:
-                stream.__exit__(None, None, None)
-            except Exception as exc:  # noqa: BLE001 - idle expiry releases it
-                logger.debug(f"Closing a follow failed: {type(exc).__name__}")
-
-    def _reopen(self) -> tuple[AbstractContextManager, Iterator[bytes]]:
-        """Open the follow again after the last seq; wait while no engine
-        answers, for up to ``reconnect_seconds``."""
-        give_up = time.monotonic() + self._client.reconnect_seconds
-        delay = 0.05
-        while True:
-            if self._left.is_set():
-                raise ServiceNotRunningError("The follow was closed")
-            try:
-                return self._client._open_follow(
-                    self._session_id, self._last, self._left.is_set
-                )
-            except Exception as exc:
-                if _final(exc):
-                    raise
-                if time.monotonic() >= give_up:
-                    raise ServiceNotRunningError(
-                        "No engine serves agent sessions"
-                    ) from exc
-            self._left.wait(delay)
-            delay = min(delay * 2, 2.0)
+        self._follower.left.set()

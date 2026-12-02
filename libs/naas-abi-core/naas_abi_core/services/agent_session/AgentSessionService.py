@@ -108,7 +108,7 @@ class EventStream(SessionEventStream):
         self._next = max(0, after_seq) + 1
         self._backlog: deque[SessionEvent] = deque()
         self._read_store = True
-        self._polled = time.monotonic()  # the last store read
+        self._polled = time.monotonic()  # the last store read or live event
         self._final = False
         self.ended = False
 
@@ -157,9 +157,13 @@ class EventStream(SessionEventStream):
                         continue
                     self.close()
                     return None
-            # The store is read again once ``poll_seconds`` pass with no live
-            # event, however short the caller's timeouts are.
-            wait = max(0.0, self._poll - (time.monotonic() - self._polled))
+            # The store is read again once ``poll_seconds`` pass with no store
+            # read and no live event, however short the caller's timeouts are.
+            quiet = time.monotonic() - self._polled
+            if quiet >= self._poll:
+                self._read_store = True  # the store is the truth
+                continue
+            wait = self._poll - quiet
             if deadline is not None:
                 wait = min(wait, deadline - time.monotonic())
                 if wait <= 0:
@@ -167,10 +171,9 @@ class EventStream(SessionEventStream):
             try:
                 live = self._live.get(timeout=wait)
             except queue.Empty:
-                if time.monotonic() - self._polled >= self._poll:
-                    self._read_store = True  # the store is the truth
                 continue
             if live.seq == self._next:
+                self._polled = time.monotonic()  # not quiet
                 self._backlog.append(live)
             elif live.seq > self._next:
                 self._read_store = True  # a gap: the store has it

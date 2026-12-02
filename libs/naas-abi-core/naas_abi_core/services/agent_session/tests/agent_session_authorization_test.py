@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from dataclasses import replace
 from datetime import UTC, datetime
+from typing import ClassVar
 
 import pytest
 
@@ -38,7 +39,10 @@ from naas_abi_core.services.agent_session.tests.support import (
     build,
     wait_state,
 )
-from naas_abi_core.services.iam.IAMPorts import PermissionDeniedError
+from naas_abi_core.services.iam.IAMPorts import (
+    PermissionDeniedError,
+    ResourceNotFoundError,
+)
 from naas_abi_core.services.iam.names import PLATFORM, anywhere, resource_name
 from naas_abi_core.services.iam.roles import MEMBER, PLATFORM_ADMIN
 from naas_abi_core.services.iam.tests.authorization_contract import (
@@ -54,7 +58,7 @@ T0 = datetime(2026, 12, 1, tzinfo=UTC)
 
 
 class AgentSessionContract(AuthorizationContract):
-    NOT_FOUND = (SessionNotFoundError,)
+    NOT_FOUND: ClassVar[tuple[type[BaseException], ...]] = (SessionNotFoundError,)
 
     @pytest.fixture
     def owner(self, contract_iam, tmp_path):
@@ -76,7 +80,7 @@ class AgentSessionContract(AuthorizationContract):
         )
 
     def close_facade(self, facade):
-        facade._client.close()
+        facade._client.close_connection()
 
     @pytest.fixture(autouse=True)
     def _caller(self, caller):
@@ -130,6 +134,9 @@ class TestStartSession(AgentSessionContract):
     which IAM knows: the create is checked on the name placed there."""
 
     ACTION = "agent_session:StartSession"
+    # No session yet: over NATS a refused start is IAM's not-found (in process,
+    # the service's own, a subclass of it).
+    NOT_FOUND = (ResourceNotFoundError,)
 
     @pytest.fixture(autouse=True)
     def _transport(self, transport):

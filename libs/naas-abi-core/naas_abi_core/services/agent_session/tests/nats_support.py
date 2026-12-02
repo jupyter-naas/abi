@@ -98,5 +98,5 @@ class Served:
 
     def stop(self) -> None:
         for client in self.clients:
-            client.close()
+            client.close_connection()
         self.server.stop()

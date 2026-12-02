@@ -16,6 +16,7 @@ import time
 from collections.abc import AsyncIterator
 from typing import Any
 
+from google.protobuf.message import DecodeError
 from naas_abi_proto.agent_session.v1 import agent_session_pb2 as pb
 
 from naas_abi_sdk.services._codec import decode, message
@@ -41,7 +42,15 @@ _TRANSIENT = frozenset(
     {"UNAVAILABLE", "RESOURCE_EXHAUSTED", "CAPACITY", "DEADLINE_EXCEEDED", "INTERNAL"}
 )
 
+_FIRST_DELAY = 0.05
+_MAX_DELAY = 2.0
+
 Content = str | list[dict[str, Any]]
+
+
+class FollowUnreadable(ServiceError):
+    """A follow frame or event this client cannot read, or a gap in the
+    ``seq``: raised at once, never retried."""
 
 
 def _blocks(content: Content) -> list[dict[str, Any]]:
@@ -191,17 +200,24 @@ class AgentSessionService:
         """The session's events after ``after_seq``: stored, then live, with no
         gap and no duplicate, until the session is closed or failed.
 
-        A follow ends when its engine drains (a deploy): it is opened again
-        from the last ``seq`` received, on the next serving engine. A refusal
-        at the open (``NotFound``, ``PermissionDenied``) is raised; with no
-        engine to answer for ``reconnect_seconds``, ``ProviderUnavailable``.
+        A follow ends when its engine drains (a deploy): it is opened again at
+        once from the last ``seq`` received, on the next serving engine. A
+        follow that fails (no engine, a transfer error) is opened again after
+        a backoff (0.05 s, doubled, at most 2 s); its give-up timer is reset
+        only by an event, or by a follow that stayed up ``reconnect_seconds``.
+        After ``reconnect_seconds`` of failures: ``ProviderUnavailable``. A
+        refusal at the open (``NotFound``, ``PermissionDenied``), and a frame
+        or an event this client cannot read, or a gap (``FollowUnreadable``),
+        are raised at once.
         """
         last = max(0, after_seq)
         failing_since: float | None = None
-        delay = 0.05
+        delay = _FIRST_DELAY
         while True:
             metadata = pb.Follow(session_id=session_id, after_seq=last)
-            opened = False
+            opened_at: float | None = None
+            got = 0
+            failure: Exception | None = None
             try:
                 async with open_stream(
                     self._client, TRANSFER_PREFIX, FOLLOW, metadata.SerializeToString()
@@ -210,36 +226,63 @@ class AgentSessionService:
                         raise ProviderUnavailable(
                             "UNAVAILABLE", "No engine serves agent sessions"
                         )
-                    opened, failing_since, delay = True, None, 0.05
+                    opened_at = time.monotonic()
                     async for frame in frames:
-                        batch = pb.FollowFrame.FromString(frame)
-                        for event in batch.events:
-                            if event.seq <= last:
-                                continue  # received before a reopen
-                            if event.seq != last + 1:
-                                raise ServiceError(
-                                    "INTERNAL", f"Follow skipped to seq {event.seq}"
-                                )
-                            last = event.seq
-                            yield decode(event)
+                        batch, events = _read_frame(frame, last)
+                        for seq, event in events:
+                            last = seq
+                            got += 1
+                            yield event
                         if batch.end:
                             return
-                continue  # the engine drained: open it again at once
+            except FollowUnreadable:
+                raise
             except Exception as exc:
                 if (
-                    not opened
+                    opened_at is None
                     and isinstance(exc, ServiceError)
                     and exc.code not in _TRANSIENT
                 ):
                     raise  # refused: NotFound, PermissionDenied...
-                now = time.monotonic()
-                failing_since = failing_since or now
-                if now - failing_since >= reconnect_seconds:
-                    raise ProviderUnavailable(
-                        "UNAVAILABLE", "No engine serves agent sessions"
-                    ) from exc
+                failure = exc
+            now = time.monotonic()
+            if got or (opened_at is not None and now - opened_at >= reconnect_seconds):
+                failing_since, delay = None, _FIRST_DELAY
+            if failure is None:  # the engine drained: open it again
+                if not got:
+                    await asyncio.sleep(_FIRST_DELAY)
+                continue
+            failing_since = failing_since or now
+            if now - failing_since >= reconnect_seconds:
+                raise ProviderUnavailable(
+                    "UNAVAILABLE", "No engine serves agent sessions"
+                ) from failure
             await asyncio.sleep(delay)
-            delay = min(delay * 2, 2.0)
+            delay = min(delay * 2, _MAX_DELAY)
+
+
+def _read_frame(
+    frame: bytes, last: int
+) -> tuple[pb.FollowFrame, builtins.list[tuple[int, AgentSessionEvent]]]:
+    """A frame's events after ``last``, in order; ``FollowUnreadable`` for a
+    frame or an event this client cannot read, or a gap."""
+    try:
+        batch = pb.FollowFrame.FromString(frame)
+        events = []
+        for event in batch.events:
+            if event.seq <= last:
+                continue  # received before a reopen
+            if event.seq != last + 1:
+                raise FollowUnreadable(
+                    "UNREADABLE_FOLLOW", f"The follow skipped to seq {event.seq}"
+                )
+            events.append((event.seq, decode(event)))
+            last = event.seq
+    except (DecodeError, ValueError) as exc:
+        raise FollowUnreadable(
+            "UNREADABLE_FOLLOW", f"An unreadable follow frame: {exc}"
+        ) from exc
+    return batch, events
 
 
 def _page(response: Any) -> AgentSessionPage:

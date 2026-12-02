@@ -25,5 +25,8 @@ serving engine: `start` (in the workspace's container: `call_context.inside`),
 `events`, and `follow(session_id, after_seq=)`, an async iterator of the events
 after a `seq`, stored then live, until the session is closed or failed. A
 follow ends when its engine drains; the iterator opens it again from the last
-`seq` it gave, with no gap and no duplicate. Close it with `aclosing` when you
-stop early. Core's `services/agent_session/AGENTS.md`, "NATS", has the contract.
+`seq` it gave, with no gap and no duplicate. A follow that fails backs off
+(0.05 s, doubled, at most 2 s) and raises `ProviderUnavailable` after
+`reconnect_seconds` of failures (an event resets the timer); a refusal at the
+open, an unreadable frame or event, and a gap (`FollowUnreadable`) are raised
+at once. Close it with `aclosing` when you stop early. Core's `services/agent_session/AGENTS.md`, "NATS", has the contract.

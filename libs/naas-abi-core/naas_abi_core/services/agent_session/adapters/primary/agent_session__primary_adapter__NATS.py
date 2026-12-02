@@ -24,6 +24,8 @@ the next serving engine.
 
 from __future__ import annotations
 
+import asyncio
+import contextvars
 import threading
 from collections.abc import AsyncIterator, Callable
 from functools import partial
@@ -48,7 +50,6 @@ from naas_abi_core.engine.nats_tracing import TracedService, add_traced_service
 from naas_abi_core.engine.nats_transfer import (
     ServiceWithTransfers,
     TransferHost,
-    thread_frames,
 )
 from naas_abi_core.proto.common.v1 import common_pb2
 from naas_abi_core.services.agent_session.adapters.agent_session_codec import (
@@ -97,6 +98,8 @@ FOLLOW_MAX_CALLER_SESSIONS = 32
 # How long a follow's producer waits for an event before it looks again whether
 # its reader left or the engine drains.
 FOLLOW_POLL_SECONDS = 0.25
+# Frames a follow's producer hands over before its reader takes them.
+FOLLOW_QUEUED = 2
 # How long it waits for more events to join a frame.
 FOLLOW_BATCH_SECONDS = 0.01
 
@@ -269,7 +272,11 @@ class AgentSessionPrimaryAdapterNATS(ServiceWithTransfers):
         return pb.PromptResponse(turn_id=turn_id)
 
     def _answer(self, req: pb.AnswerRequest) -> pb.AnswerResponse:
-        self._sessions.answer(req.session_id, req.request_id, pb_to_answer(req))
+        try:
+            answer = pb_to_answer(req)
+        except ValueError as exc:  # content that is not a JSON object
+            raise InvalidContentError(f"Invalid answer content: {exc}") from None
+        self._sessions.answer(req.session_id, req.request_id, answer)
         return pb.AnswerResponse()
 
     def _cancel(self, req: pb.CancelRequest) -> pb.CancelResponse:
@@ -295,7 +302,7 @@ class AgentSessionPrimaryAdapterNATS(ServiceWithTransfers):
             else None,
             "state": state,
             "cursor": message.cursor if message.HasField("cursor") else None,
-            "limit": min(message.limit or 50, MAX_SESSIONS),
+            "limit": max(1, min(message.limit or 50, MAX_SESSIONS)),
         }
 
     def _list(self, req: pb.ListRequest) -> pb.ListResponse:
@@ -317,7 +324,7 @@ class AgentSessionPrimaryAdapterNATS(ServiceWithTransfers):
         events = self._sessions.events(
             req.session_id,
             after_seq=max(0, req.after_seq),
-            limit=min(req.limit or 100, MAX_EVENTS),
+            limit=max(1, min(req.limit or 100, MAX_EVENTS)),
         )
         return pb.EventsResponse(events=[event_to_pb(e) for e in events])
 
@@ -334,12 +341,51 @@ class AgentSessionPrimaryAdapterNATS(ServiceWithTransfers):
         return self._follow(pb.Follow.FromString(metadata))
 
     async def _follow(self, request: pb.Follow) -> AsyncIterator[bytes]:
+        """The frames of one follow. Its producer runs on a thread of its own
+        and hands each frame to this loop (``call_soon_threadsafe``): the loop
+        waits on an ``asyncio.Queue``, so an idle follow holds no worker of
+        the default pool. At most ``FOLLOW_QUEUED`` frames wait unread."""
+        loop = asyncio.get_running_loop()
+        frames: asyncio.Queue[tuple[str, Any]] = asyncio.Queue()
+        room = threading.Semaphore(FOLLOW_QUEUED)
         left = threading.Event()  # the reader closed the transfer
+
+        def hand(kind: str, value: Any) -> None:
+            try:
+                loop.call_soon_threadsafe(frames.put_nowait, (kind, value))
+            except RuntimeError:  # the loop is closed: nobody reads
+                left.set()
+
+        def emit(frame: bytes) -> bool:
+            while not left.is_set():
+                if room.acquire(timeout=FOLLOW_POLL_SECONDS):
+                    hand("frame", frame)
+                    return True
+            return False
+
+        def run() -> None:
+            try:
+                self._produce_follow(request, left, emit)
+            except BaseException as exc:  # noqa: BLE001 - delivered to the reader
+                hand("error", exc)
+                return
+            hand("end", None)
+
+        # The producer runs as the opener (its CallContext, its trace).
+        context = contextvars.copy_context()
+        threading.Thread(
+            target=context.run, args=(run,), name="agent-session-follow", daemon=True
+        ).start()
         try:
-            async for frame in thread_frames(
-                partial(self._produce_follow, request, left)
-            ):
-                yield frame
+            while True:
+                kind, value = await frames.get()
+                if kind == "frame":
+                    room.release()
+                    yield value
+                elif kind == "error":
+                    raise value
+                else:
+                    return
         finally:
             left.set()
 

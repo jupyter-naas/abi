@@ -43,15 +43,18 @@ class Owners:
             if self.refuse is not None:
                 raise self.refuse
             self.opened.append(pb.Follow.FromString(request.metadata))
-            self.frames = list(self.streams.pop(0))
+            # The last stream again once the list is used up.
+            stream = self.streams.pop(0) if len(self.streams) > 1 else self.streams[0]
+            self.frames = list(stream)
             return response_type(id=f"{'a' * 32}:s", chunk_bytes=request.chunk_bytes)
         if operation in ("start", "close"):
             return response_type()
         if not self.frames:
             return response_type(done=True, sequence=request.sequence)
-        return response_type(
-            data=self.frames.pop(0), frame_end=True, sequence=request.sequence
-        )
+        frame = self.frames.pop(0)
+        if isinstance(frame, Exception):
+            raise frame
+        return response_type(data=frame, frame_end=True, sequence=request.sequence)
 
 
 def _sessions(owner):
@@ -106,3 +109,49 @@ def test_start_and_answer_send_their_values():
     answer = client.answer.call_args.args[0]
     assert answer.action == "accept" and json.loads(answer.content) == {"n": 1}
     assert not answer.HasField("option_id")
+
+
+def test_a_follow_that_fails_after_its_open_backs_off_then_gives_up():
+    from naas_abi_sdk.services.errors import ProviderUnavailable
+
+    owner = Owners([[RPCError("INTERNAL", "the store is down")]])
+
+    async def drive():
+        async for _ in _sessions(owner).follow("s-1", reconnect_seconds=0.5):
+            pass
+
+    with pytest.raises(ProviderUnavailable):
+        asyncio.run(drive())
+    # Backoff (0.05 s, doubled): a few opens, not one every 20 ms.
+    assert 2 <= len(owner.opened) <= 8, len(owner.opened)
+
+
+def test_an_event_resets_the_give_up_timer():
+    owner = Owners(
+        [
+            [_frame(_event(1)), RPCError("INTERNAL", "dropped")],
+            [_frame(_event(2)), RPCError("INTERNAL", "dropped")],
+            [_frame(_event(3), end=True)],
+        ]
+    )
+    events = asyncio.run(_all(_sessions(owner).follow("s-1", reconnect_seconds=0.01)))
+    assert [e.seq for e in events] == [1, 2, 3]
+
+
+@pytest.mark.parametrize(
+    "frame",
+    [
+        b"\xff\xff not a frame",  # not a FollowFrame
+        _frame(_event(5)),  # a gap: 1 comes after 0
+        pb.FollowFrame(
+            events=[pb.AgentSessionEvent(session_id="s-1", seq=1, data=b"[1]")]
+        ).SerializeToString(),  # data that is not a JSON object
+    ],
+)
+def test_a_frame_the_client_cannot_read_is_raised_not_retried(frame):
+    from naas_abi_sdk.services.agent_session import FollowUnreadable
+
+    owner = Owners([[frame]])
+    with pytest.raises(FollowUnreadable):
+        asyncio.run(_all(_sessions(owner).follow("s-1")))
+    assert len(owner.opened) == 1

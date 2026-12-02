@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from pathlib import Path
 
 import pytest
@@ -550,6 +551,35 @@ def test_a_stream_has_no_gap_and_no_duplicate_when_live_messages_are_lost(tmp_pa
         service.close(session.id)
         with service.stream(session.id, after_seq=total) as stream:
             assert [e.data["state"] for e in stream] == ["closed"]  # then it ends
+    finally:
+        service.stop_runner()
+
+
+def test_a_stream_read_with_timeouts_goes_on_after_a_quiet_period(tmp_path):
+    """Short reads, a quiet time longer than ``stream_poll_seconds``, then live
+    events: the stream still gives them (it reads the store, and goes on)."""
+    service = build(tmp_path, stream_poll_seconds=0.3)
+    service.start_runner("engine-1")
+    try:
+        session = started(service)
+        with service.stream(session.id) as stream:
+            start = [stream.read(timeout=2) for _ in kinds(service, session.id)]
+            assert all(start)
+            time.sleep(0.6)  # quiet: two poll periods
+            assert stream.read(timeout=0.1) is None
+            turn = service.prompt(session.id, "text")
+            got: list = []
+            deadline = time.monotonic() + 10
+            while time.monotonic() < deadline:
+                event = stream.read(timeout=0.1)
+                if event is None:
+                    continue
+                got.append(event)
+                if event.kind == EventKind.TURN_END:
+                    break
+        assert got and got[0].kind == EventKind.TURN_START
+        assert got[-1].data == {"turn_id": turn, "stop_reason": "end_turn"}
+        assert [e.seq for e in start + got] == list(range(1, len(start + got) + 1))
     finally:
         service.stop_runner()
 
