@@ -1655,6 +1655,125 @@ class FeatureAccessService:
         _log.info(f"Graph {name} {verb}d with organization {org_id}: {written}")
         return list(written or [])
 
+    # -- a created ontology, given at creation ----------------------------------------
+    #
+    # A created ontology's ref (its IRI) is held by nobody until an offer names it, so
+    # IAM's "grant only what you hold" cannot decide it: an admin of a workspace does not
+    # hold its own ontology files either (``AssignOntology`` is the organization's).
+    # Nexus decides each target first (the create route: ``CreateOntologyEntity`` in the
+    # creating workspace, ``workspaces/access_targets`` for the others), then writes the
+    # offers as ``api``, audited as the caller's (ADR
+    # ``20261202_ontology_created_as_named_graph``).
+
+    async def _change_as_nexus(
+        self,
+        user: Any,
+        operation: str,
+        resource_id: str,
+        call: Callable[[Any], Any],
+        *,
+        detail: str = "",
+    ) -> Any:
+        """An offer change Nexus decided, written as ``api``, audited as the caller's."""
+
+        def run() -> Any:
+            with as_service_account("api"):
+                return call(iam_runtime.iam())
+
+        action = AdminAction(_actor_id(user), AUDIT_SERVICE, operation, resource_id, detail)
+        result = await run_audited(self._audit, action, lambda: run_in_threadpool(run))
+        AUTHZ.forget_offers()
+        return result
+
+    async def _access_policy_id(self, workspace_id: str) -> str:
+        _container, record = await self._where(workspace_id)
+        access_id = getattr(record, "access_policy_id", None)
+        if not access_id:
+            raise IAMNotFoundError("This workspace has no access policy yet")
+        return str(access_id)
+
+    async def give_ontology(self, user: Any, workspace_id: str, ref: str) -> None:
+        """Offer the created ontology ``ref`` in the workspace (``OfferOntologies``), to
+        read within each person's level. Nexus decided it already (see above)."""
+        access_id = await self._access_policy_id(workspace_id)
+
+        def write(iam: Any) -> None:
+            policy = iam.get_policy(access_id)
+            offer = offer_of(policy.document)
+            if ref in offer.ontologies:
+                return
+            iam.update_policy(
+                policy.id,
+                expected_revision=policy.revision,
+                document=with_offer(
+                    policy.document, replace(offer, ontologies=offer.ontologies | {ref})
+                ),
+            )
+
+        await self._change_as_nexus(
+            user, "workspace-offer.ontologies", workspace_id, write, detail=f"give={ref}"
+        )
+
+    async def take_ontology(self, user: Any, workspace_id: str, ref: str) -> None:
+        """Take back what ``give_ontology`` gave."""
+        access_id = await self._access_policy_id(workspace_id)
+
+        def write(iam: Any) -> None:
+            policy = iam.get_policy(access_id)
+            offer = offer_of(policy.document)
+            if ref not in offer.ontologies:
+                return
+            iam.update_policy(
+                policy.id,
+                expected_revision=policy.revision,
+                document=with_offer(
+                    policy.document, replace(offer, ontologies=offer.ontologies - {ref})
+                ),
+            )
+
+        await self._change_as_nexus(
+            user, "workspace-offer.ontologies", workspace_id, write, detail=f"take={ref}"
+        )
+
+    async def share_ontology_with_organization(
+        self, user: Any, org_id: str, ref: str, *, shared: bool = True
+    ) -> list[str]:
+        """Share the created ontology ``ref`` with every workspace of the organization, to
+        read, or stop sharing it (``shared=False``): ``OfferOntologiesOrg`` of each of
+        their access policies. A workspace made later starts with it
+        (``container_defaults.organization_ontologies``). Answers the containers of the
+        workspaces written."""
+        record = await self._defaults_of(org_container(org_id))
+        parent = getattr(record, "access_policy_id", None)
+        if not parent:
+            raise IAMNotFoundError("This organization has no access policy yet")
+
+        def write(iam: Any) -> list[str]:
+            written: list[str] = []
+            for sub in iam.list_sub_policies(parent):
+                owner = str(getattr(sub, "owner_scope", ""))
+                if not is_workspace_container(owner):
+                    continue
+                policy = iam.get_policy(str(sub.id))
+                offer = offer_of(policy.document)
+                refs = offer.ontologies_org | {ref} if shared else offer.ontologies_org - {ref}
+                if refs == offer.ontologies_org:
+                    continue
+                iam.update_policy(
+                    policy.id,
+                    expected_revision=policy.revision,
+                    document=with_offer(policy.document, replace(offer, ontologies_org=refs)),
+                )
+                written.append(owner)
+            return written
+
+        verb = "share" if shared else "unshare"
+        written = await self._change_as_nexus(
+            user, "organization-offer.ontologies", org_id, write, detail=f"{verb}={ref}"
+        )
+        _log.info(f"Ontology {ref} {verb}d with organization {org_id}: {written}")
+        return list(written or [])
+
     async def set_maps(
         self,
         user: Any,

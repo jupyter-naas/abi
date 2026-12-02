@@ -20,6 +20,7 @@ The document is written in sections, one statement each, by ``sid``:
 | ``OfferFeatures`` | ``nexus:UseFeature`` | ``${scope}/nexus:feature/<key>`` |
 | ``OfferSearchSources`` | ``nexus:UseSearchSource`` | ``${scope}/nexus:search_source/<id>`` |
 | ``OfferOntologies`` | ``nexus:UseOntology`` | ``${scope}/nexus:ontology_file/<ref>`` |
+| ``OfferOntologiesOrg`` | ``nexus:UseOntology`` | the same, for each ontology the organization shares with all its workspaces (a created ontology's IRI; ADR ``20261202_graph_shared_with_organization``) |
 | ``OfferModels`` | ``nexus:UseModel`` | ``${scope}/nexus:model/<canonical id>``, or ``*``: every model |
 | ``OfferDefaultModel`` | ``nexus:UseModel`` | the one model an agent whose model is not offered switches to |
 
@@ -112,6 +113,9 @@ USE_SEARCH_SOURCE = "nexus:UseSearchSource"
 SEARCH_SOURCES_SID = "OfferSearchSources"
 USE_ONTOLOGY = "nexus:UseOntology"
 ONTOLOGIES_SID = "OfferOntologies"
+# The ontologies its organization shares with all its workspaces: the organization's,
+# not the workspace's own editor's (Settings › Ontologies keeps it as it is).
+ONTOLOGIES_ORG_SID = "OfferOntologiesOrg"
 USE_MODEL = "nexus:UseModel"
 MODELS_SID = "OfferModels"
 DEFAULT_MODEL_SID = "OfferDefaultModel"
@@ -123,6 +127,7 @@ ID_SECTIONS: dict[str, tuple[str, str, str]] = {
     "features": (FEATURES_SID, USE_FEATURE, "feature"),
     "search_sources": (SEARCH_SOURCES_SID, USE_SEARCH_SOURCE, "search_source"),
     "ontologies": (ONTOLOGIES_SID, USE_ONTOLOGY, "ontology_file"),
+    "ontologies_org": (ONTOLOGIES_ORG_SID, USE_ONTOLOGY, "ontology_file"),
     "models": (MODELS_SID, USE_MODEL, "model"),
 }
 # The id sections that may name every id of their type (``*``).
@@ -226,6 +231,9 @@ class Offer:
     search_sources: frozenset[str] = field(default_factory=frozenset)
     # The ontology files it offers, by ref (``module:file.ttl``, as its seed names them).
     ontologies: frozenset[str] = field(default_factory=frozenset)
+    # The ontologies its organization shares with every one of its workspaces, by ref (a
+    # created ontology's IRI): written by Nexus when one is shared at creation.
+    ontologies_org: frozenset[str] = field(default_factory=frozenset)
     # The chat models it uses, by canonical id (``EVERY_MODEL``: every one), and the one
     # an agent whose model it does not offer switches to (``workspace_models``).
     models: frozenset[str] = field(default_factory=frozenset)
@@ -265,6 +273,7 @@ class Offer:
         features: Iterable[str] = (),
         search_sources: Iterable[str] = (),
         ontologies: Iterable[str] = (),
+        ontologies_org: Iterable[str] = (),
         models: Iterable[str] = (),
         default_model: str | None = None,
         org_files: OrgFiles | None = None,
@@ -292,6 +301,7 @@ class Offer:
             features=frozenset(features),
             search_sources=frozenset(search_sources),
             ontologies=frozenset(ontologies),
+            ontologies_org=frozenset(ontologies_org),
             models=frozenset(models),
             default_model=default_model,
             org_files=org_files,
@@ -315,6 +325,10 @@ class Offer:
         """The ids of an id section (``ID_SECTIONS``: features, search sources, ontologies,
         models)."""
         return getattr(self, field_name)
+
+    def ontology_refs(self) -> frozenset[str]:
+        """Every ontology ref it offers: its own, and its organization's shared ones."""
+        return self.ontologies | self.ontologies_org
 
     def is_empty(self) -> bool:
         return not (
@@ -835,6 +849,7 @@ def instances_only(offer: Offer) -> Offer:
         features=frozenset(),
         search_sources=frozenset(),
         ontologies=frozenset(),
+        ontologies_org=frozenset(),
         models=frozenset(),
         default_model=None,
         org_files=None,

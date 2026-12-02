@@ -9,6 +9,8 @@ import { OntologySystemView } from '@/components/ontology/ontology-system-view';
 import { OntologyTermNetwork } from '@/components/ontology/ontology-term-network';
 import { OntologyMenuBar } from '@/components/ontology/ontology-menu-bar';
 import { OntologyOverview } from '@/components/ontology/ontology-overview';
+import { NewOntologyDialog, type CreatedOntology } from '@/components/ontology/new-ontology-dialog';
+import { toast } from '@/components/ui/toast';
 import '@/components/ontology/ontology-detail.css';
 import { Header } from '@/components/shell/header';
 import { Tabs } from '@/components/ui/tabs';
@@ -131,6 +133,14 @@ export default function OntologyPage() {
   const matches = listed.filter(term => term.type === kind && `${term.name} ${term.description || ''}`.toLowerCase().includes(queryText.trim().toLowerCase()));
   const navigate = (next: string) => router.push(`?${viewRoute(query, next)}`, { scroll: false });
   const select = (term: DictionaryTerm) => router.push(`?${termRoute(query, term)}`, { scroll: false });
+  // "New ontology" (#1718): made, it opens, the list and the dictionary read again.
+  const [creatingOntology, setCreatingOntology] = useState(false);
+  const ontologyCreated = (created: CreatedOntology) => {
+    setCreatingOntology(false);
+    toast.success('Ontology created', `"${created.label}"`);
+    useOntologyStore.setState(state => ({ graphRefreshTrigger: state.graphRefreshTrigger + 1 }));
+    router.push(`?${dashboardRoute(query, created.path)}`, { scroll: false });
+  };
   const [graph, setGraph] = useState<{nodes: OntologyOverviewGraphNode[]; edges: OntologyOverviewGraphEdge[]; prefixes: Record<string, string>}>({nodes: [], edges: [], prefixes: {}});
   const [loadingGraph, setLoadingGraph] = useState(false);
   const [graphError, setGraphError] = useState<string | null>(null);
@@ -167,7 +177,8 @@ export default function OntologyPage() {
     </div>
     </>}
     <div className="flex min-h-0 flex-1 overflow-hidden">
-      {showDashboard ? <OntologyOverview /> : view === 'system' ? <OntologySystemView terms={workspaceTerms} loading={dictionary.loading || dictionary.workspaceId !== workspaceId} error={dictionary.error} partial={dictionary.errors.length > 0} />
+      {creatingOntology && workspaceId && <NewOntologyDialog workspaceId={workspaceId} onClose={() => setCreatingOntology(false)} onCreated={ontologyCreated} />}
+      {showDashboard ? <OntologyOverview onNewOntology={workspaceId ? () => setCreatingOntology(true) : undefined} /> : view === 'system' ? <OntologySystemView terms={workspaceTerms} loading={dictionary.loading || dictionary.workspaceId !== workspaceId} error={dictionary.error} partial={dictionary.errors.length > 0} />
         : view === 'network' && requestedTermId ? dictionary.loading || dictionary.workspaceId !== workspaceId ? <p className="p-5 text-sm text-muted-foreground" role="status">Loading term connections…</p>
         : dictionary.error ? <p className="p-5 text-sm text-destructive" role="alert">{dictionary.error}</p>
         : focusTerm ? <div className="flex min-w-0 flex-1 flex-col">{!!dictionary.errors.length && <p className="border-b px-5 py-2 text-xs text-destructive">Some workspace files could not be read. Connections may be incomplete.</p>}<OntologyTermNetwork key={`${workspaceId}:${focusTerm.type}:${focusTerm.id}`} term={focusTerm} terms={workspaceTerms} /></div>

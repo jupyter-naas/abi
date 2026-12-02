@@ -5,6 +5,7 @@ import os
 import re
 import shutil
 import traceback
+import unicodedata
 from collections.abc import Callable
 from contextvars import ContextVar
 from datetime import datetime, timedelta
@@ -18,9 +19,12 @@ from naas_abi.apps.nexus.apps.api.app.core.workspace_catalog_seed import (
 from naas_abi.apps.nexus.apps.api.app.services.graph.graph__schema import GraphQuerySpecError
 from naas_abi.apps.nexus.apps.api.app.services.graph.query.sparql_safe import sparql_iri
 from naas_abi.apps.nexus.apps.api.app.services.ontology.ontology__schema import (
+    CreatedOntologyData,
     OntologyExportData,
     OntologyFileItemData,
     OntologyItemData,
+    OntologyNameInvalidError,
+    OntologyNameTakenError,
     OntologyOverviewAggregateStatsData,
     OntologyOverviewGraphData,
     OntologyOverviewGraphEdgeData,
@@ -29,6 +33,7 @@ from naas_abi.apps.nexus.apps.api.app.services.ontology.ontology__schema import 
     OntologyParseError,
     OntologyPathNotFoundError,
     OntologyQueryError,
+    OntologyReadOnlyError,
     OntologyServiceUnavailableError,
     OntologyTypeCountsData,
     ReferenceClassData,
@@ -42,11 +47,25 @@ from naas_abi.apps.nexus.apps.api.app.services.ontology.ontology_imports import 
 from naas_abi.apps.nexus.apps.api.app.services.ontology.ontology_source import (
     RemoteOntologyReader,
     content_version,
+    install_created_store,
     install_reader,
+    is_created_id,
     is_remote_id,
+    is_store_id,
+    load_created_graph,
     load_remote_graph,
     parse_remote_graph,
     parse_remote_id,
+)
+from naas_abi.apps.nexus.apps.api.app.services.ontology.port import (
+    OntologyGraphs,
+    OntologyRegistry,
+)
+from naas_abi.apps.nexus.ontology_iri import (
+    InvalidOntologyNameError,
+    join_iri,
+    ontology_iri,
+    ontology_name,
 )
 from naas_abi_core import logger
 from naas_abi_core.services.cache.CacheFactory import CacheFactory
@@ -116,6 +135,9 @@ def _load_ontology_graph(ontology_path: str, add_imports: bool = False) -> Graph
     if is_remote_id(ontology_path):
         # A remote id is a key of the schema graph, never a file to open.
         return load_remote_graph(ontology_path)
+    if is_created_id(ontology_path):
+        # A created ontology is a named graph at its IRI, never fetched from the web.
+        return load_created_graph(ontology_path)
     extension = Path(ontology_path).suffix.lower()
     parse_format = {
         ".ttl": "turtle",
@@ -249,6 +271,9 @@ def _populate_dynamic_uri_map(ontology_paths: list[str]) -> None:
 
 def _load_ontology_graph_with_imports_cached(path: str) -> Graph:
     """Load ontology + all owl:imports using local files first; result is in-memory cached."""
+    if is_created_id(path):
+        # A created ontology changes as classes are added: read again, never cached.
+        return _load_ontology_graph(path)
     if path in _graph_with_imports_cache:
         return _graph_with_imports_cache[path]
 
@@ -506,6 +531,25 @@ def _bfo_bucket_cache_key(class_iri: str) -> str:
 
 def _local_name(iri: str) -> str:
     return iri.rsplit("#", 1)[-1].rsplit("/", 1)[-1]
+
+
+def _term_name(name: str, *, upper: bool) -> str:
+    """A new term's local name: ``PascalCase`` for a class, ``camelCase`` for a
+    property. Raises ``OntologyNameInvalidError`` when it does not start with a letter."""
+    ascii_name = unicodedata.normalize("NFKD", name).encode("ascii", "ignore").decode("ascii")
+    words = [w for w in re.split(r"[^A-Za-z0-9]+", ascii_name) if w]
+    pascal = "".join(w[0].upper() + w[1:] for w in words)
+    if not pascal or not pascal[0].isalpha():
+        raise OntologyNameInvalidError(f"{name!r} gives no name: it must start with a letter")
+    return pascal if upper else pascal[0].lower() + pascal[1:]
+
+
+def _checked_iri(value: str) -> str:
+    """``value`` when it is an IRI a triple may name (a parent, a domain, a range)."""
+    try:
+        return sparql_iri(value)[1:-1]
+    except GraphQuerySpecError as exc:
+        raise OntologyQueryError(f"{value!r} is not an IRI") from exc
 
 
 class _ImportResolver:
@@ -820,6 +864,9 @@ class OntologyService:
         self,
         triple_store_getter: Callable[[], TripleStoreService] | None = None,
         abi_module_getter: Callable[[], Any] | None = None,
+        *,
+        registry: OntologyRegistry | None = None,
+        graphs: OntologyGraphs | None = None,
     ) -> None:
         self._triple_store_getter = triple_store_getter
         self._abi_module_getter = abi_module_getter
@@ -829,6 +876,21 @@ class OntologyService:
         # triple store; the module-level graph loaders read them through this.
         self._remote = RemoteOntologyReader(self._get_triple_store)
         install_reader(self._remote)
+        # Ontologies created in a workspace (#1718), through their ports only: the
+        # registry entries and the content (a named graph each), which the module-level
+        # graph loaders read through this. Not given, the factory's: both in the
+        # engine's triple store, the only source of truth.
+        if registry is None or graphs is None:
+            from naas_abi.apps.nexus.apps.api.app.services.ontology.factory import (
+                triple_store_ontology_ports,
+            )
+
+            default_registry, default_graphs = triple_store_ontology_ports(self._get_triple_store)
+            registry = registry or default_registry
+            graphs = graphs or default_graphs
+        self._registry: OntologyRegistry = registry
+        self._graphs: OntologyGraphs = graphs
+        install_created_store(self._graphs)
         # The listing row of each remote file, by id, for the content it was
         # built from: a file nobody changed is not parsed again.
         self._remote_items: dict[str, tuple[tuple[int, int], OntologyFileItemData | None]] = {}
@@ -949,8 +1011,9 @@ class OntologyService:
         files = await self.list_ontology_files(catalog_refs=catalog_refs)
         if path not in {file.path for file in files}:
             return []
-        if is_remote_id(path):
-            # The slice files of a remote module stay in the module.
+        if is_store_id(path):
+            # The slice files of a remote module stay in the module; a created
+            # ontology has none.
             return []
         try:
             content = Path(path).read_text(encoding="utf-8")
@@ -1138,6 +1201,7 @@ class OntologyService:
             module_name=module_name,
             submodule_name=None,
             imports=[str(i) for i in imports],
+            iri=str(ontology_uri),
         )
 
     def _list_remote_ontology_files(
@@ -1190,6 +1254,34 @@ class OntologyService:
             **current,
         }
         return items
+
+    def _list_created_ontology_files(
+        self, catalog_refs: list[str] | None
+    ) -> list[OntologyFileItemData]:
+        """The ontologies created in workspaces (``source: workspace``), as the registry
+        lists them, each named by its IRI: one a workspace's offer names (its ref is the
+        IRI itself), or all of them for a trusted enumeration (``catalog_refs`` None).
+        The registry being unreachable never hides the module ontologies."""
+        wanted = None if catalog_refs is None else set(catalog_refs)
+        try:
+            entries = [e for e in self._registry.list() if wanted is None or e.iri in wanted]
+        except Exception as exc:
+            logger.warning(f"Could not list the created ontologies: {exc}")
+            return []
+        return [
+            OntologyFileItemData(
+                name=entry.label,
+                path=entry.iri,
+                module_name="Workspace",
+                description=entry.description,
+                contributors=[entry.creator] if entry.creator else [],
+                date=(entry.updated or entry.created).date().isoformat(),
+                source="workspace",
+                iri=entry.iri,
+                workspace_id=entry.workspace_id,
+            )
+            for entry in entries
+        ]
 
     async def list_ontology_files(
         self, catalog_refs: list[str] | None = None
@@ -1268,6 +1360,9 @@ class OntologyService:
             # Blocking triple store reads and Turtle parsing: off the event loop.
             ontology_files.extend(
                 await asyncio.to_thread(self._list_remote_ontology_files, catalog_refs)
+            )
+            ontology_files.extend(
+                await asyncio.to_thread(self._list_created_ontology_files, catalog_refs)
             )
             ontology_files.sort(key=lambda item: (item.module_name.lower(), item.name.lower()))
             return filter_ontology_catalog(ontology_files, catalog_refs)
@@ -2055,6 +2150,191 @@ class OntologyService:
             edges=list(result_edges.values()),
         )
 
+    # ── Created ontologies (#1718): a named graph at <namespace><Name> ────────────
+
+    @staticmethod
+    def new_ontology_iri(namespace: str, name: str) -> str:
+        """The IRI an ontology named ``name`` gets: ``<namespace><PascalName>``.
+
+        Raises ``OntologyNameInvalidError`` for a name that does not start with a
+        letter, or a reserved one (``Graph``)."""
+        try:
+            return ontology_iri(namespace, name)
+        except InvalidOntologyNameError as exc:
+            raise OntologyNameInvalidError(str(exc)) from exc
+
+    async def created_ontology(self, path: str) -> CreatedOntologyData | None:
+        """The created ontology ``path`` names, else None (a module's, or none)."""
+        if not is_created_id(path):
+            return None
+        return await asyncio.to_thread(self._registry.get, path)
+
+    async def create_ontology(
+        self,
+        *,
+        namespace: str,
+        workspace_id: str,
+        user_id: str,
+        name: str,
+        label: str,
+        description: str | None = None,
+    ) -> CreatedOntologyData:
+        """Create the ontology ``<namespace><Name>`` in ``workspace_id``: its named graph,
+        headed by an ``owl:Ontology``, and its registry entry. Nothing is given yet:
+        the route gives it to the workspace and the targets (``ontology/sharing``).
+
+        Raises ``OntologyNameInvalidError`` (400) and ``OntologyNameTakenError`` (409):
+        an IRI another created ontology, any graph or a module ontology holds."""
+        iri = self.new_ontology_iri(namespace, name)
+        clean_label = label.strip() or ontology_name(name)
+        if await self._iri_taken(iri):
+            raise OntologyNameTakenError(
+                f"An ontology named {ontology_name(name)!r} exists already ({iri}): "
+                "choose another name."
+            )
+        data = CreatedOntologyData(
+            iri=iri,
+            name=ontology_name(name),
+            label=clean_label,
+            workspace_id=workspace_id,
+            creator=user_id,
+            created=datetime.now(),
+            description=(description or "").strip() or None,
+        )
+        await asyncio.to_thread(self._graphs.write_header, data)
+        try:
+            await asyncio.to_thread(self._registry.add, data)
+        except Exception:
+            await asyncio.to_thread(self._graphs.drop, iri)
+            raise
+        return data
+
+    async def _iri_taken(self, iri: str) -> bool:
+        """Whether ``iri`` is a created ontology's, any graph's, or a module ontology's."""
+        if await asyncio.to_thread(self._registry.exists, iri):
+            return True
+        if await asyncio.to_thread(self._graphs.has_content, iri):
+            return True
+        modules = await self.list_ontology_files(catalog_refs=None)
+        return any(item.iri == iri for item in modules)
+
+    async def discard_ontology(self, iri: str) -> None:
+        """Take back an ontology this request made, when sharing it failed."""
+        await asyncio.to_thread(self._registry.remove, iri)
+        await asyncio.to_thread(self._graphs.drop, iri)
+
+    async def editable_ontology(self, path: str | None, workspace_id: str) -> CreatedOntologyData:
+        """The created ontology a class or a property goes to, from ``workspace_id``.
+
+        Raises ``OntologyReadOnlyError`` for a module's (a file, read-only), for one
+        another workspace made (given here to read), and when none is named."""
+        if not path:
+            raise OntologyReadOnlyError(
+                "Name the ontology to add to: only an ontology created in a workspace "
+                "takes new classes and properties."
+            )
+        record = await self.created_ontology(path)
+        if record is None:
+            raise OntologyReadOnlyError(
+                f"{Path(path).name} is a module ontology: it is read-only. "
+                "Create an ontology in the workspace to add classes and properties."
+            )
+        if record.workspace_id != workspace_id:
+            raise OntologyReadOnlyError(
+                f"{record.name} was given to this workspace to read: its own workspace changes it."
+            )
+        return record
+
+    async def add_class(
+        self,
+        ontology: CreatedOntologyData,
+        name: str,
+        description: str | None,
+        base_class: str | None,
+    ) -> OntologyItemData:
+        """Add the class ``<ontology IRI>/<PascalName>`` to the created ontology."""
+        local = _term_name(name, upper=True)
+        triples = self._term(ontology, local, OWL.Class, name, description)
+        iri = URIRef(join_iri(ontology.iri, local))
+        if base_class:
+            triples.add((iri, RDFS.subClassOf, URIRef(_checked_iri(base_class))))
+        await self._add_term(ontology, iri, triples)
+        return OntologyItemData(
+            id=str(iri),
+            name=name.strip(),
+            type="Class",
+            description=description,
+            parent_id=base_class,
+        )
+
+    async def add_object_property(
+        self,
+        ontology: CreatedOntologyData,
+        name: str,
+        description: str | None,
+        base_property: str | None,
+        domain: str | None = None,
+        range_: str | None = None,
+    ) -> OntologyItemData:
+        """Add the object property ``<ontology IRI>/<camelName>`` to the created
+        ontology, with its parent property, domain and range when given."""
+        local = _term_name(name, upper=False)
+        triples = self._term(ontology, local, OWL.ObjectProperty, name, description)
+        iri = URIRef(join_iri(ontology.iri, local))
+        for predicate, value in (
+            (RDFS.subPropertyOf, base_property),
+            (RDFS.domain, domain),
+            (RDFS.range, range_),
+        ):
+            if value:
+                triples.add((iri, predicate, URIRef(_checked_iri(value))))
+        await self._add_term(ontology, iri, triples)
+        return OntologyItemData(
+            id=str(iri),
+            name=name.strip(),
+            type="Object Property",
+            description=description,
+            parent_id=base_property,
+        )
+
+    @staticmethod
+    def _term(
+        ontology: CreatedOntologyData,
+        local: str,
+        kind: URIRef,
+        label: str,
+        description: str | None,
+    ) -> Graph:
+        iri = URIRef(join_iri(ontology.iri, local))
+        triples = Graph()
+        triples.add((iri, RDF.type, kind))
+        triples.add((iri, RDFS.label, Literal(label.strip())))
+        triples.add((iri, RDFS.isDefinedBy, URIRef(ontology.iri)))
+        if description and description.strip():
+            triples.add((iri, SKOS.definition, Literal(description.strip())))
+        return triples
+
+    async def _add_term(self, ontology: CreatedOntologyData, iri: URIRef, triples: Graph) -> None:
+        graph = await asyncio.to_thread(self._graphs.graph, ontology.iri)
+        if (iri, None, None) in graph:
+            raise OntologyNameTakenError(
+                f"{iri.rsplit('/', 1)[-1]} exists already in {ontology.name}: choose another name."
+            )
+        when = datetime.now()
+        await asyncio.to_thread(self._graphs.add, ontology.iri, triples, when)
+        await asyncio.to_thread(self._registry.touch, ontology.iri, when)
+        # What the workspace's dictionary and imports read of it is read again.
+        clear_catalog_import_caches()
+
+    async def ontology_turtle(self, iri: str) -> OntologyExportData:
+        """The created ontology ``iri`` as Turtle: ``<Name>.ttl``."""
+        record = await self.created_ontology(iri)
+        if record is None:
+            raise OntologyPathNotFoundError(f"Ontology path not found: {iri}")
+        graph = await asyncio.to_thread(self._graphs.graph, iri)
+        content = graph.serialize(format="turtle")
+        return OntologyExportData(filename=f"{record.name}.ttl", content=content.encode("utf-8"))
+
     async def create_entity(
         self,
         name: str,
@@ -2108,7 +2388,10 @@ class OntologyService:
         return path
 
     async def export_ontology(self, ontology_path: str) -> OntologyExportData:
-        """An ontology to download, whichever kind: a file, or a remote text."""
+        """An ontology to download, whichever kind: a file, a remote text, or a created
+        ontology serialized as Turtle (``<Name>.ttl``)."""
+        if is_created_id(ontology_path):
+            return await self.ontology_turtle(ontology_path)
         if not is_remote_id(ontology_path):
             path = await self.export_ontology_file(ontology_path)
             return OntologyExportData(filename=path.name, path=path)

@@ -22,6 +22,8 @@ import {
   ontologyDetailTab, ontologyKpis, ontologyTabRoute, termRecords, termsKind,
   type OntologyFileMeta, type OntologyRecord, type OntologyTab,
 } from '@/lib/ontology-page';
+import { isCreatedOntology } from '@/lib/ontology-create';
+import { CreatedOntologyActions } from './created-ontology-actions';
 import { OntologyFileNetwork } from './ontology-file-network';
 import { OntologyIconPicker } from './ontology-icon-picker';
 import { OntologyNodeInspector } from './ontology-node-inspector';
@@ -110,8 +112,10 @@ export function OntologyDetailPage({ workspaceId, tile, record, meta, terms, ont
   } else {
     const declaration = dashboardOntologies(ontologies, [tile.path])[0];
     const facts: Array<[string, string]> = [
-      ['IRI', declaration?.id || ''],
-      ['File', tile.path.split('/').pop() || tile.path],
+      ['IRI', declaration?.id || meta?.iri || ''],
+      // A created ontology is a named graph, no file: Turtle on download or in the drive.
+      isCreatedOntology(meta) ? ['File', `None: a named graph (${tile.path.split('/').pop()}.ttl to download)`]
+        : ['File', tile.path.split('/').pop() || tile.path],
       ['Module', tile.moduleName],
       ['Source', record?.source || 'Module'],
       ['Description', tile.description || ''],
@@ -132,7 +136,8 @@ export function OntologyDetailPage({ workspaceId, tile, record, meta, terms, ont
   return <div className="ontology-page">
     <main className="ontology-page-body" aria-label={`Ontology ${tile.name}`}>
       <PageHeader leading={leading} title={tile.name} description={tile.description || tile.moduleName}
-        badge={`${number(kpis.total)} ${kpis.total === 1 ? 'type' : 'types'}`} />
+        badge={`${number(kpis.total)} ${kpis.total === 1 ? 'type' : 'types'}`}
+        actions={isCreatedOntology(meta) ? <CreatedOntologyActions path={tile.path} name={tile.name} /> : undefined} />
       <section className="ontology-page-kpis" aria-label="Ontology KPIs">
         <div className="ontology-dashboard-metrics ontology-dashboard-summary">
           <div className="ontology-dashboard-metric" title="RDF Types declared in this ontology, its owl:Ontology included. Each IRI and category counts once."><span>Unique Types</span><strong>{number(kpis.total)}</strong>

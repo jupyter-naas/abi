@@ -15,6 +15,10 @@ from naas_abi.apps.nexus.apps.api.app.services.chat.adapters.secondary.postgres 
 )
 from naas_abi.apps.nexus.apps.api.app.services.chat.service import ChatService
 from naas_abi.apps.nexus.apps.api.app.services.graph.service import GraphService
+from naas_abi.apps.nexus.apps.api.app.services.ontology.factory import (
+    engine_triple_store,
+    triple_store_ontology_ports,
+)
 from naas_abi.apps.nexus.apps.api.app.services.ontology.service import OntologyService
 from naas_abi.apps.nexus.apps.api.app.services.organizations.adapters.secondary.postgres import (
     OrganizationSecondaryAdapterPostgres,
@@ -57,7 +61,9 @@ def initialize_nexus_service_registry() -> ServiceRegistry:
     search_service = SearchService()
     agents_service = AgentService(AgentSecondaryAdapterPostgres(db_getter=db_getter))
     graph_service = GraphService()
-    ontology_service = OntologyService()
+    # Created ontologies: registry and content in the engine's triple store (#1718).
+    ontology_registry, ontology_graphs = triple_store_ontology_ports(engine_triple_store)
+    ontology_service = OntologyService(registry=ontology_registry, graphs=ontology_graphs)
 
     return ServiceRegistry.configure(
         RegistryServices(

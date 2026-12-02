@@ -699,6 +699,20 @@ def organization_graphs(iam: Any, org_access_id: str | None) -> frozenset[str]:
     return frozenset(names)
 
 
+def organization_ontologies(iam: Any, org_access_id: str | None) -> frozenset[str]:
+    """The ontologies an organization shares with all its workspaces
+    (``OfferOntologiesOrg``, a created ontology's IRI): what the access policies of its
+    workspaces hold, as ``organization_graphs``. A workspace made later starts with
+    them. As ``api``."""
+    if not org_access_id:
+        return frozenset()
+    refs: set[str] = set()
+    for policy in iam.list_sub_policies(org_access_id):
+        if is_workspace_container(str(getattr(policy, "owner_scope", ""))):
+            refs |= offer_of(policy.document).ontologies_org
+    return frozenset(refs)
+
+
 def make_org_late(iam: Any, org_id: str, label: str) -> DefaultsRecord:
     """``make_org`` for an organization the start-up pass has not seen yet: adopting
     the "<O> access" the sets' move made for it, as ``plan_and_apply`` would, rather
@@ -945,6 +959,12 @@ class ContainerDefaults:
             )
             if shared:
                 offer = replace(offer, graphs_org=offer.graphs_org | shared)
+            # And the ontologies it shares with them (created ones, by IRI).
+            ontologies = await run_in_threadpool(
+                lambda: _as_api(lambda iam: organization_ontologies(iam, parent))
+            )
+            if ontologies:
+                offer = replace(offer, ontologies_org=offer.ontologies_org | ontologies)
         return await self._record(
             store,
             lambda iam: make_workspace(
@@ -1494,6 +1514,7 @@ __all__ = [
     "new_workspace_offer",
     "nothing_document",
     "organization_graphs",
+    "organization_ontologies",
     "sync",
     "widen_offer",
 ]

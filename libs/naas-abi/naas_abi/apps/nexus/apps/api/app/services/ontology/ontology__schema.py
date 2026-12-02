@@ -27,6 +27,20 @@ class OntologyFileNotFoundError(Exception):
     """Raised when an ontology file does not exist on the filesystem."""
 
 
+class OntologyNameInvalidError(ValueError):
+    """A new ontology's (or term's) name gives no name: it must start with a letter, and
+    ``Graph`` is reserved (HTTP 400)."""
+
+
+class OntologyNameTakenError(Exception):
+    """A new ontology's IRI, or a new term's, is taken already (HTTP 409)."""
+
+
+class OntologyReadOnlyError(Exception):
+    """A change to an ontology that cannot take it: a module's (a file, read-only), or a
+    created one given to this workspace to read (HTTP 409)."""
+
+
 # ── Domain data ───────────────────────────────────────────────────────────────
 
 
@@ -82,6 +96,27 @@ class OntologyFileItemData:
     contributors: list[str] = field(default_factory=list)
     date: str | None = None
     imports: list[str] = field(default_factory=list)
+    # ``module``: a module's file (read-only); ``workspace``: created in a workspace, a
+    # named graph at its IRI (``workspace_id``: the workspace that made it).
+    source: str = "module"
+    iri: str | None = None
+    workspace_id: str | None = None
+
+
+@dataclass(frozen=True)
+class CreatedOntologyData:
+    """An ontology created in a workspace, as its registry entry says: a named graph at
+    ``iri`` (``<namespace><name>``), headed by an ``owl:Ontology``."""
+
+    iri: str
+    name: str
+    label: str
+    workspace_id: str
+    creator: str
+    created: datetime
+    description: str | None = None
+    # When a class or a property was last added; None while it has none.
+    updated: datetime | None = None
 
 
 @dataclass(frozen=True)

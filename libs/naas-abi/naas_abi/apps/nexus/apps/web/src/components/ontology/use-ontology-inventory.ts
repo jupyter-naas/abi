@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
+import { create } from 'zustand';
 import { authFetch } from '@/stores/auth';
 import { getApiUrl } from '@/lib/config';
 import type { DashboardFile } from '@/lib/ontology-dashboard';
@@ -9,10 +10,18 @@ import type { OntologyFileMeta } from '@/lib/ontology-page';
 type ApiFile = {
   path?: string; name?: string; module_name?: string; moduleName?: string; description?: string | null;
   imports?: string[] | null; source?: string | null; license?: string | null; contributors?: string[] | null; date?: string | null;
+  iri?: string | null; workspace_id?: string | null; editable?: boolean | null;
 };
 type Inventory = {
   workspaceId: string; revision: number; files: DashboardFile[]; meta: Map<string, OntologyFileMeta>; loading: boolean; error?: string;
 };
+
+/** The last list's meta of each ontology, by path, for what is not under the page (the
+ *  File menu's New Class / New Object Property). */
+export const useOntologyMeta = create<{ workspaceId: string | null; meta: Record<string, OntologyFileMeta> }>(() => ({
+  workspaceId: null,
+  meta: {},
+}));
 
 /** The workspace's ontology files (`GET /api/ontology/ontologies`), with what the list adds to each. */
 export function useOntologyInventory(workspaceId: string | null, revision: number) {
@@ -34,8 +43,11 @@ export function useOntologyInventory(workspaceId: string | null, revision: numbe
         const meta = new Map(items.map(item => [item.path!, {
           imports: Array.isArray(item.imports) ? item.imports : [], source: item.source ?? null,
           license: item.license ?? null, contributors: Array.isArray(item.contributors) ? item.contributors : [], date: item.date ?? null,
+          iri: item.iri ?? null, workspaceId: item.workspace_id ?? null, editable: item.editable === true,
         }]));
-        if (!cancelled) setInventory({ workspaceId, revision, files, meta, loading: false });
+        if (cancelled) return;
+        setInventory({ workspaceId, revision, files, meta, loading: false });
+        useOntologyMeta.setState({ workspaceId, meta: Object.fromEntries(meta) });
       } catch (error) {
         if (!cancelled) setInventory({ workspaceId, revision, files: [], meta: new Map(), loading: false, error: error instanceof Error ? error.message : 'Could not load the workspace ontologies.' });
       }
