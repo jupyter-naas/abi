@@ -73,6 +73,13 @@ export function sanitizeViews<K extends string, T extends string>(
         : [],
       sort: view.sort && known(view.sort.property) ? view.sort : null,
       groupBy: known(view.groupBy) ? view.groupBy : null,
+      ...(view.columnFilters && typeof view.columnFilters === 'object'
+        ? {
+            columnFilters: Object.fromEntries(
+              Object.entries(view.columnFilters).filter(([key, state]) => known(key) && !!state && typeof state === 'object'),
+            ) as ViewConfig<K, T>['columnFilters'],
+          }
+        : {}),
     });
   }
   return views.length > 0 ? views : null;

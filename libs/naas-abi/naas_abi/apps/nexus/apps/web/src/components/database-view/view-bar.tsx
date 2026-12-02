@@ -1,5 +1,6 @@
 'use client';
 
+import { isBlank, type ColumnFilterState } from '@/lib/graph-query/filters';
 import { useState, type ReactNode } from 'react';
 import {
   ArrowUpDown, ChevronDown, Copy, Eye, EyeOff, Filter as FilterIcon, Group,
@@ -339,7 +340,9 @@ export function ViewBar<R, K extends string, T extends string>({
   flush?: boolean;
 }) {
   const view = api.activeView;
-  const activeFilters = view.filters.length;
+  // The table's column funnels count as filters too.
+  const activeFilters =
+    view.filters.length + Object.values(view.columnFilters ?? {}).filter((state) => !isBlank(state as ColumnFilterState)).length;
   const alwaysGrouped = groupedTypes.includes(view.type);
 
   const groupByForType = (type: T, current: K | null): K | null =>

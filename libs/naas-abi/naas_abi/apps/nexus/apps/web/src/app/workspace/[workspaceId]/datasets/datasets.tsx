@@ -19,10 +19,10 @@ import { useModuleBadges } from '@/components/datasets/dataset-module-badge';
 import { DatasetsMenuBar } from './components/datasets-menu-bar';
 import { DatasetsDropZone } from './components/datasets-drop-zone';
 import { useIsMobile } from '@/hooks/use-is-mobile';
-import { useDatasetsStore } from '@/stores/datasets';
+import { useDatasetsStore, type DatasetInfo } from '@/stores/datasets';
 import { useWorkspaceStore } from '@/stores/workspace';
 import { useCanWriteDatasets, useDatasetWrites } from './lib/dataset-writes';
-import { datasetsNamespacePath, datasetsTablePath, parseDatasetsRoute } from './lib/datasets-route';
+import { datasetsCatalogPath, datasetsNamespacePath, datasetsTablePath, parseDatasetsRoute } from './lib/datasets-route';
 import './datasets.css';
 
 export default function DatasetsCatalog() {
@@ -31,7 +31,6 @@ export default function DatasetsCatalog() {
   const currentWorkspaceId = useWorkspaceStore((s) => s.currentWorkspaceId);
   const datasets = useDatasetsStore((s) => s.datasets);
   const loading = useDatasetsStore((s) => s.loading);
-  const countingRows = useDatasetsStore((s) => s.countingRows);
   const error = useDatasetsStore((s) => s.error);
   const fetchDatasets = useDatasetsStore((s) => s.fetchDatasets);
   const namespaces = useDatasetsStore((s) => s.namespaceFilter);
@@ -46,8 +45,15 @@ export default function DatasetsCatalog() {
   const { namespace } = parseDatasetsRoute(usePathname());
   // The jobs behind the namespaces, read once for the page: Fresh / Stale badges.
   const { lineageFor } = useNamespaceJobs({ scope: 'workspace', workspaceId: currentWorkspaceId });
-  const { namespaceBadges: freshnessBadges, tableBadges } = useFreshnessBadges(lineageFor);
+  const { namespaceBadges: freshnessBadges, namespaceFreshnessText, tableBadges } = useFreshnessBadges(lineageFor);
   const namespaceBadges = useModuleBadges(freshnessBadges, lineageFor, { scope: 'workspace', workspaceId: currentWorkspaceId });
+  // The module badge alone: the database shows Freshness and Module as separate properties.
+  const moduleBadge = useModuleBadges(undefined, lineageFor, { scope: 'workspace', workspaceId: currentWorkspaceId });
+  const renderNamespaceBadge = useCallback(
+    (key: 'freshness' | 'module', ns: string, tables: DatasetInfo[]) =>
+      key === 'freshness' ? freshnessBadges(ns, tables) : moduleBadge(ns, tables),
+    [freshnessBadges, moduleBadge],
+  );
   const moduleOf = useCallback((ns: string) => lineageFor(ns).moduleId, [lineageFor]);
   const canWrite = useCanWriteDatasets();
   const openWrite = useDatasetWrites((s) => s.open);
@@ -65,9 +71,11 @@ export default function DatasetsCatalog() {
             scope="workspace"
             tables={datasets}
             loading={loading}
-            countingRows={countingRows}
             workspaceId={currentWorkspaceId}
+            onBack={() => router.push(datasetsCatalogPath(currentWorkspaceId))}
             moduleOf={moduleOf}
+            freshnessOf={namespaceFreshnessText}
+            renderNamespaceBadge={renderNamespaceBadge}
             actions={
               canWrite ? (
                 <Button size="sm" onClick={() => openWrite({ kind: 'create', namespace: namespace ?? '' })}>

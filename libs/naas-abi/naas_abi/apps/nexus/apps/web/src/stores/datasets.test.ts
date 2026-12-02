@@ -43,7 +43,7 @@ describe('the datasets store', () => {
     net.calls = [];
     net.rows = { finance: { invoices: 3, budgets: 2 }, hr: { employees: 7 } };
     net.failRows = new Set();
-    useDatasetsStore.setState({ datasets: [], workspaceId: null, loading: false, countingRows: false, error: null });
+    useDatasetsStore.setState({ datasets: [], workspaceId: null, loading: false, error: null });
   });
 
   it('lists once for callers asking at once (the page and the sidebar)', async () => {
@@ -52,7 +52,7 @@ describe('the datasets store', () => {
     expect(lists()).toHaveLength(1);
   });
 
-  it('fills the rows in per namespace after the list, then stops counting', async () => {
+  it('fills the rows in per namespace after the list', async () => {
     await useDatasetsStore.getState().fetchDatasets('ws-1');
     const state = useDatasetsStore.getState();
     expect(state.datasets.map((t) => [t.name, t.rows])).toEqual([
@@ -61,7 +61,6 @@ describe('the datasets store', () => {
       ['employees', 7],
     ]);
     expect(counts().map((url) => new URL(url, 'http://x').searchParams.get('namespace')).sort()).toEqual(['finance', 'hr']);
-    expect(state.countingRows).toBe(false);
     expect(state.loading).toBe(false);
   });
 

@@ -5,9 +5,10 @@
  * gallery, table and list views, a search, filters, a sort, a grouping and the properties
  * shown, saved per workspace. A namespace is one row, its figures read off its tables.
  */
-import { useMemo, useState, type ReactNode } from 'react';
+import { Fragment, useMemo, useState, type ReactNode } from 'react';
 import { LayoutGrid, List, Table2 } from 'lucide-react';
 import { DataCard } from '@/components/data-card';
+import { Badge } from '@/components/ui/badge';
 import { createSchema, type PropertyDef, type ViewConfig } from '@/components/database-view/model';
 import { useDatabaseViews, type DatabaseViewsOptions } from '@/components/database-view/use-database-views';
 import { ViewBar, type ViewTypeDef } from '@/components/database-view/view-bar';
@@ -27,9 +28,20 @@ export interface NamespaceRecord {
   updatedAt: string | null;
   /** The module that publishes it, null when none clearly does. */
   module: string | null;
+  /** "Fresh" or "N stale", null when its schedule or last change is unknown. */
+  freshness: string | null;
 }
 
-export type NamespaceKey = 'name' | 'tables' | 'count' | 'rows' | 'volume' | 'updated' | 'module';
+export type NamespaceKey =
+  | 'name'
+  | 'freshness'
+  | 'module'
+  | 'summary'
+  | 'tables'
+  | 'count'
+  | 'rows'
+  | 'volume'
+  | 'updated';
 export type NamespaceViewType = 'gallery' | 'table' | 'list';
 
 const one = (value: string | null | undefined): string[] => (value ? [value] : []);
@@ -39,6 +51,7 @@ const numberKey = (value: number | null): string => (value === null ? '' : Strin
 export function namespaceRecords(
   groups: [string, DatasetInfo[]][],
   moduleOf?: (namespace: string) => string | null,
+  freshnessOf?: (namespace: string, tables: DatasetInfo[]) => string | null,
 ): NamespaceRecord[] {
   return groups.map(([name, tables]) => {
     const updated = tables
@@ -53,12 +66,16 @@ export function namespaceRecords(
       sizeBytes: sumKnown(tables.map((t) => t.size_bytes)).total,
       updatedAt: updated ?? null,
       module: moduleOf?.(name) ?? null,
+      freshness: freshnessOf?.(name, tables) ?? null,
     };
   });
 }
 
 const PROPERTIES: PropertyDef<NamespaceRecord, NamespaceKey>[] = [
   { key: 'name', label: 'Namespace', type: 'title', values: (r) => [r.name] },
+  { key: 'freshness', label: 'Freshness', type: 'select', values: (r) => one(r.freshness) },
+  { key: 'module', label: 'Module', type: 'select', values: (r) => one(r.module) },
+  { key: 'summary', label: 'Description', type: 'text', values: (r) => [namespaceSubtitle(r.tables)] },
   { key: 'tables', label: 'Tables', type: 'multi', values: (r) => r.tables.map((t) => t.name) },
   {
     key: 'count',
@@ -88,7 +105,6 @@ const PROPERTIES: PropertyDef<NamespaceRecord, NamespaceKey>[] = [
     values: (r) => one(r.updatedAt?.slice(0, 10)),
     sortValue: (r) => r.updatedAt ?? '',
   },
-  { key: 'module', label: 'Module', type: 'select', values: (r) => one(r.module) },
 ];
 
 export const NAMESPACES_SCHEMA = createSchema<NamespaceRecord, NamespaceKey>(PROPERTIES);
@@ -96,13 +112,14 @@ export const NAMESPACES_SCHEMA = createSchema<NamespaceRecord, NamespaceKey>(PRO
 const VIEW_TYPE_LABELS: Record<NamespaceViewType, string> = { gallery: 'Gallery', table: 'Table', list: 'List' };
 
 const DEFAULT_VISIBLE: Record<NamespaceViewType, NamespaceKey[]> = {
-  gallery: ['tables'],
-  table: ['count', 'rows', 'volume', 'updated', 'module'],
-  list: ['count', 'rows', 'updated'],
+  gallery: ['freshness', 'module', 'summary', 'tables'],
+  table: ['summary', 'freshness', 'module', 'count', 'rows', 'volume', 'updated'],
+  list: ['summary', 'freshness', 'count', 'rows', 'updated'],
 };
 
 export const NAMESPACE_VIEWS: DatabaseViewsOptions<NamespaceKey, NamespaceViewType> = {
-  storagePrefix: 'nexus.datasets.namespaces.views',
+  // v2: Description shows in the Table and List views by default.
+  storagePrefix: 'nexus.datasets.namespaces.views.v2',
   viewTypeLabels: VIEW_TYPE_LABELS,
   propertyKeys: PROPERTIES.map((p) => p.key),
   titleKey: 'name',
@@ -123,7 +140,7 @@ export function namespaceGroups(
   search: string,
 ) {
   const { applyFilters, applySearch, applySort, groupRecords } = NAMESPACES_SCHEMA;
-  return groupRecords(applySort(applySearch(applyFilters(records, view.filters), search), view.sort), view.groupBy);
+  return groupRecords(applySort(applySearch(applyFilters(records, view.filters, view.columnFilters), search), view.sort), view.groupBy);
 }
 
 function PropertyText({ record, propertyKey }: { record: NamespaceRecord; propertyKey: NamespaceKey }) {
@@ -131,30 +148,58 @@ function PropertyText({ record, propertyKey }: { record: NamespaceRecord; proper
   return <span className={text ? undefined : 'text-muted-foreground'}>{text || '—'}</span>;
 }
 
+/** How a property shows on a card: a badge, the summary line, the table chips, or a fact. */
+const BADGE_KEYS: NamespaceKey[] = ['freshness', 'module'];
+
 function NamespaceDatabaseCard({
   record,
   visible,
-  badges,
+  renderBadge,
   onOpen,
 }: {
   record: NamespaceRecord;
+  /** The properties the view shows, in its order: the card shows those and the title only. */
   visible: NamespaceKey[];
-  badges?: ReactNode;
+  renderBadge?: (key: 'freshness' | 'module', record: NamespaceRecord) => ReactNode;
   onOpen: () => void;
 }) {
   const chips = tableChips(record.tables.map((t) => t.name));
+  const badges = visible
+    .filter((key) => BADGE_KEYS.includes(key))
+    .map((key) => {
+      const badge = renderBadge?.(key as 'freshness' | 'module', record);
+      const text = NAMESPACES_SCHEMA.propertyText(record, key);
+      if (badge) return <Fragment key={key}>{badge}</Fragment>;
+      return text ? (
+        <Badge key={key} title={NAMESPACES_SCHEMA.propertyByKey[key].label}>
+          {text}
+        </Badge>
+      ) : null;
+    })
+    .filter(Boolean);
   const facts = visible
-    .filter((key) => key !== 'tables')
+    .filter((key) => !BADGE_KEYS.includes(key) && key !== 'summary' && key !== 'tables')
     .map((key) => ({
       id: key,
       label: NAMESPACES_SCHEMA.propertyByKey[key].label,
       value: <PropertyText record={record} propertyKey={key} />,
     }));
+  const body = visible
+    .filter((key) => key === 'summary' || key === 'tables')
+    .map((key) =>
+      key === 'summary' ? (
+        <p key={key} className="datasets-card-subtitle">
+          {namespaceSubtitle(record.tables)}
+        </p>
+      ) : (
+        <TableChips key={key} names={chips.names} more={chips.more} />
+      ),
+    );
   return (
     <DataCard
       title={record.name}
       titleHint={record.name}
-      badges={badges}
+      badges={badges.length > 0 ? badges : undefined}
       facts={facts}
       data-namespace={record.name}
       aria-label={`Open ${record.name}`}
@@ -168,8 +213,7 @@ function NamespaceDatabaseCard({
         }
       }}
     >
-      <p className="datasets-card-subtitle">{namespaceSubtitle(record.tables)}</p>
-      {visible.includes('tables') ? <TableChips names={chips.names} more={chips.more} /> : null}
+      {body.length > 0 ? body : null}
     </DataCard>
   );
 }
@@ -178,19 +222,26 @@ export function NamespacesDatabase({
   workspaceId,
   groups,
   moduleOf,
-  badges,
+  freshnessOf,
+  renderBadge,
   onOpen,
 }: {
   workspaceId: string | null;
   /** The namespaces and their tables, after the sidebar's filters. */
   groups: [string, DatasetInfo[]][];
   moduleOf?: (namespace: string) => string | null;
-  badges?: (namespace: string, tables: DatasetInfo[]) => ReactNode;
+  /** The Freshness property ("Fresh", "N stale"). */
+  freshnessOf?: (namespace: string, tables: DatasetInfo[]) => string | null;
+  /** A card's Freshness or Module badge (a link, a tooltip); its text when none. */
+  renderBadge?: (key: 'freshness' | 'module', record: NamespaceRecord) => ReactNode;
   onOpen: (namespace: string) => void;
 }) {
   const api = useDatabaseViews(workspaceId, NAMESPACE_VIEWS);
   const [search, setSearch] = useState('');
-  const records = useMemo(() => namespaceRecords(groups, moduleOf), [groups, moduleOf]);
+  const records = useMemo(
+    () => namespaceRecords(groups, moduleOf, freshnessOf),
+    [groups, moduleOf, freshnessOf],
+  );
   const view = api.activeView;
   const shown = useMemo(() => namespaceGroups(records, view, search), [records, view, search]);
   const count = shown.reduce((n, group) => n + group.records.length, 0);
@@ -222,13 +273,15 @@ export function NamespacesDatabase({
             schema={NAMESPACES_SCHEMA}
             view={view}
             groups={shown}
+            facetRecords={records}
+            onViewChange={api.updateActiveView}
             getId={(record) => record.name}
             onOpen={(record) => onOpen(record.name)}
             renderCard={(record, visible) => (
               <NamespaceDatabaseCard
                 record={record}
                 visible={visible}
-                badges={badges?.(record.name, record.tables)}
+                renderBadge={renderBadge}
                 onOpen={() => onOpen(record.name)}
               />
             )}

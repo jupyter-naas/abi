@@ -224,19 +224,17 @@ function props(overrides: Partial<DatasetsDashboardProps> = {}): DatasetsDashboa
   };
 }
 
-const kpis = (host: HTMLElement) =>
-  [...host.querySelectorAll('[aria-label="Datasets figures"] > div')].map((card) =>
-    [...card.querySelectorAll('p')].slice(0, 2).map((p) => p.textContent).join(' '),
-  );
+/** The count badge next to the page's title. */
+const titleBadge = (host: HTMLElement) => host.querySelector('h2')?.nextElementSibling?.textContent ?? null;
 
 describe('DatasetsDashboard', () => {
-  it('shows the KPIs and a card per namespace over the filtered tables, and clears the filters', async () => {
+  it('counts what it shows next to the title, a card per namespace over the filtered tables, and clears the filters', async () => {
     const onClearFilters = vi.fn();
     const onOpenNamespace = vi.fn();
     mounted = await mount(DatasetsDashboard, props({ filters: { namespaces: ['finance', 'hr'], query: '' }, onClearFilters, onOpenNamespace }));
 
-    expect(kpis(mounted.host)).toEqual(['Namespaces 2', 'Tables 3', 'Rows 1,230', 'Volume —']);
-    expect(mounted.host.textContent).toContain('Some tables not counted');
+    expect(titleBadge(mounted.host)).toBe('2 namespaces · 3 tables');
+    expect(mounted.host.querySelector('.datasets-kpis')).toBeNull();
     const cards = [...mounted.host.querySelectorAll('[data-namespace]')];
     expect(cards.map((c) => c.getAttribute('data-namespace'))).toEqual(['finance', 'hr']);
     expect(cards[0].textContent).toContain('2 tables · 1,200 rows');
@@ -257,7 +255,8 @@ describe('DatasetsDashboard', () => {
     ];
     mounted = await mount(DatasetsDashboard, props({ tables, namespace: 'finance', filters: { namespaces: ['hr'], query: 'id' }, onClearFilters: vi.fn(), onOpenTable }));
 
-    expect(kpis(mounted.host)).toEqual(['Namespaces 1', 'Tables 1', 'Rows 3', 'Volume —']);
+    expect(titleBadge(mounted.host)).toBe('1 table');
+    expect(mounted.host.querySelector('[data-action="back"]')).toBeNull();
     const card = mounted.host.querySelector('[data-table="finance.ledger"]')!;
     expect(card.textContent).toContain('3 rows · 1 col');
     expect(card.querySelector('[title="Primary key"]')?.textContent).toBe('id');
@@ -274,9 +273,21 @@ describe('DatasetsDashboard', () => {
     await mounted.unmount();
     mounted = await mount(DatasetsDashboard, props({ tables: [] }));
     expect(mounted.host.textContent).toContain('No datasets yet');
-    expect(kpis(mounted.host)).toEqual(['Namespaces 0', 'Tables 0', 'Rows —', 'Volume —']);
+    expect(titleBadge(mounted.host)).toBe('0 namespaces · 0 tables');
     await mounted.unmount();
     mounted = await mount(DatasetsDashboard, props({ filters: { namespaces: [], query: 'zzz' }, onClearFilters: vi.fn() }));
     expect(mounted.host.textContent).toContain('No table matches');
+  });
+
+  it('goes back to the namespaces from a namespace, by the arrow before its title', async () => {
+    const onBack = vi.fn();
+    mounted = await mount(DatasetsDashboard, props({ namespace: 'finance', onBack }));
+    const back = mounted.host.querySelector('[data-action="back"]')!;
+    expect(back.getAttribute('aria-label')).toBe('Back to Datasets');
+    await mounted.click(back);
+    expect(onBack).toHaveBeenCalled();
+    await mounted.unmount();
+    mounted = await mount(DatasetsDashboard, props({ onBack }));
+    expect(mounted.host.querySelector('[data-action="back"]')).toBeNull();
   });
 });

@@ -8,12 +8,6 @@
   min-width: 0;
 }
 
-.datasets-kpis {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
-  gap: var(--space-3);
-}
-
 .datasets-filtered {
   display: flex;
   flex-wrap: wrap;

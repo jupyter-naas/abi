@@ -7,7 +7,8 @@ import './data-grid.css';
 // Cell values may be negative or fractional (not a count): as the data browser shows them.
 const NUMBER = new Intl.NumberFormat('en-US');
 
-function Cell({ value }: { value: unknown }) {
+/** A cell as the grids show it: null, numbers, booleans, text (long text in its tooltip). */
+export function DataGridCell({ value }: { value: unknown }) {
   if (value === null || value === undefined || value === '') {
     return <span className="data-grid-null">null</span>;
   }
@@ -54,7 +55,7 @@ export function DataGrid({
                 <td className="data-grid-rownum">{i + 1}</td>
                 {columns.map((c, j) => (
                   <td key={c.name} className={typeof row[j] === 'number' ? 'data-grid-cell-number' : undefined}>
-                    <Cell value={row[j]} />
+                    <DataGridCell value={row[j]} />
                   </td>
                 ))}
               </tr>

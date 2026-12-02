@@ -17,6 +17,8 @@ export function useFreshnessBadges(
   fixedNow?: number,
 ): {
   namespaceBadges: (namespace: string, tables: DatasetInfo[]) => ReactNode;
+  /** The namespace badge's text ("Fresh", "2 stale"), null when unknown. */
+  namespaceFreshnessText: (namespace: string, tables: DatasetInfo[]) => string | null;
   tableBadges: (table: DatasetInfo) => ReactNode;
 } {
   const ticking = useNow(60_000);
@@ -28,6 +30,11 @@ export function useFreshnessBadges(
     },
     [lineageFor, now],
   );
+  const namespaceFreshnessText = useCallback(
+    (namespace: string, tables: DatasetInfo[]) =>
+      namespaceFreshnessLabel(namespaceFreshness(tables, lineageFor(namespace).intervalsMs, now))?.label ?? null,
+    [lineageFor, now],
+  );
   const tableBadges = useCallback(
     (table: DatasetInfo) => {
       const intervals = lineageFor(table.namespace).intervalsMs;
@@ -36,5 +43,5 @@ export function useFreshnessBadges(
     },
     [lineageFor, now],
   );
-  return { namespaceBadges, tableBadges };
+  return { namespaceBadges, namespaceFreshnessText, tableBadges };
 }

@@ -2,11 +2,12 @@
 import type { DatasetColumn, DatasetInfo, DatasetQueryResult, DatasetSnapshot } from './datasets-types';
 
 /** The tabs the page always has. History (#1687) and Lineage (#1688) come as `extraTabs`. */
-export const CORE_TABS = ['data', 'schema', 'sql'] as const;
+/** Schema first (what the table holds), then SQL and Data. */
+export const CORE_TABS = ['schema', 'sql', 'data'] as const;
 export type CoreTab = (typeof CORE_TABS)[number];
-export const DEFAULT_TAB: CoreTab = 'data';
+export const DEFAULT_TAB: CoreTab = 'schema';
 
-/** The tab `?tab=` names when it is one of `ids`, else the first of them (Data). */
+/** The tab `?tab=` names when it is one of `ids`, else the first of them (Schema). */
 export function tabFromParams(params: URLSearchParams | null | undefined, ids: readonly string[]): string {
   const asked = params?.get('tab');
   if (asked && ids.includes(asked)) return asked;

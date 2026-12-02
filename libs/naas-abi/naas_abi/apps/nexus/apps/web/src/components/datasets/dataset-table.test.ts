@@ -49,17 +49,17 @@ function fakeApi(overrides: Partial<DatasetsApi> = {}): DatasetsApi {
 
 describe('the tab and the URL', () => {
   it('reads a known tab, else the first one', () => {
-    const ids = ['data', 'schema', 'sql', 'history'];
+    const ids = ['schema', 'sql', 'data', 'history'];
     expect(tabFromParams(new URLSearchParams('tab=sql'), ids)).toBe('sql');
     expect(tabFromParams(new URLSearchParams('tab=history'), ids)).toBe('history');
-    expect(tabFromParams(new URLSearchParams('tab=nope'), ids)).toBe('data');
-    expect(tabFromParams(null, ids)).toBe('data');
+    expect(tabFromParams(new URLSearchParams('tab=nope'), ids)).toBe('schema');
+    expect(tabFromParams(null, ids)).toBe('schema');
   });
 
   it('writes the tab, keeps the other parameters and drops the default', () => {
     const params = new URLSearchParams('namespace=clockify&table=entries&tab=sql');
-    expect(withTab(params, 'schema')).toBe('namespace=clockify&table=entries&tab=schema');
-    expect(withTab(params, 'data')).toBe('namespace=clockify&table=entries');
+    expect(withTab(params, 'data')).toBe('namespace=clockify&table=entries&tab=data');
+    expect(withTab(params, 'schema')).toBe('namespace=clockify&table=entries');
   });
 });
 
@@ -140,7 +140,28 @@ describe('DatasetTablePage', () => {
     view = null;
   });
 
-  it('opens on Data: the stat strip, then the first rows and "of N rows"', async () => {
+  it('opens on Schema, without reading the rows', async () => {
+    const api = fakeApi();
+    await open({ api });
+    expect(tab('Schema')?.getAttribute('aria-selected')).toBe('true');
+    const labels = [...(view?.host.querySelectorAll('[role="tab"]') ?? [])].map((t) => t.textContent?.replace(/\d+$/, ''));
+    expect(labels).toEqual(['Schema', 'SQL', 'Data']);
+    expect(api.preview).not.toHaveBeenCalled();
+  });
+
+  it('sorts the schema by a header, one row per column, with no search nor export', async () => {
+    await open();
+    const names = () => [...(view?.host.querySelectorAll('[data-schema-table] tbody tr[data-column]') ?? [])].map((r) => r.getAttribute('data-column'));
+    expect(names()).toEqual(['id', 'project']);
+    await view?.click(view?.host.querySelector('[data-schema-table] [data-sort="type"]'));
+    await view?.click(view?.host.querySelector('[data-schema-table] [data-sort="type"]'));
+    expect(names()).toEqual(['project', 'id']);
+    expect(view?.host.querySelector('[data-schema-table] [data-action="export"]')).toBeNull();
+    expect(view?.host.querySelector('[data-schema-table] input[type="search"], [data-schema-table] input')).toBeNull();
+  });
+
+  it('shows Data: the stat strip, then the first rows and "of N rows"', async () => {
+    nav.search = 'tab=data';
     await open({ listed: { ...INFO, rows: 320_000 } });
     expect(view?.host.textContent).toContain('Datasets›clockify›entries');
     expect(kpi('Rows')).toBe('320,000');
@@ -149,8 +170,12 @@ describe('DatasetTablePage', () => {
     expect(kpi('Updated')).toBe('—');
     expect(kpi('Volume')).toBe('—');
     expect(tab('Data')?.getAttribute('aria-selected')).toBe('true');
-    expect(view?.host.querySelectorAll('.data-grid-table tbody tr')).toHaveLength(2);
-    expect(view?.host.querySelector('.data-grid-footer')?.textContent).toBe('2 of 320,000 rows');
+    expect(view?.host.querySelectorAll('[data-data-table] tbody tr[data-row]')).toHaveLength(2);
+    expect(view?.host.querySelector('[data-data-table] .data-grid-footer')?.textContent).toBe('2 of 320,000 rows');
+    // Export, no search: the preview is a sample.
+    expect(view?.host.querySelector('[data-data-table] [data-action="export"]')).not.toBeNull();
+    expect(view?.host.querySelector('[data-data-table] input')).toBeNull();
+    expect(view?.host.querySelector('[data-data-table] [data-sort="row"]')).not.toBeNull();
   });
 
   it('shows "—" for unknown rows and the tab from the URL', async () => {
@@ -158,8 +183,11 @@ describe('DatasetTablePage', () => {
     await open();
     expect(kpi('Rows')).toBe('—');
     expect(tab('Schema')?.getAttribute('aria-selected')).toBe('true');
-    const columns = view?.host.querySelectorAll('.datasets-schema-column') ?? [];
-    expect([...columns].map((c) => c.textContent)).toEqual(['idbigint key', 'projectvarcharpartition']);
+    const rows = view?.host.querySelectorAll('[data-schema-table] tbody tr[data-column]') ?? [];
+    expect([...rows].map((r) => [...r.querySelectorAll('td')].map((td) => td.textContent))).toEqual([
+      ['1', 'id', 'bigint', ' key', ''],
+      ['2', 'project', 'varchar', '', 'partition'],
+    ]);
   });
 
   it('puts the tab picked in the URL', async () => {
@@ -170,6 +198,8 @@ describe('DatasetTablePage', () => {
     nav.search = 'tab=sql&snapshot=3';
     await open();
     await view?.click(tab('Data'));
+    expect(nav.replaced.at(-1)).toBe('/workspace/ws/datasets/clockify/entries?tab=data&snapshot=3');
+    await view?.click(tab('Schema'));
     expect(nav.replaced.at(-1)).toBe('/workspace/ws/datasets/clockify/entries?snapshot=3');
   });
 
@@ -231,6 +261,7 @@ describe('DatasetTablePage', () => {
   });
 
   it('shows a failed preview as an error, an empty table as empty', async () => {
+    nav.search = 'tab=data';
     await open({ api: fakeApi({ preview: vi.fn(async () => Promise.reject(new DatasetsApiError('Catalog down', 503))) }) });
     expect(view?.host.querySelector('[role="alert"]')?.textContent).toBe('Catalog down');
     await view?.unmount();
@@ -255,7 +286,7 @@ describe('DatasetTablePage', () => {
   });
 
   it('reads the preview as of the snapshot in the URL', async () => {
-    nav.search = 'snapshot=4';
+    nav.search = 'tab=data&snapshot=4';
     const api = fakeApi();
     await open({ api });
     expect(api.preview).toHaveBeenCalledWith('clockify', 'entries', { limit: 100, snapshotId: 4 }, expect.anything());

@@ -149,15 +149,11 @@ export function PlatformDatasetsDashboard({ api: injected, jobsApi }: { api?: Da
           namespace={namespace}
           onOpenNamespace={(ns) => go(new URLSearchParams({ namespace: ns }).toString())}
           onOpenTable={(table) => go(tableQuery(table.namespace, table.name))}
+          onBack={() => go('')}
           namespaceBadges={namespaceBadges}
           tableBadges={tableBadges}
           actions={
             <>
-              {namespace ? (
-                <Button variant="secondary" size="sm" onClick={() => go('')}>
-                  All namespaces
-                </Button>
-              ) : null}
               <Button variant="secondary" size="sm" onClick={() => go(browserQuery(namespace))} title="Create, upload and delete tables">
                 <FolderOpen size={14} aria-hidden="true" />
                 Browse and edit

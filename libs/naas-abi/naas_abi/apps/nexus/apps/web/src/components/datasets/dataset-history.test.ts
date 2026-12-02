@@ -122,7 +122,7 @@ describe('the History tab', () => {
     const older = view?.host.querySelector('[data-snapshot="6"] button') ?? null;
     expect(older?.textContent).toBe('View data as of this snapshot');
     await view?.click(older);
-    expect(nav.replaced.at(-1)).toBe('/workspace/ws/datasets/clockify/entries?snapshot=6');
+    expect(nav.replaced.at(-1)).toBe('/workspace/ws/datasets/clockify/entries?tab=data&snapshot=6');
 
     await view?.unmount();
     nav.search = 'tab=history&snapshot=3';
@@ -141,7 +141,7 @@ describe('the History tab', () => {
     });
     await open(api);
     expect(tab('History')).toBeNull();
-    expect(tab('Data')?.getAttribute('aria-selected')).toBe('true');
+    expect(tab('Schema')?.getAttribute('aria-selected')).toBe('true');
   });
 
   it("takes Updated from the history's last snapshot, with the freshness badge", async () => {
@@ -208,13 +208,6 @@ describe('the dashboard', () => {
       ...props,
     });
   }
-
-  it('wires the Volume KPI from size_bytes, with its caveat', async () => {
-    view = await mount(Dashboard, {});
-    const volume = [...view.host.querySelectorAll('.datasets-kpis > div')].find((n) => n.textContent?.startsWith('Volume'));
-    expect(volume?.querySelector('p:nth-child(2)')?.textContent).toBe('8.0 Mo');
-    expect(volume?.querySelector('[data-volume-note]')?.textContent).toBe(VOLUME_NOTE);
-  });
 
   it('badges a namespace "N stale" or Fresh, none without a schedule', async () => {
     view = await mount(Dashboard, {});

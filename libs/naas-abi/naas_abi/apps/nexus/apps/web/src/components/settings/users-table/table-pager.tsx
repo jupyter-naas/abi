@@ -24,9 +24,13 @@ export type PagedRows<T> = {
  * it changes, the table goes back to its first page. A smaller page size keeps the first row
  * shown in view.
  */
-export function usePagedRows<T>(rows: readonly T[], resetKey: string): PagedRows<T> {
+export function usePagedRows<T>(
+  rows: readonly T[],
+  resetKey: string,
+  initialSize: PageSize = PAGE_SIZES[0],
+): PagedRows<T> {
   const [state, setState] = useState<{ page: number; key: string }>({ page: 0, key: resetKey });
-  const [size, setSizeState] = useState<PageSize>(PAGE_SIZES[0]);
+  const [size, setSizeState] = useState<PageSize>(initialSize);
   // Kept, not only derived: a search typed then cleared finds the first page, not the one
   // shown before it (React re-renders at once with the new state).
   if (state.key !== resetKey) setState({ page: 0, key: resetKey });

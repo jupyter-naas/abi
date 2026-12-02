@@ -6,22 +6,23 @@
  * Data › Datasets (`/settings/data/datasets?namespace=…&table=…`). The page gives the API
  * (its scope), the table and where the breadcrumb leads.
  *
- * A stat strip (Rows · Columns · Key · Updated · Volume), then the tabs Data · Schema · SQL
- * and the page's `extraTabs` (History, Lineage). The tab lives in `?tab=` (Data drops it),
+ * A stat strip (Rows · Columns · Key · Updated · Volume), then the tabs Schema · SQL · Data
+ * and the page's `extraTabs` (History, Lineage). The tab lives in `?tab=` (Schema drops it),
  * time travel in `?snapshot=` (the Data tab and SQL read the table as of that snapshot).
  */
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
-import { Code2, FileQuestion, ListTree, Rows3 } from 'lucide-react';
+import { Code2, DatabaseCog, FileQuestion, Rows3 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { EmptyState } from '@/components/ui/empty-state';
 import { Notice } from '@/components/ui/notice';
 import { PageHeader } from '@/components/ui/page-header';
+import { SettingsBackButton } from '@/components/settings/settings-ui';
 import { Loading } from '@/components/ui/spinner';
 import { Tabs, type TabItem } from '@/components/ui/tabs';
-import { DataGrid } from './data-grid';
 import type { DatasetsApi } from './datasets-api';
-import { DatasetSchemaList } from './dataset-schema';
+import { DatasetSchemaTable } from './dataset-schema';
+import { DatasetDataTable } from './dataset-data-table';
 import { DatasetSqlEditor } from './dataset-sql-editor';
 import { CORE_TABS, resultGrid, tableStats, tabFromParams, withTab, type TableStats } from './dataset-table-model';
 import { DatasetTableStats } from './dataset-table-stats';
@@ -46,7 +47,7 @@ export interface DatasetTableContext {
   openSnapshot: (snapshotId: number | null) => void;
 }
 
-/** A tab a page adds after Data · Schema · SQL (History, Lineage). */
+/** A tab a page adds after Schema · SQL · Data (History, Lineage). */
 export interface DatasetTableTab {
   /** Its `?tab=` value: lowercase, not one of data, schema, sql. */
   id: string;
@@ -187,12 +188,19 @@ export function DatasetTablePage({
     return () => controller.abort();
   }, [api, namespace, name]);
 
-  // The first rows (as of the snapshot, when one is asked).
+  // The first rows (as of the snapshot, when one is asked): read once the Data tab opens (the
+  // page opens on Schema), then kept for that table and snapshot.
   const [preview, setPreview] = useState<DatasetQueryResult | null>(null);
   const [previewing, setPreviewing] = useState(true);
   const [previewError, setPreviewError] = useState<string | null>(null);
+  const rowsWanted = tab === 'data';
+  const previewKey = useRef<string | null>(null);
   useEffect(() => {
+    const key = JSON.stringify([namespace, name, snapshotId]);
+    if (!rowsWanted || previewKey.current === key) return;
+    previewKey.current = key;
     const controller = new AbortController();
+    let settled = false;
     setPreview(null);
     setPreviewing(true);
     setPreviewError(null);
@@ -205,10 +213,16 @@ export function DatasetTablePage({
         if (!controller.signal.aborted) setPreviewError(message(failure, 'Failed to load the rows'));
       })
       .finally(() => {
+        settled = true;
         if (!controller.signal.aborted) setPreviewing(false);
       });
-    return () => controller.abort();
-  }, [api, namespace, name, snapshotId]);
+    return () => {
+      // Only a read cut short is read again next time; a settled one stays (tab changes).
+      if (settled) return;
+      controller.abort();
+      if (previewKey.current === key) previewKey.current = null;
+    };
+  }, [api, namespace, name, snapshotId, rowsWanted]);
 
   const stats = useMemo(() => ({ ...tableStats(info, listed), ...knownStats }), [info, listed, knownStats]);
   const now = useNow(60_000);
@@ -217,6 +231,8 @@ export function DatasetTablePage({
 
   const header = (
     <PageHeader
+      // Back to the table's namespace, as a person's page goes back to Users.
+      leading={onOpenNamespace ? <SettingsBackButton label={namespace} onClick={() => onOpenNamespace(namespace)} /> : undefined}
       title={<Crumbs namespace={namespace} name={name} onOpenDatasets={onOpenDatasets} onOpenNamespace={onOpenNamespace} />}
       actions={actions}
     />
@@ -245,14 +261,14 @@ export function DatasetTablePage({
   }
 
   const items: TabItem[] = [
-    { id: 'data', label: 'Data', icon: <Rows3 size={14} aria-hidden="true" /> },
     {
       id: 'schema',
       label: 'Schema',
-      icon: <ListTree size={14} aria-hidden="true" />,
+      icon: <DatabaseCog size={14} aria-hidden="true" />,
       count: info ? info.columns.length : undefined,
     },
     { id: 'sql', label: 'SQL', icon: <Code2 size={14} aria-hidden="true" /> },
+    { id: 'data', label: 'Data', icon: <Rows3 size={14} aria-hidden="true" /> },
     ...extraTabs.map(({ id, label, icon, count }) => ({ id, label, icon, count })),
   ];
 
@@ -276,7 +292,7 @@ export function DatasetTablePage({
         ) : !grid || grid.rows.length === 0 ? (
           <EmptyState framed icon={<Rows3 size={20} />} title="No rows yet" description="The table is empty." />
         ) : (
-          <DataGrid columns={grid.columns} rows={grid.rows} total={stats.rows} />
+          <DatasetDataTable columns={grid.columns} rows={grid.rows} total={stats.rows} exportName={`${namespace}_${name}`} />
         )}
       </>
     );
@@ -284,9 +300,13 @@ export function DatasetTablePage({
     panel = describing ? (
       <Loading label="Loading the schema…" />
     ) : !info ? null : info.columns.length === 0 ? (
-      <EmptyState framed icon={<ListTree size={20} />} title="No columns" />
+      <EmptyState framed icon={<DatabaseCog size={20} />} title="No columns" />
     ) : (
-      <DatasetSchemaList columns={info.columns} primaryKey={info.primary_key} partitions={info.partitions} />
+      <DatasetSchemaTable
+        columns={info.columns}
+        primaryKey={info.primary_key}
+        partitions={info.partitions}
+      />
     );
   } else if (tab === 'sql') {
     panel = <DatasetSqlEditor api={api} namespace={namespace} name={name} schema={info?.columns} snapshotId={snapshotId} />;

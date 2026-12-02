@@ -15,12 +15,12 @@ import { EmptyState } from '@/components/ui/empty-state';
 import { Button } from '@/components/ui/button';
 import { Notice } from '@/components/ui/notice';
 import { PageHeader } from '@/components/ui/page-header';
+import { SettingsBackButton } from '@/components/settings/settings-ui';
 import { Loading } from '@/components/ui/spinner';
 import { useNow } from '@/app/settings/system/data/data-ui';
 import { NamespaceCard, TableCard } from './dataset-cards';
-import { DatasetsKpis } from './datasets-kpis';
 import { NamespacesDatabase } from './namespaces-database';
-import { datasetsTotals, filterDatasets, filterParts, groupByNamespace } from './datasets-model';
+import { datasetsTotals, filterDatasets, filterParts, groupByNamespace, plural } from './datasets-model';
 import type { DatasetInfo, DatasetsFilters, DatasetsScope } from './datasets-types';
 import './datasets.css';
 
@@ -31,12 +31,16 @@ export interface DatasetsDashboardProps {
   /** Every table of the scope, unfiltered. */
   tables: DatasetInfo[];
   loading?: boolean;
-  /** Row counts still coming in (a workspace's, per namespace): the Rows KPI says so. */
-  countingRows?: boolean;
+  /** Inside a namespace: the arrow before the title, back to all the namespaces. */
+  onBack?: () => void;
   /** A workspace's: its namespaces then show as a database (views saved per workspace). */
   workspaceId?: string | null;
   /** The module publishing a namespace (the database's Module property). */
   moduleOf?: (namespace: string) => string | null;
+  /** A namespace's freshness ("Fresh", "N stale"): the database's Freshness property. */
+  freshnessOf?: (namespace: string, tables: DatasetInfo[]) => string | null;
+  /** A namespace card's Freshness or Module badge in the database. */
+  renderNamespaceBadge?: (key: 'freshness' | 'module', namespace: string, tables: DatasetInfo[]) => ReactNode;
   error?: string | null;
   /** A namespace's gallery (its tables), or null for the namespaces. */
   namespace?: string | null;
@@ -65,9 +69,11 @@ export function DatasetsDashboard({
   scope,
   tables,
   loading = false,
-  countingRows = false,
   workspaceId = null,
+  onBack,
   moduleOf,
+  freshnessOf,
+  renderNamespaceBadge,
   error = null,
   namespace = null,
   filters = NO_FILTERS,
@@ -147,7 +153,15 @@ export function DatasetsDashboard({
         workspaceId={workspaceId}
         groups={groups}
         moduleOf={moduleOf}
-        badges={namespaceBadges}
+        freshnessOf={freshnessOf}
+        renderBadge={
+          renderNamespaceBadge
+            ? (key, record) => renderNamespaceBadge(key, record.name, record.tables)
+            : namespaceBadges
+              ? // One combined badge set: it shows under the Freshness property.
+                (key, record) => (key === 'freshness' ? namespaceBadges(record.name, record.tables) : null)
+              : undefined
+        }
         onOpen={onOpenNamespace}
       />
     );
@@ -169,12 +183,20 @@ export function DatasetsDashboard({
   return (
     <div className="datasets-dashboard" data-scope={scope}>
       <PageHeader
+        leading={namespace && onBack ? <SettingsBackButton label="Datasets" onClick={onBack} /> : undefined}
         title={title ?? namespace ?? 'Datasets'}
         description={description ?? (namespace ? `The tables of ${namespace}` : DESCRIPTION[scope])}
+        // What the gallery below holds, after the sidebar's filters.
+        badge={
+          loading && tables.length === 0
+            ? undefined
+            : namespace
+              ? plural(totals.tables, 'table')
+              : `${plural(totals.namespaces, 'namespace')} · ${plural(totals.tables, 'table')}`
+        }
         actions={actions}
       />
       {error ? <Notice tone="error">{error}</Notice> : null}
-      <DatasetsKpis totals={totals} counting={countingRows} />
       {filtered && onClearFilters ? (
         <p className="datasets-filtered" role="status">
           <span>Filtered:</span>

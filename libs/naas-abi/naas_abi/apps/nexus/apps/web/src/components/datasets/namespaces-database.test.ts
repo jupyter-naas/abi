@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { sanitizeViews } from '@/components/database-view/use-database-views';
 import { NAMESPACE_VIEWS, namespaceGroups, namespaceRecords } from './namespaces-database';
 import type { DatasetInfo } from './datasets-types';
 
@@ -52,5 +53,23 @@ describe('the namespaces database', () => {
     const records = namespaceRecords(GROUPS, (ns) => (ns === 'hr' ? 'people' : null));
     const filters = [{ id: 'f', property: 'module' as const, operator: 'is' as const, value: 'people' }];
     expect(namespaceGroups(records, view({ filters }), '')[0].records.map((r) => r.name)).toEqual(['hr']);
+  });
+
+  it('applies the table\'s column filters: ticked values, and a condition', () => {
+    const records = namespaceRecords(GROUPS, (ns) => (ns === 'sales' ? null : 'people'));
+    const names = (columnFilters: Parameters<typeof namespaceGroups>[1]['columnFilters']) =>
+      namespaceGroups(records, view({ columnFilters }), '').flatMap((g) => g.records.map((r) => r.name));
+    expect(names({ module: { selected: ['people'] } })).toEqual(['finance', 'hr']);
+    expect(names({ name: { conditions: [{ operator: 'contains', value: 'an' }] } })).toEqual(['finance']);
+    expect(names({ module: { selected: [] } })).toEqual(['finance', 'hr', 'sales']);
+  });
+
+  it('keeps a saved view\'s column filters, on known properties only', () => {
+    const [saved] = sanitizeViews(
+      [{ id: '1', name: 'Table', type: 'table', visible: [], filters: [], sort: null, groupBy: null,
+         columnFilters: { module: { selected: ['people'] }, nope: { selected: ['x'] } } }],
+      NAMESPACE_VIEWS,
+    )!;
+    expect(saved.columnFilters).toEqual({ module: { selected: ['people'] } });
   });
 });

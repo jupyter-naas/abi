@@ -17,8 +17,6 @@ export type {
 interface DatasetsState {
   datasets: DatasetInfo[];
   loading: boolean;
-  /** Row counts still loading (`fetchDatasets` fills them in per namespace after the list). */
-  countingRows: boolean;
   error: string | null;
   /** The workspace the datasets (and the filters) belong to. */
   workspaceId: string | null;
@@ -87,7 +85,6 @@ export const useDatasetsStore = create<DatasetsState>()(
     (set, get) => ({
       datasets: [],
       loading: false,
-      countingRows: false,
       error: null,
       workspaceId: null,
       collapsedNamespaces: [],
@@ -113,7 +110,6 @@ export const useDatasetsStore = create<DatasetsState>()(
             if (get().workspaceId === id)
               set({
                 loading: false,
-                countingRows: false,
                 error: error instanceof Error ? error.message : 'Failed to load datasets',
               });
             return;
@@ -124,7 +120,7 @@ export const useDatasetsStore = create<DatasetsState>()(
           // The rows counted for the previous list stay shown until their namespace is counted again.
           const previous = new Map(get().datasets.map((t) => [`${t.namespace}.${t.name}`, t.rows]));
           const kept = datasets.map((t) => ({ ...t, rows: t.rows ?? previous.get(`${t.namespace}.${t.name}`) ?? null }));
-          set({ datasets: kept, loading: false, countingRows: kept.length > 0 });
+          set({ datasets: kept, loading: false });
           // Then the rows, namespace by namespace, without holding the list.
           const pending = [...new Set(datasets.map((t) => t.namespace))];
           const worker = async () => {
@@ -140,7 +136,6 @@ export const useDatasetsStore = create<DatasetsState>()(
             }
           };
           await Promise.all(Array.from({ length: ROW_COUNT_CONCURRENCY }, worker));
-          if (get().workspaceId === id && mine === generation) set({ countingRows: false });
         };
         const promise = run();
         inflight = { workspaceId: id, promise };
