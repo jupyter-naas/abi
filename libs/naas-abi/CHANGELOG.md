@@ -121,6 +121,21 @@
 
 <!-- version list -->
 
+## v7.11.2 (2026-12-02)
+
+### Bug Fixes
+
+- **agents**: Gate, hand off and sync Documents and Sheets like every office agent
+  ([#1725](https://github.com/jupyter-naas/abi/pull/1725),
+  [`26febb9`](https://github.com/jupyter-naas/abi/commit/26febb9e18a98654b61f89d971ca4aebd107ee16))
+
+### Refactoring
+
+- **nexus**: Documents and Sheets panes pick through pickFeaturePaneAgent
+  ([#1725](https://github.com/jupyter-naas/abi/pull/1725),
+  [`50c340f`](https://github.com/jupyter-naas/abi/commit/50c340f204dd44ccd034f32bc0b74e7c29d13d34))
+
+
 ## v7.11.1 (2026-12-02)
 
 ### Bug Fixes
