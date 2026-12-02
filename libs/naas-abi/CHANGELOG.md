@@ -121,6 +121,49 @@
 
 <!-- version list -->
 
+## v7.11.0 (2026-12-02)
+
+### Bug Fixes
+
+- **nexus**: Datasets list answers at once, rows counted per namespace and cached
+  ([#1684](https://github.com/jupyter-naas/abi/pull/1684),
+  [`2eb996d`](https://github.com/jupyter-naas/abi/commit/2eb996dcc8735c0ad4f8194ad14c10f8113e1927))
+
+- **nexus**: Office panels land on "All …", no item highlighted there
+  ([#1684](https://github.com/jupyter-naas/abi/pull/1684),
+  [`cc8c6b3`](https://github.com/jupyter-naas/abi/commit/cc8c6b3382b154c3ab28a2f72480baeae06a3b72))
+
+- **nexus**: Orchestrations opens on its highlighted Dashboard; page tops aligned with Datasets
+  ([#1684](https://github.com/jupyter-naas/abi/pull/1684),
+  [`35acb75`](https://github.com/jupyter-naas/abi/commit/35acb75bc247b038f966e46010202b82dcfc715a))
+
+### Features
+
+- **nexus**: Datasets namespaces as a database, workspace-coloured highlights, Apps page title
+  ([#1684](https://github.com/jupyter-naas/abi/pull/1684),
+  [`54d8181`](https://github.com/jupyter-naas/abi/commit/54d818161f1a6acc5ee291710c94440ee5e11bca))
+
+- **nexus**: Datasets without KPIs, namespace properties, column sort and filters, table page tabs
+  ([#1684](https://github.com/jupyter-naas/abi/pull/1684),
+  [`e6743d2`](https://github.com/jupyter-naas/abi/commit/e6743d2ddb2049d4ad0cc8d943dc10e64afef3c9))
+
+- **nexus**: Office items and templates open a preview in the page; audit fixes
+  ([#1684](https://github.com/jupyter-naas/abi/pull/1684),
+  [`3f23501`](https://github.com/jupyter-naas/abi/commit/3f235013755ee020b670d70f5f765de94f6b26dd))
+
+- **nexus**: Office New opens a template chooser, a Templates tab, no New in the sidebar
+  ([#1684](https://github.com/jupyter-naas/abi/pull/1684),
+  [`4b2f453`](https://github.com/jupyter-naas/abi/commit/4b2f453026c7f8da4c14a60723b7dd838eb18311))
+
+- **nexus**: Sheets, Slides and Documents landings as Datasets: header, database with covers
+  ([#1684](https://github.com/jupyter-naas/abi/pull/1684),
+  [`4c3633d`](https://github.com/jupyter-naas/abi/commit/4c3633d73c6ac0c9065e6ab96c8b64f3d15b3bcf))
+
+- **nexus**: Slides, Documents and Sheets panels as the others: New, All, search, views
+  ([#1684](https://github.com/jupyter-naas/abi/pull/1684),
+  [`6c570d5`](https://github.com/jupyter-naas/abi/commit/6c570d529645c700cdb573d0408ebc9892476209))
+
+
 ## v7.10.4 (2026-12-01)
 
 ### Bug Fixes
