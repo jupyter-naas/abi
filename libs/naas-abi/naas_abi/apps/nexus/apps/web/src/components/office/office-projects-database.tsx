@@ -121,6 +121,11 @@ export function officeProjectViews(kindId: OfficeKindId): DatabaseViewsOptions<O
   return options;
 }
 
+/** Blank has nothing to preview: it starts at once. */
+function isBlankCard(kind: OfficeKind, templates: OfficeGalleryTemplate[], templateId: string): boolean {
+  return OFFICE_TEMPLATE_CATALOGS[kind.id].homeCards(templates).some((card) => card.id === templateId && card.blank);
+}
+
 /** The rows a view shows: its filters, the search, its sort, then its grouping. */
 export function officeProjectGroups(
   records: OfficeProjectRecord[],
@@ -146,6 +151,7 @@ export function OfficeProjectsDatabase<P extends OfficeDatabaseProject>({
   onRename,
   onArchive,
   onCreate,
+  onPreviewTemplate,
   creating = false,
 }: {
   kind: OfficeKind;
@@ -158,8 +164,10 @@ export function OfficeProjectsDatabase<P extends OfficeDatabaseProject>({
   onRename?: (project: P, title: string) => void;
   /** Archives an active project, restores an archived one. */
   onArchive?: (project: P) => void;
-  /** Given, a Templates tab (after Gallery) lists them all; a click starts one. */
+  /** Given, a Templates tab (after Gallery) lists them all; a click previews one (`onPreviewTemplate`),
+   *  Blank starts at once (`onCreate`). */
   onCreate?: (templateId: string) => void;
+  onPreviewTemplate?: (templateId: string) => void;
   creating?: boolean;
 }) {
   const viewsOptions = useMemo(() => officeProjectViews(kind.id), [kind.id]);
@@ -218,7 +226,9 @@ export function OfficeProjectsDatabase<P extends OfficeDatabaseProject>({
           templates={templates}
           creating={creating}
           search={search}
-          onSelect={onCreate}
+          onSelect={(templateId) =>
+            onPreviewTemplate && !isBlankCard(kind, templates, templateId) ? onPreviewTemplate(templateId) : onCreate(templateId)
+          }
           className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4"
         />
       ) : api.hydrated || !workspaceId ? (
@@ -255,6 +265,7 @@ export function OfficeProjectsDatabase<P extends OfficeDatabaseProject>({
                   workspaceId={workspaceId}
                   templates={templates}
                   archived={!!project.archived}
+                  opensPreview
                   onOpen={() => onOpen(project)}
                   onRename={onRename ? (title) => onRename(project, title) : undefined}
                   onArchive={onArchive ? () => onArchive(project) : undefined}

@@ -16,6 +16,7 @@ export type OfficeGalleryProject = { slug: string; title: string; template_id: s
 export type OfficeGalleryTemplate = {
   id: string;
   name: string;
+  description?: string;
   preview_bg: string;
   preview_panel: string;
   preview_accent: string;
@@ -32,6 +33,7 @@ export function OfficeIndexCard({
   onRename,
   onArchive,
   archived = false,
+  opensPreview = false,
   children,
 }: {
   kind: OfficeKind;
@@ -44,6 +46,8 @@ export function OfficeIndexCard({
   onArchive?: () => void;
   /** The menu offers Restore instead of Archive. */
   archived?: boolean;
+  /** A click opens the page's preview (`onOpen`), not the editor (a new tab still can). */
+  opensPreview?: boolean;
   /** Under the title: the properties a database view shows on its cards. */
   children?: ReactNode;
 }) {
@@ -76,7 +80,14 @@ export function OfficeIndexCard({
     >
       <Link
         href={href}
-        onClick={onOpen}
+        onClick={(event) => {
+          if (opensPreview) {
+            // A new tab (⌘, Ctrl, Shift): the editor there, this page unchanged.
+            if (event.metaKey || event.ctrlKey || event.shiftKey) return;
+            event.preventDefault();
+          }
+          onOpen();
+        }}
         className="flex cursor-pointer flex-col text-left no-underline focus:outline-none focus-visible:ring-2 focus-visible:ring-workspace-accent/40"
       >
         <OfficeCoverThumb
@@ -104,7 +115,17 @@ export function OfficeIndexCard({
             data-testid={`${kind.testIdPrefix}-rename-input`}
           />
         ) : (
-          <Link href={href} onClick={onOpen} className="min-w-0 flex-1 no-underline">
+          <Link
+            href={href}
+            onClick={(event) => {
+              if (opensPreview) {
+                if (event.metaKey || event.ctrlKey || event.shiftKey) return;
+                event.preventDefault();
+              }
+              onOpen();
+            }}
+            className="min-w-0 flex-1 no-underline"
+          >
             <h3 className="truncate font-semibold leading-tight text-foreground">{project.title}</h3>
           </Link>
         )}

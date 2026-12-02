@@ -375,7 +375,9 @@ export function Sidebar() {
       // In an item of Slides, Documents or Sheets: back to its "All …" gallery, the panel kept.
       if (section.id === 'slides' || section.id === 'documents' || section.id === 'sheets') {
         const gallery = getDefaultPath(section.id);
-        if (gallery && isOfficeNestedPath(pathname, gallery)) {
+        // An item, or its preview on the gallery (`?open=`): back to "All …".
+        const previewing = new URLSearchParams(window.location.search).has('open');
+        if (gallery && (isOfficeNestedPath(pathname, gallery) || (previewing && pathname === gallery))) {
           router.push(gallery);
           return;
         }

@@ -1,13 +1,19 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { useParams, useRouter } from 'next/navigation';
+import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import { Loader2, Plus } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { PageHeader } from '@/components/ui/page-header';
 import { Header } from '@/components/shell/header';
 import { OfficeNewDialog } from '@/components/office/office-index-gallery';
 import { OfficeProjectsDatabase } from '@/components/office/office-projects-database';
+import {
+  OfficePreview,
+  officeOpenValue,
+  parseOfficeOpen,
+  type OfficeOpenTarget,
+} from '@/components/office/office-preview';
 import { invalidateOfficeCover } from '@/components/office/office-cover-thumb';
 import { DOCUMENTS_KIND } from '@/components/office/office-kinds';
 import { DOCUMENTS_COVER_FIT } from '@/components/documents/documents-preview-fit';
@@ -47,6 +53,23 @@ export default function SectionsIndexPage() {
   const [error, setError] = useState<string | null>(null);
   const setSelectedSlug = useDocumentsStore((s) => s.setSelectedSlug);
   const setSelectedTitle = useDocumentsStore((s) => s.setSelectedTitle);
+  // `?open=`: the preview of an item or a template, in the page (as Apps).
+  const searchParams = useSearchParams();
+  const open = parseOfficeOpen(searchParams?.get('open'));
+  const setOpen = useCallback(
+    (target: OfficeOpenTarget | null) =>
+      router.replace(target ? `${base}?open=${encodeURIComponent(officeOpenValue(target))}` : base),
+    [router, base],
+  );
+  const openInEditor = useCallback(
+    (slug: string, title: string) => {
+      setSelectedSlug(slug);
+      setSelectedTitle(title);
+      openDocumentsAgentPane({ slug, title });
+      router.push(`${base}/${slug}`);
+    },
+    [router, base, setSelectedSlug, setSelectedTitle],
+  );
   const { active, archived } = partitionDocumentsProjects(projects);
   // The title's badge: what the database below holds.
   const badge = `${active.length} ${active.length === 1 ? 'document' : 'documents'}${
@@ -194,40 +217,54 @@ export default function SectionsIndexPage() {
       ) : (
         // As Datasets: title, subtitle and badge, then the templates and the database.
         <div className="flex-1 space-y-4 overflow-auto px-6 pb-8 pt-4">
-          <PageHeader
-            title="Documents"
-            description="The documents of this workspace"
-            badge={loading ? undefined : badge}
-            actions={
-              <Button size="sm" disabled={creating} onClick={() => setChooserOpen(true)}>
-                <Plus size={14} aria-hidden="true" />
-                New document
-              </Button>
-            }
-          />
-          {loading ? (
-            <div className="flex items-center justify-center py-20 text-sm text-muted-foreground">
-              <Loader2 size={16} className="mr-2 animate-spin" />
-              Loading documents…
-            </div>
-          ) : (
-            <OfficeProjectsDatabase
+          {open && !loading ? (
+            <OfficePreview
               kind={DOCUMENTS_KIND}
               fit={DOCUMENTS_COVER_FIT}
               workspaceId={workspaceId}
+              target={open}
               projects={projects}
               templates={templates}
-              onOpen={(project) => {
-                setSelectedSlug(project.slug);
-                setSelectedTitle(project.title);
-                openDocumentsAgentPane({ slug: project.slug, title: project.title });
-                router.push(`${base}/${project.slug}`);
-              }}
-              onRename={(project, title) => void renameProject(project, title)}
-              onArchive={(project) => void archiveProject(project)}
-              onCreate={(templateId) => void onCreateFromTemplate(templateId)}
+              backLabel="Documents"
               creating={creating}
+              onBack={() => setOpen(null)}
+              onOpenItem={openInEditor}
+              onUseTemplate={(templateId) => void onCreateFromTemplate(templateId)}
             />
+          ) : (
+            <>
+              <PageHeader
+                title="Documents"
+                description="The documents of this workspace"
+                badge={loading ? undefined : badge}
+                actions={
+                  <Button size="sm" disabled={creating} onClick={() => setChooserOpen(true)}>
+                    <Plus size={14} aria-hidden="true" />
+                    New document
+                  </Button>
+                }
+              />
+              {loading ? (
+                <div className="flex items-center justify-center py-20 text-sm text-muted-foreground">
+                  <Loader2 size={16} className="mr-2 animate-spin" />
+                  Loading documents…
+                </div>
+              ) : (
+                <OfficeProjectsDatabase
+                  kind={DOCUMENTS_KIND}
+                  fit={DOCUMENTS_COVER_FIT}
+                  workspaceId={workspaceId}
+                  projects={projects}
+                  templates={templates}
+                  onOpen={(project) => setOpen({ type: 'item', slug: project.slug })}
+                  onPreviewTemplate={(id) => setOpen({ type: 'template', id })}
+                  onRename={(project, title) => void renameProject(project, title)}
+                  onArchive={(project) => void archiveProject(project)}
+                  onCreate={(templateId) => void onCreateFromTemplate(templateId)}
+                  creating={creating}
+                />
+              )}
+            </>
           )}
         </div>
       )}

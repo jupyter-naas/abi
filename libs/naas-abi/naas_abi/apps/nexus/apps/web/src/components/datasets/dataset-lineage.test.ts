@@ -147,10 +147,14 @@ describe('the Lineage tab', () => {
   beforeEach(() => {
     nav.search = 'tab=lineage';
     nav.pushed = [];
+    // The last run reads "N h ago" against the clock: the fixtures' clock, not today's.
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(NOW);
   });
   afterEach(async () => {
     await view?.unmount();
     view = null;
+    vi.useRealTimers();
   });
 
   it("lists the module's jobs: kind, triggers, paused, last run and link; the count on the tab", async () => {
