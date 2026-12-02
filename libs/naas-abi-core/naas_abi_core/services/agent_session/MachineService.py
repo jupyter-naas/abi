@@ -372,10 +372,12 @@ class MachineService(Machines):
         with self._lock:
             self._heartbeats[machine.id] = self._monotonic()
         try:
+            # A fact the node leaves empty keeps the value it has (from its
+            # enrolment, or an earlier heartbeat).
             values = (
-                _fact(facts.os, "os"),
-                _fact(facts.arch, "arch"),
-                _fact(facts.node_version, "node_version"),
+                _fact(facts.os, "os") or machine.os,
+                _fact(facts.arch, "arch") or machine.arch,
+                _fact(facts.node_version, "node_version") or machine.node_version,
             )
         except InvalidContentError:
             logger.warning(f"Machine {machine.id}: a heartbeat with unreadable facts")

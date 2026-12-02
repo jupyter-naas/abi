@@ -392,6 +392,16 @@ def test_last_seen_is_written_at_most_once_a_minute(tmp_path):
     assert stored.last_seen_at == clock.now()
 
 
+def test_a_heartbeat_with_empty_facts_keeps_the_known_ones(world):
+    machine = enrolled(world, world.alice).machine  # linux, x86_64, 1.0.0
+    beat = world.service.machines.heartbeat(machine.subject_token, NodeFacts())
+    assert beat is not None
+    assert (beat.os, beat.arch, beat.node_version) == ("linux", "x86_64", "1.0.0")
+    newer = NodeFacts(node_version="1.2.0", direct_allowed=True)
+    beat = world.service.machines.heartbeat(machine.subject_token, newer)
+    assert (beat.os, beat.node_version, beat.direct_allowed) == ("linux", "1.2.0", True)
+
+
 def test_a_heartbeat_of_a_removed_or_unknown_machine_does_nothing(world):
     machine = enrolled(world, world.alice).machine
     with as_user(world.alice):
