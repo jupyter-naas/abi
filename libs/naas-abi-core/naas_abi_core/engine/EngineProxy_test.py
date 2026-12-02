@@ -400,6 +400,27 @@ def test_engine_proxy_grants_identity_without_declared_dependency():
     ).services.identity_available()
 
 
+def test_engine_proxy_grants_agent_session_without_declared_dependency():
+    """Like IAM, agent sessions authorize their own calls: the Nexus routes
+    read the service through the proxy with no dependency declaration."""
+    sessions = object()
+    engine = _DummyEngine(services=IEngine.Services(agent_session=sessions))  # type: ignore[arg-type]
+
+    proxy = EngineProxy(
+        engine=engine,
+        module_name="test_module",
+        module_dependencies=ModuleDependencies(modules=[], services=[]),
+    )
+
+    assert proxy.services.agent_session_available()
+    assert proxy.services.agent_session is sessions
+    assert not EngineProxy(
+        engine=_DummyEngine(services=IEngine.Services()),
+        module_name="test_module",
+        module_dependencies=ModuleDependencies(modules=[], services=[]),
+    ).services.agent_session_available()
+
+
 def test_only_the_unlocked_proxy_reaches_the_engines_service_credentials():
     """Nexus signs its own NATS calls as ``api`` through the platform module's
     proxy; any other module holds none of the engine's identities."""

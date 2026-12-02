@@ -434,6 +434,15 @@ the client:
   (`abi.svc.agent_session.v1.transfer.open`, `*.start`, `*.read`, `*.close`).
 - A follow is one transfer span for as long as it lasts.
 
+## Nexus routes
+
+Nexus serves the operations under `/api/agent-sessions`, behind the feature
+key `agent_session` (off until the platform offers it), with the events as
+Server-Sent Events (`GET /api/agent-sessions/{id}/stream`: `id` = `seq`,
+`event` = kind, resume from `Last-Event-ID`). The session page is
+`/workspace/<workspace id>/agent-sessions/<session id>`. See the "Agent
+sessions" section of `libs/naas-abi/naas_abi/apps/nexus/AGENTS.md`.
+
 ## Engine configuration
 
 Off unless `services.agent_session` is set
