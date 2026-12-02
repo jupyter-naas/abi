@@ -12,6 +12,12 @@
 //   abi.svc.agent_session.v1.list_all
 //   abi.svc.agent_session.v1.get
 //   abi.svc.agent_session.v1.events
+//   abi.svc.agent_session.v1.create_enrol_code
+//   abi.svc.agent_session.v1.enrol_machine
+//   abi.svc.agent_session.v1.list_machines
+//   abi.svc.agent_session.v1.list_all_machines
+//   abi.svc.agent_session.v1.get_machine
+//   abi.svc.agent_session.v1.remove_machine
 //
 // Follow (stored events after a seq, then live ones): a transfer/v1 stream on
 // abi.svc.agent_session.v1.transfer, operation "follow". Its metadata is a
@@ -230,4 +236,112 @@ message FollowFrame {
   repeated AgentSessionEvent events = 1;
   // The session is closed or failed: no event follows.
   bool end = 2;
+}
+
+// -- Enrolled machines ----------------------------------------------------------
+//
+// A machine is a user's own laptop or devbox, enrolled with a one-time code.
+// It runs as the service account `account_name` (`machine/<name>-<suffix>`),
+// and its node answers the node/v1 contract under `subject_prefix`
+// (`abi.node.<subject token>`).
+
+message Machine {
+  string id = 1;
+  // The owner's principal id: the caller who made the enrol code.
+  string owner = 2;
+  // The name the user gave the machine.
+  string name = 3;
+  string account_name = 4;
+  string os = 5;
+  string arch = 6;
+  string node_version = 7;
+  // The node was started with --allow-direct (from its heartbeat).
+  bool direct_allowed = 8;
+  google.protobuf.Timestamp created_at = 9;
+  optional google.protobuf.Timestamp last_seen_at = 10;
+  // active, removed.
+  string state = 11;
+  // A heartbeat came in the last 30 seconds.
+  bool online = 12;
+  optional google.protobuf.Timestamp removed_at = 13;
+  string subject_prefix = 14;
+  // The principal id of its service account.
+  string account_id = 15;
+}
+
+// A one-time enrol code for the caller's next machine.
+message CreateEnrolCodeRequest {
+  abi.common.v1.CallContext context = 1;
+}
+
+message CreateEnrolCodeResponse {
+  abi.common.v1.CallError error = 1;
+  // XXXX-XXXX, in this answer only: the engine keeps its SHA-256.
+  string code = 2;
+  google.protobuf.Timestamp expires_at = 3;
+}
+
+// Uses the code up and makes the machine, its account and its key. First-party
+// callers only (Nexus's enrol route); every refused code gets the same answer.
+message EnrolMachineRequest {
+  abi.common.v1.CallContext context = 1;
+  string code = 2;
+  string name = 3;
+  string os = 4;
+  string arch = 5;
+  string node_version = 6;
+}
+
+message EnrolMachineResponse {
+  abi.common.v1.CallError error = 1;
+  // The machine's service key (abi_sk_...), in this answer only.
+  string key = 2;
+  string key_id = 3;
+  Machine machine = 4;
+}
+
+message ListMachinesRequest {
+  abi.common.v1.CallContext context = 1;
+  optional string cursor = 2;
+  int32 limit = 3;
+  bool include_removed = 4;
+}
+
+message ListMachinesResponse {
+  abi.common.v1.CallError error = 1;
+  repeated Machine items = 2;
+  optional string cursor = 3;
+}
+
+message ListAllMachinesRequest {
+  abi.common.v1.CallContext context = 1;
+  optional string cursor = 2;
+  int32 limit = 3;
+  bool include_removed = 4;
+}
+
+message ListAllMachinesResponse {
+  abi.common.v1.CallError error = 1;
+  repeated Machine items = 2;
+  optional string cursor = 3;
+}
+
+message GetMachineRequest {
+  abi.common.v1.CallContext context = 1;
+  string machine_id = 2;
+}
+
+message GetMachineResponse {
+  abi.common.v1.CallError error = 1;
+  Machine machine = 2;
+}
+
+message RemoveMachineRequest {
+  abi.common.v1.CallContext context = 1;
+  string machine_id = 2;
+}
+
+message RemoveMachineResponse {
+  abi.common.v1.CallError error = 1;
+  Machine machine = 2;
 }

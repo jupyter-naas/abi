@@ -11,6 +11,10 @@ from naas_abi_core.services.agent_session.AgentSessionPorts import (
     ERRORS_BY_CODE,
     SessionNotFoundError,
 )
+from naas_abi_core.services.agent_session.MachinePorts import (
+    MACHINE_ERRORS_BY_CODE,
+    MachineNotFoundError,
+)
 from naas_abi_core.services.iam.guard import raise_authorization_error
 
 SERVICE_NAME = "agent_session"
@@ -32,6 +36,13 @@ OPERATIONS = (
     "list_all",
     "get",
     "events",
+    # Enrolled machines.
+    "create_enrol_code",
+    "enrol_machine",
+    "list_machines",
+    "list_all_machines",
+    "get_machine",
+    "remove_machine",
 )
 
 # The header that carries the caller's engine token (``engine.nats_auth``).
@@ -55,3 +66,16 @@ def raise_for_error(code: str, message: str, session_id: str | None) -> None:
     if cls is not None:
         raise cls(message)
     raise RuntimeError(f"agent_session NATS RPC failed ({code}): {message}")
+
+
+def raise_for_machine_error(code: str, message: str, machine_id: str | None) -> None:
+    """As ``raise_for_error``, for a machine: ``MachineNotFoundError`` for
+    ``NOT_FOUND`` on a machine, the machines' own refusals by their code."""
+    if code == "NOT_FOUND" and machine_id:
+        error = MachineNotFoundError(machine_id)
+        error.args = (message,)
+        raise error
+    cls = MACHINE_ERRORS_BY_CODE.get(code)
+    if cls is not None:
+        raise cls(message)
+    raise_for_error(code, message, None)

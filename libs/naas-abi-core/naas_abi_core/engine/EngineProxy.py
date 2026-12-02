@@ -41,8 +41,8 @@ from naas_abi_core.services.vector_store.VectorStoreService import VectorStoreSe
 
 if TYPE_CHECKING:
     from naas_abi_core.module.Module import BaseModule, ModuleDependencies
-    from naas_abi_core.services.agent_session.AgentSessionService import (
-        AgentSessionService,
+    from naas_abi_core.services.agent_session.AgentSessionPorts import (
+        AgentSessions,
     )
 
 
@@ -242,7 +242,7 @@ class ServicesProxy:
         return self.__engine.services.identity_available()
 
     @property
-    def agent_session(self) -> AgentSessionService:
+    def agent_session(self) -> AgentSessions:
         # A kernel service like IAM: no dependency declaration, and it
         # authorizes every operation for the caller's own CallContext. The
         # Nexus routes reach it here (off unless ``services.agent_session``).

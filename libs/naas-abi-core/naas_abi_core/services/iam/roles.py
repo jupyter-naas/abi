@@ -12,6 +12,8 @@ full access.
 
 ``builtin.module_bootstrap`` is what every module's service account holds,
 approved or not: its own discovery record and its own manifest.
+``builtin.machine`` is what every machine's service account holds: its own
+keys, to rotate them (``machines.py``).
 """
 
 from __future__ import annotations
@@ -20,6 +22,9 @@ import re
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 
+from naas_abi_core.services.agent_session.iam_catalog import (
+    MACHINE_SELF_ACTIONS as AGENT_SESSION_MACHINE_SELF_ACTIONS,
+)
 from naas_abi_core.services.iam.catalog import (
     ActionCatalog,
     CatalogRegistry,
@@ -46,6 +51,7 @@ API = "builtin.api"
 IDP = "builtin.idp"
 JOB = "builtin.job"
 MODULE_BOOTSTRAP = "builtin.module_bootstrap"
+MACHINE = "builtin.machine"
 # Managed policies an older version stored, since removed: IAM drops them (and what
 # was attached) at boot, so no grant outlives its definition.
 RETIRED_POLICIES = (
@@ -151,6 +157,12 @@ PLATFORM_TYPES: tuple[_PlatformRow, ...] = (
         "notification",
         ("inbox/${principal.id}",),
         self_=NOTIFICATION_SELF_ACTIONS,
+    ),
+    # A user's own enrolled machines: list, read, enrol (an enrol code), remove.
+    _PlatformRow(
+        "agent_session",
+        ("machine/${principal.id}", "machine/${principal.id}/*"),
+        self_=AGENT_SESSION_MACHINE_SELF_ACTIONS,
     ),
     _PlatformRow(
         "iam",
@@ -939,6 +951,26 @@ def module_bootstrap_policy() -> Policy:
     )
 
 
+def machine_policy() -> Policy:
+    """Held by every machine's service account (``machine/<name>``): its own
+    keys, so that its node rotates its key (makes a new one, then revokes the
+    old one). Never another account's keys, and nothing else: its broker
+    subjects come from its name (``broker.derive``)."""
+    return _managed(
+        MACHINE,
+        "Machine",
+        "What an enrolled machine's service account holds: its own keys.",
+        [
+            Statement(
+                effect="Allow",
+                actions=("iam:ListKeys", "iam:CreateKey", "iam:RevokeKey"),
+                resources=("abi:iam:key/${principal.id}/*",),
+                sid="OwnKeys",
+            ),
+        ],
+    )
+
+
 def builtin_policies(
     registry: CatalogRegistry,
     platform_grants: Sequence[PlatformGrant] = (),
@@ -1000,4 +1032,5 @@ def builtin_policies(
         job_policy(registry),
         idp_policy(),
         module_bootstrap_policy(),
+        machine_policy(),
     ]

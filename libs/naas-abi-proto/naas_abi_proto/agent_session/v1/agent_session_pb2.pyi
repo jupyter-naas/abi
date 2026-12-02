@@ -303,3 +303,157 @@ class FollowFrame(_message.Message):
     events: _containers.RepeatedCompositeFieldContainer[AgentSessionEvent]
     end: bool
     def __init__(self, events: _Optional[_Iterable[_Union[AgentSessionEvent, _Mapping]]] = ..., end: bool = ...) -> None: ...
+
+class Machine(_message.Message):
+    __slots__ = ("id", "owner", "name", "account_name", "os", "arch", "node_version", "direct_allowed", "created_at", "last_seen_at", "state", "online", "removed_at", "subject_prefix", "account_id")
+    ID_FIELD_NUMBER: _ClassVar[int]
+    OWNER_FIELD_NUMBER: _ClassVar[int]
+    NAME_FIELD_NUMBER: _ClassVar[int]
+    ACCOUNT_NAME_FIELD_NUMBER: _ClassVar[int]
+    OS_FIELD_NUMBER: _ClassVar[int]
+    ARCH_FIELD_NUMBER: _ClassVar[int]
+    NODE_VERSION_FIELD_NUMBER: _ClassVar[int]
+    DIRECT_ALLOWED_FIELD_NUMBER: _ClassVar[int]
+    CREATED_AT_FIELD_NUMBER: _ClassVar[int]
+    LAST_SEEN_AT_FIELD_NUMBER: _ClassVar[int]
+    STATE_FIELD_NUMBER: _ClassVar[int]
+    ONLINE_FIELD_NUMBER: _ClassVar[int]
+    REMOVED_AT_FIELD_NUMBER: _ClassVar[int]
+    SUBJECT_PREFIX_FIELD_NUMBER: _ClassVar[int]
+    ACCOUNT_ID_FIELD_NUMBER: _ClassVar[int]
+    id: str
+    owner: str
+    name: str
+    account_name: str
+    os: str
+    arch: str
+    node_version: str
+    direct_allowed: bool
+    created_at: _timestamp_pb2.Timestamp
+    last_seen_at: _timestamp_pb2.Timestamp
+    state: str
+    online: bool
+    removed_at: _timestamp_pb2.Timestamp
+    subject_prefix: str
+    account_id: str
+    def __init__(self, id: _Optional[str] = ..., owner: _Optional[str] = ..., name: _Optional[str] = ..., account_name: _Optional[str] = ..., os: _Optional[str] = ..., arch: _Optional[str] = ..., node_version: _Optional[str] = ..., direct_allowed: bool = ..., created_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., last_seen_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., state: _Optional[str] = ..., online: bool = ..., removed_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., subject_prefix: _Optional[str] = ..., account_id: _Optional[str] = ...) -> None: ...
+
+class CreateEnrolCodeRequest(_message.Message):
+    __slots__ = ("context",)
+    CONTEXT_FIELD_NUMBER: _ClassVar[int]
+    context: _common_pb2.CallContext
+    def __init__(self, context: _Optional[_Union[_common_pb2.CallContext, _Mapping]] = ...) -> None: ...
+
+class CreateEnrolCodeResponse(_message.Message):
+    __slots__ = ("error", "code", "expires_at")
+    ERROR_FIELD_NUMBER: _ClassVar[int]
+    CODE_FIELD_NUMBER: _ClassVar[int]
+    EXPIRES_AT_FIELD_NUMBER: _ClassVar[int]
+    error: _common_pb2.CallError
+    code: str
+    expires_at: _timestamp_pb2.Timestamp
+    def __init__(self, error: _Optional[_Union[_common_pb2.CallError, _Mapping]] = ..., code: _Optional[str] = ..., expires_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ...) -> None: ...
+
+class EnrolMachineRequest(_message.Message):
+    __slots__ = ("context", "code", "name", "os", "arch", "node_version")
+    CONTEXT_FIELD_NUMBER: _ClassVar[int]
+    CODE_FIELD_NUMBER: _ClassVar[int]
+    NAME_FIELD_NUMBER: _ClassVar[int]
+    OS_FIELD_NUMBER: _ClassVar[int]
+    ARCH_FIELD_NUMBER: _ClassVar[int]
+    NODE_VERSION_FIELD_NUMBER: _ClassVar[int]
+    context: _common_pb2.CallContext
+    code: str
+    name: str
+    os: str
+    arch: str
+    node_version: str
+    def __init__(self, context: _Optional[_Union[_common_pb2.CallContext, _Mapping]] = ..., code: _Optional[str] = ..., name: _Optional[str] = ..., os: _Optional[str] = ..., arch: _Optional[str] = ..., node_version: _Optional[str] = ...) -> None: ...
+
+class EnrolMachineResponse(_message.Message):
+    __slots__ = ("error", "key", "key_id", "machine")
+    ERROR_FIELD_NUMBER: _ClassVar[int]
+    KEY_FIELD_NUMBER: _ClassVar[int]
+    KEY_ID_FIELD_NUMBER: _ClassVar[int]
+    MACHINE_FIELD_NUMBER: _ClassVar[int]
+    error: _common_pb2.CallError
+    key: str
+    key_id: str
+    machine: Machine
+    def __init__(self, error: _Optional[_Union[_common_pb2.CallError, _Mapping]] = ..., key: _Optional[str] = ..., key_id: _Optional[str] = ..., machine: _Optional[_Union[Machine, _Mapping]] = ...) -> None: ...
+
+class ListMachinesRequest(_message.Message):
+    __slots__ = ("context", "cursor", "limit", "include_removed")
+    CONTEXT_FIELD_NUMBER: _ClassVar[int]
+    CURSOR_FIELD_NUMBER: _ClassVar[int]
+    LIMIT_FIELD_NUMBER: _ClassVar[int]
+    INCLUDE_REMOVED_FIELD_NUMBER: _ClassVar[int]
+    context: _common_pb2.CallContext
+    cursor: str
+    limit: int
+    include_removed: bool
+    def __init__(self, context: _Optional[_Union[_common_pb2.CallContext, _Mapping]] = ..., cursor: _Optional[str] = ..., limit: _Optional[int] = ..., include_removed: bool = ...) -> None: ...
+
+class ListMachinesResponse(_message.Message):
+    __slots__ = ("error", "items", "cursor")
+    ERROR_FIELD_NUMBER: _ClassVar[int]
+    ITEMS_FIELD_NUMBER: _ClassVar[int]
+    CURSOR_FIELD_NUMBER: _ClassVar[int]
+    error: _common_pb2.CallError
+    items: _containers.RepeatedCompositeFieldContainer[Machine]
+    cursor: str
+    def __init__(self, error: _Optional[_Union[_common_pb2.CallError, _Mapping]] = ..., items: _Optional[_Iterable[_Union[Machine, _Mapping]]] = ..., cursor: _Optional[str] = ...) -> None: ...
+
+class ListAllMachinesRequest(_message.Message):
+    __slots__ = ("context", "cursor", "limit", "include_removed")
+    CONTEXT_FIELD_NUMBER: _ClassVar[int]
+    CURSOR_FIELD_NUMBER: _ClassVar[int]
+    LIMIT_FIELD_NUMBER: _ClassVar[int]
+    INCLUDE_REMOVED_FIELD_NUMBER: _ClassVar[int]
+    context: _common_pb2.CallContext
+    cursor: str
+    limit: int
+    include_removed: bool
+    def __init__(self, context: _Optional[_Union[_common_pb2.CallContext, _Mapping]] = ..., cursor: _Optional[str] = ..., limit: _Optional[int] = ..., include_removed: bool = ...) -> None: ...
+
+class ListAllMachinesResponse(_message.Message):
+    __slots__ = ("error", "items", "cursor")
+    ERROR_FIELD_NUMBER: _ClassVar[int]
+    ITEMS_FIELD_NUMBER: _ClassVar[int]
+    CURSOR_FIELD_NUMBER: _ClassVar[int]
+    error: _common_pb2.CallError
+    items: _containers.RepeatedCompositeFieldContainer[Machine]
+    cursor: str
+    def __init__(self, error: _Optional[_Union[_common_pb2.CallError, _Mapping]] = ..., items: _Optional[_Iterable[_Union[Machine, _Mapping]]] = ..., cursor: _Optional[str] = ...) -> None: ...
+
+class GetMachineRequest(_message.Message):
+    __slots__ = ("context", "machine_id")
+    CONTEXT_FIELD_NUMBER: _ClassVar[int]
+    MACHINE_ID_FIELD_NUMBER: _ClassVar[int]
+    context: _common_pb2.CallContext
+    machine_id: str
+    def __init__(self, context: _Optional[_Union[_common_pb2.CallContext, _Mapping]] = ..., machine_id: _Optional[str] = ...) -> None: ...
+
+class GetMachineResponse(_message.Message):
+    __slots__ = ("error", "machine")
+    ERROR_FIELD_NUMBER: _ClassVar[int]
+    MACHINE_FIELD_NUMBER: _ClassVar[int]
+    error: _common_pb2.CallError
+    machine: Machine
+    def __init__(self, error: _Optional[_Union[_common_pb2.CallError, _Mapping]] = ..., machine: _Optional[_Union[Machine, _Mapping]] = ...) -> None: ...
+
+class RemoveMachineRequest(_message.Message):
+    __slots__ = ("context", "machine_id")
+    CONTEXT_FIELD_NUMBER: _ClassVar[int]
+    MACHINE_ID_FIELD_NUMBER: _ClassVar[int]
+    context: _common_pb2.CallContext
+    machine_id: str
+    def __init__(self, context: _Optional[_Union[_common_pb2.CallContext, _Mapping]] = ..., machine_id: _Optional[str] = ...) -> None: ...
+
+class RemoveMachineResponse(_message.Message):
+    __slots__ = ("error", "machine")
+    ERROR_FIELD_NUMBER: _ClassVar[int]
+    MACHINE_FIELD_NUMBER: _ClassVar[int]
+    error: _common_pb2.CallError
+    machine: Machine
+    def __init__(self, error: _Optional[_Union[_common_pb2.CallError, _Mapping]] = ..., machine: _Optional[_Union[Machine, _Mapping]] = ...) -> None: ...

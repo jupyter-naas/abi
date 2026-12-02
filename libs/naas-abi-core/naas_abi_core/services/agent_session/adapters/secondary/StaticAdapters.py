@@ -84,10 +84,11 @@ class FakeClock(Clock):
 class SequentialIds(Ids):
     def __init__(self) -> None:
         self._counters = {
-            kind: itertools.count(1) for kind in ("session", "turn", "request")
+            kind: itertools.count(1)
+            for kind in ("session", "turn", "request", "machine")
         }
         self._lock = threading.Lock()
 
-    def new(self, kind: Literal["session", "turn", "request"]) -> str:
+    def new(self, kind: Literal["session", "turn", "request", "machine"]) -> str:
         with self._lock:
             return f"{kind}{next(self._counters[kind]):04d}"

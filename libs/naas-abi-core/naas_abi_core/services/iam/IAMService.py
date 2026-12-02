@@ -1850,6 +1850,9 @@ class IAMService(IIAMService, PolicySource):
             self.store.attach(
                 Attachment(new_id("att"), roles.MODULE_BOOTSTRAP, record.id)
             )
+        elif machines.is_machine_account(name):
+            # A machine's account always holds its own keys (key rotation).
+            self.store.attach(Attachment(new_id("att"), roles.MACHINE, record.id))
         self._changed()
         return record
 
@@ -5765,6 +5768,7 @@ class IAMService(IIAMService, PolicySource):
             statements=statements,
             catalogs=self._registry,
             module=modules.parse_account(principal.name),
+            machine=machines.is_machine_account(principal.name),
         )
 
     # =========================================================================

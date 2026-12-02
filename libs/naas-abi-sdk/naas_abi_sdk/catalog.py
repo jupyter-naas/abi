@@ -13,6 +13,12 @@ OPERATIONS = {
         "list_all",
         "get",
         "events",
+        "create_enrol_code",
+        "enrol_machine",
+        "list_machines",
+        "list_all_machines",
+        "get_machine",
+        "remove_machine",
     ],
     "cache": [
         "get",

@@ -1,5 +1,6 @@
 """The audit events of ``agent_session`` (``EventService.emit``): start, prompt,
-answer, cancel and close. The session's own events are in its store."""
+answer, cancel and close of a session, and the enrolment and removal of a
+machine. The session's own events are in its store."""
 
 from __future__ import annotations
 
@@ -31,6 +32,9 @@ def _uris(*names: str) -> dict[str, str]:
         "turn_id": "turnId",
         "request_id": "requestId",
         "request_kind": "requestKind",
+        "machine_id": "machineId",
+        "owner": "owner",
+        "account_name": "accountName",
     }
     base.update({name: f"{_NS}{camel[name]}" for name in names})
     return base
@@ -113,3 +117,33 @@ class AgentSessionClosed(_AgentSessionEvent):
     _name: ClassVar[str] = "AgentSessionClosed"
     _property_uris: ClassVar[dict] = _uris()
     _object_properties: ClassVar[set[str]] = set()
+
+
+class MachineEnrolled(_AgentSessionEvent):
+    """A person enrolled a machine with a one-time code: its account and its
+    first key were made."""
+
+    _class_uri: ClassVar[str] = f"{_NS}MachineEnrolled"
+    _name: ClassVar[str] = "MachineEnrolled"
+    _property_uris: ClassVar[dict] = _uris("machine_id", "account_name")
+    _object_properties: ClassVar[set[str]] = set()
+
+    machine_id: Annotated[str, Field(description="The machine.")] | None = None
+    account_name: (
+        Annotated[str, Field(description="The machine's service account.")] | None
+    ) = None
+
+
+class MachineRemoved(_AgentSessionEvent):
+    """A machine was removed: its keys revoked, its node cut off."""
+
+    _class_uri: ClassVar[str] = f"{_NS}MachineRemoved"
+    _name: ClassVar[str] = "MachineRemoved"
+    _property_uris: ClassVar[dict] = _uris("machine_id", "owner", "account_name")
+    _object_properties: ClassVar[set[str]] = set()
+
+    machine_id: Annotated[str, Field(description="The machine.")] | None = None
+    owner: Annotated[str, Field(description="The machine's owner.")] | None = None
+    account_name: (
+        Annotated[str, Field(description="The machine's service account.")] | None
+    ) = None
