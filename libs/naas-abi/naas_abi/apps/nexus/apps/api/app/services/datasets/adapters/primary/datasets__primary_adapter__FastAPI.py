@@ -43,6 +43,9 @@ from naas_abi.apps.nexus.apps.api.app.services.datasets.datasets__schema import 
 )
 from naas_abi.apps.nexus.apps.api.app.services.datasets.service import DatasetsService
 from naas_abi.apps.nexus.apps.api.app.services.iam.guards import declares, guard
+from naas_abi.apps.nexus.apps.api.app.services.workspace_activity.recorder import (
+    record_activity,
+)
 from naas_abi_core.services.dataset.DatasetPort import (
     DatasetAlreadyExistsError,
     DatasetNotFoundError,
@@ -353,6 +356,7 @@ async def create_dataset(
         )
     except Exception as exc:
         raise _http_error(exc) from exc
+    await record_activity(workspace_id, "created", "dataset", f"{namespace}/{name}", "From CSV")
     return await _written(datasets_service, info)
 
 
@@ -384,6 +388,13 @@ async def upload_dataset_rows(
         )
     except Exception as exc:
         raise _http_error(exc) from exc
+    await record_activity(
+        workspace_id,
+        "updated",
+        "dataset",
+        f"{namespace}/{name}",
+        "Rows replaced from CSV" if mode == "replace" else "Rows added from CSV",
+    )
     return await _written(datasets_service, info)
 
 
@@ -407,4 +418,5 @@ async def drop_dataset(
         await asyncio.to_thread(datasets_service.drop, name, namespace=namespace)
     except Exception as exc:
         raise _http_error(exc) from exc
+    await record_activity(workspace_id, "deleted", "dataset", f"{namespace}/{name}")
     return Response(status_code=status.HTTP_204_NO_CONTENT)
