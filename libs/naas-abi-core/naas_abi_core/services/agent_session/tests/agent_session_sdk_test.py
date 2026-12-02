@@ -7,6 +7,10 @@ from __future__ import annotations
 import asyncio
 from contextlib import aclosing
 
+from naas_abi_sdk.call_context import inside
+from naas_abi_sdk.client import ABIClient
+from naas_abi_sdk.module import ModuleDependencies, ServicesProxy
+
 from naas_abi_core.engine.nats_test_tokens import TEST_TOKENS
 from naas_abi_core.services.agent_session.tests.nats_support import (
     Served,
@@ -14,9 +18,6 @@ from naas_abi_core.services.agent_session.tests.nats_support import (
 )
 from naas_abi_core.services.agent_session.tests.support import build
 from naas_abi_core.services.iam.tests.authorization_contract import nats_server
-from naas_abi_sdk.call_context import inside
-from naas_abi_sdk.client import ABIClient
-from naas_abi_sdk.module import ModuleDependencies, ServicesProxy
 
 MODULE = "sessions-module"
 

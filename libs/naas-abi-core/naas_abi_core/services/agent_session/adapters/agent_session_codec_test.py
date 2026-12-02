@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 
+from naas_abi_proto.agent_session.v1 import agent_session_pb2 as pb
+
 from naas_abi_core.services.agent_session.adapters.agent_session_codec import (
     answer_to_pb,
     content_to_pb,
@@ -23,7 +25,6 @@ from naas_abi_core.services.agent_session.AgentSessionPorts import (
     SessionEvent,
     SessionState,
 )
-from naas_abi_proto.agent_session.v1 import agent_session_pb2 as pb
 
 T0 = datetime(2026, 12, 1, 12, 30, tzinfo=UTC)
 
