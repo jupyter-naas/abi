@@ -211,6 +211,8 @@ FeatureKey = Literal[
     # Workspace tasks (weekly iterations, board view). Owners and admins by default.
     "tasks",
     "orchestrations",
+    # Nexus's inbox, bell and web push, read at the platform only. Opt-in.
+    "notifications",
     # Agent sessions (/api/agent-sessions). Opt-in: not in _ALL_FEATURES.
     "agent_session",
 ]
