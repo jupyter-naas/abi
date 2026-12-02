@@ -121,6 +121,27 @@
 
 <!-- version list -->
 
+## v7.13.0 (2026-12-02)
+
+### Features
+
+- **nexus**: Activity panel beside the Abi pane, This page / This workspace
+  ([#1727](https://github.com/jupyter-naas/abi/pull/1727),
+  [`89638c3`](https://github.com/jupyter-naas/abi/commit/89638c34d22eb03cba8eb3a75a6d9d2c90b738b3))
+
+- **nexus**: Graph, ontology and dataset writes are the workspace's activity
+  ([#1727](https://github.com/jupyter-naas/abi/pull/1727),
+  [`32adfbf`](https://github.com/jupyter-naas/abi/commit/32adfbf78a8c96606047fd783231c9be12dc33e9))
+
+- **nexus**: Office, tasks, files, apps and orchestration changes are the workspace's activity
+  ([#1727](https://github.com/jupyter-naas/abi/pull/1727),
+  [`9f27c9d`](https://github.com/jupyter-naas/abi/commit/9f27c9d25c2b9095241faed3cfdb9e4ca2d3969d))
+
+- **nexus**: Workspace activity table, recorder and read API
+  ([#1727](https://github.com/jupyter-naas/abi/pull/1727),
+  [`d844fce`](https://github.com/jupyter-naas/abi/commit/d844fceb9c97688b03b553a2de4c6f370e29aad4))
+
+
 ## v7.12.0 (2026-12-02)
 
 ### Features
