@@ -4,6 +4,10 @@ from fastapi import Depends, HTTPException, Request, status
 from naas_abi.apps.nexus.apps.api.app.services.vectors.adapters.secondary.chat_embeddings import (
     embed_with_chat_models,
 )
+from naas_abi.apps.nexus.apps.api.app.services.vectors.adapters.secondary.workspace_names import (
+    WorkspaceNames,
+    workspace_names_from_database,
+)
 from naas_abi.apps.nexus.apps.api.app.services.vectors.service import VectorsService
 from naas_abi_core.services.vector_store.VectorStoreService import VectorStoreService
 
@@ -33,3 +37,8 @@ def get_vectors_service(
     store: VectorStoreService | None = Depends(get_vector_store),
 ) -> VectorsService:
     return VectorsService(store, embed_with_chat_models)
+
+
+def get_workspace_names() -> WorkspaceNames:
+    """The names of the workspaces collections are placed in (Platform Settings)."""
+    return workspace_names_from_database

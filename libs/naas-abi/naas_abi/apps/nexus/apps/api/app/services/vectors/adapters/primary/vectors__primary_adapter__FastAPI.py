@@ -6,7 +6,12 @@ collections, and those its offer does not close). Reads are every workspace role
 Creating a collection and deleting vectors are the workspace's owners' and admins'
 (``vector_collection_write``); deleting a collection is the platform admin's. Every call then
 goes through the engine's ``VectorStoreService`` as the caller, so the kernel decides it
-too."""
+too.
+
+Platform Settings › Data › Vector store reads the same service through
+``/admin/collections``, the platform admin's alone (``require_superadmin``): every
+collection, with the workspace each is placed in and its name, and no workspace's offer
+in between. A collection created there is placed in no workspace (the platform's)."""
 
 from __future__ import annotations
 
@@ -20,16 +25,22 @@ from naas_abi.apps.nexus.apps.api.app.api.endpoints.auth import (
     User,
     get_current_user_required,
 )
+from naas_abi.apps.nexus.apps.api.app.services.auth.adapters.primary.auth__primary_adapter__dependencies import (  # noqa: E501
+    require_superadmin,
+)
 from naas_abi.apps.nexus.apps.api.app.services.iam.authz import AUTHZ
 from naas_abi.apps.nexus.apps.api.app.services.iam.guards import guard
 from naas_abi.apps.nexus.apps.api.app.services.vectors import access
 from naas_abi.apps.nexus.apps.api.app.services.vectors.adapters.primary.vectors__primary_adapter__dependencies import (  # noqa: E501
     get_vectors_service,
+    get_workspace_names,
 )
 from naas_abi.apps.nexus.apps.api.app.services.vectors.adapters.primary.vectors__primary_adapter__schemas import (  # noqa: E501
     MAX_PAGE,
     CreateVectorCollectionRequest,
     DeleteVectorsRequest,
+    PlatformVectorCollection,
+    PlatformVectorCollectionListResponse,
     VectorCollection,
     VectorCollectionListResponse,
     VectorDocument,
@@ -37,6 +48,9 @@ from naas_abi.apps.nexus.apps.api.app.services.vectors.adapters.primary.vectors_
     VectorPageResponse,
     VectorSearchRequest,
     VectorSearchResponse,
+)
+from naas_abi.apps.nexus.apps.api.app.services.vectors.adapters.secondary.workspace_names import (  # noqa: E501
+    WorkspaceNames,
 )
 from naas_abi.apps.nexus.apps.api.app.services.vectors.service import VectorsService
 from naas_abi.apps.nexus.apps.api.app.services.vectors.vectors__schema import (
@@ -53,6 +67,7 @@ from naas_abi_core.services.iam.IAMPorts import PermissionDeniedError
 from naas_abi_core.services.vector_store.IVectorStorePort import (
     CollectionNotFoundError,
     InvalidCollectionNameError,
+    check_collection_name,
 )
 
 router = APIRouter(dependencies=[Depends(get_current_user_required)])
@@ -110,6 +125,20 @@ def _http_error(exc: Exception, *, refused: str = access.READ_ONLY) -> HTTPExcep
             detail="Not available for this vector store backend",
         )
     return HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(exc))
+
+
+async def _search(
+    vectors: VectorsService, collection: str, payload: VectorSearchRequest
+) -> VectorSearchResponse:
+    """The search of the request's one mode: a vector, a stored vector's id or a text."""
+    options = {"k": payload.k, "include_vectors": payload.include_vectors}
+    if payload.mode == "vector":
+        hits = await _run(vectors.search_by_vector, collection, payload.vector, **options)
+    elif payload.mode == "id":
+        hits = await _run(vectors.search_by_id, collection, payload.id, **options)
+    else:
+        hits = await _run(vectors.search_by_text, collection, payload.text, **options)
+    return VectorSearchResponse(mode=payload.mode, hits=[_to_hit(hit) for hit in hits])
 
 
 async def _run(fn: Callable[..., _T], *args: Any, refused: str = access.READ_ONLY, **kw: Any) -> _T:
@@ -244,14 +273,7 @@ async def search_collection(
     """The ``k`` nearest vectors to a vector, to a stored vector (by id), or to a text
     embedded with the collection's model (400 when it records none)."""
     await access.require_shown(collection, workspace_id=workspace_id)
-    options = {"k": payload.k, "include_vectors": payload.include_vectors}
-    if payload.mode == "vector":
-        hits = await _run(vectors.search_by_vector, collection, payload.vector, **options)
-    elif payload.mode == "id":
-        hits = await _run(vectors.search_by_id, collection, payload.id, **options)
-    else:
-        hits = await _run(vectors.search_by_text, collection, payload.text, **options)
-    return VectorSearchResponse(mode=payload.mode, hits=[_to_hit(hit) for hit in hits])
+    return await _search(vectors, collection, payload)
 
 
 @router.delete(
@@ -289,4 +311,180 @@ async def delete_collection(
     """Drop the collection with every vector in it: the platform admin's."""
     await access.require_shown(collection, workspace_id=workspace_id)
     await _run(vectors.delete, collection, refused=access.DELETE_REFUSED)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+# -- Platform Settings › Data › Vector store ---------------------------------------------
+# The same operations over every collection, for the platform admin alone. Registered
+# after the workspace routes, which never take two literal segments (``/admin/collections``
+# is no ``/{collection}/vectors``), so no path of theirs is shadowed.
+
+PLATFORM = "/admin/collections"
+PLATFORM_ADMIN = [Depends(require_superadmin)]
+
+
+async def _platform_collections(
+    items: list[VectorCollectionData], names: WorkspaceNames
+) -> list[PlatformVectorCollection]:
+    """The collections with the name of the workspace each is placed in."""
+    known = await names({item.workspace_id for item in items if item.workspace_id})
+    return [
+        PlatformVectorCollection(
+            **_to_collection(item).model_dump(),
+            workspace_name=known.get(item.workspace_id) if item.workspace_id else None,
+        )
+        for item in items
+    ]
+
+
+async def _placed(vectors: VectorsService, name: str) -> str | None:
+    """The workspace the collection is placed in (None: the platform's); 404 when the
+    caller lists no such collection (a backend may say a missing one is a ValueError)."""
+
+    def listed() -> bool:
+        return check_collection_name(name) in vectors.names()
+
+    if not await _run(listed):
+        raise _http_error(CollectionNotFoundError(name))
+    return (await access.placements_of([name])).get(name)
+
+
+@router.get(
+    PLATFORM,
+    response_model=PlatformVectorCollectionListResponse,
+    dependencies=PLATFORM_ADMIN,
+)
+async def platform_list_collections(
+    vectors: VectorsService = Depends(get_vectors_service),
+    names: WorkspaceNames = Depends(get_workspace_names),
+):
+    """Every collection of the vector store, with its placement (workspace id and name)."""
+    listed = await _run(vectors.names)
+    placements = await access.placements_of(listed)
+
+    def describe_all() -> list[VectorCollectionData]:
+        found = []
+        for name in listed:
+            try:
+                found.append(vectors.info(name, workspace_id=placements.get(name)))
+            except CollectionNotFoundError:
+                continue  # dropped since it was listed
+        return found
+
+    items = await _platform_collections(await _run(describe_all), names)
+    return PlatformVectorCollectionListResponse(collections=items, total=len(items))
+
+
+@router.post(
+    PLATFORM,
+    response_model=PlatformVectorCollection,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=PLATFORM_ADMIN,
+)
+async def platform_create_collection(
+    payload: CreateVectorCollectionRequest,
+    vectors: VectorsService = Depends(get_vectors_service),
+    names: WorkspaceNames = Depends(get_workspace_names),
+):
+    """A new, empty collection placed in no workspace: the platform's."""
+    at_platform = replace(current_call_context(), container=None)
+
+    def create() -> VectorCollectionData:
+        with use_call_context(at_platform):
+            return vectors.create(
+                payload.name, dimension=payload.dimension, distance=payload.distance
+            )
+
+    created = await _run(create)
+    placed = await _placed(vectors, created.name)
+    return (await _platform_collections([replace(created, workspace_id=placed)], names))[0]
+
+
+@router.get(
+    PLATFORM + "/{collection}",
+    response_model=PlatformVectorCollection,
+    dependencies=PLATFORM_ADMIN,
+)
+async def platform_describe_collection(
+    collection: str,
+    vectors: VectorsService = Depends(get_vectors_service),
+    names: WorkspaceNames = Depends(get_workspace_names),
+):
+    """The collection, its placement and the embedding model its vectors record."""
+    placed = await _placed(vectors, collection)
+    described = await _run(vectors.describe, collection, workspace_id=placed)
+    return (await _platform_collections([described], names))[0]
+
+
+@router.get(
+    PLATFORM + "/{collection}/vectors",
+    response_model=VectorPageResponse,
+    dependencies=PLATFORM_ADMIN,
+)
+async def platform_list_vectors(
+    collection: str,
+    limit: int = Query(default=50, ge=1, le=MAX_PAGE),
+    cursor: str | None = Query(default=None, max_length=1024),
+    include_vectors: bool = Query(default=False),
+    vectors: VectorsService = Depends(get_vectors_service),
+):
+    """One page of the collection's vectors, as in a workspace."""
+    await _placed(vectors, collection)
+    page = await _run(
+        vectors.page, collection, limit=limit, cursor=cursor, include_vectors=include_vectors
+    )
+    return VectorPageResponse(
+        vectors=[
+            VectorDocument(id=d.id, metadata=d.metadata, payload=d.payload, vector=d.vector)
+            for d in page.documents
+        ],
+        next_cursor=page.next_cursor,
+        limit=limit,
+    )
+
+
+@router.post(
+    PLATFORM + "/{collection}/search",
+    response_model=VectorSearchResponse,
+    dependencies=PLATFORM_ADMIN,
+)
+async def platform_search_collection(
+    collection: str,
+    payload: VectorSearchRequest,
+    vectors: VectorsService = Depends(get_vectors_service),
+):
+    """The ``k`` nearest vectors to a vector, a stored vector (by id) or a text."""
+    await _placed(vectors, collection)
+    return await _search(vectors, collection, payload)
+
+
+@router.delete(
+    PLATFORM + "/{collection}/vectors",
+    response_model=PlatformVectorCollection,
+    dependencies=PLATFORM_ADMIN,
+)
+async def platform_delete_vectors(
+    collection: str,
+    payload: DeleteVectorsRequest,
+    vectors: VectorsService = Depends(get_vectors_service),
+    names: WorkspaceNames = Depends(get_workspace_names),
+):
+    """Delete vectors by id, in any collection; answers the collection after."""
+    placed = await _placed(vectors, collection)
+    after = await _run(vectors.delete_vectors, collection, payload.ids)
+    return (await _platform_collections([replace(after, workspace_id=placed)], names))[0]
+
+
+@router.delete(
+    PLATFORM + "/{collection}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    dependencies=PLATFORM_ADMIN,
+)
+async def platform_delete_collection(
+    collection: str,
+    vectors: VectorsService = Depends(get_vectors_service),
+) -> Response:
+    """Drop the collection with every vector in it."""
+    await _placed(vectors, collection)
+    await _run(vectors.delete, collection)
     return Response(status_code=status.HTTP_204_NO_CONTENT)

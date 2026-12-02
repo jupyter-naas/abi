@@ -31,6 +31,18 @@ class VectorCollectionListResponse(BaseModel):
     total: int
 
 
+class PlatformVectorCollection(VectorCollection):
+    """A collection as Platform Settings lists it (``/admin/collections``): with the name
+    of the workspace it is placed in (None: the platform's, or a name the database lacks)."""
+
+    workspace_name: str | None = None
+
+
+class PlatformVectorCollectionListResponse(BaseModel):
+    collections: list[PlatformVectorCollection]
+    total: int
+
+
 class VectorDocument(BaseModel):
     id: str
     metadata: dict[str, Any] = Field(default_factory=dict)

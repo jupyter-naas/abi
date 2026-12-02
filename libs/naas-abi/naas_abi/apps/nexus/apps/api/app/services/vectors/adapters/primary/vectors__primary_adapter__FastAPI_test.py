@@ -5,7 +5,8 @@ The world: ``ws-1`` and ``ws-2`` of ``org-1``. ``chat_one`` is placed in ws-1 (a
 conversation's index: its vectors record their embedding model), ``chat_two`` in ws-2;
 ``shared`` and ``secret`` are the platform's, shared by the deployment with every
 workspace role, read-only. ws-1's offer closes ``secret`` and, to no effect, its own
-``chat_one``. ``member`` is a member of both workspaces; ``root`` the platform admin.
+``chat_one``. ``member`` is a member of both workspaces; ``root`` the platform admin, who
+alone reaches Platform Settings' routes (``/admin/collections``).
 """
 
 from __future__ import annotations
@@ -26,6 +27,7 @@ from naas_abi.apps.nexus.apps.api.app.services.vectors.adapters.primary import (
 )
 from naas_abi.apps.nexus.apps.api.app.services.vectors.adapters.primary.vectors__primary_adapter__dependencies import (  # noqa: E501
     get_vectors_service,
+    get_workspace_names,
 )
 from naas_abi.apps.nexus.apps.api.app.services.vectors.service import VectorsService
 from naas_abi.apps.nexus.apps.api.app.services.vectors.vectors__schema import EmbeddingModel
@@ -364,3 +366,114 @@ def test_the_platform_admin_deletes_a_collection(world) -> None:
     with as_service_account("engine"):
         assert "chat_one" not in world.store.list_collections()
     assert "chat_one" not in _listed(_http(world, "member"), WS)
+
+
+# -- Platform Settings › Data › Vector store (``/admin/collections``) --------------------
+
+NAMES = {WS: "Acme", OTHER: "Demo"}
+
+
+def _platform(world, user: str) -> TestClient:
+    http = _http(world, user)
+
+    async def names(workspace_ids):
+        return {w: NAMES[w] for w in workspace_ids if w in NAMES}
+
+    http.app.dependency_overrides[get_workspace_names] = lambda: names
+    return http
+
+
+PLATFORM_CALLS = [
+    ("GET", "/vectors/admin/collections", None, 200),
+    ("POST", "/vectors/admin/collections", {"name": "notes", "dimension": 3}, 201),
+    ("GET", "/vectors/admin/collections/chat_two", None, 200),
+    ("GET", "/vectors/admin/collections/chat_two/vectors", None, 200),
+    ("POST", "/vectors/admin/collections/chat_two/search", {"vector": [1, 0, 0]}, 200),
+    ("DELETE", "/vectors/admin/collections/chat_two/vectors", {"ids": ["t0"]}, 200),
+    ("DELETE", "/vectors/admin/collections/chat_two", None, 204),
+]
+
+
+@pytest.mark.parametrize("user", ["owner", "admin", "member", "viewer", "stranger"])
+def test_the_platform_routes_are_the_platform_admin_s_alone(world, user) -> None:
+    http = _platform(world, user)
+    for method, path, body, _ in PLATFORM_CALLS:
+        answer = http.request(method, path, json=body)
+        assert answer.status_code == 403, (user, method, path, answer.text)
+    with as_service_account("engine"):
+        assert "notes" not in world.store.list_collections()
+        assert world.store.get_collection_size("chat_two") == 1
+
+
+def test_the_platform_admin_reaches_every_platform_route(world) -> None:
+    root = _platform(world, "root")
+    for method, path, body, expected in PLATFORM_CALLS:
+        answer = root.request(method, path, json=body)
+        assert answer.status_code == expected, (method, path, answer.text)
+
+
+def test_the_platform_lists_every_collection_with_its_workspace_s_name(world) -> None:
+    answer = _platform(world, "root").get("/vectors/admin/collections")
+    assert answer.status_code == 200, answer.text
+    body = answer.json()
+    assert body["total"] == len(body["collections"]) == 4
+    listed = {c["name"]: c for c in body["collections"]}
+    # Every workspace's, and the platform's whatever an offer closes.
+    assert {n: (c["workspace_id"], c["workspace_name"]) for n, c in listed.items()} == {
+        "chat_one": (WS, "Acme"),
+        "chat_two": (OTHER, "Demo"),
+        "secret": (None, None),
+        "shared": (None, None),
+    }
+    assert (listed["chat_one"]["vectors"], listed["chat_one"]["dimension"]) == (5, 3)
+
+
+def test_the_platform_reads_and_searches_a_collection_in_all_three_modes(world) -> None:
+    root = _platform(world, "root")
+    one = root.get("/vectors/admin/collections/chat_one").json()
+    assert (one["workspace_id"], one["workspace_name"]) == (WS, "Acme")
+    assert (one["embedding_model"], one["text_search"]) == ("hash-v1", True)
+    assert root.get("/vectors/admin/collections/nowhere").status_code == 404
+    assert root.get("/vectors/admin/collections/bad name!").status_code == 400
+
+    page = root.get("/vectors/admin/collections/chat_one/vectors", params={"limit": 2}).json()
+    assert len(page["vectors"]) == 2 and page["next_cursor"]
+
+    def search(body: dict) -> list[str]:
+        answer = root.post("/vectors/admin/collections/chat_one/search", json={**body, "k": 2})
+        assert answer.status_code == 200, answer.text
+        return [hit["id"] for hit in answer.json()["hits"]]
+
+    assert search({"vector": [1, 0, 0]}) == ["c0", "c1"]
+    assert search({"id": "c2"})[0] == "c3"
+    assert search({"text": "east"}) == ["c2", "c3"]
+    refused = root.post("/vectors/admin/collections/shared/search", json={"text": "north"})
+    assert refused.status_code == 400
+
+
+def test_the_platform_admin_creates_a_collection_placed_nowhere(world) -> None:
+    root = _platform(world, "root")
+    created = root.post(
+        "/vectors/admin/collections", json={"name": "notes", "dimension": 4, "distance": "dot"}
+    )
+    assert created.status_code == 201, created.text
+    body = created.json()
+    assert (body["name"], body["dimension"], body["vectors"]) == ("notes", 4, 0)
+    assert (body["workspace_id"], body["workspace_name"]) == (None, None)
+    listed = {c["name"]: c for c in root.get("/vectors/admin/collections").json()["collections"]}
+    assert listed["notes"]["workspace_id"] is None
+    taken = root.post("/vectors/admin/collections", json={"name": "chat_two", "dimension": 4})
+    assert taken.status_code == 409
+
+
+def test_the_platform_admin_deletes_vectors_and_collections_anywhere(world) -> None:
+    root = _platform(world, "root")
+    for name, ids, left in (("chat_one", ["c0", "c1"], 3), ("shared", ["s0"], 1)):
+        answer = root.request(
+            "DELETE", f"/vectors/admin/collections/{name}/vectors", json={"ids": ids}
+        )
+        assert answer.status_code == 200, answer.text
+        assert answer.json()["vectors"] == left
+    assert root.delete("/vectors/admin/collections/chat_two").status_code == 204
+    with as_service_account("engine"):
+        assert "chat_two" not in world.store.list_collections()
