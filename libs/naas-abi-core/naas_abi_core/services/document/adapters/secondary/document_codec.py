@@ -9,7 +9,7 @@ from decimal import Decimal
 from enum import IntEnum
 from typing import Any, cast
 
-from naas_abi_core.services.document.DocumentPort import Value
+from naas_abi_core.services.document.DocumentPort import MAX_SAFE_INTEGER, Value
 
 
 class ValueKind(IntEnum):
@@ -70,14 +70,24 @@ def encode(value: Value) -> Any:
     return value
 
 
-def decode(value: Any) -> Value:
+def _is_port_integer(value: int, portable: bool) -> bool:
+    if portable:
+        return -MAX_SAFE_INTEGER <= value <= MAX_SAFE_INTEGER
+    return -(2**63) <= value < 2**63
+
+
+def decode(value: Any, portable: bool = False) -> Value:
+    """Read a stored value. ``portable`` is for a collection with a partition
+    key, whose integers are within ±(2**53 - 1)."""
     # JSONB expands exponent-form floats into integer text. Integers outside
-    # this range cannot originate from the port, so restore their float type.
-    if type(value) is int and not -(2**63) <= value < 2**63:
+    # the port's range cannot originate from the port, so make them floats
+    # again. For example, JSONB writes the float 1e18 as 1000000000000000000:
+    # it reads back as a float, and a partitioned collection takes it again.
+    if type(value) is int and not _is_port_integer(value, portable):
         return float(value)
     if isinstance(value, float) and value.is_integer():
         integer = int(Decimal(str(value)))
-        if -(2**63) <= integer < 2**63 and integer != value:
+        if _is_port_integer(integer, portable) and integer != value:
             return integer
     if isinstance(value, dict):
         if value.get("$t") == "datetime":
@@ -85,11 +95,11 @@ def decode(value: Any) -> Value:
         if value.get("$t") == "bytes":
             return base64.b64decode(value["$v"], validate=True)
         return {
-            key[1:] if key.startswith("$$") else key: decode(item)
+            key[1:] if key.startswith("$$") else key: decode(item, portable)
             for key, item in value.items()
         }
     if isinstance(value, list):
-        return [decode(item) for item in value]
+        return [decode(item, portable) for item in value]
     return cast(Value, value)
 
 

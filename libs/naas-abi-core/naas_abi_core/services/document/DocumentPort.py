@@ -245,6 +245,155 @@ def validate_data(data: dict[str, Value], spec: CollectionSpec | None = None) ->
             and type(value) not in types[field.type]
         ):
             raise ValueError(f"Field {field.name!r} must have type {field.type}")
+    if spec.partition_key is None:
+        return
+    for name, value in data.items():
+        validate_portable_integers(value, f"Field {name!r}")
+    for name in sorted(indexed_string_fields(spec)):
+        value = data.get(name)
+        if type(value) is str:
+            units = utf16_units(value)
+            if units > MAX_INDEXED_STRING_UNITS:
+                raise ValueError(
+                    f"Field {name!r} is indexed or unique and holds a string of {units} UTF-16 code units: in a collection with a partition key, such a string holds at most {MAX_INDEXED_STRING_UNITS} (SQL Server index keys)"
+                )
+
+
+# --- Portable values -------------------------------------------------------------
+# A collection with a partition key, and every batch, takes only values that
+# SQL Server and Cosmos DB can also store, and sort in the same way (see
+# "Portable values" in AGENTS.md). Collections without a partition key keep
+# the rules above only.
+
+# Cosmos DB numbers are IEEE 754 doubles: they hold every integer up to 2**53 - 1.
+MAX_SAFE_INTEGER = 2**53 - 1
+# A Cosmos DB item is at most 2 MiB; the margin is for the adapter's own fields.
+MAX_DOCUMENT_BYTES = 2_000_000
+MAX_ID_LENGTH = 255
+# 800 UTF-16 code units are 1,600 bytes of nvarchar, below SQL Server's
+# 1,700-byte limit for a nonclustered index key.
+MAX_INDEXED_STRING_UNITS = 800
+# The declared types a sort or a range can use.
+SORTABLE_TYPES: tuple[str, ...] = ("string", "int", "float", "bool", "datetime")
+RANGE_OPERATORS: tuple[str, ...] = ("lt", "lte", "gt", "gte")
+# Refused in ids: Cosmos DB refuses '/', '\\', '?' and '#', and cannot read an
+# id back by a point read when '%' starts an escape such as '%2F'.
+_ID_REFUSED_CHARACTERS = frozenset("/\\?#%")
+
+
+def validate_portable_integers(value: Value, where: str) -> None:
+    """Refuse an integer outside ±(2**53 - 1) in ``value``, at any depth.
+    ``bool`` is not an integer here."""
+    if type(value) is int:
+        if not -MAX_SAFE_INTEGER <= value <= MAX_SAFE_INTEGER:
+            raise ValueError(
+                f"{where} holds the integer {value}: in a collection with a partition key, integers are within ±(2**53 - 1), the exact integers of an IEEE 754 double (Cosmos DB numbers). Store a larger number as a string"
+            )
+    elif isinstance(value, list):
+        for item in value:
+            validate_portable_integers(item, where)
+    elif isinstance(value, dict):
+        for item in value.values():
+            validate_portable_integers(item, where)
+
+
+def utf16_units(text: str) -> int:
+    """The length of ``text`` in UTF-16 code units: a character above U+FFFF
+    counts 2."""
+    return len(text) + sum(1 for char in text if ord(char) > 0xFFFF)
+
+
+def indexed_string_fields(spec: CollectionSpec) -> frozenset[str]:
+    """The fields whose strings go in an index key: declared ``indexed`` or
+    ``unique``, or named in ``unique_together``."""
+    names = {field.name for field in spec.fields if field.indexed or field.unique}
+    for group in spec.unique_together:
+        names.update(group)
+    return frozenset(names)
+
+
+def validate_portable_id(id: str) -> str:
+    """An id of a collection with a partition key: 1 to 255 characters of
+    printable ASCII (U+0021 to U+007E), without '/', '\\', '?', '#' or '%'."""
+    if not 1 <= len(id) <= MAX_ID_LENGTH:
+        raise ValueError(
+            f"Document id {id[:40]!r}{'...' if len(id) > 40 else ''} has {len(id)} characters: in a collection with a partition key, an id has 1 to {MAX_ID_LENGTH}"
+        )
+    for char in id:
+        if not "!" <= char <= "~" or char in _ID_REFUSED_CHARACTERS:
+            raise ValueError(
+                f"Document id {id!r} holds {char!r}: in a collection with a partition key, an id holds only printable ASCII without a space, '/', '\\', '?', '#' or '%' (Cosmos DB ids)"
+            )
+    return id
+
+
+def document_size(id: str, data: dict[str, Value]) -> int:
+    """The bytes of a document: its id plus the UTF-8 JSON of its data, tagged
+    values included (as ``_json_size`` measures it)."""
+    return len(id.encode("utf-8")) + _json_size(data)
+
+
+def _validate_document_size(id: str, size: int) -> None:
+    if size > MAX_DOCUMENT_BYTES:
+        raise ValueError(
+            f"Document {id!r} has {size} bytes of JSON: in a collection with a partition key, a document (its id and data) holds at most {MAX_DOCUMENT_BYTES} bytes (Cosmos DB items)"
+        )
+
+
+def validate_document(id: str, data: dict[str, Value], spec: CollectionSpec) -> None:
+    """The checks of a put in a collection of ``spec``: ``validate_data`` and,
+    with a partition key, the id and the size of the document."""
+    validate_data(data, spec)
+    if spec.partition_key is not None:
+        validate_portable_id(id)
+        _validate_document_size(id, document_size(id, data))
+
+
+def _sort_type(spec: CollectionSpec, field: str, what: str) -> str:
+    declared = {declared.name: declared.type for declared in spec.fields}
+    if spec.partition_key is not None:
+        # The partition field always holds a string.
+        declared.setdefault(spec.partition_key, "string")
+    kind = declared.get(field)
+    if kind not in SORTABLE_TYPES:
+        state = "is not declared" if kind is None else f"is declared {kind}"
+        raise ValueError(
+            f"{what} field {field!r}: the field {state}. In a collection with a partition key, a sort or a range needs a field declared {', '.join(SORTABLE_TYPES)} (Cosmos DB drops documents when it compares two types, and does not sort bytes by byte value)"
+        )
+    return kind
+
+
+def _range_value_matches(kind: str, value: Value) -> bool:
+    if kind in ("int", "float"):
+        return type(value) in (int, float)
+    if kind == "datetime":
+        return isinstance(value, datetime)
+    return type(value) is {"string": str, "bool": bool}[kind]
+
+
+def validate_portable_query(
+    where: Iterable[Predicate], order_by: OrderBy, spec: CollectionSpec
+) -> None:
+    """The checks of a find or a count that use the collection's spec (after
+    ``validate_query``). With a partition key: integers within ±(2**53 - 1)
+    in predicate values, and a sort or a range only on a declared string,
+    int, float, bool or datetime field, with a value of that kind."""
+    if spec.partition_key is None:
+        return
+    for field, operator, value in where:
+        validate_portable_integers(value, f"The {operator} value of field {field!r}")
+        if operator in RANGE_OPERATORS:
+            if type(value) is bytes:
+                raise ValueError(
+                    f"A range on field {field!r} has a bytes value: in a collection with a partition key, bytes have no range (their stored base64 does not sort by byte value)"
+                )
+            kind = _sort_type(spec, field, "A range on")
+            if not _range_value_matches(kind, value):
+                raise ValueError(
+                    f"A range on field {field!r} (declared {kind}) has a {type(value).__name__} value: in a collection with a partition key, a range value has the declared kind (int and float mix)"
+                )
+    if order_by is not None:
+        _sort_type(spec, order_by[0], "A sort on")
 
 
 def partition_of(data: dict[str, Value], spec: CollectionSpec) -> str:
@@ -464,6 +613,8 @@ def validate_event(event: Event) -> Event:
             f"An event type must be a nonempty string of at most {MAX_EVENT_TYPE_LENGTH} characters"
         )
     validate_data(event.payload)
+    for name, value in event.payload.items():
+        validate_portable_integers(value, f"Event payload field {name!r}")
     if _json_size(event.payload) > MAX_EVENT_PAYLOAD_BYTES:
         raise ValueError(
             f"An event payload cannot exceed {MAX_EVENT_PAYLOAD_BYTES} bytes of JSON"
@@ -511,9 +662,24 @@ def validate_batch(
         size += len(operation.collection.encode()) + len(operation.id.encode())
         if isinstance(operation, Put):
             validate_data(operation.data)
-            size += _json_size(operation.data)
-    for event in events:
-        validate_event(event)
+            data_size = _json_size(operation.data)
+            size += data_size
+            # A batch writes only partitioned collections: the portable rules
+            # that need no spec apply here, before any I/O.
+            try:
+                validate_portable_id(operation.id)
+                for name, value in operation.data.items():
+                    validate_portable_integers(value, f"Field {name!r}")
+                _validate_document_size(
+                    operation.id, len(operation.id.encode()) + data_size
+                )
+            except ValueError as exc:
+                raise ValueError(f"Batch operation {index}: {exc}") from None
+    for index, event in enumerate(events):
+        try:
+            validate_event(event)
+        except ValueError as exc:
+            raise ValueError(f"Batch event {index}: {exc}") from None
         size += len(event.type.encode()) + _json_size(event.payload)
     if size > MAX_BATCH_BYTES:
         raise ValueError(f"A batch cannot exceed {MAX_BATCH_BYTES} bytes of JSON")
