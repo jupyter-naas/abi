@@ -1,0 +1,292 @@
+"""Vectors FastAPI primary adapter: a workspace's vector collections (``/api/vectors``).
+
+Every route names the workspace (``?workspace_id=``), which carries the ``vectors``
+feature and the caller's membership; what it shows is ``access.py``'s (its own
+collections, and those its offer does not close). Reads are every workspace role's.
+Creating a collection and deleting vectors are the workspace's owners' and admins'
+(``vector_collection_write``); deleting a collection is the platform admin's. Every call then
+goes through the engine's ``VectorStoreService`` as the caller, so the kernel decides it
+too."""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import Callable
+from dataclasses import replace
+from typing import Any, TypeVar
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
+from naas_abi.apps.nexus.apps.api.app.api.endpoints.auth import (
+    User,
+    get_current_user_required,
+)
+from naas_abi.apps.nexus.apps.api.app.services.iam.authz import AUTHZ
+from naas_abi.apps.nexus.apps.api.app.services.iam.guards import guard
+from naas_abi.apps.nexus.apps.api.app.services.vectors import access
+from naas_abi.apps.nexus.apps.api.app.services.vectors.adapters.primary.vectors__primary_adapter__dependencies import (  # noqa: E501
+    get_vectors_service,
+)
+from naas_abi.apps.nexus.apps.api.app.services.vectors.adapters.primary.vectors__primary_adapter__schemas import (  # noqa: E501
+    MAX_PAGE,
+    CreateVectorCollectionRequest,
+    DeleteVectorsRequest,
+    VectorCollection,
+    VectorCollectionListResponse,
+    VectorDocument,
+    VectorHit,
+    VectorPageResponse,
+    VectorSearchRequest,
+    VectorSearchResponse,
+)
+from naas_abi.apps.nexus.apps.api.app.services.vectors.service import VectorsService
+from naas_abi.apps.nexus.apps.api.app.services.vectors.vectors__schema import (
+    EmbeddingFailedError,
+    VectorCollectionData,
+    VectorCollectionExistsError,
+    VectorHitData,
+    VectorNotFoundError,
+    VectorRequestError,
+    VectorServiceUnavailableError,
+)
+from naas_abi_core.engine.call_context import current_call_context, use_call_context
+from naas_abi_core.services.iam.IAMPorts import PermissionDeniedError
+from naas_abi_core.services.vector_store.IVectorStorePort import (
+    CollectionNotFoundError,
+    InvalidCollectionNameError,
+)
+
+router = APIRouter(dependencies=[Depends(get_current_user_required)])
+
+_T = TypeVar("_T")
+
+WORKSPACE = Query(..., min_length=1, max_length=100)
+
+
+class VectorsFastAPIPrimaryAdapter:
+    def __init__(self) -> None:
+        self.router = router
+
+
+def _to_collection(value: VectorCollectionData) -> VectorCollection:
+    return VectorCollection(
+        name=value.name,
+        dimension=value.dimension,
+        distance=value.distance,
+        vectors=value.vectors,
+        workspace_id=value.workspace_id,
+        embedding_model=value.embedding_model,
+        text_search=value.embedding_model is not None,
+    )
+
+
+def _to_hit(value: VectorHitData) -> VectorHit:
+    return VectorHit(
+        id=value.id,
+        score=value.score,
+        metadata=value.metadata,
+        payload=value.payload,
+        vector=value.vector,
+    )
+
+
+def _http_error(exc: Exception, *, refused: str = access.READ_ONLY) -> HTTPException:
+    if isinstance(exc, HTTPException):
+        return exc
+    if isinstance(exc, VectorServiceUnavailableError):
+        return HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc))
+    if isinstance(exc, (CollectionNotFoundError, VectorNotFoundError)):
+        return HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc))
+    if isinstance(exc, VectorCollectionExistsError):
+        return HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc))
+    if isinstance(exc, PermissionDeniedError):
+        return HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=refused)
+    if isinstance(exc, (InvalidCollectionNameError, VectorRequestError, ValueError)):
+        return HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
+    if isinstance(exc, EmbeddingFailedError):
+        return HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc))
+    if isinstance(exc, NotImplementedError):
+        return HTTPException(
+            status_code=status.HTTP_501_NOT_IMPLEMENTED,
+            detail="Not available for this vector store backend",
+        )
+    return HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(exc))
+
+
+async def _run(fn: Callable[..., _T], *args: Any, refused: str = access.READ_ONLY, **kw: Any) -> _T:
+    """``fn`` in a worker thread, in the caller's call context; its errors as HTTP."""
+    try:
+        return await asyncio.to_thread(fn, *args, **kw)
+    except Exception as exc:
+        raise _http_error(exc, refused=refused) from exc
+
+
+@router.get(
+    "/",
+    response_model=VectorCollectionListResponse,
+    dependencies=[guard("ListVectorCollections", literal="-")],
+)
+async def list_collections(
+    workspace_id: str = WORKSPACE,
+    current_user: User = Depends(get_current_user_required),
+    vectors: VectorsService = Depends(get_vectors_service),
+):
+    """The collections the caller may list in the workspace: name, dimension, distance,
+    number of vectors and the workspace each is placed in."""
+    names = await _run(vectors.names)
+    shown = await access.visible(names, user=current_user, workspace_id=workspace_id)
+
+    def describe_all() -> list[VectorCollectionData]:
+        found = []
+        for name, placed in shown:
+            try:
+                found.append(vectors.info(name, workspace_id=placed))
+            except CollectionNotFoundError:
+                continue  # dropped since it was listed
+        return found
+
+    items = await _run(describe_all)
+    return VectorCollectionListResponse(
+        collections=[_to_collection(item) for item in items], total=len(items)
+    )
+
+
+@router.post(
+    "/",
+    response_model=VectorCollection,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[
+        guard("CreateVectorCollection", literal="-", denied=access.WRITE_REFUSED),
+    ],
+)
+async def create_collection(
+    payload: CreateVectorCollectionRequest,
+    workspace_id: str = WORKSPACE,
+    current_user: User = Depends(get_current_user_required),
+    vectors: VectorsService = Depends(get_vectors_service),
+):
+    """A new, empty collection, placed in the workspace (the kernel's create rule)."""
+    await AUTHZ.require(
+        "CreateVectorCollection",
+        user=current_user,
+        workspace=workspace_id,
+        id=payload.name,
+        denied=access.WRITE_REFUSED,
+    )
+    container = await AUTHZ.container_of(workspace_id)
+    in_workspace = replace(current_call_context(), container=container)
+
+    def create() -> VectorCollectionData:
+        with use_call_context(in_workspace):
+            return vectors.create(
+                payload.name, dimension=payload.dimension, distance=payload.distance
+            )
+
+    created = await _run(create, refused=access.WRITE_REFUSED)
+    return _to_collection(replace(created, workspace_id=workspace_id))
+
+
+@router.get(
+    "/{collection}",
+    response_model=VectorCollection,
+    dependencies=[guard("GetVectorCollection", id="collection")],
+)
+async def describe_collection(
+    collection: str,
+    workspace_id: str = WORKSPACE,
+    vectors: VectorsService = Depends(get_vectors_service),
+):
+    """The collection: dimension, distance, vectors, placement, and the embedding model
+    its vectors record (``text_search``: whether a text search is possible)."""
+    placed = await access.require_shown(collection, workspace_id=workspace_id)
+    return _to_collection(await _run(vectors.describe, collection, workspace_id=placed))
+
+
+@router.get(
+    "/{collection}/vectors",
+    response_model=VectorPageResponse,
+    dependencies=[guard("ListCollectionVectors", id="collection")],
+)
+async def list_vectors(
+    collection: str,
+    workspace_id: str = WORKSPACE,
+    limit: int = Query(default=50, ge=1, le=MAX_PAGE),
+    cursor: str | None = Query(default=None, max_length=1024),
+    include_vectors: bool = Query(default=False),
+    vectors: VectorsService = Depends(get_vectors_service),
+):
+    """One page of the collection's vectors with their payload and metadata; the vectors
+    themselves only with ``include_vectors``."""
+    await access.require_shown(collection, workspace_id=workspace_id)
+    page = await _run(
+        vectors.page, collection, limit=limit, cursor=cursor, include_vectors=include_vectors
+    )
+    return VectorPageResponse(
+        vectors=[
+            VectorDocument(id=d.id, metadata=d.metadata, payload=d.payload, vector=d.vector)
+            for d in page.documents
+        ],
+        next_cursor=page.next_cursor,
+        limit=limit,
+    )
+
+
+@router.post(
+    "/{collection}/search",
+    response_model=VectorSearchResponse,
+    dependencies=[guard("SearchVectorCollection", id="collection")],
+)
+async def search_collection(
+    collection: str,
+    payload: VectorSearchRequest,
+    workspace_id: str = WORKSPACE,
+    vectors: VectorsService = Depends(get_vectors_service),
+):
+    """The ``k`` nearest vectors to a vector, to a stored vector (by id), or to a text
+    embedded with the collection's model (400 when it records none)."""
+    await access.require_shown(collection, workspace_id=workspace_id)
+    options = {"k": payload.k, "include_vectors": payload.include_vectors}
+    if payload.mode == "vector":
+        hits = await _run(vectors.search_by_vector, collection, payload.vector, **options)
+    elif payload.mode == "id":
+        hits = await _run(vectors.search_by_id, collection, payload.id, **options)
+    else:
+        hits = await _run(vectors.search_by_text, collection, payload.text, **options)
+    return VectorSearchResponse(mode=payload.mode, hits=[_to_hit(hit) for hit in hits])
+
+
+@router.delete(
+    "/{collection}/vectors",
+    response_model=VectorCollection,
+    dependencies=[
+        guard("DeleteCollectionVectors", id="collection", denied=access.WRITE_REFUSED),
+    ],
+)
+async def delete_vectors(
+    collection: str,
+    payload: DeleteVectorsRequest,
+    workspace_id: str = WORKSPACE,
+    vectors: VectorsService = Depends(get_vectors_service),
+):
+    """Delete vectors by id; answers the collection after. A collection the workspace
+    only reads (the platform's) is refused by the kernel (403)."""
+    placed = await access.require_shown(collection, workspace_id=workspace_id)
+    after = await _run(vectors.delete_vectors, collection, payload.ids)
+    return _to_collection(replace(after, workspace_id=placed))
+
+
+@router.delete(
+    "/{collection}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    dependencies=[
+        guard("DeleteVectorCollection", id="collection", denied=access.DELETE_REFUSED),
+    ],
+)
+async def delete_collection(
+    collection: str,
+    workspace_id: str = WORKSPACE,
+    vectors: VectorsService = Depends(get_vectors_service),
+) -> Response:
+    """Drop the collection with every vector in it: the platform admin's."""
+    await access.require_shown(collection, workspace_id=workspace_id)
+    await _run(vectors.delete, collection, refused=access.DELETE_REFUSED)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
