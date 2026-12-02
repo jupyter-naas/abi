@@ -121,6 +121,25 @@
 
 <!-- version list -->
 
+## v7.12.0 (2026-12-02)
+
+### Features
+
+- **nexus**: CodingAgent follows the Code feature
+  ([#1726](https://github.com/jupyter-naas/abi/pull/1726),
+  [`b41d407`](https://github.com/jupyter-naas/abi/commit/b41d407a951a0abadf9e5eb58c9aa95bf2b896db))
+
+- **nexus**: OrchestrationsAgent, gated by the orchestrations feature
+  ([#1726](https://github.com/jupyter-naas/abi/pull/1726),
+  [`4e1676e`](https://github.com/jupyter-naas/abi/commit/4e1676ea5c5bd4e8449889fb2f81ab130823b2d4))
+
+### Testing
+
+- **nexus**: Every feature maps to an agent in the registry and the web map
+  ([#1726](https://github.com/jupyter-naas/abi/pull/1726),
+  [`b3e50d5`](https://github.com/jupyter-naas/abi/commit/b3e50d50c22d08a32d122338ba54233bfd4c271c))
+
+
 ## v7.11.2 (2026-12-02)
 
 ### Bug Fixes
