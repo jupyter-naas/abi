@@ -102,7 +102,7 @@ The routes of the core `agent_session` service (ABI's one agent system: agents t
 
 **Off by default.** Every route is a 404 (the same body as a session that does not exist) unless both are true:
 
-- the engine has the service: `services.agent_session` is configured (the API process runs its runner);
+- the engine has the service: `services.agent_session` is configured (the API process runs its runner). Nexus reads it from its module's engine services (`EngineProxy`: `agent_session`, `agent_session_available()`). In NATS mode, a module gets each service as a NATS client (`EngineNATSDependencies`), so the routes need the service's NATS client there;
 - the caller may use the feature `agent_session` in the session's workspace (`nexus:UseFeature`). The key is in `KNOWN_FEATURE_KEYS` and not in the default `enabled_features`: the platform admin offers it in Platform settings › Access › Features, then the organization and the workspace offer it, as any feature. A workspace admin then uses it; a Member or a Viewer uses it only when the deployment's `level_features` names it (or a policy grants it).
 
 A list and a start name the workspace; the other routes read the session's own `workspace_id`.
