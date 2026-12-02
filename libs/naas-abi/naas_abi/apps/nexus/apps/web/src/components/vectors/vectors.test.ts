@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { mount, type Mounted } from '@/lib/testing/mount';
 import { sanitizeViews } from '@/components/database-view/use-database-views';
-import { VectorsApiError, createWorkspaceVectorsApi, type VectorsApi } from './vectors-api';
+import { VectorsApiError, createPlatformVectorsApi, createWorkspaceVectorsApi, type VectorsApi } from './vectors-api';
 import { COLLECTION_VIEWS, collectionGroups, collectionRecords, workspacePlacement } from './collections-database';
 import { VectorsDashboard, type VectorsDashboardProps } from './vectors-dashboard';
 import { NewCollectionDialog } from './new-collection-dialog';
@@ -14,6 +14,7 @@ import {
   newCollectionProblems,
   parseVector,
   placementLabel,
+  platformPlacementLabel,
   searchQuery,
   type SearchDraft,
 } from './vectors-model';
@@ -75,11 +76,74 @@ describe('the workspace vectors API', () => {
   });
 });
 
+describe('the platform vectors API', () => {
+  it('calls the platform admin\'s routes, naming no workspace', async () => {
+    const fetcher = vi.fn(async (_url: string, _init?: RequestInit) => json({ collections: COLLECTIONS, total: 3 }));
+    const api = createPlatformVectorsApi(fetcher);
+    expect(api.scope).toBe('platform');
+    expect(await api.list()).toHaveLength(3);
+
+    fetcher.mockResolvedValueOnce(json(collection('notes', { text_search: true })));
+    await api.describe('notes');
+    fetcher.mockResolvedValueOnce(json({ vectors: [], next_cursor: null, limit: 50 }));
+    await api.vectors('notes', { limit: 50, cursor: 'abc', includeVectors: true });
+    for (const query of [
+      { mode: 'vector' as const, vector: [1, 0], k: 3 },
+      { mode: 'id' as const, id: 'v1', k: 3 },
+      { mode: 'text' as const, text: 'hello', k: 3 },
+    ]) {
+      fetcher.mockResolvedValueOnce(json({ mode: query.mode, hits: [] }));
+      await api.search('notes', query);
+    }
+    fetcher.mockResolvedValueOnce(json(collection('fresh'), 201));
+    await api.create({ name: 'fresh', dimension: 3, distance: 'dot' });
+    fetcher.mockResolvedValueOnce(json(collection('notes')));
+    await api.deleteVectors('notes', ['a']);
+    fetcher.mockResolvedValueOnce(new Response(null, { status: 204 }));
+    await api.drop('my notes');
+
+    const calls = fetcher.mock.calls.map(([url, init]) => [init?.method ?? 'GET', url]);
+    expect(calls).toEqual([
+      ['GET', '/api/vectors/admin/collections'],
+      ['GET', '/api/vectors/admin/collections/notes'],
+      ['GET', '/api/vectors/admin/collections/notes/vectors?limit=50&cursor=abc&include_vectors=true'],
+      ['POST', '/api/vectors/admin/collections/notes/search'],
+      ['POST', '/api/vectors/admin/collections/notes/search'],
+      ['POST', '/api/vectors/admin/collections/notes/search'],
+      ['POST', '/api/vectors/admin/collections'],
+      ['DELETE', '/api/vectors/admin/collections/notes/vectors'],
+      ['DELETE', '/api/vectors/admin/collections/my%20notes'],
+    ]);
+    expect(calls.every(([, url]) => !url.includes('workspace_id'))).toBe(true);
+    expect(fetcher.mock.calls.slice(3, 6).map(([, init]) => init?.body)).toEqual([
+      JSON.stringify({ vector: [1, 0], k: 3 }),
+      JSON.stringify({ id: 'v1', k: 3 }),
+      JSON.stringify({ text: 'hello', k: 3 }),
+    ]);
+    expect(fetcher.mock.calls[6][1]?.body).toBe(JSON.stringify({ name: 'fresh', dimension: 3, distance: 'dot' }));
+  });
+
+  it('turns a refusal into an error with its reason and status', async () => {
+    const fetcher = vi.fn(async () => json({ detail: 'Platform admin role required' }, 403));
+    await expect(createPlatformVectorsApi(fetcher).list()).rejects.toMatchObject({
+      message: 'Platform admin role required',
+      status: 403,
+    });
+  });
+});
+
 describe('the vectors model', () => {
   it('says where a collection is placed, as the workspace sees it', () => {
     expect(placementLabel(collection('a', { workspace_id: 'ws-1' }), 'ws-1')).toBe('This workspace');
     expect(placementLabel(collection('a'), 'ws-1')).toBe('Platform');
     expect(placementLabel(collection('a', { workspace_id: 'ws-2' }), null)).toBe('Workspace ws-2');
+  });
+
+  it('names the workspace a collection is placed in, as Platform Settings says it', () => {
+    expect(platformPlacementLabel(collection('a', { workspace_id: 'ws-1', workspace_name: 'Acme' }))).toBe('Acme');
+    expect(platformPlacementLabel(collection('a', { workspace_id: 'ws-2', workspace_name: null }))).toBe('Workspace ws-2');
+    expect(platformPlacementLabel(collection('a', { workspace_id: 'ws-2', workspace_name: '  ' }))).toBe('Workspace ws-2');
+    expect(platformPlacementLabel(collection('a'))).toBe('Platform');
   });
 
   it('unions the payload and metadata keys of the vectors', () => {

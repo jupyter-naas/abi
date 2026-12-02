@@ -75,12 +75,23 @@ function searchBody(query: VectorSearchQuery): Record<string, unknown> {
   return { text: query.text, k: query.k };
 }
 
-/** The collections of a workspace, over `/api/vectors` (every call names the workspace). */
-export function createWorkspaceVectorsApi(workspaceId: string, fetcher: Fetch = authFetch): VectorsApi {
-  const url = (path: string, params: Record<string, string> = {}) =>
-    `/api/vectors${path}?${new URLSearchParams({ workspace_id: workspaceId, ...params })}`;
-  const call = async (path: string, init: RequestInit = {}, params: Record<string, string> = {}): Promise<Response> => {
-    const response = await fetcher(url(path, params), init);
+/**
+ * The calls of one scope: `base` is where the collections are (`list`, `create`), `base/{name}`
+ * one of them; `params` go on every call.
+ */
+function createVectorsApi(
+  scope: VectorsScope,
+  base: string,
+  listPath: string,
+  params: Record<string, string>,
+  fetcher: Fetch,
+): VectorsApi {
+  const url = (path: string, extra: Record<string, string> = {}) => {
+    const query = new URLSearchParams({ ...params, ...extra }).toString();
+    return `${base}${path}${query ? `?${query}` : ''}`;
+  };
+  const call = async (path: string, init: RequestInit = {}, extra: Record<string, string> = {}): Promise<Response> => {
+    const response = await fetcher(url(path, extra), init);
     if (!response.ok) throw new VectorsApiError(await readVectorsError(response), response.status);
     return response;
   };
@@ -89,26 +100,44 @@ export function createWorkspaceVectorsApi(workspaceId: string, fetcher: Fetch = 
     body: JSON.stringify(body),
   });
   return {
-    scope: 'workspace',
+    scope,
     list: async (signal) =>
-      ((await (await call('/', { signal })).json()) as { collections?: VectorCollection[] }).collections ?? [],
+      ((await (await call(listPath, { signal })).json()) as { collections?: VectorCollection[] }).collections ?? [],
     describe: async (name, signal) => (await (await call(`/${seg(name)}`, { signal })).json()) as VectorCollection,
     vectors: async (name, options = {}, signal) => {
-      const params: Record<string, string> = { limit: String(options.limit ?? 50) };
-      if (options.cursor) params.cursor = options.cursor;
-      if (options.includeVectors) params.include_vectors = 'true';
-      return (await (await call(`/${seg(name)}/vectors`, { signal }, params)).json()) as VectorPage;
+      const extra: Record<string, string> = { limit: String(options.limit ?? 50) };
+      if (options.cursor) extra.cursor = options.cursor;
+      if (options.includeVectors) extra.include_vectors = 'true';
+      return (await (await call(`/${seg(name)}/vectors`, { signal }, extra)).json()) as VectorPage;
     },
     search: async (name, query, signal) =>
       (await (
         await call(`/${seg(name)}/search`, { method: 'POST', signal, ...json(searchBody(query)) })
       ).json()) as VectorSearchResult,
     create: async (collection) =>
-      (await (await call('/', { method: 'POST', ...json(collection) })).json()) as VectorCollection,
+      (await (await call(listPath, { method: 'POST', ...json(collection) })).json()) as VectorCollection,
     deleteVectors: async (name, ids) =>
       (await (await call(`/${seg(name)}/vectors`, { method: 'DELETE', ...json({ ids }) })).json()) as VectorCollection,
     drop: async (name) => {
       await call(`/${seg(name)}`, { method: 'DELETE' });
     },
   };
+}
+
+/** The collections of a workspace, over `/api/vectors` (every call names the workspace). */
+export function createWorkspaceVectorsApi(workspaceId: string, fetcher: Fetch = authFetch): VectorsApi {
+  return createVectorsApi('workspace', '/api/vectors', '/', { workspace_id: workspaceId }, fetcher);
+}
+
+/** The platform's routes: every collection, the platform admin's alone. */
+export const PLATFORM_VECTORS_BASE = '/api/vectors/admin/collections';
+
+/**
+ * Every collection of the vector store, over the platform admin's `/api/vectors/admin/collections`
+ * (Platform Settings › Data › Vector store): the same operations as a workspace's, through the same
+ * service, with no workspace's offer in between. Each collection names the workspace it is placed
+ * in (`workspace_name`); one created here is placed in none (the platform's).
+ */
+export function createPlatformVectorsApi(fetcher: Fetch = authFetch): VectorsApi {
+  return createVectorsApi('platform', PLATFORM_VECTORS_BASE, '', {}, fetcher);
 }
