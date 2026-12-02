@@ -31,6 +31,7 @@ import { dockShowsLabels } from '@/lib/shell-columns';
 import { ColumnResizeHandle, useColumnResize } from '@/components/ui/split-pane';
 import { DockProfile } from './dock-profile';
 import { prefetchSectionPanel } from './section-panel';
+import { awayFromDashboard, dashboardHref } from '@/lib/orchestrations-sidebar';
 import { RailBadgeMark, railLabel, useRailBadges } from './rail-badge';
 import { WorkspaceSwitcher } from '../workspace-switcher';
 import { useSettingsHref } from '@/hooks/use-avatar-settings-links';
@@ -365,6 +366,12 @@ export function Sidebar() {
       return;
     }
     if (shown === section.id) {
+      // Orchestrations away from its dashboard (a tab, a job, a run): back to the dashboard
+      // (Overview), the panel kept open on it, not closed.
+      if (section.id === 'orchestrations' && path && awayFromDashboard(pathname, window.location.search, path)) {
+        router.push(dashboardHref(path, window.location.search));
+        return;
+      }
       if (section.id === 'slides' || section.id === 'documents') {
         const gallery = getDefaultPath(section.id);
         if (gallery && isOfficeNestedPath(pathname, gallery)) {

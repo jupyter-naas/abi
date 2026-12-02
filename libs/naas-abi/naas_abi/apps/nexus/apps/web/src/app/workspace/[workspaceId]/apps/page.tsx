@@ -656,7 +656,7 @@ export default function AppsPage() {
       )}
 
       <div className="flex-1 overflow-auto">
-        <div className="space-y-4 p-6">
+        <div className="space-y-4 px-6 pb-6 pt-4">
           <PageHeader title="Apps" description="Your installed and configured apps" />
           <ViewBar
             api={views}
