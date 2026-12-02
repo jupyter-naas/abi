@@ -293,6 +293,9 @@ class DocumentTaskRepository:
             )
         return tasks
 
+    async def with_key(self, idempotency_key: str) -> Task | None:
+        return await self._made(idempotency_key, None, None)
+
     async def made_by(self, schedule_id: int, scheduled_for: datetime) -> Task | None:
         found = await self._store.all(
             CARDS,

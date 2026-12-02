@@ -926,10 +926,12 @@ class TaskBoard:
         from_task_id: int | None = None,
         owner_id: str | None = None,
         idempotency_key: str | None = None,
+        repeat: bool = True,
     ) -> Task:
         """Adds the task, checked already, on `workflow` in `stage`, at the end of that column, with the board locked by
         the caller, who tells the listeners once it is unlocked: what `create` and `agent_create_task` share. A task
-        made already with `idempotency_key` (or for the same schedule and due time) is returned as it is."""
+        made already with `idempotency_key` (or for the same schedule and due time) is returned as it is, or, with
+        `repeat` False, raised as TaskExists, so that the caller knows it made no task."""
         if agent is not None:
             await self._check_agent_is_free(agent)
         column = await self._column(project_id, stage)
@@ -981,6 +983,8 @@ class TaskBoard:
                 idempotency_key=idempotency_key,
             )
         except TaskExists as made:
+            if not repeat:
+                raise
             return made.task  # made by an earlier run of the same work
         changes: dict = {}
         if new_branch and target is None:
@@ -1177,59 +1181,49 @@ class TaskBoard:
         `note` on it signed `author`. The new task and its column's label. Refused when the project's workflow for new
         tasks has no Incoming column. It counts toward no cap: its proposal was counted already. It is its origin task's
         owner's, as an agent's task is, or, once that task is gone or no one's, the one `fallback_owner` reads then.
-        `idempotency_key` names the proposal (`proposal:<id>`): a repeat gets the task the first filing made, and its
-        note is not added again when the task has it already."""
+        `idempotency_key` names the proposal (`proposal:<organisation>:<id>`): a repeat gets the task the first filing
+        made, in the column it is in now, with its note added only when it lacks it."""
         title, description = _title(title), _description(description)
+        body = _note(note)
         async with self._lock:
-            workflow = await self._new_workflow(project_id)
-            incoming = workflow.incoming
-            if incoming is None:
-                raise InvalidTask(f"{workflow.name} has no Incoming column.")
-            origin = await self._tasks.get(origin_id)
-            owner_id = origin.owner_id if origin is not None else None
-            if owner_id is None and fallback_owner is not None:
-                owner_id = await fallback_owner()
-            task = await self._create(
-                project_id,
-                title,
-                description,
-                (),
-                workflow,
-                incoming.id,
-                from_task_id=origin_id,
-                owner_id=owner_id,
-                idempotency_key=idempotency_key,
-            )
-            if idempotency_key is not None:
-                body = _note(note)
-                kept = next(
-                    (
-                        n
-                        for n in await self._notes.of_task(task.id)
-                        if n.author == author and n.body == body
-                    ),
-                    None,
-                )
-                if kept is not None:
-                    return task, incoming.label  # filed already, with its note
-            try:
-                added = await self._notes.add(
-                    task.project_id,
-                    task.id,
-                    author,
-                    NoteKind.NOTE,
-                    _note(note),
-                    task.created_at,
-                )
-            except BaseException:
-                await self._tasks.delete(task.id)
-                raise
+            repeated = await self._repeat_of(idempotency_key, project_id, author, body)
+            if repeated is None:
+                workflow = await self._new_workflow(project_id)
+                incoming = workflow.incoming
+                if incoming is None:
+                    raise InvalidTask(f"{workflow.name} has no Incoming column.")
+                label = incoming.label
+                origin = await self._tasks.get(origin_id)
+                owner_id = origin.owner_id if origin is not None else None
+                if owner_id is None and fallback_owner is not None:
+                    owner_id = await fallback_owner()
+                try:
+                    task = await self._create(
+                        project_id,
+                        title,
+                        description,
+                        (),
+                        workflow,
+                        incoming.id,
+                        from_task_id=origin_id,
+                        owner_id=owner_id,
+                        idempotency_key=idempotency_key,
+                        repeat=False,
+                    )
+                except TaskExists as exists:  # another process made it meanwhile
+                    repeated = await self._repeated(
+                        exists.task, project_id, author, body
+                    )
+                else:
+                    added = await self._first_note(task, author, body)
+        if repeated is not None:
+            return self._heard_repeat(repeated)
         self._changed()
         for hear_create in self._create_listeners:
             hear_create(task)
         for hear_note in self._note_listeners:
             hear_note(task, added)
-        return task, incoming.label
+        return task, label
 
     async def coordinator_create_task(
         self,
@@ -1248,56 +1242,99 @@ class TaskBoard:
         ("The organisation coordinator" makes "Added by the organisation coordinator."). The new task and its column's label. Refused when
         that workflow has no Incoming column and none is named, or the column named is another. It is `owner_id`'s: the
         project's first owner's, since no one made it by hand. `idempotency_key` names the coordinator's create: a
-        repeat gets the task the first one made, and its note is not added again when the task has it already."""
+        repeat gets the task the first one made, in the column it is in now, with its note added only when it lacks it;
+        a key that made a task of another project is refused."""
         title, description = _title(title), _description(description)
         if not await self._projects.exists(project_id):
             raise UnknownProject(project_id)
+        body = f"Added by {who[:1].lower()}{who[1:]}."
         async with self._lock:
-            workflow = await self._new_workflow(project_id)
-            target = coordinator_column(workflow, column)
-            task = await self._create(
-                project_id,
-                title,
-                description,
-                (),
-                workflow,
-                target.id,
-                owner_id=owner_id,
-                idempotency_key=idempotency_key,
+            repeated = await self._repeat_of(
+                idempotency_key, project_id, "coordinator", body
             )
-            body = f"Added by {who[:1].lower()}{who[1:]}."
-            if idempotency_key is not None:
-                kept = next(
-                    (
-                        n
-                        for n in await self._notes.of_task(task.id)
-                        if n.author == "coordinator" and n.body == body
-                    ),
-                    None,
-                )
-                if kept is not None:
-                    # created already, with its note: the column it is in now
-                    column_now = workflow.column(task.stage)
-                    return task, column_now.label if column_now else target.label
-            try:
-                added = await self._notes.add(
-                    task.project_id,
-                    task.id,
-                    "coordinator",
-                    NoteKind.NOTE,
-                    body,
-                    task.created_at,
-                )
-            except BaseException:
-                # No task without its note: it says who made it, which nothing else on the task does.
-                await self._tasks.delete(task.id)
-                raise
+            if repeated is None:
+                workflow = await self._new_workflow(project_id)
+                target = coordinator_column(workflow, column)
+                try:
+                    task = await self._create(
+                        project_id,
+                        title,
+                        description,
+                        (),
+                        workflow,
+                        target.id,
+                        owner_id=owner_id,
+                        idempotency_key=idempotency_key,
+                        repeat=False,
+                    )
+                except TaskExists as exists:  # another process made it meanwhile
+                    repeated = await self._repeated(
+                        exists.task, project_id, "coordinator", body
+                    )
+                else:
+                    # No task without its note: it says who made it, which nothing else on the task does.
+                    added = await self._first_note(task, "coordinator", body)
+        if repeated is not None:
+            return self._heard_repeat(repeated)
         self._changed()
         for hear_create in self._create_listeners:
             hear_create(task)
         for hear_note in self._note_listeners:
             hear_note(task, added)
         return task, target.label
+
+    async def _first_note(self, task: Task, author: str, body: str) -> TaskNote:
+        """The note of a task this call just made; when it fails, the task goes too, and the error is raised."""
+        try:
+            return await self._notes.add(
+                task.project_id, task.id, author, NoteKind.NOTE, body, task.created_at
+            )
+        except BaseException:
+            await self._tasks.delete(task.id)
+            raise
+
+    async def _repeat_of(
+        self, idempotency_key: str | None, project_id: int, author: str, body: str
+    ) -> tuple[Task, str, TaskNote | None] | None:
+        """The repeat of a create whose key made a task already (`_repeated`), else None."""
+        if idempotency_key is None:
+            return None
+        made = await self._tasks.with_key(idempotency_key)
+        return (
+            None
+            if made is None
+            else await self._repeated(made, project_id, author, body)
+        )
+
+    async def _repeated(
+        self, made: Task, project_id: int, author: str, body: str
+    ) -> tuple[Task, str, TaskNote | None]:
+        """A create repeated with the key of `made`: `made`, the label of the column it is in now, and its note when
+        it lacked it (a stop came between the task and its note) and got it now. Nothing is rolled back: this call
+        made no task. Refused when `made` is of another project. Called under the board's lock."""
+        if made.project_id != project_id:
+            raise InvalidTask(f"That key made #{made.id}, a task of another project.")
+        added = None
+        if not any(
+            n.author == author and n.body == body
+            for n in await self._notes.of_task(made.id)
+        ):
+            added = await self._notes.add(
+                made.project_id, made.id, author, NoteKind.NOTE, body, made.created_at
+            )
+        column = (await self.workflow_of(made)).column(made.stage)
+        return made, column.label if column is not None else made.stage, added
+
+    def _heard_repeat(
+        self, repeated: tuple[Task, str, TaskNote | None]
+    ) -> tuple[Task, str]:
+        """A repeat's answer, once the board is unlocked: its listeners hear only the note it added, if any."""
+        made, label, added = repeated
+        if added is not None:
+            self._changed()
+            for hear_note in self._note_listeners:
+                hear_note(made, added)
+        return made, label
 
     async def origins(self, tasks: Iterable[Task]) -> dict[int, str | None]:
         """The title of the task each task an agent made came from, by the made task's id, archived or not; None
@@ -1311,6 +1348,10 @@ class TaskBoard:
                 found.title if (found := await self._tasks.get(origin_id)) else None
             )
         return {task_id: titles[origin_id] for task_id, origin_id in made.items()}
+
+    async def with_key(self, idempotency_key: str) -> Task | None:
+        """The task made with that idempotency key (a proposal's, a coordinator's create), archived or not, or None."""
+        return await self._tasks.with_key(idempotency_key)
 
     async def made_by(self, schedule_id: int, scheduled_for: datetime) -> Task | None:
         """The task schedule `schedule_id` made for the due time `scheduled_for`, archived or not, or None: a
@@ -3211,6 +3252,17 @@ class TaskBoard:
                 own = found
             parent_id = found.parent_id if own is not None else found.id
         assert parent_id is not None
+        if (
+            idempotency_key is not None
+            and (made := await self._tasks.with_key(idempotency_key)) is not None
+        ):
+            # Added already: whatever became of the parent since (a column that refuses adds), nothing changes.
+            if made.parent_id != parent_id:
+                raise InvalidTask(
+                    f"That key added #{made.id}, a subtask of another task."
+                )
+            parent = await self._on_board(parent_id)
+            return AddedSubtask(made, parent, parent)
         # Asking the project's sandbox takes a round-trip: never with the board locked.
         await self._check_can_split(await self._on_board(parent_id))
         async with self._lock:

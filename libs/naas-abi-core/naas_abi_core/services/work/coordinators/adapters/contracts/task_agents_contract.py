@@ -172,6 +172,16 @@ class TaskAgentsContract:
 
         assert again == first and other.task_id != first.task_id
 
+    async def test_a_key_is_found_with_its_project_and_task(self, agents):
+        who = "The organisation coordinator"
+        assert await agents.made_with("k1") is None
+
+        first = await agents.new_task(3, "Export", "", None, who, idempotency_key="k1")
+
+        assert await agents.made_with("k1") == (3, first)
+        with pytest.raises(ActionRefused, match="another project"):
+            await agents.new_task(4, "Export", "", None, who, idempotency_key="k1")
+
     # Links a coordinator sets on your behalf
 
     async def test_a_link_is_set_changed_and_removed(self, agents):

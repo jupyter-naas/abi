@@ -104,7 +104,7 @@ class TestBoardProposalTasks(ProposalTasksContract):
 
     @pytest.fixture
     def tasks(self, real):
-        return BoardProposalTasks(real)
+        return BoardProposalTasks(real, "o1")
 
     @pytest.fixture
     def board(self, real):
@@ -118,7 +118,7 @@ async def test_the_parent_s_note_names_the_project_coordinator():
         1, "Parent", stage="review"
     )  # right of its go column: it goes back, with a note
 
-    added = await BoardProposalTasks(board).subtask(
+    added = await BoardProposalTasks(board, "o1").subtask(
         proposal(origin.id), parent.id, "Part of it."
     )
 
@@ -135,7 +135,7 @@ async def test_a_parent_in_scoping_refuses_a_subtask_from_a_proposal():
     parent = await board.create(1, "Parent", stage="scoping")
 
     with pytest.raises(ProposalRefused, match="is in Scoping"):
-        await BoardProposalTasks(board).subtask(
+        await BoardProposalTasks(board, "o1").subtask(
             proposal(origin.id), parent.id, "Part of it."
         )
 
@@ -149,7 +149,7 @@ async def test_a_subtask_whose_note_fails_is_still_made_and_given(monkeypatch):
     board = task_board()
     origin = await board.create(1, "Origin", stage="review")
     parent = await board.create(1, "Parent", stage="review")
-    tasks = BoardProposalTasks(board)
+    tasks = BoardProposalTasks(board, "o1")
 
     async def refused(*args, **kwargs):
         raise InvalidTask("A note is limited to 20,000 characters.")
@@ -174,7 +174,7 @@ async def test_filing_the_same_proposal_twice_makes_one_task_with_one_note():
     """A filing repeated after a stop before its settle was saved: its idempotency key finds the task."""
     board = task_board()
     origin = await board.create(1, "Origin", stage="review")
-    tasks = BoardProposalTasks(board)
+    tasks = BoardProposalTasks(board, "o1")
 
     first, column = await tasks.file(
         proposal(origin.id), "coordinator", "Worth its own task."
@@ -190,13 +190,13 @@ async def test_filing_the_same_proposal_twice_makes_one_task_with_one_note():
     assert [(n.author, n.body) for n in await board.notes(first)] == [
         ("coordinator", "Worth its own task.")
     ]
-    assert (await board.task(first)).idempotency_key == idempotency_key(7)
+    assert (await board.task(first)).idempotency_key == idempotency_key("o1", 7)
 
 
 async def test_another_proposal_from_the_same_origin_is_a_task_of_its_own():
     board = task_board()
     origin = await board.create(1, "Origin", stage="review")
-    tasks = BoardProposalTasks(board)
+    tasks = BoardProposalTasks(board, "o1")
 
     first, _ = await tasks.file(
         proposal(origin.id), "coordinator", "Worth its own task."
@@ -229,10 +229,10 @@ async def test_two_processes_filing_the_same_proposal_on_documents_make_one_task
     one, two = process(), process()
     origin = await one.create(1, "Origin", stage="review")
 
-    first, _ = await BoardProposalTasks(one).file(
+    first, _ = await BoardProposalTasks(one, "o1").file(
         proposal(origin.id), "work", "Its coordinator was switched off."
     )
-    again, _ = await BoardProposalTasks(two).file(
+    again, _ = await BoardProposalTasks(two, "o1").file(
         proposal(origin.id), "work", "Its coordinator was switched off."
     )
 
@@ -243,3 +243,67 @@ async def test_two_processes_filing_the_same_proposal_on_documents_make_one_task
     assert [n.body for n in await two.notes(first)] == [
         "Its coordinator was switched off."
     ]
+
+
+async def test_the_same_proposal_id_in_two_organisations_makes_two_tasks(work_store):
+    """Proposal ids count per organisation: organisation o2's proposal 7 is not o1's, on a board that holds keys unique
+    across every task."""
+    board = TaskBoard(
+        DocumentTaskRepository(work_store),
+        DocumentTaskNoteRepository(work_store),
+        Projects(),
+        InMemoryArchiveRules(),
+        InMemoryBoardSettings(),
+        InMemoryWorkflowSource(),
+        clock=lambda: T0,
+    )
+    origin = await board.create(1, "Origin", stage="review")
+    parent = await board.create(1, "Parent", stage="review")
+
+    ones, _ = await BoardProposalTasks(board, "o1").file(
+        proposal(origin.id), "coordinator", "Filed in o1."
+    )
+    twos, _ = await BoardProposalTasks(board, "o2").file(
+        proposal(origin.id), "coordinator", "Filed in o2."
+    )
+    subtask = await BoardProposalTasks(board, "o3").subtask(
+        proposal(origin.id), parent.id, "Part of it."
+    )
+
+    assert len({ones, twos, subtask}) == 3
+    assert [n.body for n in await board.notes(ones)] == ["Filed in o1."]
+    assert [n.body for n in await board.notes(twos)] == ["Filed in o2."]
+    assert (await board.task(twos)).idempotency_key == idempotency_key("o2", 7)
+
+
+async def test_a_subtask_from_a_proposal_again_is_found_once_its_parent_moved_into_scoping():
+    """The first add made the subtask, then its settle was cut and the parent moved into Scoping, which refuses adds:
+    the repeat still gets the subtask, so the proposal settles."""
+    board = task_board()
+    origin = await board.create(1, "Origin", stage="review")
+    parent = await board.create(1, "Parent", stage="ready")
+    tasks = BoardProposalTasks(board, "o1")
+    first = await tasks.subtask(proposal(origin.id), parent.id, "Part of it.")
+    await board._tasks.save_many(
+        [dataclasses.replace(await board.task(parent.id), stage="scoping")]
+    )
+
+    again = await tasks.subtask(proposal(origin.id), parent.id, "Part of it.")
+
+    assert again == first
+    assert [t.id for t in await board.subtasks(parent.id)] == [first]
+    assert [(n.author, n.body) for n in await board.notes(first)] == [
+        ("coordinator", "Part of it.")
+    ]
+
+
+async def test_a_proposal_s_key_on_another_parent_is_refused():
+    board = task_board()
+    origin = await board.create(1, "Origin", stage="review")
+    one = await board.create(1, "Parent", stage="review")
+    two = await board.create(1, "Other parent", stage="review")
+    tasks = BoardProposalTasks(board, "o1")
+    await tasks.subtask(proposal(origin.id), one.id, "Part of it.")
+
+    with pytest.raises(ProposalRefused, match="another task"):
+        await tasks.subtask(proposal(origin.id), two.id, "Part of it.")

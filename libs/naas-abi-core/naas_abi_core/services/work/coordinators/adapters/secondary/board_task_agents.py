@@ -266,6 +266,14 @@ class BoardTaskAgents:
                 raise ActionRefused(f"No project {project_id}.") from error
         return CreatedTask(task.id, task.title, label)
 
+    async def made_with(self, idempotency_key: str) -> tuple[int, CreatedTask] | None:
+        task = await self._board.with_key(idempotency_key)
+        if task is None:
+            return None
+        column = (await self._board.workflow_of(task)).column(task.stage)
+        label = column.label if column is not None else task.stage
+        return task.project_id, CreatedTask(task.id, task.title, label)
+
     async def retry_landing(self, task_id: int) -> None:
         if self._landings is None:
             raise ActionRefused("Landings aren't retried here.")

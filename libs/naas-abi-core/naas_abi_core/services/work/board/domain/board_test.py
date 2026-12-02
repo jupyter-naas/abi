@@ -8073,6 +8073,95 @@ async def test_a_coordinator_creates_a_task_in_the_project_s_incoming_with_a_not
     assert heard == [task] and noted == [(task.id, "coordinator")]
 
 
+async def test_a_coordinator_s_create_repeated_with_its_key_gets_its_task_where_it_is_now(
+    board,
+):
+    heard = []
+    task, _ = await board.coordinator_create_task(
+        1,
+        "Export as CSV",
+        "",
+        None,
+        "The organisation coordinator",
+        idempotency_key="k1",
+    )
+    await board.move(task.id, "ready")
+    board.on_create(heard.append)
+
+    again, column = await board.coordinator_create_task(
+        1,
+        "Export as CSV",
+        "",
+        None,
+        "The organisation coordinator",
+        idempotency_key="k1",
+    )
+
+    assert (again.id, column) == (task.id, "Ready")
+    assert len(await board.notes(task.id)) == 1 and heard == []
+
+
+async def test_a_coordinator_s_key_that_made_a_task_of_another_project_is_refused(
+    board,
+):
+    task, _ = await board.coordinator_create_task(
+        1,
+        "Export as CSV",
+        "",
+        None,
+        "The organisation coordinator",
+        idempotency_key="k1",
+    )
+
+    with pytest.raises(InvalidTask, match="another project"):
+        await board.coordinator_create_task(
+            2,
+            "Export as CSV",
+            "",
+            None,
+            "The organisation coordinator",
+            idempotency_key="k1",
+        )
+
+    assert [t.id for t in await board.tasks()] == [task.id]
+
+
+async def test_a_repeat_whose_note_fails_keeps_the_task_the_first_create_made(
+    board, monkeypatch
+):
+    """A stop came between the first create's task and its note: the repeat adds the note, and when that fails it
+    leaves the task, which it did not make."""
+    first, _ = await board.coordinator_create_task(
+        1,
+        "Export as CSV",
+        "",
+        None,
+        "The organisation coordinator",
+        idempotency_key="k1",
+    )
+    await board._notes.delete_task(first.id)
+
+    async def refused(*args, **kwargs):
+        raise RuntimeError("the store did not answer")
+
+    monkeypatch.setattr(board._notes, "add", refused)
+    with pytest.raises(RuntimeError):
+        await board.coordinator_create_task(
+            1,
+            "Export as CSV",
+            "",
+            None,
+            "The organisation coordinator",
+            idempotency_key="k1",
+        )
+    with pytest.raises(RuntimeError):
+        await board.file_proposal(
+            1, first.id, "Flaky", "", "Filed.", "coordinator", idempotency_key="k1"
+        )
+
+    assert (await board.task(first.id)).id == first.id
+
+
 @pytest.mark.parametrize(
     ("who", "body"),
     [

@@ -111,6 +111,10 @@ class TaskRepository(Protocol):
         """The task the schedule made for that due time, archived or not, or None."""
         ...
 
+    async def with_key(self, idempotency_key: str) -> Task | None:
+        """The task made with that idempotency key, archived or not, or None."""
+        ...
+
     async def delete(self, task_id: int) -> None: ...
 
     async def delete_many(self, task_ids: Sequence[int]) -> None:

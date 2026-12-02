@@ -767,6 +767,14 @@ class TaskRepositoryContract:
         )
         assert await repository.made_by(7, T0) == later
 
+    async def test_a_task_is_found_by_its_idempotency_key(self, repository):
+        made = await repository.add(
+            1, "a", "", (), "scoping", 1.0, T0, idempotency_key="proposal:o1:7"
+        )
+
+        assert await repository.with_key("proposal:o1:7") == made
+        assert await repository.with_key("proposal:o2:7") is None
+
     async def test_a_project_s_tasks_without_the_others(self, repository):
         mine = await repository.add(1, "a", "", (), "ready", 1.0, T0)
         theirs = await repository.add(2, "b", "", (), "ready", 1.0, T0)

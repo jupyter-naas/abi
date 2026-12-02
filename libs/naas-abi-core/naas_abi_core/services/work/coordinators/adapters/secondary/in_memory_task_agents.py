@@ -173,7 +173,12 @@ class InMemoryTaskAgents:
     ) -> CreatedTask:
         self._check("new_task")
         if idempotency_key is not None and idempotency_key in self.created:
-            return self.created[idempotency_key]
+            made = self.created[idempotency_key]
+            if self.tasks[made.task_id].project_id != project_id:
+                raise ActionRefused(
+                    f"That key made #{made.task_id}, a task of another project."
+                )
+            return made
         if project_id not in self.projects:
             raise ActionRefused(f"No project {project_id}.")
         if not title.strip():
@@ -191,6 +196,15 @@ class InMemoryTaskAgents:
         if idempotency_key is not None:
             self.created[idempotency_key] = created
         return created
+
+    async def made_with(self, idempotency_key: str) -> tuple[int, CreatedTask] | None:
+        made = self.created.get(idempotency_key)
+        if made is None:
+            return None
+        view = self.tasks[made.task_id]
+        column = next((c for c in STANDARD if c.id == view.column), None)
+        label = column.label if column is not None else made.column
+        return view.project_id, CreatedTask(made.task_id, made.title, label)
 
     async def link(self, task_id: int, other_id: int, lands: bool, who: str) -> bool:
         """Links as `TaskOrder.add` does, refusing what its rules refuse most often: itself, a subtask, an archived or

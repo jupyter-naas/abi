@@ -710,6 +710,22 @@ class CoordinatorOps:
                 "--lands goes with --after: it makes those links lands-after."
             )
         key = _create_key(place, args.get("key"))
+        named = f"{workspace}/{project.name}"
+        if key is not None and (made := await tasks.made_with(key)) is not None:
+            # A repeat: the task exists. It takes no slot of the cap, logs nothing and wakes no one again.
+            made_project, created = made
+            if made_project != project.id:
+                raise InvalidRequest(
+                    f"--key {args['key']!r} made #{created.task_id} in another project, not in {named}."
+                )
+            return {
+                "entry": None,
+                "done": f'#{created.task_id} "{created.title}" was created already with this key, in {created.column} of {named}.',
+                "task_id": created.task_id,
+                "column": created.column,
+                "project": named,
+                "told": None,
+            }
         now = self._reserve(place.key)
         try:
             created = await tasks.new_task(
@@ -720,7 +736,6 @@ class CoordinatorOps:
             raise
         # The task exists from here on: whatever fails next is logged, never the op, or the coordinator would make it
         # again, taking a second slot of the cap.
-        named = f"{workspace}/{project.name}"
         done = f'Created #{created.task_id} "{created.title}" in {created.column} of {named}.'
         linked, unlinked = await self._link_new(
             tasks, reads or place, created, after, lands

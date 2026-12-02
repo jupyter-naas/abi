@@ -1701,6 +1701,41 @@ async def test_a_repeated_create_with_the_same_key_makes_one_task(agents):
     assert [d[0] for d in agents.tasks.done] == ["new_task", "new_task"]
 
 
+async def test_a_repeat_with_its_key_takes_no_slot_logs_nothing_and_wakes_no_one(
+    agents,
+):
+    first = await agents.run("new", {"project": "api", "key": "csv", **TASK}, key=ORG)
+    await agents.settled()
+    entries = len(await agents.entries(ORG))
+    woken = len(await agents.parts.reasons.pending(API))
+    start = agents.now[0]
+    for n in range(MAX_NEW_TASKS - 1):
+        agents.now[0] = start + timedelta(minutes=n)
+        await agents.run("new", {"project": "api", **TASK}, key=ORG)
+    entries += MAX_NEW_TASKS - 1
+
+    again = await agents.run("new", {"project": "api", "key": "csv", **TASK}, key=ORG)
+    await agents.settled()
+
+    assert again["task_id"] == first["task_id"] and again["entry"] is None
+    assert again["done"].startswith(
+        f'#{first["task_id"]} "Export as CSV" was created already with this key'
+    )
+    assert len(await agents.entries(ORG)) == entries
+    assert len(await agents.parts.reasons.pending(API)) == woken + MAX_NEW_TASKS - 1
+    assert (
+        len(agents.tasks.done) == MAX_NEW_TASKS
+    )  # the cap is full, and the repeat was still answered
+
+
+async def test_a_key_that_made_a_task_in_another_project_is_refused(agents):
+    await agents.run("new", {"project": "api", "key": "csv", **TASK}, key=ORG)
+
+    with pytest.raises(InvalidRequest, match="in another project, not in acme/web"):
+        await agents.run("new", {"project": "web", "key": "csv", **TASK}, key=ORG)
+    assert len(agents.tasks.done) == 1
+
+
 @pytest.mark.parametrize("key", ["", "   ", 7, "x" * 201])
 async def test_a_key_that_isn_t_text_is_refused(agents, key):
     with pytest.raises(InvalidRequest, match="--key is the call's idempotency key"):

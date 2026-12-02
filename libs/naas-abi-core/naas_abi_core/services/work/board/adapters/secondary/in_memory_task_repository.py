@@ -200,6 +200,12 @@ class InMemoryTaskRepository:
     async def of_project(self, project_id: int) -> list[Task]:
         return [task for task in self._tasks.values() if task.project_id == project_id]
 
+    async def with_key(self, idempotency_key: str) -> Task | None:
+        return next(
+            (t for t in self._tasks.values() if t.idempotency_key == idempotency_key),
+            None,
+        )
+
     async def made_by(self, schedule_id: int, scheduled_for: datetime) -> Task | None:
         return next(
             (

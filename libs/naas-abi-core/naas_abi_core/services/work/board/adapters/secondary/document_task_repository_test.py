@@ -146,8 +146,9 @@ async def test_a_save_stopped_half_way_leaves_the_task_as_it_was_or_as_saved(
 
     seen = await repository.get(task.id)
     assert (seen.description, seen.stage) in [("first", "ready"), ("second", "review")]
-    # The sweep removes the orphan body once the lease is over; the task reads the same after.
-    await repository.sweep(7, T0 + timedelta(days=1))
+    # The sweep removes the orphan body once the lease is over; the task reads the same after. The store stamps a
+    # body with its own clock, so the lease runs from now, not from T0.
+    await repository.sweep(7, datetime.now(UTC) + timedelta(days=1))
     assert (await repository.get(task.id)) == seen
     assert len(await work_store.all(BODIES)) == 1
 

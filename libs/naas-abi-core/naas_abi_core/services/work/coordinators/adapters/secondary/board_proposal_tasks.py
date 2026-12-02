@@ -1,5 +1,7 @@
 """Settling proposals on the board itself: the work service's own TaskBoard, called in-process. A filing carries the
-proposal's idempotency key (`proposal:<id>`): filing the same proposal again gets the task the first filing made."""
+proposal's idempotency key (`proposal:<organisation>:<id>`): filing the same proposal again gets the task the first
+filing made. Proposal ids count per organisation, and a key is unique across the board's tasks: the organisation is
+in it."""
 
 import logging
 from collections.abc import Awaitable, Callable
@@ -15,9 +17,9 @@ from naas_abi_core.services.work.coordinators.domain.proposal_models import (
 log = logging.getLogger(__name__)
 
 
-def idempotency_key(proposal_id: int) -> str:
-    """The key of the task a proposal is filed as."""
-    return f"proposal:{proposal_id}"
+def idempotency_key(organisation_id: str, proposal_id: int) -> str:
+    """The key of the task (or subtask) a proposal of the organisation is filed as."""
+    return f"proposal:{organisation_id}:{proposal_id}"
 
 
 WHO = "The project coordinator"  # how the parent's note names whoever adds a subtask from a proposal
@@ -27,10 +29,13 @@ class BoardProposalTasks:
     def __init__(
         self,
         board: TaskBoard,
+        organisation_id: str,
         first_owner: Callable[[int], Awaitable[str | None]] | None = None,
     ) -> None:
-        """`first_owner(project_id)`: whose a filed task is once its origin task is gone; without it, no one's."""
+        """For the proposals of one organisation. `first_owner(project_id)`: whose a filed task is once its origin task
+        is gone; without it, no one's."""
         self._board = board
+        self._organisation_id = organisation_id
         self._first_owner = first_owner
 
     async def project_of(self, task_id: int) -> int | None:
@@ -56,7 +61,7 @@ class BoardProposalTasks:
                 note,
                 author,
                 fallback,
-                idempotency_key=idempotency_key(proposal.id),
+                idempotency_key=idempotency_key(self._organisation_id, proposal.id),
             )
         return task.id, column
 
@@ -67,7 +72,7 @@ class BoardProposalTasks:
                 proposal.title,
                 proposal.description,
                 who=WHO,
-                idempotency_key=idempotency_key(proposal.id),
+                idempotency_key=idempotency_key(self._organisation_id, proposal.id),
             )
         # The subtask exists: its proposal is settled whatever becomes of the note. A repeat finds the subtask, and
         # its note if it has it.

@@ -277,6 +277,10 @@ class TaskAgents(Protocol):
         is named, or a column further on (`TaskBoard.coordinator_create_task`)."""
         ...
 
+    async def made_with(self, idempotency_key: str) -> tuple[int, CreatedTask] | None:
+        """The project and the task that a `new_task` with that key made, in the column it is in now, or None."""
+        ...
+
     async def retry_landing(self, task_id: int) -> None:
         """Lands the task again, in the background, as your Retry does, except that a held task is refused: only you
         lift a hold. A failure counts toward the landing refusal limit as yours does."""
