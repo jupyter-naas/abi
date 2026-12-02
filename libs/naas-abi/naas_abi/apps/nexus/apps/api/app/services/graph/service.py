@@ -64,6 +64,7 @@ from naas_abi.apps.nexus.apps.api.app.services.graph.query.sparql_safe import (
     sparql_string_literal,
 )
 from naas_abi.apps.nexus.apps.api.app.services.graph.read_ahead import read_ahead
+from naas_abi.apps.nexus.ontology_iri import graph_namespace
 from naas_abi.ontologies.modules.NexusPlatformOntology import KnowledgeGraph, KnowledgeGraphRole
 from naas_abi_core import logger
 from naas_abi_core.engine.call_context import current_call_context, use_call_context
@@ -82,8 +83,10 @@ _cache = CacheFactory.CacheFS_find_storage(subpath="nexus/graph")
 GRAPH_UPLOAD_MAX_BYTES = 20 * 1024 * 1024
 GRAPH_UPLOAD_PARSE_SECONDS = 60.0
 
+# New graphs are named under ``<namespace>graph/`` (``ontology_iri``); the system
+# graphs below and the graphs already made keep their IRIs.
 GRAPH_BASE_URI = URIRef(
-    ABIModule.get_instance().configuration.nexus_config.ontology_base_uri + "graph/"
+    graph_namespace(ABIModule.get_instance().configuration.nexus_config.ontology_base_uri)
 )
 NEXUS_GRAPH_URI = URIRef("http://ontology.naas.ai/graph/nexus")
 SCHEMA_GRAPH_URI = URIRef("http://ontology.naas.ai/graph/schema")
