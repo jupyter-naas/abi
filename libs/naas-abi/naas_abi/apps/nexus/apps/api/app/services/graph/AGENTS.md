@@ -80,6 +80,13 @@ rule of its own.
   of the graphs its scope reads (`_scope_cache_key`); a write advances its graph's
   generation (`_invalidate_graph_cache`), so only scopes reading that graph miss.
   The cache directory is pruned by age and count (`_prune_cache_dir`).
+- **Platform Settings reads the Explorer over every graph.** `/admin/explorer/{catalog,
+  overview,instances,network}` are for platform administrators alone (`require_superadmin`):
+  the scope is `platform_scope`, the whole catalog read only (`PLATFORM_SCOPE`, never a
+  workspace id), and the kernel still decides each call as the caller. The workspace
+  routes keep their own scope. Both overviews name each graph's owner workspace (its IAM
+  placement) and carry `can_write` and the catalog's `updated_at` (`dcterms:modified`,
+  else `created`), the properties of the web's graphs database.
 
 ## Tests
 

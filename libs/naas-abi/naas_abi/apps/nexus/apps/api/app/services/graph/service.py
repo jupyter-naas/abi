@@ -2285,9 +2285,20 @@ class GraphService:
                 )
             )
 
+        from naas_abi.apps.nexus.apps.api.app.services.graph.explorer import (
+            catalog_update_dates,
+        )
+
+        dates = catalog_update_dates(store, str(NEXUS_GRAPH_URI), KnowledgeGraph._class_uri)
         packed_graphs: list[GraphPackData] = []
         for role_label in sorted(role_graphs):
-            graphs = sorted(role_graphs[role_label], key=lambda graph: graph.label.lower())
+            graphs = sorted(
+                (
+                    replace(graph, updated_at=dates.get(graph.uri))
+                    for graph in role_graphs[role_label]
+                ),
+                key=lambda graph: graph.label.lower(),
+            )
             packed_graphs.append(GraphPackData(role_label=role_label, graphs=graphs))
         return packed_graphs
 
