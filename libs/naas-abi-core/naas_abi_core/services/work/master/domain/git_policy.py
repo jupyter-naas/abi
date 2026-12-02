@@ -72,6 +72,10 @@ REFLOG_WRITES = {"expire", "delete", "drop"}
 REFLOG_PLAIN = {"exists", "list", *REFLOG_WRITES}
 # Reads that may show a diff (`reflog` is a log, and takes `-p`): never through a diff program the repository configures.
 DIFFS = {"diff", "log", "show", "reflog"}
+# Reads that take paths. Given two paths of which one is outside the work tree (`/dev/null` is), `git diff` compares the
+# two files wherever they are (no-index mode, which git turns on by itself): a read never names such a path. The other
+# reads refuse one, so the rule is the same for all of them.
+WITH_PATHS = {"status", *DIFFS}
 
 
 def _named(arg: str, option: str) -> bool:
@@ -115,6 +119,8 @@ def is_read(argv: Sequence[str]) -> bool:
     if _remerges(argv):
         return False
     command, rest = argv[0], list(argv[1:])
+    if command in WITH_PATHS and any(_outside(arg) for arg in rest):
+        return False
     if command in READS:
         return True
     if command == "reflog":
@@ -128,6 +134,12 @@ def is_read(argv: Sequence[str]) -> bool:
             not arg.startswith("-") or arg.split("=")[0] in CONFIG_SAFE for arg in rest
         )
     return False
+
+
+def _outside(arg: str) -> bool:
+    """Whether the argument may name a file outside the work tree: an absolute path (`/dev/null` too), a home folder's
+    (`~`), or one with a `..` part. A revision range (`a..b`, `a...b`, `..b`) has no `..` part: it stays a read."""
+    return arg.startswith(("/", "~")) or ".." in arg.split("/")
 
 
 def _branch_lists(args: list[str]) -> bool:
@@ -220,8 +232,9 @@ NO_SUBMODULES = ("--ignore-submodules=all",)
 SIGNED = {"log", "show", "reflog"}
 WITH_SUBMODULES = {"status", "diff", "log", "show"}
 # What a read runs with as `git -c`, before its subcommand: a merge's diff, when asked for, is never redone with the
-# merge driver the repository configures (`log.diffMerges=remerge`).
-READ_CONFIG = ("log.diffMerges=separate",)
+# merge driver the repository configures (`log.diffMerges=remerge`), and `status` and `diff` never run the file system
+# monitor the repository configures (`core.fsmonitor`).
+READ_CONFIG = ("log.diffMerges=separate", "core.fsmonitor=false")
 
 
 def read_argv(argv: Sequence[str]) -> tuple[str, ...]:

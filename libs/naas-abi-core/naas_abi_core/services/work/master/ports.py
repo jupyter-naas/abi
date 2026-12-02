@@ -193,7 +193,11 @@ class MasterGit(Protocol):
         """Runs git there. Raises GitUnavailable when the sandbox can't run it now, PlaceRefused when there is no such
         sandbox or checkout. An adapter passes each pair of `run.config` as `-c name=value` before the subcommand
         (`git -c log.diffMerges=separate log ...`), never after it: the safety of a read (`READ_CONFIG`) depends on it,
-        and the shared contract can't check it without a real git."""
+        and the shared contract can't check it without a real git.
+
+        A read (`run.read`) runs only in a git work tree: elsewhere, `git diff a b` compares two files wherever they
+        are. Refuse it with PlaceRefused when the place is not one. A read runs no program that the repository
+        configures: no clean, smudge or process filter, and no file system monitor."""
         ...
 
 

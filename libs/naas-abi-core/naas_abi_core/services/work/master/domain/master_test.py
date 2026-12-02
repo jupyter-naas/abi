@@ -237,7 +237,10 @@ async def test_a_read_only_git_command_runs_at_once_in_the_task_s_sandbox(
     }
     [(place, run)] = parts["git"].runs
     assert place == SANDBOX_45 and run.read
-    assert run.config == ("log.diffMerges=separate",)  # a merge's diff is never redone
+    assert run.config == (
+        "log.diffMerges=separate",  # a merge's diff is never redone
+        "core.fsmonitor=false",  # no file system monitor that the repository configures
+    )
     assert await master.pending() == []
 
 

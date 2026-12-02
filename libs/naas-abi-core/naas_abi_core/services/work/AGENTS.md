@@ -278,8 +278,12 @@ own wait is placed by `coordinator_of`: its project, its workspace, or none for 
   larger than that, another process stops a request that still runs. The other leases (the sweep of stage changes
   that are not real, the sweeps of requests and files) have the same rule.
 - A Master's git read runs with `--no-ext-diff --no-textconv`, `--no-show-signature` (log, show, reflog) and
-  `--ignore-submodules=all` (status, diff, log, show), and with `-c log.diffMerges=separate` (`READ_CONFIG`): the
-  repository's config chooses no program, no signature check and no submodule walk.
+  `--ignore-submodules=all` (status, diff, log, show), and with `-c log.diffMerges=separate -c core.fsmonitor=false`
+  (`READ_CONFIG`): the repository's config chooses no program, no signature check and no submodule walk.
+- A read names no path outside the work tree: an absolute path (`/dev/null` too), a `~` path or a `..` part makes
+  `status`, `diff`, `log`, `show` or `reflog` a request (`git_policy._outside`). Without this rule, `git diff /dev/null
+  <path>` would compare any file that git can read, in no-index mode, which git turns on by itself. The `MasterGit`
+  adapter runs a read only in a git work tree, with no filter and no file system monitor (`MasterGit.run`).
 
 ## The multi-document write
 
