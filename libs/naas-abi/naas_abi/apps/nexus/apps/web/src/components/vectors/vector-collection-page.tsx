@@ -6,12 +6,15 @@
  * Vector store (#1723). The page gives the API (its scope), who may write, and where the back
  * arrow leads.
  *
- * A back arrow and the title, the KPIs (Vectors · Dimension · Distance · Payload fields: the
- * keys of the first page), then the tabs Vectors · Search · Info. The tab is the page's to keep
- * (`tab`, `onTabChange`: the URL's `?tab=`), else the component's.
+ * A back arrow and the title, the KPIs (Vectors · Dimension · Distance · Metadata fields: the
+ * keys of the first page), then the tabs Info (the default) · Search · Table. The tab is the
+ * page's to keep (`tab`, `onTabChange`: the URL's `?tab=`), else the component's. Info sets the
+ * collection's embedding model (owners and admins of its workspace, the platform admin).
  */
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Boxes, Braces, FileQuestion, Info, Ruler, Rows3, Search, Sigma, Trash2 } from 'lucide-react';
+import { Select } from '@/components/ui/input';
+import { Spinner } from '@/components/ui/spinner';
 import { Button } from '@/components/ui/button';
 import { ConfirmDialog } from '@/components/ui/dialogs';
 import { EmptyState } from '@/components/ui/empty-state';
@@ -25,23 +28,28 @@ import type { VectorsApi } from './vectors-api';
 import { VectorsTable } from './vectors-table';
 import { VectorSearchPanel } from './vector-search';
 import {
-  DEFAULT_K,
-  documentFields,
-  fieldCount,
+  EMPTY_SEARCH,
   formatCount,
+  METADATA_LABEL,
+  metadataKeys,
+  modelOptionLabel,
+  modelSourceLabel,
+  modelsForDimension,
   placementLabel,
-  type DocumentFields,
   type SearchDraft,
 } from './vectors-model';
-import type { VectorCollection, VectorDocument } from './vectors-types';
+import type { EmbeddingModelOption, VectorCollection, VectorDocument } from './vectors-types';
 import './vectors.css';
 
-export const COLLECTION_TABS = ['vectors', 'search', 'info'] as const;
+export const COLLECTION_TABS = ['info', 'search', 'table'] as const;
 export type CollectionTab = (typeof COLLECTION_TABS)[number];
+/** The tab a collection opens on (no `?tab=`). */
+export const DEFAULT_COLLECTION_TAB: CollectionTab = 'info';
 
-/** `?tab=` as a tab of the page: Vectors unless it names another. */
+/** `?tab=` as a tab of the page: Info unless it names another (`vectors`, the Table's old name). */
 export function collectionTab(value: string | null | undefined): CollectionTab {
-  return (COLLECTION_TABS as readonly string[]).includes(value ?? '') ? (value as CollectionTab) : 'vectors';
+  if (value === 'vectors') return 'table';
+  return (COLLECTION_TABS as readonly string[]).includes(value ?? '') ? (value as CollectionTab) : DEFAULT_COLLECTION_TAB;
 }
 
 /** Vectors read per page of the API. */
@@ -60,7 +68,7 @@ function statusOf(failure: unknown): number {
 export function useVectorPages(api: VectorsApi, name: string) {
   const [documents, setDocuments] = useState<VectorDocument[]>([]);
   const [nextCursor, setNextCursor] = useState<string | null>(null);
-  const [firstFields, setFirstFields] = useState<DocumentFields | null>(null);
+  const [firstFields, setFirstFields] = useState<string[] | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -78,7 +86,7 @@ export function useVectorPages(api: VectorsApi, name: string) {
         if (controller.signal.aborted) return;
         setDocuments(page.vectors);
         setNextCursor(page.next_cursor);
-        setFirstFields(documentFields(page.vectors));
+        setFirstFields(metadataKeys(page.vectors));
       })
       .catch((failure: unknown) => {
         if (!controller.signal.aborted) setError(message(failure, 'Could not read the vectors.'));
@@ -116,7 +124,96 @@ export function useVectorPages(api: VectorsApi, name: string) {
   return { documents, nextCursor, firstFields, loading, loadingMore, error, loadMore, forget };
 }
 
-const EMPTY_DRAFT: SearchDraft = { mode: 'vector', vector: '', id: '', text: '', k: String(DEFAULT_K) };
+/** The model registry's embedding models, read once per page. */
+function useEmbeddingModels(api: VectorsApi, wanted: boolean) {
+  const [models, setModels] = useState<EmbeddingModelOption[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    if (!wanted) return;
+    const controller = new AbortController();
+    api
+      .embeddingModels(controller.signal)
+      .then((found) => {
+        if (!controller.signal.aborted) setModels(found);
+      })
+      .catch((failure: unknown) => {
+        if (!controller.signal.aborted) setError(message(failure, 'Could not read the embedding models.'));
+      });
+    return () => controller.abort();
+  }, [api, wanted]);
+  return { models, error };
+}
+
+/** The picker's empty choice: no setting (the model the vectors record, if any, then applies). */
+export const NOT_SET = 'Not set';
+
+/**
+ * The Info tab's model picker: the registry's models of the collection's dimension (and those
+ * that say none), or "No model" (forgets the setting). Saved, the page takes the answer.
+ */
+export function CollectionModelForm({
+  api,
+  collection,
+  onChanged,
+}: {
+  api: VectorsApi;
+  collection: VectorCollection;
+  onChanged: (collection: VectorCollection) => void;
+}) {
+  const { models, error: listError } = useEmbeddingModels(api, true);
+  const current = collection.model_source === 'setting' ? (collection.embedding_model ?? '') : '';
+  const [choice, setChoice] = useState(current);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => setChoice(current), [current]);
+  const offered = modelsForDimension(models ?? [], collection.dimension);
+  // A setting the registry no longer offers stays listed.
+  const listed = current && !offered.some((m) => m.id === current) ? [current] : [];
+
+  const save = async () => {
+    setSaving(true);
+    setError(null);
+    try {
+      onChanged(await api.setModel(collection.name, choice || null));
+    } catch (failure) {
+      setError(message(failure, 'Could not set the model.'));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className="vector-model-form" data-model-form="">
+      <Select
+        aria-label="Embedding model"
+        value={choice}
+        onChange={(event) => setChoice(event.target.value)}
+        disabled={saving || models === null}
+        data-field="embedding-model"
+      >
+        <option value="">{NOT_SET}</option>
+        {listed.map((id) => (
+          <option key={id} value={id}>
+            {id}
+          </option>
+        ))}
+        {offered.map((model) => (
+          <option key={model.id} value={model.id}>
+            {modelOptionLabel(model)}
+          </option>
+        ))}
+      </Select>
+      <Button size="sm" variant="secondary" onClick={() => void save()} disabled={saving || choice === current} data-action="set-model">
+        {saving ? <Spinner size={14} /> : null}
+        Save
+      </Button>
+      {models !== null && offered.length === 0 ? (
+        <span className="text-xs text-muted-foreground">No model of the registry has {formatCount(collection.dimension)} dimensions.</span>
+      ) : null}
+      {listError || error ? <Notice tone="error">{error ?? listError}</Notice> : null}
+    </div>
+  );
+}
 
 export interface VectorCollectionPageProps {
   api: VectorsApi;
@@ -137,6 +234,10 @@ export interface VectorCollectionPageProps {
   onTabChange?: (tab: CollectionTab) => void;
   /** The collection dropped: the page leaves. */
   onDropped?: () => void;
+  /** Its embedding model set: the lists that group by model refresh. */
+  onModelChanged?: (collection: VectorCollection) => void;
+  /** Next to the Metadata label: the store's own word (Platform Settings, Qdrant: payload). */
+  metadataHint?: string | null;
   /** Top-right of the header. */
   actions?: ReactNode;
 }
@@ -153,9 +254,11 @@ export function VectorCollectionPage({
   tab: shownTab,
   onTabChange,
   onDropped,
+  onModelChanged,
+  metadataHint = null,
   actions,
 }: VectorCollectionPageProps) {
-  const [ownTab, setOwnTab] = useState<CollectionTab>('vectors');
+  const [ownTab, setOwnTab] = useState<CollectionTab>(DEFAULT_COLLECTION_TAB);
   const tab = shownTab ?? ownTab;
   const openTab = useCallback(
     (next: CollectionTab) => {
@@ -190,19 +293,10 @@ export function VectorCollectionPage({
   }, [api, name]);
 
   const pages = useVectorPages(api, name);
-  const allFields = useMemo(() => documentFields(pages.documents), [pages.documents]);
+  const allFields = useMemo(() => metadataKeys(pages.documents), [pages.documents]);
 
-  // The search form, kept across tabs; a row's "More like this" fills it and runs it.
-  const [draft, setDraft] = useState<SearchDraft>(EMPTY_DRAFT);
-  const [runToken, setRunToken] = useState(0);
-  const moreLikeThis = useCallback(
-    (id: string) => {
-      setDraft((current) => ({ ...current, mode: 'id', id }));
-      setRunToken((token) => token + 1);
-      openTab('search');
-    },
-    [openTab],
-  );
+  // The search form, kept across tabs.
+  const [draft, setDraft] = useState<SearchDraft>(EMPTY_SEARCH);
 
   const placement = collection ? (placementOf ?? ((c: VectorCollection) => placementLabel(c, workspaceId)))(collection) : null;
   // A workspace writes its own collections only: the others are read-only there (the API says so too).
@@ -212,11 +306,13 @@ export function VectorCollectionPage({
   const deleteVectors = async (ids: string[]) => {
     const after = await api.deleteVectors(name, ids);
     pages.forget(ids);
-    // The answer's figures; the model and `text_search` only come from `describe`: kept.
+    // The answer's figures; the model and the searches only come from `describe`: kept.
     setCollection((current) => ({
       ...after,
       embedding_model: current?.embedding_model ?? null,
+      model_source: current?.model_source ?? 'none',
       text_search: current?.text_search ?? false,
+      keyword_search: current?.keyword_search ?? false,
     }));
   };
 
@@ -269,18 +365,18 @@ export function VectorCollectionPage({
 
   const fields = pages.firstFields;
   const items: TabItem<CollectionTab>[] = [
+    { id: 'info', label: 'Info', icon: <Info size={14} aria-hidden="true" /> },
+    { id: 'search', label: 'Search', icon: <Search size={14} aria-hidden="true" /> },
     {
-      id: 'vectors',
-      label: 'Vectors',
+      id: 'table',
+      label: 'Table',
       icon: <Rows3 size={14} aria-hidden="true" />,
       count: collection ? formatCount(collection.vectors) : undefined,
     },
-    { id: 'search', label: 'Search', icon: <Search size={14} aria-hidden="true" /> },
-    { id: 'info', label: 'Info', icon: <Info size={14} aria-hidden="true" /> },
   ];
 
   let panel: ReactNode;
-  if (tab === 'vectors') {
+  if (tab === 'table') {
     panel = pages.loading ? (
       <Loading label="Loading vectors…" />
     ) : pages.documents.length === 0 && !pages.error ? (
@@ -297,8 +393,8 @@ export function VectorCollectionPage({
           onLoadMore={() => void pages.loadMore()}
           canDelete={writable}
           onDelete={deleteVectors}
-          onMoreLikeThis={moreLikeThis}
           exportName={name}
+          metadataHint={metadataHint}
         />
       </>
     );
@@ -308,11 +404,10 @@ export function VectorCollectionPage({
     ) : (
       <VectorSearchPanel
         api={api}
-        collection={collection ?? { name, dimension: null, text_search: false }}
+        collection={collection ?? { name, text_search: false, keyword_search: false }}
         draft={draft}
         onDraftChange={setDraft}
-        runToken={runToken}
-        onMoreLikeThis={moreLikeThis}
+        metadataHint={metadataHint}
       />
     );
   } else {
@@ -326,7 +421,22 @@ export function VectorCollectionPage({
           <dt>Placement</dt>
           <dd>{placement ?? '—'}</dd>
           <dt>Embedding model</dt>
-          <dd data-embedding-model="">{collection?.embedding_model || 'None recorded: search by vector or by id'}</dd>
+          <dd data-embedding-model="">
+            <div>{collection?.embedding_model || 'None'}</div>
+            <div className="text-xs text-muted-foreground" data-model-source={collection?.model_source ?? 'none'}>
+              {modelSourceLabel(collection?.model_source)}
+            </div>
+            {writable && collection ? (
+              <CollectionModelForm
+                api={api}
+                collection={collection}
+                onChanged={(after) => {
+                  setCollection(after);
+                  onModelChanged?.(after);
+                }}
+              />
+            ) : null}
+          </dd>
           <dt>Distance</dt>
           <dd>{collection?.distance ?? '—'}</dd>
           <dt>Dimension</dt>
@@ -364,10 +474,10 @@ export function VectorCollectionPage({
         <KpiCard label="Dimension" value={formatCount(collection?.dimension)} icon={Ruler} />
         <KpiCard label="Distance" value={collection?.distance ?? '—'} icon={Sigma} />
         <KpiCard
-          label="Payload fields"
-          value={fields ? formatCount(fieldCount(fields)) : '—'}
+          label={`${METADATA_LABEL} fields`}
+          value={fields ? formatCount(fields.length) : '—'}
           icon={Braces}
-          hint={fields ? 'Payload and metadata keys of the first page' : undefined}
+          hint={fields ? `${METADATA_LABEL} keys of the first page${metadataHint ? ` (${metadataHint})` : ''}` : undefined}
         />
       </div>
       <Tabs items={items} value={tab} onChange={openTab} label="Collection views" />

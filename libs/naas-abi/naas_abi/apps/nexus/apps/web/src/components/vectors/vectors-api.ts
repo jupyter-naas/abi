@@ -10,6 +10,7 @@
 import { authFetch } from '@/stores/auth';
 import type { Fetch } from '@/app/settings/system/data/data-api';
 import type {
+  EmbeddingModelOption,
   NewVectorCollection,
   VectorCollection,
   VectorPage,
@@ -42,6 +43,10 @@ export interface VectorsApi {
   deleteVectors(name: string, ids: string[]): Promise<VectorCollection>;
   /** Drops the collection and every vector in it. */
   drop(name: string): Promise<void>;
+  /** The model registry's embedding models, the default one first. */
+  embeddingModels(signal?: AbortSignal): Promise<EmbeddingModelOption[]>;
+  /** Sets the collection's embedding model, or forgets it (null); answers the collection. */
+  setModel(name: string, model: string | null): Promise<VectorCollection>;
 }
 
 export class VectorsApiError extends Error {
@@ -68,11 +73,19 @@ export async function readVectorsError(response: Response): Promise<string> {
 
 const seg = (value: string) => encodeURIComponent(value);
 
-/** The search body: the query's one field and `k`. */
-function searchBody(query: VectorSearchQuery): Record<string, unknown> {
+/** The search body: the query's one field, `k`, and the options of its mode. */
+export function searchBody(query: VectorSearchQuery): Record<string, unknown> {
   if (query.mode === 'vector') return { vector: query.vector, k: query.k };
   if (query.mode === 'id') return { id: query.id, k: query.k };
-  return { text: query.text, k: query.k };
+  if (query.mode === 'keyword') {
+    const body: Record<string, unknown> = { keyword: query.keyword, k: query.k };
+    if (query.fields?.length) body.fields = query.fields;
+    if (query.filters && Object.keys(query.filters).length > 0) body.filters = query.filters;
+    return body;
+  }
+  const body: Record<string, unknown> = { text: query.text, k: query.k };
+  if (typeof query.minScore === 'number') body.min_score = query.minScore;
+  return body;
 }
 
 /**
@@ -85,13 +98,19 @@ function createVectorsApi(
   listPath: string,
   params: Record<string, string>,
   fetcher: Fetch,
+  modelsUrl: string,
 ): VectorsApi {
-  const url = (path: string, extra: Record<string, string> = {}) => {
+  const url = (path: string, extra: Record<string, string> = {}, root: string = base) => {
     const query = new URLSearchParams({ ...params, ...extra }).toString();
-    return `${base}${path}${query ? `?${query}` : ''}`;
+    return `${root}${path}${query ? `?${query}` : ''}`;
   };
-  const call = async (path: string, init: RequestInit = {}, extra: Record<string, string> = {}): Promise<Response> => {
-    const response = await fetcher(url(path, extra), init);
+  const call = async (
+    path: string,
+    init: RequestInit = {},
+    extra: Record<string, string> = {},
+    root: string = base,
+  ): Promise<Response> => {
+    const response = await fetcher(url(path, extra, root), init);
     if (!response.ok) throw new VectorsApiError(await readVectorsError(response), response.status);
     return response;
   };
@@ -121,12 +140,25 @@ function createVectorsApi(
     drop: async (name) => {
       await call(`/${seg(name)}`, { method: 'DELETE' });
     },
+    embeddingModels: async (signal) =>
+      ((await (await call('', { signal }, {}, modelsUrl)).json()) as { models?: EmbeddingModelOption[] }).models ?? [],
+    setModel: async (name, model) =>
+      (await (
+        await call(`/${seg(name)}/model`, { method: 'PUT', ...json({ embedding_model: model }) })
+      ).json()) as VectorCollection,
   };
 }
 
 /** The collections of a workspace, over `/api/vectors` (every call names the workspace). */
 export function createWorkspaceVectorsApi(workspaceId: string, fetcher: Fetch = authFetch): VectorsApi {
-  return createVectorsApi('workspace', '/api/vectors', '/', { workspace_id: workspaceId }, fetcher);
+  return createVectorsApi(
+    'workspace',
+    '/api/vectors',
+    '/',
+    { workspace_id: workspaceId },
+    fetcher,
+    '/api/vectors/registry/embedding-models',
+  );
 }
 
 /** The platform's routes: every collection, the platform admin's alone. */
@@ -139,5 +171,5 @@ export const PLATFORM_VECTORS_BASE = '/api/vectors/admin/collections';
  * in (`workspace_name`); one created here is placed in none (the platform's).
  */
 export function createPlatformVectorsApi(fetcher: Fetch = authFetch): VectorsApi {
-  return createVectorsApi('platform', PLATFORM_VECTORS_BASE, '', {}, fetcher);
+  return createVectorsApi('platform', PLATFORM_VECTORS_BASE, '', {}, fetcher, '/api/vectors/admin/embedding-models');
 }

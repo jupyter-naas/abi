@@ -26,7 +26,7 @@ import { parseVectorsRoute, vectorsCollectionPath } from './lib/vectors-route';
 import { canWriteVectors } from './lib/vectors-access';
 
 const COLLECTIONS: VectorCollection[] = [
-  { name: 'notes', dimension: 3, distance: 'cosine', vectors: 1200, workspace_id: 'ws-1' },
+  { name: 'notes', dimension: 3, distance: 'cosine', vectors: 1200, workspace_id: 'ws-1', embedding_model: 'acme-embed' },
   { name: 'chat_c1', dimension: 3, distance: 'dot', vectors: 4, workspace_id: 'ws-1' },
   { name: 'docs', dimension: 1536, distance: 'cosine', vectors: 9, workspace_id: null },
 ];
@@ -128,12 +128,21 @@ describe('Vectors in the sidebar', () => {
     expect(document.body.textContent).not.toContain('Vectors');
   });
 
-  it('lists the collections A to Z, searches them, and opens one', async () => {
+  it('lists the collections by model, No model last, each A to Z; searches them, and opens one', async () => {
     setWorkspace('member');
     nav.path = '/workspace/ws-1/vectors/notes';
     mounted = await mount(VectorsCollectionList, {});
     const rows = () => [...mounted!.host.querySelectorAll('[data-collection-row]')].map((r) => r.getAttribute('data-collection-row'));
-    expect(rows()).toEqual(['chat_c1', 'docs', 'notes']);
+    const groups = () =>
+      [...mounted!.host.querySelectorAll('[data-model-group]')].map((g) => [
+        g.querySelector('.vectors-section-label')?.textContent,
+        [...g.querySelectorAll('[data-collection-row]')].map((r) => r.getAttribute('data-collection-row')),
+      ]);
+    expect(groups()).toEqual([
+      ['acme-embed', ['notes']],
+      ['No model', ['chat_c1', 'docs']],
+    ]);
+    expect(rows()).toEqual(['notes', 'chat_c1', 'docs']);
     expect(mounted.host.querySelector('[data-collection-row="notes"]')?.getAttribute('aria-current')).toBe('page');
     expect(mounted.host.querySelector('[data-collection-row="notes"]')?.textContent).toContain('1,200');
     await mounted.type(mounted.host.querySelector('input[aria-label="Search collections"]'), 'dot');

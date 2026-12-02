@@ -1,15 +1,16 @@
 'use client';
 
 /**
- * Vectors in the sidebar: All collections (the page), a search, then the collections A to Z with
- * their number of vectors. A row opens its collection.
+ * Vectors in the sidebar: All collections (the page), a search, then the collections grouped by
+ * embedding model (the models A to Z, "No model" last), each group A to Z with their number of
+ * vectors. A row opens its collection.
  */
 import React, { useEffect, useMemo } from 'react';
 import { Boxes, LayoutGrid, Search } from 'lucide-react';
 import { usePathname, useRouter } from 'next/navigation';
 import { cn } from '@/lib/utils';
 import { useIsMobile } from '@/hooks/use-is-mobile';
-import { filterCollections, formatCount } from '@/components/vectors/vectors-model';
+import { filterCollections, formatCount, groupByModel } from '@/components/vectors/vectors-model';
 import { useVectorsStore } from '@/stores/vectors';
 import { useWorkspaceStore } from '@/stores/workspace';
 import { CollapsibleSection } from '@/components/shell/sidebar/collapsible-section';
@@ -35,8 +36,8 @@ export function VectorsCollectionList({ dense }: { dense?: boolean }) {
   }, [workspaceId, fetchCollections]);
 
   const mine = useMemo(() => (listedFor === workspaceId ? collections : []), [listedFor, workspaceId, collections]);
-  const sorted = useMemo(() => [...mine].sort((a, b) => a.name.localeCompare(b.name)), [mine]);
-  const shown = filterCollections(sorted, query);
+  const shown = useMemo(() => filterCollections(mine, query), [mine, query]);
+  const groups = useMemo(() => groupByModel(shown), [shown]);
 
   let body: React.ReactNode;
   if (loading && mine.length === 0) body = <p className="vectors-section-empty">Loading collections…</p>;
@@ -46,7 +47,12 @@ export function VectorsCollectionList({ dense }: { dense?: boolean }) {
   else
     body = (
       <div className="vectors-section-list">
-        {shown.map((collection) => {
+        {groups.map((group) => (
+          <div key={group.label} className="vectors-section-group" data-model-group={group.label}>
+            <p className="vectors-section-label" title={group.label}>
+              {group.label}
+            </p>
+            {group.collections.map((collection) => {
           const current = active === collection.name;
           return (
             <button
@@ -68,7 +74,9 @@ export function VectorsCollectionList({ dense }: { dense?: boolean }) {
               </span>
             </button>
           );
-        })}
+            })}
+          </div>
+        ))}
       </div>
     );
 

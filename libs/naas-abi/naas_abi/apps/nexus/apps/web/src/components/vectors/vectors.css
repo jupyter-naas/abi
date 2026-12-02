@@ -41,10 +41,17 @@
   background-color: color-mix(in srgb, var(--workspace-accent, var(--color-primary)) 10%, transparent);
 }
 
+/* The figures, left-aligned: cards of a fixed width from the start, not stretched across. */
 .vector-collection-stats {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-start;
   gap: var(--space-3);
+}
+
+.vector-collection-stats > * {
+  flex: 0 0 180px;
+  text-align: left;
 }
 
 .vector-collection-panel {
@@ -100,6 +107,54 @@
 
 .vector-search-k {
   width: 96px;
+}
+
+.vector-search-options {
+  display: grid;
+  gap: var(--space-3);
+  font-size: var(--font-size-sm);
+}
+
+.vector-search-options > summary {
+  cursor: pointer;
+  color: var(--muted-foreground-hex);
+  font-size: 12px;
+}
+
+/* A search hit: its readable title, its fields as indented JSON (scrolls inside the cell past
+   its height), and its long text, opened under the row. */
+.vector-hit-title {
+  font-weight: var(--font-weight-medium, 500);
+  overflow-wrap: anywhere;
+}
+
+.vector-hit-json {
+  margin: 0;
+  max-height: 180px;
+  max-width: 640px;
+  overflow: auto;
+  padding: 6px 8px;
+  background: color-mix(in srgb, var(--muted-foreground-hex) 6%, transparent);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+  line-height: 16px;
+  white-space: pre;
+}
+
+.vector-hit-text {
+  max-height: 320px;
+  overflow: auto;
+  font-size: 12px;
+  line-height: 18px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.vector-model-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
 }
 
 .vector-info {

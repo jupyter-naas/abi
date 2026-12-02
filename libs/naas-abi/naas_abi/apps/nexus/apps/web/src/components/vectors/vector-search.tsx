@@ -1,16 +1,18 @@
 'use client';
 
 /**
- * The Search tab: the `k` vectors nearest to a query, with their scores. Three modes: a vector
- * (pasted as JSON, of the collection's dimension), a stored vector's id ("more like this", also
- * offered from a row of the Vectors tab) and a text, embedded with the model the collection
- * records: without one, Text is disabled and the tab says so.
+ * The Search tab: one text, searched two ways. Semantic (the default) embeds it with the
+ * collection's model and ranks the nearest vectors by the collection's distance, keeping those
+ * at or above an optional minimum score; Keyword finds the vectors whose text fields hold every
+ * word, narrowed by exact filters (unranked), and is hidden when the store cannot.
  *
- * The page holds the form (`draft`) so a row's "More like this" fills it; `runToken` asks the
- * panel to run the query the draft holds (bumped by that row).
+ * The results are a settings table (the Table tab's): the rank, the score, a readable title
+ * (`full_name`, `name`, `title`, `label`, else the id) and the point's metadata as indented
+ * JSON (a legacy nested payload's keys merged in), without the `embedding_*` keys and the long
+ * `text`, which "Show text" opens under the row.
  */
-import { useEffect, useId, useRef, useState } from 'react';
-import { ScanSearch, Search } from 'lucide-react';
+import { Fragment, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { ChevronDown, ChevronRight, Search } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { EmptyState } from '@/components/ui/empty-state';
 import { Field } from '@/components/ui/field';
@@ -18,62 +20,148 @@ import { Input, Textarea } from '@/components/ui/input';
 import { Notice } from '@/components/ui/notice';
 import { Spinner } from '@/components/ui/spinner';
 import { Tabs, type TabItem } from '@/components/ui/tabs';
+import {
+  SettingsTableHead,
+  SettingsTableNoMatch,
+  useSettingsTable,
+  type SettingsColumn,
+} from '@/components/settings/users-table/settings-table';
+import { TablePager } from '@/components/settings/users-table/table-pager';
 import type { VectorsApi } from './vectors-api';
-import { cellText, formatScore, searchQuery, TEXT_SEARCH_UNAVAILABLE, type SearchDraft } from './vectors-model';
-import type { VectorCollection, VectorSearchMode, VectorSearchResult } from './vectors-types';
+import {
+  formatScore,
+  METADATA_LABEL,
+  shownMetadataJson,
+  hitText,
+  hitTitle,
+  searchQuery,
+  TEXT_SEARCH_UNAVAILABLE,
+  type SearchDraft,
+  type TextSearchMode,
+} from './vectors-model';
+import type { VectorCollection, VectorHit, VectorSearchResult } from './vectors-types';
+import '@/app/organizations/[orgId]/settings/users/users.css';
 
-export function SearchResults({
-  result,
-  onMoreLikeThis,
-}: {
-  result: VectorSearchResult;
-  onMoreLikeThis?: (id: string) => void;
-}) {
+type HitColumn = 'rank' | 'score' | 'title' | 'metadata';
+
+interface HitRow {
+  rank: number;
+  hit: VectorHit;
+  title: string;
+  metadata: string;
+  text: string;
+}
+
+/** The results' columns; a keyword search is unranked: no score. `hint`: next to Metadata. */
+export function hitColumns(ranked: boolean, hint?: string | null): SettingsColumn<HitColumn>[] {
+  return [
+    { id: 'rank', label: '#', className: 'w-14' },
+    ...(ranked ? [{ id: 'score' as const, label: 'Score', className: 'w-24' }] : []),
+    { id: 'title', label: 'Title' },
+    { id: 'metadata', label: hint ? `${METADATA_LABEL} (${hint})` : METADATA_LABEL, sortable: false },
+  ];
+}
+
+export function SearchResults({ result, metadataHint }: { result: VectorSearchResult; metadataHint?: string | null }) {
+  const ranked = result.mode !== 'keyword';
+  const columns = useMemo(() => hitColumns(ranked, metadataHint), [ranked, metadataHint]);
+  const rows = useMemo<HitRow[]>(
+    () =>
+      result.hits.map((hit, index) => ({
+        rank: index + 1,
+        hit,
+        title: hitTitle(hit),
+        metadata: shownMetadataJson(hit),
+        text: hitText(hit),
+      })),
+    [result],
+  );
+  const table = useSettingsTable({
+    rows,
+    columns,
+    cellValues: (row: HitRow, column: HitColumn) => {
+      if (column === 'rank') return [String(row.rank)];
+      if (column === 'score') return [formatScore(row.hit.score)];
+      if (column === 'title') return [row.title];
+      return [];
+    },
+    searchTexts: (row: HitRow) => [row.title, row.metadata],
+    sortValue: (row: HitRow, column: HitColumn) =>
+      column === 'rank' ? row.rank : column === 'score' ? row.hit.score : column === 'title' ? row.title : '',
+    initialSort: 'rank',
+  });
+  const [opened, setOpened] = useState<ReadonlySet<string>>(new Set());
+  const toggle = (id: string) =>
+    setOpened((current) => {
+      const next = new Set(current);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+
   if (result.hits.length === 0)
-    return <EmptyState framed icon={<Search size={20} />} title="No match" description="The collection holds no vector near this query." />;
+    return <EmptyState framed icon={<Search size={20} />} title="No match" description="No vector of the collection matches this query." />;
   return (
-    <div className="org-settings-users-table-wrap">
-      <table className="org-settings-users-table" aria-label="Search results">
-        <thead>
-          <tr>
-            <th className="w-14">#</th>
-            <th>ID</th>
-            <th>Score</th>
-            <th>Payload</th>
-            <th>Metadata</th>
-            {onMoreLikeThis ? <th aria-label="Actions" /> : null}
-          </tr>
-        </thead>
-        <tbody>
-          {result.hits.map((hit, index) => (
-            <tr key={hit.id} data-hit={hit.id}>
-              <td className="text-muted-foreground tabular-nums">{index + 1}</td>
-              <td className="vector-id">{hit.id}</td>
-              <td className="tabular-nums" data-score="">
-                {formatScore(hit.score)}
-              </td>
-              <td>
-                <span className="vector-cell" title={cellText(hit.payload)}>
-                  {hit.payload && Object.keys(hit.payload).length > 0 ? cellText(hit.payload) : '—'}
-                </span>
-              </td>
-              <td>
-                <span className="vector-cell" title={cellText(hit.metadata)}>
-                  {hit.metadata && Object.keys(hit.metadata).length > 0 ? cellText(hit.metadata) : '—'}
-                </span>
-              </td>
-              {onMoreLikeThis ? (
-                <td className="text-right">
-                  <Button size="sm" variant="ghost" onClick={() => onMoreLikeThis(hit.id)} data-action="more-like-this">
-                    <ScanSearch size={14} aria-hidden="true" />
-                    More like this
-                  </Button>
-                </td>
-              ) : null}
-            </tr>
-          ))}
-        </tbody>
-      </table>
+    <div className="space-y-3" data-search-results="">
+      <div className="org-settings-users-table-wrap">
+        <table className="org-settings-users-table" aria-label="Search results">
+          <SettingsTableHead table={table} />
+          <tbody>
+            {table.shown.length === 0 && <SettingsTableNoMatch colSpan={columns.length} noun="results" />}
+            {table.paged.pageRows.map((row) => {
+              const open = opened.has(row.hit.id);
+              return (
+                <Fragment key={row.hit.id}>
+                  <tr data-hit={row.hit.id}>
+                    <td className="text-muted-foreground tabular-nums align-top">{row.rank}</td>
+                    {ranked ? (
+                      <td className="tabular-nums align-top" data-score="">
+                        {formatScore(row.hit.score)}
+                      </td>
+                    ) : null}
+                    <td className="align-top">
+                      <div className="vector-hit-title" data-hit-title="">
+                        {row.title}
+                      </div>
+                      {row.title !== row.hit.id ? <div className="vector-id text-muted-foreground">{row.hit.id}</div> : null}
+                      {row.text ? (
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          className="mt-1 -ml-2"
+                          onClick={() => toggle(row.hit.id)}
+                          aria-expanded={open}
+                          data-action="show-text"
+                        >
+                          {open ? <ChevronDown size={14} aria-hidden="true" /> : <ChevronRight size={14} aria-hidden="true" />}
+                          {open ? 'Hide text' : 'Show text'}
+                        </Button>
+                      ) : null}
+                    </td>
+                    <td className="align-top">
+                      {row.metadata ? (
+                        <pre className="vector-hit-json" data-hit-metadata="">
+                          {row.metadata}
+                        </pre>
+                      ) : (
+                        <span className="vector-cell vector-cell--empty">—</span>
+                      )}
+                    </td>
+                  </tr>
+                  {open ? (
+                    <tr data-hit-text={row.hit.id}>
+                      <td colSpan={columns.length}>
+                        <div className="vector-hit-text">{row.text}</div>
+                      </td>
+                    </tr>
+                  ) : null}
+                </Fragment>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+      <TablePager total={table.shown.length} paged={table.paged} />
     </div>
   );
 }
@@ -83,29 +171,33 @@ export function VectorSearchPanel({
   collection,
   draft,
   onDraftChange,
-  runToken = 0,
-  onMoreLikeThis,
+  metadataHint,
 }: {
   api: VectorsApi;
-  /** Its dimension (a pasted vector's length) and `text_search` (Text enabled). */
-  collection: Pick<VectorCollection, 'name' | 'dimension' | 'text_search'>;
+  /** `text_search`: Semantic possible; `keyword_search`: Keyword offered. */
+  collection: Pick<VectorCollection, 'name' | 'text_search' | 'keyword_search'>;
+  /** The form, kept by the page across tabs. */
   draft: SearchDraft;
   onDraftChange: (draft: SearchDraft) => void;
-  /** Bumped to run the draft's query at once (a row's "More like this"). */
-  runToken?: number;
-  /** A result's "More like this": the page fills the draft with its id and bumps `runToken`. */
-  onMoreLikeThis?: (id: string) => void;
+  /** Next to the Metadata label (Platform Settings, the store's own word). */
+  metadataHint?: string | null;
 }) {
   const inputId = useId();
   const kId = useId();
+  const minId = useId();
+  const fieldsId = useId();
+  const filtersId = useId();
   const textSearch = !!collection.text_search;
+  const keywordSearch = !!collection.keyword_search;
+  // Keyword chosen, then unavailable: back to Semantic.
+  const mode: TextSearchMode = draft.mode === 'keyword' && !keywordSearch ? 'semantic' : draft.mode;
   const [result, setResult] = useState<VectorSearchResult | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [running, setRunning] = useState(false);
   const controller = useRef<AbortController | null>(null);
 
-  const run = async (from: SearchDraft = draft) => {
-    const built = searchQuery(from, { dimension: collection.dimension, textSearch });
+  const run = async () => {
+    const built = searchQuery({ ...draft, mode }, { textSearch, keywordSearch });
     if ('error' in built) {
       setProblem(built.error);
       return;
@@ -128,21 +220,11 @@ export function VectorSearchPanel({
     }
   };
 
-  // A row's "More like this": the draft holds its id, run it once.
-  const lastToken = useRef(0);
-  useEffect(() => {
-    if (runToken === 0 || runToken === lastToken.current) return;
-    lastToken.current = runToken;
-    void run(draft);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [runToken]);
-
   useEffect(() => () => controller.current?.abort(), []);
 
-  const modes: TabItem<VectorSearchMode>[] = [
-    { id: 'vector', label: 'Vector' },
-    { id: 'id', label: 'More like this' },
-    { id: 'text', label: 'Text', disabled: !textSearch },
+  const modes: TabItem<TextSearchMode>[] = [
+    { id: 'semantic', label: 'Semantic' },
+    ...(keywordSearch ? [{ id: 'keyword' as const, label: 'Keyword' }] : []),
   ];
   const set = (patch: Partial<SearchDraft>) => {
     setProblem(null);
@@ -150,7 +232,7 @@ export function VectorSearchPanel({
   };
 
   return (
-    <div className="vector-collection-panel" data-search-mode={draft.mode}>
+    <div className="vector-collection-panel" data-search-mode={mode}>
       <form
         className="vector-search-form"
         onSubmit={(event) => {
@@ -158,50 +240,70 @@ export function VectorSearchPanel({
           void run();
         }}
       >
-        <Tabs items={modes} value={draft.mode} onChange={(mode) => set({ mode })} variant="segmented" label="Search by" className="w-fit" />
-        {!textSearch ? (
+        {modes.length > 1 ? (
+          <Tabs
+            items={modes}
+            value={mode}
+            onChange={(next) => {
+              setResult(null);
+              set({ mode: next });
+            }}
+            variant="segmented"
+            label="Search mode"
+            className="w-fit"
+          />
+        ) : null}
+        <Field
+          label={mode === 'keyword' ? 'Keywords' : 'Text'}
+          htmlFor={inputId}
+          hint={
+            mode === 'keyword'
+              ? 'Every word, in any case, in the text fields.'
+              : "Embedded with the collection's model, then ranked by its distance."
+          }
+        >
+          <Input
+            id={inputId}
+            value={draft.text}
+            onChange={(event) => set({ text: event.target.value })}
+            placeholder={mode === 'keyword' ? 'python acme' : 'Someone who led data projects'}
+            data-field="text"
+          />
+        </Field>
+        {mode === 'semantic' && !textSearch ? (
           <p className="text-xs text-muted-foreground" data-text-search="off">
             {TEXT_SEARCH_UNAVAILABLE}
           </p>
         ) : null}
-        {draft.mode === 'vector' ? (
-          <Field
-            label="Vector"
-            htmlFor={inputId}
-            hint={
-              collection.dimension !== null
-                ? `A JSON array of ${collection.dimension} numbers.`
-                : 'A JSON array of numbers.'
-            }
-          >
-            <Textarea
-              id={inputId}
-              value={draft.vector}
-              onChange={(event) => set({ vector: event.target.value })}
-              placeholder="[0.12, -0.04, …]"
-              spellCheck={false}
-              data-field="vector"
-            />
-          </Field>
-        ) : draft.mode === 'id' ? (
-          <Field label="Vector ID" htmlFor={inputId} hint="The vectors nearest to this stored one (itself left out).">
-            <Input
-              id={inputId}
-              value={draft.id}
-              onChange={(event) => set({ id: event.target.value })}
-              spellCheck={false}
-              data-field="id"
-            />
-          </Field>
-        ) : (
-          <Field
-            label="Text"
-            htmlFor={inputId}
-            hint="Embedded with the collection's model, then searched as a vector."
-          >
-            <Input id={inputId} value={draft.text} onChange={(event) => set({ text: event.target.value })} data-field="text" />
-          </Field>
-        )}
+        {mode === 'keyword' ? (
+          <details className="vector-search-options" data-keyword-options="">
+            <summary>Metadata fields and filters</summary>
+            <Field
+              label="Text fields"
+              htmlFor={fieldsId}
+              hint="Metadata keys, comma separated; text when empty."
+            >
+              <Input
+                id={fieldsId}
+                value={draft.fields}
+                onChange={(event) => set({ fields: event.target.value })}
+                placeholder="text, headline"
+                spellCheck={false}
+                data-field="fields"
+              />
+            </Field>
+            <Field label="Exact filters" htmlFor={filtersId} hint="One a line: metadata key = value.">
+              <Textarea
+                id={filtersId}
+                value={draft.filters}
+                onChange={(event) => set({ filters: event.target.value })}
+                placeholder="sites = Paris"
+                spellCheck={false}
+                data-field="filters"
+              />
+            </Field>
+          </details>
+        ) : null}
         <div className="flex items-end gap-3">
           <Field label="Top k" htmlFor={kId}>
             <Input
@@ -213,6 +315,19 @@ export function VectorSearchPanel({
               data-field="k"
             />
           </Field>
+          {mode === 'semantic' ? (
+            <Field label="Min score" htmlFor={minId}>
+              <Input
+                id={minId}
+                inputMode="decimal"
+                className="vector-search-k"
+                value={draft.minScore}
+                onChange={(event) => set({ minScore: event.target.value })}
+                placeholder="0.5"
+                data-field="min-score"
+              />
+            </Field>
+          ) : null}
           <Button type="submit" disabled={running} data-action="search">
             {running ? <Spinner size={14} /> : <Search size={14} aria-hidden="true" />}
             Search
@@ -220,7 +335,7 @@ export function VectorSearchPanel({
         </div>
         {problem ? <Notice tone="error">{problem}</Notice> : null}
       </form>
-      {result ? <SearchResults result={result} onMoreLikeThis={onMoreLikeThis} /> : null}
+      {result ? <SearchResults result={result} metadataHint={metadataHint} /> : null}
     </div>
   );
 }

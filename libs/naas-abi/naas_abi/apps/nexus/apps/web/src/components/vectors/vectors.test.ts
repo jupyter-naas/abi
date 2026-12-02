@@ -3,22 +3,41 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { mount, type Mounted } from '@/lib/testing/mount';
 import { sanitizeViews } from '@/components/database-view/use-database-views';
 import { VectorsApiError, createPlatformVectorsApi, createWorkspaceVectorsApi, type VectorsApi } from './vectors-api';
-import { COLLECTION_VIEWS, collectionGroups, collectionRecords, workspacePlacement } from './collections-database';
+import {
+  COLLECTION_VIEWS,
+  DIMENSION_FILTER_ID,
+  MODEL_FILTER_ID,
+  NO_MODEL_CHOICE,
+  collectionGroups,
+  collectionRecords,
+  quickChoice,
+  quickOptions,
+  withQuickFilter,
+  workspacePlacement,
+} from './collections-database';
 import { VectorsDashboard, type VectorsDashboardProps } from './vectors-dashboard';
 import { NewCollectionDialog } from './new-collection-dialog';
 import {
   createErrorField,
-  documentFields,
-  fieldCount,
+  EMPTY_SEARCH,
   filterCollections,
+  formatScore,
+  groupByModel,
+  hitText,
+  hitTitle,
+  metadataKeys,
+  modelOptionLabel,
+  modelsForDimension,
   newCollectionProblems,
-  parseVector,
+  parseFilters,
   placementLabel,
   platformPlacementLabel,
+  pointMetadata,
   searchQuery,
+  shownMetadata,
   type SearchDraft,
 } from './vectors-model';
-import type { VectorCollection } from './vectors-types';
+import type { EmbeddingModelOption, VectorCollection } from './vectors-types';
 
 const collection = (name: string, extra: Partial<VectorCollection> = {}): VectorCollection => ({
   name,
@@ -30,9 +49,15 @@ const collection = (name: string, extra: Partial<VectorCollection> = {}): Vector
 });
 
 const COLLECTIONS = [
-  collection('chat_c1', { vectors: 120, workspace_id: 'ws-1' }),
+  collection('chat_c1', { vectors: 120, workspace_id: 'ws-1', embedding_model: 'acme-embed', model_source: 'vectors' }),
   collection('docs', { vectors: 9, dimension: 1536, distance: 'dot' }),
-  collection('notes', { vectors: 1500, workspace_id: 'ws-1' }),
+  collection('notes', { vectors: 1500, workspace_id: 'ws-1', embedding_model: 'acme-embed', model_source: 'setting' }),
+];
+
+const MODELS: EmbeddingModelOption[] = [
+  { id: 'acme-embed', name: 'Acme embed', provider: 'acme', dimension: 384, default: true },
+  { id: 'acme-large', name: 'Acme large', provider: 'acme', dimension: 1536, default: false },
+  { id: 'acme-any', name: 'Acme any', provider: 'demo', dimension: null, default: false },
 ];
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
@@ -65,6 +90,41 @@ describe('the workspace vectors API', () => {
     await api.deleteVectors('notes', ['a', 'b']);
     expect(fetcher.mock.calls[2][0]).toBe('/api/vectors/notes/vectors?workspace_id=ws-1');
     expect(fetcher.mock.calls[2][1]).toMatchObject({ method: 'DELETE', body: JSON.stringify({ ids: ['a', 'b'] }) });
+  });
+
+  it('lists the registry\'s embedding models, sets a model, and sends keyword and min score options', async () => {
+    const fetcher = vi.fn(async (_url: string, _init?: RequestInit) => json({ models: MODELS }));
+    const api = createWorkspaceVectorsApi('ws-1', fetcher);
+    expect(await api.embeddingModels()).toEqual(MODELS);
+    expect(fetcher.mock.calls[0][0]).toBe('/api/vectors/registry/embedding-models?workspace_id=ws-1');
+
+    fetcher.mockResolvedValueOnce(json(collection('notes', { embedding_model: 'acme-embed' })));
+    await api.setModel('notes', 'acme-embed');
+    expect(fetcher.mock.calls[1][0]).toBe('/api/vectors/notes/model?workspace_id=ws-1');
+    expect(fetcher.mock.calls[1][1]).toMatchObject({ method: 'PUT', body: JSON.stringify({ embedding_model: 'acme-embed' }) });
+    fetcher.mockResolvedValueOnce(json(collection('notes')));
+    await api.setModel('notes', null);
+    expect(fetcher.mock.calls[2][1]?.body).toBe(JSON.stringify({ embedding_model: null }));
+
+    for (const query of [
+      { mode: 'text' as const, text: 'lead', k: 5, minScore: 0.4 },
+      { mode: 'keyword' as const, keyword: 'python', k: 5, fields: ['text', 'headline'], filters: { sites: 'Paris' } },
+      { mode: 'keyword' as const, keyword: 'python', k: 5, fields: [], filters: {} },
+    ]) {
+      fetcher.mockResolvedValueOnce(json({ mode: query.mode, hits: [] }));
+      await api.search('notes', query);
+    }
+    expect(fetcher.mock.calls.slice(3).map(([, init]) => init?.body)).toEqual([
+      JSON.stringify({ text: 'lead', k: 5, min_score: 0.4 }),
+      JSON.stringify({ keyword: 'python', k: 5, fields: ['text', 'headline'], filters: { sites: 'Paris' } }),
+      JSON.stringify({ keyword: 'python', k: 5 }),
+    ]);
+
+    fetcher.mockResolvedValueOnce(json(collection('people'), 201));
+    await api.create({ name: 'people', distance: 'cosine', embedding_model: 'acme-embed', dimension: 384 });
+    expect(fetcher.mock.calls.at(-1)?.[1]?.body).toBe(
+      JSON.stringify({ name: 'people', distance: 'cosine', embedding_model: 'acme-embed', dimension: 384 }),
+    );
   });
 
   it('turns a refusal into an error with its reason and status', async () => {
@@ -101,6 +161,10 @@ describe('the platform vectors API', () => {
     await api.deleteVectors('notes', ['a']);
     fetcher.mockResolvedValueOnce(new Response(null, { status: 204 }));
     await api.drop('my notes');
+    fetcher.mockResolvedValueOnce(json({ models: MODELS }));
+    await api.embeddingModels();
+    fetcher.mockResolvedValueOnce(json(collection('notes')));
+    await api.setModel('notes', 'acme-embed');
 
     const calls = fetcher.mock.calls.map(([url, init]) => [init?.method ?? 'GET', url]);
     expect(calls).toEqual([
@@ -113,6 +177,8 @@ describe('the platform vectors API', () => {
       ['POST', '/api/vectors/admin/collections'],
       ['DELETE', '/api/vectors/admin/collections/notes/vectors'],
       ['DELETE', '/api/vectors/admin/collections/my%20notes'],
+      ['GET', '/api/vectors/admin/embedding-models'],
+      ['PUT', '/api/vectors/admin/collections/notes/model'],
     ]);
     expect(calls.every(([, url]) => !url.includes('workspace_id'))).toBe(true);
     expect(fetcher.mock.calls.slice(3, 6).map(([, init]) => init?.body)).toEqual([
@@ -146,38 +212,84 @@ describe('the vectors model', () => {
     expect(platformPlacementLabel(collection('a'))).toBe('Platform');
   });
 
-  it('unions the payload and metadata keys of the vectors', () => {
-    const fields = documentFields([
-      { payload: { title: 'a', page: 1 }, metadata: { embedding_model: 'm' } },
-      { payload: null, metadata: { source: 'x', embedding_model: 'm' } },
-      { payload: { title: 'b', source: 'y' }, metadata: {} },
-    ]);
-    expect(fields).toEqual({ payload: ['page', 'source', 'title'], metadata: ['embedding_model', 'source'] });
-    expect(fieldCount(fields)).toBe(4);
+  it('reads a point\'s metadata, a legacy nested payload\'s keys merged in, the metadata winning', () => {
+    const point = { metadata: { title: 'Root', embedding_model: 'm' }, payload: { title: 'Nested', page: 1 } };
+    expect(pointMetadata(point)).toEqual({ title: 'Root', page: 1, embedding_model: 'm' });
+    expect(pointMetadata({ metadata: null, payload: null })).toEqual({});
+    expect(
+      metadataKeys([
+        { payload: { title: 'a', page: 1 }, metadata: { embedding_model: 'm' } },
+        { payload: null, metadata: { source: 'x', embedding_model: 'm' } },
+        { payload: { title: 'b', source: 'y' }, metadata: {} },
+      ]),
+    ).toEqual(['embedding_model', 'page', 'source', 'title']);
   });
 
-  it('searches collections by name or distance', () => {
+  it('titles a hit by full_name, name, title or label, else its id; shows its metadata without embedding_* and text', () => {
+    const hit = (metadata: Record<string, unknown>, payload: Record<string, unknown> | null = null) => ({
+      id: 'p-1',
+      metadata,
+      payload,
+    });
+    expect(hitTitle(hit({ full_name: 'Ada Example', name: 'ada', title: 'Lead' }))).toBe('Ada Example');
+    expect(hitTitle(hit({ name: 'Acme' }))).toBe('Acme');
+    expect(hitTitle(hit({}, { title: 'From the payload' }))).toBe('From the payload');
+    expect(hitTitle(hit({ label: '  ' }))).toBe('p-1');
+    expect(hitText(hit({ text: 'A long CV' }))).toBe('A long CV');
+    expect(hitText(hit({}, { text: 'A chunk' }))).toBe('A chunk');
+    expect(hitText(hit({}))).toBe('');
+    expect(
+      shownMetadata(hit({ full_name: 'Ada', text: 'long', embedding_model: 'm', embedding_dimension: 3, skills: ['x'] }, { page: 2 })),
+    ).toEqual({ page: 2, full_name: 'Ada', skills: ['x'] });
+    expect(formatScore(0.91234)).toBe('0.912');
+  });
+
+  it('searches collections by name, distance or model', () => {
     expect(filterCollections(COLLECTIONS, 'dot').map((c) => c.name)).toEqual(['docs']);
+    expect(filterCollections(COLLECTIONS, 'acme-embed').map((c) => c.name)).toEqual(['chat_c1', 'notes']);
     expect(filterCollections(COLLECTIONS, '').length).toBe(3);
   });
 
-  it('checks a pasted vector against the collection\'s dimension', () => {
-    expect(parseVector('[1, 2, 3]', 3)).toEqual({ vector: [1, 2, 3] });
-    expect(parseVector('[1, 2]', 3)).toEqual({ error: 'The vector has 2 numbers; this collection takes 3.' });
-    expect(parseVector('nope', null)).toMatchObject({ error: expect.stringContaining('Not JSON') });
-    expect(parseVector('["a"]', null)).toMatchObject({ error: expect.stringContaining('numbers') });
+  it('groups collections by model, the models A to Z, then No model', () => {
+    const groups = groupByModel([...COLLECTIONS, collection('alpha', { embedding_model: 'zeta-embed' })]);
+    expect(groups.map((g) => [g.label, g.collections.map((c) => c.name)])).toEqual([
+      ['acme-embed', ['chat_c1', 'notes']],
+      ['zeta-embed', ['alpha']],
+      ['No model', ['docs']],
+    ]);
+    expect(groupByModel([])).toEqual([]);
   });
 
-  it('builds the query of each mode, and refuses a text without a model', () => {
-    const draft = (patch: Partial<SearchDraft>): SearchDraft => ({ mode: 'vector', vector: '', id: '', text: '', k: '10', ...patch });
-    const options = { dimension: 2, textSearch: false };
-    expect(searchQuery(draft({ vector: '[0.5, 1]' }), options)).toEqual({ query: { mode: 'vector', vector: [0.5, 1], k: 10 } });
-    expect(searchQuery(draft({ mode: 'id', id: ' v7 ', k: '3' }), options)).toEqual({ query: { mode: 'id', id: 'v7', k: 3 } });
-    expect(searchQuery(draft({ mode: 'text', text: 'hello' }), options)).toMatchObject({ error: expect.stringContaining('no embedding model') });
-    expect(searchQuery(draft({ mode: 'text', text: 'hello' }), { ...options, textSearch: true })).toEqual({
-      query: { mode: 'text', text: 'hello', k: 10 },
+  it('offers the models of a collection\'s dimension, and those that say none', () => {
+    expect(modelsForDimension(MODELS, 384).map((m) => m.id)).toEqual(['acme-embed', 'acme-any']);
+    expect(modelsForDimension(MODELS, null).map((m) => m.id)).toEqual(['acme-embed', 'acme-large', 'acme-any']);
+    expect(modelOptionLabel(MODELS[0])).toBe('Acme embed · acme · 384 dims (default)');
+    expect(modelOptionLabel(MODELS[2])).toBe('Acme any · demo · any dimension');
+  });
+
+  it('builds a semantic or a keyword query, and refuses what the collection cannot do', () => {
+    const draft = (patch: Partial<SearchDraft>): SearchDraft => ({ ...EMPTY_SEARCH, ...patch });
+    const both = { textSearch: true, keywordSearch: true };
+    expect(EMPTY_SEARCH.mode).toBe('semantic');
+    expect(searchQuery(draft({ text: ' hello ' }), both)).toEqual({ query: { mode: 'text', text: 'hello', k: 10, minScore: null } });
+    expect(searchQuery(draft({ text: 'hello', minScore: '0.25', k: '3' }), both)).toEqual({
+      query: { mode: 'text', text: 'hello', k: 3, minScore: 0.25 },
     });
-    expect(searchQuery(draft({ mode: 'id', id: 'v', k: '101' }), options)).toMatchObject({ error: expect.stringContaining('Top k') });
+    expect(searchQuery(draft({ text: 'hello', minScore: 'high' }), both)).toMatchObject({ error: expect.stringContaining('minimum score') });
+    expect(searchQuery(draft({ text: 'hello' }), { ...both, textSearch: false })).toMatchObject({
+      error: expect.stringContaining('no embedding model'),
+    });
+    expect(searchQuery(draft({ mode: 'keyword', text: 'python', fields: 'text, headline ,', filters: 'sites = Paris\n' }), both)).toEqual({
+      query: { mode: 'keyword', keyword: 'python', k: 10, fields: ['text', 'headline'], filters: { sites: 'Paris' } },
+    });
+    expect(searchQuery(draft({ mode: 'keyword', text: 'python' }), { ...both, keywordSearch: false })).toMatchObject({
+      error: expect.stringContaining('keyword'),
+    });
+    expect(searchQuery(draft({ mode: 'keyword', text: 'python', filters: 'sites' }), both)).toMatchObject({
+      error: expect.stringContaining('metadata key = value'),
+    });
+    expect(searchQuery(draft({ text: 'x', k: '101' }), both)).toMatchObject({ error: expect.stringContaining('Top k') });
+    expect(parseFilters('a = 1\n\nb=x = y')).toEqual({ filters: { a: '1', b: 'x = y' } });
   });
 
   it('checks a new collection by field, and puts the API\'s refusals under theirs', () => {
@@ -188,6 +300,8 @@ describe('the vectors model', () => {
     expect(newCollectionProblems({ name: '-bad', dimension: '0' })).toMatchObject({ name: expect.any(String), dimension: expect.any(String) });
     expect(newCollectionProblems({ name: 'notes', dimension: '384' }, ['notes']).name).toBe('A collection named notes already exists.');
     expect(newCollectionProblems({ name: 'acme.v2~demo', dimension: '1536' })).toEqual({});
+    // A model that says its dimension: none asked for.
+    expect(newCollectionProblems({ name: 'people', dimension: '', modelDimension: 1024 })).toEqual({});
     expect(createErrorField(409, 'taken')).toBe('name');
     expect(createErrorField(400, 'Invalid collection name')).toBe('name');
     expect(createErrorField(503, 'No vector store')).toBeNull();
@@ -206,16 +320,35 @@ describe('the collections database', () => {
     collectionGroups(records, view(patch), search).flatMap((g) => g.records.map((r) => r.name));
 
   it('reads a record per collection, with its placement', () => {
-    expect(records.map((r) => [r.name, r.placement])).toEqual([
-      ['chat_c1', 'This workspace'],
-      ['docs', 'Platform'],
-      ['notes', 'This workspace'],
+    expect(records.map((r) => [r.name, r.placement, r.model])).toEqual([
+      ['chat_c1', 'This workspace', 'acme-embed'],
+      ['docs', 'Platform', ''],
+      ['notes', 'This workspace', 'acme-embed'],
     ]);
   });
 
   it('offers Gallery, Table and List, and has no Updated property', () => {
     expect(COLLECTION_VIEWS.defaultViews().map((v) => v.type)).toEqual(['gallery', 'table', 'list']);
-    expect(COLLECTION_VIEWS.propertyKeys).toEqual(['name', 'placement', 'distance', 'dimension', 'vectors']);
+    expect(COLLECTION_VIEWS.propertyKeys).toEqual(['name', 'model', 'placement', 'distance', 'dimension', 'vectors']);
+    // Model and Dimension shown by default in every view.
+    for (const v of COLLECTION_VIEWS.defaultViews()) expect(v.visible.slice(0, 2)).toEqual(['model', 'dimension']);
+  });
+
+  it('filters by model (or No model) and by dimension from the bar\'s dropdowns, saved in the view', () => {
+    expect(quickOptions(records)).toEqual({ models: ['acme-embed'], noModel: true, dimensions: ['384', '1,536'] });
+    let filters = withQuickFilter([], MODEL_FILTER_ID, 'acme-embed');
+    expect(quickChoice(filters, MODEL_FILTER_ID)).toBe('acme-embed');
+    expect(names({ filters })).toEqual(['chat_c1', 'notes']);
+    filters = withQuickFilter(filters, MODEL_FILTER_ID, NO_MODEL_CHOICE);
+    expect(filters).toHaveLength(1);
+    expect(quickChoice(filters, MODEL_FILTER_ID)).toBe(NO_MODEL_CHOICE);
+    expect(names({ filters })).toEqual(['docs']);
+    filters = withQuickFilter(withQuickFilter(filters, MODEL_FILTER_ID, ''), DIMENSION_FILTER_ID, '384');
+    expect(names({ filters })).toEqual(['chat_c1', 'notes']);
+    expect(quickChoice(filters, MODEL_FILTER_ID)).toBe('');
+    // The view keeps them, as it keeps any filter.
+    const [saved] = sanitizeViews([{ ...view({ filters }), id: '1' }], COLLECTION_VIEWS)!;
+    expect(saved.filters).toEqual(filters);
   });
 
   it('sorts vectors as numbers, filters on the placement, and searches', () => {
@@ -298,9 +431,11 @@ function fakeApi(over: Partial<VectorsApi> = {}): VectorsApi {
     describe: vi.fn(),
     vectors: vi.fn(),
     search: vi.fn(),
-    create: vi.fn(async (c) => collection(c.name, { dimension: c.dimension, distance: c.distance, workspace_id: 'ws-1' })),
+    create: vi.fn(async (c) => collection(c.name, { dimension: c.dimension ?? null, distance: c.distance, workspace_id: 'ws-1' })),
     deleteVectors: vi.fn(),
     drop: vi.fn(),
+    embeddingModels: vi.fn(async () => MODELS),
+    setModel: vi.fn(),
     ...over,
   } as VectorsApi;
 }
@@ -308,16 +443,38 @@ function fakeApi(over: Partial<VectorsApi> = {}): VectorsApi {
 const field = (name: string) => document.querySelector(`[data-field="${name}"]`) as HTMLInputElement;
 
 describe('NewCollectionDialog', () => {
-  it('creates a collection from its name, dimension and distance', async () => {
+  it('offers the registry\'s models, the default first, and takes the dimension of the one chosen', async () => {
     const api = fakeApi();
     const onCreated = vi.fn();
     mounted = await mount(NewCollectionDialog, { api, onClose: vi.fn(), onCreated });
+    await mounted.flush();
+    const models = field('embedding-model') as unknown as HTMLSelectElement;
+    expect([...models.options].map((o) => o.value)).toEqual(['acme-embed', 'acme-large', 'acme-any', '']);
+    expect(models.value).toBe('acme-embed');
+    expect(field('dimension').value).toBe('384');
+    expect(field('dimension').disabled).toBe(true);
+    await mounted.select(models, 'acme-large');
+    expect(field('dimension').value).toBe('1536');
+    await mounted.type(field('name'), 'people');
+    await mounted.click(document.querySelector('[data-action="create-collection"]'));
+    await mounted.flush();
+    expect(api.create).toHaveBeenCalledWith({ name: 'people', dimension: 1536, distance: 'cosine', embedding_model: 'acme-large' });
+    expect(onCreated).toHaveBeenCalled();
+  });
+
+  it('creates a collection with no model from its name, a free dimension and its distance', async () => {
+    const api = fakeApi();
+    const onCreated = vi.fn();
+    mounted = await mount(NewCollectionDialog, { api, onClose: vi.fn(), onCreated });
+    await mounted.flush();
+    await mounted.select(field('embedding-model'), '');
+    expect(field('dimension').disabled).toBe(false);
     await mounted.type(field('name'), 'acme_notes');
     await mounted.type(field('dimension'), '384');
     await mounted.select(field('distance'), 'dot');
     await mounted.click(document.querySelector('[data-action="create-collection"]'));
     await mounted.flush();
-    expect(api.create).toHaveBeenCalledWith({ name: 'acme_notes', dimension: 384, distance: 'dot' });
+    expect(api.create).toHaveBeenCalledWith({ name: 'acme_notes', dimension: 384, distance: 'dot', embedding_model: null });
     expect(onCreated).toHaveBeenCalledWith(expect.objectContaining({ name: 'acme_notes' }));
   });
 
@@ -329,8 +486,8 @@ describe('NewCollectionDialog', () => {
     });
     const onCreated = vi.fn();
     mounted = await mount(NewCollectionDialog, { api, onClose: vi.fn(), onCreated });
+    await mounted.flush();
     await mounted.type(field('name'), 'demo');
-    await mounted.type(field('dimension'), '3');
     await mounted.click(document.querySelector('[data-action="create-collection"]'));
     await mounted.flush();
     expect(onCreated).not.toHaveBeenCalled();
@@ -341,6 +498,8 @@ describe('NewCollectionDialog', () => {
   it('checks the fields before calling the API', async () => {
     const api = fakeApi();
     mounted = await mount(NewCollectionDialog, { api, taken: ['notes'], onClose: vi.fn(), onCreated: vi.fn() });
+    await mounted.flush();
+    await mounted.select(field('embedding-model'), '');
     await mounted.type(field('name'), 'notes');
     await mounted.type(field('dimension'), '0');
     await mounted.click(document.querySelector('[data-action="create-collection"]'));

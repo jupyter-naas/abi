@@ -6,6 +6,31 @@
   gap: 1px;
 }
 
+.vectors-section-group {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.vectors-section-group + .vectors-section-group {
+  margin-top: var(--space-2);
+}
+
+/* A model's group: the chat section's labels. */
+.vectors-section-label {
+  margin: 0;
+  padding: var(--space-1) var(--space-2);
+  overflow: hidden;
+  font-size: 10px;
+  font-weight: var(--font-weight-semibold);
+  line-height: 14px;
+  letter-spacing: 0.05em;
+  text-overflow: ellipsis;
+  text-transform: uppercase;
+  white-space: nowrap;
+  color: var(--muted-foreground-hex);
+}
+
 .vectors-section-empty {
   margin: 0;
   padding: var(--space-2);

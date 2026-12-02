@@ -3,8 +3,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { mount, type Mounted } from '@/lib/testing/mount';
 import { VectorsApiError, createPlatformVectorsApi, createWorkspaceVectorsApi, type VectorsApi } from './vectors-api';
 import { platformPlacementLabel } from './vectors-model';
-import { VectorCollectionPage, collectionTab, type VectorCollectionPageProps } from './vector-collection-page';
-import type { VectorCollection, VectorDocument, VectorPage } from './vectors-types';
+import { NOT_SET, VectorCollectionPage, collectionTab, type VectorCollectionPageProps } from './vector-collection-page';
+import type { EmbeddingModelOption, VectorCollection, VectorDocument, VectorPage } from './vectors-types';
 
 const NOTES: VectorCollection = {
   name: 'notes',
@@ -13,8 +13,16 @@ const NOTES: VectorCollection = {
   vectors: 3,
   workspace_id: 'ws-1',
   embedding_model: null,
+  model_source: 'none',
   text_search: false,
+  keyword_search: true,
 };
+
+const MODELS: EmbeddingModelOption[] = [
+  { id: 'acme-embed', name: 'Acme embed', provider: 'acme', dimension: 3, default: true },
+  { id: 'acme-large', name: 'Acme large', provider: 'acme', dimension: 1024, default: false },
+  { id: 'acme-any', name: 'Acme any', provider: 'acme', dimension: null, default: false },
+];
 
 const doc = (id: string, payload: Record<string, unknown> | null, metadata: Record<string, unknown> = {}): VectorDocument => ({
   id,
@@ -36,10 +44,36 @@ function fakeApi(over: Partial<VectorsApi> = {}, collection: VectorCollection = 
     list: vi.fn(),
     describe: vi.fn(async () => collection),
     vectors: vi.fn(async (_name: string, options?: { cursor?: string | null }) => (options?.cursor ? SECOND : FIRST)),
-    search: vi.fn(async () => ({ mode: 'id' as const, hits: [{ id: 'v2', score: 0.91234, metadata: {}, payload: { title: 'Beta' }, vector: null }] })),
+    search: vi.fn(async () => ({
+      mode: 'text' as const,
+      hits: [
+        {
+          id: 'p-1',
+          score: 0.91234,
+          metadata: {
+            full_name: 'Ada Example',
+            headline: 'Data lead',
+            skills: ['python', 'sql'],
+            text: 'A long CV text',
+            embedding_model: 'acme-embed',
+            embedding_dimension: 3,
+          },
+          payload: { title: 'Legacy title', page: 4 },
+          vector: null,
+        },
+        { id: 'p-2', score: 0.5, metadata: {}, payload: null, vector: null },
+      ],
+    })),
     create: vi.fn(),
     deleteVectors: vi.fn(async () => ({ ...collection, vectors: collection.vectors - 1, embedding_model: null, text_search: false })),
     drop: vi.fn(async () => undefined),
+    embeddingModels: vi.fn(async () => MODELS),
+    setModel: vi.fn(async (_name: string, model: string | null) => ({
+      ...collection,
+      embedding_model: model,
+      model_source: model ? ('setting' as const) : ('none' as const),
+      text_search: !!model,
+    })),
     ...over,
   } as VectorsApi;
 }
@@ -74,51 +108,94 @@ describe('VectorCollectionPage', () => {
     await m.click(m.host.querySelector('[data-action="back"]'));
     expect(onBack).toHaveBeenCalled();
     expect(collectionTab('search')).toBe('search');
-    expect(collectionTab('nope')).toBe('vectors');
-    expect(collectionTab(null)).toBe('vectors');
+    expect(collectionTab('table')).toBe('table');
+    // The Table tab's old name still opens it.
+    expect(collectionTab('vectors')).toBe('table');
+    expect(collectionTab('nope')).toBe('info');
+    expect(collectionTab(null)).toBe('info');
   });
 
-  it('shows its KPIs and the tabs Vectors, Search and Info', async () => {
+  it('opens on Info, then Search and Table, under its KPIs', async () => {
     const m = await render();
     expect(kpis(m)).toEqual([
       expect.stringContaining('Vectors3'),
       expect.stringContaining('Dimension3'),
       expect.stringContaining('Distancecosine'),
-      // title and page (payload), source (metadata): the keys of the first page.
-      expect.stringContaining('Payload fields3'),
+      // title, page, source: the metadata keys of the first page (a legacy payload's merged in).
+      expect.stringContaining('Metadata fields3'),
     ]);
-    expect(tabs(m)).toEqual(['Vectors3', 'Search', 'Info']);
-    expect(tab(m, 'Vectors').getAttribute('aria-selected')).toBe('true');
-
-    await m.click(tab(m, 'Info'));
+    expect(tabs(m)).toEqual(['Info', 'Search', 'Table3']);
+    expect(tab(m, 'Info').getAttribute('aria-selected')).toBe('true');
     const info = m.host.querySelector('[data-info]')!;
     expect(info.textContent).toContain('This workspace');
-    expect(info.querySelector('[data-embedding-model]')?.textContent).toContain('None recorded');
+    expect(info.querySelector('[data-embedding-model]')?.textContent).toContain('None');
+    expect(info.querySelector('[data-model-source]')?.getAttribute('data-model-source')).toBe('none');
     await m.click(tab(m, 'Search'));
     expect(m.host.querySelector('[data-search-mode]')).not.toBeNull();
   });
 
-  it('lists the payload, then the metadata, columns of the vectors loaded', async () => {
-    const m = await render();
-    expect(headers(m)).toEqual(['#', 'ID', 'page', 'title', 'metadata.source', '']);
+  it('lists one column per metadata key of the vectors loaded, with no search box', async () => {
+    const m = await render({ tab: 'table' });
+    expect(headers(m)).toEqual(['#', 'ID', 'page', 'source', 'title']);
     expect(rows(m)).toEqual(['v1', 'v2']);
-    expect(m.host.querySelector('[data-loaded]')?.textContent).toBe('2 of 3 vectors loaded');
+    expect(m.host.querySelector('[data-loaded]')?.textContent).toContain('2 of 3 vectors loaded');
+    expect(m.host.querySelector('[data-vectors-table] input[type="search"]')).toBeNull();
+    expect(m.host.querySelector('[data-action="more-like-this"]')).toBeNull();
+  });
+
+  it('says where the model comes from on Info', async () => {
+    for (const [source, words] of [
+      ['setting', 'Set in Nexus'],
+      ['vectors', 'Recorded by its vectors'],
+    ] as const) {
+      const m = await render({ api: fakeApi({}, { ...NOTES, embedding_model: 'acme-embed', model_source: source }) });
+      expect(m.host.querySelector('[data-embedding-model]')?.textContent).toContain('acme-embed');
+      expect(m.host.querySelector('[data-model-source]')?.textContent).toBe(words);
+      await m.unmount();
+      mounted = null;
+    }
+  });
+
+  it('sets the model on Info, offering the models of its dimension only', async () => {
+    const api = fakeApi();
+    const onModelChanged = vi.fn();
+    const m = await render({ api, canWrite: true, onModelChanged });
+    await m.flush();
+    const select = m.host.querySelector('[data-field="embedding-model"]') as HTMLSelectElement;
+    const options = [...select.options].map((o) => o.value);
+    expect(options).toEqual(['', 'acme-embed', 'acme-any']);
+    expect(select.options[0].textContent).toBe(NOT_SET);
+    await m.select(select, 'acme-embed');
+    await m.click(m.host.querySelector('[data-action="set-model"]'));
+    await m.flush();
+    expect(api.setModel).toHaveBeenCalledWith('notes', 'acme-embed');
+    expect(onModelChanged).toHaveBeenCalledWith(expect.objectContaining({ embedding_model: 'acme-embed' }));
+    expect(m.host.querySelector('[data-model-source]')?.getAttribute('data-model-source')).toBe('setting');
+  });
+
+  it('hides the model picker from a member, and from another workspace\'s collection', async () => {
+    const member = await render({ canWrite: false });
+    expect(member.host.querySelector('[data-model-form]')).toBeNull();
+    await member.unmount();
+    mounted = null;
+    const other = await render({ api: fakeApi({}, { ...NOTES, workspace_id: null }), canWrite: true });
+    expect(other.host.querySelector('[data-model-form]')).toBeNull();
   });
 
   it('loads the next page with the cursor, after the rows loaded, until there is none', async () => {
     const api = fakeApi();
-    const m = await render({ api });
+    const m = await render({ api, tab: 'table' });
     expect(api.vectors).toHaveBeenCalledWith('notes', { limit: 50 }, expect.any(AbortSignal));
     await m.click(m.host.querySelector('[data-action="load-more"]'));
     await m.flush();
     expect(api.vectors).toHaveBeenLastCalledWith('notes', { limit: 50, cursor: 'cursor-2' });
     expect(rows(m)).toEqual(['v1', 'v2', 'v3']);
-    expect(headers(m)).toContain('metadata.lang');
+    expect(headers(m)).toContain('lang');
     expect(m.host.querySelector('[data-action="load-more"]')).toBeNull();
   });
 
   it('hides every write from a member: no selection, no delete, no Delete collection', async () => {
-    const m = await render({ canWrite: false, canDrop: false });
+    const m = await render({ canWrite: false, canDrop: false, tab: 'table' });
     expect(m.host.querySelector('[data-select-row]')).toBeNull();
     expect(m.host.querySelector('[data-action="select-all"]')).toBeNull();
     await m.click(tab(m, 'Info'));
@@ -127,7 +204,7 @@ describe('VectorCollectionPage', () => {
 
   it('lets an owner delete the vectors selected, in the workspace\'s own collection only', async () => {
     const api = fakeApi();
-    const m = await render({ api, canWrite: true });
+    const m = await render({ api, canWrite: true, tab: 'table' });
     await m.click(m.host.querySelector('[data-select-row="v1"]'));
     await m.click(m.host.querySelector('[data-action="delete-selected"]'));
     const confirm = [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find((b) => b.textContent === 'Delete')!;
@@ -139,7 +216,7 @@ describe('VectorCollectionPage', () => {
     mounted = null;
 
     // A platform collection is read-only in the workspace: no selection there, even for its owner.
-    const platform = await render({ api: fakeApi({}, { ...NOTES, workspace_id: null }), canWrite: true });
+    const platform = await render({ api: fakeApi({}, { ...NOTES, workspace_id: null }), canWrite: true, tab: 'table' });
     expect(platform.host.querySelector('[data-select-row]')).toBeNull();
   });
 
@@ -172,53 +249,83 @@ describe('VectorCollectionPage', () => {
 
 describe('the Search tab', () => {
   const mode = (m: Mounted, label: string) =>
-    [...m.host.querySelectorAll<HTMLButtonElement>('[aria-label="Search by"] [role="tab"]')].find((t) => t.textContent === label)!;
+    [...m.host.querySelectorAll<HTMLButtonElement>('[aria-label="Search mode"] [role="tab"]')].find((t) => t.textContent === label);
   const input = (m: Mounted, name: string) => m.host.querySelector(`[data-field="${name}"]`) as HTMLInputElement;
+  const WITH_MODEL: VectorCollection = { ...NOTES, embedding_model: 'acme-embed', model_source: 'setting', text_search: true };
 
-  it('searches by a pasted vector of the collection\'s dimension, with k', async () => {
-    const api = fakeApi();
+  it('searches one text, Semantic by default, with k and a minimum score; no vector or id mode', async () => {
+    const api = fakeApi({}, WITH_MODEL);
     const m = await render({ api, tab: 'search' });
-    expect(mode(m, 'Vector').getAttribute('aria-selected')).toBe('true');
-    await m.type(input(m, 'vector'), '[1, 2]');
-    await m.click(m.host.querySelector('[data-action="search"]'));
-    expect(api.search).not.toHaveBeenCalled();
-    expect(m.host.textContent).toContain('this collection takes 3');
-    await m.type(input(m, 'vector'), '[1, 2, 3]');
+    expect(mode(m, 'Semantic')?.getAttribute('aria-selected')).toBe('true');
+    expect(mode(m, 'Vector')).toBeUndefined();
+    expect(mode(m, 'More like this')).toBeUndefined();
+    expect(m.host.querySelector('[data-field="vector"], [data-field="id"]')).toBeNull();
+    await m.type(input(m, 'text'), 'data lead');
     await m.type(input(m, 'k'), '4');
+    await m.type(input(m, 'min-score'), '0.5');
     await m.click(m.host.querySelector('[data-action="search"]'));
     await m.flush();
-    expect(api.search).toHaveBeenCalledWith('notes', { mode: 'vector', vector: [1, 2, 3], k: 4 }, expect.any(AbortSignal));
-    expect(m.host.querySelector('[data-hit="v2"] [data-score]')?.textContent).toBe('0.9123');
+    expect(api.search).toHaveBeenCalledWith('notes', { mode: 'text', text: 'data lead', k: 4, minScore: 0.5 }, expect.any(AbortSignal));
   });
 
-  it('disables Text without an embedding model, and says why', async () => {
+  it('shows the results as a table: rank, score to 3 decimals, title, metadata as JSON', async () => {
+    const m = await render({ api: fakeApi({}, WITH_MODEL), tab: 'search' });
+    await m.type(input(m, 'text'), 'data lead');
+    await m.click(m.host.querySelector('[data-action="search"]'));
+    await m.flush();
+    const head = [...m.host.querySelectorAll('table[aria-label="Search results"] thead th')].map((th) => th.textContent);
+    expect(head).toEqual(['#', 'Score', 'Title', 'Metadata']);
+    const hit = m.host.querySelector('[data-hit="p-1"]')!;
+    expect(hit.querySelector('[data-score]')?.textContent).toBe('0.912');
+    expect(hit.querySelector('[data-hit-title]')?.textContent).toBe('Ada Example');
+    const metadata = JSON.parse(hit.querySelector('[data-hit-metadata]')?.textContent ?? '{}');
+    // The legacy payload's keys merged in; no embedding_* nor text.
+    expect(metadata).toEqual({
+      title: 'Legacy title',
+      page: 4,
+      full_name: 'Ada Example',
+      headline: 'Data lead',
+      skills: ['python', 'sql'],
+    });
+    expect(hit.querySelector('[data-hit-metadata]')?.textContent).toContain('\n  "full_name"');
+    // A hit without a name is titled by its id, and has no text to show.
+    expect(m.host.querySelector('[data-hit="p-2"] [data-hit-title]')?.textContent).toBe('p-2');
+    expect(m.host.querySelector('[data-hit="p-2"] [data-action="show-text"]')).toBeNull();
+    // The text opens under its row.
+    expect(m.host.querySelector('[data-hit-text="p-1"]')).toBeNull();
+    await m.click(hit.querySelector('[data-action="show-text"]'));
+    expect(m.host.querySelector('[data-hit-text="p-1"]')?.textContent).toBe('A long CV text');
+  });
+
+  it('says why Semantic is off without an embedding model', async () => {
     const m = await render({ tab: 'search' });
-    expect(mode(m, 'Text').disabled).toBe(true);
     expect(m.host.querySelector('[data-text-search="off"]')?.textContent).toContain('no embedding model');
+    await m.type(input(m, 'text'), 'north');
+    await m.click(m.host.querySelector('[data-action="search"]'));
+    expect(m.host.textContent).toContain('set one on the Info tab');
   });
 
-  it('searches by text with the model the collection records', async () => {
-    const api = fakeApi({}, { ...NOTES, embedding_model: 'text-embedding-3-small', text_search: true });
+  it('searches by keyword over metadata fields, with exact filters, unranked', async () => {
+    const api = fakeApi({}, WITH_MODEL);
     const m = await render({ api, tab: 'search' });
-    expect(mode(m, 'Text').disabled).toBe(false);
-    expect(m.host.querySelector('[data-text-search="off"]')).toBeNull();
-    await m.click(mode(m, 'Text'));
-    await m.type(input(m, 'text'), 'quarterly report');
+    await m.click(mode(m, 'Keyword')!);
+    expect(input(m, 'min-score')).toBeNull();
+    await m.type(input(m, 'text'), 'python');
+    await m.type(input(m, 'fields'), 'text, headline');
+    await m.type(input(m, 'filters'), 'sites = Paris');
     await m.click(m.host.querySelector('[data-action="search"]'));
     await m.flush();
-    expect(api.search).toHaveBeenCalledWith('notes', { mode: 'text', text: 'quarterly report', k: 10 }, expect.any(AbortSignal));
+    expect(api.search).toHaveBeenCalledWith(
+      'notes',
+      { mode: 'keyword', keyword: 'python', k: 10, fields: ['text', 'headline'], filters: { sites: 'Paris' } },
+      expect.any(AbortSignal),
+    );
   });
 
-  it('runs "More like this" from a row of the Vectors tab', async () => {
-    const api = fakeApi();
-    const m = await render({ api });
-    const row = m.host.querySelector('tr[data-vector="v1"]')!;
-    await m.click(row.querySelector('[data-action="more-like-this"]'));
-    await m.flush();
-    expect(tab(m, 'Search').getAttribute('aria-selected')).toBe('true');
-    expect(mode(m, 'More like this').getAttribute('aria-selected')).toBe('true');
-    expect(input(m, 'id').value).toBe('v1');
-    expect(api.search).toHaveBeenCalledWith('notes', { mode: 'id', id: 'v1', k: 10 }, expect.any(AbortSignal));
+  it('hides Keyword when the store cannot search by keyword', async () => {
+    const m = await render({ api: fakeApi({}, { ...WITH_MODEL, keyword_search: false }), tab: 'search' });
+    expect(mode(m, 'Keyword')).toBeUndefined();
+    expect(m.host.querySelector('[aria-label="Search mode"]')).toBeNull();
   });
 });
 
@@ -231,6 +338,7 @@ describe('the same page in both scopes', () => {
       if (init?.method === 'POST' && path.endsWith('/search'))
         return answer({ mode: 'text', hits: [{ id: 'v2', score: 0.5, metadata: {}, payload: { title: 'Beta' }, vector: null }] });
       if (path.endsWith('/vectors')) return answer(FIRST);
+      if (path.endsWith('embedding-models')) return answer({ models: MODELS });
       return answer(described);
     });
   }
@@ -238,7 +346,8 @@ describe('the same page in both scopes', () => {
   async function renderIn(scope: 'workspace' | 'platform') {
     const described: VectorCollection = {
       ...NOTES,
-      embedding_model: 'hash-v1',
+      embedding_model: 'acme-embed',
+      model_source: 'setting',
       text_search: true,
       ...(scope === 'platform' ? { workspace_name: 'Acme' } : {}),
     };
@@ -256,45 +365,47 @@ describe('the same page in both scopes', () => {
     for (const scope of ['workspace', 'platform'] as const) {
       const { m, fetcher } = await renderIn(scope);
       expect(m.host.querySelector('.vector-collection')?.getAttribute('data-scope')).toBe(scope);
+      expect(m.host.querySelector('[data-info]')?.textContent).toContain(scope === 'workspace' ? 'This workspace' : 'Acme');
+      expect(!!m.host.querySelector('[data-action="drop-collection"]')).toBe(scope === 'platform');
+      // Both set the model: the workspace its own collection's, the platform admin any.
+      expect(m.host.querySelector('[data-model-form]')).not.toBeNull();
+      await m.click(tab(m, 'Table'));
       seen[scope] = { kpis: kpis(m), tabs: tabs(m), headers: headers(m), rows: rows(m) };
       // Both write: the workspace its own collection, the platform admin any.
       expect(m.host.querySelector('[data-select-row="v1"]')).not.toBeNull();
-      await m.click(tab(m, 'Info'));
-      expect(m.host.querySelector('[data-info]')?.textContent).toContain(scope === 'workspace' ? 'This workspace' : 'Acme');
-      expect(!!m.host.querySelector('[data-action="drop-collection"]')).toBe(scope === 'platform');
       const urls = fetcher.mock.calls.map(([url]) => url as string);
-      expect(urls.every((url) => (scope === 'platform' ? url.startsWith('/api/vectors/admin/collections/') : url.includes('workspace_id=ws-1')))).toBe(true);
+      expect(
+        urls.every((url) =>
+          scope === 'platform'
+            ? url.startsWith('/api/vectors/admin/collections/') || url === '/api/vectors/admin/embedding-models'
+            : url.includes('workspace_id=ws-1'),
+        ),
+      ).toBe(true);
       await m.unmount();
       mounted = null;
     }
     expect(seen.platform).toEqual(seen.workspace);
   });
 
-  it('searches the platform\'s collection in all three modes', async () => {
+  it('searches the platform\'s collection by meaning and by keyword', async () => {
     const { m, fetcher } = await renderIn('platform');
     await m.click(tab(m, 'Search'));
     const mode = (label: string) =>
-      [...m.host.querySelectorAll<HTMLButtonElement>('[aria-label="Search by"] [role="tab"]')].find((t) => t.textContent === label)!;
+      [...m.host.querySelectorAll<HTMLButtonElement>('[aria-label="Search mode"] [role="tab"]')].find((t) => t.textContent === label)!;
     const field = (name: string) => m.host.querySelector(`[data-field="${name}"]`) as HTMLInputElement;
     const run = async () => {
       await m.click(m.host.querySelector('[data-action="search"]'));
       await m.flush();
     };
-    await m.type(field('vector'), '[1, 0, 0]');
-    await run();
-    await m.click(mode('More like this'));
-    await m.type(field('id'), 'v1');
-    await run();
-    expect(mode('Text').disabled).toBe(false);
-    await m.click(mode('Text'));
     await m.type(field('text'), 'north');
     await run();
+    await m.click(mode('Keyword'));
+    await run();
     const searches = fetcher.mock.calls.filter(([, init]) => init?.method === 'POST');
-    expect(searches.map(([url]) => url)).toEqual(Array(3).fill('/api/vectors/admin/collections/notes/search'));
+    expect(searches.map(([url]) => url)).toEqual(Array(2).fill('/api/vectors/admin/collections/notes/search'));
     expect(searches.map(([, init]) => JSON.parse(String(init?.body)))).toEqual([
-      { vector: [1, 0, 0], k: 10 },
-      { id: 'v1', k: 10 },
       { text: 'north', k: 10 },
+      { keyword: 'north', k: 10 },
     ]);
     expect(m.host.querySelector('[data-hit="v2"]')).not.toBeNull();
   });

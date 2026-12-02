@@ -9,7 +9,12 @@ import { useCallback, useMemo } from 'react';
 import { useParams, usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { Header } from '@/components/shell/header';
 import { toast } from '@/components/ui/toast';
-import { VectorCollectionPage, collectionTab, type CollectionTab } from '@/components/vectors/vector-collection-page';
+import {
+  DEFAULT_COLLECTION_TAB,
+  VectorCollectionPage,
+  collectionTab,
+  type CollectionTab,
+} from '@/components/vectors/vector-collection-page';
 import { useVectorsStore, vectorsApiFor } from '@/stores/vectors';
 import { useWorkspaceStore } from '@/stores/workspace';
 import { useCanDropCollections, useCanWriteVectors } from '../lib/vectors-access';
@@ -41,7 +46,7 @@ export default function VectorCollection() {
   const openTab = useCallback(
     (next: CollectionTab) => {
       const query = new URLSearchParams(searchParams?.toString() ?? '');
-      if (next === 'vectors') query.delete('tab');
+      if (next === DEFAULT_COLLECTION_TAB) query.delete('tab');
       else query.set('tab', next);
       const search = query.toString();
       router.replace(search ? `${pathname}?${search}` : pathname, { scroll: false });
@@ -64,6 +69,7 @@ export default function VectorCollection() {
             onBack={back}
             tab={tab}
             onTabChange={openTab}
+            onModelChanged={() => void fetchCollections(workspaceId)}
             onDropped={() => {
               toast.success(`${name} deleted`);
               void fetchCollections(workspaceId);

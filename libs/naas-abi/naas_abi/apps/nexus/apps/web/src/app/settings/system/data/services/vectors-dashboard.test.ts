@@ -6,6 +6,12 @@ import type { VectorsApi } from '@/components/vectors/vectors-api';
 import type { VectorCollection } from '@/components/vectors/vectors-types';
 
 const nav = vi.hoisted(() => ({ query: '', push: vi.fn(), replace: vi.fn() }));
+// The configured services (`GET /api/admin/services`): the vector store's adapter.
+const services = vi.hoisted(() => ({ list: [{ id: 'vector_store', adapters: ['qdrant'] }] as unknown[] }));
+vi.mock('@/stores/auth', async (original) => ({
+  ...(await original<typeof import('@/stores/auth')>()),
+  authFetch: vi.fn(async () => new Response(JSON.stringify(services.list), { status: 200 })),
+}));
 
 vi.mock('next/navigation', () => ({
   useRouter: () => ({ push: nav.push, replace: nav.replace }),
@@ -30,7 +36,7 @@ vi.mock('../explorer', () => ({
   DataExplorer: ({ service }: { service: string }) => createElement('div', { 'data-explorer': service }),
 }));
 
-const { PlatformVectors } = await import('./vectors-dashboard');
+const { PlatformVectors, metadataHintFor } = await import('./vectors-dashboard');
 
 const collection = (name: string, extra: Partial<VectorCollection> = {}): VectorCollection => ({
   name,
@@ -62,6 +68,8 @@ function fakeApi(over: Partial<VectorsApi> = {}): VectorsApi {
     create: vi.fn(async (c) => collection(c.name, { dimension: c.dimension, distance: c.distance, vectors: 0 })),
     deleteVectors: vi.fn(),
     drop: vi.fn(async () => undefined),
+    embeddingModels: vi.fn(async () => []),
+    setModel: vi.fn(),
     ...over,
   } as VectorsApi;
 }
@@ -88,6 +96,13 @@ const button = (m: Mounted, label: string) =>
   [...m.host.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent?.includes(label)) ?? null;
 
 describe('Platform Settings › Data › Vector store', () => {
+  it('says Qdrant\'s word for metadata when the vector store is Qdrant, and nothing otherwise', () => {
+    expect(metadataHintFor([{ id: 'vector_store', adapters: ['qdrant'] }])).toBe('Qdrant: payload');
+    expect(metadataHintFor([{ id: 'vector_store', adapters: ['python'] }])).toBeNull();
+    expect(metadataHintFor([])).toBeNull();
+    expect(metadataHintFor(null)).toBeNull();
+  });
+
   it('renders the workspace\'s Vectors page over every collection, placements by workspace name', async () => {
     const m = await render();
     const page = m.host.querySelector('.vectors-dashboard');
@@ -117,12 +132,20 @@ describe('Platform Settings › Data › Vector store', () => {
     expect(m.host.querySelector('[data-info]')?.textContent).toContain('Acme');
     expect(m.host.querySelector('[data-action="drop-collection"]')).not.toBeNull();
 
-    await m.click([...m.host.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find((t) => t.textContent?.startsWith('Vectors'))!);
-    expect(nav.replace).toHaveBeenCalledWith('/settings/data/vector-store?collection=chat_one', { scroll: false });
+    // The platform admin sets the model of any collection.
+    expect(m.host.querySelector('[data-model-form]')).not.toBeNull();
+
+    await m.click([...m.host.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find((t) => t.textContent?.startsWith('Table'))!);
+    expect(nav.replace).toHaveBeenCalledWith('/settings/data/vector-store?collection=chat_one&tab=table', { scroll: false });
+    await m.click([...m.host.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find((t) => t.textContent?.startsWith('Info'))!);
+    expect(nav.replace).toHaveBeenLastCalledWith('/settings/data/vector-store?collection=chat_one', { scroll: false });
     await m.unmount();
-    nav.query = 'collection=chat_one';
+    nav.query = 'collection=chat_one&tab=table';
     m = await render();
+    await m.flush();
     expect(m.host.querySelector('[data-select-row="c0"]')).not.toBeNull();
+    // Qdrant's word next to the Metadata label.
+    expect(m.host.querySelector('[data-metadata-label]')?.textContent).toBe('Columns: metadata keys (Qdrant: payload)');
 
     await m.click(m.host.querySelector('[data-action="back"]'));
     expect(nav.push).toHaveBeenLastCalledWith('/settings/data/vector-store');
@@ -139,7 +162,8 @@ describe('Platform Settings › Data › Vector store', () => {
     await m.type(inputs[1], '4');
     await m.click(dialog.querySelector('[data-action="create-collection"]'));
     await m.flush();
-    expect(api.create).toHaveBeenCalledWith({ name: 'notes', dimension: 4, distance: 'cosine' });
+    // The registry offers no model here: "No model", a free dimension.
+    expect(api.create).toHaveBeenCalledWith({ name: 'notes', dimension: 4, distance: 'cosine', embedding_model: null });
     expect(nav.push).toHaveBeenCalledWith('/settings/data/vector-store?collection=notes');
   });
 
