@@ -437,6 +437,7 @@ class DocumentTaskRepository:
                 ),
                 workflow_id=workflow_id,
                 owner_id=owner_id,
+                idempotency_key=draft.idempotency_key,
             )
             for task_id, draft, rank in zip(ids, drafts, ranks, strict=True)
         ]

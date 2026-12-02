@@ -1,0 +1,1063 @@
+"""Coordinators' settings, and starting, waking and stopping them, on the Master's rules.
+
+Each project and each workspace has its own coordinator, off until switched on, and above them all is the organisation
+coordinator, off until switched on too. One `Coordinators` serves one organisation: no coordinator spans
+organisations. `wake(key, reason)` starts one that isn't live: it resumes its last agent session when there is one with
+the same provider, else it starts fresh and gets its brief as its first prompt. The reason (what woke it) waits in its
+queue and goes in as a prompt once its agent's turn ended, one at a time: a coordinator starting, or working on its
+brief or on the last reason, gets the next once its turn ended again. The next is a message first, then the reason about
+the task closest to Done, then the rest. It stops once it has had no open item, no reason waiting, and its agent has
+been idle for the idle stop (15 minutes). Switching it off stops it.
+
+As the Master's, a start is saved before the agent session service is asked (`launching`), with its run id: a restart
+that cuts the start asks again with the same run id, which gives the session the first ask made, if any. The service's
+reports (`sessions_changed`) and the state it tells (`CoordinatorLauncher.seen`) keep it live, or end it when its
+session ended. One start at a time per coordinator.
+
+Each open thread of a coordinator has an agent session of its own, with a runtime of its own, keyed by its `ChatKey`
+beside the coordinator's main session: it starts at once on the thread's opening, fresh and never forked from the
+coordinator's conversation, on its coordinator's place and recipe, takes what is written in the thread as reasons,
+stops after the idle stop, resumes its own conversation when written to again, and is adopted after a restart.
+Switching its coordinator off stops it, and nothing starts it again until the coordinator is back on. A thread wrapped
+up or closed stops its agent, and one whose thread isn't open any more is stopped on the next look."""
+
+import asyncio
+import logging
+import time
+import uuid
+from collections.abc import Callable, Coroutine
+from dataclasses import dataclass, field, replace
+from typing import Any
+
+from naas_abi_core.services.work.coordinators.domain.models import (
+    MAX_MINUTES,
+    MAX_OPEN_THREADS_SETTING,
+    MAX_REASON,
+    ChatKey,
+    CoordinatorConfig,
+    CoordinatorKey,
+    CoordinatorLaunch,
+    CoordinatorNotFound,
+    CoordinatorSession,
+    CoordinatorSettings,
+    CoordinatorState,
+    CoordinatorThread,
+    InvalidRequest,
+    Kind,
+    NotDelivered,
+    Place,
+    Reason,
+    Recipe,
+    SeenAgent,
+    SettingsChanged,
+    StartRefused,
+    ThreadLaunch,
+    ThreadRun,
+    project_key,
+    workspace_key,
+)
+from naas_abi_core.services.work.coordinators.domain.progress import (
+    next_reason,
+    read_left,
+)
+from naas_abi_core.services.work.coordinators.ports import (
+    CoordinatorLauncher,
+    CoordinatorModels,
+    CoordinatorPlaces,
+    CoordinatorReasons,
+    CoordinatorSessions,
+    CoordinatorSettingsStore,
+    CoordinatorThreads,
+    OpenItems,
+)
+from naas_abi_core.services.work.coordinators.progress_ports import TaskProgress
+
+log = logging.getLogger(__name__)
+
+OFF = "Its coordinator is off: switch it on first."
+CUT = "Its start was cut by a restart of the work service, and could not be asked again: it starts again when next woken."
+NO_THREAD = "There is no thread {thread}."
+NOT_OPEN = "Thread {thread} is {status}: write in it to open it again."
+
+
+@dataclass
+class _Runtime:
+    """What this process knows of one coordinator beyond its saved session."""
+
+    lock: asyncio.Lock = field(
+        default_factory=asyncio.Lock
+    )  # every change to its session: one start at a time
+    starting: bool = False
+    launching: bool = False  # this process waits for the service's answer to a start: that answer decides
+    error: str | None = None  # why its last start was refused or failed
+    # Why a stop the service didn't answer may have left its session open: no failed start, so its waits and proposals
+    # stay with it. Kept until a start goes through, or its settings change.
+    stop_error: str | None = None
+    # When its brief or its last reason went in: it works on that until its turn ended again, after that time.
+    sent_at: float | None = None
+    clear_since: float = 0.0  # since when it has had no open item and no reason waiting
+    # A fresh start that stopped at a request: its brief goes in once someone answers it, so nothing else goes in until
+    # its agent was seen working on it (or stayed idle `settle` seconds after the request was answered).
+    brief_pending: bool = False
+    unblocked_at: float | None = None  # when its agent was first seen past that request
+    # Its session ended while it was live: with reasons waiting, the next look starts it again. A start that fails is
+    # never retried this way: its `error` says why.
+    ended: bool = False
+
+
+class Coordinators:
+    def __init__(
+        self,
+        store: CoordinatorSettingsStore,
+        sessions: CoordinatorSessions,
+        reasons: CoordinatorReasons,
+        places: CoordinatorPlaces,
+        models: CoordinatorModels,
+        launcher: CoordinatorLauncher,
+        items: OpenItems,
+        new_id: Callable[[], str] = lambda: uuid.uuid4().hex,
+        clock: Callable[[], float] = time.time,
+        settle: float = 60.0,
+        every: float = 30.0,
+        threads: CoordinatorThreads | None = None,
+        progress: TaskProgress | None = None,
+    ) -> None:
+        """`settle`: how long after a reason went in an agent that never showed working counts as done with it (a report
+        may have missed the turn). `every`: how often idle coordinators are looked at. `threads`: the coordinators'
+        threads, whose agents it runs too; none without them, and briefs then say nothing of threads. `progress`: how
+        close tasks are to Done, which orders what goes in; without it, messages go first, then the rest oldest
+        first."""
+        self._threads = threads
+        self._progress = progress
+        self._store = store
+        self._sessions = sessions
+        self._reasons = reasons
+        self._places = places
+        self._models = models
+        self._launcher = launcher
+        self._items = items
+        self._new_id = new_id
+        self._clock = clock
+        self._settle = settle
+        self._every = every
+        # One runtime per chat: each coordinator's main session, and each of its threads' agents.
+        self._runtimes: dict[ChatKey, _Runtime] = {}
+        self._saved: dict[
+            ChatKey, CoordinatorSession
+        ] = {}  # as saved, for the service's reports
+        self._pending: set[asyncio.Task] = set()
+        self._loop: asyncio.Task | None = None
+        self._listeners: list[Callable[[], None]] = []
+        self._session_listeners: list[Callable[[], None]] = []
+        self._switch_listeners: list[Callable[[CoordinatorKey, bool], None]] = []
+
+    @property
+    def organisation(self) -> CoordinatorKey:
+        """The organisation coordinator's key: the organisation these coordinators are in."""
+        return self._places.organisation
+
+    def on_switch(self, listener: Callable[[CoordinatorKey, bool], None]) -> None:
+        """Hears a coordinator switched on (True) or off (False) as it happens, only when its switch changed: a quiet
+        project's stretch starts again when its coordinator is switched on, even off and on between two reads."""
+        self._switch_listeners.append(listener)
+
+    async def switched_on(self) -> set[CoordinatorKey]:
+        """The coordinators switched on, from their settings alone: lighter than `states`."""
+        return {config.key for config in await self._store.configs() if config.enabled}
+
+    def on_change(self, listener: Callable[[], None]) -> None:
+        """Hears a coordinator start, stop, fail to start, take a reason, or its settings change."""
+        self._listeners.append(listener)
+
+    def on_session(self, listener: Callable[[], None]) -> None:
+        """Hears the live coordinators' agent sessions change (`live_sessions()`)."""
+        self._session_listeners.append(listener)
+
+    def live_sessions(self) -> dict[str, CoordinatorSession]:
+        """Each live coordinator by its agent session id: that session is a coordinator's, no task's. A thread's agent
+        is its coordinator's too, its session naming the thread."""
+        return {
+            s.session_id: s for s in self._saved.values() if s.live and s.session_id
+        }
+
+    # Settings
+
+    async def settings(self) -> CoordinatorSettings:
+        return await self._store.settings()
+
+    async def configure_settings(
+        self, settings: CoordinatorSettings
+    ) -> CoordinatorSettings:
+        """Checks each default recipe as stage recipes are. Live coordinators run on as they are: the next start
+        follows. Raises InvalidRequest."""
+        for name, minutes in (
+            ("wait timeout", settings.wait_timeout_minutes),
+            ("idle stop", settings.idle_stop_minutes),
+        ):
+            if (
+                isinstance(minutes, bool)
+                or not isinstance(minutes, int)
+                or not 1 <= minutes <= MAX_MINUTES
+            ):
+                raise InvalidRequest(
+                    f"The {name} is a whole number of minutes, from 1 to {MAX_MINUTES}."
+                )
+        cap = settings.max_open_threads
+        if (
+            isinstance(cap, bool)
+            or not isinstance(cap, int)
+            or not 1 <= cap <= MAX_OPEN_THREADS_SETTING
+        ):
+            raise InvalidRequest(
+                f"Open threads per coordinator is a whole number, from 1 to {MAX_OPEN_THREADS_SETTING}."
+            )
+        quiet = settings.quiet_minutes
+        if (
+            isinstance(quiet, bool)
+            or not isinstance(quiet, int)
+            or not 0 <= quiet <= MAX_MINUTES
+        ):
+            raise InvalidRequest(
+                f"The quiet time is a whole number of minutes, from 0 (never) to {MAX_MINUTES}."
+            )
+        settings = replace(
+            settings,
+            project_recipe=await self._models.check_recipe(settings.project_recipe),
+            workspace_recipe=await self._models.check_recipe(settings.workspace_recipe),
+            organisation_recipe=await self._models.check_recipe(
+                settings.organisation_recipe
+            ),
+        )
+        # A version read with them must still be the stored one; a save over a newer one is refused.
+        stored = (await self._store.settings()).version
+        if settings.version and settings.version != stored:
+            raise SettingsChanged(
+                "The coordinators' settings changed since you read them: read them again."
+            )
+        await self._store.save_settings(settings, if_version=stored)
+        for runtime in self._runtimes.values():
+            runtime.error = runtime.stop_error = (
+                None  # a refusal of the last start no longer stands: the next one says again
+            )
+        self._changed()
+        return settings
+
+    async def configure(self, config: CoordinatorConfig) -> CoordinatorState:
+        """A coordinator's switch and recipe (None: the default of its kind). Switching it off stops it and drops what
+        woke it. Raises InvalidRequest or CoordinatorNotFound."""
+        key = config.key
+        try:
+            await self._place(key)
+        except CoordinatorNotFound:
+            if not config.enabled:
+                # Its project or workspace is gone: it still stops, and so do its threads' agents.
+                for chat in (ChatKey(key), *self._thread_chats(key)):
+                    await self._retire(chat)
+            raise
+        if config.recipe is not None:
+            config = replace(
+                config, recipe=await self._models.check_recipe(config.recipe)
+            )
+        main = ChatKey(key)
+        runtime = self._runtime(main)
+        before: CoordinatorConfig | None = None  # set once the new config is saved
+        try:
+            async with runtime.lock:
+                was = await self._store.config(key)
+                if config.version and config.version != was.version:
+                    raise SettingsChanged(
+                        f"{key} changed since you read it: read it again."
+                    )
+                await self._store.save_config(config, if_version=was.version)
+                before = was
+                runtime.error = runtime.stop_error = (
+                    None  # a refusal of the last start no longer stands: the next one says again
+                )
+                if not config.enabled:
+                    await self._reasons.clear(key)
+                    runtime.ended = False
+                    await self._stop_quietly(main, runtime)
+            for chat in self._thread_chats(key):
+                self._runtime(chat).error = None
+                if not config.enabled:
+                    # Its threads stay open, their agents stopped: nothing reaches them until it is on again.
+                    await self._retire(chat)
+        finally:
+            # Saved, the switch stands whatever its stop did: its listeners hear it.
+            if before is not None:
+                if before.enabled != config.enabled:
+                    for listener in list(self._switch_listeners):
+                        try:
+                            listener(key, config.enabled)
+                        except Exception:
+                            log.exception("a listener of coordinator switches failed")
+                self._changed()
+        return await self.state(key)
+
+    async def _retire(self, chat: ChatKey) -> None:
+        """Stops a coordinator whose project or workspace is gone, or a thread's agent whose coordinator went off or
+        whose thread ended, and drops what was waiting to go in."""
+        runtime = self._runtime(chat)
+        async with runtime.lock:
+            await self._reasons.clear(chat.coordinator, chat.thread)
+            runtime.ended = False
+            await self._stop_quietly(chat, runtime)
+        self._changed()
+
+    def _thread_chats(self, key: CoordinatorKey) -> list[ChatKey]:
+        """The coordinator's threads that have had an agent."""
+        return [
+            chat
+            for chat in self._saved
+            if chat.coordinator == key and chat.thread is not None
+        ]
+
+    # State
+
+    async def state(self, key: CoordinatorKey) -> CoordinatorState:
+        """Raises CoordinatorNotFound."""
+        place = await self._place(key)
+        session = await self._sessions.get(key)
+        queued = len(await self._reasons.pending(key))
+        return self._state(
+            place,
+            await self._store.config(key),
+            await self._store.settings(),
+            session,
+            queued,
+        )
+
+    def thread_runs(self) -> dict[int, ThreadRun]:
+        """Each thread whose agent ever started, by id: live or starting, its agent session, why its last start failed,
+        or that a stop the service didn't answer may have left its session open (`stop_unanswered`, no failed start, as
+        a main session's state says it). One never started isn't listed."""
+        runs = {}
+        for chat, session in self._saved.items():
+            if chat.thread is None:
+                continue
+            runtime = self._runtimes.get(chat)
+            live = session.live
+            error = (runtime.error or runtime.stop_error) if runtime else None
+            runs[chat.thread] = ThreadRun(
+                live,
+                runtime.starting if runtime else False,
+                session.session_id if live else None,
+                error,
+                stop_unanswered=runtime is not None
+                and runtime.error is None
+                and runtime.stop_error is not None,
+            )
+        for chat, runtime in self._runtimes.items():
+            if (
+                chat.thread is not None
+                and chat.thread not in runs
+                and (runtime.error or runtime.starting)
+            ):
+                runs[chat.thread] = ThreadRun(
+                    False, runtime.starting, None, runtime.error
+                )
+        return runs
+
+    async def states(self) -> list[CoordinatorState]:
+        """The organisation coordinator, every workspace's coordinator, then every project's."""
+        settings = await self._store.settings()
+        configs = {c.key: c for c in await self._store.configs()}
+        # The main sessions alone: a thread's agent is no state of its coordinator's.
+        sessions = {s.key: s for s in await self._sessions.all() if s.thread_id is None}
+        queued = (
+            await self._reasons.counts()
+        )  # one read for them all: the board reads every state on each build
+        return [
+            self._state(
+                place,
+                configs.get(place.key, CoordinatorConfig(place.key)),
+                settings,
+                sessions.get(place.key),
+                queued.get(place.key, 0),
+            )
+            for place in await self._places.places()
+        ]
+
+    def _state(
+        self,
+        place: Place,
+        config: CoordinatorConfig,
+        settings: CoordinatorSettings,
+        session: CoordinatorSession | None,
+        queued: int,
+    ) -> CoordinatorState:
+        key = place.key
+        runtime = self._runtimes.get(ChatKey(key))
+        live = session is not None and session.live
+        recipe = self._recipe(config, settings)
+        return CoordinatorState(
+            key=key,
+            label=place.label,
+            enabled=config.enabled,
+            recipe=recipe,
+            inherits=config.recipe is None,
+            live=live,
+            starting=runtime.starting if runtime else False,
+            session_id=session.session_id if live and session is not None else None,
+            resumes=not live and _resumable(session, recipe) is not None,
+            queued=queued,
+            error=(runtime.error or runtime.stop_error) if runtime else None,
+            stop_unanswered=runtime is not None
+            and runtime.error is None
+            and runtime.stop_error is not None,
+        )
+
+    # Waking
+
+    async def wake(
+        self,
+        key: CoordinatorKey,
+        reason: str,
+        task_id: int | None = None,
+        message: bool = False,
+    ) -> CoordinatorState:
+        """Starts the coordinator unless it is live or starting, and queues `reason` to go in once it takes input: about
+        `task_id`, or a `message` someone wrote, which order what goes in (`next_reason`). Raises StartRefused before
+        anything starts (off), which its state's `error` says too; a failure of the agent session service shows in its
+        state's `error` alone. Raises InvalidRequest or CoordinatorNotFound."""
+        text = reason.strip()
+        if not text:
+            raise InvalidRequest("Say what woke it.")
+        if len(text) > MAX_REASON:
+            raise InvalidRequest(
+                f"What woke it is {len(text):,} characters: keep it under {MAX_REASON:,}."
+            )
+        await self._place(key)
+        await self._wake(ChatKey(key), text, task_id, message)
+        return await self.state(key)
+
+    async def wake_thread(
+        self,
+        key: CoordinatorKey,
+        thread_id: int,
+        reason: str | None = None,
+        task_id: int | None = None,
+        message: bool = False,
+    ) -> ThreadRun:
+        """Starts the thread's agent unless it is live or starting, and queues `reason` (what was written in the thread,
+        news of a task) to go in once it takes input, as `wake` does; none at its opening, which its brief holds.
+        Raises StartRefused before anything starts (its coordinator off, its thread not open), which its run's `error`
+        says too. Raises InvalidRequest or CoordinatorNotFound."""
+        text = None if reason is None else reason.strip()
+        if text is not None and not text:
+            raise InvalidRequest("Say what woke it.")
+        if text is not None and len(text) > MAX_REASON:
+            raise InvalidRequest(
+                f"What woke it is {len(text):,} characters: keep it under {MAX_REASON:,}."
+            )
+        await self._place(key)
+        await self._wake(ChatKey(key, thread_id), text, task_id, message)
+        return self.thread_runs().get(thread_id, ThreadRun())
+
+    async def _wake(
+        self, chat: ChatKey, text: str | None, task_id: int | None, message: bool
+    ) -> None:
+        runtime = self._runtime(chat)
+        async with runtime.lock:
+            session = await self._sessions.get(chat.coordinator, chat.thread)
+            try:
+                await self._check_wake(chat)
+            except StartRefused as refused:
+                runtime.error = str(refused)
+                self._changed()
+                raise
+            if not runtime.starting and not (
+                session is not None and (session.live or session.launching)
+            ):
+                try:
+                    await self._start(chat, runtime, session)
+                except StartRefused as refused:
+                    runtime.error = str(refused)
+                    self._changed()
+                    raise
+            if text is not None:
+                await self._reasons.add(
+                    chat.coordinator, text, chat.thread, task_id, message
+                )
+        self._spawn(self._deliver(chat))
+        self._changed()
+
+    async def _check_wake(self, chat: ChatKey) -> None:
+        """Its coordinator is on, and a thread's is open. Raises StartRefused."""
+        if not (await self._store.config(chat.coordinator)).enabled:
+            raise StartRefused(OFF)
+        if chat.thread is not None:
+            thread = await self._thread(chat.thread)
+            if not thread.is_open:
+                raise StartRefused(
+                    NOT_OPEN.format(
+                        thread=chat.thread, status=thread.status.value.replace("_", " ")
+                    )
+                )
+
+    async def check_thread_start(self, key: CoordinatorKey) -> None:
+        """Whether a thread of the coordinator could start now: it is on. Opening a thread checks it first, so a thread
+        no agent could start isn't kept. Raises StartRefused, saying why, or CoordinatorNotFound."""
+        await self._place(key)
+        if not (await self._store.config(key)).enabled:
+            raise StartRefused(OFF)
+
+    async def thread_queued(self, key: CoordinatorKey, thread_id: int) -> int:
+        """What was written in the thread and hasn't gone into its agent yet."""
+        return len(await self._reasons.pending(key, thread_id))
+
+    async def stop_thread(self, key: CoordinatorKey, thread_id: int) -> None:
+        """Stops the thread's agent, at its wrap-up or Close, and drops what hadn't gone in. Stopping one that doesn't
+        run changes nothing; a service that doesn't answer leaves it saved as stopped, its run's `error` saying its
+        session may still be open."""
+        await self._retire(ChatKey(key, thread_id))
+
+    async def stop(self, key: CoordinatorKey) -> CoordinatorState:
+        """The owner's Stop: a live coordinator stops now, whatever it was doing, and sleeps until something wakes it
+        again, when it resumes its conversation. What woke it and hasn't gone in yet waits for that start. One still
+        starting is refused (StartRefused): stop it once it runs. Stopping one that doesn't run changes nothing. When the
+        service doesn't answer, it is saved as stopped, its state's `error` says its session may still be open (marked
+        `stop_unanswered`: no failed start), and StartRefused says it too."""
+        await self._place(key)
+        chat = ChatKey(key)
+        runtime = self._runtime(chat)
+        async with runtime.lock:
+            session = await self._sessions.get(key)
+            if runtime.starting or (session is not None and session.launching):
+                label = session.label if session is not None else "The coordinator"
+                raise StartRefused(f"{label} is starting: stop it once it runs.")
+            runtime.ended = (
+                False  # stopped on purpose: nothing starts it again but a wake
+            )
+            try:
+                await self._stop(chat, runtime)
+            except StartRefused as refused:
+                # Saved as stopped already, but the service didn't answer: its state says so, as every other stop's does,
+                # until a start goes through, and the owner hears why. No failed start: what it holds stays with it.
+                runtime.stop_error = str(refused)
+                self._changed()
+                raise
+        self._changed()
+        return await self.state(key)
+
+    async def _start(
+        self, chat: ChatKey, runtime: _Runtime, before: CoordinatorSession | None
+    ) -> None:
+        launch = await self._launch_of(chat, before, self._new_id())
+        # Saved before the service is asked: if a restart cuts the start, the next process asks again with its run id.
+        await self._save(
+            CoordinatorSession(
+                chat.coordinator,
+                launch.provider,
+                launch.model,
+                launch.effort,
+                session_id=launch.resume,
+                run_id=launch.run_id,
+                launching=True,
+                label=launch.label,
+                thread_id=chat.thread,
+                resume=launch.resume is not None,
+            )
+        )
+        runtime.starting, runtime.launching, runtime.error, runtime.ended = (
+            True,
+            True,
+            None,
+            False,
+        )
+        runtime.stop_error = None
+        self._spawn(self._launch(chat, launch, before))
+        self._changed()
+
+    async def _launch_of(
+        self,
+        chat: ChatKey,
+        before: CoordinatorSession | None,
+        run_id: str,
+        resume: str | None = None,
+    ) -> CoordinatorLaunch:
+        """What a start asks for. `resume`: the session a start cut by a restart was resuming; else its last one, when
+        its recipe's provider is the same."""
+        key = chat.coordinator
+        config = await self._store.config(key)
+        place = await self._place(key)
+        recipe = self._recipe(config, await self._store.settings())
+        if resume is None:
+            resume = _resumable(before, recipe)
+        thread = None
+        on: tuple[tuple[str, str | None], ...] = ()
+        organisation_on = False
+        if chat.thread is not None:
+            # A thread's agent: fresh, never forked from its coordinator's, its brief the thread's.
+            kept = await self._thread(chat.thread)
+            thread = ThreadLaunch(
+                kept,
+                tuple(p for i in kept.projects for p in place.projects if p.id == i),
+            )
+        elif key.kind is Kind.ORGANISATION:
+            on = await self._switched_on(place) if resume is None else ()
+        elif resume is None:
+            # A fresh project's or workspace's coordinator is told whether it escalates through the organisation's.
+            organisation_on = (await self._store.config(self.organisation)).enabled
+        return CoordinatorLaunch(
+            run_id,
+            place,
+            recipe.provider,
+            recipe.model,
+            recipe.effort,
+            resume,
+            on,
+            organisation_on,
+            thread,
+            threads=self._threads is not None,
+        )
+
+    async def _switched_on(
+        self, organisation: Place
+    ) -> tuple[tuple[str, str | None], ...]:
+        """The workspaces' and projects' coordinators switched on, each `(workspace, project)` by name (`project` None for
+        a workspace's), from the organisation's place: what its brief names."""
+        enabled = {c.key for c in await self._store.configs() if c.enabled}
+        return (
+            *(
+                (w.name, None)
+                for w in organisation.workspaces
+                if workspace_key(w.id) in enabled
+            ),
+            *(
+                (p.workspace, p.name)
+                for p in organisation.projects
+                if project_key(p.id) in enabled
+            ),
+        )
+
+    async def _launch(
+        self,
+        chat: ChatKey,
+        launch: CoordinatorLaunch,
+        before: CoordinatorSession | None,
+    ) -> None:
+        runtime = self._runtime(chat)
+        try:
+            launched = await self._launcher.launch(launch)
+        except Exception as error:
+            if not isinstance(error, StartRefused):
+                log.exception("could not start %s", launch.label)
+            async with runtime.lock:
+                # Back to its session before this start, whose conversation the next start resumes.
+                current = await self._sessions.get(chat.coordinator, chat.thread)
+                if before is not None:
+                    await self._save(before)
+                elif current is not None:
+                    await self._save(replace(current, launching=False))
+                runtime.starting = runtime.launching = False
+                runtime.error = (
+                    str(error)
+                    if isinstance(error, StartRefused)
+                    else f"It couldn't start: {error}"
+                )
+            self._changed()
+            return
+        async with runtime.lock:
+            now = self._clock()
+            runtime.sent_at = (
+                None if launch.resume else now
+            )  # a fresh one works on its brief first
+            # Stopped at a request: its brief goes in once someone answers, and nothing goes in before it.
+            runtime.brief_pending, runtime.unblocked_at = (
+                not launch.resume and launched.waiting,
+                None,
+            )
+            runtime.clear_since = now
+            await self._save(
+                CoordinatorSession(
+                    chat.coordinator,
+                    launch.provider,
+                    launch.model,
+                    launch.effort,
+                    session_id=launched.session_id,
+                    live=True,
+                    run_id=launch.run_id,
+                    label=launch.label,
+                    thread_id=chat.thread,
+                )
+            )
+            runtime.starting = runtime.launching = False
+            if not await self._wanted(chat):
+                await self._stop_quietly(
+                    chat, runtime
+                )  # switched off, or its thread ended, while it started
+        self._changed()
+        # What woke it, once it takes input.
+        self._spawn(self._deliver(chat))
+
+    # What woke it
+
+    async def _deliver(self, chat: ChatKey) -> None:
+        """Sends its next reason as a prompt, if it takes input: its turn ended, and it is done with what went in last.
+        One at a time: the next once its turn ended again. The next is a message first, then the reason about the task
+        closest to Done, as it stands now, then the rest, each oldest first."""
+        runtime = self._runtime(chat)
+        async with runtime.lock:
+            session = await self._sessions.get(chat.coordinator, chat.thread)
+            if session is None or not session.live:
+                return
+            seen = await self._seen(session)
+            if seen is not None:
+                self._observe(runtime, seen)
+            if seen is None or not self._takes_input(runtime, seen):
+                return
+            pending = await self._reasons.pending(chat.coordinator, chat.thread)
+            if not pending:
+                return
+            reason = await self._next(pending, session.label)
+            try:
+                sent = await self._launcher.brief(session.session_id or "", reason.text)
+            except NotDelivered as error:
+                log.warning("%s didn't take what woke it: %s", session.label, error)
+                return  # the service's next report, or the next look, tries again
+            if not sent:
+                log.warning(
+                    "%s waits at a request: what woke it goes in once it is answered",
+                    session.label,
+                )
+                return
+            await self._reasons.remove(reason.id)
+            runtime.sent_at = self._clock()
+        self._changed()
+
+    async def _next(self, pending: list[Reason], label: str) -> Reason:
+        """The tasks' columns are read now, so a task that moved since its reason was queued ranks where it is; with a
+        message waiting, none is read. A read that fails lets the oldest in."""
+        if any(r.message for r in pending):
+            return next_reason(pending, {})
+        tasks = {r.task_id for r in pending if r.task_id is not None}
+        return next_reason(
+            pending,
+            await read_left(
+                self._progress, tasks, f"{label}'s reasons go in oldest first"
+            ),
+        )
+
+    def _observe(self, runtime: _Runtime, seen: SeenAgent) -> None:
+        """While its brief waits on a request: seen working, it took its brief; idle `settle` seconds after the request
+        was answered, the brief went in unseen, or never will."""
+        if not runtime.brief_pending:
+            return
+        if seen.working:
+            runtime.brief_pending, runtime.sent_at = False, seen.since
+            return
+        now = self._clock()
+        if not seen.blocked and runtime.unblocked_at is None:
+            runtime.unblocked_at = now
+        if (
+            seen.ready
+            and runtime.unblocked_at is not None
+            and now - runtime.unblocked_at >= self._settle
+        ):
+            log.warning(
+                "a coordinator's brief never showed after its request was answered: what woke it goes in all the same"
+            )
+            runtime.brief_pending, runtime.sent_at = False, runtime.unblocked_at
+
+    def _takes_input(self, runtime: _Runtime, seen: SeenAgent) -> bool:
+        if runtime.brief_pending or not seen.ready:
+            return False
+        if runtime.sent_at is None:
+            return True
+        return (
+            seen.since >= runtime.sent_at
+            or self._clock() - runtime.sent_at >= self._settle
+        )
+
+    # Sleeping
+
+    async def tick(self) -> None:
+        """One look at every coordinator: what woke it goes in, and one with nothing to do for the idle stop stops."""
+        for session in list(self._saved.values()):
+            chat = session.chat
+            try:
+                if session.launching:
+                    if not self._runtime(chat).launching:
+                        await self._relaunch(chat)
+                    continue
+                if session.live and not await self._has_place(chat.coordinator):
+                    log.info(
+                        "%s has no project or workspace any more: stopping it",
+                        session.label,
+                    )
+                    await self._retire(chat)
+                    continue
+                if (
+                    session.live
+                    and chat.thread is not None
+                    and not await self._wanted(chat)
+                ):
+                    log.info(
+                        "%s isn't open, or its coordinator is off: stopping it",
+                        session.label,
+                    )
+                    await self._retire(chat)
+                    continue
+                if session.live:
+                    await self._reconcile(chat)
+                    await self._deliver(chat)
+                    await self._sleep_if_idle(chat)
+                elif self._runtime(chat).ended:
+                    await self._revive(chat)
+            except Exception:
+                log.exception("looking at %s failed", session.label)
+
+    async def _has_place(self, key: CoordinatorKey) -> bool:
+        try:
+            await self._places.place(key)
+        except LookupError:
+            return False
+        return True
+
+    async def _wanted(self, chat: ChatKey) -> bool:
+        """Whether its agent may run: its coordinator on, and a thread's still open."""
+        if not (await self._store.config(chat.coordinator)).enabled:
+            return False
+        if chat.thread is None:
+            return True
+        thread = (
+            await self._threads.get(chat.thread) if self._threads is not None else None
+        )
+        return thread is not None and thread.is_open
+
+    async def _revive(self, chat: ChatKey) -> None:
+        """A coordinator whose session ended with reasons waiting starts again (resuming as usual), so none is lost. A
+        refusal is tried again on the next look; a start that fails in the service is not."""
+        runtime = self._runtime(chat)
+        async with runtime.lock:
+            session = await self._sessions.get(chat.coordinator, chat.thread)
+            if (
+                not runtime.ended
+                or runtime.starting
+                or session is None
+                or session.live
+                or session.launching
+            ):
+                return
+            if not await self._wanted(chat) or not await self._reasons.pending(
+                chat.coordinator, chat.thread
+            ):
+                runtime.ended = False  # the next wake starts it
+                return
+            log.info("%s ended with reasons waiting: starting it again", session.label)
+            try:
+                await self._start(chat, runtime, session)
+            except StartRefused as refused:
+                runtime.error = str(refused)
+                self._changed()
+
+    async def _sleep_if_idle(self, chat: ChatKey) -> None:
+        runtime = self._runtime(chat)
+        key = chat.coordinator
+        async with runtime.lock:
+            session = await self._sessions.get(key, chat.thread)
+            if session is None or not session.live:
+                return
+            try:
+                items = await (
+                    self._items.count(key)
+                    if chat.thread is None
+                    else self._items.count_thread(key, chat.thread)
+                )
+                busy = bool(await self._reasons.pending(key, chat.thread)) or items > 0
+            except Exception:
+                log.exception("could not count what %s has to do", session.label)
+                return
+            now = self._clock()
+            if busy:
+                runtime.clear_since = now
+                return
+            seen = await self._seen(session)
+            if seen is None or not seen.ready:
+                return
+            quiet_since = max(seen.since, runtime.sent_at or 0.0, runtime.clear_since)
+            if (
+                now - quiet_since
+                < (await self._store.settings()).idle_stop_minutes * 60
+            ):
+                return
+            log.info("%s has had nothing to do: stopping it", session.label)
+            await self._stop_quietly(chat, runtime)
+        self._changed()
+
+    async def _stop_quietly(self, chat: ChatKey, runtime: _Runtime) -> None:
+        try:
+            await self._stop(chat, runtime)
+        except StartRefused as refused:
+            runtime.stop_error = str(refused)
+
+    async def _stop(self, chat: ChatKey, runtime: _Runtime) -> None:
+        """Under its lock. Saved first: it is no longer live, whether the service answers or not. Its session stays
+        named, for the next start to resume."""
+        current = await self._sessions.get(chat.coordinator, chat.thread)
+        runtime.sent_at, runtime.ended, runtime.brief_pending = None, False, False
+        if current is None or not current.live:
+            return
+        await self._save(replace(current, live=False))
+        self._changed()
+        if current.session_id:
+            await self._launcher.stop(current.session_id)
+
+    # The service's reports
+
+    async def adopt(self) -> None:
+        """After a restart: a coordinator saved live stays live until the service says its session ended. One whose start
+        the restart cut is starting until the next look asks again with its run id."""
+        now = self._clock()
+        for session in await self._sessions.all():
+            self._saved[session.chat] = session
+            runtime = self._runtime(session.chat)
+            runtime.clear_since = now
+            if session.launching:
+                runtime.starting = True
+                self._spawn(self._relaunch(session.chat))
+        if self.live_sessions():
+            self._tell(self._session_listeners)
+
+    def sessions_changed(self, session_ids: set[str]) -> None:
+        """The service reported a change of these agent sessions: each coordinator's of them is looked at now."""
+        for session in list(self._saved.values()):
+            if session.live and session.session_id in session_ids:
+                self._spawn(self._reconcile(session.chat))
+                self._spawn(self._deliver(session.chat))
+
+    async def _relaunch(self, chat: ChatKey) -> None:
+        """A start a restart cut: asked again with its run id, which gives the session the first ask made, if any. When
+        it can't be asked again (its place is gone), it is no longer starting, and its state says why."""
+        runtime = self._runtime(chat)
+        async with runtime.lock:
+            current = await self._sessions.get(chat.coordinator, chat.thread)
+            if current is None or not current.launching or runtime.launching:
+                return
+            try:
+                launch = await self._launch_of(
+                    chat,
+                    None,
+                    current.run_id or self._new_id(),
+                    resume=current.session_id if current.resume else None,
+                )
+            except CoordinatorNotFound:
+                await self._save(replace(current, launching=False))
+                runtime.starting, runtime.error = False, CUT
+                self._changed()
+                return
+            runtime.starting = runtime.launching = True
+        await self._launch(chat, launch, None)
+
+    async def _reconcile(self, chat: ChatKey) -> None:
+        """What the service says of its session now: ended (closed, failed or unknown), it is no longer live, and with
+        reasons waiting it starts again."""
+        runtime = self._runtime(chat)
+        async with runtime.lock:
+            current = await self._sessions.get(chat.coordinator, chat.thread)
+            if current is None or not current.live:
+                return
+            seen = await self._seen(current)
+            if seen is not None:
+                self._observe(runtime, seen)
+                if not seen.ended:
+                    return
+            runtime.sent_at, runtime.brief_pending, runtime.ended = None, False, True
+            await self._save(replace(current, live=False))
+            self._spawn(self._revive(chat))  # with reasons waiting, it starts again
+        self._changed()
+
+    # The loop
+
+    async def start(self) -> None:
+        """Looks at every coordinator every `every` seconds until `close`."""
+        if self._loop is None:
+            self._loop = asyncio.create_task(self._run())
+
+    async def _run(self) -> None:
+        while True:
+            await asyncio.sleep(self._every)
+            await self.tick()
+
+    async def settled(self) -> None:
+        """Waits for the starts and deliveries under way: for tests."""
+        while running := [task for task in self._pending if not task.done()]:
+            await asyncio.gather(*running, return_exceptions=True)
+
+    async def close(self) -> None:
+        tasks = [*self._pending, *([self._loop] if self._loop else [])]
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        self._loop = None
+
+    # Helpers
+
+    def _runtime(self, chat: ChatKey) -> _Runtime:
+        if (runtime := self._runtimes.get(chat)) is None:
+            runtime = self._runtimes[chat] = _Runtime()
+        return runtime
+
+    async def _thread(self, thread_id: int) -> CoordinatorThread:
+        """The thread, as kept. Raises CoordinatorNotFound."""
+        thread = (
+            await self._threads.get(thread_id) if self._threads is not None else None
+        )
+        if thread is None:
+            raise CoordinatorNotFound(NO_THREAD.format(thread=thread_id))
+        return thread
+
+    async def _place(self, key: CoordinatorKey) -> Place:
+        try:
+            return await self._places.place(key)
+        except LookupError:
+            raise CoordinatorNotFound(
+                f"There is no {key.kind.value} {key.id}."
+            ) from None
+
+    @staticmethod
+    def _recipe(config: CoordinatorConfig, settings: CoordinatorSettings) -> Recipe:
+        return (
+            config.recipe
+            if config.recipe is not None
+            else settings.default_recipe(config.key.kind)
+        )
+
+    async def _seen(self, session: CoordinatorSession) -> SeenAgent | None:
+        """Its agent session as the service last reported it; None when the service doesn't know it."""
+        if not session.session_id:
+            return None
+        return await self._launcher.seen(session.session_id)
+
+    def _spawn(self, work: Coroutine[Any, Any, Any]) -> asyncio.Task:
+        task = asyncio.create_task(work)
+        self._pending.add(task)
+        task.add_done_callback(self._pending.discard)
+        return task
+
+    async def _save(self, session: CoordinatorSession) -> None:
+        before = self.live_sessions()
+        await self._sessions.save(session)
+        self._saved[session.chat] = session
+        if self.live_sessions() != before:
+            self._tell(self._session_listeners)
+
+    def _changed(self) -> None:
+        self._tell(self._listeners)
+
+    def _tell(self, listeners: list[Callable[[], None]]) -> None:
+        for listener in listeners:
+            try:
+                listener()
+            except Exception:
+                log.exception("a coordinators listener failed")
+
+
+def _resumable(session: CoordinatorSession | None, recipe: Recipe) -> str | None:
+    """The conversation a start picks up again: its last agent session, by the same provider."""
+    if session is None or not session.session_id:
+        return None
+    if session.provider != recipe.provider:
+        return None
+    return session.session_id

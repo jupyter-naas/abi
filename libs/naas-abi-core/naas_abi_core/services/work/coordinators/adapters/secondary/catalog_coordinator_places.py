@@ -1,0 +1,210 @@
+"""Projects and workspaces as coordinators cover them, read afresh from the project catalogs of one organisation each
+time: a renamed project or edited instructions reach the next start. The organisation coordinator covers every project
+of every workspace of its organisation, and no other."""
+
+from collections.abc import Awaitable, Callable, Sequence
+from dataclasses import dataclass
+from typing import Protocol
+
+from naas_abi_core.services.work.coordinators.domain.models import (
+    CoordinatorKey,
+    Kind,
+    Place,
+    ScopeProject,
+    ScopeWorkspace,
+    organisation_key,
+    project_key,
+    workspace_key,
+)
+from naas_abi_core.services.work.projects.domain.catalog import instruction_layers
+from naas_abi_core.services.work.projects.domain.models import (
+    InstructionLayer,
+    InstructionLevel,
+    Project,
+    WorkspaceSettings,
+)
+from naas_abi_core.services.work.runs.domain.briefs import instructions_text
+from naas_abi_core.services.work.runs.domain.models import (
+    InstructionLayer as RunsLayer,
+)
+from naas_abi_core.services.work.runs.domain.models import (
+    InstructionLevel as RunsLevel,
+)
+
+
+class WorkspaceCatalog(Protocol):
+    """The projects of one workspace and the instructions above them: `projects.domain.catalog.ProjectCatalog`."""
+
+    async def projects(self) -> list[Project]: ...
+
+    async def workspace_settings(self) -> WorkspaceSettings: ...
+
+    async def organisation_instructions(self) -> str: ...
+
+
+@dataclass(frozen=True)
+class CatalogWorkspace:
+    """A workspace of the organisation: its id, its name, and its project catalog."""
+
+    id: str
+    name: str
+    catalog: WorkspaceCatalog
+
+
+@dataclass(frozen=True)
+class _Read:
+    workspace: CatalogWorkspace
+    settings: WorkspaceSettings
+    projects: tuple[Project, ...]
+
+
+class CatalogCoordinatorPlaces:
+    def __init__(
+        self,
+        organisation_id: str,
+        workspaces: Callable[[], Awaitable[Sequence[CatalogWorkspace]]],
+    ) -> None:
+        """`workspaces`: the organisation's workspaces, each with its catalog, read at each call."""
+        self._organisation = organisation_key(organisation_id)
+        self._organisation_id = organisation_id
+        self._workspaces = workspaces
+
+    @property
+    def organisation(self) -> CoordinatorKey:
+        return self._organisation
+
+    async def place(self, key: CoordinatorKey) -> Place:
+        read, organisation_text = await self._read()
+        if key.kind is Kind.ORGANISATION:
+            if key != self._organisation:
+                raise LookupError(key)
+            return self._organisation_place(read, organisation_text)
+        for workspace in read:
+            if key.kind is Kind.WORKSPACE and key.id == workspace.workspace.id:
+                return self._workspace_place(workspace, organisation_text)
+            if key.kind is Kind.PROJECT:
+                for project in workspace.projects:
+                    if project.id == key.id:
+                        return self._project_place(
+                            project, workspace, organisation_text
+                        )
+        raise LookupError(key)
+
+    async def places(self) -> list[Place]:
+        read, organisation_text = await self._read()
+        projects = sorted(
+            ((p, w) for w in read for p in w.projects), key=lambda pair: pair[0].id
+        )
+        return [
+            # Its instructions only `place(organisation)` builds: only a start reads them.
+            self._organisation_place(read, None),
+            *(self._workspace_place(w, organisation_text) for w in read),
+            *(self._project_place(p, w, organisation_text) for p, w in projects),
+        ]
+
+    async def _read(self) -> tuple[list[_Read], str]:
+        """Every workspace, by id, with its settings and projects, and the instructions for every project of the
+        organisation."""
+        read = []
+        organisation_text = ""
+        for workspace in sorted(await self._workspaces(), key=lambda w: w.id):
+            catalog = workspace.catalog
+            projects = sorted(await catalog.projects(), key=lambda p: p.id)
+            read.append(
+                _Read(workspace, await catalog.workspace_settings(), tuple(projects))
+            )
+            organisation_text = organisation_text or (
+                await catalog.organisation_instructions()
+            )
+        return read, organisation_text
+
+    def _project_place(
+        self, project: Project, workspace: _Read, organisation_text: str
+    ) -> Place:
+        """Its project's instructions, as its project's agents get them."""
+        layers = instruction_layers(
+            project, workspace.settings, workspace.workspace.name, organisation_text
+        )
+        return Place(
+            project_key(project.id),
+            workspace.workspace.id,
+            workspace.workspace.name,
+            project.name,
+            (_scope(project, workspace),),
+            _text(layers),
+            organisation_id=self._organisation_id,
+        )
+
+    def _workspace_place(self, workspace: _Read, organisation_text: str) -> Place:
+        """Every project of the workspace, first one first; the instructions for every project of the organisation
+        (unless the workspace turned them off) and its own, none of one project's."""
+        layers = []
+        if workspace.settings.use_organisation:
+            layers.append(
+                InstructionLayer(InstructionLevel.ORGANISATION, "", organisation_text)
+            )
+        layers.append(
+            InstructionLayer(
+                InstructionLevel.WORKSPACE,
+                workspace.workspace.name,
+                workspace.settings.instructions,
+            )
+        )
+        return Place(
+            workspace_key(workspace.workspace.id),
+            workspace.workspace.id,
+            workspace.workspace.name,
+            None,
+            tuple(_scope(p, workspace) for p in workspace.projects),
+            _text(layers),
+            organisation_id=self._organisation_id,
+        )
+
+    def _organisation_place(
+        self, read: list[_Read], organisation_text: str | None
+    ) -> Place:
+        """Every project of every workspace, by workspace then project; the instructions as each workspace's
+        coordinator gets them, for every workspace: those for every project once (unless every workspace turned them
+        off), then each workspace's own. None for `organisation_text`: none at all."""
+        layers = []
+        if organisation_text is not None:
+            if not read or any(w.settings.use_organisation for w in read):
+                layers.append(
+                    InstructionLayer(
+                        InstructionLevel.ORGANISATION, "", organisation_text
+                    )
+                )
+            layers += [
+                InstructionLayer(
+                    InstructionLevel.WORKSPACE,
+                    w.workspace.name,
+                    w.settings.instructions,
+                )
+                for w in read
+            ]
+        return Place(
+            self._organisation,
+            None,
+            "",
+            None,
+            tuple(_scope(p, w) for w in read for p in w.projects),
+            _text(layers),
+            tuple(ScopeWorkspace(w.workspace.id, w.workspace.name) for w in read),
+            organisation_id=self._organisation_id,
+        )
+
+
+def _scope(project: Project, workspace: _Read) -> ScopeProject:
+    return ScopeProject(
+        project.id, project.name, workspace.workspace.name, workspace.workspace.id
+    )
+
+
+def _text(layers: Sequence[InstructionLayer]) -> str:
+    return instructions_text(
+        [
+            RunsLayer(RunsLevel(layer.level.value), layer.name, layer.text)
+            for layer in layers
+            if layer.text.strip()
+        ]
+    )

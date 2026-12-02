@@ -1170,12 +1170,15 @@ class TaskBoard:
         note: str,
         author: str,
         fallback_owner: Callable[[], Awaitable[str | None]] | None = None,
+        idempotency_key: str | None = None,
     ) -> tuple[Task, str]:
         """A proposal filed by its coordinator, or by the work service once its coordinator can't take it: a task in the
         project's Incoming as an agent's `work task new` makes it, from `origin_id` (which may be gone by now), with
         `note` on it signed `author`. The new task and its column's label. Refused when the project's workflow for new
         tasks has no Incoming column. It counts toward no cap: its proposal was counted already. It is its origin task's
-        owner's, as an agent's task is, or, once that task is gone or no one's, the one `fallback_owner` reads then."""
+        owner's, as an agent's task is, or, once that task is gone or no one's, the one `fallback_owner` reads then.
+        `idempotency_key` names the proposal (`proposal:<id>`): a repeat gets the task the first filing made, and its
+        note is not added again when the task has it already."""
         title, description = _title(title), _description(description)
         async with self._lock:
             workflow = await self._new_workflow(project_id)
@@ -1195,7 +1198,20 @@ class TaskBoard:
                 incoming.id,
                 from_task_id=origin_id,
                 owner_id=owner_id,
+                idempotency_key=idempotency_key,
             )
+            if idempotency_key is not None:
+                body = _note(note)
+                kept = next(
+                    (
+                        n
+                        for n in await self._notes.of_task(task.id)
+                        if n.author == author and n.body == body
+                    ),
+                    None,
+                )
+                if kept is not None:
+                    return task, incoming.label  # filed already, with its note
             try:
                 added = await self._notes.add(
                     task.project_id,
@@ -1223,6 +1239,7 @@ class TaskBoard:
         column: str | None,
         who: str,
         owner_id: str | None = None,
+        idempotency_key: str | None = None,
     ) -> tuple[Task, str]:
         """A coordinator creates a task at once, never as a proposal: the owner asked for it, or the coordinator
         found the problem itself. It goes to the project's workflow for new tasks, in its Incoming column, or in `column`
@@ -1230,7 +1247,8 @@ class TaskBoard:
         would: in Scoping, its agent starts. It comes from no task, and gets a note signed `coordinator` naming `who`
         ("The organisation coordinator" makes "Added by the organisation coordinator."). The new task and its column's label. Refused when
         that workflow has no Incoming column and none is named, or the column named is another. It is `owner_id`'s: the
-        project's first owner's, since no one made it by hand."""
+        project's first owner's, since no one made it by hand. `idempotency_key` names the coordinator's create: a
+        repeat gets the task the first one made, and its note is not added again when the task has it already."""
         title, description = _title(title), _description(description)
         if not await self._projects.exists(project_id):
             raise UnknownProject(project_id)
@@ -1245,8 +1263,22 @@ class TaskBoard:
                 workflow,
                 target.id,
                 owner_id=owner_id,
+                idempotency_key=idempotency_key,
             )
             body = f"Added by {who[:1].lower()}{who[1:]}."
+            if idempotency_key is not None:
+                kept = next(
+                    (
+                        n
+                        for n in await self._notes.of_task(task.id)
+                        if n.author == "coordinator" and n.body == body
+                    ),
+                    None,
+                )
+                if kept is not None:
+                    # created already, with its note: the column it is in now
+                    column_now = workflow.column(task.stage)
+                    return task, column_now.label if column_now else target.label
             try:
                 added = await self._notes.add(
                     task.project_id,
@@ -3118,15 +3150,25 @@ class TaskBoard:
         after: Iterable[int] = (),
         who: str | None = None,
         owner_id: str | None = None,
+        idempotency_key: str | None = None,
     ) -> Task:
         """You add a subtask, in the first column of its subtask workflow (Ready), after siblings of yours, to a top-level
         task at any stage until it has landed: see `adding` for what it does to the task, and `_add_subtask`.
         `who` adds it in your place, as the parent's note names it ("The project coordinator"): its add resets none
         of the parent's counts and counts as no send-back, and a parent in a column that splits (Scoping) refuses it, as
-        it does an agent's. It is yours, `owner_id`, else its parent owner's: one an agent or a coordinator adds is."""
+        it does an agent's. It is yours, `owner_id`, else its parent owner's: one an agent or a coordinator adds is.
+        `idempotency_key` names the work that adds it (`proposal:<id>`): a repeat gets the subtask the first add made,
+        and changes nothing."""
         return (
             await self._add_subtask(
-                parent_id, title, description, after, None, who, owner_id
+                parent_id,
+                title,
+                description,
+                after,
+                None,
+                who,
+                owner_id,
+                idempotency_key,
             )
         ).subtask
 
@@ -3154,6 +3196,7 @@ class TaskBoard:
         by: AgentLink | None,
         named: str | None = None,
         owner_id: str | None = None,
+        idempotency_key: str | None = None,
     ) -> AddedSubtask:
         """Adds the subtask to the top-level task, under the board's lock, with everything it does to the task: from its
         go column on, the task waits for the subtask to land in its go column and gets its final review again, its live
@@ -3202,6 +3245,14 @@ class TaskBoard:
                     "now would be replaced by its next split."
                 )
             siblings = await self._children(parent.id, parent.project_id)
+            if idempotency_key is not None:
+                made = next(
+                    (t for t in siblings if t.idempotency_key == idempotency_key), None
+                )
+                if made is not None:
+                    return AddedSubtask(
+                        made, parent, parent
+                    )  # added already: nothing changes
             built = None
             if (
                 parent.family_branch is None
@@ -3246,7 +3297,11 @@ class TaskBoard:
             # Yours when you add it; an agent's, or one added with no one named, is the parent's owner's.
             [added] = await self._tasks.add_subtasks(
                 parent,
-                [SubtaskDraft(title, description, links)],
+                [
+                    SubtaskDraft(
+                        title, description, links, idempotency_key=idempotency_key
+                    )
+                ],
                 subtasks.first,
                 [rank],
                 now,

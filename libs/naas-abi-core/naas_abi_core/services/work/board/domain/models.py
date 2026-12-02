@@ -538,6 +538,9 @@ class SubtaskDraft:
     description: str = ""
     after: tuple[int, ...] = ()
     after_drafts: tuple[int, ...] = ()
+    idempotency_key: str | None = (
+        None  # the work that adds it: a repeat finds the subtask
+    )
 
 
 @dataclass(frozen=True)
