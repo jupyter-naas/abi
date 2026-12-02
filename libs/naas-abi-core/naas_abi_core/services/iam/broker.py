@@ -244,6 +244,7 @@ KERNEL_SERVICES = (
     "event",
     "keyvalue",
     "model_registry",
+    "notification",
     "object_storage",
     "secret",
     "source_control",

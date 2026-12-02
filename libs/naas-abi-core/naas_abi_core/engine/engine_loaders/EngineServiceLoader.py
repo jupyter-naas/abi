@@ -12,6 +12,9 @@ from naas_abi_core.services.document.DocumentService import DocumentService
 from naas_abi_core.services.email.EmailService import EmailService
 from naas_abi_core.services.event.EventService import EventService
 from naas_abi_core.services.keyvalue.KeyValueService import KeyValueService
+from naas_abi_core.services.notification.NotificationService import (
+    NotificationService,
+)
 from naas_abi_core.services.object_storage.ObjectStorageService import (
     ObjectStorageService,
 )
@@ -29,6 +32,9 @@ SERVICES_DEPENDENCIES: dict[type, list[type]] = {
     # every write; requesting object storage must pull the event service
     # (and transitively the bus) so those events are always captured.
     ObjectStorageService: [EventService],
+    # Notifications are kept in documents, mailed through the email service,
+    # published live on the bus; the VAPID key is a secret.
+    NotificationService: [DocumentService, EmailService, BusService, Secret],
 }
 
 # Services loaded on demand from module dependencies. In NATS mode they all load:
@@ -43,6 +49,7 @@ ON_DEMAND_SERVICES: tuple[type, ...] = (
     EmailService,
     EventService,
     KeyValueService,
+    NotificationService,
     ObjectStorageService,
     Secret,
     TripleStoreService,
@@ -60,6 +67,7 @@ SERVICE_NAMES: dict[type, str] = {
     EmailService: "email",
     EventService: "event",
     KeyValueService: "kv",
+    NotificationService: "notification",
     ObjectStorageService: "object_storage",
     Secret: "secret",
     TripleStoreService: "triple_store",
@@ -199,6 +207,9 @@ class EngineServiceLoader:
             else None,
             events=self.__configuration.services.event.load()
             if self._should_load_service(EventService, services_to_load)
+            else None,
+            notification=self.__configuration.services.notification.load()
+            if self._should_load_service(NotificationService, services_to_load)
             else None,
             # Always loaded: the registry is a cheap in-memory store that
             # modules populate during their on_load. Any module declaring a
