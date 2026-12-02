@@ -13,6 +13,12 @@ from naas_abi_core.services.iam.catalog import ActionCatalog, ActionSpec, Resour
 SERVICE = "agent_session"
 SUBJECT_PREFIX = "abi.svc.agent_session.v1"
 
+# The subjects of a ``follow`` (``stream``) transfer: stored events, then live ones.
+FOLLOW = tuple(
+    f"{SUBJECT_PREFIX}.transfer.{operation}"
+    for operation in ("open", "*.start", "*.read", "*.close")
+)
+
 
 def _action(
     name: str,
@@ -55,7 +61,7 @@ CATALOG = ActionCatalog(
             "read",
             ("session",),
             "events",
-            "stream",
+            *FOLLOW,
             description="Read a session's events: a page, or a stream.",
         ),
         _action("StartSession", "write", ("session",), "start", creates=True),

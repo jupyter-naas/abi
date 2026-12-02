@@ -57,10 +57,17 @@ def test_non_finite_numbers_and_non_objects_are_refused():
 
 
 def test_the_registry_names_every_json_object_field_of_the_contract():
+    from naas_abi_proto.agent_session.v1 import agent_session_pb2
+
     named = set()
     for message in vector_store_pb2.DESCRIPTOR.message_types_by_name.values():
         for field in message.fields:
             if field.type == field.TYPE_BYTES and field.name in ("metadata", "payload", "filter"):
+                named.add((message.full_name, field.name))
+    # Agent sessions: an event's data, a question's answer.
+    for message in agent_session_pb2.DESCRIPTOR.message_types_by_name.values():
+        for field in message.fields:
+            if field.type == field.TYPE_BYTES:
                 named.add((message.full_name, field.name))
     assert named == {
         (message, field) for message, fields in JSON_OBJECT_FIELDS.items() for field in fields

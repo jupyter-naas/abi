@@ -11,25 +11,26 @@ import builtins
 import queue
 import time
 from collections import deque
-from collections.abc import Iterator
-from typing import TYPE_CHECKING, Any, Self
+from typing import TYPE_CHECKING, Any
 
 from naas_abi_core.engine.call_context import ANONYMOUS_PRINCIPAL, call_subject
 from naas_abi_core.services.agent_session.AgentSessionPorts import (
     FINAL_STATES,
-    AgentSessionError,
+    AgentSessions,
     AgentTransport,
     Answer,
     CapacityError,
     Clock,
     EventKind,
     Ids,
+    InvalidContentError,
     LivePublisher,
     ProfileResolver,
     RandomIds,
     Session,
     SessionClosedError,
     SessionEvent,
+    SessionEventStream,
     SessionNotFoundError,
     SessionPage,
     SessionState,
@@ -58,11 +59,6 @@ if TYPE_CHECKING:
     from naas_abi_core.engine.IEngine import IEngine
 
 
-class InvalidContentError(AgentSessionError):
-    code = "INVALID_REQUEST"
-    status = 422
-
-
 def text_content(content: str | list[dict[str, Any]]) -> list[dict[str, Any]]:
     """A prompt's content blocks: text only in this version."""
     if isinstance(content, str):
@@ -80,7 +76,7 @@ def text_content(content: str | list[dict[str, Any]]) -> list[dict[str, Any]]:
     return blocks
 
 
-class EventStream:
+class EventStream(SessionEventStream):
     """A session's events after ``after_seq``: stored, then live, with no gap
     and no duplicate.
 
@@ -112,6 +108,7 @@ class EventStream:
         self._next = max(0, after_seq) + 1
         self._backlog: deque[SessionEvent] = deque()
         self._read_store = True
+        self._polled = time.monotonic()  # the last store read
         self._final = False
         self.ended = False
 
@@ -121,6 +118,7 @@ class EventStream:
 
     def _fill(self) -> None:
         self._read_store = False
+        self._polled = time.monotonic()
         self._backlog.extend(
             self._store.read_events(
                 self._session_id, after_seq=self._next - 1, limit=self.PAGE
@@ -159,7 +157,9 @@ class EventStream:
                         continue
                     self.close()
                     return None
-            wait = self._poll
+            # The store is read again once ``poll_seconds`` pass with no live
+            # event, however short the caller's timeouts are.
+            wait = max(0.0, self._poll - (time.monotonic() - self._polled))
             if deadline is not None:
                 wait = min(wait, deadline - time.monotonic())
                 if wait <= 0:
@@ -167,7 +167,8 @@ class EventStream:
             try:
                 live = self._live.get(timeout=wait)
             except queue.Empty:
-                self._read_store = True  # the store is the truth
+                if time.monotonic() - self._polled >= self._poll:
+                    self._read_store = True  # the store is the truth
                 continue
             if live.seq == self._next:
                 self._backlog.append(live)
@@ -175,25 +176,13 @@ class EventStream:
                 self._read_store = True  # a gap: the store has it
         return None
 
-    def __iter__(self) -> Iterator[SessionEvent]:
-        while not self.ended:
-            event = self.read()
-            if event is not None:
-                yield event
-
     def close(self) -> None:
         if not self.ended:
             self.ended = True
             self._subscription.close()
 
-    def __enter__(self) -> Self:
-        return self
 
-    def __exit__(self, *exc: object) -> None:
-        self.close()
-
-
-class AgentSessionService(ServiceBase):
+class AgentSessionService(ServiceBase, AgentSessions):
     """Start, prompt, answer, cancel, resume, close, list, get, events, stream.
 
     A session is personal: ``session/<owner>/<id>``, placed in the container of

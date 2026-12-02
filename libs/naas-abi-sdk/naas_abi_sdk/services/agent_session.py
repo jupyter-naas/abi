@@ -1,0 +1,249 @@
+"""Agent sessions facade: start, prompt, answer, cancel, resume, close, list,
+get, events, and ``follow`` (the events from a ``seq``, then live ones).
+
+The serving engine runs the agents; every call goes to it over NATS. The
+caller is the module (or the user it acts for); a session is personal to it.
+``start`` places the session in the call's container, which must be the
+workspace it names (``call_context``'s ``container``,
+``abi:.../nexus:workspace/<id>``).
+"""
+
+from __future__ import annotations
+
+import asyncio
+import builtins
+import time
+from collections.abc import AsyncIterator
+from typing import Any
+
+from naas_abi_proto.agent_session.v1 import agent_session_pb2 as pb
+
+from naas_abi_sdk.services._codec import decode, message
+from naas_abi_sdk.services._streams import open_stream
+from naas_abi_sdk.services.errors import (
+    ProviderUnavailable,
+    ServiceError,
+    domain_error,
+)
+from naas_abi_sdk.services.models import (
+    AgentSession,
+    AgentSessionEvent,
+    AgentSessionPage,
+)
+from naas_abi_sdk.transport import RPCError
+
+TRANSFER_PREFIX = "abi.svc.agent_session.v1.transfer"
+FOLLOW = "follow"
+
+# Refusals that opening a follow again can outlive: no engine for a moment (a
+# handover), no room for a stream, a fault.
+_TRANSIENT = frozenset(
+    {"UNAVAILABLE", "RESOURCE_EXHAUSTED", "CAPACITY", "DEADLINE_EXCEEDED", "INTERNAL"}
+)
+
+Content = str | list[dict[str, Any]]
+
+
+def _blocks(content: Content) -> list[dict[str, Any]]:
+    if isinstance(content, str):
+        return [{"type": "text", "text": content}]
+    return [
+        {"type": str(block.get("type", "text")), "text": block.get("text")}
+        for block in content
+    ]
+
+
+def _filter(
+    workspace_id: str | None, state: str | None, cursor: str | None, limit: int
+) -> pb.SessionFilter:
+    return message(
+        pb.SessionFilter,
+        {
+            "workspace_id": workspace_id,
+            "state": state,
+            "cursor": cursor,
+            "limit": limit,
+        },
+    )
+
+
+class AgentSessionService:
+    """``client``: the engine's ``AgentSessionClient`` (``ABIClient.agent_session``)."""
+
+    def __init__(self, client: Any) -> None:
+        self._client = client
+
+    async def _call(self, operation: str, request: Any) -> Any:
+        try:
+            return await getattr(self._client, operation)(request)
+        except RPCError as exc:
+            raise domain_error(exc) from exc
+
+    async def start(
+        self,
+        *,
+        workspace_id: str,
+        profile_id: str,
+        title: str | None = None,
+        prompt: Content | None = None,
+    ) -> AgentSession:
+        """The session, state ``starting``, at once; the agent starts on the
+        serving engine, then takes ``prompt`` if given."""
+        request = message(
+            pb.StartRequest,
+            {
+                "workspace_id": workspace_id,
+                "profile_id": profile_id,
+                "title": title,
+                "prompt": _blocks(prompt) if prompt else [],
+            },
+        )
+        return decode((await self._call("start", request)).session)
+
+    async def prompt(self, session_id: str, content: Content) -> str:
+        """Start a turn; its id at once (``TURN_RUNNING`` while one runs)."""
+        request = message(
+            pb.PromptRequest, {"session_id": session_id, "content": _blocks(content)}
+        )
+        return (await self._call("prompt", request)).turn_id
+
+    async def answer(
+        self,
+        session_id: str,
+        request_id: str,
+        *,
+        option_id: str | None = None,
+        action: str | None = None,
+        content: dict[str, Any] | None = None,
+    ) -> None:
+        """A permission: ``option_id``, one of the options offered. A question:
+        ``action`` (``accept`` with ``content``, ``decline``, ``cancel``)."""
+        request = message(
+            pb.AnswerRequest,
+            {
+                "session_id": session_id,
+                "request_id": request_id,
+                "option_id": option_id,
+                "action": action,
+                "content": content,
+            },
+        )
+        await self._call("answer", request)
+
+    async def cancel(self, session_id: str) -> bool:
+        """Cancel the running turn; False when no turn runs."""
+        request = pb.CancelRequest(session_id=session_id)
+        return (await self._call("cancel", request)).cancelled
+
+    async def resume(self, session_id: str) -> str:
+        """Start a stopped session's agent again; the session's state."""
+        request = pb.ResumeRequest(session_id=session_id)
+        return (await self._call("resume", request)).state
+
+    async def close(self, session_id: str) -> AgentSession:
+        request = pb.CloseRequest(session_id=session_id)
+        return decode((await self._call("close", request)).session)
+
+    async def list(
+        self,
+        *,
+        workspace_id: str | None = None,
+        state: str | None = None,
+        cursor: str | None = None,
+        limit: int = 50,
+    ) -> AgentSessionPage:
+        """The caller's own sessions, newest first."""
+        request = pb.ListRequest(filter=_filter(workspace_id, state, cursor, limit))
+        return _page(await self._call("list", request))
+
+    async def list_all(
+        self,
+        *,
+        workspace_id: str | None = None,
+        state: str | None = None,
+        cursor: str | None = None,
+        limit: int = 50,
+    ) -> AgentSessionPage:
+        """Every user's sessions (a platform admin), newest first."""
+        request = pb.ListAllRequest(filter=_filter(workspace_id, state, cursor, limit))
+        return _page(await self._call("list_all", request))
+
+    async def get(self, session_id: str) -> AgentSession:
+        request = pb.GetRequest(session_id=session_id)
+        return decode((await self._call("get", request)).session)
+
+    async def events(
+        self, session_id: str, *, after_seq: int = 0, limit: int = 100
+    ) -> builtins.list[AgentSessionEvent]:
+        """A page of stored events after ``after_seq``, in ``seq`` order."""
+        request = pb.EventsRequest(
+            session_id=session_id, after_seq=after_seq, limit=limit
+        )
+        return [decode(e) for e in (await self._call("events", request)).events]
+
+    async def follow(
+        self,
+        session_id: str,
+        *,
+        after_seq: int = 0,
+        reconnect_seconds: float = 60.0,
+    ) -> AsyncIterator[AgentSessionEvent]:
+        """The session's events after ``after_seq``: stored, then live, with no
+        gap and no duplicate, until the session is closed or failed.
+
+        A follow ends when its engine drains (a deploy): it is opened again
+        from the last ``seq`` received, on the next serving engine. A refusal
+        at the open (``NotFound``, ``PermissionDenied``) is raised; with no
+        engine to answer for ``reconnect_seconds``, ``ProviderUnavailable``.
+        """
+        last = max(0, after_seq)
+        failing_since: float | None = None
+        delay = 0.05
+        while True:
+            metadata = pb.Follow(session_id=session_id, after_seq=last)
+            opened = False
+            try:
+                async with open_stream(
+                    self._client, TRANSFER_PREFIX, FOLLOW, metadata.SerializeToString()
+                ) as frames:
+                    if frames is None:
+                        raise ProviderUnavailable(
+                            "UNAVAILABLE", "No engine serves agent sessions"
+                        )
+                    opened, failing_since, delay = True, None, 0.05
+                    async for frame in frames:
+                        batch = pb.FollowFrame.FromString(frame)
+                        for event in batch.events:
+                            if event.seq <= last:
+                                continue  # received before a reopen
+                            if event.seq != last + 1:
+                                raise ServiceError(
+                                    "INTERNAL", f"Follow skipped to seq {event.seq}"
+                                )
+                            last = event.seq
+                            yield decode(event)
+                        if batch.end:
+                            return
+                continue  # the engine drained: open it again at once
+            except Exception as exc:
+                if (
+                    not opened
+                    and isinstance(exc, ServiceError)
+                    and exc.code not in _TRANSIENT
+                ):
+                    raise  # refused: NotFound, PermissionDenied...
+                now = time.monotonic()
+                failing_since = failing_since or now
+                if now - failing_since >= reconnect_seconds:
+                    raise ProviderUnavailable(
+                        "UNAVAILABLE", "No engine serves agent sessions"
+                    ) from exc
+            await asyncio.sleep(delay)
+            delay = min(delay * 2, 2.0)
+
+
+def _page(response: Any) -> AgentSessionPage:
+    return AgentSessionPage(
+        items=[decode(s) for s in response.items],
+        cursor=response.cursor if response.HasField("cursor") else None,
+    )

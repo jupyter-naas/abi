@@ -8,6 +8,7 @@ no gap). This module imports no adapter and no ACP code.
 
 from __future__ import annotations
 
+import builtins
 import uuid
 from abc import ABC, abstractmethod
 from collections.abc import Callable, Iterator
@@ -252,6 +253,31 @@ class ServiceNotRunningError(AgentSessionError):
     status = 503
 
 
+class InvalidContentError(AgentSessionError):
+    """A prompt that is not text blocks, or a request field the service
+    cannot take (a start whose workspace is not the call's)."""
+
+    code = "INVALID_REQUEST"
+    status = 422
+
+
+# The service's refusals by wire code, for the clients that read them back.
+ERRORS_BY_CODE: dict[str, type[AgentSessionError]] = {
+    cls.code: cls
+    for cls in (
+        TurnRunningError,
+        RequestNotOpenError,
+        InvalidAnswerError,
+        ResumeUnsupportedError,
+        SessionClosedError,
+        CapacityError,
+        ProfileNotFoundError,
+        ServiceNotRunningError,
+        InvalidContentError,
+    )
+}
+
+
 class StoreConflict(Exception):
     """A compare-and-set write lost: a session at another version, or an event
     ``seq`` that is stored already or does not follow the newest one."""
@@ -259,6 +285,99 @@ class StoreConflict(Exception):
 
 class StoredSessionNotFound(KeyError):
     pass
+
+
+# ---------------------------------------------------------------------------
+# The primary port: what callers use, in process or over NATS
+# ---------------------------------------------------------------------------
+
+
+class SessionEventStream(ABC):
+    """A session's events after a ``seq``: stored, then live, with no gap and
+    no duplicate. It ends after the ``status`` event of ``closed`` or
+    ``failed``. Close it after use (a context manager)."""
+
+    ended: bool
+
+    @abstractmethod
+    def read(self, timeout: float | None = None) -> SessionEvent | None:
+        """The next event; None after ``timeout`` seconds, or at the end."""
+
+    @abstractmethod
+    def close(self) -> None: ...
+
+    def __iter__(self) -> Iterator[SessionEvent]:
+        while not self.ended:
+            event = self.read()
+            if event is not None:
+                yield event
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        self.close()
+
+
+class AgentSessions(ABC):
+    """The operations of ``AgentSessionService``. The NATS client of a client
+    engine implements them too, with the same errors."""
+
+    @abstractmethod
+    def start(
+        self,
+        *,
+        workspace_id: str,
+        profile_id: str,
+        title: str | None = None,
+        prompt: str | list[dict[str, Any]] | None = None,
+    ) -> Session: ...
+
+    @abstractmethod
+    def prompt(self, session_id: str, content: str | list[dict[str, Any]]) -> str: ...
+
+    @abstractmethod
+    def answer(self, session_id: str, request_id: str, answer: Answer) -> None: ...
+
+    @abstractmethod
+    def cancel(self, session_id: str) -> bool: ...
+
+    @abstractmethod
+    def resume(self, session_id: str) -> SessionState: ...
+
+    @abstractmethod
+    def close(self, session_id: str) -> Session: ...
+
+    @abstractmethod
+    def list(
+        self,
+        *,
+        workspace_id: str | None = None,
+        state: SessionState | None = None,
+        cursor: str | None = None,
+        limit: int = 50,
+    ) -> SessionPage: ...
+
+    @abstractmethod
+    def list_all(
+        self,
+        *,
+        workspace_id: str | None = None,
+        state: SessionState | None = None,
+        cursor: str | None = None,
+        limit: int = 50,
+    ) -> SessionPage: ...
+
+    @abstractmethod
+    def get(self, session_id: str) -> Session: ...
+
+    @abstractmethod
+    def events(
+        self, session_id: str, *, after_seq: int = 0, limit: int = 100
+    ) -> builtins.list[SessionEvent]: ...
+
+    @abstractmethod
+    def stream(self, session_id: str, *, after_seq: int = 0) -> SessionEventStream: ...
 
 
 # ---------------------------------------------------------------------------

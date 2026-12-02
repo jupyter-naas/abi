@@ -17,3 +17,13 @@ the engine's `transfer/v1` streams:
 `rows` and `triples` are async iterators read once inside the block, frames are
 fetched as they are iterated, and an engine without the stream endpoint falls
 back to the unary `query`/`get`.
+
+`AgentSessionService` (`agent_session.py`, hand-written; DTOs `AgentSession`,
+`AgentSessionEvent`, `AgentSessionPage` generated) drives agent sessions on the
+serving engine: `start` (in the workspace's container: `call_context.inside`),
+`prompt`, `answer`, `cancel`, `resume`, `close`, `list`, `list_all`, `get`,
+`events`, and `follow(session_id, after_seq=)`, an async iterator of the events
+after a `seq`, stored then live, until the session is closed or failed. A
+follow ends when its engine drains; the iterator opens it again from the last
+`seq` it gave, with no gap and no duplicate. Close it with `aclosing` when you
+stop early. Core's `services/agent_session/AGENTS.md`, "NATS", has the contract.

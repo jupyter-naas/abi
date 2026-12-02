@@ -6,6 +6,7 @@ from collections.abc import Callable
 from typing import Any
 
 from naas_abi_sdk.activity_log import ActivityLogClient
+from naas_abi_sdk.agent_session import AgentSessionClient
 from naas_abi_sdk.bus import BusClient
 from naas_abi_sdk.cache import CacheClient
 from naas_abi_sdk.coding_environment import CodingEnvironmentClient
@@ -37,6 +38,7 @@ class ABIClient:
         self._transport = Transport(url, token, timeout, **connection_options)
         self.bus = BusClient(self._transport)
         self.activity_log = ActivityLogClient(self._transport)
+        self.agent_session = AgentSessionClient(self._transport)
         self.cache = CacheClient(self._transport)
         self.coding_environment = CodingEnvironmentClient(self._transport)
         self.dataset = DatasetClient(self._transport)

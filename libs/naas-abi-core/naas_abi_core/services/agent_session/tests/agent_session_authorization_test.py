@@ -1,10 +1,11 @@
-"""Agent sessions authorize every operation, in process (the NATS contract
-comes with the NATS adapters). A session is personal: another user gets not
-found, the owner acts, a platform admin lists every session and reads it, read
-only."""
+"""Agent sessions authorize every operation, in process and over NATS alike. A
+session is personal: another user gets not found, the owner acts, a platform
+admin lists every session and reads it, read only. Over NATS the caller is the
+verified token's: a delegated token acts for its user only."""
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import UTC, datetime
 
 import pytest
@@ -15,22 +16,36 @@ from naas_abi_core.engine.call_context import (
     service_account,
     use_call_context,
 )
+from naas_abi_core.engine.nats_test_tokens import TEST_TOKENS
+from naas_abi_core.services.agent_session.adapters.primary.agent_session__primary_adapter__NATS import (
+    AgentSessionPrimaryAdapterNATS,
+)
+from naas_abi_core.services.agent_session.adapters.secondary.AgentSessionSecondaryAdapterNATSClient import (
+    AgentSessionSecondaryAdapterNATSClient,
+)
 from naas_abi_core.services.agent_session.AgentSessionPorts import (
     Answer,
     Session,
     SessionNotFoundError,
     SessionState,
 )
+from naas_abi_core.services.agent_session.tests.nats_support import (
+    RemoteService,
+    Served,
+    workspace_container,
+)
 from naas_abi_core.services.agent_session.tests.support import (
     build,
     wait_state,
 )
 from naas_abi_core.services.iam.IAMPorts import PermissionDeniedError
-from naas_abi_core.services.iam.names import anywhere
+from naas_abi_core.services.iam.names import PLATFORM, anywhere, resource_name
 from naas_abi_core.services.iam.roles import MEMBER, PLATFORM_ADMIN
 from naas_abi_core.services.iam.tests.authorization_contract import (
+    JWT_SECRET,
     AuthorizationContract,
     contract_iam,
+    nats_server,
     wire,
 )
 from naas_abi_core.services.iam.tests.iam_harness import NEXUS, IAMHarness, statement
@@ -41,16 +56,27 @@ T0 = datetime(2026, 12, 1, tzinfo=UTC)
 class AgentSessionContract(AuthorizationContract):
     NOT_FOUND = (SessionNotFoundError,)
 
-    @pytest.fixture(params=["in_process"])
-    def transport(self, request):
-        return request.param
-
     @pytest.fixture
     def owner(self, contract_iam, tmp_path):
         service = wire(build(tmp_path), contract_iam)
         service.start_runner("engine-1")
         yield service
         service.stop_runner()
+
+    def primary(self, owner):
+        return AgentSessionPrimaryAdapterNATS(owner, JWT_SECRET)
+
+    def facade(self, nats_url, identity):
+        # The operations over NATS; a start in the workspace's container.
+        return RemoteService(
+            None,
+            AgentSessionSecondaryAdapterNATSClient(
+                nats_url, TEST_TOKENS.source(identity)
+            ),
+        )
+
+    def close_facade(self, facade):
+        facade._client.close()
 
     @pytest.fixture(autouse=True)
     def _caller(self, caller):
@@ -100,13 +126,40 @@ class TestReadEvents(AgentSessionContract):
 
 
 class TestStartSession(AgentSessionContract):
+    """Over NATS a session starts in its workspace's container (the call's),
+    which IAM knows: the create is checked on the name placed there."""
+
     ACTION = "agent_session:StartSession"
 
+    @pytest.fixture(autouse=True)
+    def _transport(self, transport):
+        self.over_nats = transport == "nats"
+
+    def prepare(self, owner):
+        owner.services.iam._register_catalog(NEXUS)
+        IAMHarness(owner.services.iam).register("ws-1")
+
     def resource(self, owner):
-        return f"abi:agent_session:session/{self.who}/-"
+        return resource_name(
+            "agent_session",
+            "session",
+            [self.who, "-"],
+            kind="path",
+            container=workspace_container("ws-1") if self.over_nats else PLATFORM,
+        )
 
     def call(self, service):
         return service.start(workspace_id="ws-1", profile_id="fake")
+
+    def _grant(self, h, caller, *statements):
+        """Placing the new session checks the create on its own name too (a
+        container IAM knows): the caller's sessions there, as a role gives."""
+        own = statement(
+            "Allow",
+            [self.ACTION],
+            [f"{workspace_container('ws-1')}/agent_session:session/{self.who}/*"],
+        )
+        h.grant(caller.id, *statements, *([own] if self.over_nats else []))
 
 
 class TestCancel(AgentSessionContract):
@@ -241,3 +294,91 @@ def test_an_anonymous_call_starts_nothing(world):
         service.start(workspace_id="ws-1", profile_id="fake")
     with as_service_account("engine"):
         assert service.list_all().items == []
+
+
+# -- over NATS ------------------------------------------------------------------------
+
+
+@pytest.fixture
+def remote_world(tmp_path):
+    """The service on its NATS primary, with IAM and a registered workspace."""
+    with nats_server() as url:
+        iam = contract_iam()
+        h = IAMHarness(iam)
+        iam._register_catalog(NEXUS)
+        ws = h.register("ws-1")
+        service = wire(build(tmp_path), iam)
+        service.start_runner("engine-1")
+        served = Served(service, url)
+        try:
+            yield served, h, ws
+        finally:
+            served.stop()
+            service.stop_runner()
+
+
+def _in(h: IAMHarness, ws: str, **who):
+    return use_call_context(replace(h.context(**who), container=ws))
+
+
+def test_over_nats_another_user_gets_not_found_and_the_owner_acts(remote_world):
+    served, h, ws = remote_world
+    client = served.client("api")
+    alice, bob = h.user("alice"), h.user("bob")
+    _own_sessions(h, alice.id)
+    _own_sessions(h, bob.id)
+    with _in(h, ws, actor="api", on_behalf_of=alice):
+        session = client.start(
+            workspace_id="ws-1", profile_id="fake", prompt="permission"
+        )
+    # The delegated user, never the actor or a request field.
+    assert session.owner == alice.id and session.container == ws
+    wait_state(served.service, session.id, "waiting")
+    with _in(h, ws, actor="api", on_behalf_of=bob):
+        for call in (
+            lambda: client.get(session.id),
+            lambda: client.events(session.id),
+            lambda: client.stream(session.id),
+            lambda: client.prompt(session.id, "text"),
+            lambda: client.answer(session.id, "r", Answer(option_id="allow")),
+            lambda: client.cancel(session.id),
+            lambda: client.resume(session.id),
+            lambda: client.close(session.id),
+        ):
+            with pytest.raises(SessionNotFoundError):
+                call()
+        assert client.list().items == []
+    with _in(h, ws, actor="api", on_behalf_of=alice):
+        assert [s.id for s in client.list().items] == [session.id]
+        with client.stream(session.id) as stream:
+            first = stream.read(timeout=10)
+            assert first is not None and first.seq == 1
+        assert client.cancel(session.id) is True
+        wait_state(served.service, session.id, "idle")
+        assert client.close(session.id).state == SessionState.CLOSED
+
+
+def test_over_nats_a_delegated_token_acts_for_its_user_only(remote_world):
+    """``api`` carries the user it serves in a delegation: it reaches that
+    user's sessions only. A module's own token carries no user: naming one in
+    its call context gives it nothing of that user's."""
+    served, h, ws = remote_world
+    alice, bob = h.user("alice"), h.user("bob")
+    _own_sessions(h, alice.id)
+    _own_sessions(h, bob.id)
+    api = served.client("api")
+    with _in(h, ws, actor="api", on_behalf_of=alice):
+        mine = api.start(workspace_id="ws-1", profile_id="fake")
+    with _in(h, ws, actor="api", on_behalf_of=bob):
+        theirs = api.start(workspace_id="ws-1", profile_id="fake")
+    with _in(h, ws, actor="api", on_behalf_of=alice):
+        assert api.get(mine.id).owner == alice.id
+        with pytest.raises(SessionNotFoundError):
+            api.get(theirs.id)
+        assert [s.id for s in api.list().items] == [mine.id]
+    h.service_account("some-module")
+    module = served.client("some-module")
+    with _in(h, ws, actor="some-module", on_behalf_of=alice):
+        with pytest.raises(SessionNotFoundError):
+            module.get(mine.id)
+        assert module.list().items == []

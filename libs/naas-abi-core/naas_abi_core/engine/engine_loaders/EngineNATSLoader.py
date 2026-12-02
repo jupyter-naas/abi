@@ -43,6 +43,12 @@ from naas_abi_core.services.activity_log.adapters.primary.activity_log__primary_
 from naas_abi_core.services.activity_log.adapters.secondary.ActivityLogSecondaryAdapterNATSClient import (
     ActivityLogSecondaryAdapterNATSClient,
 )
+from naas_abi_core.services.agent_session.adapters.primary.agent_session__primary_adapter__NATS import (
+    AgentSessionPrimaryAdapterNATS,
+)
+from naas_abi_core.services.agent_session.adapters.secondary.AgentSessionSecondaryAdapterNATSClient import (
+    AgentSessionSecondaryAdapterNATSClient,
+)
 from naas_abi_core.services.cache.adapters.primary.cache__primary_adapter__NATS import (
     CachePrimaryAdapterNATS,
 )
@@ -368,6 +374,18 @@ class EngineNATSLoader:
                 "EngineNATSLoader: activity_log is itself a NATS client "
                 '(adapter: "nats_rpc") -- not re-exposing a remote proxy'
             )
+
+        if services.agent_session_available() and not isinstance(
+            services.agent_session, AgentSessionSecondaryAdapterNATSClient
+        ):
+            # The service itself: it checks IAM as the verified caller, and its
+            # runner (this serving engine's) runs the agents.
+            primary_agent_session = AgentSessionPrimaryAdapterNATS(
+                services.agent_session, verifier
+            )
+            nats_runtime.run_coro(primary_agent_session.start(nc))
+            started.append(primary_agent_session)
+            logger.debug("EngineNATSLoader: exposed agent_session over NATS")
 
         if services.coding_environment_available() and not isinstance(
             services.coding_environment.adapter,

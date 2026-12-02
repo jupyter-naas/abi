@@ -26,6 +26,12 @@ from naas_abi_core.services.activity_log.adapters.primary.activity_log__primary_
 from naas_abi_core.services.activity_log.adapters.secondary.ActivityLogSecondaryAdapterNATSClient import (
     ActivityLogSecondaryAdapterNATSClient,
 )
+from naas_abi_core.services.agent_session.adapters.primary.agent_session__primary_adapter__NATS import (
+    AgentSessionPrimaryAdapterNATS,
+)
+from naas_abi_core.services.agent_session.adapters.secondary.AgentSessionSecondaryAdapterNATSClient import (
+    AgentSessionSecondaryAdapterNATSClient,
+)
 from naas_abi_core.services.coding_environment.adapters.primary.coding_environment__primary_adapter__NATS import (
     CodingEnvironmentPrimaryAdapterNATS,
 )
@@ -180,7 +186,37 @@ def _services(available: dict[str, object] | None = None) -> MagicMock:
             getattr(services, flag).adapter = adapter
     services.model_registry_available.return_value = "model_registry" in available
     services.cache_available.return_value = False
+    # Agent sessions: the service itself (or a client engine's NATS client).
+    services.agent_session_available.return_value = "agent_session" in available
+    if available.get("agent_session") not in (None, True):
+        services.agent_session = available["agent_session"]
     return services
+
+
+def test_expose_services_serves_agent_sessions_with_the_service_itself(monkeypatch):
+    config = SimpleNamespace(nats=NATSConfiguration(nats_url="nats://example:4222"))
+    loader = EngineNATSLoader(config)
+    monkeypatch.setattr("naas_abi_core.engine.nats_runtime.get_connection", MagicMock())
+    run_coro = MagicMock(side_effect=lambda coro, *a, **k: coro.close())
+    monkeypatch.setattr("naas_abi_core.engine.nats_runtime.run_coro", run_coro)
+
+    services = _services({"agent_session": True})
+    (primary,) = loader.expose_services(services)
+
+    assert isinstance(primary, AgentSessionPrimaryAdapterNATS)
+    assert primary._sessions is services.agent_session
+
+
+def test_expose_services_does_not_re_expose_the_agent_session_client(monkeypatch):
+    config = SimpleNamespace(nats=NATSConfiguration())
+    loader = EngineNATSLoader(config)
+    monkeypatch.setattr("naas_abi_core.engine.nats_runtime.get_connection", MagicMock())
+    run_coro = MagicMock(side_effect=lambda coro, *a, **k: coro.close())
+    monkeypatch.setattr("naas_abi_core.engine.nats_runtime.run_coro", run_coro)
+
+    client = MagicMock(spec=AgentSessionSecondaryAdapterNATSClient)
+    assert loader.expose_services(_services({"agent_session": client})) == []
+    run_coro.assert_not_called()
 
 
 def test_expose_services_is_a_noop_without_nats_config(monkeypatch):
