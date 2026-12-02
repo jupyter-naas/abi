@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { PanelLeft, PanelRight } from 'lucide-react';
+import { History, PanelLeft, PanelRight } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { useWorkspaceStore } from '@/stores/workspace';
 import { useIsMobile } from '@/hooks/use-is-mobile';
@@ -31,6 +31,8 @@ export function TopNav() {
   const toggleSidebar = useWorkspaceStore((s) => s.toggleSidebar);
   const contextPanelOpen = useWorkspaceStore((s) => s.contextPanelOpen);
   const toggleContextPanel = useWorkspaceStore((s) => s.toggleContextPanel);
+  const activityPanelOpen = useWorkspaceStore((s) => s.activityPanelOpen);
+  const toggleActivityPanel = useWorkspaceStore((s) => s.toggleActivityPanel);
   const storedPanelSection = useWorkspaceStore((s) => s.activePanelSection);
   const setActivePanelSection = useWorkspaceStore((s) => s.setActivePanelSection);
   const lastActivePanelSection = useWorkspaceStore((s) => s.lastActivePanelSection);
@@ -47,6 +49,7 @@ export function TopNav() {
   // Use defaults on server to prevent hydration mismatch
   const sidebarOpen = mounted ? !sidebarCollapsed : true;
   const panelOpen = mounted ? contextPanelOpen : false;
+  const activityOpen = mounted ? activityPanelOpen : false;
   const sectionToToggle = panelSectionToOpen(pathname, currentWorkspaceId, lastActivePanelSection);
 
   // Workspaces sits left of the dock, so its title does not occupy TopNav.
@@ -128,6 +131,21 @@ export function TopNav() {
 
         <div className="relative z-10 ml-auto flex items-center gap-1 pr-4">
           {actions}
+
+          <button
+            type="button"
+            onClick={toggleActivityPanel}
+            className={cn(
+              'flex h-7 w-7 items-center justify-center rounded-md transition-all',
+              'hover:bg-muted hover:text-foreground',
+              activityOpen ? 'text-foreground' : 'text-muted-foreground'
+            )}
+            title="Activity"
+            aria-label="Toggle activity panel"
+            aria-pressed={activityOpen}
+          >
+            <History size={14} />
+          </button>
 
           <button
             type="button"
