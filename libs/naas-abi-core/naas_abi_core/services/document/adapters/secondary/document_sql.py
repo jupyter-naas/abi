@@ -6,12 +6,13 @@ import base64
 import hashlib
 import json
 from abc import ABC, abstractmethod
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from contextlib import AbstractContextManager
 from datetime import UTC, datetime
 from functools import lru_cache
 from typing import Any, NamedTuple, cast
 
+from naas_abi_core import logger
 from naas_abi_core.services.document.adapters.secondary.document_codec import (
     ValueKind,
     decode,
@@ -22,16 +23,26 @@ from naas_abi_core.services.document.adapters.secondary.document_codec import (
     value_sort_parts,
 )
 from naas_abi_core.services.document.DocumentPort import (
+    BatchOperation,
     CollectionNotFound,
     CollectionSpec,
+    Delete,
     Document,
+    DocumentError,
     DocumentNotFound,
+    Event,
     FieldSpec,
     OrderBy,
+    OutboxEvent,
     Page,
+    PartitionMismatch,
     Predicate,
+    Put,
     Value,
     VersionConflict,
+    partition_of,
+    spec_json,
+    validate_batch,
     validate_data,
     validate_max_bytes,
     validate_name,
@@ -60,12 +71,23 @@ class DocumentSQL(ABC):
     allowlisted. The B608 annotations below cover that reviewed construction.
     """
 
-    def __init__(self, *, postgres: bool, documents: str, collections: str):
+    def __init__(
+        self,
+        *,
+        postgres: bool,
+        documents: str,
+        collections: str,
+        outbox: str = "abi_document_outbox",
+        sequences: str = "abi_document_outbox_sequences",
+    ):
         self.pg = postgres
         self.documents_table = documents
         self.collections_table = collections
+        self.outbox_table = outbox
+        self.sequences_table = sequences
         self.p = "%s" if postgres else "?"
         self._parse_spec = lru_cache(maxsize=128)(CollectionSpec.model_validate_json)
+        self._outbox_listeners: list[Callable[[], None]] = []
 
     @abstractmethod
     def transaction(self, *, write: bool = False) -> AbstractContextManager[Any]: ...
@@ -168,7 +190,12 @@ class DocumentSQL(ABC):
             clauses.append(f"data @> CAST({self.p} AS JSONB)")
         return "(" + " OR ".join(clauses) + ")"
 
-    def predicates(self, where: Sequence[Predicate], params: list[Any]) -> str:
+    def predicates(
+        self,
+        where: Sequence[Predicate],
+        params: list[Any],
+        spec: CollectionSpec | None = None,
+    ) -> str:
         """Compile predicates and append their bound values to `params`.
 
         Each clause below must append to `params` in the same left-to-right
@@ -179,9 +206,15 @@ class DocumentSQL(ABC):
         placeholder.
         """
         clauses = []
+        partition_key = spec.partition_key if spec is not None else None
         for field, operator, value in where:
             expression = self.field(field)
-            if operator == "exists":
+            if field == partition_key and operator == "eq" and isinstance(value, str):
+                # Each document's partition column holds this field's value:
+                # the column (and its index) reads only that partition.
+                params.append(value)
+                clause = f"partition = {self.p}"
+            elif operator == "exists":
                 clause = f"{expression} IS {'NOT ' if value else ''}NULL"
             elif operator in ("eq", "ne"):
                 clause = self.equal(expression, value, params)
@@ -251,6 +284,10 @@ class DocumentSQL(ABC):
 
     @staticmethod
     def merge_spec(old: CollectionSpec, new: CollectionSpec) -> CollectionSpec:
+        if new.partition_key is not None and new.partition_key != old.partition_key:
+            raise ValueError(
+                f"Cannot set or change the partition key of {new.name!r}: it is set when the collection is created and never changes"
+            )
         fields = {field.name: field for field in old.fields}
         for field in new.fields:
             previous = fields.get(field.name)
@@ -273,6 +310,7 @@ class DocumentSQL(ABC):
             name=new.name,
             fields=tuple(fields.values()),
             unique_together=tuple(groups.values()),
+            partition_key=old.partition_key,
         )
 
     def index_name(
@@ -298,7 +336,11 @@ class DocumentSQL(ABC):
         condition = f"namespace = {self.literal(namespace)} AND collection = {self.literal(spec.name)}"
         for fields, unique in self.indexes(spec):
             name = self.index_name(namespace, spec.name, fields, unique)
-            expressions = []
+            # Unique constraints apply per partition. A collection without a
+            # partition key keeps its index SQL (and fingerprint) unchanged.
+            expressions = (
+                ["partition"] if unique and spec.partition_key is not None else []
+            )
             for field in fields:
                 raw = self.field(field)
                 if unique:
@@ -349,12 +391,15 @@ class DocumentSQL(ABC):
     def ensure_collection(self, namespace: str, spec: CollectionSpec) -> None:
         validate_name(namespace)
         with self.transaction(write=True) as connection:
+            # A new collection takes its partition key here, and only here.
             connection.execute(
                 f"INSERT INTO {self.collections_table} (namespace, name, spec) VALUES ({self.p}, {self.p}, {self.p}) ON CONFLICT (namespace, name) DO NOTHING",  # nosec B608
                 (
                     namespace,
                     spec.name,
-                    CollectionSpec(name=spec.name).model_dump_json(),
+                    spec_json(
+                        CollectionSpec(name=spec.name, partition_key=spec.partition_key)
+                    ),
                 ),
             )
             old = self.require_collection(
@@ -386,7 +431,7 @@ class DocumentSQL(ABC):
             if merged != old:
                 connection.execute(
                     f"UPDATE {self.collections_table} SET spec = {self.p} WHERE namespace = {self.p} AND name = {self.p}",  # nosec B608
-                    (merged.model_dump_json(), namespace, spec.name),
+                    (spec_json(merged), namespace, spec.name),
                 )
 
     def drop_collection(self, namespace: str, collection: str) -> None:
@@ -467,28 +512,66 @@ class DocumentSQL(ABC):
             # shape check, so a separate spec-less pass here would just
             # repeat that walk of the same document.
             validate_data(data, spec)
-            raw = dumps(encode(data))
-            now = datetime.now(UTC).isoformat(timespec="microseconds")
-            json_param = f"CAST({self.p} AS JSONB)" if self.pg else self.p
-            returning = " RETURNING id, data, created_at, updated_at, version"
-            params: tuple[Any, ...]
-            if if_version is not None and if_version > 0:
-                query = f"UPDATE {self.documents_table} SET data = {json_param}, updated_at = {self.p}, version = version + 1 WHERE namespace = {self.p} AND collection = {self.p} AND id = {self.p} AND version = {self.p}"
-                params = (raw, now, namespace, collection, id, if_version)
-            else:
-                query = f"INSERT INTO {self.documents_table} AS current (namespace, collection, id, data, created_at, updated_at, version) VALUES ({self.p}, {self.p}, {self.p}, {json_param}, {self.p}, {self.p}, 1) ON CONFLICT (namespace, collection, id) "
-                query += (
-                    "DO NOTHING"
-                    if if_version == 0
-                    else "DO UPDATE SET data = excluded.data, updated_at = excluded.updated_at, version = current.version + 1"
+            return self.write_put(
+                connection,
+                namespace,
+                collection,
+                id,
+                data,
+                if_version,
+                partition_of(data, spec),
+            )
+
+    def write_put(
+        self,
+        connection: Any,
+        namespace: str,
+        collection: str,
+        id: str,
+        data: dict[str, Value],
+        if_version: int | None,
+        partition: str,
+    ) -> Document:
+        """One put in the caller's transaction. A document never changes
+        partition: an id held in another partition is ``PartitionMismatch``
+        (``VersionConflict`` for a create-only put)."""
+        raw = dumps(encode(data))
+        now = datetime.now(UTC).isoformat(timespec="microseconds")
+        json_param = f"CAST({self.p} AS JSONB)" if self.pg else self.p
+        returning = " RETURNING id, data, created_at, updated_at, version"
+        params: tuple[Any, ...]
+        if if_version is not None and if_version > 0:
+            query = f"UPDATE {self.documents_table} SET data = {json_param}, updated_at = {self.p}, version = version + 1 WHERE namespace = {self.p} AND collection = {self.p} AND id = {self.p} AND version = {self.p} AND partition = {self.p}"
+            params = (raw, now, namespace, collection, id, if_version, partition)
+        else:
+            query = f"INSERT INTO {self.documents_table} AS current (namespace, collection, id, data, created_at, updated_at, version, partition) VALUES ({self.p}, {self.p}, {self.p}, {json_param}, {self.p}, {self.p}, 1, {self.p}) ON CONFLICT (namespace, collection, id) "
+            query += (
+                "DO NOTHING"
+                if if_version == 0
+                else "DO UPDATE SET data = excluded.data, updated_at = excluded.updated_at, version = current.version + 1 WHERE current.partition = excluded.partition"
+            )
+            params = (namespace, collection, id, raw, now, now, partition)
+        row = connection.execute(query + returning, params).fetchone()
+        if row is None:
+            if if_version != 0 and self.stored_partition(
+                connection, namespace, collection, id
+            ) not in (None, partition):
+                raise PartitionMismatch(
+                    f"Document {collection}/{id} is in another partition"
                 )
-                params = (namespace, collection, id, raw, now, now)
-            row = connection.execute(query + returning, params).fetchone()
-            if row is None:
-                raise VersionConflict(
-                    f"Document {collection}/{id} does not have version {if_version}"
-                )
-            return self.document(row)
+            raise VersionConflict(
+                f"Document {collection}/{id} does not have version {if_version}"
+            )
+        return self.document(row)
+
+    def stored_partition(
+        self, connection: Any, namespace: str, collection: str, id: str
+    ) -> str | None:
+        row = connection.execute(
+            f"SELECT partition FROM {self.documents_table} WHERE namespace = {self.p} AND collection = {self.p} AND id = {self.p}",  # nosec B608
+            (namespace, collection, id),
+        ).fetchone()
+        return None if row is None else row[0]
 
     def get(self, namespace: str, collection: str, id: str) -> Document:
         validate_name(id)
@@ -509,19 +592,224 @@ class DocumentSQL(ABC):
         validate_version(if_version)
         with self.transaction(write=True) as connection:
             self.require_collection(connection, namespace, collection)
-            params: list[Any] = [namespace, collection, id]
-            condition = ""
-            if if_version is not None:
-                condition = f" AND version = {self.p}"
-                params.append(if_version)
-            result = connection.execute(
-                f"DELETE FROM {self.documents_table} WHERE namespace = {self.p} AND collection = {self.p} AND id = {self.p}{condition}",  # nosec B608
-                params,
+            self.write_delete(connection, namespace, collection, id, if_version, None)
+
+    def write_delete(
+        self,
+        connection: Any,
+        namespace: str,
+        collection: str,
+        id: str,
+        if_version: int | None,
+        partition: str | None,
+    ) -> None:
+        """One delete in the caller's transaction; with ``partition``, a
+        document of another partition is ``PartitionMismatch``."""
+        params: list[Any] = [namespace, collection, id]
+        condition = ""
+        if partition is not None:
+            condition += f" AND partition = {self.p}"
+            params.append(partition)
+        if if_version is not None:
+            condition += f" AND version = {self.p}"
+            params.append(if_version)
+        result = connection.execute(
+            f"DELETE FROM {self.documents_table} WHERE namespace = {self.p} AND collection = {self.p} AND id = {self.p}{condition}",  # nosec B608
+            params,
+        )
+        if result.rowcount != 0:
+            return
+        if partition is not None and self.stored_partition(
+            connection, namespace, collection, id
+        ) not in (None, partition):
+            raise PartitionMismatch(
+                f"Document {collection}/{id} is in another partition"
             )
-            if if_version is not None and result.rowcount == 0:
-                raise VersionConflict(
-                    f"Document {collection}/{id} does not have version {if_version}"
+        if if_version is not None:
+            raise VersionConflict(
+                f"Document {collection}/{id} does not have version {if_version}"
+            )
+
+    def batch(
+        self,
+        namespace: str,
+        partition: str,
+        operations: Sequence[BatchOperation],
+        events: Sequence[Event],
+    ) -> list[Document | None]:
+        validate_name(namespace)
+        operations, events = validate_batch(partition, operations, events)
+        try:
+            with self.transaction(write=True) as connection:
+                results = self.write_batch(
+                    connection, namespace, partition, operations, events
                 )
+        except (DocumentError, ValueError) as exc:
+            # A driver error is translated when the transaction ends: the
+            # index is then on its cause.
+            failed = getattr(exc, "_batch_index", None)
+            if failed is None:
+                failed = getattr(exc.__cause__, "_batch_index", None)
+            if failed is not None:
+                exc.index = failed  # type: ignore[union-attr]
+                exc.args = (f"Batch operation {failed}: {exc}",)
+            raise
+        if events:
+            self.notify_outbox()
+        return results
+
+    def write_batch(
+        self,
+        connection: Any,
+        namespace: str,
+        partition: str,
+        operations: Sequence[BatchOperation],
+        events: Sequence[Event],
+    ) -> list[Document | None]:
+        specs: dict[str, CollectionSpec] = {}
+        results: list[Document | None] = []
+        for index, operation in enumerate(operations):
+            try:
+                spec = specs.get(operation.collection)
+                if spec is None:
+                    spec = self.require_collection(
+                        connection, namespace, operation.collection
+                    )
+                    specs[operation.collection] = spec
+                if spec.partition_key is None:
+                    raise ValueError(
+                        f"Collection {operation.collection!r} has no partition key: a batch writes only partitioned collections"
+                    )
+                if isinstance(operation, Put):
+                    validate_data(operation.data, spec)
+                    if operation.data.get(spec.partition_key) != partition:
+                        raise PartitionMismatch(
+                            f"Document {operation.collection}/{operation.id}: field {spec.partition_key!r} is not the batch's partition"
+                        )
+                    results.append(
+                        self.write_put(
+                            connection,
+                            namespace,
+                            operation.collection,
+                            operation.id,
+                            operation.data,
+                            operation.if_version,
+                            partition,
+                        )
+                    )
+                else:
+                    assert isinstance(operation, Delete)
+                    self.write_delete(
+                        connection,
+                        namespace,
+                        operation.collection,
+                        operation.id,
+                        operation.if_version,
+                        partition,
+                    )
+                    results.append(None)
+            except Exception as exc:
+                # Driver errors are translated when the transaction ends;
+                # the index travels with the original exception.
+                exc._batch_index = index  # type: ignore[attr-defined]
+                raise
+        if events:
+            self.write_events(connection, namespace, partition, events)
+        return results
+
+    def write_events(
+        self,
+        connection: Any,
+        namespace: str,
+        partition: str,
+        events: Sequence[Event],
+    ) -> None:
+        """Append events to the outbox. The counter row of the partition is
+        updated in the same transaction and stays locked until it ends, so
+        ``seq`` follows the commit order of the partition."""
+        row = connection.execute(
+            f"INSERT INTO {self.sequences_table} AS current (namespace, partition, seq) VALUES ({self.p}, {self.p}, {self.p}) ON CONFLICT (namespace, partition) DO UPDATE SET seq = current.seq + excluded.seq RETURNING seq",  # nosec B608
+            (namespace, partition, len(events)),
+        ).fetchone()
+        first = row[0] - len(events) + 1
+        now = datetime.now(UTC).isoformat(timespec="microseconds")
+        for offset, event in enumerate(events):
+            connection.execute(
+                f"INSERT INTO {self.outbox_table} (namespace, partition, seq, type, payload, delivery, created_at) VALUES ({self.p}, {self.p}, {self.p}, {self.p}, {self.p}, {self.p}, {self.p})",  # nosec B608
+                (
+                    namespace,
+                    partition,
+                    first + offset,
+                    event.type,
+                    dumps(encode(event.payload)),
+                    event.delivery,
+                    now,
+                ),
+            )
+
+    # --- Outbox (IDocumentOutbox): the relay's side, not the module port ----
+
+    def add_outbox_listener(self, callback: Callable[[], None]) -> None:
+        self._outbox_listeners.append(callback)
+
+    def remove_outbox_listener(self, callback: Callable[[], None]) -> None:
+        if callback in self._outbox_listeners:
+            self._outbox_listeners.remove(callback)
+
+    def notify_outbox(self) -> None:
+        for callback in list(self._outbox_listeners):
+            try:
+                callback()
+            except Exception as exc:  # noqa: BLE001 - a listener never fails a committed batch
+                logger.warning(f"Document outbox listener failed: {exc!r}")
+
+    def outbox_partitions(
+        self, limit: int, after: tuple[str, str] | None = None
+    ) -> list[tuple[str, str]]:
+        condition = ""
+        params: list[Any] = []
+        if after is not None:
+            condition = f" WHERE (namespace, partition) > ({self.p}, {self.p})"
+            params.extend(after)
+        params.append(limit)
+        with self.transaction() as connection:
+            return [
+                (row[0], row[1])
+                for row in connection.execute(
+                    f"SELECT DISTINCT namespace, partition FROM {self.outbox_table}{condition} ORDER BY namespace, partition LIMIT {self.p}",  # nosec B608
+                    params,
+                ).fetchall()
+            ]
+
+    def outbox_events(
+        self, namespace: str, partition: str, limit: int
+    ) -> list[OutboxEvent]:
+        with self.transaction() as connection:
+            rows = connection.execute(
+                f"SELECT seq, type, payload, delivery, created_at FROM {self.outbox_table} WHERE namespace = {self.p} AND partition = {self.p} ORDER BY seq LIMIT {self.p}",  # nosec B608
+                (namespace, partition, limit),
+            ).fetchall()
+        return [
+            OutboxEvent(
+                namespace=namespace,
+                partition=partition,
+                seq=row[0],
+                type=row[1],
+                payload=self.read_data(row[2]),
+                delivery=row[3],
+                created_at=self.read_datetime(row[4]),
+            )
+            for row in rows
+        ]
+
+    def delete_outbox_events(
+        self, namespace: str, partition: str, through_seq: int
+    ) -> None:
+        with self.transaction(write=True) as connection:
+            connection.execute(
+                f"DELETE FROM {self.outbox_table} WHERE namespace = {self.p} AND partition = {self.p} AND seq <= {self.p}",  # nosec B608
+                (namespace, partition, through_seq),
+            )
 
     def find(
         self,
@@ -536,8 +824,6 @@ class DocumentSQL(ABC):
     ) -> Page:
         where = validate_query(where, order_by, limit)
         validate_max_bytes(max_bytes)
-        params: list[Any] = [namespace, collection]
-        condition = self.predicates(where, params)
         parts = ([] if order_by is None else list(self.sort_parts(order_by[0]))) + [
             f"id COLLATE {self.id_collation}"
         ]
@@ -562,6 +848,8 @@ class DocumentSQL(ABC):
         # Only computed when actually needed: validating an incoming cursor,
         # or stamping a next_cursor when there is a following page.
         fingerprint = query_fingerprint() if cursor is not None else None
+        after = ""
+        key: list[Any] = []
         if cursor is not None:
             try:
                 token = json.loads(
@@ -592,16 +880,20 @@ class DocumentSQL(ABC):
                 if self.pg:
                     placeholders[1] = f"CAST({self.p} AS NUMERIC)"
                 key[1] = str(key[1])
-            condition += f" AND ({', '.join(parts)}) {'<' if descending else '>'} ({', '.join(placeholders)})"
-            params.extend(key)
-        params.append(limit + 1)
+            after = f" AND ({', '.join(parts)}) {'<' if descending else '>'} ({', '.join(placeholders)})"
         ordering = ", ".join(
             part + (" DESC" if descending else " ASC") for part in parts
         )
         items: list[Document] = []
         more = False
         with self.transaction() as connection:
-            self.require_collection(connection, namespace, collection)
+            spec = self.require_collection(connection, namespace, collection)
+            params: list[Any] = [namespace, collection]
+            condition = self.predicates(where, params, spec)
+            if cursor is not None:
+                condition += after
+                params.extend(key)
+            params.append(limit + 1)
             if max_bytes is None:
                 rows = connection.execute(
                     f"SELECT id, data, created_at, updated_at, version FROM {self.documents_table} WHERE namespace = {self.p} AND collection = {self.p} AND ({condition}) ORDER BY {ordering} LIMIT {self.p}",  # nosec B608
@@ -670,10 +962,10 @@ class DocumentSQL(ABC):
 
     def count(self, namespace: str, collection: str, where: Sequence[Predicate]) -> int:
         where = validate_query(where)
-        params: list[Any] = [namespace, collection]
-        condition = self.predicates(where, params)
         with self.transaction() as connection:
-            self.require_collection(connection, namespace, collection)
+            spec = self.require_collection(connection, namespace, collection)
+            params: list[Any] = [namespace, collection]
+            condition = self.predicates(where, params, spec)
             return connection.execute(
                 f"SELECT COUNT(*) FROM {self.documents_table} WHERE namespace = {self.p} AND collection = {self.p} AND ({condition})",  # nosec B608
                 params,

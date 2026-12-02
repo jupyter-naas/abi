@@ -77,6 +77,11 @@ class DocumentClient:
             "abi.svc.document.v1.count", self._scoped(request), pb.CountResponse
         )
 
+    async def batch(self, request: pb.BatchRequest) -> pb.BatchResponse:
+        return await self._transport.call(
+            "abi.svc.document.v1.batch", self._scoped(request), pb.BatchResponse
+        )
+
     @property
     def namespace(self) -> str | None:
         return self._namespace

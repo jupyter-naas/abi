@@ -50,6 +50,7 @@ OPERATIONS = {
         "delete",
         "find",
         "count",
+        "batch",
     ],
     "email": ["send", "list_sent", "get_sent", "delete_sent"],
     "event": [

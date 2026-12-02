@@ -31,6 +31,11 @@ class UniqueViolation(ServiceError):
     pass
 
 
+class PartitionMismatch(ServiceError):
+    """A write would move a document to another partition, or a batch names a
+    document of another partition."""
+
+
 class CacheNotFoundError(ServiceError):
     pass
 
@@ -109,6 +114,7 @@ ERRORS = {
     "COLLECTION_NOT_FOUND": CollectionNotFound,
     "VERSION_CONFLICT": VersionConflict,
     "UNIQUE_VIOLATION": UniqueViolation,
+    "PARTITION_MISMATCH": PartitionMismatch,
     "CACHE_NOT_FOUND": CacheNotFoundError,
     "CACHE_EXPIRED": CacheExpiredError,
     "KV_NOT_FOUND": KVNotFoundError,

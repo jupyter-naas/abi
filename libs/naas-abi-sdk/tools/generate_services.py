@@ -152,6 +152,35 @@ class CollectionSpec:
     name: str
     fields: tuple[FieldSpec, ...] = ()
     unique_together: tuple[tuple[str, ...], ...] = ()
+    # The data field holding each document's partition: set when the
+    # collection is created, never changed. Unique constraints apply per partition.
+    partition_key: str | None = None
+
+
+@dataclass(frozen=True)
+class Put:
+    # A batch put: if_version None (upsert), 0 (create only) or a version.
+    collection: str
+    id: str
+    data: dict[str, Any]
+    if_version: int | None = None
+
+
+@dataclass(frozen=True)
+class Delete:
+    # A batch delete; without a version, a missing document is no error.
+    collection: str
+    id: str
+    if_version: int | None = None
+
+
+@dataclass(frozen=True)
+class Event:
+    # A change event, written to the outbox with the batch. Its payload
+    # reaches every subscriber of the namespace: ids and small facts only.
+    type: str
+    payload: dict[str, Any] = field(default_factory=dict)
+    delivery: str = "publish"
 
 
 @dataclass
