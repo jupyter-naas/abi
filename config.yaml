@@ -239,6 +239,19 @@ services:
       config:
         oxigraph_url: "http://127.0.0.1:7878"
         timeout: 60
+    # Snapshots of every named graph to object storage (gzip N-Quads under
+    # triple_store/snapshots/<UTC timestamp>/, with a manifest). The Orchestrations
+    # job naas_abi_core.triple_store_snapshots/triple_store_snapshot runs on
+    # `schedule` (6-field cron, seconds first; null = manual only) and keeps the
+    # `retention` newest. Platform Settings › Knowledge graph › Snapshots takes one
+    # now and restores. These are the defaults.
+    snapshots:
+      enabled: true
+      schedule: "0 0 1 * * *"
+      time_zone: "UTC"
+      retention: 7
+      prefix: "triple_store/snapshots"
+      batch_size: 10000
   vector_store:
     # File-backed SQLite + sqlite-vec store. Multi-process safe via WAL,
     # so api and dagster can share it without a server. For prod, switch
