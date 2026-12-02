@@ -8,7 +8,8 @@ names carries the ``vectors`` feature and the caller's membership; the roles'
 platform companions reach the collections (``PLATFORM_ACCESS``), and the kernel then
 decides each call as the caller (``VectorStoreService``).
 
-Changing collections from a workspace (create one, delete its vectors) is
+Changing collections from a workspace (create one, delete its vectors, set the
+embedding model of one placed in it) is
 ``vector_collection_write/<name>``, placed in the workspace: ``admin``, so its owners and
 admins alone. Deleting a collection is ``DeleteVectorCollection`` on the platform
 type: no role holds it, the platform admin does (the engine's ``DeleteCollection``
@@ -28,7 +29,10 @@ TYPES = (
     rtype(
         "vector_collection_write",
         id="path",
-        description="A vector collection as a workspace changes it: create, delete vectors.",
+        description=(
+            "A vector collection as a workspace changes it: create, delete vectors, set "
+            "its embedding model."
+        ),
     ),
 )
 
@@ -42,6 +46,8 @@ ACTIONS = (
     # Writes from a workspace: its owners and admins.
     action("CreateVectorCollection", "admin", "vector_collection_write", feature="vectors"),
     action("DeleteCollectionVectors", "admin", "vector_collection_write", feature="vectors"),
+    # The embedding model a collection placed in the workspace records (#1748).
+    action("SetVectorCollectionModel", "admin", "vector_collection_write", feature="vectors"),
     # Dropping a collection with every vector in it: the platform admin's.
     action("DeleteVectorCollection", "admin", "vector_collection", feature="vectors"),
 )

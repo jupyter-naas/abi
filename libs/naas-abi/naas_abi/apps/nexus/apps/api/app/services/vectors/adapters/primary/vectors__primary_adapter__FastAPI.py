@@ -8,6 +8,11 @@ Creating a collection and deleting vectors are the workspace's owners' and admin
 goes through the engine's ``VectorStoreService`` as the caller, so the kernel decides it
 too.
 
+A collection's embedding model (#1748) is set by an owner or admin of the workspace it
+is placed in (``PUT /{collection}/model``, ``SetVectorCollectionModel``), or by the
+platform admin (``PUT /admin/collections/{collection}/model``); the models offered are the
+model registry's (``/registry/embedding-models``, ``/admin/embedding-models``).
+
 Platform Settings › Data › Vector store reads the same service through
 ``/admin/collections``, the platform admin's alone (``require_superadmin``): every
 collection, with the workspace each is placed in and its name, and no workspace's offer
@@ -16,7 +21,7 @@ in between. A collection created there is placed in no workspace (the platform's
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import replace
 from typing import Any, TypeVar
 
@@ -39,8 +44,11 @@ from naas_abi.apps.nexus.apps.api.app.services.vectors.adapters.primary.vectors_
     MAX_PAGE,
     CreateVectorCollectionRequest,
     DeleteVectorsRequest,
+    EmbeddingModelListResponse,
+    EmbeddingModelOption,
     PlatformVectorCollection,
     PlatformVectorCollectionListResponse,
+    SetCollectionModelRequest,
     VectorCollection,
     VectorCollectionListResponse,
     VectorDocument,
@@ -55,6 +63,8 @@ from naas_abi.apps.nexus.apps.api.app.services.vectors.adapters.secondary.worksp
 from naas_abi.apps.nexus.apps.api.app.services.vectors.service import VectorsService
 from naas_abi.apps.nexus.apps.api.app.services.vectors.vectors__schema import (
     EmbeddingFailedError,
+    ModelDimensionMismatchError,
+    RegistryEmbeddingModel,
     VectorCollectionData,
     VectorCollectionExistsError,
     VectorHitData,
@@ -76,6 +86,11 @@ _T = TypeVar("_T")
 
 WORKSPACE = Query(..., min_length=1, max_length=100)
 
+MODEL_REFUSED = "Only workspace owners and admins can set a collection's embedding model"
+MODEL_NOT_HERE = (
+    "Only the workspace this collection is placed in, or a platform admin, sets its model"
+)
+
 
 class VectorsFastAPIPrimaryAdapter:
     def __init__(self) -> None:
@@ -90,7 +105,19 @@ def _to_collection(value: VectorCollectionData) -> VectorCollection:
         vectors=value.vectors,
         workspace_id=value.workspace_id,
         embedding_model=value.embedding_model,
+        model_source=value.model_source,
         text_search=value.embedding_model is not None,
+        keyword_search=value.keyword_search,
+    )
+
+
+def _to_model(value: RegistryEmbeddingModel) -> EmbeddingModelOption:
+    return EmbeddingModelOption(
+        id=value.id,
+        name=value.name,
+        provider=value.provider,
+        dimension=value.dimension,
+        default=value.default,
     )
 
 
@@ -111,7 +138,7 @@ def _http_error(exc: Exception, *, refused: str = access.READ_ONLY) -> HTTPExcep
         return HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc))
     if isinstance(exc, (CollectionNotFoundError, VectorNotFoundError)):
         return HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc))
-    if isinstance(exc, VectorCollectionExistsError):
+    if isinstance(exc, (VectorCollectionExistsError, ModelDimensionMismatchError)):
         return HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc))
     if isinstance(exc, PermissionDeniedError):
         return HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=refused)
@@ -130,14 +157,28 @@ def _http_error(exc: Exception, *, refused: str = access.READ_ONLY) -> HTTPExcep
 async def _search(
     vectors: VectorsService, collection: str, payload: VectorSearchRequest
 ) -> VectorSearchResponse:
-    """The search of the request's one mode: a vector, a stored vector's id or a text."""
+    """The search of the request's one mode: a vector, a stored vector's id, a text
+    (semantic) or keywords."""
     options = {"k": payload.k, "include_vectors": payload.include_vectors}
     if payload.mode == "vector":
         hits = await _run(vectors.search_by_vector, collection, payload.vector, **options)
     elif payload.mode == "id":
         hits = await _run(vectors.search_by_id, collection, payload.id, **options)
+    elif payload.mode == "text":
+        hits = await _awaited(
+            vectors.search_by_text(
+                collection, payload.text or "", min_score=payload.min_score, **options
+            )
+        )
     else:
-        hits = await _run(vectors.search_by_text, collection, payload.text, **options)
+        hits = await _run(
+            vectors.search_by_keyword,
+            collection,
+            payload.keyword,
+            fields=payload.fields,
+            filters=payload.filters,
+            **options,
+        )
     return VectorSearchResponse(mode=payload.mode, hits=[_to_hit(hit) for hit in hits])
 
 
@@ -145,6 +186,15 @@ async def _run(fn: Callable[..., _T], *args: Any, refused: str = access.READ_ONL
     """``fn`` in a worker thread, in the caller's call context; its errors as HTTP."""
     try:
         return await asyncio.to_thread(fn, *args, **kw)
+    except Exception as exc:
+        raise _http_error(exc, refused=refused) from exc
+
+
+async def _awaited(call: Awaitable[_T], *, refused: str = access.READ_ONLY) -> _T:
+    """An async call of the service (its store calls in worker threads); its errors as
+    HTTP."""
+    try:
+        return await call
     except Exception as exc:
         raise _http_error(exc, refused=refused) from exc
 
@@ -160,23 +210,29 @@ async def list_collections(
     vectors: VectorsService = Depends(get_vectors_service),
 ):
     """The collections the caller may list in the workspace: name, dimension, distance,
-    number of vectors and the workspace each is placed in."""
+    number of vectors, the workspace each is placed in and its embedding model."""
     names = await _run(vectors.names)
     shown = await access.visible(names, user=current_user, workspace_id=workspace_id)
-
-    def describe_all() -> list[VectorCollectionData]:
-        found = []
-        for name, placed in shown:
-            try:
-                found.append(vectors.info(name, workspace_id=placed))
-            except CollectionNotFoundError:
-                continue  # dropped since it was listed
-        return found
-
-    items = await _run(describe_all)
+    items = await _awaited(vectors.describe_many(shown))
     return VectorCollectionListResponse(
         collections=[_to_collection(item) for item in items], total=len(items)
     )
+
+
+@router.get(
+    "/registry/embedding-models",
+    response_model=EmbeddingModelListResponse,
+    dependencies=[guard("ListVectorCollections", literal="-")],
+)
+async def list_embedding_models(
+    workspace_id: str = WORKSPACE,
+    vectors: VectorsService = Depends(get_vectors_service),
+):
+    """The model registry's embedding models (the default first): id, name, provider and
+    dimension, for a new collection and a collection's model. Two literal segments: no
+    collection route matches it."""
+    models = await _run(vectors.embedding_models)
+    return EmbeddingModelListResponse(models=[_to_model(m) for m in models])
 
 
 @router.post(
@@ -193,7 +249,8 @@ async def create_collection(
     current_user: User = Depends(get_current_user_required),
     vectors: VectorsService = Depends(get_vectors_service),
 ):
-    """A new, empty collection, placed in the workspace (the kernel's create rule)."""
+    """A new, empty collection, placed in the workspace (the kernel's create rule), with
+    the embedding model given (its dimension, then)."""
     await AUTHZ.require(
         "CreateVectorCollection",
         user=current_user,
@@ -203,15 +260,23 @@ async def create_collection(
     )
     container = await AUTHZ.container_of(workspace_id)
     in_workspace = replace(current_call_context(), container=container)
-
-    def create() -> VectorCollectionData:
-        with use_call_context(in_workspace):
-            return vectors.create(
-                payload.name, dimension=payload.dimension, distance=payload.distance
-            )
-
-    created = await _run(create, refused=access.WRITE_REFUSED)
+    with use_call_context(in_workspace):
+        created = await _awaited(
+            _create(vectors, payload, current_user), refused=access.WRITE_REFUSED
+        )
     return _to_collection(replace(created, workspace_id=workspace_id))
+
+
+def _create(
+    vectors: VectorsService, payload: CreateVectorCollectionRequest, user: Any
+) -> Awaitable[VectorCollectionData]:
+    return vectors.create(
+        payload.name,
+        dimension=payload.dimension,
+        distance=payload.distance,
+        embedding_model=payload.embedding_model,
+        updated_by=getattr(user, "id", None),
+    )
 
 
 @router.get(
@@ -224,10 +289,36 @@ async def describe_collection(
     workspace_id: str = WORKSPACE,
     vectors: VectorsService = Depends(get_vectors_service),
 ):
-    """The collection: dimension, distance, vectors, placement, and the embedding model
-    its vectors record (``text_search``: whether a text search is possible)."""
+    """The collection: dimension, distance, vectors, placement, its embedding model and
+    where it comes from (``text_search``: whether a semantic search is possible;
+    ``keyword_search``: a keyword one)."""
     placed = await access.require_shown(collection, workspace_id=workspace_id)
-    return _to_collection(await _run(vectors.describe, collection, workspace_id=placed))
+    return _to_collection(await _awaited(vectors.describe(collection, workspace_id=placed)))
+
+
+@router.put(
+    "/{collection}/model",
+    response_model=VectorCollection,
+    dependencies=[guard("SetVectorCollectionModel", id="collection", denied=MODEL_REFUSED)],
+)
+async def set_collection_model(
+    collection: str,
+    payload: SetCollectionModelRequest,
+    workspace_id: str = WORKSPACE,
+    current_user: User = Depends(get_current_user_required),
+    vectors: VectorsService = Depends(get_vectors_service),
+):
+    """Set (or, with null, forget) the collection's embedding model: an owner or admin of
+    the workspace it is placed in (403 for another's, or the platform's). Only a model of
+    the collection's dimension (409 otherwise)."""
+    placed = await access.require_shown(collection, workspace_id=workspace_id)
+    if placed != workspace_id:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=MODEL_NOT_HERE)
+    after = await _awaited(
+        vectors.set_model(collection, payload.embedding_model, updated_by=current_user.id),
+        refused=MODEL_REFUSED,
+    )
+    return _to_collection(replace(after, workspace_id=placed))
 
 
 @router.get(
@@ -310,7 +401,7 @@ async def delete_collection(
 ) -> Response:
     """Drop the collection with every vector in it: the platform admin's."""
     await access.require_shown(collection, workspace_id=workspace_id)
-    await _run(vectors.delete, collection, refused=access.DELETE_REFUSED)
+    await _awaited(vectors.delete(collection), refused=access.DELETE_REFUSED)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
@@ -361,17 +452,10 @@ async def platform_list_collections(
     """Every collection of the vector store, with its placement (workspace id and name)."""
     listed = await _run(vectors.names)
     placements = await access.placements_of(listed)
-
-    def describe_all() -> list[VectorCollectionData]:
-        found = []
-        for name in listed:
-            try:
-                found.append(vectors.info(name, workspace_id=placements.get(name)))
-            except CollectionNotFoundError:
-                continue  # dropped since it was listed
-        return found
-
-    items = await _platform_collections(await _run(describe_all), names)
+    described = await _awaited(
+        vectors.describe_many((name, placements.get(name)) for name in listed)
+    )
+    items = await _platform_collections(described, names)
     return PlatformVectorCollectionListResponse(collections=items, total=len(items))
 
 
@@ -383,19 +467,14 @@ async def platform_list_collections(
 )
 async def platform_create_collection(
     payload: CreateVectorCollectionRequest,
+    current_user: User = Depends(get_current_user_required),
     vectors: VectorsService = Depends(get_vectors_service),
     names: WorkspaceNames = Depends(get_workspace_names),
 ):
     """A new, empty collection placed in no workspace: the platform's."""
     at_platform = replace(current_call_context(), container=None)
-
-    def create() -> VectorCollectionData:
-        with use_call_context(at_platform):
-            return vectors.create(
-                payload.name, dimension=payload.dimension, distance=payload.distance
-            )
-
-    created = await _run(create)
+    with use_call_context(at_platform):
+        created = await _awaited(_create(vectors, payload, current_user))
     placed = await _placed(vectors, created.name)
     return (await _platform_collections([replace(created, workspace_id=placed)], names))[0]
 
@@ -412,8 +491,41 @@ async def platform_describe_collection(
 ):
     """The collection, its placement and the embedding model its vectors record."""
     placed = await _placed(vectors, collection)
-    described = await _run(vectors.describe, collection, workspace_id=placed)
+    described = await _awaited(vectors.describe(collection, workspace_id=placed))
     return (await _platform_collections([described], names))[0]
+
+
+@router.put(
+    PLATFORM + "/{collection}/model",
+    response_model=PlatformVectorCollection,
+    dependencies=PLATFORM_ADMIN,
+)
+async def platform_set_collection_model(
+    collection: str,
+    payload: SetCollectionModelRequest,
+    current_user: User = Depends(get_current_user_required),
+    vectors: VectorsService = Depends(get_vectors_service),
+    names: WorkspaceNames = Depends(get_workspace_names),
+):
+    """Set (or forget) any collection's embedding model, wherever it is placed."""
+    placed = await _placed(vectors, collection)
+    after = await _awaited(
+        vectors.set_model(collection, payload.embedding_model, updated_by=current_user.id)
+    )
+    return (await _platform_collections([replace(after, workspace_id=placed)], names))[0]
+
+
+@router.get(
+    "/admin/embedding-models",
+    response_model=EmbeddingModelListResponse,
+    dependencies=PLATFORM_ADMIN,
+)
+async def platform_list_embedding_models(
+    vectors: VectorsService = Depends(get_vectors_service),
+):
+    """The model registry's embedding models, as a workspace lists them."""
+    models = await _run(vectors.embedding_models)
+    return EmbeddingModelListResponse(models=[_to_model(m) for m in models])
 
 
 @router.get(
@@ -486,5 +598,5 @@ async def platform_delete_collection(
 ) -> Response:
     """Drop the collection with every vector in it."""
     await _placed(vectors, collection)
-    await _run(vectors.delete, collection)
+    await _awaited(vectors.delete(collection))
     return Response(status_code=status.HTTP_204_NO_CONTENT)
