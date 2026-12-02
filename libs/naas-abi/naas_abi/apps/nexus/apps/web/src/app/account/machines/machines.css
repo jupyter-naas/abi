@@ -1,0 +1,27 @@
+/* Account > Machines: the API keys page's styles, and these. */
+.account-machines-code {
+  font-size: var(--font-size-lg);
+  letter-spacing: 0.1em;
+}
+
+.account-machines-account {
+  display: block;
+  margin-top: var(--space-1);
+  font-size: var(--font-size-xs);
+  color: var(--muted-foreground-hex);
+}
+
+.account-machines-online {
+  padding: 0 var(--space-2);
+  border: 1px solid var(--border-hex);
+  border-radius: var(--org-border-radius, 0px);
+  font-size: var(--font-size-xs);
+  line-height: var(--line-height-xs);
+  font-weight: var(--font-weight-medium);
+  color: var(--muted-foreground-hex);
+}
+
+.account-machines-online-yes {
+  color: var(--color-primary);
+  border-color: var(--color-primary);
+}

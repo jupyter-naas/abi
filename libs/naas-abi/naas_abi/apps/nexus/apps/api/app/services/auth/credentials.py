@@ -60,9 +60,9 @@ _KIND_OF_AUDIENCE: dict[str, CredentialKind] = {
     API_KEY_AUDIENCE: API_KEY,
     CODING_AUDIENCE: CODING,
 }
-# The routes that take no key at all: the account, and the credentials' own
-# administration.
-SESSION_ONLY_PREFIXES = ("/api/auth/", "/api/iam/")
+# The routes that take no key at all: the account, the credentials' own
+# administration, and the codes that enrol a machine (a code makes a key).
+SESSION_ONLY_PREFIXES = ("/api/auth/", "/api/iam/", "/api/machines/codes")
 GATEWAY_PREFIX = "/api/v1/"
 API_PREFIX = "/api/"
 

@@ -20,6 +20,9 @@ PUBLIC_ROUTES: dict[tuple[str, str], str] = {
     ("GET", "/api/tenant"): "branding for the login page",
     ("GET", "/api/organizations/slug/{slug}/branding"): "org login page branding",
     ("POST", "/api/iam/token"): "OAuth2 token endpoint: a personal API key is the credential",
+    ("POST", "/api/machines/enrol"): (
+        "a machine's enrolment: the one-time enrol code is the credential, rate limited"
+    ),
     ("GET", "/api/auth/avatar/{filename}"): "avatar images used in <img> tags",
     ("GET", "/api/auth/oidc/providers"): "the identity providers a login page offers",
     ("POST", "/api/auth/oidc/route"): "which identity provider an email signs in with",
