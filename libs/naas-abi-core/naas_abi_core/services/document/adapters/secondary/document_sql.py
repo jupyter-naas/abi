@@ -41,13 +41,16 @@ from naas_abi_core.services.document.DocumentPort import (
     Put,
     Value,
     VersionConflict,
+    indexed_string_fields,
     partition_of,
     spec_json,
     validate_batch,
     validate_data,
+    validate_document,
     validate_indexes,
     validate_max_bytes,
     validate_name,
+    validate_portable_query,
     validate_query,
     validate_value,
     validate_version,
@@ -541,7 +544,13 @@ class DocumentSQL(ABC):
             # for pure index additions.
             old_types = {field.name: field.type for field in old.fields}
             merged_types = {field.name: field.type for field in merged.fields}
-            if merged_types != old_types:
+            # In a collection with a partition key, a field that becomes
+            # indexed or unique also constrains the length of its strings.
+            portable = merged.partition_key is not None
+            if merged_types != old_types or (
+                portable
+                and not indexed_string_fields(merged) <= indexed_string_fields(old)
+            ):
                 rows = connection.execute(
                     f"SELECT id, data FROM {self.documents_table} WHERE namespace = {self.p} AND collection = {self.p}",  # nosec B608
                     (namespace, spec.name),
@@ -549,7 +558,7 @@ class DocumentSQL(ABC):
                 while batch := rows.fetchmany(500):
                     for row in batch:
                         try:
-                            validate_data(self.read_data(row[1]), merged)
+                            validate_data(self.read_data(row[1], portable), merged)
                         except ValueError as exc:
                             raise ValueError(
                                 f"Cannot declare {namespace}.{spec.name}: document {row[0]!r}: {exc}. Migrate existing data before adding this declaration."
@@ -606,19 +615,22 @@ class DocumentSQL(ABC):
             )
 
     @staticmethod
-    def read_data(raw: Any) -> dict[str, Value]:
+    def read_data(raw: Any, portable: bool = False) -> dict[str, Value]:
+        """``portable``: the data of a collection with a partition key (see
+        ``decode``)."""
         return cast(
-            dict[str, Value], decode(json.loads(raw) if isinstance(raw, str) else raw)
+            dict[str, Value],
+            decode(json.loads(raw) if isinstance(raw, str) else raw, portable),
         )
 
     @staticmethod
     def read_datetime(value: Any) -> datetime:
         return datetime.fromisoformat(value) if isinstance(value, str) else value
 
-    def document(self, row: Any) -> Document:
+    def document(self, row: Any, spec: CollectionSpec) -> Document:
         return Document(
             id=row[0],
-            data=self.read_data(row[1]),
+            data=self.read_data(row[1], spec.partition_key is not None),
             created_at=self.read_datetime(row[2]),
             updated_at=self.read_datetime(row[3]),
             version=row[4],
@@ -636,14 +648,14 @@ class DocumentSQL(ABC):
         validate_version(if_version)
         with self.transaction(write=True) as connection:
             spec = self.require_collection(connection, namespace, collection)
-            # validate_data(data, spec) also performs the spec-independent
-            # shape check, so a separate spec-less pass here would just
-            # repeat that walk of the same document.
-            validate_data(data, spec)
+            # validate_document (validate_data) also performs the
+            # spec-independent shape check, so a separate spec-less pass here
+            # would just repeat that walk of the same document.
+            validate_document(id, data, spec)
             return self.write_put(
                 connection,
                 namespace,
-                collection,
+                spec,
                 id,
                 data,
                 if_version,
@@ -654,7 +666,7 @@ class DocumentSQL(ABC):
         self,
         connection: Any,
         namespace: str,
-        collection: str,
+        spec: CollectionSpec,
         id: str,
         data: dict[str, Value],
         if_version: int | None,
@@ -663,6 +675,7 @@ class DocumentSQL(ABC):
         """One put in the caller's transaction. A document never changes
         partition: an id held in another partition is ``PartitionMismatch``
         (``VersionConflict`` for a create-only put)."""
+        collection = spec.name
         raw = dumps(encode(data))
         now = datetime.now(UTC).isoformat(timespec="microseconds")
         json_param = f"CAST({self.p} AS JSONB)" if self.pg else self.p
@@ -690,7 +703,7 @@ class DocumentSQL(ABC):
             raise VersionConflict(
                 f"Document {collection}/{id} does not have version {if_version}"
             )
-        return self.document(row)
+        return self.document(row, spec)
 
     def stored_partition(
         self, connection: Any, namespace: str, collection: str, id: str
@@ -704,14 +717,14 @@ class DocumentSQL(ABC):
     def get(self, namespace: str, collection: str, id: str) -> Document:
         validate_name(id)
         with self.transaction() as connection:
-            self.require_collection(connection, namespace, collection)
+            spec = self.require_collection(connection, namespace, collection)
             row = connection.execute(
                 f"SELECT id, data, created_at, updated_at, version FROM {self.documents_table} WHERE namespace = {self.p} AND collection = {self.p} AND id = {self.p}",  # nosec B608
                 (namespace, collection, id),
             ).fetchone()
             if row is None:
                 raise DocumentNotFound(f"Document {collection}/{id} does not exist")
-            return self.document(row)
+            return self.document(row, spec)
 
     def delete(
         self, namespace: str, collection: str, id: str, if_version: int | None
@@ -818,7 +831,7 @@ class DocumentSQL(ABC):
                         self.write_put(
                             connection,
                             namespace,
-                            operation.collection,
+                            spec,
                             operation.id,
                             operation.data,
                             operation.if_version,
@@ -923,7 +936,8 @@ class DocumentSQL(ABC):
                 partition=partition,
                 seq=row[0],
                 type=row[1],
-                payload=self.read_data(row[2]),
+                # Every outbox event comes from a batch: portable values.
+                payload=self.read_data(row[2], True),
                 delivery=row[3],
                 created_at=self.read_datetime(row[4]),
             )
@@ -1005,6 +1019,7 @@ class DocumentSQL(ABC):
         more = False
         with self.transaction() as connection:
             spec = self.require_collection(connection, namespace, collection)
+            validate_portable_query(where, order_by, spec)
             index = self.covering_index(spec, where, order_by)
             parts, placeholders, values = self.order_keys(order_by, index, key)
             ordering = ", ".join(
@@ -1021,7 +1036,7 @@ class DocumentSQL(ABC):
                     f"SELECT id, data, created_at, updated_at, version FROM {self.documents_table} WHERE namespace = {self.p} AND collection = {self.p} AND ({condition}) ORDER BY {ordering} LIMIT {self.p}",  # nosec B608
                     params,
                 ).fetchall()
-                items = [self.document(row) for row in rows[:limit]]
+                items = [self.document(row, spec) for row in rows[:limit]]
                 more = len(rows) > limit
             else:
                 # Sizes first, documents for the kept ids only: memory follows
@@ -1044,7 +1059,7 @@ class DocumentSQL(ABC):
                     used += weight
                 if kept:
                     found = {
-                        row[0]: self.document(row)
+                        row[0]: self.document(row, spec)
                         for row in connection.execute(
                             f"SELECT id, data, created_at, updated_at, version FROM {self.documents_table} WHERE namespace = {self.p} AND collection = {self.p} AND id IN ({', '.join([self.p] * len(kept))})",  # nosec B608
                             [namespace, collection, *kept],
@@ -1110,6 +1125,7 @@ class DocumentSQL(ABC):
         where = validate_query(where)
         with self.transaction() as connection:
             spec = self.require_collection(connection, namespace, collection)
+            validate_portable_query(where, None, spec)
             params: list[Any] = [namespace, collection]
             condition = self.predicates(
                 where, params, spec, self.covering_index(spec, where, None)

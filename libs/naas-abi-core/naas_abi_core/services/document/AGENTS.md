@@ -57,7 +57,8 @@ fields remain storable and queryable. Declared fields can be absent/null; other
 values must match their declared type (float fields also accept integers).
 Adding or changing a field's declared type validates existing documents
 against it; declaring only `indexed`/`unique` for an already-typed field
-does not rescan. Type changes are rejected.
+does not rescan, except in a collection with a partition key (rule 6 of
+"Portable values"). Type changes are rejected.
 Declarations merge additively: omitting an existing field, index, or uniqueness
 constraint does not remove it. Adding a violated unique constraint rolls back
 and raises `UniqueViolation`. Index removal requires explicit maintenance.
@@ -68,7 +69,8 @@ and data. Migrate/backfill incompatible values before enabling the declaration;
 boot deliberately fails rather than silently accepting an unenforced constraint.
 
 Values are strings, signed 64-bit integers, finite floats, booleans, null, aware
-datetimes, bytes, lists, and string-keyed dictionaries, recursively. Naive dates,
+datetimes, bytes, lists, and string-keyed dictionaries, recursively. A collection
+with a partition key, and a batch, take less: see "Portable values". Naive dates,
 Decimal, non-finite floats, NUL in strings/keys, and invalid UTF-8 are rejected.
 Use bytes for arbitrary binary content. Datetimes normalize to UTC with
 microsecond precision. Datetimes/bytes use tagged JSON; user keys beginning with
@@ -131,7 +133,7 @@ missing document does nothing).
 - At most 100 entries (operations and events together) and 2 MB of UTF-8 JSON
   (ids, documents, event types and payloads); each document at most once; at
   least one document operation. These are refused with `ValueError` before any
-  I/O. (A Cosmos DB transactional batch takes at most 100 operations and 2 MB,
+  I/O, and so are the ids, integers and sizes that "Portable values" refuses. (A Cosmos DB transactional batch takes at most 100 operations and 2 MB,
   and must finish in 5 seconds: keep batches small.)
 - A failed operation rolls back the whole batch. The exception has the single
   call's type (`VersionConflict`, `UniqueViolation`, `PartitionMismatch`,
@@ -229,8 +231,9 @@ backend refuses fails on every adapter with `ValueError`:
   the index too).
 - At `ensure_collection`, on the merged declarations and before any DDL, each
   field of an index has a `FieldSpec` of type `string`, `int`, `float`, `bool`
-  or `datetime`. A sorted key has one type on SQL Server (an index on computed
-  columns) and on Cosmos DB, and bytes in base64 do not sort by byte value.
+  or `datetime` (the partition key counts as a declared string). A sorted key
+  has one type on SQL Server (an index on computed columns) and on Cosmos DB,
+  and bytes in base64 do not sort by byte value.
 - The partition key can be an equality field (its key is then the `partition`
   column). It cannot be the sort field.
 - A failed declaration changes nothing: the catalog, the data and the indexes
@@ -311,6 +314,133 @@ keep the documents of a hot list small (a card, not the whole record). An
 earlier run of the same script, at a higher load of the machine, gave the same
 plans and up to about 3 times the p95.
 
+## Portable values
+
+A collection with a partition key, and every batch, takes only values that
+SQL Server (or Azure SQL) and Cosmos DB for NoSQL can also store and sort in
+the same way. So SQLite and PostgreSQL do not accept data that a later adapter
+cannot read. A collection gets its partition key only when `ensure_collection`
+creates it, so no data written before these rules is in such a collection.
+
+Collections without a partition key do not change: none of the checks below,
+the same results, the same index SQL and the same catalog JSON.
+
+Each rule fails with `ValueError` before any write, also over NATS. The message
+names the field, the id or the value, and the rule. The checks are port
+functions in `DocumentPort.py`, which an adapter calls after it reads the
+collection's spec: `validate_data(data, spec)`, `validate_document(id, data,
+spec)` (put), `validate_portable_query(where, order_by, spec)` (find, count)
+and `validate_batch` (the checks that need no spec, before any I/O).
+
+1. **Integers** are within ±(2^53 − 1) (`MAX_SAFE_INTEGER`): in the data at
+   every depth, in predicate values (`eq`, `ne`, `in`, `nin`, `contains` and the
+   ranges) and in the payloads of batch events. `bool` is not an integer here.
+   Keep a larger number as a string. (Cosmos DB numbers are IEEE 754 doubles.)
+   On a read (`get`, `find`, `batch`, over NATS too, and outbox events), a JSON
+   integer outside that range comes back as a float, because only a float can
+   put it there: PostgreSQL JSONB writes the float `1e18` as
+   `1000000000000000000`. So `put(get(...))` works.
+2. **Sort and range** (`order_by`, `lt`, `lte`, `gt`, `gte`) need a field
+   declared `string`, `int`, `float`, `bool` or `datetime`; `indexed=True` is
+   not necessary. The partition field counts as a declared string. A range value
+   has the declared kind: `int` and `float` mix, a `bool` field takes only a
+   `bool`, a `datetime` field only a `datetime`. An undeclared field, a `json`
+   field and a `bytes` field are refused. The default order (by id) does not
+   change. (Cosmos DB gives `undefined` when it compares two types, so a range
+   or a sort over mixed types drops documents.)
+3. **Bytes** have no sort and no range: rule 2 refuses a `bytes` field, and a
+   range value of bytes is refused too. (The stored base64 does not sort by byte
+   value.)
+4. **Document size:** the id plus the data is at most 2,000,000 bytes
+   (`MAX_DOCUMENT_BYTES`) of UTF-8 JSON, tagged values included
+   (`document_size`), for `put` and each put of a batch. (A Cosmos DB item is at
+   most 2 MiB; the margin of about 97 KB is for the adapter's own fields:
+   version, dates, partition and system properties.)
+5. **Ids** are 1 to 255 characters of printable ASCII (U+0021 to U+007E: no
+   space), without `/`, `\`, `?`, `#` or `%` (`validate_portable_id`), for `put`
+   and each put of a batch. A `get` or a `delete` of another id finds no
+   document. Use `:` or `.` to join parts of an id. (Cosmos DB refuses `/`, `\`,
+   `?` and `#`, and cannot read some ids back by id: see below. ASCII ids sort
+   the same on every vendor.)
+6. **Indexed and unique strings** hold at most 800 UTF-16 code units
+   (`MAX_INDEXED_STRING_UNITS`; a character above U+FFFF counts 2): a string
+   value of a field declared `indexed=True` or `unique=True`, or named in
+   `unique_together`. (Then it fits in 1,600 bytes of `nvarchar`, below SQL
+   Server's limit of 1,700 bytes for a nonclustered index key.) When
+   `ensure_collection` makes a field of an existing collection indexed or
+   unique, it reads the collection's documents first, as a type change does,
+   and refuses with the id of a document that breaks the rule.
+
+**What the vendors give.** Tests of 2026-12-02 on the Cosmos DB Linux emulator
+(the classic emulator, image version 2.14.28, and the vNext preview, build
+20261123.2) and on SQL Server 2022 (16.0.4325.4, CU28) and 2025 (17.0.5065.9,
+CU11) in Docker. The two SQL Server versions gave the same results, and so did
+the two emulators where a line does not say otherwise. An emulator is not the
+service: an adapter runs the shared contract against its real backend.
+
+- **String order.** Cosmos DB sorts and compares strings by code point
+  (`ORDER BY`, `<` and `>`). SQL Server gives code point order only with
+  `varchar` and a `_BIN2_UTF8` collation. `nvarchar`, with
+  `Latin1_General_100_BIN2` or `Latin1_General_100_BIN2_UTF8`, compares UTF-16
+  code units, so it puts the characters above U+FFFF before those of U+E000 to
+  U+FFFF. The SQL adapters keep code point order (PostgreSQL `"C"`, SQLite
+  `BINARY`). The port promises the same string order on every adapter only for
+  strings that do not mix characters of U+E000 to U+FFFF with characters above
+  U+FFFF: a SQL Server adapter keeps indexed strings in `nvarchar` (rule 6).
+- **Missing and null.** In an `ORDER BY` on a field, Cosmos DB includes the
+  documents where the field is missing or null, with the default index policy
+  and with a policy that indexes only that path. Ascending: missing, then null,
+  then the values; descending: the reverse. The port promises that missing and
+  null sort before every value in ascending order and after every value in
+  descending order. It does not promise an order between a missing field and
+  null (the SQL adapters give them one rank, in id order).
+- **`ne` and `nin`.** `c.f != @v`, `NOT (c.f = @v)` and
+  `IS_DEFINED(c.f) AND NOT ((c.f = @v) ?? false)` give the port's result:
+  missing excluded; null, other types, arrays and objects included. For `nin`,
+  `NOT (c.f IN (...))`, `c.f NOT IN (...)` and
+  `IS_DEFINED(c.f) AND NOT ((c.f IN (...)) ?? false)` do too. A Cosmos DB
+  adapter uses the `IS_DEFINED(...) AND NOT ((...) ?? false)` forms, which do
+  not depend on how a comparison of two types evaluates. `NOT IS_DEFINED(c.f)
+  OR ...` is wrong: it includes missing fields.
+- **Item size.** The vNext preview accepts an item of 2,097,152 bytes and
+  refuses one more byte (HTTP 413). The classic emulator accepts a request body
+  of 2,097,052 bytes and refuses 2,097,053; it also drops connections at random
+  on large requests. Both count the bytes sent, and the Python SDK sends a
+  character outside ASCII as a `\uXXXX` escape (6 bytes). A Cosmos DB adapter
+  sends UTF-8 JSON without escapes, or rule 4 does not hold for such text.
+- **Ids.** The Python SDK refuses ids with `/`, `\`, `?`, `#`, a tab, or a
+  space or new line at the end. The classic emulator accepts ids with U+0001 or
+  U+007F, with `%` and two hex digits (`%2F`, `%20`, `%41`), and of 1,023 bytes,
+  but cannot read, replace or delete them by id (a query finds them); it
+  refuses 1,024 bytes. The vNext preview reads them all. Ids of 255 characters,
+  and every other printable ASCII character, work on both.
+- **SQL Server columns.** Ids: `varchar(255)` with
+  `Latin1_General_100_BIN2_UTF8` (ASCII: one byte a character, and the same
+  order in every binary collation). Partitions: `varchar(1024)` with
+  `Latin1_General_100_BIN2_UTF8` (at most 1,024 UTF-8 bytes, code point order).
+  Indexed and unique strings: `nvarchar(800)` with `Latin1_General_100_BIN2`,
+  which fits an index key (850 characters fit, 851 are refused), but sorts in
+  UTF-16 order. In `varchar` UTF-8, 800 code units can take 2,400 bytes.
+- **Key budget.** SQL Server refuses an index entry above 900 bytes in a
+  clustered index and above 1,700 bytes in a nonclustered one. Partition (at
+  most 1,024 bytes) and id (at most 255) take 1,279 bytes, refused in a
+  clustered key. With namespace and collection, one nonclustered key holds them
+  when the two names take at most 421 bytes together. So a SQL Server adapter
+  clusters on a shorter key, for example `(namespace, collection, id)` with
+  names of at most 645 bytes, and keeps `(namespace, collection, partition, id)`
+  nonclustered.
+- **TTL.** SQL Server 2022 and 2025 have no native expiry for the rows of an
+  ordinary table: `DATA_DELETION`, `DATA_RETENTION` and `TTL` are syntax errors
+  (`sys.tables` has `data_retention_period` columns, for Azure SQL Edge).
+  `HISTORY_RETENTION_PERIOD` of a temporal table works, but removes only history
+  rows. So the port has no TTL. An expiry design declares an `expires_at`
+  datetime field, and a job finds the expired documents and deletes them with
+  `if_version`.
+- **Datetimes.** A datetime is stored as
+  `{"$t": "datetime", "$v": "<UTC ISO 8601 with microseconds>"}`. `$v` has a
+  fixed width, so it sorts in time order: a Cosmos DB adapter sorts and ranges a
+  declared `datetime` field on its `$v` string.
+
 ## Service API
 
 Modules declare `DocumentService` in `ModuleDependencies.services`. The engine
@@ -376,8 +506,14 @@ documents.ensure_collection(
   default ID, or by `(field, asc|desc)` with ID as a tie-breaker in the same
   direction. Scalar ordering is null/missing, boolean, number, string, datetime,
   bytes. Numbers sort numerically, dates by UTC instant, and bytes by byte value.
-  Strings/IDs use binary collation. Arrays then objects follow scalars; containers
+  The SQL adapters sort strings and IDs by code point (binary collation:
+  PostgreSQL `"C"`, SQLite `BINARY`); every adapter gives that order only for
+  strings that do not mix characters of U+E000 to U+FFFF with characters above
+  U+FFFF, and does not promise an order between missing and null (see
+  "Portable values"). Arrays then objects follow scalars; containers
   of the same kind tie by ID. No recursive container ordering is promised.
+  In a collection with a partition key, a sort or a range needs a declared
+  scalar field ("Portable values", rule 2).
 - Cursors include the last sort values and ID, survive deletion of the anchor,
   and are bound to the namespace, collection, filter, and ordering. Reordering
   AND predicates does not invalidate a cursor. Cursors are
@@ -628,6 +764,14 @@ none after a failure, `seq` in commit order with concurrent writers); its
 `outbox` fixture reads the storage adapter's outbox (the one behind the NATS
 primary for the client). `SQLPartitionIdentity` (SQLite, PostgreSQL) covers ids
 held by another partition, which a portable adapter need not see.
+`PortableValueContract` covers "Portable values": each rule refuses its value in
+a collection with a partition key, by `put` and by `batch`, and nothing is
+written; a collection without a partition key takes the same value and the same
+query; values at the limits pass; a sort and a range on declared fields still
+work; a batch event with a large integer is refused; `ensure_collection` that
+indexes strings above 800 code units is refused; and a float `1e18` survives
+`put(get(...))` (PostgreSQL). `DocumentPort_test.py` checks each limit and the
+value above it.
 `DocumentOutboxRelay_test.py` runs the relay on SQLite and PostgreSQL storage
 over the PythonQueue bus and, with `nats-server` on PATH, the NATS bus:
 publish and enqueue, order per partition, delivery within 2 seconds of the
