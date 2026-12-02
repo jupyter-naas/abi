@@ -3,12 +3,19 @@
 import dataclasses
 from datetime import UTC, datetime, timedelta
 
-from naas_abi_core.services.work.runs.domain.models import LandingStatus, TaskLanding
+import pytest
+
+from naas_abi_core.services.work.runs.domain.models import (
+    LandingChanged,
+    LandingStatus,
+    TaskLanding,
+)
 
 T0 = datetime(2026, 10, 12, 9, 0, tzinfo=UTC)
 
 LANDED = TaskLanding(
     task_id=12,
+    project_id=1,
     status=LandingStatus.LANDED,
     branch="work/12-fix-login",
     started_at=T0,
@@ -24,6 +31,7 @@ class LandingRepositoryContract:
     async def test_landings_keep_every_field(self, repository):
         conflict = TaskLanding(
             7,
+            1,
             LandingStatus.CONFLICT,
             "work/7-x",
             T0,
@@ -35,14 +43,12 @@ class LandingRepositoryContract:
 
         assert (await repository.get(12), await repository.get(7)) == (LANDED, conflict)
         assert await repository.get(99) is None
-        assert sorted(await repository.all(), key=lambda landing: landing.task_id) == [
-            conflict,
-            LANDED,
-        ]
+        assert await repository.of_project(1) == [conflict, LANDED]
 
     async def test_a_failure_says_whether_git_refused_it(self, repository):
         refused = TaskLanding(
             12,
+            1,
             LandingStatus.FAILED,
             "work/12-fix-login",
             T0,
@@ -52,6 +58,7 @@ class LandingRepositoryContract:
         )
         offline = TaskLanding(
             7,
+            1,
             LandingStatus.FAILED,
             "work/7-x",
             T0,
@@ -65,15 +72,15 @@ class LandingRepositoryContract:
         assert (await repository.get(12), await repository.get(7)) == (refused, offline)
         assert (await repository.get(7)).git_refused is False
 
-    async def test_work_that_did_not_land_keeps_its_worktree(self, repository):
+    async def test_work_that_did_not_land_is_kept_or_discarded(self, repository):
         kept = TaskLanding(
             12,
+            1,
             LandingStatus.NOT_LANDED,
             "work/12-fix-login",
             T0,
             "release",
             ended_at=T0,
-            worktree="/sandbox/web",
         )
         discarding = dataclasses.replace(
             kept, task_id=7, status=LandingStatus.DISCARDING, ended_at=None
@@ -90,15 +97,51 @@ class LandingRepositoryContract:
         ]
 
     async def test_a_task_keeps_its_latest_landing(self, repository):
-        await repository.save(
+        failed = await repository.save(
             TaskLanding(
-                12, LandingStatus.FAILED, "work/12-fix-login", T0, error="push rejected"
+                12,
+                1,
+                LandingStatus.FAILED,
+                "work/12-fix-login",
+                T0,
+                error="push rejected",
             )
         )
 
-        await repository.save(LANDED)
+        await repository.save(dataclasses.replace(LANDED, version=failed.version))
 
-        assert await repository.all() == [LANDED]
+        assert await repository.of_project(1) == [LANDED]
+
+    async def test_a_save_gives_the_landing_at_its_new_version(self, repository):
+        saved = await repository.save(LANDED)
+        again = await repository.save(dataclasses.replace(saved, waiting="w"))
+
+        assert saved.version >= 1 and again.version > saved.version
+        assert (await repository.get(12)).version == again.version
+
+    async def test_a_landing_saved_since_it_was_read_is_not_overwritten(
+        self, repository
+    ):
+        """Two writers read the same version: the second save is refused, and so is a create over one there."""
+        read = await repository.save(LANDED)
+        await repository.save(dataclasses.replace(read, error="first"))
+
+        with pytest.raises(LandingChanged):
+            await repository.save(dataclasses.replace(read, error="second"))
+        with pytest.raises(LandingChanged):
+            await repository.save(dataclasses.replace(LANDED, error="new"))
+        assert (await repository.get(12)).error == "first"
+
+    async def test_landings_are_read_by_project(self, repository):
+        other = dataclasses.replace(LANDED, task_id=30, project_id=2)
+        await repository.save(LANDED)
+        await repository.save(other)
+
+        assert (await repository.of_project(1), await repository.of_project(2)) == (
+            [LANDED],
+            [other],
+        )
+        assert await repository.of_project(3) == []
 
     async def test_landings_can_be_forgotten(self, repository):
         await repository.save(LANDED)
@@ -107,7 +150,7 @@ class LandingRepositoryContract:
         await repository.delete(12)
         await repository.delete(12)
 
-        assert [landing.task_id for landing in await repository.all()] == [7]
+        assert [landing.task_id for landing in await repository.of_project(1)] == [7]
 
     async def test_a_new_branch_s_landing_keeps_its_pull_request_link_and_what_became_of_the_branch(
         self, repository
@@ -128,6 +171,7 @@ class LandingRepositoryContract:
         )
         kept = TaskLanding(
             8,
+            1,
             LandingStatus.DISCARDED,
             "work/8-x",
             T0,
@@ -151,19 +195,18 @@ class LandingRepositoryContract:
     ):
         """Waiting for checks is on the landing, and a restart finds it."""
         waiting = TaskLanding(
-            12, LandingStatus.LANDING, "work/12-fix-login", T0, "main",
+            12, 1, LandingStatus.LANDING, "work/12-fix-login", T0, "main",
             pull_request="https://github.com/acme/web/pull/41", pull_number=41, waiting="Waiting for checks on PR 41",
         )  # fmt: skip
+        saved = await repository.save(waiting)
+        assert await repository.get(12) == waiting
         merged = dataclasses.replace(
-            waiting,
+            saved,
             status=LandingStatus.LANDED,
             waiting=None,
             ended_at=T0,
             commit="c0ffee",
         )
-
-        await repository.save(waiting)
-        assert await repository.get(12) == waiting
         await repository.save(merged)
         assert await repository.get(12) == merged
         assert (await repository.get(12)).waiting is None

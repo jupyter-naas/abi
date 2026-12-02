@@ -2018,6 +2018,7 @@ async def in_done(w):
 async def landing_failed(w, reason=PUSH_REJECTED, git_refused=True):
     landing = TaskLanding(
         12,
+        10,
         LandingStatus.FAILED,
         BRANCH,
         T0,
@@ -2026,7 +2027,10 @@ async def landing_failed(w, reason=PUSH_REJECTED, git_refused=True):
         ended_at=T0,
         git_refused=git_refused,
     )
-    await w.landings.save(landing)
+    there = await w.landings.get(12)
+    landing = await w.landings.save(
+        dataclasses.replace(landing, version=there.version if there else 0)
+    )
     w.service.landing_failed(landing)
     await w.service.settled()
     return landing
@@ -2348,7 +2352,7 @@ async def test_a_discarded_build_leaves_nothing_to_check():
     w = await setup(task(stage="ready"))
     await in_qa(w)
     await w.landings.save(
-        TaskLanding(12, LandingStatus.DISCARDED, BRANCH, T0 + timedelta(minutes=1))
+        TaskLanding(12, 10, LandingStatus.DISCARDED, BRANCH, T0 + timedelta(minutes=1))
     )
 
     with pytest.raises(RunRefused, match="discarded"):
@@ -2947,6 +2951,7 @@ async def landed(w, task_id, onto="0f1e2d3c4b5a6978", commit="1a2b3c4d5e6f7081")
     await w.landings.save(
         TaskLanding(
             task_id,
+            10,
             LandingStatus.LANDED,
             branch,
             T0,
@@ -3216,6 +3221,7 @@ async def test_a_subtask_s_landing_agent_rebases_onto_its_family_branch_which_tr
     )
     landing = TaskLanding(
         32,
+        10,
         LandingStatus.FAILED,
         "work/32-board-model",
         T0,
@@ -3250,6 +3256,7 @@ async def test_the_parent_s_landing_agent_works_on_its_family_branch_with_no_bui
     )
     landing = TaskLanding(
         31,
+        10,
         LandingStatus.FAILED,
         "work/31-big-job",
         T0,

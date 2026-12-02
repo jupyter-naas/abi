@@ -39,7 +39,7 @@ Each domain is hexagonal:
 | `store/ops.py` | Op ids of the stage-change protocol |
 | `workflows/` | Workflows of a workspace, the seeded Standard workflows, validation |
 | `projects/` | Projects of a workspace, their instructions, branches and forge |
-| `runs/` | The stage engine (`domain/service.py`): what starts an agent session at a stage, what it is told (`briefs.py`, `moves.py`, the operation table `operations.py`), and what moves a task on; recipes, the join briefing, and the run, brief, recipe, landing and pull request repositories |
+| `runs/` | The stage engine (`domain/service.py`): what starts an agent session at a stage, what it is told (`briefs.py`, `moves.py`, the operation table `operations.py`), and what moves a task on; recipes, the join briefing, and the run, brief, recipe, landing and pull request repositories. Landing: `landing.py` (the landing of each task in the column that lands), `lander.py` (git steps, over the `Landing` and `BaseUpdates` ports), `pull_requests.py` (the pull request opened at QA), `pull_landing.py` (Done merges it on the forge), `retarget.py` and `retargeter.py` (a started task's work moves onto another branch) |
 | `board/` | The board of a workspace: tasks, their history, notes, files and uploads, links across projects, subtasks, the agents' operations, the board's settings |
 | `schedules/` | Schedules of a workspace: a task template, a cron expression in a time zone (read by the standard library), files for each run's task, and the run of each due time |
 | `coordinators/` | The coordinators of an organisation: their agent sessions, chats and threads, what wakes them, waits routed and escalated to them, requests to you, proposals, quiet tasks, secrets by name, and the ops their briefs name |
@@ -151,6 +151,8 @@ Runs are read by task or by project: no read takes every run of the platform.
 | `runs` | `<run>`, or `<task>:<version>:<op>:run` | One agent session of one agent on a task, for one column. A run that starts with a move of its task holds the move's `op` and the card's `task_version`, and is `real` once the card is saved |
 | `run_briefs` | `<task>:<session>` | The join brief of an agent session you linked by hand, saved by CAS |
 | `project_recipes` | `<project>` | What a project's tasks run for each agent of its workflow, instead of its recipe: one document per project, saved by CAS |
+| `task_landings` | `<task>` | The task's latest landing, or what became of its work with landing off: one document per task, saved by CAS |
+| `pull_requests` | `<task>` | The task's pull request as the forge last answered, or why it has none: one document per task, saved by CAS; `open` is indexed for the refresh |
 
 - **The stage engine** (`RunService`) starts, prompts, resumes, cancels and stops agent sessions through the `Runs`
   port, and follows the board (its listeners) and the agent sessions (`session_changed`, the `RunEvents` port). A
@@ -170,6 +172,19 @@ Runs are read by task or by project: no read takes every run of the platform.
 - **One engine per board.** A task's starts and resumes are decided one at a time within one process (`_task_lock`);
   runs are saved by CAS. Two processes that run the engine for the same board could both start the same agent: the
   API's composition runs one.
+- **Landing.** `LandingService` lands a task that enters the column that lands (Done, on Standard): with git through
+  `Lander`, or through its pull request (`PullLanding`) when its project has a forge and pull requests on. Entering
+  QA opens or updates the pull request (`PullRequestService`); a refresh reads the open ones project by project. Each
+  service keeps one lock per task within a process; a landing or a record saved by another process since it was read
+  is not overwritten (`LandingChanged`, `PullRequestChanged`): the service logs it and the next event reads it again.
+  "Where each task's work stands" (`RunsLandingStatus`) reads the runs, the landings and the pull requests of the
+  tasks' projects, one read of each per project, and applies the rule for readers to the runs.
+- **Git and the forge stay behind ports.** `Landing`, `BaseUpdates` and `RetargetGit` are git in the task's checkout
+  and in the project's (`Checkout(project, task)`, `Checkout(project)`); `Forges` is the forge's pull requests. The
+  services call `Lander` and `Retargeter` through the `Lands` and `Retargeting` seams. A forge token is a secret of
+  the project (`GH_TOKEN`, `GITLAB_TOKEN`, `GITEA_TOKEN`), read through `ForgeTokens` and never stored by the work
+  service; `ProjectSecrets` gives the values the landing scan looks for. Opening a pull request, merging it and
+  reading its checks is `Forges`; the git steps around them are `Landing`.
 - **Briefs name operations, not commands.** Each operation an agent is told to run is a name of `runs/domain/
   operations.py` (`task.move`, `coordinator.escalate`…), a placeholder until the agent tools over MCP exist. A brief
   names a secret by its name only: the grant of a secret to one sandbox is the `agent_session` service's.
@@ -302,15 +317,18 @@ These ports have an in-memory adapter and no ABI binding yet:
 | `workflows.SeedSource` | Workspace settings, with the API |
 | `projects.BranchLister`, `projects.ForgeDetector` | `source_control` adapters |
 | `projects.WorkflowDefaults` | `CatalogWorkflowDefaults` joins it to the workflows catalog; the composition comes with the API |
-| `runs.LandingRepository`, `runs.PullRequestRepository` | Their document adapters, with landing |
+| `runs.Landing`, `runs.BaseUpdates`, `runs.RetargetGit` | `source_control` git adapters (`InMemoryLanding`, `InMemoryBaseUpdates`, `InMemoryRetargetGit` for tests); `Lander` and `Retargeter` bind `runs.Lands` and `runs.Retargeting` over them |
+| `runs.Forges` | `source_control` GitHub and GitLab adapters (`InMemoryForges` for tests) |
+| `runs.ForgeTokens`, `runs.ProjectSecrets` | The secret service: a project's forge token and the values of its secrets |
+| `runs.TaskIssues` | The issue sources |
+| `runs.LandingWait` | The landing service's own wait (`InMemoryLandingWait` for tests) |
 | `runs.Runs` | The `agent_session` service's client (`InMemoryRuns` for tests) |
 | `runs.RunEvents` (primary: `RunService.session_changed`) | The `agent_session` bus topic, with the API |
 | `runs.OfferedModels` | The offered models of the workspace (the offer readers) |
 | `runs.SecretSource` | The secret service: the names of a project's secrets |
 | `runs.TaskSource`, `runs.ProjectSource`, `runs.WorkflowSource` | Already joined (`BoardTasks`, `CatalogProjects`, `CatalogRunWorkflows`); composed with the API |
 | `board.ColumnSessions`, `board.TargetRules` | Already joined to the runs (`RunsColumnSessions`, `RunsTargetRules`); composed with the API |
-| `board.ArchiveRules`, `board.LandingStatus`, `board.Landings` | Adapters joining the board to landing: with landing |
-| `board.Retargets` | What holds a task's repository (`source_control`) |
+| `board.ArchiveRules`, `board.LandingStatus`, `board.Landings`, `board.Retargets` | Already joined to landing (`LandingArchiveRules`, `RunsLandingStatus`, `RunsLandings`, `RunsRetargets`); composed with the API |
 | `board.ProjectSecrets`, `board.TaskSecrets` | The secret service and the grants of secrets to sandboxes |
 | `board.TaskProposals` | The coordinators |
 | `board.AgentTaskServer`, `board.AgentTaskClient` | The agent sessions' tools, with the API |

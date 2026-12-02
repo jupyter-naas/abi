@@ -2194,7 +2194,7 @@ def pull(
     forge=ForgeInfo("github", "github.com", "acme", "web"), **fields
 ) -> PullRequestRecord:
     values = {
-        "task_id": 12, "number": 41, "url": f"{forge.web_url}/pull/41", "state": PullState.OPEN, "head": "work/12-fix", "base": "main",
+        "task_id": 12, "project_id": 1, "number": 41, "url": f"{forge.web_url}/pull/41", "state": PullState.OPEN, "head": "work/12-fix", "base": "main",
         "head_commit": "c0ffee0123", "mergeable": True, "checks": CHECKS, "forge": forge, "read_at": AT,
     }  # fmt: skip
     return PullRequestRecord(**{**values, **fields})
@@ -2349,11 +2349,12 @@ def test_a_task_without_a_pull_request_is_told_why_and_a_failure_to_open_one_is_
     assert pull_request_text(None) == ""
     assert pull_request_text(
         PullRequestRecord(
-            12, reason="Subtasks land on their family branch: no pull request."
+            12, 1, reason="Subtasks land on their family branch: no pull request."
         )
     ) == ("Its pull request: Subtasks land on their family branch: no pull request.")
     failed = PullRequestRecord(
         12,
+        1,
         reason="gh isn't logged in on this machine, and no token was given.",
         failed=True,
     )

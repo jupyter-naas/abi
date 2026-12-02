@@ -1,0 +1,177 @@
+"""The board's tasks as landing reads and moves them, through `BoardTasks`."""
+
+from datetime import timedelta
+
+import pytest
+
+from naas_abi_core.services.work.board.adapters.secondary.in_memory_archive_rules import (
+    InMemoryArchiveRules,
+)
+from naas_abi_core.services.work.board.adapters.secondary.in_memory_board_settings import (
+    InMemoryBoardSettings,
+)
+from naas_abi_core.services.work.board.adapters.secondary.in_memory_task_note_repository import (
+    InMemoryTaskNoteRepository,
+)
+from naas_abi_core.services.work.board.adapters.secondary.in_memory_task_repository import (
+    InMemoryTaskRepository,
+)
+from naas_abi_core.services.work.board.adapters.secondary.in_memory_workflow_source import (
+    InMemoryWorkflowSource,
+)
+from naas_abi_core.services.work.board.domain.board import TaskBoard
+from naas_abi_core.services.work.board.domain.models import WORK
+from naas_abi_core.services.work.runs.adapters.secondary.in_memory_run_workflows import (
+    InMemoryRunWorkflows,
+)
+from naas_abi_core.services.work.runs.adapters.secondary.sources import BoardTasks
+
+pytestmark = pytest.mark.anyio
+
+
+class Projects:
+    async def ids(self):
+        return [3, 4]
+
+    async def exists(self, project_id):
+        return True
+
+    async def is_git(self, project_id):
+        return True
+
+
+def new_board() -> TaskBoard:
+    return TaskBoard(
+        InMemoryTaskRepository(),
+        InMemoryTaskNoteRepository(),
+        Projects(),
+        InMemoryArchiveRules(),
+        InMemoryBoardSettings(),
+        InMemoryWorkflowSource(),
+    )
+
+
+async def test_the_work_service_sends_a_task_back_without_counting_it_against_the_task():
+    board = new_board()
+    task = await board.create(3, "Fix login", stage="done")
+
+    await BoardTasks(board, InMemoryRunWorkflows()).send_back(task.id, "in_progress")
+
+    moved = await board.task(task.id)
+    assert (moved.stage, moved.send_backs) == ("in_progress", 0)
+
+
+async def test_a_pull_request_merged_in_qa_moves_the_task_to_done_with_the_work_service_s_note_first():
+    board = new_board()
+    task = await board.create(3, "Fix login", stage="qa")
+    tasks = BoardTasks(board, InMemoryRunWorkflows())
+
+    await tasks.land_merged(
+        task.id, "done", "qa", task.stage_since, "PR #7 was merged on the forge."
+    )
+
+    moved = await board.task(task.id)
+    [note] = await board.notes(task.id)
+    assert (moved.stage, moved.send_backs, note.author, note.body) == (
+        "done",
+        0,
+        WORK,
+        "PR #7 was merged on the forge.",
+    )
+
+
+async def test_a_conflicting_pull_request_sends_the_task_back_with_the_note_first_and_nothing_once_it_moved():
+    board = new_board()
+    task = await board.create(3, "Fix login", stage="qa")
+    tasks = BoardTasks(board, InMemoryRunWorkflows())
+    with pytest.raises(ValueError, match="left QA and came back"):
+        await tasks.conflict_back(
+            task.id,
+            "in_progress",
+            "qa",
+            task.stage_since - timedelta(minutes=1),
+            "Not written.",
+        )
+
+    await tasks.conflict_back(
+        task.id,
+        "in_progress",
+        "qa",
+        task.stage_since,
+        "PR #7 conflicts with main on the forge.",
+    )
+
+    moved = await board.task(task.id)
+    [note] = await board.notes(task.id)
+    assert (moved.stage, moved.send_backs, note.author, note.body) == (
+        "in_progress",
+        0,
+        WORK,
+        "PR #7 conflicts with main on the forge.",
+    )
+    with pytest.raises(ValueError, match="no longer in QA"):
+        await tasks.conflict_back(
+            task.id, "in_progress", "qa", task.stage_since, "Not written."
+        )
+    assert len(await board.notes(task.id)) == 1
+
+
+async def test_a_pull_request_merged_elsewhere_holds_the_task_and_neither_writes_once_it_moved():
+    board = new_board()
+    task = await board.create(3, "Fix login", stage="in_progress")
+    tasks = BoardTasks(board, InMemoryRunWorkflows())
+
+    await tasks.hold_merged(
+        task.id, 7, "PR #7 was merged on the forge.", "in_progress", task.stage_since
+    )
+
+    info = await tasks.task(task.id)
+    assert info.stage == "in_progress"
+    assert info.held is not None and info.held.startswith(
+        "PR #7 was merged on the forge while the task was in In progress."
+    )
+    with pytest.raises(ValueError, match="no longer in QA"):
+        await tasks.land_merged(task.id, "done", "qa", task.stage_since, "Moved.")
+    with pytest.raises(ValueError, match="no longer in Review"):
+        await tasks.hold_merged(task.id, 8, "Held.", "review", task.stage_since)
+    assert len(await board.notes(task.id)) == 1
+
+
+async def test_a_merge_on_an_archived_task_is_a_lookup_error():
+    board = new_board()
+    task = await board.create(3, "Fix login", stage="done")
+    await board.archive(task.id)
+    tasks = BoardTasks(board, InMemoryRunWorkflows())
+
+    with pytest.raises(LookupError):
+        await tasks.hold_merged(task.id, 7, "Held.", "done", task.stage_since)
+    with pytest.raises(LookupError):
+        await tasks.send_back(task.id, "in_progress")
+
+
+async def test_a_refused_landing_counts_until_the_task_lands():
+    board = new_board()
+    task = await board.create(3, "Fix login", stage="done")
+    tasks = BoardTasks(board, InMemoryRunWorkflows())
+
+    await tasks.landing_refused(task.id)
+    await tasks.landing_refused(task.id)
+    assert (await board.task(task.id)).landing_refusals == 2
+
+    await tasks.task_landed(task.id)
+
+    landed = await board.task(task.id)
+    assert (landed.landing_refusals, landed.landed) == (0, True)
+
+
+async def test_archived_tasks_are_read_by_project():
+    board = new_board()
+    kept = await board.create(3, "On the board", stage="done")
+    gone = await board.create(3, "Archived", stage="done")
+    other = await board.create(4, "Archived elsewhere", stage="done")
+    await board.archive(gone.id)
+    await board.archive(other.id)
+    tasks = BoardTasks(board, InMemoryRunWorkflows())
+
+    assert [info.id for info in await tasks.archived_in(3)] == [gone.id]
+    assert [info.id for info in await tasks.tasks_in(3)] == [kept.id]

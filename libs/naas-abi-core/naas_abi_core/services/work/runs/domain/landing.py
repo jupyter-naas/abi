@@ -1,0 +1,1297 @@
+"""Lands a task's branch once it enters the column that lands, keeps its work when its landing is off, and throws that
+work away when you say so."""
+
+import asyncio
+import dataclasses
+import logging
+from collections.abc import Callable, Coroutine, Iterable
+from datetime import UTC, datetime
+from typing import TYPE_CHECKING, Any
+
+from naas_abi_core.services.work.runs.domain.builds import (
+    build_to_land,
+    cut,
+    lands_on_new_branch,
+    parent_family_branch,
+)
+from naas_abi_core.services.work.runs.domain.models import (
+    By,
+    DiscardSpec,
+    Ending,
+    GitRefused,
+    LandingChanged,
+    LandingFailed,
+    LandingStatus,
+    LandSpec,
+    Origin,
+    ProjectInfo,
+    PullOutcome,
+    Role,
+    Run,
+    RunRefused,
+    RunStatus,
+    SandboxUnreachable,
+    SecretFound,
+    SecretMasks,
+    SecretsUnopened,
+    TaskChanged,
+    TaskInfo,
+    TaskLanding,
+    Workflow,
+    is_real_run,
+)
+from naas_abi_core.services.work.runs.domain.moves import listed, lower_first
+from naas_abi_core.services.work.runs.domain.providers import AgentPreset
+from naas_abi_core.services.work.runs.ports import (
+    LandingRepository,
+    Lands,
+    ProjectSecrets,
+    ProjectSource,
+    RunRepository,
+    TaskSource,
+)
+
+if TYPE_CHECKING:
+    from naas_abi_core.services.work.runs.domain.pull_landing import PullLanding
+
+log = logging.getLogger(__name__)
+
+# Nothing can land, or be discarded, while one of these goes on, or after it.
+BUSY = {
+    LandingStatus.LANDING: "It is landing already.",
+    LandingStatus.DISCARDING: "Its work is being discarded already.",
+}
+
+
+class LandingService:
+    """Lands a task's branch once it enters the column of its workflow that lands (Done, on Standard), and again when
+    you retry. Only a build on a branch of its own lands.
+
+    Landing (`Lands`, the `Lander` over the git ports) rebases the branch onto the base it was cut from, fast-forwards
+    the base, pushes it if it tracks a remote, then removes the task's checkout and the branch. A rebase conflict sends
+    the task back to its builder's column (In progress) with a note naming the files. Any other failure keeps the task
+    where it lands with the reason, and says whether git refused it: those are counted on the task, and its landing
+    agent can clear the way.
+
+    A task of a project with secrets has every commit that would land scanned for their values: a commit holding one
+    sends the task back to its builder as a conflict does, with a note naming the secret, the commit and the file,
+    never the value.
+
+    A parent with a family branch lands it, with every subtask on it, like any task's branch: from its checkout, which
+    is opened on the branch first when no agent did.
+
+    A task that lands on a new branch it made has it pushed with an upstream instead, for a pull request: its landing
+    keeps where it went and the link the remote printed, or why it stays in the project's checkout. Discarding its work
+    deletes that branch too, when it holds none, else says why it stays.
+
+    A task on a project with pull requests lands through its pull request (`PullLanding`): the forge merges it with
+    rebase instead of fast-forwarding and pushing with git, and the project's checkout then comes up to date. While
+    checks run the landing waits, recorded on it ("Waiting for checks on PR #N"), and leaving the column ends the wait;
+    a restart resumes it. A new-branch task lands and pushes as before, its pull request left open for others.
+
+    A task whose landing is off enters that column without landing: its checkout and branch stay, for you to take what
+    you need, then discard them. Turned back on, it lands when you say so, as a Retry does.
+
+    Landing and discarding first wait for the task's agent sessions to stop. A task that leaves the column meanwhile
+    ends them: nothing lands, nothing is deleted. Once git carries them out, they finish.
+
+    A task's landing is one document of its project, saved by CAS on the version it was read at. Within one process, a
+    task's landing is decided one step at a time (its lock); a save another process made meanwhile is refused and
+    logged, and nothing is overwritten."""
+
+    def __init__(
+        self,
+        tasks: TaskSource,
+        projects: ProjectSource,
+        lander: Lands,
+        runs: RunRepository,
+        landings: LandingRepository,
+        clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+        stop_wait: float = 150.0,
+        poll: float = 1.0,
+        secrets: ProjectSecrets | None = None,
+        pull_landing: "PullLanding | None" = None,
+    ) -> None:
+        """The task's agents leave its stages first: landing waits `stop_wait` seconds at most for the ones in its
+        sandbox to stop. Without `secrets`, no project has any, and nothing is scanned. Without `pull_landing`, every
+        task lands with git."""
+        self._tasks = tasks
+        self._projects = projects
+        self._lander = lander
+        self._runs = runs
+        self._landings = landings
+        self._clock = clock
+        self._stop_wait = stop_wait
+        self._poll = poll
+        self._secrets = secrets
+        self._pull_landing = pull_landing
+        self._listeners: list[Callable[[], None]] = []
+        self._start_listeners: list[Callable[[int], None]] = []
+        self._failure_listeners: list[Callable[[TaskLanding], None]] = []
+        self._landed_listeners: list[Callable[[int], None]] = []
+        self._pending: set[asyncio.Task[Any]] = set()
+        self._locks: dict[int, asyncio.Lock] = {}
+        # Moves whose callbacks have not finished: a move may have entered the column that lands, until its landing is
+        # recorded or skipped; and any move of a task that lands has taken it out of that column.
+        self._entering: dict[int, int] = {}
+        self._leaving: dict[int, int] = {}
+        self._at_work: set[int] = (
+            set()
+        )  # tasks whose work git lands or discards now, until it is saved
+
+    def on_change(self, listener: Callable[[], None]) -> None:
+        self._listeners.append(listener)
+
+    def on_start(self, listener: Callable[[int], None]) -> None:
+        """Hears each task about to land, before landing waits for its agent sessions to stop."""
+        self._start_listeners.append(listener)
+
+    def on_failure(self, listener: Callable[[TaskLanding], None]) -> None:
+        """Hears each landing that failed, once it is saved: whether git refused it, and why."""
+        self._failure_listeners.append(listener)
+
+    def on_landed(self, listener: Callable[[int], None]) -> None:
+        """Hears each task whose branch landed, once its landing is saved and the task knows."""
+        self._landed_listeners.append(listener)
+
+    async def landing(self, task_id: int) -> TaskLanding | None:
+        """The task's latest landing; None when it never had one."""
+        return await self._landings.get(task_id)
+
+    async def nothing_to_land(self, task_id: int) -> bool:
+        """The work service never built the task on a branch of its own. A parent with a family branch always has the
+        whole job to land."""
+        return await self._build_of(task_id) is None
+
+    def landing_starting(self, task_id: int) -> bool:
+        """Whether a landing of the task may be on its way but not recorded yet: from the moment it moves, or you
+        retry, until its landing is saved as landing, or it turns out there is nothing to land."""
+        lock = self._locks.get(task_id)
+        return self._entering.get(task_id, 0) > 0 or (
+            lock is not None and lock.locked()
+        )
+
+    async def settled(self) -> None:
+        """Waits for landings in flight (tests, shutdown)."""
+        while pending := [task for task in self._pending if not task.done()]:
+            await asyncio.gather(*pending, return_exceptions=True)
+
+    def task_moved(self, task_id: int, stage: str, previous: str) -> None:
+        """Entering the column of its workflow that lands lands the task; leaving it ends a landing or discard still
+        waiting for its agents. Counted at once, before the task's workflow says which it is, so archiving can't slip
+        in before the landing looks at the task, and a landing waiting meanwhile knows the task left."""
+        if stage == previous:
+            return
+        self._entering[task_id] = self._entering.get(task_id, 0) + 1
+        self._leaving[task_id] = self._leaving.get(task_id, 0) + 1
+        self._spawn(self._moved(task_id, stage, previous))
+
+    async def _moved(self, task_id: int, stage: str, previous: str) -> None:
+        workflow = None
+        try:
+            try:
+                workflow = (await self._tasks.task(task_id)).workflow
+            except LookupError:
+                pass  # deleted: forgetting its landing follows
+            # Only a task in the column that lands lands, or has its work discarded: any move of one leaves it.
+            await self._left_done(task_id, _here(workflow))
+        except BaseException:
+            _uncount(self._entering, task_id)
+            raise
+        finally:
+            _uncount(self._leaving, task_id)
+        if (
+            workflow is not None
+            and workflow.lands_in(stage)
+            and not workflow.lands_in(previous)
+        ):
+            await self._land_on_entering(task_id)
+        else:
+            _uncount(self._entering, task_id)
+
+    def task_deleted(self, task_id: int) -> None:
+        self._spawn(self._forget(task_id))
+
+    def links_lifted(self, task_id: int) -> None:
+        """The last link that held the task's landing lifted: in the column that lands, it lands now, as on entering
+        it. Counted at once, as a move is."""
+        self._entering[task_id] = self._entering.get(task_id, 0) + 1
+        self._spawn(self._land_lifted(task_id))
+
+    async def _land_lifted(self, task_id: int) -> None:
+        try:
+            async with self._lock(task_id):
+                try:
+                    task = await self._tasks.task(task_id)
+                except LookupError:
+                    return
+                if task.archived or not task.workflow.lands_in(task.stage):
+                    return  # it moved on meanwhile: entering the column again lands it
+                ready = await self._record_entering(task_id)
+        finally:
+            _uncount(self._entering, task_id)
+        if ready is not None:
+            await self._land(*ready)
+
+    def landing_chosen(self, task_id: int, lands: bool) -> None:
+        """You turned the task's landing off, or back on. Off in Done, a landing that failed becomes work kept for you;
+        back on, nothing lands until you say so."""
+        if not lands:
+            self._spawn(self._keep_off(task_id))
+
+    async def land(
+        self,
+        task_id: int,
+        by: str | None = None,
+        *,
+        allow_held: bool = True,
+        expect: str | None = None,
+        unchanged_since: datetime | None = None,
+        reopen: bool = False,
+    ) -> TaskLanding:
+        """Retry, or `task.land` from the agent session `by`: lands the task now, in the background. Raises RunRefused
+        with the reason, LookupError for an unknown task. Your Retry lands a held task too; `allow_held=False` (a
+        coordinator's `coordinator.retry-landing`) refuses one under the task's lock, since only you lift a hold. With
+        `expect` (and `unchanged_since`), a landing you approved from a coordinator's request starts only while the
+        task is still in that column (and last saved then), checked under the same lock: TaskChanged otherwise. With
+        `reopen` (Reopen and retry), the task's pull request, closed on the forge without being merged, is reopened
+        once the task may land, then it lands: a refused reopen raises RunRefused, and nothing lands."""
+        async with self._lock(task_id):
+            task = await self._tasks.task(task_id)
+            if not allow_held and task.held and not task.archived:
+                raise RunRefused(
+                    f"#{task.id} is held, a hold only the owner lifts: {task.held}"
+                )
+            if expect is not None and task.stage != expect:
+                moved = f"{task.workflow.label(expect)} to {task.workflow.label(task.stage)}"
+                raise TaskChanged(f"#{task_id} moved from {moved} meanwhile.")
+            if unchanged_since is not None and task.updated_at != unchanged_since:
+                raise TaskChanged(f"#{task_id} changed meanwhile.")
+            if task.lands_after and not task.archived:
+                raise RunRefused(
+                    f"#{task.id} {lower_first(task.lands_after)}: it lands by itself then. Remove the link to land it "
+                    "now."
+                )
+            build, project = await self._landable(task)
+            if by is not None and await self._linked_by_hand(task_id, by):
+                raise RunRefused(
+                    "Only a landing agent the work service started can land the task: the work service doesn't stop "
+                    "agent sessions you linked by hand, and landing waits for the agent sessions of the task. Ask for "
+                    "a Retry instead."
+                )
+            if reopen:  # after every refusal: a reopened pull request is followed by its landing
+                if self._pull_landing is None:
+                    raise RunRefused(
+                        f"#{task.id} has no pull request the work service opened: there is nothing to reopen."
+                    )
+                await self._pull_landing.reopen(task_id)
+            landing = await self._started(task_id, build)
+        self._spawn(self._land(landing, build, project))
+        return landing
+
+    async def discard(self, task_id: int) -> TaskLanding:
+        """Throws the work of a task whose landing is off away, in the background: its checkout, uncommitted files
+        included, and its branch. Raises RunRefused with the reason, LookupError for an unknown task."""
+        async with self._lock(task_id):
+            task = await self._tasks.task(task_id)
+            if task.archived:
+                raise RunRefused("This task is archived: unarchive it first.")
+            if not task.workflow.lands_in(task.stage):
+                raise RunRefused(
+                    f"Move the task to {_here(task.workflow)} to discard its work."
+                )
+            if task.lands:
+                raise RunRefused("Turn landing off to discard its work.")
+            build = await self._build_of(task_id)
+            if build is None:
+                raise RunRefused(
+                    "Nothing to discard: the work service never built this task on a branch of its own."
+                )
+            landing = await self._landings.get(task_id)
+            if landing is not None and landing.status in BUSY:
+                raise RunRefused(BUSY[landing.status])
+            if landing is not None and landing.status is LandingStatus.LANDED:
+                raise RunRefused("It has landed already.")
+            if discarded(landing, build):
+                raise RunRefused("Its work is discarded already.")
+            project = await self._projects.project(task.project_id)
+            discarding = await self._save(
+                TaskLanding(
+                    task_id,
+                    task.project_id,
+                    LandingStatus.DISCARDING,
+                    _branch(build),
+                    self._clock(),
+                    base=build.base,
+                    version=landing.version if landing is not None else 0,
+                )
+            )
+        self._spawn(self._discard(discarding, build, project))
+        return discarding
+
+    async def rebase(self, task_ids: Iterable[int], old: str, new: str) -> None:
+        """The tasks' work lands on `new` instead of `old` now: a landing of theirs onto `old` that didn't land, failed
+        or kept for you, says `new`, so its landing agent and the Done box read it. One that landed stays as it went."""
+        for task_id in task_ids:
+            async with self._lock(task_id):
+                landing = await self._landings.get(task_id)
+                if (
+                    landing is not None
+                    and landing.base == old
+                    and landing.status not in (*BUSY, LandingStatus.LANDED)
+                ):
+                    await self._save(dataclasses.replace(landing, base=new))
+
+    async def adopt(self) -> None:
+        """At start, project by project: a landing cut short by a stop never finished: it can be retried, as can a
+        discard. A landing waiting for the checks of its pull request goes on. A task whose landing is saved as landed
+        but the board never heard it learns it did."""
+        for project_id in await self._tasks.project_ids():
+            unaware = {
+                task.id
+                for task in [
+                    *await self._tasks.tasks_in(project_id),
+                    *await self._tasks.archived_in(project_id),
+                ]
+                if not task.landed
+            }
+            for landing in await self._landings.of_project(project_id):
+                await self._adopt(landing, unaware)
+
+    async def _adopt(self, landing: TaskLanding, unaware: set[int]) -> None:
+        if (
+            landing.status is LandingStatus.LANDING
+            and landing.waiting is not None
+            and self._pull_landing is not None
+        ):
+            self._spawn(
+                self._resume(landing)
+            )  # waiting for checks on its pull request: it goes on
+        elif landing.status is LandingStatus.LANDING:
+            await self._end(
+                landing,
+                LandingStatus.FAILED,
+                error="The work service restarted while it was landing: Retry.",
+            )
+        elif landing.status is LandingStatus.DISCARDING:
+            error = (
+                "The work service restarted while it discarded its work: Discard again."
+            )
+            await self._end(landing, LandingStatus.NOT_LANDED, error=error)
+        elif landing.status is LandingStatus.LANDED and landing.task_id in unaware:
+            await self._landed(landing.task_id)
+
+    async def _resume(self, landing: TaskLanding) -> None:
+        """A landing that waited for checks when the work service stopped goes on; it fails, for a Retry, when the task
+        can't land any more."""
+        restarted = "The work service restarted while it waited for checks: Retry."
+        try:
+            task = await self._tasks.task(landing.task_id)
+            async with self._lock(landing.task_id):
+                if not await self._still(landing):
+                    return
+                try:
+                    build, project = await self._landable(task, again=True)
+                except RunRefused as refusal:
+                    await self._end(
+                        landing, LandingStatus.FAILED, error=f"{restarted} {refusal}"
+                    )
+                    return
+        except LookupError:
+            return  # deleted meanwhile: forgetting its landing follows
+        await self._land(landing, build, project)
+
+    async def _forget(self, task_id: int) -> None:
+        await self._landings.delete(task_id)
+        for listener in self._listeners:
+            listener()
+
+    async def _land_on_entering(self, task_id: int) -> None:
+        try:
+            async with self._lock(task_id):
+                ready = await self._record_entering(task_id)
+        finally:
+            _uncount(self._entering, task_id)
+        if ready is not None:
+            await self._land(*ready)
+
+    async def _record_entering(
+        self, task_id: int
+    ) -> tuple[TaskLanding, Run, ProjectInfo] | None:
+        """The landing of a task that entered the column that lands, saved as landing; None when nothing lands (it
+        failed, with the reason, when there was something to land). With its landing off, its work stays for you."""
+        try:
+            task = await self._tasks.task(task_id)
+            if not task.lands and not task.archived:
+                await self._not_landed(task_id)
+                return None
+            if task.lands_after and not task.archived:
+                return None  # it lands after tasks that haven't landed: it lands once they have
+            build, project = await self._landable(task)
+        except LookupError:
+            return None
+        except RunRefused as refusal:
+            if await self._off_the_board(task_id):
+                return None  # archived or deleted meanwhile: nothing to land, nothing to retry
+            found = await self._build_of(task_id)
+            landed = await self._landings.get(task_id)
+            if (
+                found is None
+                or landed is not None
+                and landed.status is LandingStatus.LANDED
+                or discarded(landed, found)
+            ):
+                return None  # nothing to land, or done already
+            if landed is not None and landed.status in BUSY:
+                return None  # back in Done while git lands or discards its work: that finishes
+            # The task waits where it lands with the reason, for a Retry.
+            await self._end(
+                await self._started(task_id, found),
+                LandingStatus.FAILED,
+                error=str(refusal),
+            )
+            return None
+        return await self._started(task_id, build), build, project
+
+    async def _left_done(self, task_id: int, here: str) -> None:
+        """A landing or discard still waiting for the task's agents ends: a new build may use its checkout."""
+        async with self._lock(task_id):
+            if task_id in self._at_work:
+                return  # git is at it: it finishes
+            landing = await self._landings.get(task_id)
+            if landing is not None and landing.status in BUSY:
+                await self._left(landing, here)
+
+    async def _off_the_board(self, task_id: int) -> bool:
+        try:
+            return (await self._tasks.task(task_id)).archived
+        except LookupError:
+            return True
+
+    async def _keep_off(self, task_id: int) -> None:
+        async with self._lock(task_id):
+            try:
+                task = await self._tasks.task(task_id)
+            except LookupError:
+                return
+            if (
+                task.workflow.lands_in(task.stage)
+                and not task.lands
+                and not task.archived
+            ):
+                await self._not_landed(task_id)
+
+    async def _not_landed(self, task_id: int) -> None:
+        """The task's work stays, its checkout and branch: unless there is none, it landed, or it is landing or being
+        discarded right now."""
+        build = await self._build_of(task_id)
+        landing = await self._landings.get(task_id)
+        if build is None or discarded(landing, build):
+            return
+        if landing is not None and (
+            landing.status in BUSY or landing.status is LandingStatus.LANDED
+        ):
+            return
+        now = self._clock()
+        await self._save(
+            TaskLanding(
+                task_id,
+                build.project_id,
+                LandingStatus.NOT_LANDED,
+                _branch(build),
+                now,
+                base=build.base,
+                ended_at=now,
+                version=landing.version if landing is not None else 0,
+            )
+        )
+
+    async def _landable(
+        self, task: TaskInfo, again: bool = False
+    ) -> tuple[Run, ProjectInfo]:
+        """The build that lands, and its project, when the task may land now. Raises RunRefused with why not. `again`:
+        its landing is the one being resumed after a restart, which is not in the way."""
+        task_id = task.id
+        if task.archived:
+            raise RunRefused("This task is archived: unarchive it first.")
+        if not task.workflow.lands_in(task.stage):
+            raise RunRefused(f"Move the task to {_here(task.workflow)} to land it.")
+        if not task.lands:
+            raise RunRefused("Landing is off for this task.")
+        build = await self._build_of(task_id)
+        if build is None:
+            raise RunRefused(
+                "Nothing to land: the work service never built this task on a branch of its own."
+            )
+        if task.new_branch and not task.target:
+            # Its build can only have been cut from another branch: its work must not land there.
+            raise RunRefused(
+                "Its new branch has no name, so it can't land: turn landing off, then discard its work."
+            )
+        if (
+            task.parent_id is not None
+            and task.base is not None
+            and build.base != task.base
+        ):
+            raise RunRefused(
+                f"Its checkout was cut from {build.base}, but its family lands on {task.base}. "
+                "Its checkout is kept for you; it cannot land on another branch."
+            )
+        landing = await self._landings.get(task_id)
+        if landing is not None and landing.status in BUSY and not again:
+            raise RunRefused(BUSY[landing.status])
+        if landing is not None and landing.status is LandingStatus.LANDED:
+            raise RunRefused("It has landed already.")
+        if discarded(landing, build):
+            raise RunRefused("Its work was discarded: there is nothing left to land.")
+        project = await self._projects.project(task.project_id)
+        return build, project
+
+    async def _parent_checkout(self, task: TaskInfo) -> int | None:
+        """A subtask's parent, when its agents opened its checkout on the family branch, where the subtask lands."""
+        if task.parent_id is None:
+            return None
+        try:
+            parent = await self._tasks.task(task.parent_id)
+        except LookupError:
+            return None
+        if parent_opened(parent, await self._runs.of_task(parent.id)):
+            return parent.id
+        return None
+
+    async def _linked_by_hand(self, task_id: int, session_id: str) -> bool:
+        live = (
+            r
+            for r in await self._runs.of_task(task_id)
+            if r.live and r.session_id == session_id
+        )
+        return any(r.origin is Origin.LINKED for r in live)
+
+    async def _build_of(self, task_id: int) -> Run | None:
+        """The task's work to land: its latest build on a branch of its own, or for a parent, its family branch."""
+        sessions = await self._runs.of_task(task_id)
+        if (build := build_to_land(sessions)) is not None:
+            return build
+        try:
+            task = await self._tasks.task(task_id)
+        except LookupError:
+            return None
+        if not _family_parent(task):
+            return None
+        return family_work(task, sessions)
+
+    async def _started(self, task_id: int, build: Run) -> TaskLanding:
+        current = await self._landings.get(task_id)
+        return await self._save(
+            TaskLanding(
+                task_id,
+                build.project_id,
+                LandingStatus.LANDING,
+                _branch(build),
+                self._clock(),
+                base=build.base,
+                version=current.version if current is not None else 0,
+            )
+        )
+
+    async def _land(
+        self, landing: TaskLanding, build: Run, project: ProjectInfo
+    ) -> None:
+        for listener in self._start_listeners:
+            listener(landing.task_id)
+        if blocker := await self._agents_left(build, landing, "Retry"):
+            await self._end_if_still(landing, LandingStatus.FAILED, error=blocker)
+            return
+        async with self._lock(landing.task_id):
+            if not await self._still(landing):
+                return  # it left the column that lands meanwhile
+            try:
+                task = await self._tasks.task(landing.task_id)
+            except LookupError:
+                return  # deleting the task forgets its landing
+            if not task.lands:
+                # Turned off while it waited for the agent sessions: its work stays for you.
+                await self._end(landing, LandingStatus.NOT_LANDED)
+                return
+            if not task.workflow.lands_in(task.stage) or self._leaving.get(
+                landing.task_id
+            ):
+                await self._left(landing, _here(task.workflow))
+                return
+            if task.base is not None and task.base != build.base:
+                # Its branch changed since the landing read its build: it lands where the task does now.
+                build = dataclasses.replace(build, base=task.base)
+            self._at_work.add(landing.task_id)
+        try:
+            await self._land_at(landing, build, project, task)
+        finally:
+            self._at_work.discard(landing.task_id)
+
+    async def _masks(self, project: ProjectInfo) -> tuple[SecretMasks, ...]:
+        return (
+            await self._secrets.masks(project.id) if self._secrets is not None else ()
+        )
+
+    async def _land_at(
+        self, landing: TaskLanding, build: Run, project: ProjectInfo, task: TaskInfo
+    ) -> None:
+        """A parent's family branch has its checkout opened first when no agent did; landing opens it before it scans
+        the whole job for the project's secrets. A new branch the task made is pushed with an upstream."""
+        try:
+            secrets = await self._masks(project)
+        except SecretsUnopened as unopened:
+            # Nobody can get them now, but an agent may have got one before: nothing lands unchecked.
+            log.warning(
+                "not landing #%s: %s of %s can't be opened to check its branch for %s",
+                landing.task_id,
+                ", ".join(unopened.names),
+                project.name,
+                _them(unopened.names),
+            )
+            await self._end(
+                landing, LandingStatus.FAILED, error=_unopened(unopened, project.name)
+            )
+            return
+        except Exception:
+            # The store failing must not leave the landing running: a Retry tries again.
+            log.exception(
+                "could not read the secrets of %s to land #%s",
+                project.name,
+                landing.task_id,
+            )
+            await self._end(
+                landing,
+                LandingStatus.FAILED,
+                error=_SECRETS_UNREAD.format(project=project.name),
+            )
+            return
+        if self._pull_landing is not None and await self._pull_landing.takes(
+            task, project, build
+        ):
+            wait = _Wait(self, landing)
+            outcome = await self._pull_landing.land(task, project, build, wait)
+            landing = wait.landing
+            if outcome is not None:
+                await self._by_pull(landing, build, outcome)
+                return
+        new_branch = lands_on_new_branch(task, build.base)
+        lease = None
+        if new_branch and self._pull_landing is not None:
+            # Its pull request was opened at QA from the branch pushed there.
+            lease = await self._pull_landing.lease(task, build)
+        family = await self._parent_checkout(task)
+        spec = LandSpec(
+            landing.task_id,
+            project.id,
+            _branch(build),
+            build.base,
+            secrets=secrets,
+            opens=_family_parent(task),
+            new_branch=new_branch,
+            made_from=task.made_from if new_branch else None,
+            family_task=family,
+            lease=lease,
+        )
+        try:
+            result = await self._lander.land(spec)
+        except GitRefused as refusal:
+            await self._count_refusal(landing.task_id)
+            await self._end(
+                landing, LandingStatus.FAILED, error=str(refusal), git_refused=True
+            )
+            return
+        except LandingFailed as failure:
+            # A checkout gone, or git failing: Retry once it's fixed.
+            await self._end(landing, LandingStatus.FAILED, error=str(failure))
+            return
+        except SandboxUnreachable:
+            error = (
+                "The task's sandbox did not answer. A slow git hook may keep it landing a while: Retry once it's done, "
+                "and a landing that went through counts as landed."
+            )
+            await self._end(landing, LandingStatus.FAILED, error=error)
+            return
+        except Exception:
+            # An adapter failing in a way it doesn't say must not leave the landing running: a Retry tries again.
+            log.exception("could not land #%s", landing.task_id)
+            await self._end(landing, LandingStatus.FAILED, error=LAND_BROKE)
+            return
+        if result.secrets_found:
+            await self._stopped_by_secrets(
+                landing, result.base, result.secrets_found, result.against
+            )
+            return
+        if result.conflicts:
+            await self._end(
+                landing,
+                LandingStatus.CONFLICT,
+                base=result.base,
+                conflicts=result.conflicts,
+            )
+            files = ", ".join(f"`{path}`" for path in result.conflicts)
+            # Against the remote branch it tracks: the local base may be behind it, or ahead.
+            onto = result.against or result.base
+            stopped = f"Landing {landing.branch} onto {onto} stopped at a conflict in {files}, so nothing landed."
+            fetch = "`git fetch`, then " if result.against else ""
+            fix = f"Rebase the branch onto {onto} ({fetch}`git rebase {onto}`), resolve the conflict, commit"
+            await self._send_back(landing, stopped, fix)
+            return
+        link, number = result.pull_request, None
+        if new_branch and self._pull_landing is not None:
+            # The one opened at QA, left for others.
+            opened, number = await self._pull_landing.left_open(landing.task_id)
+            link = opened or link
+        landed = await self._end(
+            landing,
+            LandingStatus.LANDED,
+            base=result.base,
+            commit=result.commit,
+            pushed_to=result.pushed_to,
+            onto=result.onto,
+            pull_request=link,
+            pull_number=number,
+            branch_note=" ".join(filter(None, (result.unpushed, result.note))) or None,
+        )
+        # A note on an empty branch can only say its checkout couldn't go: nothing landed to follow.
+        await self._say_if_nothing(landed, cleaned=not result.note)
+        if result.note and not nothing_landed(
+            landed
+        ):  # nothing to land says it all, its branch note included
+            await self._note_local_base(landing.task_id, result.note)
+        await self._landed_and_told(landing.task_id)
+
+    async def _note_local_base(self, task_id: int, note: str) -> None:
+        """It landed on the remote branch, and the project's base couldn't follow or the task's checkout couldn't go:
+        the task says where they stay and how to update or remove them, written by the work service. Advisory: the
+        landing went through whatever happens to the note."""
+        try:
+            await self._tasks.add_note(task_id, note)
+        except LookupError:
+            pass  # deleted meanwhile
+        except Exception:
+            log.exception(
+                "could not write the note about the project's base of task #%s", task_id
+            )
+
+    async def _stopped_by_secrets(
+        self,
+        landing: TaskLanding,
+        base: str,
+        found: tuple[SecretFound, ...],
+        against: str | None = None,
+    ) -> None:
+        """Not a git refusal: no landing agent can rewrite the branch. It goes back to its builder, as a conflict does.
+        `against`: the remote branch the commits were scanned against, which the recipe's range uses."""
+        scanned = against or base
+        stopped = f"Landing {landing.branch} onto {scanned} stopped: {_found(found)}, so nothing landed."
+        sent = f"{stopped} The work service sent the task back to its builder to rewrite the branch."
+        await self._end(landing, LandingStatus.CONFLICT, base=base, error=sent)
+        # No editor: agents run git without a terminal, so no `rebase -i`. From where the branch left the base, so
+        # whatever the base gained since isn't undone; landing rebases onto it.
+        fetch = "`git fetch`, then " if against else ""
+        fix = (
+            "Rewrite the branch so that no commit holds the value, and refer to the secret by name instead: "
+            f"{fetch}`git reset --soft $(git merge-base {scanned} HEAD)`, take the value out of the files, commit "
+            f"again, and check with `git log -p {scanned}..` that the value is gone"
+        )
+        await self._send_back(landing, stopped, fix)
+
+    async def _by_pull(
+        self, landing: TaskLanding, build: Run, outcome: PullOutcome
+    ) -> None:
+        """What came of landing through the task's pull request."""
+        pull: dict[str, Any] = {
+            key: value
+            for key, value in (
+                ("pull_request", outcome.url),
+                ("pull_number", outcome.number),
+            )
+            if value is not None
+        }
+        if outcome.ending is Ending.LEFT:
+            return  # the task left the column while the landing waited: it ended already
+        if outcome.ending is Ending.SECRETS:
+            await self._stopped_by_secrets(
+                landing, build.base or "its target", outcome.found
+            )
+        elif outcome.ending is Ending.REFUSED:
+            # A conflict, or git refusing the push: the landing agent clears the way, as for git's refusals.
+            await self._count_refusal(landing.task_id)
+            await self._end(
+                landing,
+                LandingStatus.FAILED,
+                error=outcome.error,
+                git_refused=True,
+                **pull,
+            )
+        elif outcome.ending is Ending.FAILED:
+            await self._end(landing, LandingStatus.FAILED, error=outcome.error, **pull)
+        else:
+            # MERGED, or NOTHING: the branch had no commits ahead of its target, so nothing merged; the checkout was
+            # cleaned up as after a merge, and the landing is landed with `onto == commit`, the target's head.
+            merged = outcome.merged
+            assert merged is not None
+            landed = await self._end(
+                landing,
+                LandingStatus.LANDED,
+                base=build.base,
+                commit=merged.commit,
+                pushed_to=merged.pushed_to,
+                onto=merged.onto,
+                branch_note=merged.note,
+                **pull,
+            )
+            await self._say_if_nothing(landed)
+            await self._landed_and_told(landing.task_id)
+
+    async def _say_if_nothing(self, landed: TaskLanding, cleaned: bool = True) -> None:
+        """A task that landed with nothing to land gets a note saying so: agents and coordinators read notes, not the
+        panel. It adds what became of its pull request and its remote branch. `cleaned`: its checkout and branch were
+        removed; when they couldn't be, the branch note says so instead."""
+        if not nothing_landed(landed):
+            return
+        said = (
+            f"Nothing to land: `{landed.branch}` had no commits ahead of `{landed.base or 'its base'}`, so the work "
+            "service finished it without landing"
+            + ("; its checkout and branch are gone." if cleaned else ".")
+        )
+        try:
+            await self._tasks.add_note(
+                landed.task_id, " ".join(filter(None, (said, landed.branch_note)))
+            )
+        except LookupError:
+            pass  # deleted or archived meanwhile: its landing says so
+
+    async def _landed_and_told(self, task_id: int) -> None:
+        if await self._landed(task_id):
+            for listener in self._landed_listeners:
+                listener(task_id)
+
+    async def _landed(self, task_id: int) -> bool:
+        """Tells the board the task landed. False when the task was deleted meanwhile."""
+        try:
+            await self._tasks.task_landed(task_id)
+        except LookupError:
+            return False
+        return True
+
+    async def _discard(
+        self, discarding: TaskLanding, build: Run, project: ProjectInfo
+    ) -> None:
+        if blocker := await self._agents_left(build, discarding, "Discard again"):
+            await self._end_if_still(
+                discarding, LandingStatus.NOT_LANDED, error=blocker
+            )
+            return
+        async with self._lock(discarding.task_id):
+            if not await self._still(discarding):
+                return  # it left the column that lands meanwhile
+            try:
+                task = await self._tasks.task(discarding.task_id)
+            except LookupError:
+                return  # deleting the task forgets its landing
+            # Moved on, turned back on, or archived while it waited for the agent sessions: nothing is deleted.
+            if not task.workflow.lands_in(task.stage) or self._leaving.get(
+                discarding.task_id
+            ):
+                await self._left(discarding, _here(task.workflow))
+                return
+            if task.lands or task.archived:
+                reason = (
+                    "Landing was turned back on" if task.lands else "It was archived"
+                )
+                error = f"{reason} before its work was discarded: nothing was deleted."
+                await self._end(discarding, LandingStatus.NOT_LANDED, error=error)
+                return
+            self._at_work.add(discarding.task_id)
+        try:
+            await self._discard_at(discarding, build, project, task)
+        finally:
+            self._at_work.discard(discarding.task_id)
+
+    async def _discard_at(
+        self, discarding: TaskLanding, build: Run, project: ProjectInfo, task: TaskInfo
+    ) -> None:
+        """A new branch the task made, its build's base, goes too, unless it holds work, which the discard says, or
+        another task still lands on it."""
+        spec = DiscardSpec(discarding.task_id, project.id, _branch(build))
+        shared = None
+        if lands_on_new_branch(task, build.base):
+            if (shared := await self._landing_on(build.base or "", task)) is None:
+                spec = dataclasses.replace(spec, base=build.base, new_branch=True)
+        try:
+            result = await self._lander.discard(spec)
+        except LandingFailed as failure:
+            await self._end(
+                discarding,
+                LandingStatus.NOT_LANDED,
+                error=f"Couldn't discard its work: {failure}",
+            )
+            return
+        except SandboxUnreachable:
+            error = "The task's sandbox did not answer: Discard again once it does."
+            await self._end(discarding, LandingStatus.NOT_LANDED, error=error)
+            return
+        kept = (
+            f"{build.base} stays: #{shared} lands on it too."
+            if shared is not None
+            else result.kept
+        )
+        if self._pull_landing is not None:
+            # Its open pull request is closed on the forge, with a comment naming why.
+            kept = (
+                " ".join(
+                    filter(
+                        None, (kept, await self._pull_landing.discarded(task, project))
+                    )
+                )
+                or None
+            )
+        await self._end(discarding, LandingStatus.DISCARDED, branch_note=kept)
+
+    async def _landing_on(self, branch: str, task: TaskInfo) -> int | None:
+        """Another task of the project, on the board, whose work still lands on the new branch `branch`: nothing is
+        deleted under another task's build, whether it chose the same new branch or picked it as an ordinary target,
+        or was cut from it with no target. By its family's id. None when no such task is left: it landed, or its work
+        was discarded."""
+        for other in await self._tasks.tasks_in(task.project_id):
+            if other.id == task.id or other.parent_id == task.id or other.landed:
+                continue
+            if (other.target or other.base) != branch:
+                continue
+            landing = await self._landings.get(other.id)
+            if landing is None or landing.status is not LandingStatus.DISCARDED:
+                return other.parent_id or other.id
+        return None
+
+    async def _agents_left(
+        self, build: Run, landing: TaskLanding, again: str
+    ) -> str | None:
+        """Waits for the task's agent sessions to stop, as they do when the task leaves their stage, a build starting
+        included, unless `landing` ends meanwhile. Every agent session of a task works in its sandbox. Why it can't go
+        on, ending with how to try `again`, or None."""
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + self._stop_wait
+        while await self._still(landing):
+            inside = await self._live(build.task_id)
+            if not inside:
+                return None
+            if loop.time() >= deadline:
+                agent = inside[0]
+                if agent.session_id is None:
+                    return f"Its build is starting in its sandbox: stop it once it runs, then {again}."
+                return f"An agent session still works in its sandbox ({agent.session_id}): stop it, then {again}."
+            await asyncio.sleep(self._poll)
+        return None
+
+    async def _live(self, task_id: int) -> list[Run]:
+        """The task's live agent sessions, by the rule for readers: a run of a stage change counts once its card names
+        it."""
+        try:
+            stage_ops = (await self._tasks.task(task_id)).stage_ops
+        except LookupError:
+            return []
+        return [
+            r
+            for r in await self._runs.of_task(task_id)
+            if r.live and is_real_run(r, stage_ops)
+        ]
+
+    async def _left(self, landing: TaskLanding, here: str) -> None:
+        status, error = _LEFT_DONE[landing.status]
+        await self._end(landing, status, error=error.format(here=here))
+
+    async def _still(self, landing: TaskLanding) -> bool:
+        """Whether the landing is still the task's, as it was saved: nothing ended it meanwhile."""
+        return await self._landings.get(landing.task_id) == landing
+
+    async def _send_back(self, landing: TaskLanding, stopped: str, fix: str) -> None:
+        """What stopped the landing (a conflict, a secret's value in a commit) goes back to the task's builder, in its
+        column (In progress), with a note saying what `stopped` it and how to `fix` it, unless the task's workflow has
+        no builder: the task then stays where it is, with the note. A system move: the loop guard doesn't count it."""
+        try:
+            task = await self._tasks.task(landing.task_id)
+            build = await self._build_of(landing.task_id)
+            column = _builders(task.workflow, build)
+            onward = next(
+                (
+                    e.target
+                    for e in task.workflow.edges_from(column or "")
+                    if not task.workflow.backward(e) and e.by is By.AGENTS
+                ),
+                None,
+            )
+            then = f"then run `task.move {onward}`" if onward else "then tell me"
+            note = f"{stopped} {fix}, {then}."
+            await self._tasks.add_note(landing.task_id, note)
+            if column is not None:
+                await self._tasks.send_back(landing.task_id, column)
+        except LookupError:
+            # Deleted or archived meanwhile: it stays where it is. An archived task keeps the conflict on its landing.
+            current = await self._landings.get(landing.task_id)
+            if current is not None and not await self._deleted(landing.task_id):
+                await self._save(
+                    dataclasses.replace(
+                        current,
+                        error=f"{stopped} The task was archived meanwhile, so it stayed where it lands.",
+                    )
+                )
+
+    async def _deleted(self, task_id: int) -> bool:
+        try:
+            await self._tasks.task(task_id)
+        except LookupError:
+            return True
+        return False
+
+    async def _count_refusal(self, task_id: int) -> None:
+        """Counted on the task, until it lands or changes stage."""
+        try:
+            await self._tasks.landing_refused(task_id)
+        except LookupError:
+            pass  # the task was deleted meanwhile
+
+    async def _end_if_still(
+        self, landing: TaskLanding, status: LandingStatus, **changes: Any
+    ) -> None:
+        """Ends the landing unless something ended it first, such as the task leaving Done."""
+        async with self._lock(landing.task_id):
+            if await self._still(landing):
+                await self._end(landing, status, **changes)
+
+    async def _end(
+        self, landing: TaskLanding, status: LandingStatus, **changes: Any
+    ) -> TaskLanding:
+        ended = await self._save(
+            dataclasses.replace(
+                landing,
+                status=status,
+                ended_at=self._clock(),
+                **{"waiting": None, **changes},
+            )
+        )
+        if status is LandingStatus.FAILED:
+            log.info(
+                "landing #%s failed%s: %s",
+                ended.task_id,
+                " (git refused it)" if ended.git_refused else "",
+                ended.error,
+            )
+            for listener in self._failure_listeners:
+                listener(ended)
+        return ended
+
+    def _lock(self, task_id: int) -> asyncio.Lock:
+        return self._locks.setdefault(task_id, asyncio.Lock())
+
+    def _spawn(self, work: Coroutine[Any, Any, None]) -> None:
+        task = asyncio.create_task(work)
+        self._pending.add(task)
+        task.add_done_callback(self._pending.discard)
+
+    async def _save(self, landing: TaskLanding) -> TaskLanding:
+        """Saves by CAS on the version it was read or saved at: a landing another process saved meanwhile is left as it
+        is, and logged."""
+        try:
+            saved = await self._landings.save(landing)
+        except LandingChanged:
+            log.warning(
+                "the landing of #%s was saved elsewhere meanwhile: not saved here",
+                landing.task_id,
+            )
+            return landing
+        for listener in self._listeners:
+            listener()
+        return saved
+
+
+LAND_BROKE = "The landing failed without saying why: Retry, and ask for help when it fails again."
+
+
+class _Wait:
+    """A landing waiting for the checks of its pull request. While it waits git is not at work, so leaving the column
+    that lands ends it; `landing` is the record as last saved."""
+
+    def __init__(self, service: LandingService, landing: TaskLanding) -> None:
+        self._service = service
+        self.landing = landing
+
+    async def waiting(self, number: int, url: str | None, text: str) -> bool:
+        service, task_id = self._service, self.landing.task_id
+        async with service._lock(task_id):
+            if not await service._still(self.landing):
+                return False
+            service._at_work.discard(task_id)
+            if self.landing.waiting != text:
+                self.landing = await service._save(
+                    dataclasses.replace(
+                        self.landing, pull_request=url, pull_number=number, waiting=text
+                    )
+                )
+            return True
+
+    async def resume(self) -> bool:
+        service, task_id = self._service, self.landing.task_id
+        async with service._lock(task_id):
+            if not await service._still(self.landing):
+                return False  # it left the column meanwhile: that ended it
+            try:
+                task = await service._tasks.task(task_id)
+            except LookupError:
+                return False
+            if not task.lands and not task.archived:
+                # Turned off while it waited: its work stays.
+                await service._end(self.landing, LandingStatus.NOT_LANDED)
+                return False
+            if (
+                task.archived
+                or not task.workflow.lands_in(task.stage)
+                or service._leaving.get(task_id)
+            ):
+                await service._left(self.landing, _here(task.workflow))
+                return False
+            service._at_work.add(task_id)
+            return True
+
+
+# How leaving Done ends a landing or discard that git hasn't started.
+_LEFT_DONE = {
+    LandingStatus.LANDING: (
+        LandingStatus.FAILED,
+        "It left {here} before it landed: nothing landed.",
+    ),
+    LandingStatus.DISCARDING: (
+        LandingStatus.NOT_LANDED,
+        "It left {here} before its work was discarded: nothing was deleted.",
+    ),
+}
+
+
+_SECRETS_UNREAD = "Couldn't read the secrets of {project}: Retry."
+
+
+def _unopened(unopened: SecretsUnopened, project: str) -> str:
+    """Why a branch can't be checked for the project's secrets, and what to do."""
+    names, them = listed(list(unopened.names)), _them(unopened.names)
+    return f"Couldn't open {names} of {project} to check the branch for {them}: set {them} again, then Retry."
+
+
+def _them(names: tuple[str, ...]) -> str:
+    return "them" if len(names) > 1 else "it"
+
+
+NAMED_SECRETS = 5  # places named in a note; the rest are counted
+
+
+def _found(found: tuple[SecretFound, ...]) -> str:
+    """Where commits hold secrets' values, by secret, commit and file: never the value."""
+    places = [
+        f"commit {f.commit} holds the value of {f.name} "
+        + (f"in `{f.path}`" if f.path is not None else "in its message")
+        for f in found
+    ]
+    named = "; ".join(places[:NAMED_SECRETS])
+    return (
+        f"{named}; and {len(places) - NAMED_SECRETS} more"
+        if len(places) > NAMED_SECRETS
+        else named
+    )
+
+
+def _uncount(counts: dict[int, int], task_id: int) -> None:
+    remaining = counts.get(task_id, 1) - 1
+    if remaining:
+        counts[task_id] = remaining
+    else:
+        counts.pop(task_id, None)
+
+
+def _here(workflow: Workflow | None) -> str:
+    """The label of the column that lands tasks on the workflow."""
+    landing = workflow.landing if workflow else None
+    return landing.label if landing else "the column that lands it"
+
+
+def _builders(workflow: Workflow, build: Run | None) -> str | None:
+    """Where a task goes back to its builder: the column its build worked for, while the workflow has it with a
+    builder there; else the first column with a builder."""
+    if build is not None and any(
+        a.role is Role.BUILDS for a in workflow.agents_in(build.column)
+    ):
+        return build.column
+    return next(
+        (
+            c.id
+            for c in workflow.columns
+            if any(a.role is Role.BUILDS for a in c.agents)
+        ),
+        None,
+    )
+
+
+def _branch(build: Run) -> str:
+    """The branch a build worked on: what lands. `build_to_land` and `family_work` only give builds that have one."""
+    assert build.branch is not None
+    return build.branch
+
+
+def nothing_landed(landing: TaskLanding | None) -> bool:
+    """Whether the task landed with nothing to land: its branch had no commits ahead of its target, so its landing is
+    landed with the target's head as both where it landed onto and what it landed. No status of its own: everything
+    that waits for a task to land reads it as landed."""
+    return (
+        landing is not None
+        and landing.status is LandingStatus.LANDED
+        and landing.onto is not None
+        and landing.onto == landing.commit
+    )
+
+
+def family_work(task: TaskInfo, sessions: Iterable[Run]) -> Run | None:
+    """A parent's work to land when it has no build of its own: its family branch, where its subtasks landed, in the
+    checkout its final reviewer opened, or the one landing opens on the branch to land it. None for a task without a
+    family branch."""
+    if (family := parent_family_branch(task)) is None:
+        return None
+    opened = next((r for r in sessions if r.branch == family and cut(r)), None)
+    if opened is not None:
+        return opened
+    return Run(
+        f"family-{task.id}",
+        task.id,
+        task.project_id,
+        Role.BUILDS,
+        AgentPreset(""),
+        RunStatus.STOPPED,
+        NEVER,
+        "",
+        "",
+        branch=family,
+        base=task.base,
+        base_remote=task.base_remote,
+    )
+
+
+def parent_opened(parent: TaskInfo, sessions: Iterable[Run]) -> bool:
+    """Whether a parent's agents opened its checkout on its family branch: its final reviewer, or its own build (a
+    plain task that took its first subtask). Its subtasks land inside it while it stays open."""
+    family = parent_family_branch(parent)
+    return bool(family) and any(r.branch == family and cut(r) for r in sessions)
+
+
+# When a family branch no agent opened was "built": before any landing or discard of it.
+NEVER = datetime.min.replace(tzinfo=UTC)
+
+
+def _family_parent(task: TaskInfo) -> bool:
+    return parent_family_branch(task) is not None
+
+
+def discarded(landing: TaskLanding | None, build: Run) -> bool:
+    """Whether the build's work was thrown away. A build started since you discarded it has work of its own: one that
+    started while its checkout was deleted got a new one once it was gone."""
+    return (
+        landing is not None
+        and landing.status is LandingStatus.DISCARDED
+        and build.started_at <= landing.started_at
+    )

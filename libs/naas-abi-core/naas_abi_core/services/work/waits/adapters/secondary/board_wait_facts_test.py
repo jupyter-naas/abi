@@ -121,13 +121,16 @@ async def arrange(
     landings = [
         TaskLanding(
             task.id,
+            WEB.id,
             LandingStatus.FAILED,
             "work/1-fix-login",
             T0 + 2 * MIN,
             error="conflict",
             ended_at=T0 + 3 * MIN,
         ),
-        TaskLanding(old.id, LandingStatus.LANDED, "work/2-old", T0, ended_at=T0),
+        TaskLanding(
+            old.id, WEB.id, LandingStatus.LANDED, "work/2-old", T0, ended_at=T0
+        ),
     ]
     live = [agent for agent in agents if agent is not None]
 

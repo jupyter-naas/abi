@@ -518,16 +518,19 @@ class LandingStatus(StrEnum):
     CONFLICT = (
         "conflict"  # the rebase hit a conflict: the task went back to In progress
     )
-    NOT_LANDED = "not_landed"  # its landing is off: Done keeps its worktree and branch until you discard them
+    NOT_LANDED = "not_landed"  # its landing is off: Done keeps its checkout and branch until you discard them
     DISCARDING = "discarding"
-    DISCARDED = "discarded"  # its worktree and branch are gone, without landing
+    DISCARDED = "discarded"  # its checkout and branch are gone, without landing
 
 
 @dataclass(frozen=True)
 class TaskLanding:
-    """The latest attempt to land a task's branch onto its base, or what became of its work when its landing is off."""
+    """The latest attempt to land a task's branch onto its base, or what became of its work when its landing is off. It
+    lives in its task's project (`project_id`, never changed). `version` is the stored version it was read or saved at
+    (0: never saved): a save of a landing saved since is refused (`LandingChanged`)."""
 
     task_id: int
+    project_id: int
     status: LandingStatus
     branch: str
     started_at: datetime
@@ -540,7 +543,6 @@ class TaskLanding:
     # git refused it: the landing agent can clear the way. Any other failure (no answer, a checkout gone) needs a Retry.
     git_refused: bool = False
     onto: str | None = None  # the commit it landed onto: its work is onto..commit
-    worktree: str | None = None  # the task's checkout
     # A new branch the task made: the pull request link its push printed, and what became of the branch when it wasn't
     # pushed (no remote) or wasn't deleted with discarded work (it holds some), and why.
     pull_request: str | None = None
@@ -549,6 +551,7 @@ class TaskLanding:
     # checks run ("Waiting for checks on PR 41"), and, once merged, the note of what could not be done.
     pull_number: int | None = None
     waiting: str | None = None
+    version: int = field(default=0, compare=False)
 
 
 class PullState(StrEnum):
@@ -649,9 +652,12 @@ class PullRequestRecord:
     `opened_base` is the branch its pull request was last opened into, or had its base set to: `base` is what the forge
     says now, which a hand on the forge may have changed. `moved_on_forge`: its base was changed on the forge, which the
     reason says; meanwhile `held_reason` and `held_failed` keep the reason and the failure the record had before, which
-    come back once its base is back (a failed read in between changes neither)."""
+    come back once its base is back (a failed read in between changes neither). It lives in its task's project
+    (`project_id`, never changed); `version` is the stored version it was read or saved at (0: never saved), and a save
+    of a record saved since is refused (`PullRequestChanged`)."""
 
     task_id: int
+    project_id: int
     number: int | None = None
     url: str | None = None
     state: PullState | None = None
@@ -672,10 +678,399 @@ class PullRequestRecord:
     moved_on_forge: bool = False
     held_reason: str | None = None
     held_failed: bool = False
+    version: int = field(default=0, compare=False)
 
     @property
     def summary(self) -> str:
         return checks_summary(self.checks)
+
+
+# Landing: what the git ports and the forge ports are asked, and what they answer.
+
+
+@dataclass(frozen=True)
+class Checkout:
+    """Where git runs for landing: the checkout of task `task_id` in its sandbox, or, with no task, the project's shared
+    checkout (where family branches and new branches live until they are pushed). The adapter of the git ports finds
+    it from the ids."""
+
+    project_id: int
+    task_id: int | None = None
+
+
+@dataclass(frozen=True)
+class SecretMasks:
+    """A secret a task's project gives its agents, by name, with the strings that count as its value: landing refuses a
+    branch when a commit that would land holds one. `repr` leaves the strings out, so no log prints them."""
+
+    name: str
+    masks: tuple[str, ...] = field(repr=False)
+
+
+@dataclass(frozen=True)
+class SecretFound:
+    """A commit that would land holds a secret's value: which secret, the commit's short id, and the file, never the
+    value."""
+
+    name: str
+    commit: str
+    path: str | None = None  # None: the commit's message
+
+
+@dataclass(frozen=True)
+class CommitChange:
+    """What one commit between a task's base and its branch brings, for the landing scan: a file it adds or changes, as
+    the commit leaves it, with that file in each of its parents; or, with no path, its message."""
+
+    commit: str
+    path: str | None
+    content: bytes = field(repr=False)
+    before: tuple[bytes, ...] = field(
+        default=(), repr=False
+    )  # the file in each parent: empty where it had none
+
+
+@dataclass(frozen=True)
+class LandSpec:
+    """What landing a task's branch needs: rebase it onto its base in the task's checkout, fast-forward the base, push
+    the base if it tracks a remote, then remove the task's checkout and its branch. A base that tracks a remote branch
+    is landed on there first, from the task's checkout, and the base of the project's checkout follows when it can.
+    First, no commit that would land may hold a value of `secrets`."""
+
+    task_id: int
+    project_id: int
+    branch: str
+    base: str | None = None  # None: what the project's checkout has checked out
+    secrets: tuple[SecretMasks, ...] = field(default=(), repr=False)
+    # A parent's family branch: its checkout is opened on the branch first when no agent opened it.
+    opens: bool = False
+    # `base` is a new branch the task made, from `made_from` (None: git says where from): once landed, it is pushed with
+    # an upstream, for a pull request.
+    new_branch: bool = False
+    made_from: str | None = None
+    # A subtask landing on its family branch: its parent `family_task`, whose checkout may have the family branch
+    # checked out. If it has, the branch fast-forwards there; checked out anywhere else, git's refusal stands.
+    family_task: int | None = None
+    # A new branch whose pull request was opened at QA: `lease` is the commit pushed for it last. Landing pushes over it
+    # with `--force-with-lease` against that commit, so a branch rebuilt since still goes through.
+    lease: str | None = None
+
+    @property
+    def project(self) -> Checkout:
+        return Checkout(self.project_id)
+
+    @property
+    def checkout(self) -> Checkout:
+        return Checkout(self.project_id, self.task_id)
+
+    @property
+    def family_checkout(self) -> Checkout | None:
+        if self.family_task is None:
+            return None
+        return Checkout(self.project_id, self.family_task)
+
+
+@dataclass(frozen=True)
+class LandResult:
+    base: str
+    commit: str | None = None  # the base's new head, once landed
+    pushed_to: str | None = (
+        None  # the remote branch the base was pushed to; None when it tracks none
+    )
+    conflicts: tuple[
+        str, ...
+    ] = ()  # the rebase stopped on these files and was aborted: nothing landed
+    onto: str | None = (
+        None  # the base's head before the fast-forward: its work is onto..commit
+    )
+    secrets_found: tuple[
+        SecretFound, ...
+    ] = ()  # commits that would land hold these values: nothing landed
+    # A new branch: the pull request link its push printed, or why it wasn't pushed (no remote), or that a retry found
+    # it pushed without its link kept.
+    pull_request: str | None = None
+    unpushed: str | None = None
+    # A base that tracks a remote branch lands there first: when the base of the project's checkout couldn't follow,
+    # why, and how to update it. None when it followed.
+    note: str | None = None
+    # The remote branch a conflict or a secret was found against (`origin/main`): what the builder rebases onto. None
+    # for a base that tracks none.
+    against: str | None = None
+
+
+@dataclass(frozen=True)
+class DiscardSpec:
+    """What throwing a task's work away needs: its checkout, uncommitted files included, and its branch. With
+    `new_branch`, `base` is a new branch the task made: it goes too, when it holds nothing the branch it was made from
+    lacks."""
+
+    task_id: int
+    project_id: int
+    branch: str
+    base: str | None = None
+    new_branch: bool = False
+
+    @property
+    def project(self) -> Checkout:
+        return Checkout(self.project_id)
+
+    @property
+    def checkout(self) -> Checkout:
+        return Checkout(self.project_id, self.task_id)
+
+
+@dataclass(frozen=True)
+class DiscardResult:
+    """What discarding left: why a new branch the task made stays, None when it went, or there was none."""
+
+    kept: str | None = None
+
+
+@dataclass(frozen=True)
+class BranchPush:
+    """Where a new branch was pushed, `origin/125-fix-login`, and the pull request link the remote printed; with no
+    remote to push it to, why it wasn't."""
+
+    pushed_to: str | None
+    pull_request: str | None = None
+    unpushed: str | None = None
+
+
+@dataclass(frozen=True)
+class BaseFollow:
+    """Whether the base of the project's checkout followed a landing onto its remote branch. `commit`: where that base
+    is afterwards (None when the project has no such branch, `missing`, or git couldn't say). It moved, or had nothing
+    to do (it holds the landed commit already), when nothing else is set; otherwise what kept it: uncommitted files of
+    the project's checkout the move would overwrite (`in_the_way`), commits the remote lacks (`own`, the first few as
+    `abc1234 Subject`, of `own_count`), checked out in another checkout (`elsewhere`, as git names it), no such branch
+    there (`missing`), or git's own reason (`refused`)."""
+
+    commit: str | None
+    in_the_way: tuple[str, ...] = ()
+    own: tuple[str, ...] = ()
+    own_count: int = 0
+    elsewhere: str | None = None
+    refused: str | None = None
+    missing: bool = False
+
+    @property
+    def followed(self) -> bool:
+        return not (
+            self.in_the_way
+            or self.own_count
+            or self.elsewhere
+            or self.refused
+            or self.missing
+        )
+
+
+class BaseState(StrEnum):
+    """What bringing a branch up to date with the remote branch it tracks came to."""
+
+    CURRENT = "current"  # it was at the remote's commit already
+    FAST_FORWARDED = "fast_forwarded"  # it moved to the remote's commit
+    NOTHING_TO_DO = "nothing_to_do"  # it is ahead of its remote, or tracks none
+    COULD_NOT = "could_not"  # see `BaseUpdate.reason`
+    # The remote couldn't be reached, or didn't answer in time: nothing moved, see `BaseUpdate.reason`.
+    FETCH_FAILED = "fetch_failed"
+
+
+@dataclass(frozen=True)
+class BaseUpdate:
+    """The outcome of bringing a branch up to date. `remote_branch` is the branch it follows (`origin/main`), when it
+    tracks one; `commit` where the local branch is afterwards, when git could say; `reason` is set when the state is
+    COULD_NOT or FETCH_FAILED: a sentence naming what stopped it.
+
+    Where a build is cut from: `cut_from` names the remote branch (`origin/main`) and `cut_at` its commit as last
+    fetched, whenever the branch tracks one that is there, whatever became of the local branch; both None when the
+    build is cut from the local branch as it is (it tracks none, its remote branch is gone, or was never fetched).
+    `unpushed` counts the local branch's commits that remote branch lacks, and `first_unpushed` names the first few of
+    them, oldest first, as `b93375b Subject`, for the task's note. `diverged`: the local branch has commits of its own and
+    lacks the remote branch's commit it is cut at, so a plain push of it is rejected."""
+
+    state: BaseState
+    remote_branch: str | None = None
+    commit: str | None = None
+    reason: str | None = None
+    cut_from: str | None = None
+    cut_at: str | None = None
+    unpushed: int = 0
+    first_unpushed: tuple[str, ...] = ()
+    diverged: bool = False
+
+
+@dataclass(frozen=True)
+class PushSpec:
+    """What pushing a task's branch for its pull request needs: first, no commit in `base..branch` may hold a value of
+    `secrets`. It pushes `branch` to the remote `base` tracks (else `origin`) as `head` (the branch itself when None; a
+    new branch the task makes, for a new-branch task), the first time with an upstream, after a send-back (`lease`: the
+    commit it pushed last) with `--force-with-lease` against that commit."""
+
+    task_id: int
+    project_id: int
+    branch: str
+    base: str
+    head: str | None = None
+    lease: str | None = None
+    secrets: tuple[SecretMasks, ...] = field(default=(), repr=False)
+    # Done pushes before it merges: the task's checkout must hold nothing uncommitted, as landing requires, since
+    # removing it after the merge loses it.
+    clean: bool = False
+
+    @property
+    def project(self) -> Checkout:
+        return Checkout(self.project_id)
+
+    @property
+    def checkout(self) -> Checkout:
+        return Checkout(self.project_id, self.task_id)
+
+
+@dataclass(frozen=True)
+class PushResult:
+    """What pushing left: where the pull request goes. `head` and `base` are branch names on the remote; `commit` the
+    commit pushed. With `secrets_found`, nothing was pushed; with `unpushed`, nothing was pushed either, and it says why
+    (the project has no such remote, the remote lacks the base, the branch has no commits ahead of it). With `nothing`,
+    that is why: the branch has no commit that both the base and the remote's target, as last fetched, lack, so a pull
+    request would hold nothing. `nothing` is the commit it was compared against: the remote target's, or else the
+    base's, whichever holds the whole branch."""
+
+    remote: str | None = None
+    head: str | None = None
+    base: str | None = None
+    commit: str | None = None
+    secrets_found: tuple[SecretFound, ...] = ()
+    unpushed: str | None = None
+    nothing: str | None = None
+
+
+@dataclass(frozen=True)
+class MergedSpec:
+    """What is left once a task's pull request is merged on its forge: fetch the remote the base tracks, fast-forward
+    `base` in the project's checkout, then remove the task's checkout, the local `branch` and, when `head` is given,
+    that branch on the remote. A merged pull request is the proof the branch landed: a rebase merge rewrites its
+    commits, so no ancestor check holds."""
+
+    task_id: int
+    project_id: int
+    branch: str
+    base: str
+    head: str | None = (
+        None  # the branch the pull request came from on the remote, deleted there if it is still there
+    )
+    # The commit the forge merged (the pull request's head). Nothing is removed unless the local branch holds no more
+    # than it and the task's checkout nothing uncommitted: work added since a merge by hand would be lost.
+    merged: str | None = None
+    # Nothing merged: the commit the work service pushed to `head` last. The remote branch is deleted only while it
+    # still points there, so commits someone else pushed on it stay.
+    lease: str | None = None
+
+    @property
+    def project(self) -> Checkout:
+        return Checkout(self.project_id)
+
+    @property
+    def checkout(self) -> Checkout:
+        return Checkout(self.project_id, self.task_id)
+
+
+@dataclass(frozen=True)
+class MergedResult:
+    """What was found after a pull request merged: the target's head (`commit`), where the work started (`onto`: its
+    work is onto..commit) and the remote branch it fast-forwarded from. `note` says what could not be done (the base
+    that could not fast-forward, a remote branch that stayed) and what to do about it; nothing is undone."""
+
+    commit: str | None = None
+    onto: str | None = None
+    pushed_to: str | None = None
+    note: str | None = None
+    # The branch or the task's checkout holds work the merged pull request doesn't (added or left uncommitted since a
+    # merge by hand): what it is. Nothing was fetched, moved or removed.
+    unmerged: str | None = None
+
+
+@dataclass(frozen=True)
+class LandedWork:
+    """A subtask's work that landed on its family's base, in a family without a family branch: the subtasks after it
+    build on that commit."""
+
+    task_id: int
+    commit: str
+
+
+@dataclass(frozen=True)
+class RetargetSpec:
+    """What moving a started task's landing onto another branch needs, in the project's checkout: the base its work was
+    cut from (`old`), the branch to land on now (`new`: a local one, one only a remote has, or with `create` one to make
+    at the commit the work was cut from: `old`'s, or its remote branch's), the task's work branches that haven't landed,
+    and the commits its subtasks landed on `old`. With `undo`, it puts back what an accepted change wrote, for one the
+    board refused after: `new` is the local branch that change answered, `made` the commit of the branch it made, if
+    any."""
+
+    project_id: int
+    old: str
+    new: str
+    branches: tuple[str, ...] = ()
+    landed: tuple[LandedWork, ...] = ()
+    create: bool = False
+    undo: bool = False
+    made: str | None = None
+    # The remote branch of `old` the work was cut from: where each work branch started is read against it, while the
+    # project's checkout has it. None for work cut from the local branch.
+    old_remote: str | None = None
+    # With `undo`: the work branches and the remote branch each remembered, which the change removed (`RetargetResult`).
+    remotes: tuple[tuple[str, str], ...] = ()
+
+    @property
+    def project(self) -> Checkout:
+        return Checkout(self.project_id)
+
+
+@dataclass(frozen=True)
+class RetargetResult:
+    base: str  # the local branch the work lands on now: `new`, or the local branch tracking a remote's `new`
+    made: str | None = (
+        None  # the commit of the local branch the change made: a new one, or one tracking a remote's
+    )
+    # Each work branch that remembered a remote branch of the old base, and that branch: the change removed them, and
+    # an undo writes them back.
+    remotes: tuple[tuple[str, str], ...] = ()
+
+
+@dataclass(frozen=True)
+class ForgeFound:
+    """The forge a checkout's remote is on, as it was detected, or why none was found."""
+
+    forge: ForgeInfo | None = None
+    reason: str | None = None
+
+
+class Ending(StrEnum):
+    """How a landing through the task's pull request ended."""
+
+    MERGED = (
+        "merged"  # the pull request is merged and the project's checkout is up to date
+    )
+    FAILED = "failed"  # a Retry fixes it, once the cause is gone: no agent can help
+    REFUSED = "refused"  # a conflict, or git refusing: the Done agent can clear the way
+    SECRETS = (
+        "secrets"  # a commit holds a secret's value: the task goes back to its builder
+    )
+    LEFT = "left"  # the task left the column that lands while the landing waited: the landing already ended
+    NOTHING = "nothing"  # the branch has no commits ahead of its target: landed with nothing merged, cleaned up
+
+
+@dataclass(frozen=True)
+class PullOutcome:
+    """What came of landing through the task's pull request. `number` and `url` name the pull request, whatever came of
+    it."""
+
+    ending: Ending
+    error: str | None = None
+    number: int | None = None
+    url: str | None = None
+    merged: MergedResult | None = None
+    found: tuple[SecretFound, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -916,6 +1311,83 @@ class PullConflict(PullFailed):
 
 class PullChecksFailed(PullFailed):
     """A check of the pull request failed: the message names them."""
+
+
+class PullUnreachable(PullFailed):
+    """The forge, or what reaches it, did not answer."""
+
+
+class LandingChanged(RunError):
+    """A task's landing was saved since it was read (CAS): read it again."""
+
+
+class PullRequestChanged(RunError):
+    """A task's pull request record was saved since it was read (CAS): read it again."""
+
+
+class SandboxUnreachable(RunError, ConnectionError):
+    """The sandbox that holds a checkout git runs in for landing did not answer."""
+
+
+class WorkGone(LandingFailed):
+    """The task's checkout, or a parent's family branch, is gone. A landing that went through after the work service
+    stopped waiting for it leaves them so: the Lander then looks for it in the base's history."""
+
+
+class GitTimedOut(LandingFailed):
+    """A git command that was given a time limit didn't answer in time, and was stopped."""
+
+
+class GitRefused(LandingFailed):
+    """git refused to land the branch: leftovers in the task's checkout, the project's checkout with changes in the
+    way, the base checked out in another checkout or not a fast-forward, a push the remote rejected. The landing agent
+    can clear the way. Anything else that stops a landing (a checkout gone, its sandbox failing) is a plain
+    LandingFailed."""
+
+
+class NotLanded(GitRefused):
+    """The clean-up after a landing found the task's branch holding commits the branch it landed on lacks (one made in
+    the task's checkout after the push, say): it removes nothing, so that work stays, and a Retry lands it. Never a note
+    on a landed task."""
+
+
+class RetargetRefused(RunError):
+    """A started task's work can't land on the branch asked for: it lacks where the work started, or a commit a subtask
+    landed, or git can't make or find it. Nothing was written."""
+
+
+class SecretsUnopened(Exception):
+    """Some of a project's secrets can't be opened, so landing can't check a branch for them. By name, never a
+    value."""
+
+    def __init__(self, names: tuple[str, ...]) -> None:
+        super().__init__(", ".join(names))
+        self.names = tuple(names)
+
+
+class SecretsInPush(RunError):
+    """A push for a task's landing through its pull request found commits holding the value of a project secret:
+    nothing was pushed. Names the secret, the commit and the file, never the value."""
+
+    def __init__(self, found: tuple[SecretFound, ...]) -> None:
+        super().__init__(f"{len(found)} secret value(s) found in the branch")
+        self.found = found
+
+
+class NothingToLand(RunError):
+    """A push for a task's landing through its pull request found that its branch has no commits ahead of its target:
+    nothing was pushed, and there is nothing for the forge to merge. `commit` is the commit it was compared against:
+    the remote target's as fetched, or else the base's. `base` is the local branch the push was for, `target` its
+    branch on the remote."""
+
+    def __init__(self, commit: str, base: str, target: str) -> None:
+        super().__init__(f"no commits ahead of {target} ({commit[:8]})")
+        self.commit, self.base, self.target = commit, base, target
+
+
+class TokenUnreadable(RunError):
+    """The forge's token is a secret that can't be opened. The message says which and what to do, and holds no
+    value."""
 
 
 class InvalidRecipe(RunError, ValueError):

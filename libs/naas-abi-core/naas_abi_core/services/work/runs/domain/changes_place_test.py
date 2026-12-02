@@ -116,7 +116,7 @@ def test_a_parent_whose_family_branch_nobody_opened_has_none_yet():
 
 def test_a_landed_task_names_the_commit_it_landed():
     landing = TaskLanding(
-        12, LandingStatus.LANDED, "work/12-fix-login", T1, commit="f" * 40
+        12, 1, LandingStatus.LANDED, "work/12-fix-login", T1, commit="f" * 40
     )
 
     with pytest.raises(NoChanges) as none:
@@ -125,7 +125,7 @@ def test_a_landed_task_names_the_commit_it_landed():
 
 
 def test_work_that_was_discarded_after_the_build_has_no_branch_left():
-    landing = TaskLanding(12, LandingStatus.DISCARDED, "work/12-fix-login", T1)
+    landing = TaskLanding(12, 1, LandingStatus.DISCARDED, "work/12-fix-login", T1)
 
     with pytest.raises(NoChanges) as none:
         place(landing=landing)

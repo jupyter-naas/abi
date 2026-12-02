@@ -125,7 +125,7 @@ class Landings:
             raise RunRefused(f"#{task_id} is held, a hold only the owner lifts: {held}")
         if task.stage != "done":
             raise RunRefused("Move the task to Done to land it.")
-        landing = TaskLanding(task_id, LandingStatus.LANDING, "b", T0)
+        landing = TaskLanding(task_id, 3, LandingStatus.LANDING, "b", T0)
         self.world.landings[task_id] = landing
         return landing
 
@@ -253,7 +253,7 @@ class World:
         task = await self.board.create(3, "Landing", stage="done")
         error = "PR #7 was closed on the forge: reopen it there, then Retry."
         self.landings[task.id] = TaskLanding(
-            task.id, LandingStatus.FAILED, "b", T0, error=error
+            task.id, 3, LandingStatus.FAILED, "b", T0, error=error
         )
         self.pulls.pulls[task.id] = (7, PullState.CLOSED)
         return task.id
@@ -290,7 +290,7 @@ async def test_columns_carry_the_workflow_s_flags_and_sessions_their_agent_s_lab
         run("s7", task_id),
     ]
     world.landings[task_id] = TaskLanding(
-        task_id, LandingStatus.FAILED, "b", T0, error="conflict in x.py"
+        task_id, 3, LandingStatus.FAILED, "b", T0, error="conflict in x.py"
     )
 
     task = await world.agents.task(task_id)
@@ -463,7 +463,7 @@ async def test_a_task_reads_its_landing_switch_and_its_latest_landing():
     world = World()
     task_id = await world.task_44()
     await world.board.choose_landing(task_id, False)
-    world.landings[task_id] = TaskLanding(task_id, LandingStatus.LANDING, "b", T0)
+    world.landings[task_id] = TaskLanding(task_id, 3, LandingStatus.LANDING, "b", T0)
 
     task = await world.agents.task(task_id)
 

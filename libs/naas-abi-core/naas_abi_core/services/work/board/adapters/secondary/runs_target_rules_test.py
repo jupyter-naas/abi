@@ -110,6 +110,7 @@ class Bound:
                 await landings.save(
                     TaskLanding(
                         task_id,
+                        1,
                         LandingStatus(landing),
                         f"work/{task_id}-t",
                         T0,

@@ -101,6 +101,15 @@ class BoardTasks:
             ]
         )
 
+    async def archived_in(self, project_id: int) -> list[TaskInfo]:
+        return await self._infos(
+            [
+                task
+                for task in await self._board.archived()
+                if task.project_id == project_id
+            ]
+        )
+
     async def _infos(self, tasks: list[Task]) -> list[TaskInfo]:
         """Held as their workflows say now: whether the work service starts agents on a task follows them."""
         workflows = await self._workflows_of(tasks)
@@ -147,6 +156,68 @@ class BoardTasks:
 
     async def unlink_agent(self, task_id: int, session_id: str) -> None:
         await self._board.unlink_agent(task_id, AgentLink(session_id))
+
+    async def send_back(self, task_id: int, column: str) -> None:
+        try:
+            await self._board.system_move(task_id, column)
+        except TaskArchived as archived:
+            raise LookupError(str(archived)) from archived
+
+    async def land_merged(
+        self,
+        task_id: int,
+        column: str,
+        expect: str,
+        entered: datetime | None,
+        note: str,
+    ) -> None:
+        await self._noted_move(task_id, column, expect, entered, note)
+
+    async def conflict_back(
+        self,
+        task_id: int,
+        column: str,
+        expect: str,
+        entered: datetime | None,
+        note: str,
+    ) -> None:
+        await self._noted_move(task_id, column, expect, entered, note)
+
+    async def _noted_move(
+        self,
+        task_id: int,
+        column: str,
+        expect: str,
+        entered: datetime | None,
+        note: str,
+    ) -> None:
+        try:
+            await self._board.system_move(
+                task_id, column, expect=expect, entered=entered, note=note
+            )
+        except TaskArchived as archived:
+            raise LookupError(str(archived)) from archived
+
+    async def hold_merged(
+        self,
+        task_id: int,
+        number: int,
+        note: str,
+        expect: str,
+        entered: datetime | None,
+    ) -> None:
+        try:
+            await self._board.pull_merged(
+                task_id, number, note, expect=expect, entered=entered
+            )
+        except TaskArchived as archived:
+            raise LookupError(str(archived)) from archived
+
+    async def landing_refused(self, task_id: int) -> None:
+        await self._board.landing_refused(task_id)
+
+    async def task_landed(self, task_id: int) -> None:
+        await self._board.landed(task_id)
 
     async def notes(self, task_id: int) -> list[NoteInfo]:
         await self._board.task(task_id)

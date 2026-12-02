@@ -121,6 +121,7 @@ def _pulls() -> list[PullRequestRecord]:
     pulls = [
         PullRequestRecord(
             12,
+            1,
             41,
             "https://example.com/pull/41",
             PullState.OPEN,
@@ -135,8 +136,8 @@ def _pulls() -> list[PullRequestRecord]:
     ]
     return [
         *pulls,
-        PullRequestRecord(12, reason="Landing is off.", failed=False),
-        PullRequestRecord(12, reason="The forge refused.", failed=True),
+        PullRequestRecord(12, 1, reason="Landing is off.", failed=False),
+        PullRequestRecord(12, 1, reason="The forge refused.", failed=True),
     ]
 
 

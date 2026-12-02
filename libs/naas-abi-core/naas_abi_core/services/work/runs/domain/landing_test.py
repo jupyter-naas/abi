@@ -1,0 +1,2308 @@
+import asyncio
+import dataclasses
+import logging
+from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
+
+import pytest
+
+from naas_abi_core.services.work.runs.adapters.secondary.in_memory_landing_repository import (
+    InMemoryLandingRepository,
+)
+from naas_abi_core.services.work.runs.adapters.secondary.in_memory_project_secrets import (
+    InMemoryProjectSecrets,
+)
+from naas_abi_core.services.work.runs.adapters.secondary.in_memory_run_repository import (
+    InMemoryRunRepository,
+)
+from naas_abi_core.services.work.runs.adapters.secondary.workflow_view import seeded
+from naas_abi_core.services.work.runs.domain.builds import has_landed
+from naas_abi_core.services.work.runs.domain.landing import (
+    LAND_BROKE,
+    LandingService,
+    family_work,
+    nothing_landed,
+)
+from naas_abi_core.services.work.runs.domain.models import (
+    DiscardResult,
+    DiscardSpec,
+    GitRefused,
+    LandingFailed,
+    LandingStatus,
+    LandResult,
+    LandSpec,
+    NoteInfo,
+    Origin,
+    Phase,
+    ProjectInfo,
+    Role,
+    Run,
+    RunRefused,
+    RunStatus,
+    SandboxUnreachable,
+    SecretFound,
+    SecretMasks,
+    TaskChanged,
+    TaskInfo,
+    TaskLanding,
+)
+from naas_abi_core.services.work.runs.domain.providers import AgentPreset
+
+pytestmark = pytest.mark.anyio
+
+T0 = datetime(2026, 10, 12, 9, 0, tzinfo=UTC)
+T1 = datetime(2026, 10, 12, 9, 1, tzinfo=UTC)
+WEB = ProjectInfo(10, "web", "acme", (), workspace_id="acme")
+STANDARD, SUBTASKS = seeded()
+BRANCH = "work/12-fix-login"
+BUILD = Run(
+    "b1",
+    12,
+    10,
+    Role.BUILDS,
+    AgentPreset("claude"),
+    RunStatus.STOPPED,
+    T0,
+    "in_progress",
+    "build",
+    branch=BRANCH,
+    base="main",
+    session_id="5b1c0a4e-1111-4222-8333-944445555666",
+)
+
+
+def stored(id, task_id, phase, preset, status, started_at, **fields) -> Run:
+    """A session of Standard's agent named after `phase`, for its column."""
+    agent = STANDARD.agent(phase.value)
+    assert agent is not None
+    column = STANDARD.column_of(agent.id)
+    assert column is not None
+    return Run(
+        id,
+        task_id,
+        10,
+        agent.role,
+        preset,
+        status,
+        started_at,
+        column.id,
+        agent.id,
+        **fields,
+    )
+
+
+async def stop(w, run: Run) -> None:
+    """The session stopped: saved over the stored one, at its version."""
+    current = await w.runs.get(run.id)
+    await w.runs.save(dataclasses.replace(current, status=RunStatus.STOPPED))
+
+
+async def put(w, landing: TaskLanding) -> TaskLanding:
+    """Saves the task's landing over the stored one, at its version."""
+    current = await w.landings.get(landing.task_id)
+    return await w.landings.save(
+        dataclasses.replace(landing, version=current.version if current else 0)
+    )
+
+
+class Tasks:
+    def __init__(self, stage="done", target=None, lands=True):
+        self.task_info = TaskInfo(
+            12, 10, "Fix login", "", (), {}, stage=stage, target=target, lands=lands, workflow=STANDARD
+        )  # fmt: skip
+        self.written: list[str] = []
+        self.sent_back = 0
+        self.refusals = 0
+        self.archive_on_land = False  # you archive the task while its branch lands
+        self.landed: list[int] = []
+        self.parent: TaskInfo | None = (
+            None  # task 12's parent, task 31, once it is a subtask
+        )
+        self.others: list[TaskInfo] = []  # the project's other tasks on the board
+
+    async def project_ids(self):
+        return [10]
+
+    async def tasks_in(self, project_id):
+        on_board = [] if self.task_info.archived else [self.task_info]
+        return [*on_board, *self.others]
+
+    async def archived_in(self, project_id):
+        return [self.task_info] if self.task_info.archived else []
+
+    async def landing_refused(self, task_id):
+        if task_id != 12:
+            raise LookupError(task_id)
+        self.refusals += 1
+
+    async def task_landed(self, task_id):
+        if task_id != 12:
+            raise LookupError(task_id)
+        self.refusals = 0
+        self.landed.append(task_id)
+
+    def choose_landing(self, lands):
+        self.task_info = dataclasses.replace(self.task_info, lands=lands)
+
+    def move(self, stage):
+        self.task_info = dataclasses.replace(self.task_info, stage=stage)
+
+    async def task(self, task_id):
+        if task_id == 31 and self.parent is not None:
+            return self.parent
+        if task_id != 12:
+            raise LookupError(task_id)
+        if self.parent is not None:
+            return dataclasses.replace(
+                self.task_info,
+                target=self.parent.target,
+                base=self.parent.base or self.task_info.base,
+            )
+        return self.task_info
+
+    def landing(self):
+        if self.archive_on_land:
+            self.task_info = dataclasses.replace(self.task_info, archived=True)
+
+    async def add_note(self, task_id, body):
+        if self.task_info.archived:
+            raise LookupError(
+                "archived"
+            )  # as the board's adapter answers for an archived task
+        self.written.append(body)
+
+    async def send_back(self, task_id, column):
+        if self.task_info.archived:
+            raise LookupError("archived")
+        self.sent_back += 1
+        self.task_info = dataclasses.replace(self.task_info, stage=column)
+
+    async def notes(self, task_id):
+        return [NoteInfo("work", body, T0) for body in self.written]
+
+
+class Projects:
+    async def project(self, project_id):
+        return WEB
+
+
+class Lander:
+    """Git in the task's sandbox, as landing sees it: it lands what it is asked to, or answers with a conflict or a
+    failure (a string: git refused it)."""
+
+    def __init__(self, conflicts=(), fail=None, found=(), landed=None, discarded=None):
+        self.conflicts, self.fail, self.found = conflicts, fail, tuple(found)
+        self.landed, self.discarded = (
+            landed,
+            discarded,
+        )  # what it answers instead of a plain landing, or discard
+        self.lands: list[LandSpec] = []
+        self.discards: list[DiscardSpec] = []
+        self.gate: asyncio.Event | None = None
+        self.tasks: Tasks | None = (
+            None  # told when it lands, to archive the task meanwhile
+        )
+
+    async def land(self, spec):
+        self.lands.append(spec)
+        if self.tasks:
+            self.tasks.landing()
+        if self.gate:
+            await self.gate.wait()
+        if isinstance(self.fail, Exception):
+            raise self.fail
+        if self.fail:
+            raise GitRefused(self.fail)
+        if self.found:
+            return LandResult(spec.base or "main", secrets_found=self.found)
+        if self.conflicts:
+            return LandResult(spec.base or "main", conflicts=self.conflicts)
+        return self.landed or LandResult(
+            spec.base or "main", "1a2b3c4d5e6f", "origin/main", onto="0dd5"
+        )
+
+    async def discard(self, spec):
+        self.discards.append(spec)
+        if self.gate:
+            await self.gate.wait()
+        if isinstance(self.fail, Exception):
+            raise self.fail
+        if self.fail:
+            raise GitRefused(self.fail)
+        return self.discarded or DiscardResult()
+
+
+async def setup(
+    *runs,
+    stage="done",
+    lander=None,
+    stop_wait=1.0,
+    projects=None,
+    target=None,
+    lands=True,
+    secrets=None,
+):
+    lander = lander or Lander()
+    repository = InMemoryRunRepository()
+    for run in runs or (BUILD,):
+        await repository.save(run)
+    tasks = Tasks(stage, target, lands)
+    lander.tasks = tasks
+    landings = InMemoryLandingRepository()
+    service = LandingService(
+        tasks, projects or Projects(), lander, repository, landings, clock=lambda: T0, stop_wait=stop_wait, poll=0.001,
+        secrets=secrets,
+    )  # fmt: skip
+    heard = SimpleNamespace(starts=[], failures=[], landed=[])
+    service.on_start(heard.starts.append)
+    service.on_failure(heard.failures.append)
+    service.on_landed(heard.landed.append)
+    return SimpleNamespace(
+        service=service, tasks=tasks, lander=lander, runs=repository, landings=landings, heard=heard
+    )  # fmt: skip
+
+
+async def entered_done(w):
+    w.service.task_moved(12, "done", "security")
+    await w.service.settled()
+    return await w.landings.get(12)
+
+
+async def test_moving_a_task_to_done_lands_its_branch_onto_its_base():
+    w = await setup()
+
+    landed = await entered_done(w)
+
+    assert w.lander.lands == [LandSpec(12, 10, "work/12-fix-login", "main")]
+    assert landed == TaskLanding(
+        12,
+        10,
+        LandingStatus.LANDED,
+        "work/12-fix-login",
+        T0,
+        "main",
+        "1a2b3c4d5e6f",
+        "origin/main",
+        ended_at=T0,
+        onto="0dd5",
+    )
+    assert w.heard.landed == w.tasks.landed == [12]
+
+
+async def test_a_branch_with_nothing_to_land_lands_as_nothing_to_land_with_one_note():
+    # The rebase, fast-forward and push did nothing, so the base's head is both where it landed onto and what.
+    w = await setup(
+        lander=Lander(landed=LandResult("main", "0dd5", "origin/main", onto="0dd5"))
+    )
+
+    landed = await entered_done(w)
+
+    assert (landed.status, landed.commit, landed.onto, landed.error) == (
+        LandingStatus.LANDED,
+        "0dd5",
+        "0dd5",
+        None,
+    )
+    assert nothing_landed(landed)
+    assert w.tasks.written == [
+        (
+            "Nothing to land: `work/12-fix-login` had no commits ahead of `main`, so the work service finished it without "
+            "landing; its checkout and branch are gone."
+        )
+    ]
+    assert w.heard.landed == w.tasks.landed == [12] and w.heard.failures == []
+
+
+async def test_nothing_to_land_on_a_branch_left_unpushed_says_so_in_its_note():
+    unpushed = "The project has no remote to push 125-fix-login to."
+    w = await setup(
+        lander=Lander(
+            landed=LandResult("125-fix-login", "0dd5", onto="0dd5", unpushed=unpushed)
+        ),
+        target="125-fix-login",
+    )
+
+    landed = await entered_done(w)
+
+    assert nothing_landed(landed) and landed.branch_note == unpushed
+    assert w.tasks.written == [
+        (
+            "Nothing to land: `work/12-fix-login` had no commits ahead of `125-fix-login`, so the work service finished it "
+            f"without landing; its checkout and branch are gone. {unpushed}"
+        )
+    ]
+
+
+async def test_nothing_to_land_on_the_remote_branch_ends_as_nothing_to_land_with_one_note():
+    """A base that tracks a remote branch lands there first. An empty branch pushes nothing and is landed onto the
+    remote branch's head, as on the local base, with one note, even when git also says the checkout couldn't go."""
+    left = "The work service couldn't remove the task's checkout and branch: busy."
+    w = await setup(
+        lander=Lander(
+            landed=LandResult(
+                "main", "0dd5", "origin/main", onto="0dd5", note=left, against=None
+            )
+        )
+    )
+
+    landed = await entered_done(w)
+
+    assert (landed.status, landed.commit, landed.onto, landed.pushed_to) == (
+        LandingStatus.LANDED,
+        "0dd5",
+        "0dd5",
+        "origin/main",
+    )
+    assert nothing_landed(landed) and landed.branch_note == left
+    assert w.tasks.written == [
+        (
+            "Nothing to land: `work/12-fix-login` had no commits ahead of `main`, so the work service finished it without "
+            f"landing. {left}"
+        )
+    ]
+    assert w.heard.landed == w.tasks.landed == [12] and w.heard.failures == []
+
+
+async def test_a_branch_that_landed_work_or_a_landing_without_its_onto_gets_no_note():
+    w = await setup()
+    unknown = await setup(
+        lander=Lander(landed=LandResult("main", "0dd5", "origin/main"))
+    )
+
+    assert not nothing_landed(await entered_done(w))
+    assert not nothing_landed(await entered_done(unknown))
+    assert w.tasks.written == unknown.tasks.written == []
+
+
+async def test_a_retry_after_a_rejected_push_that_lands_the_work_is_no_nothing_to_land():
+    # The first try fast-forwarded main, then the remote rejected the push. The retry moves nothing here and pushes
+    # the work: it reports where that work starts, so the landing keeps its commit and gets no note.
+    w = await setup(
+        lander=Lander(fail="origin/main rejected the push (pre-receive hook declined).")
+    )
+    failed = await entered_done(w)
+    assert failed.status is LandingStatus.FAILED and failed.git_refused
+    w.lander.fail = None
+    w.lander.landed = LandResult(
+        "main", "1a2b3c4d5e6f", "origin/main", onto="5747a0b1c2d3"
+    )
+
+    await w.service.land(12)
+    await w.service.settled()
+    landed = await w.landings.get(12)
+
+    assert (landed.status, landed.commit, landed.onto) == (
+        LandingStatus.LANDED,
+        "1a2b3c4d5e6f",
+        "5747a0b1c2d3",
+    )
+    assert not nothing_landed(landed) and w.tasks.written == []
+
+
+def test_nothing_landed_is_a_landed_landing_whose_head_did_not_move():
+    landed = TaskLanding(
+        12, 10, LandingStatus.LANDED, "b", T0, "main", "0dd5", onto="0dd5"
+    )
+
+    assert nothing_landed(landed)
+    assert not nothing_landed(dataclasses.replace(landed, commit="c0ffee"))
+    assert not nothing_landed(dataclasses.replace(landed, onto=None, commit=None))
+    assert not nothing_landed(dataclasses.replace(landed, status=LandingStatus.FAILED))
+    assert not nothing_landed(None)
+
+
+async def test_only_a_landing_that_landed_is_heard_as_landed():
+    w = await setup(lander=Lander(conflicts=("app.py",)))
+    await entered_done(w)
+    failing = await setup(lander=Lander(fail="push rejected"))
+    await entered_done(failing)
+
+    assert (w.heard.landed, failing.heard.landed) == ([], [])
+
+
+async def test_a_build_with_no_recorded_base_lands_onto_the_project_s_checked_out_branch():
+    # Cut, as its agent session started, but the base it was cut from wasn't recorded: git lands it on what the
+    # project's checkout has checked out.
+    w = await setup(dataclasses.replace(BUILD, base=None))
+
+    landed = await entered_done(w)
+
+    assert (w.lander.lands[0].base, landed.base) == (None, "main")
+
+
+async def test_a_landing_shows_while_it_lands():
+    w = await setup()
+    w.lander.gate = asyncio.Event()
+    heard = []
+    w.service.on_change(lambda: heard.append(1))
+
+    w.service.task_moved(12, "done", "security")
+    await asyncio.sleep(0.01)
+    assert (await w.landings.get(12)).status is LandingStatus.LANDING
+
+    w.lander.gate.set()
+    await w.service.settled()
+    assert (await w.landings.get(12)).status is LandingStatus.LANDED and len(heard) == 2
+
+
+async def test_a_conflict_sends_the_task_back_with_a_note_naming_the_files():
+    w = await setup(lander=Lander(conflicts=("app.py", "src/login.py")))
+
+    landing = await entered_done(w)
+
+    assert (landing.status, landing.conflicts, landing.commit) == (
+        LandingStatus.CONFLICT,
+        ("app.py", "src/login.py"),
+        None,
+    )
+    [note] = w.tasks.written
+    assert "`app.py`" in note and "`src/login.py`" in note and "git rebase main" in note
+    assert "task.move review" in note
+    assert w.tasks.sent_back == 1
+
+
+async def test_other_failures_keep_the_task_in_done_with_the_reason_and_a_retry_lands_it():
+    reason = "The project's checkout is on spike, not main: check out main there, then Retry."
+    w = await setup(lander=Lander(fail=reason))
+
+    failed = await entered_done(w)
+
+    assert (failed.status, failed.error) == (LandingStatus.FAILED, reason)
+    assert w.tasks.sent_back == 0
+    w.lander.fail = None
+
+    retrying = await w.service.land(12)
+    assert retrying.status is LandingStatus.LANDING
+    await w.service.settled()
+    assert (await w.landings.get(12)).status is LandingStatus.LANDED
+
+
+async def test_git_refusing_a_landing_is_counted_on_the_task_and_heard():
+    w = await setup(
+        lander=Lander(fail="origin/main rejected the push of main (fetch first).")
+    )
+
+    failed = await entered_done(w)
+
+    assert (failed.status, failed.git_refused) == (LandingStatus.FAILED, True)
+    assert (w.tasks.refusals, w.heard.failures) == (1, [failed])
+    await w.service.land(12)
+    await w.service.settled()
+    assert w.tasks.refusals == 2 and len(w.heard.failures) == 2
+
+
+async def test_each_landing_is_heard_before_it_waits_for_the_task_s_agent_sessions():
+    lander = stored(
+        "l1", 12, Phase.LANDING, AgentPreset("claude"), RunStatus.RUNNING, T0, session_id="s-landing"
+    )  # fmt: skip
+    w = await setup(
+        BUILD,
+        lander,
+        lander=Lander(
+            fail="The task's checkout has changes that aren't committed: out.txt."
+        ),
+    )
+
+    w.service.task_moved(12, "done", "security")
+    await asyncio.sleep(0.01)
+    assert (w.heard.starts, w.lander.lands) == (
+        [12],
+        [],
+    )  # its landing agent is asked to leave
+    await stop(w, lander)
+    await w.service.settled()
+    await w.service.land(12)
+    await w.service.settled()
+
+    assert (w.heard.starts, len(w.lander.lands)) == ([12, 12], 2)
+
+
+# git may still be landing it, a slow pre-push hook say: a Retry once it's done finds it landed.
+NO_ANSWER = (
+    "The task's sandbox did not answer. A slow git hook may keep it landing a while: Retry once it's done, and a "
+    "landing that went through counts as landed."
+)
+
+
+@pytest.mark.parametrize(
+    ("lander", "stop_wait", "agent", "reason"),
+    [
+        (Lander(fail=SandboxUnreachable("no answer")), 1.0, False, NO_ANSWER),
+        (
+            None,
+            0.02,
+            True,
+            "An agent session still works in its sandbox (y-session): stop it, then Retry.",
+        ),
+        (
+            Lander(fail=LandingFailed("The task's checkout is gone.")),
+            1.0,
+            False,
+            "The task's checkout is gone.",
+        ),
+        (
+            Lander(fail=LandingFailed("Unexpected failure: Too many open files")),
+            1.0,
+            False,
+            "Unexpected failure: Too many open files",
+        ),
+        (
+            Lander(fail=RuntimeError("the adapter broke")),
+            1.0,
+            False,
+            LAND_BROKE,
+        ),
+    ],
+    ids=["no-answer", "agent-left", "checkout-gone", "git-crashed", "adapter-broke"],
+)
+async def test_failures_that_need_a_retry_are_not_git_s_and_are_not_counted(
+    lander, stop_wait, agent, reason
+):
+    yours = stored(
+        "y1", 12, Phase.BUILD, AgentPreset("codex"), RunStatus.RUNNING, T0, session_id="y-session", origin=Origin.LINKED
+    )  # fmt: skip
+    w = await setup(
+        *((BUILD, yours) if agent else ()), lander=lander, stop_wait=stop_wait
+    )
+
+    failed = await entered_done(w)
+
+    assert (failed.status, failed.error, failed.git_refused, w.tasks.refusals) == (
+        LandingStatus.FAILED,
+        reason,
+        False,
+        0,
+    )
+    assert w.heard.failures == [failed]
+
+
+async def test_a_task_that_lands_is_no_longer_held_for_the_refusals_before():
+    w = await setup(
+        lander=Lander(fail="origin/main rejected the push of main (fetch first).")
+    )
+    await entered_done(w)
+    await w.service.land(12)
+    await w.service.settled()
+    assert w.tasks.refusals == 2
+    w.lander.fail = None
+
+    await w.service.land(12)
+    await w.service.settled()
+
+    assert ((await w.landings.get(12)).status, w.tasks.refusals) == (
+        LandingStatus.LANDED,
+        0,
+    )
+
+
+async def test_a_coordinators_retry_refuses_a_held_task_and_your_retry_lands_it():
+    w = await setup(
+        lander=Lander(fail="origin/main rejected the push of main (fetch first).")
+    )
+    await entered_done(w)
+    w.lander.fail = None
+    held = (
+        "Landing failed 3 times. The work service stopped starting agents on it: read why it failed and the notes, "
+        "then Retry."
+    )
+    w.tasks.task_info = dataclasses.replace(w.tasks.task_info, held=held)
+
+    with pytest.raises(RunRefused) as refused:
+        await w.service.land(12, allow_held=False)
+
+    assert str(refused.value) == f"#12 is held, a hold only the owner lifts: {held}"
+    assert (await w.landings.get(12)).status is LandingStatus.FAILED
+    assert w.lander.lands == [w.lander.lands[0]]
+    await w.service.land(12)
+    await w.service.settled()
+    assert (await w.landings.get(12)).status is LandingStatus.LANDED
+
+
+async def test_a_coordinators_retry_of_a_task_that_isnt_held_lands_it_and_its_failure_counts():
+    w = await setup(
+        lander=Lander(fail="origin/main rejected the push of main (fetch first).")
+    )
+    await entered_done(w)
+
+    await w.service.land(12, allow_held=False)
+    await w.service.settled()
+
+    assert ((await w.landings.get(12)).status, w.tasks.refusals) == (
+        LandingStatus.FAILED,
+        2,
+    )
+    w.lander.fail = None
+    await w.service.land(12, allow_held=False)
+    await w.service.settled()
+    assert (await w.landings.get(12)).status is LandingStatus.LANDED
+
+
+async def test_a_conflict_or_a_landing_is_not_a_failure():
+    landed = await setup()
+    conflict = await setup(lander=Lander(conflicts=("app.py",)))
+
+    await entered_done(landed)
+    await entered_done(conflict)
+
+    assert (
+        landed.heard.failures,
+        conflict.heard.failures,
+        conflict.tasks.refusals,
+    ) == (
+        [],
+        [],
+        0,
+    )
+
+
+async def test_shared_checkout_builds_and_tasks_the_work_service_never_built_have_nothing_to_land():
+    shared = await setup(dataclasses.replace(BUILD, branch=None, base=None))
+    never = await setup(
+        dataclasses.replace(
+            BUILD, role=Role.PLANS, column="scoping", agent="scoping", branch=None
+        )
+    )
+
+    assert (await entered_done(shared), shared.lander.lands) == (None, [])
+    assert (await entered_done(never), never.lander.lands) == (None, [])
+    for w in (shared, never):
+        with pytest.raises(
+            RunRefused,
+            match="Nothing to land: the work service never built this task on a branch of its own.",
+        ):
+            await w.service.land(12)
+
+
+async def test_landing_waits_for_the_task_s_agent_sessions_to_stop():
+    reviewer = stored(
+        "s1", 12, Phase.SECURITY, AgentPreset("claude"), RunStatus.RUNNING, T0, session_id="s-security"
+    )  # fmt: skip
+    w = await setup(BUILD, reviewer)
+
+    w.service.task_moved(12, "done", "security")
+    await asyncio.sleep(0.02)
+    assert w.lander.lands == []
+    await stop(w, reviewer)
+    await w.service.settled()
+
+    assert (await w.landings.get(12)).status is LandingStatus.LANDED
+
+
+async def test_validating_from_qa_lands_once_the_qa_helper_has_stopped():
+    """Moving a task from QA to Done is your validation. Its QA helper stops as the task leaves QA; landing waits for
+    it, whatever it ran there."""
+    helper = stored(
+        "q1", 12, Phase.QA, AgentPreset("claude"), RunStatus.RUNNING, T0, session_id="s-qa"
+    )  # fmt: skip
+    w = await setup(BUILD, helper)
+
+    w.service.task_moved(12, "done", "qa")
+    await asyncio.sleep(0.02)
+    assert w.lander.lands == []
+    await stop(w, helper)
+    await w.service.settled()
+
+    assert (await w.landings.get(12)).status is LandingStatus.LANDED
+
+
+async def test_an_agent_session_still_live_fails_the_landing_once_the_wait_is_over():
+    yours = stored(
+        "y1", 12, Phase.BUILD, AgentPreset("codex"), RunStatus.RUNNING, T0, session_id="y-session", origin=Origin.LINKED
+    )  # fmt: skip
+    w = await setup(BUILD, yours, stop_wait=0.02)
+
+    failed = await entered_done(w)
+
+    assert (failed.status, failed.error, w.lander.lands) == (
+        LandingStatus.FAILED,
+        "An agent session still works in its sandbox (y-session): stop it, then Retry.",
+        [],
+    )
+
+
+async def test_a_run_whose_card_was_not_saved_does_not_hold_landing_back():
+    """The rule for readers: a run written with a move that stopped before its card isn't a session of the task."""
+    orphan = stored(
+        "o1", 12, Phase.SECURITY, AgentPreset("claude"), RunStatus.RUNNING, T0, session_id="s-orphan", op="op-1",
+        task_version=4, real=False,
+    )  # fmt: skip
+    w = await setup(BUILD, orphan, stop_wait=0.02)
+
+    assert (await entered_done(w)).status is LandingStatus.LANDED
+
+
+async def test_an_agent_you_linked_may_not_land_the_task_since_landing_would_wait_for_it():
+    yours = stored(
+        "y1", 12, Phase.LANDING, AgentPreset("codex"), RunStatus.RUNNING, T0, session_id="y-session",
+        origin=Origin.LINKED,
+    )  # fmt: skip
+    w = await setup(BUILD, yours)
+    failed = await w.landings.save(
+        TaskLanding(
+            12, 10, LandingStatus.FAILED, BRANCH, T0, "main", error="x", git_refused=True
+        )
+    )  # fmt: skip
+
+    with pytest.raises(
+        RunRefused,
+        match=r"^Only a landing agent the work service started can land the task: .* Ask for a Retry instead\.$",
+    ):
+        await w.service.land(12, by="y-session")
+    assert (await w.landings.get(12), w.heard.starts) == (failed, [])
+
+    await stop(w, yours)
+    assert (
+        await w.service.land(12, by="y-session")
+    ).status is LandingStatus.LANDING  # it stopped
+    await w.service.settled()
+    assert (await w.landings.get(12)).status is LandingStatus.LANDED
+
+
+async def test_retries_are_refused_while_landing_once_landed_or_outside_done():
+    w = await setup()
+    w.lander.gate = asyncio.Event()
+    w.service.task_moved(12, "done", "security")
+    await asyncio.sleep(0.01)
+
+    with pytest.raises(RunRefused, match="It is landing already."):
+        await w.service.land(12)
+    w.lander.gate.set()
+    await w.service.settled()
+    with pytest.raises(RunRefused, match="It has landed already."):
+        await w.service.land(12)
+    w.tasks.task_info = dataclasses.replace(w.tasks.task_info, stage="security")
+    with pytest.raises(RunRefused, match="Move the task to Done to land it."):
+        await w.service.land(12)
+    with pytest.raises(LookupError):
+        await w.service.land(99)
+
+
+async def test_a_task_back_in_done_after_a_conflict_lands_again():
+    w = await setup(lander=Lander(conflicts=("app.py",)))
+    await entered_done(w)
+    w.lander.conflicts = ()
+    w.tasks.task_info = dataclasses.replace(w.tasks.task_info, stage="done")
+
+    assert (await entered_done(w)).status is LandingStatus.LANDED
+
+
+async def test_a_landing_cut_short_by_a_restart_has_failed():
+    w = await setup()
+    await w.landings.save(
+        TaskLanding(12, 10, LandingStatus.LANDING, "work/12-fix-login", T0)
+    )
+
+    await w.service.adopt()
+
+    landing = await w.landings.get(12)
+    assert (landing.status, landing.error, landing.git_refused) == (
+        LandingStatus.FAILED,
+        "The work service restarted while it was landing: Retry.",
+        False,
+    )
+
+
+async def test_a_deleted_task_s_landing_is_forgotten():
+    w = await setup()
+    await entered_done(w)
+
+    w.service.task_deleted(12)
+    await w.service.settled()
+
+    assert await w.landings.of_project(10) == []
+
+
+async def test_a_task_s_landing_and_whether_it_had_anything_to_land():
+    built = await setup()
+    shared = await setup(dataclasses.replace(BUILD, branch=None))
+
+    assert (
+        await built.service.landing(12),
+        await built.service.nothing_to_land(12),
+    ) == (
+        None,
+        False,
+    )
+    assert await shared.service.nothing_to_land(12)
+    landed = await entered_done(built)
+    assert await built.service.landing(12) == landed
+
+
+async def test_an_archived_task_is_not_landed_again():
+    w = await setup()
+    await w.landings.save(
+        TaskLanding(
+            12, 10, LandingStatus.FAILED, "work/12-fix-login", T0, error="push rejected"
+        )
+    )
+    w.tasks.task_info = dataclasses.replace(w.tasks.task_info, archived=True)
+
+    with pytest.raises(RunRefused, match="archived: unarchive it first"):
+        await w.service.land(12)
+    assert w.lander.lands == []
+
+
+class SlowProjects(Projects):
+    """A project that answers only once let go: the landing is about to start, not recorded yet."""
+
+    def __init__(self):
+        self.gate = asyncio.Event()
+
+    async def project(self, project_id):
+        await self.gate.wait()
+        return WEB
+
+
+async def test_a_landing_is_starting_from_the_move_to_done_until_it_is_recorded():
+    projects = SlowProjects()
+    w = await setup(projects=projects)
+    assert not w.service.landing_starting(12)
+
+    w.service.task_moved(12, "done", "security")
+
+    assert w.service.landing_starting(
+        12
+    )  # at once, before its landing even looks at the task
+    await asyncio.sleep(0.01)
+    assert (w.service.landing_starting(12), await w.landings.get(12)) == (True, None)
+    projects.gate.set()
+    await w.service.settled()
+    assert not w.service.landing_starting(12)
+    assert (await w.landings.get(12)).status is LandingStatus.LANDED
+
+
+async def test_nothing_is_starting_once_it_turns_out_there_is_nothing_to_land():
+    w = await setup(dataclasses.replace(BUILD, branch=None, base=None))
+
+    w.service.task_moved(12, "done", "security")
+    await w.service.settled()
+
+    assert not w.service.landing_starting(12)
+
+
+async def test_a_task_archived_before_its_landing_looked_at_it_lands_nothing_and_fails_nothing():
+    w = await setup()
+    w.tasks.task_info = dataclasses.replace(w.tasks.task_info, archived=True)
+
+    landed = await entered_done(w)
+
+    assert (landed, w.lander.lands) == (None, [])
+
+
+async def test_a_conflict_on_a_task_archived_meanwhile_keeps_it_where_it_is_with_the_conflict():
+    w = await setup(lander=Lander(conflicts=("app.py",)))
+    w.tasks.archive_on_land = True
+
+    landed = await entered_done(w)
+
+    assert (landed.status, w.tasks.written, w.tasks.sent_back) == (
+        LandingStatus.CONFLICT,
+        [],
+        0,
+    )
+    assert landed.conflicts == ("app.py",)
+    assert "archived meanwhile" in landed.error and "`app.py`" in landed.error
+
+
+@pytest.mark.parametrize(
+    ("stage", "status", "built", "landed"),
+    [
+        ("done", LandingStatus.LANDED, True, True),
+        ("done", LandingStatus.LANDING, True, False),
+        ("done", LandingStatus.FAILED, True, False),
+        ("done", None, True, False),  # it just entered Done
+        ("done", None, False, True),  # nothing to land
+        ("review", LandingStatus.LANDED, True, False),  # it left Done since
+        ("ready", None, False, False),
+    ],
+)
+def test_a_task_has_landed_in_done_once_its_branch_landed_or_with_nothing_to_land(
+    stage, status, built, landed
+):
+    landing = TaskLanding(12, 10, status, "work/12-fix-login", T0) if status else None
+
+    assert has_landed(stage, landing, [BUILD] if built else [], "done") is landed
+
+
+def test_a_task_has_landed_in_its_workflow_s_landing_column():
+    landing = TaskLanding(12, 10, LandingStatus.LANDED, "work/12-fix-login", T0)
+
+    assert [
+        has_landed(stage, landing, [BUILD], lands)
+        for stage, lands in (("ship", "ship"), ("done", "ship"), ("done", None))
+    ] == [True, False, False]
+
+
+async def test_after_a_restart_tasks_that_landed_before_say_so():
+    w = await setup()
+    await w.landings.save(
+        TaskLanding(
+            12,
+            10,
+            LandingStatus.LANDED,
+            BRANCH,
+            T0,
+            "main",
+            "1a2b3c",
+            ended_at=T0,
+        )
+    )
+    await w.landings.save(
+        TaskLanding(
+            99,
+            10,
+            LandingStatus.LANDED,
+            "work/99-gone",
+            T0,
+            "main",
+            "4d5e6f",
+            ended_at=T0,
+        )
+    )
+
+    await w.service.adopt()
+
+    assert w.tasks.landed == [12]  # a task deleted since is left alone
+    # One that knows already isn't told again on the next start.
+    w.tasks.task_info = dataclasses.replace(w.tasks.task_info, landed=True)
+    await w.service.adopt()
+    assert w.tasks.landed == [12]
+
+
+async def test_after_a_restart_an_archived_task_that_landed_before_says_so_too():
+    w = await setup()
+    w.tasks.task_info = dataclasses.replace(w.tasks.task_info, archived=True)
+    await w.landings.save(
+        TaskLanding(
+            12,
+            10,
+            LandingStatus.LANDED,
+            BRANCH,
+            T0,
+            "main",
+            "1a2b3c",
+            ended_at=T0,
+        )
+    )
+
+    await w.service.adopt()
+
+    assert w.tasks.landed == [12]
+
+
+async def test_a_restart_reads_landings_project_by_project():
+    w = await setup()
+    await w.landings.save(
+        TaskLanding(12, 10, LandingStatus.LANDING, BRANCH, T0, "main")
+    )
+    await w.landings.save(
+        TaskLanding(40, 11, LandingStatus.LANDING, "work/40-other", T0, "main")
+    )
+
+    await w.service.adopt()
+
+    assert (await w.landings.get(12)).status is LandingStatus.FAILED
+    # Project 11 isn't on this board: its landing is another board's to settle.
+    assert (await w.landings.get(40)).status is LandingStatus.LANDING
+
+
+# Landing on a chosen branch
+
+
+async def test_a_task_on_a_chosen_branch_lands_onto_the_base_its_build_was_cut_from():
+    w = await setup(
+        dataclasses.replace(BUILD, base="release-2.3"), target="origin/release-2.3"
+    )
+
+    landed = await entered_done(w)
+
+    assert (w.lander.lands[0].base, landed.base, landed.status) == (
+        "release-2.3",
+        "release-2.3",
+        LandingStatus.LANDED,
+    )
+
+
+# Landing off
+
+
+async def test_a_task_with_landing_off_enters_done_without_landing_and_keeps_its_work():
+    w = await setup(lands=False)
+
+    kept = await entered_done(w)
+
+    assert kept == TaskLanding(
+        12, 10, LandingStatus.NOT_LANDED, BRANCH, T0, "main", ended_at=T0
+    )
+    assert (w.lander.lands, w.lander.discards, w.heard.starts, w.heard.failures) == (
+        [],
+        [],
+        [],
+        [],
+    )
+
+
+async def test_retry_and_task_land_are_refused_while_landing_is_off():
+    w = await setup(lands=False)
+    await entered_done(w)
+
+    for by in (None, "s-landing"):
+        with pytest.raises(RunRefused, match="^Landing is off for this task.$"):
+            await w.service.land(12, by=by)
+    assert w.lander.lands == []
+
+
+async def test_turning_landing_off_in_done_keeps_a_failed_landing_s_work_and_back_on_lands_nothing_by_itself():
+    w = await setup(
+        lander=Lander(fail="origin/main rejected the push of main (fetch first).")
+    )
+    await entered_done(w)
+
+    w.tasks.choose_landing(False)
+    w.service.landing_chosen(12, False)
+    await w.service.settled()
+    kept = await w.landings.get(12)
+    assert (kept.status, kept.error) == (LandingStatus.NOT_LANDED, None)
+
+    w.tasks.choose_landing(True)
+    w.service.landing_chosen(12, True)
+    await w.service.settled()
+    assert (await w.landings.get(12)).status is LandingStatus.NOT_LANDED
+    assert len(w.lander.lands) == 1
+
+    # Land, as a Retry does.
+    w.lander.fail = None
+    assert (await w.service.land(12)).status is LandingStatus.LANDING
+    await w.service.settled()
+    assert (await w.landings.get(12)).status is LandingStatus.LANDED
+
+
+async def test_turning_landing_off_while_it_waits_for_the_agent_sessions_lands_nothing():
+    reviewer = stored(
+        "s1", 12, Phase.SECURITY, AgentPreset("claude"), RunStatus.RUNNING, T0, session_id="s-security"
+    )  # fmt: skip
+    w = await setup(BUILD, reviewer)
+    w.service.task_moved(12, "done", "security")
+    await asyncio.sleep(0.01)
+
+    w.tasks.choose_landing(False)
+    w.service.landing_chosen(12, False)
+    await stop(w, reviewer)
+    await w.service.settled()
+
+    assert ((await w.landings.get(12)).status, w.lander.lands) == (
+        LandingStatus.NOT_LANDED,
+        [],
+    )
+
+
+async def test_moving_the_task_out_of_done_ends_a_landing_waiting_for_its_agent_sessions():
+    reviewer = stored(
+        "s1", 12, Phase.SECURITY, AgentPreset("claude"), RunStatus.RUNNING, T0, session_id="s-security"
+    )  # fmt: skip
+    w = await setup(BUILD, reviewer)
+    w.service.task_moved(12, "done", "security")
+    await asyncio.sleep(0.01)
+
+    w.tasks.move("in_progress")
+    w.service.task_moved(12, "in_progress", "done")
+    await w.service.settled()  # without waiting for the agent
+
+    ended = await w.landings.get(12)
+    assert (ended.status, ended.error, w.lander.lands) == (
+        LandingStatus.FAILED,
+        "It left Done before it landed: nothing landed.",
+        [],
+    )
+    assert w.heard.failures == [ended]
+
+
+async def test_a_task_back_in_done_while_git_lands_it_leaves_that_landing_alone():
+    w = await setup()
+    w.lander.gate = asyncio.Event()
+    w.service.task_moved(12, "done", "security")
+    while not w.lander.lands:
+        await asyncio.sleep(0.001)
+    landing = await w.landings.get(12)
+
+    w.tasks.move("in_progress")
+    w.service.task_moved(12, "in_progress", "done")
+    w.tasks.move("done")
+    w.service.task_moved(12, "done", "in_progress")
+    await asyncio.sleep(0.01)
+    assert (
+        await w.landings.get(12) == landing
+    )  # not failed with "It is landing already."
+    w.lander.gate.set()
+    await w.service.settled()
+
+    assert (
+        (await w.landings.get(12)).status,
+        len(w.lander.lands),
+        w.heard.failures,
+    ) == (LandingStatus.LANDED, 1, [])
+
+
+@pytest.mark.parametrize("discarding", [False, True])
+async def test_a_wait_for_the_agent_sessions_that_runs_out_once_the_task_left_done_ends_nothing_twice(
+    discarding,
+):
+    w = await setup(lands=not discarding)
+
+    async def left_then_ran_out(build, landing, again):
+        # The task leaves Done just as the wait for its agents runs out.
+        w.tasks.move("in_progress")
+        await w.service._left_done(12, "Done")
+        return f"An agent session still works in its sandbox (s-security): stop it, then {again}."
+
+    w.service._agents_left = left_then_ran_out
+    if discarding:
+        await w.landings.save(
+            TaskLanding(
+                12, 10, LandingStatus.NOT_LANDED, BRANCH, T0, "main", ended_at=T0
+            )
+        )
+        await w.service.discard(12)
+    else:
+        w.service.task_moved(12, "done", "security")
+    await w.service.settled()
+
+    ended = await w.landings.get(12)
+    assert ended.error == (
+        "It left Done before its work was discarded: nothing was deleted."
+        if discarding
+        else "It left Done before it landed: nothing landed."
+    )
+    # Ended once: a landing agent starts for each failure heard.
+    assert w.heard.failures == ([] if discarding else [ended])
+    assert (w.lander.lands, w.lander.discards) == ([], [])
+
+
+async def test_a_build_starting_holds_landing_back():
+    starting = stored(
+        "b2", 12, Phase.BUILD, AgentPreset("claude"), RunStatus.STARTING, T1, branch=BRANCH
+    )  # fmt: skip
+    w = await setup(BUILD, starting, stop_wait=0.02)
+
+    failed = await entered_done(w)
+
+    assert (failed.status, failed.error, w.lander.lands) == (
+        LandingStatus.FAILED,
+        "Its build is starting in its sandbox: stop it once it runs, then Retry.",
+        [],
+    )
+
+
+async def test_turning_landing_off_outside_done_or_once_landed_records_nothing():
+    w = await setup(stage="review")
+    w.tasks.choose_landing(False)
+    w.service.landing_chosen(12, False)
+    await w.service.settled()
+    assert await w.landings.get(12) is None
+
+    landed = await setup()
+    await entered_done(landed)
+    landed.tasks.choose_landing(False)
+    landed.service.landing_chosen(12, False)
+    await landed.service.settled()
+    assert (await landed.landings.get(12)).status is LandingStatus.LANDED
+
+
+# Discarding
+
+KEPT = TaskLanding(12, 10, LandingStatus.NOT_LANDED, BRANCH, T0, "main", ended_at=T0)
+
+
+async def test_discard_throws_the_checkout_and_the_branch_away_once_the_agent_sessions_stopped():
+    reviewer = stored(
+        "s1", 12, Phase.SECURITY, AgentPreset("claude"), RunStatus.RUNNING, T0, session_id="s-security"
+    )  # fmt: skip
+    w = await setup(BUILD, reviewer, lands=False)
+    await w.landings.save(KEPT)
+
+    discarding = await w.service.discard(12)
+    assert discarding.status is LandingStatus.DISCARDING
+    await asyncio.sleep(0.01)
+    assert w.lander.discards == []  # it waits for the agent session, as landing does
+    await stop(w, reviewer)
+    await w.service.settled()
+
+    assert w.lander.discards == [DiscardSpec(12, 10, BRANCH)]
+    assert await w.landings.get(12) == TaskLanding(
+        12, 10, LandingStatus.DISCARDED, BRANCH, T0, "main", ended_at=T0
+    )
+    assert (w.heard.failures, w.tasks.refusals) == ([], 0)
+    with pytest.raises(RunRefused, match="Its work is discarded already."):
+        await w.service.discard(12)
+
+
+async def test_turning_landing_back_on_while_a_discard_waits_for_the_agent_sessions_deletes_nothing():
+    reviewer = stored(
+        "s1", 12, Phase.SECURITY, AgentPreset("claude"), RunStatus.RUNNING, T0, session_id="s-security"
+    )  # fmt: skip
+    w = await setup(BUILD, reviewer, lands=False)
+    await w.landings.save(KEPT)
+    await w.service.discard(12)
+    await asyncio.sleep(0.01)
+
+    w.tasks.choose_landing(True)
+    w.service.landing_chosen(12, True)
+    await stop(w, reviewer)
+    await w.service.settled()
+
+    kept = await w.landings.get(12)
+    assert w.lander.discards == []
+    assert (kept.status, kept.error) == (
+        LandingStatus.NOT_LANDED,
+        "Landing was turned back on before its work was discarded: nothing was deleted.",
+    )
+
+
+@pytest.mark.parametrize("heard", [True, False])
+async def test_moving_the_task_out_of_done_ends_a_discard_waiting_for_its_agent_sessions(
+    heard,
+):
+    reviewer = stored(
+        "s1", 12, Phase.SECURITY, AgentPreset("claude"), RunStatus.RUNNING, T0, session_id="s-security"
+    )  # fmt: skip
+    w = await setup(BUILD, reviewer, lands=False)
+    await w.landings.save(KEPT)
+    await w.service.discard(12)
+    await asyncio.sleep(0.01)
+
+    w.tasks.move("in_progress")
+    if heard:
+        w.service.task_moved(12, "in_progress", "done")
+    else:
+        # The board moved it, but the discard hears of it only once the agents left: it looks again first.
+        await stop(w, reviewer)
+    await w.service.settled()
+
+    kept = await w.landings.get(12)
+    assert w.lander.discards == []
+    assert (kept.status, kept.error) == (
+        LandingStatus.NOT_LANDED,
+        "It left Done before its work was discarded: nothing was deleted.",
+    )
+
+
+async def test_a_task_back_in_done_keeps_the_work_a_discard_was_waiting_to_delete():
+    reviewer = stored(
+        "s1", 12, Phase.SECURITY, AgentPreset("claude"), RunStatus.RUNNING, T0, session_id="s-security"
+    )  # fmt: skip
+    w = await setup(BUILD, reviewer, lands=False)
+    await w.landings.save(KEPT)
+    await w.service.discard(12)
+    await asyncio.sleep(0.01)
+
+    gate = asyncio.Event()
+    left_done = w.service._left_done
+
+    async def delayed_left(task_id, here):
+        await gate.wait()
+        await left_done(task_id, here)
+
+    w.service._left_done = delayed_left
+    w.tasks.move("in_progress")
+    w.service.task_moved(12, "in_progress", "done")
+    w.tasks.move("done")
+    w.service.task_moved(12, "done", "in_progress")
+    await stop(w, reviewer)
+    await asyncio.sleep(
+        0.02
+    )  # the discard wakes before the move callback gets its turn
+    gate.set()
+    await w.service.settled()
+
+    assert w.lander.discards == []
+    assert (await w.landings.get(12)).status is LandingStatus.NOT_LANDED
+
+
+async def test_a_build_starting_holds_a_discard_back():
+    starting = stored(
+        "b2", 12, Phase.BUILD, AgentPreset("claude"), RunStatus.STARTING, T1, branch=BRANCH
+    )  # fmt: skip
+    w = await setup(BUILD, starting, lands=False, stop_wait=0.02)
+    await w.landings.save(KEPT)
+
+    await w.service.discard(12)
+    await w.service.settled()
+
+    kept = await w.landings.get(12)
+    assert w.lander.discards == []
+    assert (kept.status, kept.error) == (
+        LandingStatus.NOT_LANDED,
+        "Its build is starting in its sandbox: stop it once it runs, then Discard again.",
+    )
+
+
+async def test_moving_the_task_out_of_done_while_git_deletes_the_work_lets_it_finish():
+    w = await setup(lands=False)
+    await w.landings.save(KEPT)
+    w.lander.gate = asyncio.Event()
+    await w.service.discard(12)
+    while not w.lander.discards:
+        await asyncio.sleep(0.001)
+
+    w.tasks.move("in_progress")
+    w.service.task_moved(12, "in_progress", "done")
+    await asyncio.sleep(0.01)
+    assert (await w.landings.get(12)).status is LandingStatus.DISCARDING
+    w.lander.gate.set()
+    await w.service.settled()
+
+    assert (await w.landings.get(12)).status is LandingStatus.DISCARDED
+
+
+@pytest.mark.parametrize(
+    ("stage", "lands", "landing", "reason"),
+    [
+        ("review", False, None, "Move the task to Done to discard its work."),
+        ("done", True, LandingStatus.FAILED, "Turn landing off to discard its work."),
+        ("done", False, LandingStatus.LANDED, "It has landed already."),
+    ],
+)
+async def test_discard_is_refused_with_the_reason(stage, lands, landing, reason):
+    w = await setup(stage=stage, lands=lands)
+    if landing:
+        await w.landings.save(TaskLanding(12, 10, landing, BRANCH, T0, "main"))
+
+    with pytest.raises(RunRefused, match=f"^{reason}$"):
+        await w.service.discard(12)
+    assert w.lander.discards == []
+
+
+@pytest.mark.parametrize(
+    ("fail", "error"),
+    [
+        (
+            LandingFailed("The project's checkout is gone."),
+            "Couldn't discard its work: The project's checkout is gone.",
+        ),
+        (
+            SandboxUnreachable("no answer"),
+            "The task's sandbox did not answer: Discard again once it does.",
+        ),
+    ],
+    ids=["git-failed", "no-answer"],
+)
+async def test_a_discard_that_fails_keeps_the_work_with_the_reason(fail, error):
+    w = await setup(lands=False, lander=Lander(fail=fail))
+    await entered_done(w)
+
+    await w.service.discard(12)
+    await w.service.settled()
+
+    kept = await w.landings.get(12)
+    assert (kept.status, kept.error) == (LandingStatus.NOT_LANDED, error)
+    assert w.heard.failures == []
+
+
+async def test_a_discard_cut_short_by_a_restart_keeps_the_work():
+    w = await setup(lands=False)
+    await w.landings.save(
+        TaskLanding(12, 10, LandingStatus.DISCARDING, BRANCH, T0, "main")
+    )
+
+    await w.service.adopt()
+
+    kept = await w.landings.get(12)
+    assert (kept.status, kept.error) == (
+        LandingStatus.NOT_LANDED,
+        "The work service restarted while it discarded its work: Discard again.",
+    )
+
+
+async def test_a_task_rebuilt_after_its_work_was_discarded_lands_its_new_work():
+    later = dataclasses.replace(
+        BUILD, id="b2", started_at=datetime(2026, 10, 13, tzinfo=UTC)
+    )
+    w = await setup(BUILD, later)
+    await w.landings.save(
+        TaskLanding(12, 10, LandingStatus.DISCARDED, BRANCH, T0, "main", ended_at=T0)
+    )
+
+    assert (await entered_done(w)).status is LandingStatus.LANDED
+
+
+async def test_a_build_started_while_git_deleted_the_work_lands_its_new_work():
+    # Its sandbox cut the build a new checkout once the old one was gone.
+    meanwhile = dataclasses.replace(BUILD, id="b2", started_at=T1)
+    w = await setup(BUILD, meanwhile)
+    deleted = TaskLanding(
+        12, 10, LandingStatus.DISCARDED, BRANCH, T0, "main",
+        ended_at=datetime(2026, 10, 12, 9, 5, tzinfo=UTC),
+    )  # fmt: skip
+    await w.landings.save(deleted)
+
+    assert (await entered_done(w)).status is LandingStatus.LANDED
+
+
+async def test_a_task_whose_work_was_discarded_has_nothing_to_land():
+    w = await setup()
+    await w.landings.save(
+        TaskLanding(12, 10, LandingStatus.DISCARDED, BRANCH, T0, "main", ended_at=T0)
+    )
+
+    with pytest.raises(
+        RunRefused, match="Its work was discarded: there is nothing left to land."
+    ):
+        await w.service.land(12)
+    assert (await entered_done(w)).status is LandingStatus.DISCARDED
+
+
+async def test_a_subtask_cut_from_another_branch_never_lands_or_starts_a_landing_agent():
+    w = await setup(BUILD)
+    w.tasks.task_info = dataclasses.replace(w.tasks.task_info, parent_id=31)
+    w.tasks.parent = TaskInfo(
+        31, 10, "Family", "", (), {}, base="release", workflow=STANDARD
+    )
+
+    failed = await entered_done(w)
+
+    assert failed.status is LandingStatus.FAILED
+    assert "cut from main, but its family lands on release" in failed.error
+    assert not failed.git_refused
+    assert w.lander.lands == []
+
+
+def shipping():
+    """Standard where Done no longer lands: a Shipped column after it does, and Build works in a column named Dev."""
+    columns = []
+    for column in STANDARD.columns:
+        if column.id == "in_progress":
+            column = dataclasses.replace(column, id="dev", label="Dev")
+        columns.append(
+            dataclasses.replace(column, lands=False) if column.id == "done" else column
+        )
+    columns.append(
+        dataclasses.replace(STANDARD.column("done"), id="shipped", label="Shipped")
+    )
+    rename = {"in_progress": "dev"}
+    edges = tuple(
+        dataclasses.replace(
+            e,
+            source=rename.get(e.source, e.source),
+            target=rename.get(e.target, e.target),
+        )
+        for e in STANDARD.edges
+    )
+    return dataclasses.replace(
+        STANDARD,
+        id=8,
+        name="Shipping",
+        columns=tuple(columns),
+        edges=(*edges, dataclasses.replace(edges[-1], source="shipped")),
+    )
+
+
+async def test_a_task_lands_on_entering_its_own_workflow_s_landing_column():
+    w = await setup(dataclasses.replace(BUILD, column="dev"), stage="done")
+    w.tasks.task_info = dataclasses.replace(w.tasks.task_info, workflow=shipping())
+
+    assert await entered_done(w) is None  # Done doesn't land on this workflow
+    w.tasks.move("shipped")
+    w.service.task_moved(12, "shipped", "done")
+    await w.service.settled()
+
+    assert (await w.landings.get(12)).status is LandingStatus.LANDED
+    assert w.service.landing_starting(12) is False
+
+
+async def test_a_conflict_goes_back_to_the_column_its_builder_works_in():
+    w = await setup(
+        dataclasses.replace(BUILD, column="dev"),
+        lander=Lander(conflicts=("app.py",)),
+        stage="shipped",
+    )
+    w.tasks.task_info = dataclasses.replace(w.tasks.task_info, workflow=shipping())
+
+    w.service.task_moved(12, "shipped", "qa")
+    await w.service.settled()
+
+    assert (w.tasks.task_info.stage, w.tasks.sent_back) == ("dev", 1)
+    [note] = w.tasks.written
+    assert "resolve the conflict, commit, then run `task.move review`." in note
+
+
+async def test_leaving_the_landing_column_of_a_custom_workflow_ends_a_landing_waiting_for_its_agents():
+    reviewer = stored(
+        "s1", 12, Phase.SECURITY, AgentPreset("claude"), RunStatus.RUNNING, T0, session_id="s-security"
+    )  # fmt: skip
+    w = await setup(dataclasses.replace(BUILD, column="dev"), reviewer, stage="shipped")
+    w.tasks.task_info = dataclasses.replace(w.tasks.task_info, workflow=shipping())
+    w.service.task_moved(12, "shipped", "qa")
+    await asyncio.sleep(0.01)
+
+    w.tasks.move("dev")
+    w.service.task_moved(12, "dev", "shipped")
+    await w.service.settled()
+
+    ended = await w.landings.get(12)
+    assert (ended.status, ended.error, w.lander.lands) == (
+        LandingStatus.FAILED,
+        "It left Shipped before it landed: nothing landed.",
+        [],
+    )
+
+
+# Secret values out of landed history
+
+STRIPE_VALUE = "fake-stripe-value-landing"
+FOUND = SecretFound("STRIPE_KEY", "c0ffee000001", "config.py")
+
+
+def web_secrets():
+    secrets = InMemoryProjectSecrets()
+    secrets.set(10, "STRIPE_KEY", STRIPE_VALUE)
+    return secrets
+
+
+async def test_a_task_of_a_project_with_secrets_sends_their_values_with_the_landing():
+    w = await setup(secrets=web_secrets())
+
+    landed = await entered_done(w)
+
+    assert w.lander.lands[0].secrets == (SecretMasks("STRIPE_KEY", (STRIPE_VALUE,)),)
+    assert landed.status is LandingStatus.LANDED
+
+
+async def test_a_project_without_secrets_lands_with_none():
+    w = await setup(secrets=InMemoryProjectSecrets())
+
+    landed = await entered_done(w)
+
+    assert w.lander.lands == [LandSpec(12, 10, "work/12-fix-login", "main")]
+    assert landed.status is LandingStatus.LANDED
+
+
+async def test_a_secret_in_a_commit_sends_the_task_back_to_its_builder_with_a_note_that_never_holds_the_value():
+    w = await setup(
+        lander=Lander(found=[FOUND, SecretFound("STRIPE_KEY", "be4e00000002")]),
+        secrets=web_secrets(),
+    )
+
+    landing = await entered_done(w)
+
+    assert (landing.status, landing.commit, landing.git_refused) == (
+        LandingStatus.CONFLICT,
+        None,
+        False,
+    )
+    [note] = w.tasks.written
+    assert note == (
+        "Landing work/12-fix-login onto main stopped: commit c0ffee000001 holds the value of STRIPE_KEY in "
+        "`config.py`; commit be4e00000002 holds the value of STRIPE_KEY in its message, so nothing landed. Rewrite the "
+        "branch so that no commit holds the value, and refer to the secret by name instead: "
+        "`git reset --soft $(git merge-base main HEAD)`, take the value out of the files, commit again, and check with "
+        "`git log -p main..` that the value is gone, then run `task.move review`."
+    )
+    assert landing.error.startswith(
+        "Landing work/12-fix-login onto main stopped: commit c0ffee000001"
+    )
+    assert all(
+        STRIPE_VALUE not in text for text in (note, landing.error, repr(landing))
+    )
+    # Back to In progress the way a conflict goes: a system move the loop guard doesn't count, and not a git refusal,
+    # so no Done agent starts.
+    assert (
+        w.tasks.sent_back,
+        w.tasks.task_info.stage,
+        w.tasks.refusals,
+        w.heard.failures,
+    ) == (1, "in_progress", 0, [])
+
+
+async def test_once_its_history_is_rewritten_the_task_lands():
+    w = await setup(lander=Lander(found=[FOUND]), secrets=web_secrets())
+    await entered_done(w)
+    w.lander.found = ()
+    w.tasks.move("done")
+
+    landed = await entered_done(w)
+
+    assert landed.status is LandingStatus.LANDED and len(w.lander.lands) == 2
+
+
+class BrokenSecrets:
+    """A secrets store whose database fails, until it is mended."""
+
+    def __init__(self):
+        self.broken = True
+
+    async def masks(self, project_id):
+        if self.broken:
+            raise RuntimeError("database is locked")
+        return (SecretMasks("STRIPE_KEY", (STRIPE_VALUE,)),)
+
+    async def has_secrets(self, project_id):
+        if self.broken:
+            raise RuntimeError("database is locked")
+        return True
+
+
+async def test_secrets_that_can_t_be_read_fail_the_landing_for_a_retry_instead_of_leaving_it_landing(
+    caplog,
+):
+    secrets = BrokenSecrets()
+    w = await setup(secrets=secrets)
+
+    failed = await entered_done(w)
+
+    assert (failed.status, failed.error, failed.git_refused) == (
+        LandingStatus.FAILED,
+        "Couldn't read the secrets of web: Retry.",
+        False,
+    )
+    assert w.lander.lands == [] and "could not read the secrets of web" in caplog.text
+    secrets.broken = False
+    await w.service.land(12)
+    await w.service.settled()
+    assert (await w.landings.get(12)).status is LandingStatus.LANDED
+
+
+@pytest.mark.parametrize(
+    ("names", "error"),
+    [
+        (
+            ("STRIPE_KEY",),
+            "Couldn't open STRIPE_KEY of web to check the branch for it: set it again, then Retry.",
+        ),
+        (
+            ("SENTRY_DSN", "STRIPE_KEY"),
+            (
+                "Couldn't open SENTRY_DSN and STRIPE_KEY of web to check the branch for them: set them again, then "
+                "Retry."
+            ),
+        ),
+    ],
+    ids=["one secret", "two secrets"],
+)
+async def test_secrets_that_can_t_be_opened_fail_the_landing_naming_them_instead_of_landing_unchecked(
+    caplog, names, error
+):
+    """An agent may have got a value before the secret service could no longer open it: the branch can't be checked
+    for it, so nothing lands until it can."""
+    secrets = web_secrets()
+    secrets.set_unopened(10, *names)
+    w = await setup(secrets=secrets)
+
+    with caplog.at_level(logging.WARNING):
+        failed = await entered_done(w)
+
+    assert (failed.status, failed.error, failed.git_refused) == (
+        LandingStatus.FAILED,
+        error,
+        False,
+    )
+    assert w.lander.lands == [] and w.tasks.refusals == 0
+    assert all(name in caplog.text for name in names) and "web" in caplog.text
+    assert STRIPE_VALUE not in caplog.text
+    # Set again: Retry lands, checked.
+    secrets.clear(10)
+    secrets.set(10, "STRIPE_KEY", STRIPE_VALUE)
+    await w.service.land(12)
+    await w.service.settled()
+    assert (await w.landings.get(12)).status is LandingStatus.LANDED
+    assert w.lander.lands[0].secrets == (SecretMasks("STRIPE_KEY", (STRIPE_VALUE,)),)
+
+
+# A parent's family branch
+
+FAMILY = "work/12-big-job"
+SCOPING = stored("s1", 12, Phase.SCOPING, AgentPreset("claude"), RunStatus.STOPPED, T0)
+
+
+def a_parent(w, **changes):
+    """Task 12, split, with its family branch cut from main, where its subtasks landed."""
+    w.tasks.task_info = dataclasses.replace(
+        w.tasks.task_info,
+        **{"subtasks": (32, 33), "family_branch": FAMILY, "base": "main", **changes},
+    )
+
+
+async def test_a_parent_lands_its_family_branch_opening_its_checkout_when_no_agent_did():
+    w = await setup(SCOPING)
+    a_parent(w)
+    assert not await w.service.nothing_to_land(12)
+
+    landed = await entered_done(w)
+
+    assert w.lander.lands == [LandSpec(12, 10, FAMILY, "main", opens=True)]
+    assert (
+        landed.status,
+        landed.branch,
+        landed.base,
+        landed.onto,
+        landed.commit,
+    ) == (LandingStatus.LANDED, FAMILY, "main", "0dd5", "1a2b3c4d5e6f")
+    assert w.heard.landed == [12] and w.tasks.landed == [12]
+
+
+@pytest.mark.parametrize(
+    "phase", [Phase.REVIEW, Phase.BUILD], ids=["its final reviewer's", "its builder's"]
+)
+async def test_a_parent_lands_from_the_checkout_its_agents_worked_in(phase):
+    worked = stored(
+        "r1", 12, phase, AgentPreset("claude"), RunStatus.STOPPED, T0, branch=FAMILY, base="main", session_id="s-r1"
+    )  # fmt: skip
+    w = await setup(SCOPING, worked)
+    a_parent(w)
+
+    await entered_done(w)
+
+    assert w.lander.lands == [LandSpec(12, 10, FAMILY, "main", opens=True)]
+
+
+async def test_a_parent_without_a_family_branch_has_nothing_to_land():
+    w = await setup(SCOPING)
+    a_parent(w, family_branch=None)
+
+    assert await w.service.nothing_to_land(12)
+    assert await entered_done(w) is None and w.lander.lands == []
+
+
+async def test_a_parent_with_landing_off_keeps_its_family_branch_until_you_discard_it():
+    w = await setup(SCOPING, lands=False)
+    a_parent(w)
+
+    kept = await entered_done(w)
+    assert (kept.status, kept.branch, kept.base) == (
+        LandingStatus.NOT_LANDED,
+        FAMILY,
+        "main",
+    )
+
+    await w.service.discard(12)
+    await w.service.settled()
+
+    assert w.lander.discards == [DiscardSpec(12, 10, FAMILY)]
+    assert (await w.landings.get(12)).status is LandingStatus.DISCARDED
+
+
+def test_a_parent_with_a_family_branch_has_landed_only_once_it_did():
+    assert not has_landed("done", None, [], "done", family=True)
+    assert has_landed("done", None, [], "done")
+
+
+async def test_a_parent_whose_landed_subtasks_were_deleted_still_lands_its_family_branch():
+    """Deleting the subtasks once they landed must not strand the whole job on a local branch."""
+    reviewed = stored(
+        "r1", 12, Phase.REVIEW, AgentPreset("claude"), RunStatus.STOPPED, T0, branch=FAMILY, base="main",
+        session_id="s-r1",
+    )  # fmt: skip
+    w = await setup(SCOPING, reviewed)
+    a_parent(w, subtasks=())
+    assert not await w.service.nothing_to_land(12)
+
+    landed = await entered_done(w)
+
+    assert w.lander.lands == [LandSpec(12, 10, FAMILY, "main", opens=True)]
+    assert landed.status is LandingStatus.LANDED
+
+
+async def test_a_parent_whose_whole_job_holds_a_secret_goes_back_to_its_builder_on_its_family_branch():
+    """The note names the family branch and the parent's base, never a build branch it never had."""
+    w = await setup(SCOPING, lander=Lander(found=[FOUND]), secrets=web_secrets())
+    a_parent(w)
+
+    landing = await entered_done(w)
+
+    [spec] = w.lander.lands
+    assert (spec.branch, spec.base, spec.opens, spec.secrets) == (
+        FAMILY,
+        "main",
+        True,
+        (SecretMasks("STRIPE_KEY", (STRIPE_VALUE,)),),
+    )
+    assert (landing.status, landing.branch, landing.git_refused) == (
+        LandingStatus.CONFLICT,
+        FAMILY,
+        False,
+    )
+    [note] = w.tasks.written
+    assert note.startswith(
+        f"Landing {FAMILY} onto main stopped: commit c0ffee000001 holds the value of STRIPE_KEY in `config.py`"
+    )
+    assert "`git reset --soft $(git merge-base main HEAD)`" in note
+    assert "`git log -p main..`" in note
+    assert "work/12-fix-login" not in note and STRIPE_VALUE not in note
+    assert (w.tasks.sent_back, w.tasks.task_info.stage) == (1, "in_progress")
+
+
+# New branches
+
+NEW = "12-fix-login"
+LINK = "https://github.com/acme/web/pull/new/12-fix-login"
+ON_NEW = dataclasses.replace(BUILD, base=NEW)
+
+
+def on_a_new_branch(w, **changes):
+    w.tasks.task_info = dataclasses.replace(
+        w.tasks.task_info,
+        **{
+            "target": NEW,
+            "base": NEW,
+            "new_branch": True,
+            "made_from": "main",
+            **changes,
+        },
+    )
+
+
+async def test_a_task_on_a_new_branch_lands_there_and_keeps_where_it_was_pushed_and_its_pull_request_link():
+    pushed = LandResult(
+        NEW, "1a2b3c4d5e6f", f"origin/{NEW}", onto="0dd5", pull_request=LINK
+    )
+    w = await setup(ON_NEW, lander=Lander(landed=pushed))
+    on_a_new_branch(w)
+
+    landed = await entered_done(w)
+
+    assert w.lander.lands == [
+        LandSpec(12, 10, BRANCH, NEW, new_branch=True, made_from="main")
+    ]
+    assert (
+        landed.status,
+        landed.base,
+        landed.pushed_to,
+        landed.pull_request,
+        landed.branch_note,
+    ) == (LandingStatus.LANDED, NEW, f"origin/{NEW}", LINK, None)
+
+
+async def test_a_new_branch_with_no_remote_lands_in_the_project_s_checkout_and_the_landing_says_why():
+    why = f"The project has no remote to push {NEW} to: it stays in the project's checkout."
+    w = await setup(
+        ON_NEW,
+        lander=Lander(
+            landed=LandResult(NEW, "1a2b3c4d5e6f", onto="0dd5", unpushed=why)
+        ),
+    )
+    on_a_new_branch(w)
+
+    landed = await entered_done(w)
+
+    assert (
+        landed.status,
+        landed.pushed_to,
+        landed.pull_request,
+        landed.branch_note,
+    ) == (LandingStatus.LANDED, None, None, why)
+    assert w.tasks.landed == [12]
+
+
+async def test_a_parent_on_a_new_branch_lands_the_whole_job_there():
+    w = await setup(SCOPING)
+    a_parent(w, target=NEW, base=NEW, new_branch=True, made_from="develop")
+
+    await entered_done(w)
+
+    assert w.lander.lands == [
+        LandSpec(12, 10, FAMILY, NEW, opens=True, new_branch=True, made_from="develop")
+    ]
+
+
+async def test_a_subtask_lands_on_its_family_branch_as_before_whatever_its_family_lands_on():
+    w = await setup(dataclasses.replace(BUILD, base=FAMILY))
+    # The fake reads a subtask's base from its parent's first: the board gives it FAMILY.
+    w.tasks.parent = TaskInfo(
+        31, 10, "Big job", "", (), {}, target=NEW, family_branch=FAMILY, new_branch=True, workflow=STANDARD
+    )  # fmt: skip
+    w.tasks.task_info = dataclasses.replace(
+        w.tasks.task_info, parent_id=31, target=NEW, base=FAMILY, family_branch=FAMILY, new_branch=True,
+        workflow=SUBTASKS,
+    )  # fmt: skip
+
+    await entered_done(w)
+
+    assert [(spec.base, spec.new_branch) for spec in w.lander.lands] == [
+        (FAMILY, False)
+    ]
+
+
+# A subtask landing while its parent's checkout is open
+
+
+def a_subtask_of_31(w):
+    w.tasks.parent = TaskInfo(
+        31, 10, "Big job", "", (), {}, family_branch=FAMILY, workflow=STANDARD
+    )
+    w.tasks.task_info = dataclasses.replace(
+        w.tasks.task_info,
+        parent_id=31,
+        base=FAMILY,
+        family_branch=FAMILY,
+        workflow=SUBTASKS,
+    )
+
+
+def opened_by(task_id, phase, **fields):
+    return stored(
+        f"p{task_id}{phase.value}", task_id, phase, AgentPreset("claude"), RunStatus.STOPPED, T0, branch=FAMILY,
+        base="main", session_id=f"s-p{task_id}", **fields,
+    )  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    "phase",
+    [Phase.REVIEW, Phase.BUILD],
+    ids=["its final reviewer's", "its own build's"],
+)
+async def test_a_subtask_lands_inside_its_parent_s_checkout_when_its_agents_opened_one(
+    phase,
+):
+    w = await setup(dataclasses.replace(BUILD, base=FAMILY), opened_by(31, phase))
+    a_subtask_of_31(w)
+
+    landed = await entered_done(w)
+
+    assert w.lander.lands == [
+        LandSpec(12, 10, "work/12-fix-login", FAMILY, family_task=31)
+    ]
+    assert landed.status is LandingStatus.LANDED
+
+
+async def test_a_subtask_whose_parent_opened_no_checkout_lands_in_its_own():
+    w = await setup(dataclasses.replace(BUILD, base=FAMILY))
+    a_subtask_of_31(w)
+
+    landed = await entered_done(w)
+
+    assert w.lander.lands == [LandSpec(12, 10, "work/12-fix-login", FAMILY)]
+    assert landed.status is LandingStatus.LANDED
+
+
+async def test_another_task_s_checkout_on_the_family_branch_name_is_not_the_parent_s():
+    w = await setup(
+        dataclasses.replace(BUILD, base=FAMILY), opened_by(40, Phase.REVIEW)
+    )
+    a_subtask_of_31(w)
+
+    await entered_done(w)
+
+    assert w.lander.lands[0].family_task is None
+
+
+async def test_a_new_branch_with_no_name_never_lands_on_the_branch_its_build_was_cut_from():
+    w = await setup(BUILD)
+    on_a_new_branch(w, target=None, base="main")
+
+    failed = await entered_done(w)
+
+    assert (failed.status, failed.error) == (
+        LandingStatus.FAILED,
+        "Its new branch has no name, so it can't land: turn landing off, then discard its work.",
+    )
+    assert w.lander.lands == []
+
+
+@pytest.mark.parametrize(
+    "landing", [None, LandingStatus.NOT_LANDED, LandingStatus.DISCARDED]
+)
+@pytest.mark.parametrize(
+    "on_it",
+    [
+        {"target": NEW, "new_branch": True},  # the same new branch
+        {"target": NEW},  # picked from the Branch select as an ordinary target
+        {
+            "base": NEW
+        },  # no target, cut from it while the project's checkout had it checked out
+    ],
+)
+async def test_discard_keeps_a_new_branch_another_task_still_lands_on(landing, on_it):
+    """Two tasks chose the same new branch: discarding one must not delete it under the other's build. Nor when a task
+    picked it as its target."""
+    w = await setup(ON_NEW, lands=False)
+    on_a_new_branch(w, lands=False)
+    other = TaskInfo(
+        13,
+        10,
+        "Same branch",
+        "",
+        (),
+        {},
+        stage="in_progress",
+        workflow=STANDARD,
+        **on_it,
+    )
+    landed = dataclasses.replace(other, id=14, landed=True)
+    elsewhere = dataclasses.replace(other, id=15, target="15-other", base="15-other")
+    w.tasks.others = [other, landed, elsewhere]
+    if landing is not None:
+        await w.landings.save(
+            TaskLanding(13, 10, landing, "work/13-same-branch", T0, NEW, ended_at=T0)
+        )
+    await entered_done(w)
+
+    await w.service.discard(12)
+    await w.service.settled()
+
+    [spec] = w.lander.discards
+    discarded = await w.landings.get(12)
+    if (
+        landing is LandingStatus.DISCARDED
+    ):  # its work is gone too: nobody lands there any more
+        assert (spec.new_branch, discarded.branch_note) == (True, None)
+    else:
+        assert (spec.base, spec.new_branch) == (None, False)
+        assert (discarded.status, discarded.branch_note) == (
+            LandingStatus.DISCARDED,
+            f"{NEW} stays: #13 lands on it too.",
+        )
+
+
+@pytest.mark.parametrize(
+    "kept", [None, f"{NEW} has commits main doesn't have: the work service kept it."]
+)
+async def test_discarding_a_task_s_work_takes_its_new_branch_with_it_unless_it_holds_work(
+    kept,
+):
+    w = await setup(ON_NEW, lands=False, lander=Lander(discarded=DiscardResult(kept)))
+    on_a_new_branch(w, lands=False)
+    await entered_done(w)
+
+    await w.service.discard(12)
+    await w.service.settled()
+
+    assert w.lander.discards == [DiscardSpec(12, 10, BRANCH, NEW, new_branch=True)]
+    discarded = await w.landings.get(12)
+    assert (discarded.status, discarded.branch_note, discarded.error) == (
+        LandingStatus.DISCARDED,
+        kept,
+        None,
+    )
+
+
+# A started task moved onto another branch
+
+
+async def test_a_task_moved_onto_another_branch_lands_there_even_if_its_landing_read_its_build_before():
+    # The board saved the task's new base while its landing waited for its agents; its sessions followed after.
+    w = await setup()
+    w.tasks.task_info = dataclasses.replace(
+        w.tasks.task_info, base="feat/permission-system"
+    )
+
+    landed = await entered_done(w)
+
+    assert w.lander.lands[0].base == "feat/permission-system"
+    assert landed.base == "feat/permission-system"
+
+
+async def test_rebasing_a_task_s_landing_names_the_new_branch_unless_it_landed_or_is_at_work():
+    w = await setup()
+    for task_id, status in (
+        (12, LandingStatus.FAILED),
+        (13, LandingStatus.LANDED),
+        (14, LandingStatus.LANDING),
+        (15, LandingStatus.NOT_LANDED),
+    ):
+        await w.landings.save(
+            TaskLanding(task_id, 10, status, f"work/{task_id}-t", T0, base="main")
+        )
+    await w.landings.save(
+        TaskLanding(16, 10, LandingStatus.FAILED, "work/16-t", T0, base="develop")
+    )
+
+    await w.service.rebase((12, 13, 14, 15, 16, 17), "main", "feat/x")
+
+    assert [(await w.landings.get(t)).base for t in (12, 13, 14, 15, 16)] == [
+        "feat/x",
+        "main",
+        "main",
+        "feat/x",
+        "develop",
+    ]
+
+
+async def test_a_landing_you_approved_from_a_request_starts_only_on_the_task_as_it_was():
+    """`expect` and `unchanged_since` are checked under the task's landing lock: a task that moved or was saved again
+    since lands nothing."""
+    w = await setup(
+        lander=Lander(fail="origin/main rejected the push of main (fetch first).")
+    )
+    await entered_done(w)
+    w.lander.fail = None
+    w.tasks.task_info = dataclasses.replace(w.tasks.task_info, updated_at=T0)
+
+    with pytest.raises(TaskChanged, match="moved from Review to Done meanwhile"):
+        await w.service.land(12, expect="review")
+    with pytest.raises(TaskChanged, match="changed meanwhile"):
+        await w.service.land(
+            12, expect="done", unchanged_since=T0 - timedelta(seconds=1)
+        )
+    assert len(w.lander.lands) == 1  # the first, failed one only
+
+    assert (
+        await w.service.land(12, expect="done", unchanged_since=T0)
+    ).status is LandingStatus.LANDING
+    await w.service.settled()
+    assert (await w.landings.get(12)).status is LandingStatus.LANDED
+
+
+# Tasks that land after others
+
+
+LANDS_AFTER = "Lands after #41 (acme / web)"
+
+
+async def test_a_task_that_lands_after_another_waits_in_done_without_landing_or_failing():
+    w = await setup()
+    w.tasks.task_info = dataclasses.replace(w.tasks.task_info, lands_after=LANDS_AFTER)
+
+    assert await entered_done(w) is None
+    assert (w.lander.lands, w.heard.starts, w.heard.failures) == ([], [], [])
+
+
+async def test_a_retry_while_it_lands_after_another_is_refused_with_what_it_waits_for():
+    w = await setup()
+    w.tasks.task_info = dataclasses.replace(w.tasks.task_info, lands_after=LANDS_AFTER)
+
+    with pytest.raises(
+        RunRefused,
+        match=r"#12 lands after #41 \(acme / web\): it lands by itself then. Remove the link to land it now.",
+    ):
+        await w.service.land(12)
+
+
+async def test_once_its_last_link_lifts_it_lands_by_itself():
+    w = await setup()
+    w.tasks.task_info = dataclasses.replace(w.tasks.task_info, lands_after=LANDS_AFTER)
+    await entered_done(w)
+
+    w.tasks.task_info = dataclasses.replace(w.tasks.task_info, lands_after=None)
+    w.service.links_lifted(12)
+    await w.service.settled()
+
+    assert (await w.landings.get(12)).status is LandingStatus.LANDED
+    assert w.heard.landed == [12]
+
+
+async def test_a_lift_on_a_task_that_left_the_column_that_lands_lands_nothing():
+    w = await setup(stage="qa")
+
+    w.service.links_lifted(12)
+    await w.service.settled()
+
+    assert (w.lander.lands, await w.landings.get(12)) == ([], None)
+
+
+# A base that tracks a remote branch lands there first; the local base follows when it can.
+
+LOCAL_NOTE = (
+    "Landed on origin/main (1a2b3c4). main in the project's checkout stays at def5678: uncommitted files there are in "
+    "the way: README.md. Update it there with `git pull --ff-only` once they're out of the way."
+)
+
+
+async def test_a_landing_whose_local_base_couldn_t_follow_lands_and_the_task_gets_the_note_from_the_work_service():
+    landed_on_remote = LandResult(
+        "main", "1a2b3c4d5e6f", "origin/main", onto="0dd5", note=LOCAL_NOTE
+    )
+    w = await setup(lander=Lander(landed=landed_on_remote))
+
+    landed = await entered_done(w)
+
+    assert (landed.status, landed.commit, landed.pushed_to, landed.branch_note) == (
+        LandingStatus.LANDED,
+        "1a2b3c4d5e6f",
+        "origin/main",
+        LOCAL_NOTE,
+    )
+    assert w.tasks.written == [LOCAL_NOTE] and w.tasks.landed == [12]
+    assert (w.tasks.sent_back, w.tasks.refusals) == (0, 0)
+
+
+async def test_a_landing_whose_local_base_followed_writes_no_note():
+    w = await setup()
+
+    landed = await entered_done(w)
+
+    assert (landed.status, landed.branch_note, w.tasks.written) == (
+        LandingStatus.LANDED,
+        None,
+        [],
+    )
+
+
+async def test_a_conflict_with_the_remote_branch_says_to_rebase_onto_it():
+    w = await setup(
+        lander=Lander(
+            landed=LandResult("main", conflicts=("app.py",), against="origin/main")
+        )
+    )
+
+    landing = await entered_done(w)
+
+    assert landing.status is LandingStatus.CONFLICT
+    [note] = w.tasks.written
+    assert note.startswith(
+        "Landing work/12-fix-login onto origin/main stopped at a conflict in `app.py`, so nothing landed."
+    )
+    assert (
+        "Rebase the branch onto origin/main (`git fetch`, then `git rebase origin/main`), resolve the conflict, commit"
+        in note
+    )
+
+
+async def test_a_secret_found_against_the_remote_branch_gives_the_recipe_on_that_branch():
+    found = LandResult("main", secrets_found=(FOUND,), against="origin/main")
+    w = await setup(lander=Lander(landed=found), secrets=web_secrets())
+
+    landing = await entered_done(w)
+
+    assert (landing.status, landing.base) == (LandingStatus.CONFLICT, "main")
+    [note] = w.tasks.written
+    assert note.startswith(
+        "Landing work/12-fix-login onto origin/main stopped: commit c0ffee000001 holds the value of STRIPE_KEY"
+    )
+    assert (
+        "`git fetch`, then `git reset --soft $(git merge-base origin/main HEAD)`"
+        in note
+    )
+    assert "`git log -p origin/main..` that the value is gone" in note
+
+
+def test_a_parent_s_family_work_with_no_checkout_opened_keeps_the_remote_branch_its_family_was_cut_from():
+    """The landing agent's brief and the comparisons read it from this stand-in."""
+    parent = SimpleNamespace(
+        id=31,
+        project_id=10,
+        parent_id=None,
+        family_branch="work/31-big-job",
+        base="main",
+        base_remote="origin/main",
+    )
+
+    work = family_work(parent, [])
+
+    assert (work.branch, work.base, work.base_remote, work.project_id) == (
+        "work/31-big-job",
+        "main",
+        "origin/main",
+        10,
+    )
+
+
+# A landing saved elsewhere meanwhile (CAS)
+
+
+async def test_a_landing_saved_elsewhere_meanwhile_is_not_overwritten(caplog):
+    """Another process saved the task's landing while git landed it: the end of this landing is refused and logged,
+    and the stored one stays as it is."""
+    w = await setup()
+    w.lander.gate = asyncio.Event()
+    w.service.task_moved(12, "done", "security")
+    while not w.lander.lands:
+        await asyncio.sleep(0.001)
+    elsewhere = await put(
+        w, dataclasses.replace(await w.landings.get(12), error="saved elsewhere")
+    )
+
+    w.lander.gate.set()
+    with caplog.at_level(logging.WARNING):
+        await w.service.settled()
+
+    assert await w.landings.get(12) == elsewhere
+    assert "saved elsewhere meanwhile" in caplog.text

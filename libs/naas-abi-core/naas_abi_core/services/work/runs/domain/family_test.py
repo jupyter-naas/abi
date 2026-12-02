@@ -88,6 +88,7 @@ async def world():
     await landings.save(
         TaskLanding(
             32,
+            1,
             LandingStatus.LANDED,
             "work/32-x",
             T0,
