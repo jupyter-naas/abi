@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { job, workflowJob } from '@/app/settings/system/orchestrations/jobs-fixtures';
 import {
+  awayFromDashboard,
+  dashboardHref,
   facetsOf,
   groupJobs,
   moduleOptions,
@@ -76,5 +78,28 @@ describe('Orchestrations sidebar', () => {
     expect(orchestrationsCount(12, 192)).toBe('12 of 192 orchestrations');
     expect(orchestrationsCount(0, 192)).toBe('0 of 192 orchestrations');
     expect(orchestrationsCount(1, 1)).toBe('1 orchestration');
+  });
+});
+
+describe('the Dashboard', () => {
+  const base = '/workspace/ws/orchestrations';
+  it('is the Overview, named in the URL or not, with no job nor run open', () => {
+    expect(awayFromDashboard(base, '', base)).toBe(false);
+    expect(awayFromDashboard(base, 'view=overview', base)).toBe(false);
+    expect(awayFromDashboard(base, 'view=overview&module=acme.crm', base)).toBe(false);
+    expect(awayFromDashboard(base, 'view=jobs', base)).toBe(true);
+    expect(awayFromDashboard(base, 'view=runs', base)).toBe(true);
+    expect(awayFromDashboard(base, 'view=overview&job=acme.crm%3Async', base)).toBe(true);
+    expect(awayFromDashboard('/workspace/ws/datasets', 'view=jobs', base)).toBe(false);
+  });
+
+  it('is reached with the pickers kept, the tab, job and run dropped', () => {
+    const to = dashboardHref(base, 'view=runs&module=acme.crm&job=acme.crm%3Async&run=r1');
+    expect(to.startsWith(`${base}?`)).toBe(true);
+    const params = new URLSearchParams(to.split('?')[1]);
+    expect(params.get('module')).toBe('acme.crm');
+    expect(params.get('job')).toBeNull();
+    expect(params.get('run')).toBeNull();
+    expect(['overview', null]).toContain(params.get('view'));
   });
 });

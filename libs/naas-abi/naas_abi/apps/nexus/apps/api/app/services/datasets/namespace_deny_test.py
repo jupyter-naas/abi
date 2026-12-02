@@ -119,4 +119,13 @@ def test_a_namespace_deny_hides_it_from_the_catalog(http) -> None:
     assert http.get("/datasets/hr/pay", params=params).status_code == 403
     assert http.get("/datasets/hr/pay/preview", params=params).status_code == 403
     assert http.get("/datasets/HR/pay/preview", params=params).status_code == 403
+    assert http.get("/datasets/hr/pay/history", params=params).status_code == 403
+    # The shared namespace's history and stats pass the kernel's checks (History,
+    # Stats) for the member.
+    history = http.get("/datasets/timesheets/hours/history", params=params)
+    assert history.status_code == 200, history.text
+    (hours,) = http.get("/datasets/", params=params).json()["datasets"]
+    assert hours["updated_at"] == history.json()["snapshots"][-1]["created_at"]
+    assert hours["size_bytes"] is not None
+    assert http.get("/datasets/HR/pay/history", params=params).status_code == 403
     assert http.get("/datasets/HR/PAY", params=params).status_code == 403

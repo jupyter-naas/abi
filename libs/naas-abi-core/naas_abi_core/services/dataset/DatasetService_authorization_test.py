@@ -258,6 +258,28 @@ class TestDatasetAuthorization(DataServiceContract):
                 denied=HIDDEN,
             ),
             Case(
+                "history of a granted dataset",
+                lambda d: d.history("orders", namespace="sales"),
+                nobody=HIDDEN,
+                granted=ANY_OK,
+                denied=ANY_OK,
+            ),
+            Case(
+                "history of a denied dataset",
+                lambda d: d.history("salaries", namespace="hr"),
+                nobody=HIDDEN,
+                granted=HIDDEN,
+                denied=HIDDEN,
+            ),
+            Case(
+                "stats keep the datasets the caller may list",
+                lambda d: d.stats(),
+                nobody=ok([]),
+                granted=ok([("sales", "items"), ("sales", "orders")]),
+                denied=ok([("frozen", "f"), ("sales", "items"), ("sales", "orders")]),
+                view=lambda stats: sorted((i.namespace, i.name) for i in stats),
+            ),
+            Case(
                 "namespace version of a denied namespace",
                 lambda d: d.namespace_version("hr"),
                 nobody=ok(None),
@@ -377,9 +399,11 @@ def test_a_new_dataset_namespace_keeps_the_workspace_that_placed_it_first(tmp_pa
 
     adapter.create = created_while_another_workspace_commits
     try:
-        with h.as_(alice), use_call_context(
-            replace(current_call_context(), container=ws2)
-        ), pytest.raises(PermissionDeniedError):
+        with (
+            h.as_(alice),
+            use_call_context(replace(current_call_context(), container=ws2)),
+            pytest.raises(PermissionDeniedError),
+        ):
             owner.create(_spec("reports", "mine"))
     finally:
         adapter.create = create

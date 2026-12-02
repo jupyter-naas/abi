@@ -1208,3 +1208,99 @@ def test_postgres_catalog_clean_up_waits_out_the_grace(tmp_path, monkeypatch):
         assert adapter.clean_up()["files_deleted"] == scheduled
         assert _files(adapter, data_path)["scheduled"] == 0
         assert adapter.query("SELECT count(*) AS n FROM events").rows == [{"n": 103}]
+
+
+def _sized_adapter(tmp_path, inlining: int) -> DatasetSecondaryAdapterDuckLake:
+    adapter = DatasetSecondaryAdapterDuckLake(
+        catalog=f"sqlite:{tmp_path / 'datasets.sqlite'}",
+        data_path=str(tmp_path / "datasets"),
+        data_inlining_row_limit=inlining,
+    )
+    adapter.create(
+        DatasetSpec(
+            name="events",
+            namespace="acme",
+            columns=(
+                ColumnSpec(name="id", type="bigint"),
+                ColumnSpec(name="label", type="string"),
+            ),
+            primary_key=("id",),
+        )
+    )
+    return adapter
+
+
+def _size(adapter: DatasetSecondaryAdapterDuckLake) -> int:
+    (stats,) = adapter.stats(namespace="acme")
+    return stats.size_bytes
+
+
+def test_size_counts_live_data_and_delete_files(tmp_path):
+    adapter = _sized_adapter(tmp_path, inlining=0)
+    assert _size(adapter) == 0
+
+    adapter.write(
+        "events", [{"id": i, "label": "a" * 20} for i in range(200)], namespace="acme"
+    )
+    one_file = _size(adapter)
+    adapter.write(
+        "events", [{"id": i, "label": "b"} for i in range(200, 400)], namespace="acme"
+    )
+    two_files = _size(adapter)
+    # An upsert deletes rows of a file: a delete file joins the data files.
+    adapter.write("events", [{"id": 1, "label": "c"}], namespace="acme", mode="upsert")
+    with_deletes = _size(adapter)
+    metadata = f'"__ducklake_metadata_{CATALOG_ALIAS}"'
+    live = adapter._read(
+        lambda con: con.execute(
+            f"SELECT (SELECT sum(file_size_bytes) FROM {metadata}.ducklake_data_file "  # nosec B608
+            "WHERE end_snapshot IS NULL) + (SELECT sum(file_size_bytes) "
+            f"FROM {metadata}.ducklake_delete_file WHERE end_snapshot IS NULL)"
+        ).fetchone()[0]
+    )
+
+    assert 0 < one_file < two_files < with_deletes == live
+
+    # Replacing ends every data file. DuckLake leaves the delete file on one of
+    # them open: it is no longer live storage either.
+    adapter.write("events", [], namespace="acme", mode="replace")
+    open_deletes = adapter._read(
+        lambda con: con.execute(
+            f"SELECT count(*) FROM {metadata}.ducklake_delete_file "  # nosec B608
+            "WHERE end_snapshot IS NULL"
+        ).fetchone()[0]
+    )
+    assert open_deletes == 1
+    assert _size(adapter) == 0
+
+
+def test_size_leaves_out_rows_inlined_in_the_catalog(tmp_path):
+    adapter = _sized_adapter(tmp_path, inlining=1000)
+    adapter.write("events", [{"id": 1, "label": "a"}], namespace="acme")
+
+    assert adapter.inlined_row_count("events", namespace="acme") == 1
+    assert _size(adapter) == 0
+    adapter.flush("events", namespace="acme")
+    assert _size(adapter) > 0
+
+
+def test_a_recreated_table_starts_a_new_history(tmp_path):
+    adapter = _sized_adapter(tmp_path, inlining=0)
+    adapter.write("events", [{"id": 1, "label": "a"}], namespace="acme")
+    adapter.drop("events", namespace="acme")
+    adapter.create(
+        DatasetSpec(
+            name="events",
+            namespace="acme",
+            columns=(ColumnSpec(name="id", type="bigint"),),
+        )
+    )
+
+    history = adapter.history("events", namespace="acme")
+
+    assert [item.snapshot_id for item in history] == [
+        adapter.list_snapshots()[-1].snapshot_id
+    ]
+    (stats,) = adapter.stats(namespace="acme")
+    assert stats.updated_at == history[-1].created_at
+    assert stats.size_bytes == 0

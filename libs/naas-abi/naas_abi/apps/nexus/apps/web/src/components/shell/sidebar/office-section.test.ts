@@ -2,7 +2,6 @@ import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { startNewWorkbook } from '@/lib/create-sheets-project';
 import { DOCUMENTS_SECTION } from './documents-section';
 import { officeDetailEmptyCopy } from './office-section';
 import { SHEETS_SECTION } from './sheets-section';
@@ -68,15 +67,12 @@ describe.each([
   });
 });
 
-describe('New item', () => {
-  it('opens Documents and Slides through the shared create overlay', () => {
-    expect(DOCUMENTS_SECTION.create).toEqual({ overlay: 'document' });
-    expect(SLIDES_SECTION.create).toEqual({ overlay: 'deck' });
-  });
-
-  it('wires New workbook through startNewWorkbook', () => {
-    expect(SHEETS_SECTION.newItem.label).toBe('New workbook');
-    expect('start' in SHEETS_SECTION.create && SHEETS_SECTION.create.start).toBe(startNewWorkbook);
+describe('the panel', () => {
+  it('has no New: the page\'s New opens the template chooser', () => {
+    for (const config of [DOCUMENTS_SECTION, SLIDES_SECTION, SHEETS_SECTION]) {
+      expect('newItem' in config).toBe(false);
+      expect('create' in config).toBe(false);
+    }
   });
 
   it('keeps list recovery on Documents only', () => {

@@ -52,6 +52,18 @@ export function href(basePath: string, query: string): string {
   return query ? `${basePath}?${query}` : basePath;
 }
 
+/** The dashboard (Overview, no job nor run open), the sidebar's pickers kept. */
+export function dashboardHref(basePath: string, search: string): string {
+  return href(basePath, withFacets(search, facetsOf(search), null, 'overview'));
+}
+
+/** On Orchestrations (`basePath`) but not on its dashboard: another tab, a job or a run open. */
+export function awayFromDashboard(pathname: string | null, search: string, basePath: string): boolean {
+  if (!pathname || pathname.split('?')[0] !== basePath) return false;
+  const location = decodeJobsLocation(new URLSearchParams(search), DEFAULT_VIEW);
+  return location.view !== DEFAULT_VIEW || location.job !== null || location.run !== null;
+}
+
 /** The jobs the pickers and the search keep, A–Z. */
 export function shownJobs(jobs: JobView[], facets: JobFacets, query: string): JobView[] {
   return [...filterJobs(jobs, query, facets)].sort(

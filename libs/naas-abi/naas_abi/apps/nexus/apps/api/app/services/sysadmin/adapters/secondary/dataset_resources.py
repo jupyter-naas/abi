@@ -7,7 +7,7 @@ schema and row count as ``#`` comment lines, then the first rows as CSV; a
 download exports every row as CSV.
 
 Writing CSV (header row first; leading ``#`` lines are skipped, so an edited
-preview can be saved back):
+preview can be saved back; parsing and conversion are ``datasets/csv_tables.py``):
 - to an existing table, replaces all its rows (``mode="replace"``). Header
   columns must exist in the table; cells are converted to the column types and
   an empty cell is NULL.
@@ -31,10 +31,17 @@ import io
 import json
 import re
 from dataclasses import replace
-from datetime import date, datetime
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from typing import Any
 
+from naas_abi.apps.nexus.apps.api.app.services.datasets.csv_tables import (
+    CsvError,
+    create_from_csv,
+    parse_csv,
+    typed_rows,
+)
+from naas_abi.apps.nexus.apps.api.app.services.datasets.row_counts import count_rows
 from naas_abi.apps.nexus.apps.api.app.services.sysadmin.resources import (
     Action,
     InvalidResource,
@@ -50,11 +57,9 @@ from naas_abi.apps.nexus.apps.api.app.services.sysadmin.resources import (
 from naas_abi_core import logger
 from naas_abi_core.services.dataset.DatasetPort import (
     IDENTIFIER_PATTERN,
-    ColumnSpec,
     DatasetInfo,
     DatasetNotFoundError,
     DatasetSchemaError,
-    DatasetSpec,
 )
 
 SERVICE = "dataset"
@@ -64,8 +69,6 @@ SUMMARY_NAMES = 6
 SUMMARY_COLUMNS = 8
 WRITE_FORMAT = "CSV with a header row. Writing to an existing table replaces every row."
 IDENTIFIER = re.compile(IDENTIFIER_PATTERN)
-TRUE = {"true", "t", "yes", "y", "1"}
-FALSE = {"false", "f", "no", "n", "0"}
 
 
 def _quote(identifier: str) -> str:
@@ -121,56 +124,6 @@ def _to_csv(columns: list[str], rows: list[dict[str, Any]]) -> str:
     return out.getvalue()
 
 
-def _parse_csv(content: bytes) -> tuple[list[str], list[list[str]]]:
-    try:
-        text = content.decode("utf-8-sig")
-    except UnicodeDecodeError as exc:
-        raise InvalidResource(SERVICE, "CSV must be UTF-8 text") from exc
-    lines = text.splitlines(keepends=True)
-    while lines and lines[0].startswith("#"):
-        lines.pop(0)
-    try:
-        records = list(csv.reader(io.StringIO("".join(lines))))
-    except csv.Error as exc:
-        raise InvalidResource(SERVICE, f"invalid CSV: {exc}") from exc
-    if not records or not any(h.strip() for h in records[0]):
-        raise InvalidResource(SERVICE, "CSV needs a header row")
-    header = [h.strip() for h in records[0]]
-    if len(set(header)) != len(header):
-        raise InvalidResource(SERVICE, "duplicate CSV columns")
-    body = [r for r in records[1:] if r]
-    for number, record in enumerate(body, start=2):
-        if len(record) != len(header):
-            raise InvalidResource(
-                SERVICE, f"line {number} has {len(record)} cells for {len(header)} columns"
-            )
-    return header, body
-
-
-def _convert(cell: str, column: ColumnSpec, line: int) -> Any:
-    if cell == "":
-        return None
-    try:
-        if column.type in ("integer", "bigint"):
-            return int(cell)
-        if column.type == "double":
-            return float(cell)
-        if column.type == "boolean":
-            lowered = cell.strip().lower()
-            if lowered in TRUE:
-                return True
-            if lowered in FALSE:
-                return False
-            raise ValueError(cell)
-        if column.type == "json":
-            json.loads(cell)  # the adapter parses it again; fail here with the line
-    except ValueError as exc:
-        raise InvalidResource(
-            SERVICE, f"line {line}: {cell!r} is not a valid {column.type} for {column.name!r}"
-        ) from exc
-    return cell
-
-
 class DatasetResources:
     service = SERVICE
     capabilities = ResourceCapabilities(
@@ -204,7 +157,11 @@ class DatasetResources:
         return int(result.rows[0]["n"]) if result.rows else 0
 
     @staticmethod
-    def _table_entry(info: DatasetInfo, attributes: dict[str, str] | None = None) -> ResourceEntry:
+    def _table_entry(
+        info: DatasetInfo,
+        attributes: dict[str, str] | None = None,
+        stats: Any = None,
+    ) -> ResourceEntry:
         facts = {"columns": str(len(info.columns))}
         if info.primary_key:
             facts["primary_key"] = ", ".join(info.primary_key)
@@ -213,30 +170,29 @@ class DatasetResources:
                 _partition(p.column, p.transform) for p in info.partitions
             )
         facts["summary"] = _names([c.name for c in info.columns], SUMMARY_COLUMNS)
+        updated = getattr(stats, "updated_at", None)
         return ResourceEntry(
             f"{info.namespace}/{info.name}",
             info.name,
             "item",
             TABLE_ACTIONS,
+            size=getattr(stats, "size_bytes", None),
+            modified=updated.astimezone(UTC).isoformat() if updated else None,
             attributes={**facts, **(attributes or {})},
         )
 
+    def _page_stats(self, namespace: str) -> dict[str, Any]:
+        """Each table's last change and size (``DatasetStats``) by name, best effort:
+        a backend without stats or a failure gives none and the listing answers."""
+        try:
+            return {s.name: s for s in self._datasets.stats(namespace=namespace)}
+        except Exception as exc:  # noqa: BLE001 - optional figures, never fail the list
+            logger.debug(f"datasets: no stats for {namespace} ({type(exc).__name__})")
+            return {}
+
     def _page_counts(self, namespace: str, infos: list[DatasetInfo]) -> dict[str, int] | None:
         """Rows per table of one page in a single query, or None when it fails."""
-        if not infos:
-            return {}
-        sql = " UNION ALL ".join(
-            "SELECT '{}' AS t, COUNT(*) AS n FROM {}".format(  # nosec B608 - identifiers
-                i.name.replace("'", "''"), _quote(i.name)
-            )
-            for i in infos
-        )
-        try:
-            result = self._datasets.query(sql, namespace=namespace)
-        except Exception as exc:  # noqa: BLE001 - counts are a nicety; the list still works
-            logger.debug(f"sysadmin dataset: no row counts ({type(exc).__name__})")
-            return None
-        return {str(row["t"]): int(row["n"]) for row in result.rows}
+        return count_rows(self._datasets, namespace, [i.name for i in infos])
 
     def _stat(self, resource_id: str) -> ResourceEntry:
         if resource_id == "":
@@ -279,9 +235,12 @@ class DatasetResources:
         page = paginate(parent, stubs, cursor, limit)
         shown = [by_name[e.name] for e in page.entries]
         counts = self._page_counts(parent, shown)
+        stats = self._page_stats(parent)
         tables_shown = tuple(
             self._table_entry(
-                i, {"rows": str(counts.get(i.name, 0))} if counts is not None else None
+                i,
+                {"rows": str(counts.get(i.name, 0))} if counts is not None else None,
+                stats.get(i.name),
             )
             for i in shown
         )
@@ -340,47 +299,20 @@ class DatasetResources:
                 SERVICE, f"a table id is namespace/name with identifiers: {resource_id!r}"
             )
         namespace, name = parts
-        header, body = _parse_csv(content)
         try:
-            info: DatasetInfo | None = self._datasets.describe(name, namespace=namespace)
-        except DatasetNotFoundError:
-            info = None
-        try:
+            header, body = parse_csv(content)
+            try:
+                info: DatasetInfo | None = self._datasets.describe(name, namespace=namespace)
+            except DatasetNotFoundError:
+                info = None
             if info is None:
-                self._create(namespace, name, header, body)
+                create_from_csv(self._datasets, namespace, name, header, body)
             else:
-                columns = {c.name: c for c in info.columns}
-                unknown = [h for h in header if h not in columns]
-                if unknown:
-                    raise InvalidResource(SERVICE, f"unknown columns: {', '.join(unknown)}")
-                rows = [
-                    {
-                        h: _convert(cell, columns[h], line)
-                        for h, cell in zip(header, record, strict=True)
-                    }
-                    for line, record in enumerate(body, start=2)
-                ]
+                rows = typed_rows(info, header, body)
                 self._datasets.write(name, rows, namespace=namespace, mode="replace")
-        except (DatasetSchemaError, ValueError) as exc:  # pydantic errors are ValueErrors
+        except (CsvError, DatasetSchemaError, ValueError) as exc:  # pydantic errors are ValueErrors
             raise InvalidResource(SERVICE, str(exc)) from exc
         return self._stat(resource_id)
-
-    def _create(self, namespace: str, name: str, header: list[str], body: list[list[str]]) -> None:
-        spec = DatasetSpec(
-            name=name,
-            namespace=namespace,
-            columns=tuple(ColumnSpec(name=h, type="string") for h in header),
-        )
-        self._datasets.create(spec)
-        rows = [dict(zip(header, (c or None for c in record), strict=True)) for record in body]
-        if not rows:
-            return
-        try:
-            self._datasets.write(name, rows, namespace=namespace, mode="append")
-        except Exception:
-            # No half-made table: the create and its first rows succeed together.
-            self._datasets.drop(name, namespace=namespace)
-            raise
 
     def _delete(self, resource_id: str) -> None:
         info = self._describe(resource_id)

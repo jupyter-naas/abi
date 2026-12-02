@@ -14,7 +14,7 @@ import { countFacets } from '@/app/settings/lib/page-helpers';
 import { isBlank, type ColumnFilterState } from '@/lib/graph-query/filters';
 import type { FacetBucket } from '@/lib/graph-query/types';
 import { rowMatchesColumnFilter } from './users-table-filter';
-import { usePagedRows, type PagedRows } from './table-pager';
+import { usePagedRows, type PagedRows, type PageSize } from './table-pager';
 import '@/app/organizations/[orgId]/settings/users/users.css';
 
 export type SortDir = 'asc' | 'desc';
@@ -60,6 +60,7 @@ export function useSettingsTable<T, C extends string>({
   initialSortDir = 'asc',
   initialSearch = '',
   initialFilters = {},
+  initialPageSize,
 }: {
   rows: readonly T[];
   columns: SettingsColumn<C>[];
@@ -75,6 +76,8 @@ export function useSettingsTable<T, C extends string>({
   /** The search and the filters the table opens with (read once). */
   initialSearch?: string;
   initialFilters?: Partial<Record<C, ColumnFilterState>>;
+  /** The rows a page opens with (20 by default). */
+  initialPageSize?: PageSize;
 }): SettingsTable<T, C> {
   const [search, setSearch] = useState(initialSearch);
   const [filters, setFilters] = useState<Partial<Record<C, ColumnFilterState>>>(initialFilters);
@@ -103,7 +106,7 @@ export function useSettingsTable<T, C extends string>({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [rows, columns, search, filters, sortKey, sortDir]);
 
-  const paged = usePagedRows(shown, JSON.stringify([search, filters, sortKey, sortDir]));
+  const paged = usePagedRows(shown, JSON.stringify([search, filters, sortKey, sortDir]), initialPageSize);
   const loadFacets = useCallback(
     async (columnId: string, query: string): Promise<FacetBucket[]> => {
       const needle = query.trim().toLowerCase();

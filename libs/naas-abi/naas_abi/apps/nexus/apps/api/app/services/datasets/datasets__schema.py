@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from datetime import datetime
 from typing import Any
 
 from naas_abi_core.services.dataset.DatasetPort import IDENTIFIER_PATTERN
@@ -12,6 +13,17 @@ class DatasetsDomainError(Exception):
 
 class DatasetQueryError(DatasetsDomainError):
     pass
+
+
+class DatasetCsvError(DatasetsDomainError):
+    """A CSV the table can't take: the message says why (a line, a column)."""
+
+
+class DatasetCsvTooLargeError(DatasetsDomainError):
+    def __init__(self, size: int, limit: int) -> None:
+        self.size = size
+        self.limit = limit
+        super().__init__(f"The CSV is {size} bytes; the limit is {limit} bytes")
 
 
 class DatasetQueryTimeoutError(DatasetsDomainError):
@@ -56,6 +68,15 @@ class DatasetInfoData:
     primary_key: tuple[str, ...]
     snapshot_id: int
     location: str
+    # Best effort (``DatasetsService.list``): None when the backend can't tell.
+    updated_at: datetime | None = None
+    size_bytes: int | None = None
+
+
+@dataclass(frozen=True)
+class DatasetSnapshotData:
+    snapshot_id: int
+    created_at: datetime
 
 
 @dataclass

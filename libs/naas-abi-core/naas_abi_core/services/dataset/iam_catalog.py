@@ -49,6 +49,8 @@ CATALOG = ActionCatalog(
             "ListSnapshots", "list", (CATALOG_TYPE,), _subject("list_snapshots")
         ),
         service_action("Describe", "read", (DATASET,), _subject("describe")),
+        service_action("History", "read", (DATASET,), _subject("history")),
+        service_action("Stats", "list", (DATASET,), _subject("stats")),
         service_action(
             "NamespaceVersion", "read", (NAMESPACE,), _subject("namespace_version")
         ),
