@@ -1,3 +1,4 @@
+import json
 import sqlite3
 from concurrent.futures import ThreadPoolExecutor
 from threading import Event, Thread
@@ -14,8 +15,10 @@ from naas_abi_core.services.document.DocumentPort import (
     UniqueViolation,
 )
 from naas_abi_core.services.document.tests.document__secondary_adapter__generic_test import (
+    CARDS,
     DocumentSecondaryAdapterContract,
     SQLPartitionIdentity,
+    board_reads,
 )
 
 
@@ -625,5 +628,134 @@ def test_a_later_ensure_collection_analyzes_new_indexes_and_the_table_wide_ones(
             f"USING INDEX {_equality_index(adapter)}" in plan
             for plan in _plans(adapter)
         ), _plans(adapter)
+    finally:
+        adapter.close()
+
+
+def _load_cards(adapter: DocumentSecondaryAdapterSQLite, partitioned: bool) -> None:
+    """20,000 cards: 20 projects of 1,000, two stages, so a column holds 500."""
+    import json
+
+    now = "2026-01-01T00:00:00+00:00"
+    with adapter.transaction(write=True) as connection:
+        connection.executemany(
+            "INSERT INTO abi_documents (namespace, collection, id, data, created_at, updated_at, version, partition) VALUES ('module', 'cards', ?, ?, ?, ?, 1, ?)",
+            [
+                (
+                    f"c{index:05}",
+                    json.dumps(
+                        {
+                            "project": f"p{index // 1000}",
+                            "stage": f"s{index % 2}",
+                            "rank": f"r{index * 7919 % 20000:05}",
+                            "body": "x" * 200,
+                        }
+                    ),
+                    now,
+                    now,
+                    f"p{index // 1000}" if partitioned else "",
+                )
+                for index in range(20000)
+            ],
+        )
+
+
+@pytest.mark.parametrize("partitioned", [False, True])
+def test_a_covered_column_read_and_count_use_the_compound_index(tmp_path, partitioned):
+    """The column read of a board, asc and desc, its next page and its count:
+    the compound index serves the equality and the order (no temporary
+    B-tree), though the project and stage each have an index too."""
+    spec = CARDS.model_copy(
+        update={"partition_key": "project" if partitioned else None}
+    )
+    adapter = DocumentSecondaryAdapterSQLite(str(tmp_path / "documents.sqlite"))
+    try:
+        adapter.ensure_collection("module", spec)
+        _load_cards(adapter, partitioned)
+        adapter.analyze()
+        assert adapter.wait_for_analyze(60)
+        name = adapter.index_statements("module", spec)[-1][0]
+        reads = board_reads(adapter, spec)
+        with adapter.transaction() as connection:
+            for query, params in reads:
+                plan = " | ".join(
+                    row[3]
+                    for row in connection.execute(
+                        f"EXPLAIN QUERY PLAN {query}", params
+                    ).fetchall()
+                )
+                assert f"USING INDEX {name} (" in plan, plan
+                assert "TEMP B-TREE" not in plan, plan
+                if partitioned:
+                    assert "(partition=? AND <expr>=?)" in plan, plan
+        assert adapter.count("module", "cards", [("project", "eq", "p3")]) == 1000
+    finally:
+        adapter.close()
+
+
+def test_a_store_made_before_compound_indexes_boots_and_adds_only_its_new_index(
+    tmp_path,
+):
+    """A store with field, unique and unique-group indexes (their SQL is
+    pinned in document_sql_test) boots with the same catalog, documents and
+    indexes (same SQL and rootpage). Declaring a compound index then adds
+    that index alone."""
+    from naas_abi_core.services.document.DocumentPort import IndexSpec
+
+    path = str(tmp_path / "documents.sqlite")
+    tasks = CollectionSpec(
+        name="tasks",
+        partition_key="project",
+        fields=(
+            FieldSpec(name="project", type="string"),
+            FieldSpec(name="stage", type="string", indexed=True),
+            FieldSpec(name="rank", type="string"),
+        ),
+        unique_together=(("stage", "rank"),),
+    )
+
+    def state():
+        with sqlite3.connect(path) as reader:
+            return (
+                reader.execute(
+                    "SELECT name, sql, rootpage FROM sqlite_master WHERE name GLOB 'abi_doc_*' ORDER BY name"
+                ).fetchall(),
+                reader.execute(
+                    "SELECT * FROM abi_document_collections ORDER BY name"
+                ).fetchall(),
+                reader.execute(
+                    "SELECT namespace, collection, id, data, created_at, updated_at, version, partition FROM abi_documents ORDER BY id"
+                ).fetchall(),
+            )
+
+    first = DocumentSecondaryAdapterSQLite(path)
+    for spec in (PEOPLE, tasks):
+        first.ensure_collection("module", spec)
+    first.put("module", "people", "p1", {"email": "a@example.com", "age": 7}, None)
+    first.put("module", "tasks", "t1", {"project": "a", "stage": "s", "rank": "r"}, 0)
+    first.close()
+    before = state()
+    assert [json.loads(row[2]).get("indexes") for row in before[1]] == [None, None]
+
+    adapter = DocumentSecondaryAdapterSQLite(path)
+    try:
+        for spec in (PEOPLE, tasks):
+            adapter.ensure_collection("module", spec)
+        assert state() == before
+        column = IndexSpec(equal=("project", "stage"), sort="rank")
+        adapter.ensure_collection(
+            "module", CollectionSpec(name="tasks", indexes=(column,))
+        )
+        after = state()
+        added = set(after[0]) - set(before[0])
+        assert set(before[0]) <= set(after[0])  # same SQL and rootpage
+        assert [row[0] for row in added] == [
+            adapter.index_name("module", "tasks", column.fields, "sorted")
+        ]
+        assert after[1][0] == before[1][0]  # people
+        assert json.loads(after[1][1][2])["indexes"] == [
+            {"equal": ["project", "stage"], "sort": "rank"}
+        ]
+        assert after[2] == before[2]
     finally:
         adapter.close()

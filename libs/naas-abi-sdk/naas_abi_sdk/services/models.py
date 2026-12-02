@@ -327,6 +327,14 @@ class FieldSpec:
 
 
 @dataclass
+class IndexSpec:
+    # A compound index: 1 to 6 equality fields, then one sort field. It serves
+    # a find with an eq on each equality field, ordered by the sort field.
+    equal: tuple[str, ...]
+    sort: str
+
+
+@dataclass
 class CollectionSpec:
     name: str
     fields: tuple[FieldSpec, ...] = ()
@@ -334,6 +342,8 @@ class CollectionSpec:
     # The data field holding each document's partition: set when the
     # collection is created, never changed. Unique constraints apply per partition.
     partition_key: str | None = None
+    # Compound indexes: declarations add up, none is removed.
+    indexes: tuple[IndexSpec, ...] = ()
 
 
 @dataclass(frozen=True)

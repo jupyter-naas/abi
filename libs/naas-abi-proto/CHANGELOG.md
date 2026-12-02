@@ -7,6 +7,9 @@
   reply). `WebSocketFrame`, `FramePull` and `FrameBatch` move its frames as pulled
   batches in the two directions. New messages only: no field number changes, and
   `contract_major` stays 1.
+- **document**: `IndexSpec` (`equal`, `sort`) and `CollectionSpec.indexes` (field 5)
+  declare compound indexes: equality fields, then one sort field. A new message and
+  a new repeated field only: no field number changes, and `contract_major` stays 1.
 
 <!-- version list -->
 

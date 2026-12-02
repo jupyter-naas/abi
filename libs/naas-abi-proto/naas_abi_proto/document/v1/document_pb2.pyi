@@ -66,17 +66,27 @@ class UniqueGroup(_message.Message):
     fields: _containers.RepeatedScalarFieldContainer[str]
     def __init__(self, fields: _Optional[_Iterable[str]] = ...) -> None: ...
 
+class IndexSpec(_message.Message):
+    __slots__ = ("equal", "sort")
+    EQUAL_FIELD_NUMBER: _ClassVar[int]
+    SORT_FIELD_NUMBER: _ClassVar[int]
+    equal: _containers.RepeatedScalarFieldContainer[str]
+    sort: str
+    def __init__(self, equal: _Optional[_Iterable[str]] = ..., sort: _Optional[str] = ...) -> None: ...
+
 class CollectionSpec(_message.Message):
-    __slots__ = ("name", "fields", "unique_together", "partition_key")
+    __slots__ = ("name", "fields", "unique_together", "partition_key", "indexes")
     NAME_FIELD_NUMBER: _ClassVar[int]
     FIELDS_FIELD_NUMBER: _ClassVar[int]
     UNIQUE_TOGETHER_FIELD_NUMBER: _ClassVar[int]
     PARTITION_KEY_FIELD_NUMBER: _ClassVar[int]
+    INDEXES_FIELD_NUMBER: _ClassVar[int]
     name: str
     fields: _containers.RepeatedCompositeFieldContainer[FieldSpec]
     unique_together: _containers.RepeatedCompositeFieldContainer[UniqueGroup]
     partition_key: str
-    def __init__(self, name: _Optional[str] = ..., fields: _Optional[_Iterable[_Union[FieldSpec, _Mapping]]] = ..., unique_together: _Optional[_Iterable[_Union[UniqueGroup, _Mapping]]] = ..., partition_key: _Optional[str] = ...) -> None: ...
+    indexes: _containers.RepeatedCompositeFieldContainer[IndexSpec]
+    def __init__(self, name: _Optional[str] = ..., fields: _Optional[_Iterable[_Union[FieldSpec, _Mapping]]] = ..., unique_together: _Optional[_Iterable[_Union[UniqueGroup, _Mapping]]] = ..., partition_key: _Optional[str] = ..., indexes: _Optional[_Iterable[_Union[IndexSpec, _Mapping]]] = ...) -> None: ...
 
 class Document(_message.Message):
     __slots__ = ("id", "data", "created_at", "updated_at", "version")

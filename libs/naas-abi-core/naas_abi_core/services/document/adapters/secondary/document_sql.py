@@ -32,6 +32,7 @@ from naas_abi_core.services.document.DocumentPort import (
     DocumentNotFound,
     Event,
     FieldSpec,
+    IndexSpec,
     OrderBy,
     OutboxEvent,
     Page,
@@ -44,6 +45,7 @@ from naas_abi_core.services.document.DocumentPort import (
     spec_json,
     validate_batch,
     validate_data,
+    validate_indexes,
     validate_max_bytes,
     validate_name,
     validate_query,
@@ -54,6 +56,9 @@ from naas_abi_core.services.document.DocumentPort import (
 # A document's estimated size is its stored JSON plus this, for its id,
 # timestamps and version on the wire.
 DOCUMENT_OVERHEAD = 64
+# PostgreSQL keeps this many characters of a sort text in a B-tree key, so an
+# entry stays bounded for long values. Queries still compare the full value.
+PG_TEXT_KEY_CHARS = 256
 
 
 class SortParts(NamedTuple):
@@ -190,13 +195,68 @@ class DocumentSQL(ABC):
             clauses.append(f"data @> CAST({self.p} AS JSONB)")
         return "(" + " OR ".join(clauses) + ")"
 
+    @staticmethod
+    def covering_index(
+        spec: CollectionSpec, where: Sequence[Predicate], order_by: OrderBy
+    ) -> IndexSpec | None:
+        """The compound index that covers a query, else None.
+
+        An index covers a query that has an ``eq`` with a non-null scalar
+        value on each of its equality fields (a string on the partition key)
+        and, when the query is ordered, is ordered by its sort field. Other
+        predicates stay filters. Of several, the one with the most equality
+        fields wins, then the first declared."""
+        equal = {
+            field
+            for field, operator, value in where
+            if operator == "eq"
+            and value is not None
+            and not isinstance(value, (list, dict))
+            and (field != spec.partition_key or isinstance(value, str))
+        }
+        chosen = None
+        for index in spec.indexes:
+            if (
+                set(index.equal) <= equal
+                and (order_by is None or order_by[0] == index.sort)
+                and (chosen is None or len(index.equal) > len(chosen.equal))
+            ):
+                chosen = index
+        return chosen
+
+    def covered_equal(self, field: str, value: Value, params: list[Any]) -> str:
+        """An ``eq`` with a non-null scalar value on an equality field of the
+        covering index, in the form of the index keys (see equality_keys).
+
+        On PostgreSQL it compares the equality digest of the field with that
+        of the value (the trust the unique index puts in SHA-256). For scalars
+        that is JSON equality, and a missing or null field has the rank of
+        null. Without COALESCE and the GIN hint, the B-tree serves it."""
+        expression = self.field(field)
+        if not self.pg:
+            return self.equal(expression, value, params)
+        value_rank, value_numeric, value_text = value_sort_parts(value)
+        params.extend([value_rank, str(value_numeric), value_text])
+        stored = self.equality_digest(*self.sort_parts(field))
+        given = self.equality_digest(
+            f"CAST({self.p} AS INTEGER)",
+            f"CAST({self.p} AS NUMERIC)",
+            f"CAST({self.p} AS TEXT)",
+        )
+        return f"{stored} = {given}"
+
     def predicates(
         self,
         where: Sequence[Predicate],
         params: list[Any],
         spec: CollectionSpec | None = None,
+        index: IndexSpec | None = None,
     ) -> str:
         """Compile predicates and append their bound values to `params`.
+
+        ``index`` is the covering compound index (covering_index): an ``eq``
+        on one of its equality fields takes the form of its keys. Without it,
+        the SQL is the same as before compound indexes.
 
         Each clause below must append to `params` in the same left-to-right
         order its own placeholders appear in the SQL it returns, since the
@@ -207,6 +267,7 @@ class DocumentSQL(ABC):
         """
         clauses = []
         partition_key = spec.partition_key if spec is not None else None
+        covered = set(index.equal) if index is not None else set()
         for field, operator, value in where:
             expression = self.field(field)
             if field == partition_key and operator == "eq" and isinstance(value, str):
@@ -214,6 +275,13 @@ class DocumentSQL(ABC):
                 # the column (and its index) reads only that partition.
                 params.append(value)
                 clause = f"partition = {self.p}"
+            elif (
+                field in covered
+                and operator == "eq"
+                and value is not None
+                and not isinstance(value, (list, dict))
+            ):
+                clause = self.covered_equal(field, value, params)
             elif operator == "exists":
                 clause = f"{expression} IS {'NOT ' if value else ''}NULL"
             elif operator in ("eq", "ne"):
@@ -306,20 +374,66 @@ class DocumentSQL(ABC):
         groups: dict[frozenset[str], tuple[str, ...]] = {}
         for group in old.unique_together + new.unique_together:
             groups.setdefault(frozenset(group), group)
-        return CollectionSpec(
+        merged = CollectionSpec(
             name=new.name,
             fields=tuple(fields.values()),
             unique_together=tuple(groups.values()),
             partition_key=old.partition_key,
+            # Kept in declaration order; an exact repeat is dropped.
+            indexes=tuple(dict.fromkeys(old.indexes + new.indexes)),
         )
+        validate_indexes(merged)
+        return merged
 
     def index_name(
-        self, namespace: str, collection: str, fields: tuple[str, ...], unique: bool
+        self,
+        namespace: str,
+        collection: str,
+        fields: tuple[str, ...],
+        unique: bool | str,
     ) -> str:
+        """``unique`` is the kind of index: True or False for a field or a
+        unique group, ``"sorted"`` for a compound index, so two kinds on the
+        same fields never share a name."""
         digest = hashlib.sha256(
             dumps([namespace, collection, fields, unique]).encode()
         ).hexdigest()[:40]
         return "abi_doc_" + digest
+
+    def bounded_text(self, text: str) -> str:
+        """The B-tree key of a sort text on PostgreSQL: its first
+        ``PG_TEXT_KEY_CHARS`` characters."""
+        return f"left({text}, {PG_TEXT_KEY_CHARS})"
+
+    def equality_digest(self, rank: str, numeric: str, text: str) -> str:
+        """The PostgreSQL equality key of a scalar: the SHA-256 of its sort
+        parts, ``<rank>:<number>:<text>``, so that equal JSON scalars have
+        equal keys. The type rank keeps a boolean apart from a number and a
+        string apart from a date; ``trim_scale`` writes 1 and 1.0 the same.
+        One fixed-width key: bounded for a value of any length, and no other
+        index has it, so only the compound index serves the query (the
+        planner has no statistics on partial indexes to choose by). The text
+        goes to bytea through its escape form (backslashes doubled): the
+        immutable path, as ``convert_to`` is only stable."""
+        canonical = f"CAST({rank} AS TEXT) || ':' || CAST(trim_scale({numeric}) AS TEXT) || ':' || {text}"
+        return f"sha256(CAST(replace({canonical}, '\\', '\\\\') AS BYTEA))"
+
+    def equality_keys(self, field: str, spec: CollectionSpec) -> list[str]:
+        """The index keys of an equality field of a compound index. The query
+        of a covered ``eq`` compares these same expressions."""
+        if field == spec.partition_key:
+            # An eq on the partition field compiles to the column.
+            return ["partition"]
+        if not self.pg:
+            return [f"document_json_key_v2({self.field(field)})"]
+        return [self.equality_digest(*self.sort_parts(field))]
+
+    def sort_keys(self, field: str) -> list[str]:
+        """The index keys of the sort field of a compound index, then the id."""
+        parts = self.sort_parts(field)
+        if self.pg:
+            parts = parts._replace(text=self.bounded_text(parts.text))
+        return [*parts, f"id COLLATE {self.id_collation}"]
 
     def indexes(self, spec: CollectionSpec) -> list[tuple[tuple[str, ...], bool]]:
         result: list[tuple[tuple[str, ...], bool]] = [
@@ -361,7 +475,7 @@ class DocumentSQL(ABC):
                     if self.pg:
                         # B-tree entries are bounded even for arbitrarily long
                         # strings/bytes. Queries still compare the full value.
-                        parts = parts._replace(text=f"left({parts.text}, 256)")
+                        parts = parts._replace(text=self.bounded_text(parts.text))
                     expressions.extend(parts)
             statements.append(
                 (
@@ -379,6 +493,20 @@ class DocumentSQL(ABC):
                         f"CREATE INDEX IF NOT EXISTS {name}_eq ON {self.documents_table} ({equality}) WHERE {condition}",
                     )
                 )
+        # Compound indexes: the equality keys, then the sort keys and the id.
+        # A collection without them gets no statement here.
+        for index in spec.indexes:
+            name = self.index_name(namespace, spec.name, index.fields, "sorted")
+            expressions = [
+                key for field in index.equal for key in self.equality_keys(field, spec)
+            ]
+            expressions.extend(self.sort_keys(index.sort))
+            statements.append(
+                (
+                    name,
+                    f"CREATE INDEX IF NOT EXISTS {name} ON {self.documents_table} ({', '.join(expressions)}) WHERE {condition}",
+                )
+            )
         return statements
 
     def ensure_index(self, connection: Any, name: str, statement: str) -> None:
@@ -824,9 +952,6 @@ class DocumentSQL(ABC):
     ) -> Page:
         where = validate_query(where, order_by, limit)
         validate_max_bytes(max_bytes)
-        parts = ([] if order_by is None else list(self.sort_parts(order_by[0]))) + [
-            f"id COLLATE {self.id_collation}"
-        ]
         descending = order_by is not None and order_by[1] == "desc"
 
         def query_fingerprint() -> str:
@@ -848,9 +973,10 @@ class DocumentSQL(ABC):
         # Only computed when actually needed: validating an incoming cursor,
         # or stamping a next_cursor when there is a following page.
         fingerprint = query_fingerprint() if cursor is not None else None
-        after = ""
         key: list[Any] = []
         if cursor is not None:
+            # The cursor holds the sort parts of the last item, then its id:
+            # one format, whether a compound index serves the query or not.
             try:
                 token = json.loads(
                     base64.b64decode(cursor, altchars=b"-_", validate=True)
@@ -858,7 +984,7 @@ class DocumentSQL(ABC):
                 if (
                     token["v"] != 1
                     or token["q"] != fingerprint
-                    or len(token["key"]) != len(parts)
+                    or len(token["key"]) != (1 if order_by is None else 4)
                 ):
                     raise ValueError
                 key = token["key"]
@@ -875,24 +1001,20 @@ class DocumentSQL(ABC):
                     raise ValueError
             except (ValueError, TypeError, KeyError, IndexError) as exc:
                 raise ValueError("Invalid cursor for this query") from exc
-            placeholders = [self.p] * len(parts)
-            if order_by is not None:
-                if self.pg:
-                    placeholders[1] = f"CAST({self.p} AS NUMERIC)"
-                key[1] = str(key[1])
-            after = f" AND ({', '.join(parts)}) {'<' if descending else '>'} ({', '.join(placeholders)})"
-        ordering = ", ".join(
-            part + (" DESC" if descending else " ASC") for part in parts
-        )
         items: list[Document] = []
         more = False
         with self.transaction() as connection:
             spec = self.require_collection(connection, namespace, collection)
+            index = self.covering_index(spec, where, order_by)
+            parts, placeholders, values = self.order_keys(order_by, index, key)
+            ordering = ", ".join(
+                part + (" DESC" if descending else " ASC") for part in parts
+            )
             params: list[Any] = [namespace, collection]
-            condition = self.predicates(where, params, spec)
+            condition = self.predicates(where, params, spec, index)
             if cursor is not None:
-                condition += after
-                params.extend(key)
+                condition += f" AND ({', '.join(parts)}) {'<' if descending else '>'} ({', '.join(placeholders)})"
+                params.extend(values)
             params.append(limit + 1)
             if max_bytes is None:
                 rows = connection.execute(
@@ -948,6 +1070,30 @@ class DocumentSQL(ABC):
             fingerprint = query_fingerprint()
         return Page(items, self.next_cursor(fingerprint, order_by, items[-1]))
 
+    def order_keys(
+        self, order_by: OrderBy, index: IndexSpec | None, key: list[Any]
+    ) -> tuple[list[str], list[str], list[Any]]:
+        """The ORDER BY expressions of a find, and the placeholders and values
+        that compare them with a cursor's ``key`` (sort parts, then id).
+
+        On PostgreSQL, a query covered by a compound index also orders by the
+        index's bounded text key, just before the full text: the order is the
+        same (a C-collated prefix orders as the full text, and the full text
+        breaks its ties), and the index gives it."""
+        id_part = f"id COLLATE {self.id_collation}"
+        if order_by is None:
+            return [id_part], [self.p], list(key)
+        rank, numeric, text = self.sort_parts(order_by[0])
+        number = f"CAST({self.p} AS NUMERIC)" if self.pg else self.p
+        values = [key[0], str(key[1]), key[2], key[3]] if key else []
+        if self.pg and index is not None:
+            return (
+                [rank, numeric, self.bounded_text(text), text, id_part],
+                [self.p, number, self.bounded_text(self.p), self.p, self.p],
+                values[:3] + values[2:],
+            )
+        return [rank, numeric, text, id_part], [self.p, number, self.p, self.p], values
+
     @staticmethod
     def next_cursor(fingerprint: str, order_by: OrderBy, last: Document) -> str:
         """The opaque cursor resuming a query right after ``last``."""
@@ -965,7 +1111,9 @@ class DocumentSQL(ABC):
         with self.transaction() as connection:
             spec = self.require_collection(connection, namespace, collection)
             params: list[Any] = [namespace, collection]
-            condition = self.predicates(where, params, spec)
+            condition = self.predicates(
+                where, params, spec, self.covering_index(spec, where, None)
+            )
             return connection.execute(
                 f"SELECT COUNT(*) FROM {self.documents_table} WHERE namespace = {self.p} AND collection = {self.p} AND ({condition})",  # nosec B608
                 params,

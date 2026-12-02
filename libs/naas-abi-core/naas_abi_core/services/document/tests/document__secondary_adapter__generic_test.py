@@ -14,6 +14,7 @@ from naas_abi_core.services.document.DocumentPort import (
     FieldSpec,
     IDocumentAdapter,
     IDocumentOutbox,
+    IndexSpec,
     PartitionMismatch,
     Put,
     UniqueViolation,
@@ -527,7 +528,265 @@ class SQLPartitionIdentity:
         assert held.count("module", "tasks", ()) == 0
 
 
-class DocumentSecondaryAdapterContract(PartitionContract, ABC):
+# --- Compound indexes ------------------------------------------------------
+
+COLUMN = IndexSpec(equal=("project", "stage"), sort="rank")
+LANE = IndexSpec(equal=("lane",), sort="rank")
+# The sort field's type, its values (ties included) and a range on it.
+ODD_STAGE = "s\\1'%\u00e9:"
+SORT_KINDS = {
+    "string": (["a", "b", "b", "c", "a\u00e9", "B\\'%", ""], ("rank", "gte", "b")),
+    "float": ([2, 1.5, 1, 1.0, -3, 1e18, 0.0], ("rank", "lt", 2)),
+    "int": ([5, -2, 5, 0, 7, 2**53, -(2**40)], ("rank", "gt", 0)),
+    "bool": ([True, False, True, False, True, True, False], ("rank", "eq", True)),
+    "datetime": (
+        [
+            datetime(2026, 1, 1, tzinfo=UTC),
+            datetime(2025, 6, 1, 12, tzinfo=timezone(timedelta(hours=2))),
+            datetime(2026, 1, 1, tzinfo=UTC),
+            datetime(2027, 3, 4, 5, 6, 7, 891011, tzinfo=UTC),
+            datetime(2024, 1, 1, tzinfo=UTC),
+            datetime(2026, 1, 1, 0, 0, 1, tzinfo=UTC),
+            datetime(2025, 6, 1, 10, tzinfo=UTC),
+        ],
+        ("rank", "lte", datetime(2026, 1, 1, tzinfo=UTC)),
+    ),
+}
+
+
+def card_spec(name, kind, indexes=(), partition_key=None):
+    return CollectionSpec(
+        name=name,
+        partition_key=partition_key,
+        fields=(
+            FieldSpec(name="project", type="string"),
+            FieldSpec(name="stage", type="string", indexed=True),
+            FieldSpec(name="lane", type="float"),
+            FieldSpec(name="rank", type=kind),
+        ),
+        indexes=indexes,
+    )
+
+
+def card_documents(kind):
+    """Three projects, two stages and documents without a stage (missing or
+    null), ranks with ties, missing and null ranks; lanes 1 and 1.0."""
+    values = SORT_KINDS[kind][0]
+    documents = {}
+    for index in range(60):
+        data = {"project": f"p{index % 3}", "lane": 1 if index % 4 else 1.0}
+        if index % 7 == 0:
+            pass  # no stage
+        elif index % 11 == 0:
+            data["stage"] = None
+        elif index % 17 == 0:
+            data["stage"] = ODD_STAGE  # a backslash, a quote, % and ':'
+        else:
+            data["stage"] = f"s{index % 2}"
+        if index % 9 == 0:
+            pass  # no rank
+        elif index % 13 == 0:
+            data["rank"] = None
+        else:
+            data["rank"] = values[index % len(values)]
+        if index % 5 == 0:
+            data["flag"] = True
+        data["body"] = "x" * (index * 37 % 400)
+        documents[f"c{index:02}"] = data
+    return documents
+
+
+CARDS = CollectionSpec(
+    name="cards",
+    fields=(
+        FieldSpec(name="project", type="string", indexed=True),
+        FieldSpec(name="stage", type="string", indexed=True),
+        FieldSpec(name="rank", type="string"),
+    ),
+    indexes=(COLUMN,),
+)
+
+
+def board_reads(adapter, spec=CARDS):
+    """The SQL and parameters of a board column's reads on a SQL adapter:
+    the first page (asc and desc), the next page by cursor, and the count of
+    the column (project p3, stage s1, 100 cards a page)."""
+    from contextlib import contextmanager
+
+    reads: list[tuple[str, list]] = []
+    transaction = adapter.transaction
+
+    @contextmanager
+    def recording(*, write=False):
+        with transaction(write=write) as connection:
+
+            class Recorder:
+                def execute(self, query, params=()):
+                    if query.startswith(("SELECT id, data", "SELECT COUNT")):
+                        reads.append((query, list(params)))
+                    return connection.execute(query, params)
+
+            yield Recorder()
+
+    column = [("project", "eq", "p3"), ("stage", "eq", "s1")]
+    adapter.transaction = recording
+    try:
+        first = adapter.find("module", spec.name, column, ("rank", "asc"), 100, None)
+        adapter.find("module", spec.name, column, ("rank", "desc"), 100, None)
+        assert first.cursor is not None
+        adapter.find("module", spec.name, column, ("rank", "asc"), 100, first.cursor)
+        adapter.count("module", spec.name, column)
+    finally:
+        del adapter.transaction
+    assert len(reads) == 4
+    return reads
+
+
+class CompoundIndexContract:
+    """Compound indexes: declaration, rules, merge, and the same results,
+    order and pages with and without the index."""
+
+    def test_a_collection_spec_gives_back_its_indexes(self, docs):
+        docs.ensure_collection("module", card_spec("cards", "float", (COLUMN,)))
+        assert docs.collection_spec("module", "cards").indexes == (COLUMN,)
+        docs.ensure_collection("module", card_spec("cards", "float", (LANE, COLUMN)))
+        docs.ensure_collection("module", CollectionSpec(name="cards"))
+        assert docs.collection_spec("module", "cards").indexes == (COLUMN, LANE)
+
+    @pytest.mark.parametrize(
+        "spec",
+        [
+            CollectionSpec(name="cards", indexes=(COLUMN,)),  # undeclared
+            card_spec("cards", "bytes", (COLUMN,)),
+            card_spec("cards", "json", (COLUMN,)),
+            card_spec("cards", "float", (IndexSpec(equal=("lane",), sort="title"),)),
+        ],
+    )
+    def test_an_index_on_fields_without_a_scalar_type_changes_nothing(self, docs, spec):
+        with pytest.raises(ValueError):
+            docs.ensure_collection("module", spec)
+        assert "cards" not in docs.collections("module")
+        docs.ensure_collection("module", card_spec("cards", "float"))
+        docs.put("module", "cards", "c1", {"project": "p", "rank": 1.5}, None)
+        before = docs.collection_spec("module", "cards")
+        # Invalid once merged: the new field is json. Its declaration fails
+        # with the index, and the collection keeps its spec.
+        with pytest.raises(ValueError):
+            docs.ensure_collection(
+                "module",
+                CollectionSpec(
+                    name="cards",
+                    fields=(FieldSpec(name="note", type="json"),),
+                    indexes=(COLUMN, IndexSpec(equal=("note",), sort="rank")),
+                ),
+            )
+        assert docs.collection_spec("module", "cards") == before
+        assert docs.get("module", "cards", "c1").version == 1
+
+    def test_the_partition_key_cannot_be_the_sort_field_of_an_index(self, docs):
+        docs.ensure_collection(
+            "module", card_spec("cards", "string", partition_key="rank")
+        )
+        with pytest.raises(ValueError, match="partition key"):
+            docs.ensure_collection(
+                "module",
+                card_spec(
+                    "cards", "string", (IndexSpec(equal=("lane",), sort="rank"),)
+                ),
+            )
+        assert docs.collection_spec("module", "cards").indexes == ()
+
+    @pytest.mark.parametrize(
+        "kind, partitioned",
+        [(kind, False) for kind in sorted(SORT_KINDS)]
+        + [("string", True), ("float", True)],
+    )
+    def test_the_same_results_order_and_pages_with_and_without_the_index(
+        self, docs, kind, partitioned
+    ):
+        partition_key = "project" if partitioned else None
+        docs.ensure_collection(
+            "module", card_spec("plain", kind, partition_key=partition_key)
+        )
+        docs.ensure_collection(
+            "module",
+            card_spec("indexed", kind, (COLUMN, LANE), partition_key=partition_key),
+        )
+        for id, data in card_documents(kind).items():
+            for collection in ("plain", "indexed"):
+                docs.put("module", collection, id, data, None)
+        range_ = SORT_KINDS[kind][1]
+        column = [("project", "eq", "p1"), ("stage", "eq", "s1")]
+        queries = [
+            column,
+            [("stage", "eq", "s0"), ("project", "eq", "p2")],
+            [*column, range_],
+            [*column, ("flag", "eq", True)],
+            [*column, ("rank", "exists", False)],
+            [("project", "eq", "p1"), ("stage", "eq", 1)],  # another type
+            [("project", "eq", "p1"), ("stage", "eq", "none")],
+            [("project", "eq", "p1"), ("stage", "eq", ODD_STAGE)],
+            [("lane", "eq", 1.0)],  # 1 equals 1.0
+            [("lane", "eq", 1)],
+            [("lane", "eq", True)],  # a boolean is no number
+            [("lane", "eq", "1")],
+            [("project", "eq", "p0"), ("stage", "eq", "s1"), ("lane", "eq", 1)],
+        ]
+        for where in queries:
+            assert docs.count("module", "plain", where) == docs.count(
+                "module", "indexed", where
+            ), where
+            for order_by in (None, ("rank", "asc"), ("rank", "desc")):
+                for limit, max_bytes in ((1000, None), (4, None), (5, 900)):
+                    pages = {}
+                    for collection in ("plain", "indexed"):
+                        pages[collection] = []
+                        cursor = None
+                        while True:
+                            page = docs.find(
+                                "module",
+                                collection,
+                                where,
+                                order_by,
+                                limit,
+                                cursor,
+                                max_bytes=max_bytes,
+                            )
+                            pages[collection].append([d.id for d in page.items])
+                            cursor = page.cursor
+                            if cursor is None:
+                                break
+                    assert pages["plain"] == pages["indexed"], (where, order_by)
+        everything = docs.find(
+            "module", "indexed", column, ("rank", "asc"), 1000, None
+        ).items
+        assert everything and len(everything) == docs.count("module", "indexed", column)
+
+    def test_a_cursor_made_before_the_index_continues_after_it(self, docs):
+        docs.ensure_collection("module", card_spec("cards", "int"))
+        for id, data in card_documents("int").items():
+            docs.put("module", "cards", id, data, None)
+        column = [("project", "eq", "p1"), ("stage", "eq", "s1")]
+        for order_by in (("rank", "asc"), ("rank", "desc")):
+            expected = [
+                d.id
+                for d in docs.find(
+                    "module", "cards", column, order_by, 1000, None
+                ).items
+            ]
+            assert len(expected) > 4
+            first = docs.find("module", "cards", column, order_by, 3, None)
+            docs.ensure_collection("module", card_spec("cards", "int", (COLUMN,)))
+            found = [d.id for d in first.items]
+            cursor = first.cursor
+            while cursor is not None:
+                page = docs.find("module", "cards", column, order_by, 3, cursor)
+                found.extend(d.id for d in page.items)
+                cursor = page.cursor
+            assert found == expected
+
+
+class DocumentSecondaryAdapterContract(PartitionContract, CompoundIndexContract, ABC):
     @pytest.mark.parametrize("sign", [1, -1])
     def test_decimal_numeric_equality_ranges_uniqueness_and_paging(self, docs, sign):
         from naas_abi_core.services.document.DocumentService import DocumentService

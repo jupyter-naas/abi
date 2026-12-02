@@ -16,6 +16,7 @@ from naas_abi_core.services.document.DocumentPort import (
     DocumentStorageError,
     Event,
     FieldSpec,
+    IndexSpec,
     Operator,
     OrderBy,
     PartitionMismatch,
@@ -51,6 +52,7 @@ def encode_spec(spec: CollectionSpec) -> pb.CollectionSpec:
         fields=[pb.FieldSpec(**f.model_dump()) for f in spec.fields],
         unique_together=[pb.UniqueGroup(fields=g) for g in spec.unique_together],
         partition_key=spec.partition_key,
+        indexes=[pb.IndexSpec(equal=i.equal, sort=i.sort) for i in spec.indexes],
     )
 
 
@@ -70,6 +72,9 @@ def decode_spec(spec: pb.CollectionSpec) -> CollectionSpec:
         ),
         unique_together=tuple(tuple(g.fields) for g in spec.unique_together),
         partition_key=spec.partition_key if spec.HasField("partition_key") else None,
+        indexes=tuple(
+            IndexSpec(equal=tuple(i.equal), sort=i.sort) for i in spec.indexes
+        ),
     )
 
 
