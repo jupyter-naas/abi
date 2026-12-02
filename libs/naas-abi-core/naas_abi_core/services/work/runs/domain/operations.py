@@ -50,7 +50,8 @@ OPERATIONS: dict[str, str] = {
     "coordinator.note": "Adds a note, its text, on a task.",
     "coordinator.add-subtask": "Adds a subtask to a task, its text `=== <title>` then its description.",
     "coordinator.move": "Moves a task where its agents may move it.",
-    "coordinator.new": "Makes a task at once in a project of the scope, its text `=== <title>` then its description.",
+    "coordinator.new": "Makes a task at once in a project of the scope, its text `=== <title>` then its description; "
+    "a repeat with the same `--key` gets the same task.",
     "coordinator.retry-landing": "Lands a task again after its landing failed: never a held task.",
     "coordinator.reopen-pr": "Reopens the pull request the work service made for a task, closed without being merged.",
     "coordinator.after": "Links a task to come after others (starts after, or lands after with `--lands`).",

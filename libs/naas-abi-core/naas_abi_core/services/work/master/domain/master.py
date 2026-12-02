@@ -1,0 +1,620 @@
+"""What `master.*` does for the Masters, and the owner's answers to their requests.
+
+Only a live Master's own agent session gets an answer: the owner's Master's, or a coordinator's, and each request records
+which Master asked. A Master waits on its own requests only, and a coordinator's Master ends with `finish`, which hands
+its coordinator its outcome. Reads run at once. Every write is a request: it waits for an admin to approve or deny it in
+the web app, and runs only once approved. The Master's side waits about 90 s for the answer, then hands back the
+request's id to wait again; a request nobody answered expires after 30 min.
+
+One write needs no approval: the Master's instructions to a coordinator (`master.coordinator-send`), since a coordinator
+only ever acts within its own limits. They go in its chat as the Master's.
+
+More than one process may answer: a decision is saved only on the version it was read at (`RequestLog.save`), so a
+request is approved, denied or expires once, and a wait looks at its request again every `poll` seconds."""
+
+import asyncio
+import contextlib
+import json
+import logging
+from collections.abc import Callable
+from dataclasses import replace
+from datetime import UTC, datetime
+from typing import Any
+
+from naas_abi_core.services.work.actor import Actor
+from naas_abi_core.services.work.master.domain.agent import MasterAgent
+from naas_abi_core.services.work.master.domain.fitting import encoded_size, fit_text
+from naas_abi_core.services.work.master.domain.git_policy import (
+    is_read,
+    read_argv,
+    redact,
+    refusal,
+)
+from naas_abi_core.services.work.master.domain.models import (
+    MAX_BODY,
+    MAX_WHY,
+    WAIT,
+    Action,
+    ApiAction,
+    GitAction,
+    GitResult,
+    GitRun,
+    InvalidRequest,
+    MasterError,
+    MasterRequest,
+    MasterSession,
+    NotMaster,
+    Outcome,
+    Place,
+    RequestChanged,
+    RequestNotFound,
+    RequestState,
+)
+from naas_abi_core.services.work.master.domain.routes import check_route
+from naas_abi_core.services.work.master.domain.views import (
+    git_json,
+    place_json,
+    reply_json,
+    request_json,
+)
+from naas_abi_core.services.work.master.ports import (
+    ApiDispatcher,
+    MasterBoard,
+    MasterCoordinators,
+    MasterGit,
+    MasterSessions,
+    RequestLog,
+)
+
+log = logging.getLogger(__name__)
+
+OPS = "tasks, show, api, git, wait, coordinator or finish"
+COORDINATOR_ACTIONS = "list, log or send"
+NO_COORDINATORS = "This work service has no coordinators."
+# About what one answer carries, encoded.
+BUDGET = 400_000
+# What a request keeps of what it did: with its body, a `wait` still fits in one answer.
+OUTPUT = 300_000
+EXPIRE_EVERY = 30.0
+POLL = 2.0
+STOPPED = "The work service stopped while this request ran: check what it did before asking again."
+
+
+def _cut(text: str, budget: int = OUTPUT) -> str:
+    kept, cut = fit_text(text, budget - 100)
+    return kept + "\n… (cut short)" if cut else kept
+
+
+def _fitted_tasks(tasks: list[dict[str, Any]]) -> dict[str, Any]:
+    """As many tasks as fit in one answer, and whether the rest was left out."""
+    kept: list[dict[str, Any]] = []
+    size = 0
+    for task in tasks:
+        size += encoded_size(task) + 2
+        if size > BUDGET:
+            return {"tasks": kept, "truncated": True}
+        kept.append(task)
+    return {"tasks": kept, "truncated": False}
+
+
+def _fitted_log(chat: dict[str, Any]) -> dict[str, Any]:
+    """A coordinator's chat with its newest entries that fit in one answer; `more` when older ones were left out."""
+    kept, size = [], 0
+    for entry in reversed(chat["entries"]):
+        size += encoded_size(entry) + 2
+        if size > BUDGET:
+            break
+        kept.append(entry)
+    kept.reverse()
+    return {
+        **chat,
+        "entries": kept,
+        "more": chat["more"] or len(kept) < len(chat["entries"]),
+    }
+
+
+def _fitted(key: str, value: Any) -> dict[str, Any]:
+    """`value` whole when it fits in one answer, else its JSON cut short."""
+    if encoded_size(value) <= BUDGET:
+        return {key: value, "truncated": False}
+    text = value if isinstance(value, str) else json.dumps(value, indent=2)
+    return {key: _cut(text, BUDGET), "truncated": True}
+
+
+def _redacted(argv: tuple[str, ...], result: GitResult) -> GitResult:
+    """What git printed with the credentials it keeps hidden."""
+    stdout = redact(argv, result.stdout, result.truncated)
+    stderr = redact(argv, result.stderr, result.truncated)
+    hidden = result.redacted or stdout != result.stdout or stderr != result.stderr
+    return replace(result, stdout=stdout, stderr=stderr, redacted=hidden)
+
+
+class Master:
+    def __init__(
+        self,
+        sessions: MasterSessions,
+        requests: RequestLog,
+        api: ApiDispatcher,
+        board: MasterBoard,
+        git: MasterGit,
+        clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+        wait: float = WAIT,
+        coordinators: MasterCoordinators | None = None,
+        agents: MasterAgent | None = None,
+        poll: float = POLL,
+    ) -> None:
+        """`wait` is how long a write waits for an admin's answer before handing back its id. `coordinators`: what
+        `master.coordinator-*` reaches (none: it is refused). `agents`: the Masters' lives, which `finish` ends (none: it
+        is refused). `poll`: how often a wait reads its request again, for an answer another process gave."""
+        self._sessions = sessions
+        self._requests = requests
+        self._api = api
+        self._board = board
+        self._git = git
+        self._clock = clock
+        self._wait = wait
+        self._coordinators = coordinators
+        self._agents = agents
+        self._poll = poll
+        self._answered: dict[int, asyncio.Event] = {}
+        self._closing = False
+        self._listeners: list[Callable[[], None]] = []
+
+    def on_change(self, listener: Callable[[], None]) -> None:
+        """Hears each request asked, answered, expired or finished."""
+        self._listeners.append(listener)
+
+    # The Master's side
+
+    async def handle(
+        self, session_id: str, op: str, args: dict[str, Any]
+    ) -> dict[str, Any]:
+        """`session_id`: the agent session that asks, as the agent session service knows it."""
+        asker = await self._gate(session_id)
+        match op:
+            case "tasks":
+                return _fitted_tasks(
+                    await self._board.tasks(_optional(args, "project"))
+                )
+            case "show":
+                return _fitted(
+                    "task",
+                    await self._board.show(
+                        _number(args, "id", "show takes a task number")
+                    ),
+                )
+            case "api":
+                return await self._api_call(args, asker)
+            case "git":
+                return await self._git_run(args, asker)
+            case "wait":
+                request_id = _number(args, "id", "wait takes a request's id")
+                if not (await self._get(request_id)).asked_by(asker):
+                    raise RequestNotFound(
+                        f"Request {request_id} is another Master's: wait for your own requests."
+                    )
+                return {"request": request_json(await self.wait(request_id))}
+            case "coordinator":
+                return await self._coordinator(args, asker)
+            case "finish":
+                return await self._finish(args, asker)
+        raise InvalidRequest(f"Unknown command {op!r}; use {OPS}.")
+
+    async def _finish(
+        self, args: dict[str, Any], asker: MasterSession
+    ) -> dict[str, Any]:
+        """A coordinator's Master is done: its outcome reaches its coordinator, and its agent session stops."""
+        if self._agents is None:
+            raise InvalidRequest("This work service can't end a Master with finish.")
+        finished = await self._agents.finish(asker.key, args.get("outcome"))
+        log.info("the Master of %s finished", finished.label)
+        return {
+            "finished": {
+                "coordinator": finished.label,
+                "request_id": finished.request_id,
+            }
+        }
+
+    async def _coordinator(
+        self, args: dict[str, Any], asker: MasterSession
+    ) -> dict[str, Any]:
+        """Reads every coordinator and its chat; `send` gives one instructions, at once, with no request, marked as from
+        whichever Master sent them (`asker`): a coordinator's Master's reach its own coordinator as its Master's."""
+        if self._coordinators is None:
+            raise InvalidRequest(NO_COORDINATORS)
+        action = args.get("action")
+        if action == "list":
+            return {"coordinators": await self._coordinators.overview()}
+        if action not in ("log", "send"):
+            raise InvalidRequest(f"coordinator takes {COORDINATOR_ACTIONS}.")
+        target = args.get("target")
+        if not isinstance(target, str) or not target.strip():
+            raise InvalidRequest(
+                "Name the coordinator: a workspace, a project, or workspace/project."
+            )
+        if action == "send":
+            text = args.get("text")
+            if not isinstance(text, str):
+                raise InvalidRequest("send takes the instructions as its text.")
+            sent = await self._coordinators.send(target, text, asker)
+            log.info("the Master wrote to %s", sent["coordinator"])
+            return {"sent": sent}
+        before = args.get("before")
+        if before is not None:
+            before = _number(args, "before", "before takes an entry's id")
+        limit = args.get("limit", 50)
+        if (
+            not isinstance(limit, int)
+            or isinstance(limit, bool)
+            or not 1 <= limit <= 200
+        ):
+            raise InvalidRequest("limit takes 1 to 200 entries.")
+        return {"log": _fitted_log(await self._coordinators.log(target, before, limit))}
+
+    async def _gate(self, session_id: str) -> MasterSession:
+        """The live Master whose own agent session asks: the owner's, or a coordinator's."""
+        sessions = [session for session in await self._sessions.all() if session.live]
+        if not sessions:
+            raise NotMaster(
+                "No Master is running: `master.*` answers a Master's own agent session only, while it runs. An admin "
+                "starts the owner's Master from the web app."
+            )
+        for session in sessions:
+            if session.session_id is not None and session.session_id == session_id:
+                return session
+        raise NotMaster(
+            "This agent session isn't a Master's: `master.*` answers a Master's own agent session only. An agent on a "
+            "task uses `task.*`, a coordinator `coordinator.*`."
+        )
+
+    async def _api_call(
+        self, args: dict[str, Any], asker: MasterSession
+    ) -> dict[str, Any]:
+        method, path = args.get("method"), args.get("path")
+        if not isinstance(method, str) or not isinstance(path, str):
+            raise InvalidRequest(
+                "api takes a method and a path, like `master.api GET /api/work/board`."
+            )
+        method, path = check_route(method, path)
+        if method == "GET":
+            reply = await self._api.call(method, path)
+            fitted = _fitted("body", reply.body)
+            return {
+                "reply": {
+                    **reply_json(reply),
+                    "body": fitted["body"],
+                    "truncated": reply.truncated or fitted["truncated"],
+                }
+            }
+        body = args.get("body")
+        try:
+            # NaN, Infinity and numbers past a double aren't JSON: kept, they would break every page's board stream.
+            # An integer past a double's range reads as Infinity in the browser: refused like it.
+            if _beyond_a_double(body):
+                raise ValueError
+            encoded = json.dumps(body, allow_nan=False)
+        except ValueError:
+            raise InvalidRequest(
+                "A body holds JSON numbers only: NaN, Infinity and numbers too big for a double are refused."
+            ) from None
+        if len(encoded) > MAX_BODY:
+            raise InvalidRequest(f"A body holds at most {MAX_BODY} characters of JSON.")
+        why = _why(args)
+        if why is None:
+            raise InvalidRequest(
+                f"{method} {path} writes: ask for it with a why, and an admin approves or denies it."
+            )
+        return await self._ask(ApiAction(method, path, body), why, asker)
+
+    async def _git_run(
+        self, args: dict[str, Any], asker: MasterSession
+    ) -> dict[str, Any]:
+        argv = args.get("argv")
+        if not isinstance(argv, list) or (why := refusal(argv)):
+            raise InvalidRequest(why or "git takes its arguments as a list.")
+        place = await self._place(args)
+        if is_read(argv):
+            read = read_argv(argv)
+            result = await self._git.run(place, GitRun(read, read=True))
+            return {
+                "git": git_json(_redacted(read, result)),
+                "place": place_json(place),
+            }
+        why = _why(args)
+        if why is None:
+            raise InvalidRequest(
+                f"`git {argv[0]}` isn't in the read-only set: ask for it with a why, and an admin approves or denies it."
+            )
+        return await self._ask(GitAction(place, tuple(argv)), why, asker)
+
+    async def _place(self, args: dict[str, Any]) -> Place:
+        task, project = args.get("task"), args.get("project")
+        if (task is None) == (project is None):
+            raise InvalidRequest(
+                "Say where git runs: a task (its sandbox) or a project, by its id or name (its checkout)."
+            )
+        if task is not None:
+            return await self._board.task_place(
+                _number(args, "task", "task takes a task number")
+            )
+        if not isinstance(project, str | int) or isinstance(project, bool):
+            raise InvalidRequest("project takes a project's id or name.")
+        return await self._board.project_place(str(project))
+
+    async def _ask(
+        self, action: Action, why: str, asker: MasterSession
+    ) -> dict[str, Any]:
+        request = await self._requests.add(
+            MasterRequest(
+                0,
+                action,
+                why,
+                self._clock(),
+                master=asker.key,
+                master_label=asker.label,
+                master_run=asker.run_id,
+            )
+        )
+        log.info(
+            "the Master (%s) asks for request %s (%s)",
+            asker.key,
+            request.id,
+            request.kind.value,
+        )
+        self._changed()
+        return {"request": request_json(await self.wait(request.id))}
+
+    async def wait(
+        self, request_id: int, timeout: float | None = None
+    ) -> MasterRequest:
+        """The request once answered and run, or still pending after `timeout` (the wait set up front)."""
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + (self._wait if timeout is None else timeout)
+        while True:
+            # Before reading where it stands: an answer that comes during the read sets it.
+            event = self._answered.setdefault(request_id, asyncio.Event())
+            try:
+                request = await self._expire_if_due(await self._get(request_id))
+            except RequestNotFound:
+                self._answered.pop(request_id, None)
+                raise
+            remaining = deadline - loop.time()
+            if request.settled:
+                self._answered.pop(request_id, None)
+                return request
+            if remaining <= 0 or self._closing:
+                return request
+            if request.state is RequestState.PENDING:
+                remaining = min(
+                    remaining,
+                    max((request.expires_at - self._clock()).total_seconds(), 0) + 0.01,
+                )
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(event.wait(), min(remaining, self._poll))
+
+    # The owner's side
+
+    async def pending(self) -> list[MasterRequest]:
+        await self.expire_due()
+        return await self._requests.pending()
+
+    async def latest(self, limit: int = 50) -> list[MasterRequest]:
+        await self.expire_due()
+        return await self._requests.latest(limit)
+
+    async def overview(
+        self, limit: int = 50
+    ) -> tuple[list[MasterRequest], list[MasterRequest]]:
+        """The pending requests and the latest ones without their output, with what fell due expired once: what every
+        open page gets on each change."""
+        await self.expire_due()
+        return await self._requests.pending(), await self._requests.latest(
+            limit, outputs=False
+        )
+
+    async def request(self, request_id: int) -> MasterRequest:
+        return await self._expire_if_due(await self._get(request_id))
+
+    async def approve(
+        self, request_id: int, comment: str | None = None, by: Actor | None = None
+    ) -> MasterRequest:
+        """Runs the request, an `api` call as `by` who approves it, and records what it did and who approved it.
+        Raises InvalidRequest once it was answered or expired."""
+        request = await self._decide(request_id, RequestState.APPROVED, comment, by)
+        outcome = await self._run(request, by)
+        request = await self._requests.save(request.finished(outcome, self._clock()))
+        log.info(
+            "request %s ran%s",
+            request.id,
+            f": {outcome.error}" if outcome.error else "",
+        )
+        self._settle(request.id)
+        return request
+
+    async def deny(
+        self, request_id: int, comment: str | None = None, by: Actor | None = None
+    ) -> MasterRequest:
+        """`by`: who denied it."""
+        request = await self._decide(request_id, RequestState.DENIED, comment, by)
+        self._settle(request.id)
+        return request
+
+    async def _decide(
+        self,
+        request_id: int,
+        state: RequestState,
+        comment: str | None,
+        by: Actor | None = None,
+    ) -> MasterRequest:
+        """Saved on the version it was read at: of two answers at once, one wins and the other reads it answered."""
+        comment = (comment or "").strip() or None
+        while True:
+            request = await self._expire(await self._get(request_id))
+            if request.state is not RequestState.PENDING:
+                raise InvalidRequest(
+                    f"Request {request_id} is {request.state.value} already: it can't be answered again."
+                )
+            try:
+                request = await self._requests.save(
+                    request.decided(state, comment, self._clock(), by)
+                )
+            except RequestChanged:
+                continue  # read it again: answered or expired since
+            break
+        self._changed()
+        return request
+
+    async def _run(self, request: MasterRequest, by: Actor | None) -> Outcome:
+        action = request.action
+        try:
+            match action:
+                case ApiAction(method, path, body):
+                    reply = await self._api.call(method, path, body, as_actor=by)
+                    text = (
+                        reply.body
+                        if isinstance(reply.body, str)
+                        else json.dumps(reply.body, indent=2)
+                    )
+                    return Outcome(
+                        output=_cut(text) if reply.body is not None else None,
+                        status=reply.status,
+                    )
+                case GitAction(place, argv):
+                    result = _redacted(argv, await self._git.run(place, GitRun(argv)))
+                    output = result.stdout + (
+                        f"\n{result.stderr}"
+                        if result.stdout and result.stderr
+                        else result.stderr
+                    )
+                    error = (
+                        "git was stopped: it ran out of time."
+                        if result.timed_out
+                        else None
+                    )
+                    return Outcome(
+                        output=_cut(output) or None, code=result.code, error=error
+                    )
+        except MasterError as error:
+            return Outcome(error=str(error))
+        except Exception as error:
+            log.exception("request %s failed", request.id)
+            return Outcome(error=f"Unexpected failure: {error}")
+        raise AssertionError(action)
+
+    # Time
+
+    def close(self) -> None:
+        """As the work service stops: the Master waiting for an answer hears its request still pending, to wait again
+        once the service is back. The request stays pending."""
+        self._closing = True
+        for event in self._answered.values():
+            event.set()
+
+    async def adopt(self) -> None:
+        """As the work service starts: what went past its expiry while it was down expires, and an approved request the
+        service stopped in the middle of says so. The others stay pending, and run only once approved."""
+        await self.expire_due()
+        for request in await self._requests.unfinished():
+            with contextlib.suppress(
+                RequestChanged
+            ):  # another process finished it since
+                await self._requests.save(
+                    request.finished(Outcome(error=STOPPED), self._clock())
+                )
+                self._changed()
+
+    async def expire_due(self) -> None:
+        for request in await self._requests.pending():
+            await self._expire_if_due(request)
+
+    async def keep_expiring(self, every: float = EXPIRE_EVERY) -> None:
+        """Expires requests as they fall due, so open pages hear of it."""
+        while True:
+            await asyncio.sleep(every)
+            try:
+                await self.expire_due()
+            except Exception:
+                log.exception("expiring the Master's requests failed")
+
+    async def _expire_if_due(self, request: MasterRequest) -> MasterRequest:
+        if (
+            request.state is not RequestState.PENDING
+            or self._clock() < request.expires_at
+        ):
+            return request
+        return await self._expire(request)
+
+    async def _expire(self, request: MasterRequest) -> MasterRequest:
+        """Saved on the version it was read at: when an answer came first, that answer stands."""
+        while (
+            request.state is RequestState.PENDING
+            and self._clock() >= request.expires_at
+        ):
+            try:
+                request = await self._requests.save(
+                    request.decided(RequestState.EXPIRED, None, self._clock())
+                )
+            except RequestChanged:
+                request = await self._get(request.id)
+                continue
+            log.info("request %s expired unanswered", request.id)
+            self._settle(request.id)
+        return request
+
+    async def _get(self, request_id: int) -> MasterRequest:
+        request = await self._requests.get(request_id)
+        if request is None:
+            raise RequestNotFound(f"No request {request_id}.")
+        return request
+
+    def _settle(self, request_id: int) -> None:
+        if event := self._answered.pop(request_id, None):
+            event.set()
+        self._changed()
+
+    def _changed(self) -> None:
+        for listener in self._listeners:
+            listener()
+
+
+def _optional(args: dict[str, Any], name: str) -> str | None:
+    value = args.get(name)
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, str | int):
+        raise InvalidRequest(f"{name} takes a name or an id.")
+    return str(value)
+
+
+def _number(args: dict[str, Any], name: str, message: str) -> int:
+    value = args.get(name)
+    if not isinstance(value, int) or isinstance(value, bool):
+        raise InvalidRequest(f"{message}.")
+    return value
+
+
+def _why(args: dict[str, Any]) -> str | None:
+    """The reason a write gives the admin; None when it gives none."""
+    why = args.get("why")
+    if why is None or (isinstance(why, str) and not why.strip()):
+        return None
+    if not isinstance(why, str) or len(why) > MAX_WHY:
+        raise InvalidRequest(f"why takes a reason of at most {MAX_WHY} characters.")
+    return why.strip()
+
+
+def _beyond_a_double(value: Any) -> bool:
+    """Whether a JSON value holds an integer too big for a double, which no browser reads as itself."""
+    if isinstance(value, bool):
+        return False
+    if isinstance(value, int):
+        try:
+            float(value)
+        except OverflowError:
+            return True
+        return False
+    if isinstance(value, dict):
+        return any(_beyond_a_double(item) for item in value.values())
+    if isinstance(value, list):
+        return any(_beyond_a_double(item) for item in value)
+    return False

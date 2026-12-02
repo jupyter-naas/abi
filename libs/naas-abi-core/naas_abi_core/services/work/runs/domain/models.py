@@ -363,12 +363,15 @@ class SessionStart:
     it works on (None: the project's checkout as it is); a build cuts it from `base` (None: the remote's default
     branch), or makes it from `new_from` when `new_branch`; a subtask's build cuts it from its `family` branch, itself
     cut from `base`. `brief` is its first prompt; `instructions` the instructions of its organisation, workspace and
-    project."""
+    project.
+
+    A coordinator or a Master (`Phase.COORDINATOR`, `Phase.MASTER`) works on no task (`task_id` None): its scope is a
+    project, a workspace (`project_id` None) or an organisation (`organisation_id`, and no workspace)."""
 
     run_id: str
     workspace_id: str | None
-    project_id: int
-    task_id: int
+    project_id: int | None
+    task_id: int | None
     agent: str
     phase: Phase
     preset: AgentPreset
@@ -386,6 +389,8 @@ class SessionStart:
     family: str | None = None
     parent_id: int | None = None
     setup: str = ""  # the project's setup, run once in a new checkout
+    organisation_id: str | None = None  # an organisation coordinator's scope
+    on_behalf_of: str | None = None  # the principal id a Master runs for
 
 
 @dataclass(frozen=True)

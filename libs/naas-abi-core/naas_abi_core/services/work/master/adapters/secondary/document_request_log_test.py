@@ -1,0 +1,54 @@
+import pytest
+
+from naas_abi_core.services.work.master.adapters.contracts.request_log_contract import (
+    T0,
+    RequestLogContract,
+    asked,
+)
+from naas_abi_core.services.work.master.adapters.secondary.document_request_log import (
+    OUTPUTS,
+    REQUESTS,
+    DocumentRequestLog,
+)
+from naas_abi_core.services.work.master.domain.models import Outcome, RequestState
+
+pytestmark = pytest.mark.anyio
+
+
+class TestDocumentRequestLog(RequestLogContract):
+    @pytest.fixture
+    def requests(self, work_store):
+        return DocumentRequestLog(work_store, "o1")
+
+
+async def test_an_output_is_a_document_of_its_own_in_the_organisation_s_partition(
+    work_store,
+):
+    requests = DocumentRequestLog(work_store, "o1")
+    request = await requests.add(asked())
+    decided = await requests.save(request.decided(RequestState.APPROVED, None, T0))
+
+    await requests.save(decided.finished(Outcome(output="moved", status=200), T0))
+
+    kept = work_store.documents.get(REQUESTS.name, f"o1:{request.id}").data
+    assert ("output" in kept["outcome"], kept["has_output"], kept["_partition"]) == (
+        False,
+        True,
+        "organisation:o1",
+    )
+    assert (
+        work_store.documents.get(OUTPUTS.name, f"o1:{request.id}").data["output"]
+        == "moved"
+    )
+
+
+async def test_each_organisation_counts_and_reads_its_own_requests(work_store):
+    o1, o2 = DocumentRequestLog(work_store, "o1"), DocumentRequestLog(work_store, "o2")
+    first = await o1.add(asked(why="o1's"))
+
+    other = await o2.add(asked(why="o2's"))
+
+    assert (first.id, other.id) == (1, 1)
+    assert [r.why for r in await o2.latest(10)] == ["o2's"]
+    assert [r.why for r in await o2.pending()] == ["o2's"]
+    assert (await o2.get(1)).why == "o2's"
