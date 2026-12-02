@@ -268,7 +268,7 @@ export function DatasetTablePage({
       count: info ? info.columns.length : undefined,
     },
     { id: 'sql', label: 'SQL', icon: <Code2 size={14} aria-hidden="true" /> },
-    { id: 'data', label: 'Data', icon: <Rows3 size={14} aria-hidden="true" /> },
+    { id: 'data', label: 'Table', icon: <Rows3 size={14} aria-hidden="true" /> },
     ...extraTabs.map(({ id, label, icon, count }) => ({ id, label, icon, count })),
   ];
 
