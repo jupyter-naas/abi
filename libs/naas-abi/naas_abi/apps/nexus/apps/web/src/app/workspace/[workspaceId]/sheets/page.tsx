@@ -6,7 +6,7 @@ import { Loader2, Plus } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { PageHeader } from '@/components/ui/page-header';
 import { Header } from '@/components/shell/header';
-import { OfficeTemplateStrip } from '@/components/office/office-index-gallery';
+import { OfficeNewDialog } from '@/components/office/office-index-gallery';
 import { OfficeProjectsDatabase } from '@/components/office/office-projects-database';
 import { invalidateOfficeCover } from '@/components/office/office-cover-thumb';
 import { SHEETS_KIND } from '@/components/office/office-kinds';
@@ -36,6 +36,8 @@ export default function SheetsIndexPage() {
   const [projects, setProjects] = useState<SheetsProject[]>([]);
   const [templates, setTemplates] = useState<SheetsSeedTemplate[]>([]);
   const [loading, setLoading] = useState(true);
+  // "+ New …": where to start from, in a dialog.
+  const [chooserOpen, setChooserOpen] = useState(false);
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const setSelectedSlug = useSheetsStore((s) => s.setSelectedSlug);
@@ -149,7 +151,7 @@ export default function SheetsIndexPage() {
     <div className="flex h-full flex-col">
       <Header
         title="Sheets"
-        nav={<SheetsMenuBar onNewWorkbook={() => void onCreateFromTemplate()} />}
+        nav={<SheetsMenuBar onNewWorkbook={() => setChooserOpen(true)} />}
       />
 
       {error && (
@@ -165,7 +167,7 @@ export default function SheetsIndexPage() {
           description="The workbooks of this workspace"
           badge={loading ? undefined : badge}
           actions={
-            <Button size="sm" disabled={creating} onClick={() => void onCreateFromTemplate()}>
+            <Button size="sm" disabled={creating} onClick={() => setChooserOpen(true)}>
               <Plus size={14} aria-hidden="true" />
               New workbook
             </Button>
@@ -177,32 +179,36 @@ export default function SheetsIndexPage() {
             Loading sheets…
           </div>
         ) : (
-          <>
-            <OfficeTemplateStrip
-              kind={SHEETS_KIND}
-              templates={templates}
-              creating={creating}
-              compact
-              onSelect={(templateId) => void onCreateFromTemplate(templateId)}
-            />
-            <OfficeProjectsDatabase
-              kind={SHEETS_KIND}
-              fit={SHEETS_COVER_FIT}
-              workspaceId={workspaceId}
-              projects={projects}
-              templates={templates}
-              onOpen={(project) => {
-                setSelectedSlug(project.slug);
-                setSelectedTitle(project.title);
-                openSheetsAgentPane({ slug: project.slug, title: project.title });
-                router.push(`${base}/${project.slug}`);
-              }}
-              onRename={(project, title) => void renameProject(project, title)}
-              onArchive={(project) => void archiveProject(project)}
-            />
-          </>
+          <OfficeProjectsDatabase
+            kind={SHEETS_KIND}
+            fit={SHEETS_COVER_FIT}
+            workspaceId={workspaceId}
+            projects={projects}
+            templates={templates}
+            onOpen={(project) => {
+              setSelectedSlug(project.slug);
+              setSelectedTitle(project.title);
+              openSheetsAgentPane({ slug: project.slug, title: project.title });
+              router.push(`${base}/${project.slug}`);
+            }}
+            onRename={(project, title) => void renameProject(project, title)}
+            onArchive={(project) => void archiveProject(project)}
+            onCreate={(templateId) => void onCreateFromTemplate(templateId)}
+            creating={creating}
+          />
         )}
       </div>
+      <OfficeNewDialog
+        kind={SHEETS_KIND}
+        open={chooserOpen}
+        templates={templates}
+        creating={creating}
+        onClose={() => setChooserOpen(false)}
+        onSelect={(templateId) => {
+          setChooserOpen(false);
+          void onCreateFromTemplate(templateId);
+        }}
+      />
       <SheetsStatusBar />
     </div>
   );

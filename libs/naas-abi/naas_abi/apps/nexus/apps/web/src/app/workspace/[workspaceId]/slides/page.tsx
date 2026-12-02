@@ -6,7 +6,7 @@ import { Loader2, Plus } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { PageHeader } from '@/components/ui/page-header';
 import { Header } from '@/components/shell/header';
-import { OfficeTemplateStrip } from '@/components/office/office-index-gallery';
+import { OfficeNewDialog } from '@/components/office/office-index-gallery';
 import { OfficeProjectsDatabase } from '@/components/office/office-projects-database';
 import { invalidateOfficeCover } from '@/components/office/office-cover-thumb';
 import { SLIDES_KIND } from '@/components/office/office-kinds';
@@ -38,6 +38,8 @@ export default function SlidesIndexPage() {
   const [projects, setProjects] = useState<SlidesProject[]>([]);
   const [templates, setTemplates] = useState<SlidesSeedTemplate[]>([]);
   const [loading, setLoading] = useState(true);
+  // "+ New …": where to start from, in a dialog.
+  const [chooserOpen, setChooserOpen] = useState(false);
   const creating = useOfficeCreateStore((s) => s.kind === 'deck');
   const [error, setError] = useState<string | null>(null);
   const setSelectedSlug = useSlidesStore((s) => s.setSelectedSlug);
@@ -166,7 +168,7 @@ export default function SlidesIndexPage() {
         title="Slides"
         nav={
           <SlidesMenuBar
-            onNewPresentation={() => onCreateFromTemplate()}
+            onNewPresentation={() => setChooserOpen(true)}
             newDisabled={creating}
           />
         }
@@ -188,7 +190,7 @@ export default function SlidesIndexPage() {
             description="The presentations of this workspace"
             badge={loading ? undefined : badge}
             actions={
-              <Button size="sm" disabled={creating} onClick={() => void onCreateFromTemplate()}>
+              <Button size="sm" disabled={creating} onClick={() => setChooserOpen(true)}>
                 <Plus size={14} aria-hidden="true" />
                 New deck
               </Button>
@@ -200,33 +202,37 @@ export default function SlidesIndexPage() {
               Loading decks…
             </div>
           ) : (
-            <>
-              <OfficeTemplateStrip
-                kind={SLIDES_KIND}
-                templates={templates}
-                creating={creating}
-                compact
-                onSelect={(templateId) => onCreateFromTemplate(templateId)}
-              />
-              <OfficeProjectsDatabase
-                kind={SLIDES_KIND}
-                fit={SLIDES_COVER_FIT}
-                workspaceId={workspaceId}
-                projects={projects}
-                templates={templates}
-                onOpen={(project) => {
-                  setSelectedSlug(project.slug);
-                  setSelectedTitle(project.title);
-                  openSlidesAgentPane({ slug: project.slug, title: project.title });
-                  router.push(`${base}/${project.slug}`);
-                }}
-                onRename={(project, title) => void renameProject(project, title)}
-                onArchive={(project) => void archiveProject(project)}
-              />
-            </>
+            <OfficeProjectsDatabase
+              kind={SLIDES_KIND}
+              fit={SLIDES_COVER_FIT}
+              workspaceId={workspaceId}
+              projects={projects}
+              templates={templates}
+              onOpen={(project) => {
+                setSelectedSlug(project.slug);
+                setSelectedTitle(project.title);
+                openSlidesAgentPane({ slug: project.slug, title: project.title });
+                router.push(`${base}/${project.slug}`);
+              }}
+              onRename={(project, title) => void renameProject(project, title)}
+              onArchive={(project) => void archiveProject(project)}
+              onCreate={(templateId) => void onCreateFromTemplate(templateId)}
+              creating={creating}
+            />
           )}
         </div>
       )}
+      <OfficeNewDialog
+        kind={SLIDES_KIND}
+        open={chooserOpen}
+        templates={templates}
+        creating={creating}
+        onClose={() => setChooserOpen(false)}
+        onSelect={(templateId) => {
+          setChooserOpen(false);
+          void onCreateFromTemplate(templateId);
+        }}
+      />
       <SlidesStatusBar />
     </div>
   );

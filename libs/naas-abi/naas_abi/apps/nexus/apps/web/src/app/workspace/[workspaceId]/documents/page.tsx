@@ -6,7 +6,7 @@ import { Loader2, Plus } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { PageHeader } from '@/components/ui/page-header';
 import { Header } from '@/components/shell/header';
-import { OfficeTemplateStrip } from '@/components/office/office-index-gallery';
+import { OfficeNewDialog } from '@/components/office/office-index-gallery';
 import { OfficeProjectsDatabase } from '@/components/office/office-projects-database';
 import { invalidateOfficeCover } from '@/components/office/office-cover-thumb';
 import { DOCUMENTS_KIND } from '@/components/office/office-kinds';
@@ -41,6 +41,8 @@ export default function SectionsIndexPage() {
   const [projects, setProjects] = useState<DocumentsProject[]>([]);
   const [templates, setTemplates] = useState<DocumentsSeedTemplate[]>([]);
   const [loading, setLoading] = useState(true);
+  // "+ New …": where to start from, in a dialog.
+  const [chooserOpen, setChooserOpen] = useState(false);
   const creating = useOfficeCreateStore((s) => s.kind === 'document');
   const [error, setError] = useState<string | null>(null);
   const setSelectedSlug = useDocumentsStore((s) => s.setSelectedSlug);
@@ -175,7 +177,7 @@ export default function SectionsIndexPage() {
         title="Documents"
         nav={
           <DocumentsMenuBar
-            onNewPresentation={() => onCreateFromTemplate()}
+            onNewPresentation={() => setChooserOpen(true)}
             newDisabled={creating}
           />
         }
@@ -197,7 +199,7 @@ export default function SectionsIndexPage() {
             description="The documents of this workspace"
             badge={loading ? undefined : badge}
             actions={
-              <Button size="sm" disabled={creating} onClick={() => void onCreateFromTemplate()}>
+              <Button size="sm" disabled={creating} onClick={() => setChooserOpen(true)}>
                 <Plus size={14} aria-hidden="true" />
                 New document
               </Button>
@@ -209,33 +211,37 @@ export default function SectionsIndexPage() {
               Loading documents…
             </div>
           ) : (
-            <>
-              <OfficeTemplateStrip
-                kind={DOCUMENTS_KIND}
-                templates={templates}
-                creating={creating}
-                compact
-                onSelect={(templateId) => void onCreateFromTemplate(templateId)}
-              />
-              <OfficeProjectsDatabase
-                kind={DOCUMENTS_KIND}
-                fit={DOCUMENTS_COVER_FIT}
-                workspaceId={workspaceId}
-                projects={projects}
-                templates={templates}
-                onOpen={(project) => {
-                  setSelectedSlug(project.slug);
-                  setSelectedTitle(project.title);
-                  openDocumentsAgentPane({ slug: project.slug, title: project.title });
-                  router.push(`${base}/${project.slug}`);
-                }}
-                onRename={(project, title) => void renameProject(project, title)}
-                onArchive={(project) => void archiveProject(project)}
-              />
-            </>
+            <OfficeProjectsDatabase
+              kind={DOCUMENTS_KIND}
+              fit={DOCUMENTS_COVER_FIT}
+              workspaceId={workspaceId}
+              projects={projects}
+              templates={templates}
+              onOpen={(project) => {
+                setSelectedSlug(project.slug);
+                setSelectedTitle(project.title);
+                openDocumentsAgentPane({ slug: project.slug, title: project.title });
+                router.push(`${base}/${project.slug}`);
+              }}
+              onRename={(project, title) => void renameProject(project, title)}
+              onArchive={(project) => void archiveProject(project)}
+              onCreate={(templateId) => void onCreateFromTemplate(templateId)}
+              creating={creating}
+            />
           )}
         </div>
       )}
+      <OfficeNewDialog
+        kind={DOCUMENTS_KIND}
+        open={chooserOpen}
+        templates={templates}
+        creating={creating}
+        onClose={() => setChooserOpen(false)}
+        onSelect={(templateId) => {
+          setChooserOpen(false);
+          void onCreateFromTemplate(templateId);
+        }}
+      />
       <DocumentsStatusBar />
     </div>
   );

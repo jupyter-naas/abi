@@ -1,7 +1,7 @@
 'use client';
 
 import { isBlank, type ColumnFilterState } from '@/lib/graph-query/filters';
-import { useState, type ReactNode } from 'react';
+import { Fragment, useState, type ReactNode } from 'react';
 import {
   ArrowUpDown, ChevronDown, Copy, Eye, EyeOff, Filter as FilterIcon, Group,
   MoreHorizontal, Plus, Search, Settings2, Trash2, ArrowUp, ArrowDown, X,
@@ -29,14 +29,28 @@ function newFilterId(): string {
 // View tabs
 // ---------------------------------------------------------------------------
 
+/** A tab that is not a saved view (e.g. "Templates"): the page decides what it shows. */
+export interface PinnedTab {
+  id: string;
+  label: string;
+  icon: LucideIcon;
+  active: boolean;
+  onSelect: () => void;
+  /** A saved view was picked: the pinned tab gives way. */
+  onLeave: () => void;
+}
+
 function ViewTabs<K extends string, T extends string>({
   api,
   viewTypes,
   groupByForType,
   flush = false,
+  pinned,
 }: {
   /** No space before the first tab (a flush bar). */
   flush?: boolean;
+  /** Shown right after the first view. */
+  pinned?: PinnedTab;
   api: DatabaseViewsApi<K, T>;
   viewTypes: ViewTypeDef<T>[];
   groupByForType: (type: T, current: K | null) => K | null;
@@ -54,7 +68,27 @@ function ViewTabs<K extends string, T extends string>({
     <div className="flex items-center gap-0.5 overflow-x-auto">
       {api.views.map((view, index) => {
         const Icon = iconFor(view.type);
-        const isActive = view.id === api.activeViewId;
+        const isActive = !pinned?.active && view.id === api.activeViewId;
+        const PinnedIcon = pinned?.icon;
+        const pinnedTab =
+          pinned && PinnedIcon && index === 0 ? (
+            <button
+              key={`pinned-${pinned.id}`}
+              type="button"
+              data-testid={`view-tab-${pinned.id}`}
+              aria-pressed={pinned.active}
+              onClick={pinned.onSelect}
+              className={cn(
+                'flex h-8 items-center gap-1.5 whitespace-nowrap px-2 text-sm transition-colors',
+                pinned.active
+                  ? 'border-b-2 border-foreground font-medium text-foreground'
+                  : 'border-b-2 border-transparent text-muted-foreground hover:text-foreground',
+              )}
+            >
+              <PinnedIcon size={13} />
+              {pinned.label}
+            </button>
+          ) : null;
 
         if (renaming === view.id) {
           return (
@@ -74,9 +108,13 @@ function ViewTabs<K extends string, T extends string>({
         }
 
         return (
-          <div key={view.id} className="flex items-center">
+          <Fragment key={view.id}>
+          <div className="flex items-center">
             <button
-              onClick={() => api.selectView(view.id)}
+              onClick={() => {
+                pinned?.onLeave();
+                api.selectView(view.id);
+              }}
               onDoubleClick={() => {
                 setDraftName(view.name);
                 setRenaming(view.id);
@@ -164,6 +202,8 @@ function ViewTabs<K extends string, T extends string>({
               </Popover>
             )}
           </div>
+          {pinnedTab}
+          </Fragment>
         );
       })}
 
@@ -307,6 +347,7 @@ export function ViewBar<R, K extends string, T extends string>({
   defaultGroupBy,
   actions,
   tabs,
+  pinnedTab,
   iconOnly = false,
   singleRow = false,
   flush = false,
@@ -331,6 +372,8 @@ export function ViewBar<R, K extends string, T extends string>({
   actions?: ReactNode;
   /** Replaces the saved-view tabs (the page picks what the tabs mean). */
   tabs?: ReactNode;
+  /** A tab that is not a saved view, right after the first one (e.g. "Templates"). */
+  pinnedTab?: PinnedTab;
   /** Filter, Sort, Group and Properties as icons only (name in the tooltip). */
   iconOnly?: boolean;
   /** Tabs and tools on one row at any width: the tabs scroll, the tools stay compact. */
@@ -378,10 +421,10 @@ export function ViewBar<R, K extends string, T extends string>({
     >
       {singleRow ? (
         <div className="min-w-0 flex-1">
-          {tabs ?? <ViewTabs api={api} viewTypes={viewTypes} groupByForType={groupByForType} flush={flush} />}
+          {tabs ?? <ViewTabs api={api} viewTypes={viewTypes} groupByForType={groupByForType} flush={flush} pinned={pinnedTab} />}
         </div>
       ) : (
-        (tabs ?? <ViewTabs api={api} viewTypes={viewTypes} groupByForType={groupByForType} flush={flush} />)
+        (tabs ?? <ViewTabs api={api} viewTypes={viewTypes} groupByForType={groupByForType} flush={flush} pinned={pinnedTab} />)
       )}
 
       <div className={cn('ml-auto flex items-center gap-1 py-1', singleRow && 'shrink-0')}>

@@ -3,15 +3,11 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useParams, usePathname, useRouter } from 'next/navigation';
 import { ChevronRight, FolderTree, Search } from 'lucide-react';
-import { pushOfficeCreate, useOfficeCreateStore } from '@/components/office/office-create-state';
-import type { OfficeCreateKind } from '@/components/office/office-create';
 import type { OfficeKind } from '@/components/office/office-kinds';
-import { OFFICE_TEMPLATE_CATALOGS } from '@/components/office/office-templates';
 import { withOfficeListRetry } from '@/lib/office-list-retry';
 import { authFetch } from '@/stores/auth';
 import '@/app/workspace/[workspaceId]/chat/components/chat-components.css';
 import { CollapsibleSection } from './collapsible-section';
-import { SidebarNewItem, type SidebarNewItemMenuOption } from './sidebar-new-item';
 import { SidebarToolbar, SidebarToolbarButton } from './sidebar-toolbar';
 import { buildOfficeTree, filterOfficeItems, initialExpandedItems, type OfficeProjectTree } from './office-tree';
 import { OfficeAllRow, OfficeTreeView, type OfficeTreeViewProps } from './office-tree-view';
@@ -28,7 +24,6 @@ export type OfficeSidebarState<V extends string> = {
 };
 
 type Project = { slug: string; title: string; archived?: boolean };
-type SeedTemplate = { id: string; name: string } & Record<string, unknown>;
 
 export type OfficeSectionConfig<V extends string> = {
   kind: OfficeKind;
@@ -43,17 +38,6 @@ export type OfficeSectionConfig<V extends string> = {
   /** Section title and its hover description. */
   label: string;
   description: string;
-  newItem: { label: string; title: string };
-  /**
-   * How New runs: through the shared create overlay, or the kind's own starter
-   * (which navigates itself and reports errors here).
-   */
-  create:
-    | { overlay: OfficeCreateKind }
-    | {
-        start: (workspaceId: string, navigate: (href: string) => void, templateId: string) => Promise<unknown>;
-        errorMessage: (message: string) => string;
-      };
   patch: (workspaceId: string, slug: string, patch: { title?: string; archived?: boolean }) => Promise<unknown>;
   openAgentPane: (opts: { slug: string; title: string }) => void;
   /**
@@ -109,7 +93,6 @@ export function OfficeSection<V extends string>({
   renderDetail: () => ReactNode;
 }) {
   const { kind, useStore, views, recoverList = false } = config;
-  const catalog = OFFICE_TEMPLATE_CATALOGS[kind.id];
   const router = useRouter();
   const pathname = usePathname();
   const params = useParams();
@@ -117,16 +100,10 @@ export function OfficeSection<V extends string>({
   const routeSlug = typeof params?.slug === 'string' ? params.slug : '';
   const base = getWorkspacePath(workspaceId, `/${kind.id}`);
   const [projects, setProjects] = useState<Project[]>([]);
-  const [templates, setTemplates] = useState<SeedTemplate[]>([]);
   const [trees, setTrees] = useState<Record<string, OfficeProjectTree>>({});
   const [rootExpanded, setRootExpanded] = useState(true);
   const [expandedItems, setExpandedItems] = useState<string[]>([]);
   const [expandedDirs, setExpandedDirs] = useState<string[]>([]);
-  const overlayKind = 'overlay' in config.create ? config.create.overlay : null;
-  const overlayCreating = useOfficeCreateStore((s) => overlayKind !== null && s.kind === overlayKind);
-  const [startCreating, setStartCreating] = useState(false);
-  const creating = overlayCreating || startCreating;
-  const [templateMenuOpen, setTemplateMenuOpen] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [showArchived, setShowArchived] = useState(false);
   const [renamingSlug, setRenamingSlug] = useState<string | null>(null);
@@ -150,23 +127,6 @@ export function OfficeSection<V extends string>({
     }
   }, [workspaceId, kind.id, query, recoverList]);
 
-  const fetchTemplates = useCallback(async () => {
-    if (!workspaceId) return;
-    try {
-      const rows = await fetchList<SeedTemplate[]>(`/api/${kind.id}/templates?${query}`, recoverList);
-      if (!rows) return;
-      setTemplates(
-        rows.map((row) => ({
-          ...row,
-          [kind.templateParts]: row[kind.templateParts] ?? [],
-          assets: row.assets ?? [],
-        })),
-      );
-    } catch {
-      // ignore
-    }
-  }, [workspaceId, kind.id, kind.templateParts, query, recoverList]);
-
   /** An item's own files, fetched when its folder opens. */
   const fetchTree = useCallback(
     async (slug: string) => {
@@ -186,14 +146,12 @@ export function OfficeSection<V extends string>({
   useEffect(() => {
     if (recoverList) setProjects([]);
     void fetchProjects();
-    void fetchTemplates();
-  }, [fetchProjects, fetchTemplates, pathname, recoverList]);
+  }, [fetchProjects, pathname, recoverList]);
 
   useEffect(() => {
     if (!recoverList) return;
     const refresh = () => {
       void fetchProjects();
-      void fetchTemplates();
     };
     window.addEventListener('focus', refresh);
     window.addEventListener('online', refresh);
@@ -201,7 +159,7 @@ export function OfficeSection<V extends string>({
       window.removeEventListener('focus', refresh);
       window.removeEventListener('online', refresh);
     };
-  }, [fetchProjects, fetchTemplates, recoverList]);
+  }, [fetchProjects, recoverList]);
 
   // Abi names a still-untitled item on its first write, so the tree label has to
   // come back from the server instead of waiting for the next navigation. The same
@@ -289,32 +247,6 @@ export function OfficeSection<V extends string>({
     [config, workspaceId, selectedSlug, setSelectedTitle, fetchProjects],
   );
 
-  const createItem = useCallback(
-    (templateId?: string) => {
-      const { create } = config;
-      if ('overlay' in create) {
-        setActionError(null);
-        pushOfficeCreate(router, create.overlay, workspaceId, templateId);
-        return;
-      }
-      if (!workspaceId || creating || !templateId) return;
-      setStartCreating(true);
-      setActionError(null);
-      void create
-        .start(workspaceId, (href) => router.push(href), templateId)
-        .then(() => void fetchProjects())
-        .catch((e) => setActionError(create.errorMessage((e as Error).message)))
-        .finally(() => setStartCreating(false));
-    },
-    [config, workspaceId, creating, router, fetchProjects],
-  );
-
-  const templateOptions: SidebarNewItemMenuOption[] = catalog.menuRows(templates).map((row) =>
-    row.kind === 'heading'
-      ? { id: row.id, label: row.label, heading: true }
-      : { id: row.id, label: row.label, swatch: row.swatch, onSelect: () => createItem(row.id) },
-  );
-
   const treeProps: Omit<OfficeTreeViewProps, 'items' | 'rootExpanded' | 'onToggleRoot' | 'onArchive'> = {
     kind,
     rootHref: base,
@@ -351,20 +283,7 @@ export function OfficeSection<V extends string>({
       collapsed={collapsed}
       detailOnly={detailOnly}
     >
-      {/* New first, then "All slides", in either view; the view buttons under them. */}
-      {/* New, All and the view buttons on one left edge: the home row's (8px). */}
-      <div className="shell-sidebar-home-gutter">
-        <SidebarNewItem
-          label={config.newItem.label}
-          title={config.newItem.title}
-          onClick={() => createItem(catalog.defaultTemplateId(templates))}
-          disabled={creating}
-          menuLabel="Choose a template"
-          menuOptions={templateOptions}
-          menuOpen={templateMenuOpen}
-          onMenuOpenChange={setTemplateMenuOpen}
-        />
-      </div>
+      {/* "All slides" first, in either view (New is the page's: it opens the template chooser). */}
       {actionError ? <p className="px-2 pb-1 text-xs text-red-600">{actionError}</p> : null}
       <OfficeAllRow kind={kind} rootHref={base} currentPath={pathname} />
       {/* Under "All slides", as under the other panels' Dashboard: the search and the view

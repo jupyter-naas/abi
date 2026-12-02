@@ -7,15 +7,21 @@
  * (`OfficeIndexCard`); archived projects are one more view, not a separate page.
  */
 import { useMemo, useState } from 'react';
-import { LayoutGrid, List, Table2 } from 'lucide-react';
+import { LayoutGrid, LayoutTemplate, List, Table2 } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { createSchema, type PropertyDef, type ViewConfig } from '@/components/database-view/model';
 import { useDatabaseViews, type DatabaseViewsOptions } from '@/components/database-view/use-database-views';
 import { ViewBar, type ViewTypeDef } from '@/components/database-view/view-bar';
 import { DatabaseBody } from '@/components/database-view/views';
 import type { OfficeCoverFit } from './office-cover-thumb';
-import { OfficeIndexCard, type OfficeGalleryProject, type OfficeGalleryTemplate } from './office-index-gallery';
+import {
+  OfficeIndexCard,
+  OfficeTemplateCards,
+  type OfficeGalleryProject,
+  type OfficeGalleryTemplate,
+} from './office-index-gallery';
 import type { OfficeKind, OfficeKindId } from './office-kinds';
+import { OFFICE_TEMPLATE_CATALOGS } from './office-templates';
 
 /** The fields of a project the database reads. */
 export type OfficeDatabaseProject = OfficeGalleryProject & {
@@ -139,6 +145,8 @@ export function OfficeProjectsDatabase<P extends OfficeDatabaseProject>({
   onOpen,
   onRename,
   onArchive,
+  onCreate,
+  creating = false,
 }: {
   kind: OfficeKind;
   fit: OfficeCoverFit;
@@ -150,14 +158,36 @@ export function OfficeProjectsDatabase<P extends OfficeDatabaseProject>({
   onRename?: (project: P, title: string) => void;
   /** Archives an active project, restores an archived one. */
   onArchive?: (project: P) => void;
+  /** Given, a Templates tab (after Gallery) lists them all; a click starts one. */
+  onCreate?: (templateId: string) => void;
+  creating?: boolean;
 }) {
   const viewsOptions = useMemo(() => officeProjectViews(kind.id), [kind.id]);
   const api = useDatabaseViews(workspaceId || null, viewsOptions);
   const [search, setSearch] = useState('');
+  // The Templates tab: not a saved view, the page's own (it shows no projects).
+  const [showTemplates, setShowTemplates] = useState(false);
+  const templatesTab = onCreate
+    ? {
+        id: 'templates',
+        label: 'Templates',
+        icon: LayoutTemplate,
+        active: showTemplates,
+        onSelect: () => setShowTemplates(true),
+        onLeave: () => setShowTemplates(false),
+      }
+    : undefined;
   const records = useMemo(() => officeProjectRecords(projects, templates), [projects, templates]);
   const view = api.activeView;
   const shown = useMemo(() => officeProjectGroups(records, view, search), [records, view, search]);
   const count = shown.reduce((n, group) => n + group.records.length, 0);
+  const templateCount = useMemo(() => {
+    const needle = search.trim().toLowerCase();
+    return OFFICE_TEMPLATE_CATALOGS[kind.id]
+      .homeCards(templates)
+      .filter((card) => !needle || card.label.toLowerCase().includes(needle)).length;
+  }, [kind.id, templates, search]);
+  const onTemplates = showTemplates && !!onCreate;
   const noun = kind.noun;
   const projectOf = (record: OfficeProjectRecord) => record.project as P;
 
@@ -170,16 +200,28 @@ export function OfficeProjectsDatabase<P extends OfficeDatabaseProject>({
         records={records}
         search={search}
         onSearchChange={setSearch}
-        count={count}
-        countLabel={(n) => `${n} ${n === 1 ? noun : `${noun}s`}`}
+        count={onTemplates ? templateCount : count}
+        countLabel={(n) =>
+          onTemplates ? `${n} ${n === 1 ? 'template' : 'templates'}` : `${n} ${n === 1 ? noun : `${noun}s`}`
+        }
         defaultFilterProperty="template"
         groupedTypes={[]}
         defaultGroupBy="template"
         iconOnly
         singleRow
         flush
+        pinnedTab={templatesTab}
       />
-      {api.hydrated || !workspaceId ? (
+      {onTemplates ? (
+        <OfficeTemplateCards
+          kind={kind}
+          templates={templates}
+          creating={creating}
+          search={search}
+          onSelect={onCreate}
+          className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4"
+        />
+      ) : api.hydrated || !workspaceId ? (
         count === 0 ? (
           <p className="py-12 text-center text-sm text-muted-foreground" data-testid={`${kind.id}-projects-db-empty`}>
             {records.length === 0 ? kind.emptyLabel : `No ${noun} matches this view. Change the search or the filters.`}
