@@ -6,9 +6,9 @@ import { authFetch } from '@/stores/auth';
 import { getApiUrl } from '@/lib/config';
 import { ontologyApiQuery } from '@/lib/ontology-query';
 import { useOntologyStore } from '@/stores/ontology';
-import { browserRoute, viewRoute, termTabs, ontologyBrowser } from '@/lib/ontology-navigation';
+import { browserRoute, termTabs, ontologyBrowser } from '@/lib/ontology-navigation';
 import { useWorkspaceStore } from '@/stores/workspace';
-import { dashboardRoute } from '@/lib/ontology-dashboard';
+import { ontologyMenuRoute } from '@/lib/ontology-page';
 import { ONTOLOGY_SPACING, ontologySpacing, ontologySpacingRoute } from '@/lib/ontology-spacing';
 import { Menu, MenuBar, type MenuEntry } from '@/components/ui/menu';
 
@@ -22,7 +22,8 @@ export function OntologyMenuBar() {
   const root = `/workspace/${workspaceId}/ontology`;
   function navigate(view: string) {
     const query = searchParams?.toString() || '';
-    router.push(`${root}?${view === 'overview' ? dashboardRoute(query) : viewRoute(query, view)}`, { scroll: false });
+    // With an ontology open, Dashboard, Network and Details open its tabs.
+    router.push(`${root}?${ontologyMenuRoute(query, view)}`, { scroll: false });
   }
   function selectBrowser(mode: string) {
     router.push(`${root}?${browserRoute(searchParams?.toString() || '', mode)}`);

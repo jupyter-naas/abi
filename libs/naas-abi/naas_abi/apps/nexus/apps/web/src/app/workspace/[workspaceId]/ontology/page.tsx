@@ -8,9 +8,12 @@ import { OntologyDictionaryEntry } from '@/components/shell/sidebar/ontology-dic
 import { OntologySystemView } from '@/components/ontology/ontology-system-view';
 import { OntologyTermNetwork } from '@/components/ontology/ontology-term-network';
 import { OntologyMenuBar } from '@/components/ontology/ontology-menu-bar';
-import { OntologyDashboard } from '@/components/ontology/ontology-dashboard';
+import { OntologyOverview } from '@/components/ontology/ontology-overview';
 import '@/components/ontology/ontology-detail.css';
 import { Header } from '@/components/shell/header';
+import { Tabs } from '@/components/ui/tabs';
+import { SettingsBackButton } from '@/components/settings/settings-ui';
+import { dashboardRoute } from '@/lib/ontology-dashboard';
 import { authFetch } from '@/stores/auth';
 import { getApiUrl } from '@/lib/config';
 import { ontologyApiParams, ontologyApiQuery } from '@/lib/ontology-query';
@@ -91,7 +94,10 @@ export default function OntologyPage() {
     ? termViews[legacyKind] || 'classes' : requestedView;
   const kind = kindForView(view);
   const requestedTermId = searchParams?.get('term');
-  const showDashboard = view === 'overview' || Boolean(kind && !requestedTermId);
+  const fileOpen = Boolean(searchParams?.get('dashboardFile'));
+  // The ontologies, or the open one (`dashboardFile`, its tabs Types · Network · Details).
+  // An ontology's Details tab (`view=details`) whose ontology left the selection: the ontologies.
+  const showDashboard = view !== 'system' && (fileOpen || view === 'overview' || Boolean((kind || view === 'details') && !requestedTermId));
   const workspaceTerms = dictionary.workspaceId === workspaceId ? dictionary.terms : [];
   const focusTerm = workspaceTerms.find(term => term.id === requestedTermId && term.type === legacyKind);
   const [queryText, setQueryText] = useState('');
@@ -129,7 +135,8 @@ export default function OntologyPage() {
   const [loadingGraph, setLoadingGraph] = useState(false);
   const [graphError, setGraphError] = useState<string | null>(null);
   useEffect(() => {
-    if (view !== 'network' || !workspaceId || requestedTermId) return;
+    // An open ontology draws its own network (its Network tab).
+    if (view !== 'network' || !workspaceId || requestedTermId || fileOpen) return;
     let cancelled = false;
     setGraph({nodes: [], edges: [], prefixes: {}});
     setLoadingGraph(true); setGraphError(null);
@@ -144,21 +151,23 @@ export default function OntologyPage() {
       } finally { if (!cancelled) setLoadingGraph(false); }
     })();
     return () => { cancelled = true; };
-  }, [view, selectedOntologyPath, workspaceId, refresh, requestedTermId]);
+  }, [view, selectedOntologyPath, workspaceId, refresh, requestedTermId, fileOpen]);
+  // A term or the imports network, outside an open ontology: the same tabs (`ui/tabs`).
+  const tabs = (dictionaryMode ? [['details', 'Details'], ['network', 'Network']] : [['network', 'Network'], ...termTabs]).map(([id, label]) => ({ id, label }));
+  const tab = dictionaryMode && kind ? 'details' : view;
   return <div className="flex h-full flex-col overflow-hidden">
     <Header title="Ontology" nav={<OntologyMenuBar />} />
-    {view !== 'system' && !showDashboard && <><nav aria-label="Ontology views" className="flex min-h-10 shrink-0 flex-wrap items-center gap-1 border-b bg-muted/30 px-4 py-1">
-      {(dictionaryMode ? [['details', 'Details'], ['network', 'Network']] : [['network', 'Network'], ...termTabs]).map(([value, label]) =>
-        <button key={value} type="button" aria-current={view === value || (value === 'details' && kind) ? 'page' : undefined} onClick={() => navigate(value)}
-          className={cn('rounded-md px-3 py-1 text-[13px]', view === value || (value === 'details' && kind) ? 'bg-background text-foreground' : 'text-muted-foreground hover:bg-background')}>{label}</button>)}
-    </nav>
-    <div className="shrink-0 truncate border-b px-5 py-2 text-xs text-muted-foreground" title={selectedOntologyPath || undefined}>
+    {view !== 'system' && !showDashboard && <><div className="flex shrink-0 items-end gap-3 px-6 pt-4">
+      <SettingsBackButton label="Ontologies" onClick={() => router.push(`?${dashboardRoute(query)}`, { scroll: false })} />
+      <Tabs label="Ontology views" items={tabs} value={tab} onChange={navigate} className="min-w-0 flex-1 overflow-x-auto" />
+    </div>
+    <div className="shrink-0 truncate border-b px-6 py-2 text-xs text-muted-foreground" title={selectedOntologyPath || undefined}>
       {view === 'network' && requestedTermId ? 'Connections across workspace ontology files' : selectedOntologyPath ? selectedOntologyPath.split('/').pop() : 'All workspace ontology files'}
       {view === 'network' && !selectedOntologyPath && !requestedTermId ? ' · File imports' : ''}
     </div>
     </>}
     <div className="flex min-h-0 flex-1 overflow-hidden">
-      {showDashboard ? <OntologyDashboard /> : view === 'system' ? <OntologySystemView terms={workspaceTerms} loading={dictionary.loading || dictionary.workspaceId !== workspaceId} error={dictionary.error} partial={dictionary.errors.length > 0} />
+      {showDashboard ? <OntologyOverview /> : view === 'system' ? <OntologySystemView terms={workspaceTerms} loading={dictionary.loading || dictionary.workspaceId !== workspaceId} error={dictionary.error} partial={dictionary.errors.length > 0} />
         : view === 'network' && requestedTermId ? dictionary.loading || dictionary.workspaceId !== workspaceId ? <p className="p-5 text-sm text-muted-foreground" role="status">Loading term connections…</p>
         : dictionary.error ? <p className="p-5 text-sm text-destructive" role="alert">{dictionary.error}</p>
         : focusTerm ? <div className="flex min-w-0 flex-1 flex-col">{!!dictionary.errors.length && <p className="border-b px-5 py-2 text-xs text-destructive">Some workspace files could not be read. Connections may be incomplete.</p>}<OntologyTermNetwork key={`${workspaceId}:${focusTerm.type}:${focusTerm.id}`} term={focusTerm} terms={workspaceTerms} /></div>
