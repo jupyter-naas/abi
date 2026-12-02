@@ -6319,6 +6319,14 @@ class _KeySpec:
         if self.kind == "service":
             if requested is None and (name or "").startswith(_ROTATED_KEY_PREFIXES):
                 return now + _ROTATED_KEY_EXPIRY
+            # A machine makes its own keys (``builtin.machine``): a stolen key
+            # must not mint one that outlives the rotation.
+            if (
+                requested is not None
+                and (name or "").startswith(machines.PREFIX)
+                and requested > now + _ROTATED_KEY_EXPIRY
+            ):
+                raise ValueError("A machine key lasts 90 days at most")
             return requested
         if self.kind == "grant":
             if requested is None:

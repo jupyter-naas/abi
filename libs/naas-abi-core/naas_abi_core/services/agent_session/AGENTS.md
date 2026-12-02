@@ -520,11 +520,17 @@ after a heartbeat (`OFFLINE_SECONDS`), on the engine that got it (in memory).
 whose output the engine does not pull for 60 s (`UNPULLED_SECONDS`). No
 message carries a secret value.
 
-**Removal** (`remove`, the owner or the platform admin). The service revokes
-every usable key of the account and suspends it; IAM's change notice makes the
-broker's warden cut the node's connections in seconds. The machine stays,
-`state` `removed`, with `removed_at`; it emits `MachineRemoved`. It can be
-done again.
+**Removal** (`remove`, the owner or the platform admin). The service
+suspends the account first (so it makes no new key), then revokes every
+usable key; IAM's change notice makes the broker's warden cut the node's
+connections in seconds. The machine stays, `state` `removed`, with
+`removed_at`; it emits `MachineRemoved`. It can be done again. When the
+record's write keeps losing to other writes, the account is cut off already
+and the call is `MachineBusyError` (`MACHINE_BUSY`, 409): remove it again.
+
+**Key life.** A machine makes its own keys, so IAM refuses a `machine/` key
+that expires more than 90 days later (`_KeySpec.expiry`), whoever asks; with
+no expiry it gets 90 days. `ci/` keys keep the 90-day default only.
 
 Nexus serves the machines under `/api/machines` and the page Account ›
 Machines (the "Machines" section of `libs/naas-abi/naas_abi/apps/nexus/AGENTS.md`).

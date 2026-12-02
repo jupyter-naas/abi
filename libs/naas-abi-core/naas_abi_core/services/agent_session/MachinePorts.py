@@ -200,9 +200,22 @@ class MachineRemovedError(AgentSessionError):
     status = 409
 
 
+class MachineBusyError(AgentSessionError):
+    """A removal whose write kept losing to other writes: its account is
+    already cut off; remove it again to mark it removed."""
+
+    code = "MACHINE_BUSY"
+    status = 409
+
+
 MACHINE_ERRORS_BY_CODE: dict[str, type[AgentSessionError]] = {
     cls.code: cls
-    for cls in (EnrolRefusedError, EnrolCodeLimitError, MachineRemovedError)
+    for cls in (
+        EnrolRefusedError,
+        EnrolCodeLimitError,
+        MachineRemovedError,
+        MachineBusyError,
+    )
 }
 
 

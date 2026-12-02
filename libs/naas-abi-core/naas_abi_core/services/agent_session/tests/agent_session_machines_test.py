@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
@@ -25,11 +25,13 @@ from naas_abi_core.services.agent_session.adapters.secondary.StaticAdapters impo
 )
 from naas_abi_core.services.agent_session.AgentSessionPorts import (
     InvalidContentError,
+    StoreConflict,
 )
 from naas_abi_core.services.agent_session.MachinePorts import (
     CODE_ALPHABET,
     EnrolCodeLimitError,
     EnrolRefusedError,
+    MachineBusyError,
     MachineNotFoundError,
     MachineState,
     NodeFacts,
@@ -322,6 +324,55 @@ def test_removal_revokes_every_key_suspends_the_account_and_tells_iam(world):
         assert world.service.machines.remove(machine.id).state == MachineState.REMOVED
 
 
+def test_removal_suspends_the_account_before_it_revokes_the_keys(world):
+    # Suspended first, the account makes no new key while its keys are revoked.
+    machine = enrolled(world, world.alice).machine
+    order: list[str] = []
+    suspend, revoke = world.iam.suspend_principal, world.iam.revoke_key
+
+    def suspending(principal_id, *args, **kwargs):
+        order.append("suspend")
+        return suspend(principal_id, *args, **kwargs)
+
+    def revoking(principal_id, key_id, *args, **kwargs):
+        order.append("revoke")
+        return revoke(principal_id, key_id, *args, **kwargs)
+
+    world.iam.suspend_principal = suspending  # type: ignore[method-assign]
+    world.iam.revoke_key = revoking  # type: ignore[method-assign]
+    with as_user(world.alice):
+        world.service.machines.remove(machine.id)
+    assert order == ["suspend", "revoke"]
+    # A suspended machine makes no key of its own.
+    context = world.h.context(world.iam._get_principal(machine.account_id))
+    with (
+        use_call_context(context),
+        pytest.raises(Exception, match="(?i)suspended|denied|not found"),
+    ):
+        world.iam.create_key(machine.account_id)
+
+
+def test_a_removal_that_keeps_losing_its_write_says_so_and_ends_next_time(world):
+    enrolment = enrolled(world, world.alice)
+    machine = enrolment.machine
+    store = world.service.machines.store
+    put = store.put_machine
+
+    def conflicting(_machine):
+        raise StoreConflict("another write")
+
+    store.put_machine = conflicting
+    with as_user(world.alice), pytest.raises(MachineBusyError):
+        world.service.machines.remove(machine.id)
+    assert world.events.of(MachineRemoved) == []
+    with pytest.raises(KeyRefusedError):  # the account is cut off already
+        world.iam.authenticate_key(enrolment.key)
+    store.put_machine = put
+    with as_user(world.alice):
+        assert world.service.machines.remove(machine.id).state == MachineState.REMOVED
+    assert len(world.events.of(MachineRemoved)) == 1
+
+
 def test_the_platform_admin_removes_a_machine(world):
     machine = enrolled(world, world.alice).machine
     with as_user(world.admin):
@@ -414,6 +465,35 @@ def test_a_heartbeat_of_a_removed_or_unknown_machine_does_nothing(world):
 
 
 # -- the machine's own keys (builtin.machine) ------------------------------------
+
+
+def test_a_machine_key_lasts_ninety_days_at_most(world):
+    # A machine makes its own keys: a stolen one must not mint a key that
+    # outlives the rotation.
+    machine = enrolled(world, world.alice).machine
+    iam: IAMService = world.iam
+    context = world.h.context(iam._get_principal(machine.account_id))
+    now = datetime.now(UTC)
+    with use_call_context(context):
+        for days in (91, 36500):
+            with pytest.raises(ValueError, match="90 days at most"):
+                iam.create_key(
+                    machine.account_id, expires_at=now + timedelta(days=days)
+                )
+        asked = now + timedelta(days=89)
+        assert (
+            iam.create_key(machine.account_id, expires_at=asked).record.expires_at
+            == asked
+        )
+        default = iam.create_key(machine.account_id).record.expires_at
+    assert default is not None
+    assert default - now <= timedelta(days=90, minutes=1)
+    # The engine itself, an operator's path, is held to the same limit.
+    with (
+        as_service_account("engine"),
+        pytest.raises(ValueError, match="90 days at most"),
+    ):
+        iam.create_key(machine.account_id, expires_at=now + timedelta(days=365))
 
 
 def test_a_machine_rotates_its_own_key_and_touches_no_other_accounts_keys(world):

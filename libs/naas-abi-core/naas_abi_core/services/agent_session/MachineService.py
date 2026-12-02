@@ -43,6 +43,7 @@ from naas_abi_core.services.agent_session.MachinePorts import (
     Machine,
     MachineAccount,
     MachineAccounts,
+    MachineBusyError,
     MachineNotFoundError,
     MachinePage,
     Machines,
@@ -70,6 +71,8 @@ _SUFFIX_ALPHABET = string.ascii_lowercase + string.digits
 _SUFFIX_LENGTH = 6
 _BASE_LENGTH = 40
 _NAME_TRIES = 5
+# How many times a removal writes the record before it gives up (MachineBusyError).
+REMOVE_ATTEMPTS = 5
 _UNFIT = re.compile(r"[^a-z0-9._-]+")
 
 
@@ -332,8 +335,7 @@ class MachineService(Machines):
         self.accounts.remove_account(machine.account_id)
         if machine.state == MachineState.REMOVED:
             return machine
-        removed = machine
-        for _ in range(3):
+        for _ in range(REMOVE_ATTEMPTS):
             try:
                 removed = self.store.put_machine(
                     machine.but(
@@ -347,6 +349,11 @@ class MachineService(Machines):
                 machine = self.store.get_machine(machine_id)  # a heartbeat wrote
                 if machine.state == MachineState.REMOVED:
                     return machine.but(online=False)
+        else:
+            # The account is cut off already; the record says so at the next try.
+            raise MachineBusyError(
+                f"Machine {machine_id} changed while it was removed: remove it again"
+            )
         with self._lock:
             self._heartbeats.pop(machine_id, None)
         self._emit(

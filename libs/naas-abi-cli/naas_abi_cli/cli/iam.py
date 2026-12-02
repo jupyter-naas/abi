@@ -343,7 +343,7 @@ def key() -> None:
 @click.option(
     "--expires-in-days",
     type=click.IntRange(min=1),
-    help="Default: never (ci/* and machine/*: 90).",
+    help="Default: never (ci/* and machine/*: 90; machine/* keys: 90 at most).",
 )
 @click.pass_context
 def key_create(

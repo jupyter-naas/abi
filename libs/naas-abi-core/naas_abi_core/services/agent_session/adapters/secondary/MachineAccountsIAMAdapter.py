@@ -66,15 +66,17 @@ class MachineAccountsIAMAdapter(MachineAccounts):
         return MachineKey(key_id=created.record.key_id, value=created.value)
 
     def remove_account(self, account_id: str) -> None:
+        """Suspend the account first, so that it makes no new key, then revoke
+        every key it has: a key made while the keys were revoked would stay."""
         iam = self._service()
-        now = datetime.now(UTC)
         with as_service_account(ENGINE):
-            for key in iam.list_keys(account_id):
-                if key.revoked_at is None and key.usable(now):
-                    iam.revoke_key(account_id, key.key_id)
             try:
                 record = iam.get_principal(account_id)
             except IAMNotFoundError:
                 return
             if record.status == "active":
                 iam.suspend_principal(account_id)
+            now = datetime.now(UTC)
+            for key in iam.list_keys(account_id):
+                if key.revoked_at is None and key.usable(now):
+                    iam.revoke_key(account_id, key.key_id)

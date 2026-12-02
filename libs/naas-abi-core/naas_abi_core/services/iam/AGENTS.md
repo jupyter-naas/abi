@@ -2169,7 +2169,7 @@ iam.broker_permissions(principal, key)  # records from authenticate_key; never c
   (base64url, no padding). Only `sha256(secret)` is stored (a fast hash suffices for 256
   bits of entropy), compared in constant time; the key is shown once. The value reaches
   a module as `ABI_SERVICE_KEY`. At most five active per account; `ci/*` and `machine/*` keys
-  expire in 90 days by default (`_KeySpec.expiry`), module keys never, personal keys within a year. Revocation takes effect at the next
+  expire in 90 days by default (`_KeySpec.expiry`), `machine/*` keys never later, module keys never, personal keys within a year. Revocation takes effect at the next
   exchange and at the broker within seconds: the engine's connection warden ends
   the key's connections, and the callout refuses them when they reconnect. `rotate_key` gives the new key a fresh default life and, at the
   limit of five, revokes the old key first. `last_used_at` is written at most
@@ -2263,7 +2263,8 @@ iam.broker_permissions(principal, key)  # records from authenticate_key; never c
   `abi.node.<subject token>.>` (`broker.node_subjects`, publish and subscribe: the engine
   requests there and the node answers on reply inboxes), and never hosting subjects: a
   machine is not a module. An enrolled machine (`agent_session`'s `enrol`) is one of
-  these, made by the engine with the code's owner as `owner_id`. Their keys expire in 90 days by default. The
+  these, made by the engine with the code's owner as `owner_id`. Their keys expire in 90 days by default,
+  and never later: a longer `expires_at` is refused, since a machine makes its own keys. The
   broker's WebSocket listener, the only way in from outside the host, admits machine keys
   only; the client port admits every service key (the listener rule, engine `AGENTS.md`).
   Operators run `abi iam machine create|list|revoke`: `create` shows the key once,

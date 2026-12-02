@@ -7,7 +7,8 @@
   ``_`` and ``.``, starting with a letter or a digit, at most 63 characters, so
   it never holds a ``/`` and reads the same in a log, a subject or a URL.
   ``create_service_account`` refuses a ``machine/`` name that does not match.
-* Its keys expire in 90 days unless told otherwise, like ``ci/`` keys.
+* Its keys expire in 90 days unless told otherwise, like ``ci/`` keys, and
+  never later: a longer expiry is refused (the machine makes its own keys).
 * At creation it holds ``builtin.machine`` only (``roles.machine_policy``): its
   own keys, to rotate them. The broker gives it the "Always" subjects and its
   node's subtree, ``abi.node.<subject token>.>`` (``broker.node_subjects``),
