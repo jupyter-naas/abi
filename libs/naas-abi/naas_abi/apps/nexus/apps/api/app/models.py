@@ -1283,3 +1283,37 @@ class AnalyticsJobModel(Base):
 
     name = Column(String(64), primary_key=True)
     last_run_at = Column(DateTime(timezone=False), nullable=False)
+
+
+# ============================================
+# Workspace activity (migration 0075, docs/adr/20261202_workspace_activity.md)
+# ============================================
+
+
+class WorkspaceActivityModel(Base):
+    """A change made in a workspace (a graph, a dataset, a deck, a task, ...): who did
+    what to which resource, and when. Members read the rows of what they may read."""
+
+    __tablename__ = "workspace_activity"
+    __table_args__ = (
+        Index("idx_workspace_activity_ws_at", "workspace_id", "created_at"),
+        Index(
+            "idx_workspace_activity_resource",
+            "workspace_id",
+            "resource_type",
+            "resource_id",
+            "created_at",
+        ),
+    )
+
+    id = Column(String(48), primary_key=True)
+    workspace_id = Column(String, ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False)
+    # No foreign key: a removed account's changes stay on the record.
+    actor_id = Column(String(255), nullable=True)
+    # created, updated, deleted, run, paused, resumed
+    action = Column(String(32), nullable=False)
+    # graph, ontology, dataset, slides, documents, sheets, task, file, app, orchestration
+    resource_type = Column(String(32), nullable=False)
+    resource_id = Column(String(1024), nullable=False)
+    summary = Column(String(500), nullable=False, default="")
+    created_at = Column(DateTime(timezone=False), nullable=False, default=_utcnow)
