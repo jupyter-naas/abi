@@ -2,7 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('@/stores/auth', () => ({ authFetch: vi.fn() }));
 
-import { base64UrlToUint8Array, releasePush, turnOnPush } from './push';
+import { base64UrlToUint8Array, releasePush, turnOffPush, turnOnPush } from './push';
+import { rememberedPushEndpoint, rememberPushEndpoint } from './push-endpoint';
 
 // A 65-byte P-256 point, base64url: the server's key, and another one (a key made again).
 const SERVER_KEY = `BA${'A'.repeat(84)}`;
@@ -96,6 +97,19 @@ function server(devices: { id: string; endpoint: string; key: string }[]) {
   return { fetcher, calls, devices };
 }
 
+/** `window.localStorage`, in memory. */
+function memoryStorage(): Map<string, string> {
+  const items = new Map<string, string>();
+  vi.stubGlobal('window', {
+    localStorage: {
+      getItem: (key: string) => items.get(key) ?? null,
+      setItem: (key: string, value: string) => void items.set(key, value),
+      removeItem: (key: string) => void items.delete(key),
+    },
+  });
+  return items;
+}
+
 beforeEach(() => {
   vi.unstubAllGlobals();
 });
@@ -145,7 +159,28 @@ describe('turning push on', () => {
 });
 
 describe('signing out', () => {
-  it('removes this browser’s device of the person signing out, then drops the subscription', async () => {
+  it('drops the subscription and sends nothing to the server: the logout request removed the device', async () => {
+    const mine = subscription('https://fcm.googleapis.com/fcm/send/mine', SERVER_KEY);
+    browser(mine);
+    const storage = memoryStorage();
+    rememberPushEndpoint(mine.endpoint);
+    expect(storage.get('nexus-push-endpoint')).toBe(mine.endpoint);
+
+    await releasePush();
+
+    expect(mine.unsubscribe).toHaveBeenCalledOnce();
+    expect(rememberedPushEndpoint()).toBeNull();
+  });
+
+  it('does nothing when this browser never turned push on', async () => {
+    browser(null);
+    await releasePush();
+    expect(rememberedPushEndpoint()).toBeNull();
+  });
+});
+
+describe('turning push off', () => {
+  it('removes this browser’s device, then drops the subscription', async () => {
     const mine = subscription('https://fcm.googleapis.com/fcm/send/mine', SERVER_KEY);
     browser(mine);
     const api = server([
@@ -153,25 +188,35 @@ describe('signing out', () => {
       { id: 'dev-2', endpoint: 'https://fcm.googleapis.com/fcm/send/phone', key: SERVER_KEY },
     ]);
 
-    await releasePush(api.fetcher);
+    await turnOffPush(api.fetcher);
 
     expect(api.devices.map((d) => d.id)).toEqual(['dev-2']); // the phone keeps its push
     expect(mine.unsubscribe).toHaveBeenCalledOnce();
   });
 
-  it('still drops the subscription when the server cannot be reached', async () => {
+  it.each([
+    ['the feature was just turned off (404)', async () => json({ detail: 'Not Found' }, 404)],
+    ['the server fails (503)', async () => json({ detail: 'down' }, 503)],
+    ['there is no network', async () => Promise.reject(new TypeError('Failed to fetch'))],
+  ])('still drops the subscription when %s', async (_case, answer) => {
     const mine = subscription('https://fcm.googleapis.com/fcm/send/mine', SERVER_KEY);
     browser(mine);
+    memoryStorage();
+    rememberPushEndpoint(mine.endpoint);
 
-    await releasePush(vi.fn(async () => Promise.reject(new TypeError('Failed to fetch'))));
+    await turnOffPush(vi.fn(answer));
 
     expect(mine.unsubscribe).toHaveBeenCalledOnce();
+    expect(rememberedPushEndpoint()).toBeNull();
   });
+});
 
-  it('does nothing when this browser never turned push on', async () => {
+describe('the remembered endpoint', () => {
+  it('is the new subscription’s after push is turned on', async () => {
     browser(null);
+    memoryStorage();
     const api = server([]);
-    await releasePush(api.fetcher);
-    expect(api.calls).toEqual([]);
+    await turnOnPush(api.fetcher);
+    expect(rememberedPushEndpoint()).toBe('https://fcm.googleapis.com/fcm/send/new-1');
   });
 });

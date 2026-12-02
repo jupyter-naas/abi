@@ -355,3 +355,57 @@ def test_dates_are_iso(client) -> None:
     item = client.post("/api/notifications/test").json()
     assert datetime.fromisoformat(item["created_at"]).tzinfo is not None
     assert datetime.fromisoformat(item["created_at"]) <= datetime.now(UTC)
+
+
+def test_a_device_with_no_known_key_is_stale_and_gets_no_push(client, service, push) -> None:
+    """One rule in the device list and in the service: a device it does not push to
+    shows as stale."""
+    from dataclasses import replace
+
+    added = client.post(
+        "/api/notifications/devices", json={"endpoint": ENDPOINT, "keys": browser_keys()}
+    ).json()
+    store = service.adapter
+    [device] = store.list_devices("member")
+    store.update_device(replace(device, application_server_key=""))
+    assert client.get("/api/notifications/devices").json()["devices"][0]["stale"] is True
+    client.post("/api/notifications/test")
+    assert push.sent == []
+    assert added["id"] == device.id
+
+
+def test_a_conflict_after_each_try_is_409_with_retry_after(client, service, monkeypatch) -> None:
+    from naas_abi_core.services.notification.NotificationPorts import StoreConflict
+
+    def conflict() -> None:
+        raise StoreConflict("item")
+
+    monkeypatch.setattr(service, "send_test", conflict)
+    response = client.post("/api/notifications/test")
+    assert response.status_code == 409
+    assert response.headers["retry-after"] == "1"
+
+
+# -- sign-out ---------------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_the_sign_out_removes_only_the_signing_out_users_device(
+    client, service, signed_in, offer
+) -> None:
+    """The logout request names this browser's push endpoint; the server forgets the
+    device of the person signing out, not another person's device on that endpoint."""
+    request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(notification=service)))
+    client.post("/api/notifications/devices", json={"endpoint": ENDPOINT, "keys": browser_keys()})
+    signed_in["user"] = "other"
+    client.post("/api/notifications/devices", json={"endpoint": ENDPOINT, "keys": browser_keys()})
+
+    assert await runtime.release_device_at_sign_out(request, "member", ENDPOINT) is True
+    assert service.adapter.list_devices("member") == []
+    assert len(service.adapter.list_devices("other")) == 1
+    # Again, a bad endpoint, or the feature off: nothing, and no error.
+    assert await runtime.release_device_at_sign_out(request, "member", ENDPOINT) is False
+    assert await runtime.release_device_at_sign_out(request, "other", 42) is False
+    offer["on"] = False
+    assert await runtime.release_device_at_sign_out(request, "other", ENDPOINT) is False
+    assert len(service.adapter.list_devices("other")) == 1

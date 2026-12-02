@@ -101,6 +101,15 @@ export function applyClosed(state: InboxState, item: NotificationItem): InboxSta
   };
 }
 
+/** Waits closed on the server (live events): they leave "Needs you", also from the
+ *  pages "Load more" brought, which a new first page does not cover. */
+export function applyClosedIds(state: InboxState, ids: Iterable<string>): InboxState {
+  const closed = new Set(ids);
+  if (!closed.size) return state;
+  const needsYou = without(state.needs_you, closed);
+  return needsYou === state.needs_you ? state : { ...state, needs_you: needsYou };
+}
+
 /** Whether the inbox has unread items loaded (for "Mark all read"). */
 export function hasUnread(state: InboxState): boolean {
   return state.needs_you.items.some((i) => i.unread) || state.recent.items.some((i) => i.unread);

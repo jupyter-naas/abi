@@ -71,37 +71,26 @@ const CSRF_HEADER = 'X-CSRF-Token';
 const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 
 import { getApiUrl } from '@/lib/config';
+import { rememberedPushEndpoint } from '@/lib/notifications/push-endpoint';
 import {
   SETTINGS_CACHE_HEADER,
   fetchWithSettingsCacheFallback,
   shouldUseSettingsCache,
 } from '@/lib/settings-cache';
 
-// How long the sign-out waits for this browser's push subscription to be released.
-const PUSH_RELEASE_WAIT_MS = 3000;
-
 /** Whether this browser can hold a push subscription at all (a service worker). */
 function mayHavePush(): boolean {
   return typeof navigator !== 'undefined' && 'serviceWorker' in navigator;
 }
 
-/** Release this browser's push device for the person signing out, with the session they
- *  still have (the CSRF token is read before the state is cleared). Never rejects. */
-async function releasePushAtSignOut(csrfToken: string | null): Promise<void> {
+/** After the logout request has gone: this browser drops its push subscription
+ *  (lib/notifications/push.ts). Never rejects. */
+async function releasePushAtSignOut(): Promise<void> {
   if (typeof window === 'undefined') return;
-  const fetcher = (url: string, options: RequestInit = {}) =>
-    fetch(url.startsWith('http') ? url : `${getApiUrl()}${url}`, {
-      ...options,
-      credentials: 'include',
-      headers: {
-        ...((options.headers as Record<string, string> | undefined) ?? {}),
-        ...(csrfToken ? { [CSRF_HEADER]: csrfToken } : {}),
-      },
-    });
   try {
     // Loaded here: push.ts reads this store.
     const { releasePush } = await import('@/lib/notifications/push');
-    await releasePush(fetcher);
+    await releasePush();
   } catch {
     // Best effort.
   }
@@ -130,24 +119,24 @@ export const useAuthStore = create<AuthState>()(
         clearViewFlag();
         forgetSettingsPaths();
         const { csrfToken } = get();
-        // First, while the session still answers: this browser stops getting the pushes
-        // of the person signing out (lib/notifications/push.ts). It waits at most a few
-        // seconds; the sign-out goes on whatever happens.
-        const released = mayHavePush()
-          ? Promise.race([
-              releasePushAtSignOut(csrfToken),
-              new Promise<void>((resolve) => setTimeout(resolve, PUSH_RELEASE_WAIT_MS)),
-            ])
-          : Promise.resolve();
-        // The API ends the session; the provider may end its own too.
-        void released
-          .then(() =>
-            fetch(`${getApiUrl()}/api/auth/oidc/logout`, {
-              method: 'POST',
-              credentials: 'include',
-              headers: csrfToken ? { [CSRF_HEADER]: csrfToken } : {},
-            }),
-          )
+        // The API ends the session at once, here, before anything else can wait: a
+        // caller may leave the page right after this call. `keepalive` lets the request
+        // go on when the page unloads. It names this browser's push endpoint, so the
+        // server forgets that device of the person signing out in the same request.
+        const pushEndpoint = mayHavePush() ? rememberedPushEndpoint() : null;
+        const headers: Record<string, string> = csrfToken ? { [CSRF_HEADER]: csrfToken } : {};
+        if (pushEndpoint) headers['Content-Type'] = 'application/json';
+        const loggedOut = fetch(`${getApiUrl()}/api/auth/oidc/logout`, {
+          method: 'POST',
+          credentials: 'include',
+          keepalive: true,
+          headers,
+          ...(pushEndpoint ? { body: JSON.stringify({ push_endpoint: pushEndpoint }) } : {}),
+        });
+        // Then the browser drops its subscription; the sign-out never waits for it.
+        if (mayHavePush()) void releasePushAtSignOut();
+        // The provider may end its own session too.
+        void loggedOut
           .then((r) => (r.ok ? r.json() : null))
           .then((data) => {
             if (data?.end_session_url && typeof window !== 'undefined') {
