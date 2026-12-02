@@ -17,15 +17,21 @@ interface NotificationsState {
   counts: NotificationCounts | null;
   /** Bumped when the inbox's lists changed on the server. */
   revision: number;
+  /** The ids of the waits a live event said were closed (the newest few): the inbox
+   *  removes them from "Needs you", also from the pages "Load more" brought. */
+  closedIds: string[];
   /** Set the counts from the server (an event, a read): the feature is on. */
   setCounts: (counts: NotificationCounts) => void;
-  /** The inbox should read its lists again. */
-  bump: () => void;
+  /** The inbox should read its lists again; `closedId`: a wait closed on the server. */
+  bump: (closedId?: string | null) => void;
   /** Nothing kept: `unknown` while no one is signed in (yet), `off` during a view. */
   reset: (status?: 'unknown' | 'off') => void;
   /** Read the counts again; a change bumps the revision. */
   refresh: (fetcher?: Fetcher) => Promise<void>;
 }
+
+// How many ids of waits closed by live events the store keeps.
+const MAX_CLOSED_IDS = 200;
 
 // A reset, or counts set from the server, while a read runs makes its answer stale.
 let generation = 0;
@@ -37,14 +43,19 @@ export const useNotificationsStore = create<NotificationsState>()((set, get) => 
   status: 'unknown',
   counts: null,
   revision: 0,
+  closedIds: [],
   setCounts: (counts) => {
     generation += 1;
     set({ status: 'on', counts });
   },
-  bump: () => set((state) => ({ revision: state.revision + 1 })),
+  bump: (closedId) =>
+    set((state) => ({
+      revision: state.revision + 1,
+      closedIds: closedId ? [...state.closedIds.filter((id) => id !== closedId), closedId].slice(-MAX_CLOSED_IDS) : state.closedIds,
+    })),
   reset: (status = 'off') => {
     generation += 1;
-    set({ status, counts: null });
+    set({ status, counts: null, closedIds: [] });
   },
   refresh: async (fetcher) => {
     const mine = ++generation;

@@ -73,3 +73,38 @@ describe('authFetch', () => {
     expect(fetch).toHaveBeenCalledTimes(3);
   });
 });
+
+describe('sign-out', () => {
+  it('sends the logout at once, with keepalive, so it goes even when the page leaves right after', () => {
+    vi.mocked(fetch).mockResolvedValue(response(200, { status: 'logged out' }));
+    useAuthStore.getState().logout();
+    // Synchronously: no wait before the request starts.
+    const [url, init] = vi.mocked(fetch).mock.calls[0];
+    expect(url).toBe('https://api.example.test/api/auth/oidc/logout');
+    expect(init).toMatchObject({ method: 'POST', credentials: 'include', keepalive: true });
+    expect((init?.headers as Record<string, string>)['X-CSRF-Token']).toBe('csrf-1');
+  });
+
+  it('names this browser’s push endpoint, so the server removes the device in the same request', () => {
+    const endpoint = 'https://fcm.googleapis.com/fcm/send/mine';
+    const items = new Map([['nexus-push-endpoint', endpoint]]);
+    vi.stubGlobal('navigator', { serviceWorker: { getRegistration: vi.fn(async () => undefined) } });
+    vi.stubGlobal('window', {
+      location: { pathname: '/workspace/w', href: '' },
+      localStorage: {
+        getItem: (key: string) => items.get(key) ?? null,
+        setItem: (key: string, value: string) => void items.set(key, value),
+        removeItem: (key: string) => void items.delete(key),
+      },
+    });
+    vi.mocked(fetch).mockResolvedValue(response(200, { status: 'logged out' }));
+    useAuthStore.getState().logout();
+    // With a window, this host's own web pass is dropped too: find the logout among them.
+    const logout = vi.mocked(fetch).mock.calls.find(([url]) => String(url).endsWith('/api/auth/oidc/logout'));
+    expect(logout).toBeDefined();
+    const [, init] = logout!;
+    expect(init?.keepalive).toBe(true);
+    expect(JSON.parse(String(init?.body))).toEqual({ push_endpoint: endpoint });
+    expect((init?.headers as Record<string, string>)['Content-Type']).toBe('application/json');
+  });
+});

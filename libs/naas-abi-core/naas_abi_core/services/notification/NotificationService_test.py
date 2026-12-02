@@ -269,7 +269,7 @@ def test_switches_decide_the_email_and_the_push(service, push):
     by_key = {i.key: i for i in store.unread("bob", 10)}
     assert by_key["done"].email_due_at is None
     assert by_key["mention"].email_due_at is not None
-    assert [p[1]["tag"] for p in push.sent] == ["done"]
+    assert [p[1]["category"] for p in push.sent] == [AGENT_FINISHED]
 
 
 def test_with_the_gate_closed_nothing_is_kept_or_sent(clock, push, live, mail):
@@ -376,7 +376,7 @@ def test_the_push_payload_and_urgency(service, push):
     assert urgency == "high" and normal == "normal"
     assert set(payload) == {"title", "body", "link", "id", "tag", "category"}
     assert len(payload["title"]) <= 120 and len(payload["body"]) <= 240
-    assert payload["tag"] == "approve-1" and payload["link"].startswith("/")
+    assert payload["tag"] == payload["id"] and payload["link"].startswith("/")
     with as_user("bob"):
         [kept] = service.list_devices()
     assert kept.id == device and kept.last_success_at == T0 and kept.failures == 0
@@ -562,7 +562,7 @@ def test_cleanup_removes_old_read_or_closed_items(service, clock):
 
 def test_a_long_push_payload_keeps_the_devices(service, push):
     """A link of 2000 non-ASCII characters still fits: the push drops its
-    body, its key, then its link. No device is removed."""
+    body, then its link. No device is removed."""
     add_device(service)
     notify(service, link="/w/" + "é" * 1990, body="é" * 900)
     [(_, payload, _)] = push.sent
@@ -748,3 +748,65 @@ def test_the_vapid_key_is_read_again_after_a_while(clock):
         assert service.vapid_public_key() == first
         clock.advance(minutes=6)
         assert service.vapid_public_key() != first
+
+
+# -- review round 1 of the whole job ----------------------------------------------
+
+
+class Switch:
+    """A gate the platform can turn off after items were made."""
+
+    def __init__(self) -> None:
+        self.on = True
+
+    def enabled(self) -> bool:
+        return self.on
+
+
+def test_no_email_goes_after_the_platform_stops_offering_the_feature(clock):
+    gate = Switch()
+    mail = FakeEmail()
+    service = NotificationService(
+        NotificationMemoryStore(), email=mail, gate=gate, clock=clock
+    )
+    [identifier] = notify(service)
+    gate.on = False
+    clock.advance(minutes=20)
+    assert service.send_due_emails() == 0
+    assert mail.sent == []
+    # The email stays due: it goes if the feature comes back while unread.
+    assert service.adapter.get(identifier).email_due_at == T0 + timedelta(minutes=15)
+    gate.on = True
+    assert service.send_due_emails() == 1
+    assert [m[0] for m in mail.sent] == ["bob"]
+
+
+def test_no_push_goes_after_the_platform_stops_offering_the_feature(clock, push):
+    gate = Switch()
+    queued: list = []
+    service = NotificationService(
+        NotificationMemoryStore(),
+        push_sender=push,
+        gate=gate,
+        vapid_store=MemoryVapidKeyStore(),
+        clock=clock,
+        push_runner=queued.append,
+    )
+    add_device(service)
+    notify(service)
+    assert len(queued) == 1
+    gate.on = False
+    queued[0]()
+    assert push.sent == []
+
+
+def test_the_push_tag_is_the_item_id_not_the_producers_key(service, push):
+    """Keys are unique per producer only: two producers with one key must not
+    replace each other's notification on the device."""
+    add_device(service)
+    with producer("first"):
+        [first] = notify(service, key="approval:42")
+    with producer("second"):
+        [second] = notify(service, key="approval:42")
+    assert first != second
+    assert [p[1]["tag"] for p in push.sent] == [first, second]

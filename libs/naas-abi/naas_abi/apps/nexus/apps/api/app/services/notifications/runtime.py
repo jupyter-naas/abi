@@ -97,6 +97,38 @@ async def call(user_id: str, operation: Callable[[], _T]) -> _T:
     return await run_in_threadpool(run)
 
 
+# The longest push endpoint a device can have (``DeviceBody.endpoint``).
+MAX_ENDPOINT = 2000
+
+
+async def release_device_at_sign_out(request: Any, user_id: str, endpoint: object) -> bool:
+    """At sign-out: the service forgets the device of ``user_id`` whose push endpoint is
+    ``endpoint`` (the browser that signs out), so that browser gets no more of this
+    person's pushes. It runs in the logout request, so the browser does not wait for it
+    before it ends the session. Another person's device with the same endpoint stays.
+    Never raises: True when a device was removed."""
+    if not isinstance(endpoint, str) or not endpoint or len(endpoint) > MAX_ENDPOINT:
+        return False
+    try:
+        if not offered():
+            return False
+        service = notification_service(request)
+        from naas_abi_core.engine.call_context import call_subject
+        from naas_abi_core.services.notification.NotificationPorts import device_id
+
+        def remove() -> bool:
+            subject = call_subject()
+            if subject is None:
+                return False
+            service.remove_device(device_id(subject, endpoint))
+            return True
+
+        return await call(user_id, remove)
+    except Exception as exc:  # noqa: BLE001 - no device, or no service: the sign-out goes on
+        logger.info(f"[notifications] no push device removed at sign-out: {exc}")
+        return False
+
+
 def configure(engine: Any, base_url: str) -> bool:
     """Give the engine's own service its gate and the web app's base URL (Nexus's
     ``frontend_url``); False when this engine has none (a client engine)."""
@@ -215,6 +247,7 @@ __all__ = [
     "offered",
     "relay_message",
     "relayed",
+    "release_device_at_sign_out",
     "require_offered",
     "start_live_relay",
     "user_room",

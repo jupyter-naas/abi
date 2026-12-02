@@ -17,6 +17,7 @@ import {
 } from '@/lib/notifications/api';
 import {
   applyClosed,
+  applyClosedIds,
   applyPage,
   applyRead,
   emptyInbox,
@@ -76,7 +77,10 @@ export function Inbox({ onOpen, className }: { onOpen?: () => void; className?: 
     try {
       const [needsYou, recent] = await Promise.all([fetchInboxPage('needs_you'), fetchInboxPage('recent')]);
       if (mine !== readId.current) return;
-      setInbox((state) => applyPage(applyPage(state, 'needs_you', needsYou), 'recent', recent));
+      const closedIds = useNotificationsStore.getState().closedIds;
+      setInbox((state) =>
+        applyClosedIds(applyPage(applyPage(state, 'needs_you', needsYou), 'recent', recent), closedIds),
+      );
       setLoadError(null);
     } catch (error) {
       if (mine === readId.current) setLoadError(messageOf(error, 'Could not load your notifications.'));
@@ -93,7 +97,8 @@ export function Inbox({ onOpen, className }: { onOpen?: () => void; className?: 
     setLoadingMore(list);
     try {
       const page = await fetchInboxPage(list, cursor);
-      setInbox((state) => applyPage(state, list, page, { more: true }));
+      const closedIds = useNotificationsStore.getState().closedIds;
+      setInbox((state) => applyClosedIds(applyPage(state, list, page, { more: true }), closedIds));
     } catch (error) {
       toast.error(messageOf(error, 'Could not load more notifications.'));
     } finally {

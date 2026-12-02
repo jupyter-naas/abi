@@ -31,6 +31,7 @@ from naas_abi_core.services.notification.NotificationPorts import (
     Preferences,
     PushDevice,
     PushNotConfigured,
+    StoreConflict,
     Switches,
 )
 from pydantic import BaseModel, Field
@@ -155,6 +156,13 @@ def _refusal(exc: Exception) -> HTTPException:
         return HTTPException(status_code=400, detail=str(exc))
     if isinstance(exc, PushNotConfigured):
         return HTTPException(status_code=503, detail="Push is not configured")
+    if isinstance(exc, StoreConflict):
+        # Concurrent writes won each try: the request can be sent again.
+        return HTTPException(
+            status_code=409,
+            detail="The item changed at the same time; try again",
+            headers={"Retry-After": "1"},
+        )
     if isinstance(exc, PermissionDeniedError):
         return HTTPException(status_code=403, detail="Not allowed")
     # IAMNotFoundError: a resource the caller cannot see, as if it did not exist.
@@ -168,6 +176,7 @@ _SERVICE_ERRORS = (
     NotClosable,
     InvalidNotification,
     PushNotConfigured,
+    StoreConflict,
     PermissionDeniedError,
     IAMNotFoundError,
 )
@@ -254,7 +263,8 @@ def _device(device: PushDevice, key: str | None, endpoint: str | None) -> Device
         added_at=device.added_at,
         last_success_at=device.last_success_at,
         failures=device.failures,
-        stale=bool(key) and device.application_server_key != key,
+        # The service's own rule: a device it does not push to is stale.
+        stale=bool(key) and not device.works_with(key or ""),
         current=bool(endpoint) and device.endpoint == endpoint,
     )
 
