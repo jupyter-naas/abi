@@ -134,6 +134,14 @@ class ServicesProxy:
 
         return self.__engine.services.vector_store
 
+    def vector_store_available(self) -> bool:
+        if (
+            not self.__unlocked
+            and VectorStoreService not in self.__module_dependencies.services
+        ):
+            return False
+        return self.__engine.services.vector_store_available()
+
     @property
     def secret(self) -> Secret:
         self.__ensure_access(Secret)
