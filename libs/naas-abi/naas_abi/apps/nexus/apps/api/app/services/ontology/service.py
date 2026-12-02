@@ -18,6 +18,12 @@ from naas_abi.apps.nexus.apps.api.app.core.workspace_catalog_seed import (
 )
 from naas_abi.apps.nexus.apps.api.app.services.graph.graph__schema import GraphQuerySpecError
 from naas_abi.apps.nexus.apps.api.app.services.graph.query.sparql_safe import sparql_iri
+from naas_abi.apps.nexus.apps.api.app.services.graph_read_model.port import (
+    ONTOLOGY,
+    GraphStats,
+    IGraphReadModelReader,
+    OntologyRecord,
+)
 from naas_abi.apps.nexus.apps.api.app.services.ontology.ontology__schema import (
     CreatedOntologyData,
     OntologyExportData,
@@ -859,6 +865,40 @@ def _get_ontology_metadata(triple_store: TripleStoreService, ontology_iri: str) 
 # ── Service ───────────────────────────────────────────────────────────────────
 
 
+def _items_of_records(
+    records: list[OntologyRecord], catalog_refs: list[str] | None
+) -> list[OntologyFileItemData]:
+    """The read model's rows as the live listing gives them, narrowed the same way: a
+    module's or a remote module's by the seed, a created one by its IRI, then the
+    catalog filter."""
+    wanted = None if catalog_refs is None else set(catalog_refs)
+    items: list[OntologyFileItemData] = []
+    for record in records:
+        if wanted is not None:
+            if record.source == "workspace":
+                if record.path not in wanted:
+                    continue
+            elif not ontology_matches_seed(record.path, record.module_key, catalog_refs or []):
+                continue
+        items.append(
+            OntologyFileItemData(
+                name=record.name,
+                path=record.path,
+                module_name=record.module_name,
+                description=record.description,
+                license=record.license,
+                contributors=list(record.contributors),
+                date=record.date,
+                imports=list(record.imports),
+                source=record.source,
+                iri=record.iri,
+                workspace_id=record.workspace_id,
+            )
+        )
+    items.sort(key=lambda item: (item.module_name.lower(), item.name.lower()))
+    return filter_ontology_catalog(items, catalog_refs)
+
+
 class OntologyService:
     def __init__(
         self,
@@ -867,8 +907,12 @@ class OntologyService:
         *,
         registry: OntologyRegistry | None = None,
         graphs: OntologyGraphs | None = None,
+        read_model: IGraphReadModelReader | None = None,
     ) -> None:
         self._triple_store_getter = triple_store_getter
+        # The graph read model (#1737): the ontologies' list and stats, read from Nexus's
+        # tables once built. None: listed from the modules and the registry each time.
+        self.read_model = read_model
         self._abi_module_getter = abi_module_getter
         # In-memory storage (replace with persistence later)
         self._ontology_items: list[OntologyItemData] = []
@@ -1302,6 +1346,25 @@ class OntologyService:
     async def _list_ontology_files(
         self, catalog_refs: list[str] | None
     ) -> list[OntologyFileItemData]:
+        if self.read_model is not None:
+            records = await self.read_model.ontology_catalog()
+            if records is not None:
+                return _items_of_records(records, catalog_refs)
+        return await self.list_ontology_files_live(catalog_refs)
+
+    async def ontology_stats(self, paths: list[str]) -> dict[str, GraphStats]:
+        """The read model's stats of these ontologies (declarations and their label,
+        definition and example coverage); none without a read model. Missing ones are
+        counted in the background."""
+        if self.read_model is None or not paths:
+            return {}
+        return await self.read_model.stats(paths, ONTOLOGY)
+
+    async def list_ontology_files_live(
+        self, catalog_refs: list[str] | None
+    ) -> list[OntologyFileItemData]:
+        """The ontologies as the modules, the schema graph and the registry list them
+        now: what the read model is built from."""
         try:
             abi_module = self._get_abi_module()
             abi_ontologies: list[str] = list(abi_module.ontologies)

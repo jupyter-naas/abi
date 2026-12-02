@@ -21,6 +21,7 @@ import { Loading } from '@/components/ui/spinner';
 import { Tabs, type TabItem } from '@/components/ui/tabs';
 import { SettingsBackButton } from '@/components/settings/settings-ui';
 import { useGraphRequest } from '@/hooks/use-graph-request';
+import { computedNote } from '@/lib/computed-at';
 import {
   explorerQuery,
   explorerRequest,
@@ -80,6 +81,7 @@ export function KnowledgeGraphList({
   const labels = new Map((overview?.graphs ?? []).map((g) => [g.uri, g.label]));
   const canCreate = !!onNewGraph && overview?.permissions?.can_create_graph === true;
   const pending = overview?.pending?.length ?? 0;
+  const computed = pending === 0 && records.length > 0 ? computedNote(overview?.computed_at) : null;
 
   let body: ReactNode;
   if (error)
@@ -151,6 +153,11 @@ export function KnowledgeGraphList({
       {pending > 0 && !error ? (
         <p className="knowledge-graph-note" role="status">
           Counting {pending} of {records.length} graphs… Their figures show as soon as they are counted.
+        </p>
+      ) : null}
+      {computed && !error ? (
+        <p className="knowledge-graph-note" role="status" data-testid="graphs-computed-at" title={overview?.computed_at ?? undefined}>
+          {computed}
         </p>
       ) : null}
       {body}

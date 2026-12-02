@@ -10,7 +10,8 @@
  *   /settings/data/knowledge-graph?graph=…&view=…       → one graph: KPIs, Instances · Network · Details
  *   /settings/data/knowledge-graph?browse=1             → the browser
  *
- * The graphs' list ends with the store's snapshots (`knowledge-graph-snapshots`).
+ * The graphs' list ends with the store's snapshots (`knowledge-graph-snapshots`) and the
+ * read model the pages read (`knowledge-graph-read-model`, #1737).
  */
 import { useMemo } from 'react';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
@@ -20,6 +21,7 @@ import { KnowledgeGraphPage } from '@/components/graph/explorer/knowledge-graph-
 import { useGraphRequest } from '@/hooks/use-graph-request';
 import { explorerRequest, explorerScope, type ExplorerCatalog, type KnowledgeGraphTarget } from '@/lib/graph-explorer';
 import { SystemFrame, SystemRefresh } from '../../system-frame';
+import { KnowledgeGraphReadModel } from './knowledge-graph-read-model';
 import { KnowledgeGraphSnapshots } from './knowledge-graph-snapshots';
 
 const PLATFORM: KnowledgeGraphTarget = { scope: 'platform' };
@@ -55,7 +57,12 @@ export function PlatformKnowledgeGraph() {
             </>
           }
         />
-        {params.get('graph') ? null : <KnowledgeGraphSnapshots />}
+        {params.get('graph') ? null : (
+          <>
+            <KnowledgeGraphSnapshots />
+            <KnowledgeGraphReadModel />
+          </>
+        )}
       </div>
     </SystemFrame>
   );

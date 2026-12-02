@@ -96,6 +96,16 @@ rule of its own.
   the run id; checked first: 404 unknown snapshot or graph, 409 unfinished, 400
   confirm, 501 a store without named graphs, 503 no snapshot service or job host.
   Tests: `graph_snapshots_test.py`.
+- **The graph read model** (#1737, ADR `20261202_graph_read_model`, package
+  `services/graph_read_model/`). `GraphService(read_model=...)` tells it of every
+  successful write (`_projected`: never raises) and reads the list (`list_graphs`), the
+  overview's and catalog's counts (`_graph_snapshots`: never counted while the page waits,
+  `computed_at` in the answer) and the term search (`search_terms`) from it. Without a
+  read model (tests, `read_model=None`) every read is the triple store's, as before. Its
+  source is `adapters/secondary/read_model_source.py` (as `api`). Routes
+  (`graph__primary_adapter__read_model.py`, mounted on this router): `GET /terms/search`
+  (the pickers), `GET /admin/read-model`, `POST /admin/read-model/rebuild`. Tests:
+  `graph_read_model_test.py` (real IAM and store), `graph_read_model_routes_test.py`.
 
 ## Tests
 

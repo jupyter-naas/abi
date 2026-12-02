@@ -5,12 +5,13 @@ import { create } from 'zustand';
 import { authFetch } from '@/stores/auth';
 import { getApiUrl } from '@/lib/config';
 import type { DashboardFile } from '@/lib/ontology-dashboard';
-import type { OntologyFileMeta } from '@/lib/ontology-page';
+import type { OntologyFileMeta, OntologyFileStats } from '@/lib/ontology-page';
 
 type ApiFile = {
   path?: string; name?: string; module_name?: string; moduleName?: string; description?: string | null;
   imports?: string[] | null; source?: string | null; license?: string | null; contributors?: string[] | null; date?: string | null;
   iri?: string | null; workspace_id?: string | null; editable?: boolean | null;
+  stats?: { types?: number; coverage?: number | null; computed_at?: string } | null;
 };
 type Inventory = {
   workspaceId: string; revision: number; files: DashboardFile[]; meta: Map<string, OntologyFileMeta>; loading: boolean; error?: string;
@@ -22,6 +23,12 @@ export const useOntologyMeta = create<{ workspaceId: string | null; meta: Record
   workspaceId: null,
   meta: {},
 }));
+
+/** The read model's counts of a file (#1737), null while they are being computed. */
+export function fileStats(stats: ApiFile['stats']): OntologyFileStats | null {
+  if (!stats || typeof stats.types !== 'number' || typeof stats.computed_at !== 'string') return null;
+  return { types: stats.types, coverage: typeof stats.coverage === 'number' ? stats.coverage : null, computedAt: stats.computed_at };
+}
 
 /** The workspace's ontology files (`GET /api/ontology/ontologies`), with what the list adds to each. */
 export function useOntologyInventory(workspaceId: string | null, revision: number) {
@@ -44,6 +51,7 @@ export function useOntologyInventory(workspaceId: string | null, revision: numbe
           imports: Array.isArray(item.imports) ? item.imports : [], source: item.source ?? null,
           license: item.license ?? null, contributors: Array.isArray(item.contributors) ? item.contributors : [], date: item.date ?? null,
           iri: item.iri ?? null, workspaceId: item.workspace_id ?? null, editable: item.editable === true,
+          stats: fileStats(item.stats),
         }]));
         if (cancelled) return;
         setInventory({ workspaceId, revision, files, meta, loading: false });

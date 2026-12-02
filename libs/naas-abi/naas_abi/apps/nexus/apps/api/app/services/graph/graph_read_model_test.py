@@ -1,0 +1,200 @@
+"""The graph service with the read model (#1737), on the real IAM and the real triple
+store (``graph_offer_test``'s world): what a write projects, that the list, the overview
+and search read the read model, that search finds only what the caller reads, and that a
+broken read model never fails a write. The read model is the in-memory one; its source
+is the triple store adapter Nexus runs."""
+
+from __future__ import annotations
+
+import asyncio
+from unittest.mock import patch
+
+import pytest
+from naas_abi import ABIModule
+from naas_abi.apps.nexus.apps.api.app.services.graph.adapters.secondary import graph_iam
+from naas_abi.apps.nexus.apps.api.app.services.graph.adapters.secondary.read_model_source import (  # noqa: E501
+    TripleStoreGraphSource,
+)
+from naas_abi.apps.nexus.apps.api.app.services.graph.graph_offer_test import (  # noqa: F401
+    _CONFIG,
+    team,
+    world,
+)
+from naas_abi.apps.nexus.apps.api.app.services.graph_read_model.factory import (
+    build_graph_read_model,
+)
+from naas_abi.apps.nexus.apps.api.app.services.graph_read_model.port import CatalogQuery
+from naas_abi.apps.nexus.apps.api.app.services.graph_read_model.service import (
+    GraphReadModelService,
+)
+
+with patch.object(ABIModule, "get_instance", return_value=_CONFIG):
+    from naas_abi.apps.nexus.apps.api.app.services.graph.service import GraphService
+
+PERSON = "http://example.org/Person"
+
+
+class Wired:
+    """The world's graph service, given a read model over the world's triple store."""
+
+    def __init__(self, graph_world, read_model: GraphReadModelService) -> None:
+        self.world = graph_world
+        self.read_model = read_model
+
+    async def service(self, user: str, workspace: str) -> GraphService:
+        scope = await self.world.view(user, workspace)
+        return GraphService(
+            lambda: self.world.store, access_scope=scope, read_model=self.read_model
+        )
+
+    async def create(self, user: str, workspace: str, label: str):
+        service = await self.service(user, workspace)
+        with self.world.acting(user):
+            return await service.create_graph(workspace, label, None, user)
+
+    async def person(self, user: str, workspace: str, graph: str, name: str) -> None:
+        service = await self.service(user, workspace)
+        with self.world.acting(user):
+            await service.create_individual(workspace, graph, name, PERSON)
+
+    async def settle(self) -> None:
+        await asyncio.sleep(0.05)
+        await self.read_model.debouncer.drain()
+
+
+@pytest.fixture
+def wired(world):  # noqa: F811 - graph_offer_test's fixture
+    read_model = build_graph_read_model("memory")
+    read_model.debouncer.delay = 0.01
+    read_model.missing_delay_seconds = 0.01
+    read_model.bind_sources(TripleStoreGraphSource(lambda: world.store, graph_iam.owners))
+    return Wired(world, read_model)
+
+
+@pytest.mark.asyncio
+async def test_create_update_and_delete_are_projected_with_the_owner_workspace(wired):
+    created = await wired.create("member", "ws-1", "Sales")
+
+    row = await wired.read_model.catalog.get_graph(created.uri)
+    assert row is not None and (row.label, row.owner_workspace_id) == ("Sales", "ws-1")
+    assert row.created_at is not None
+
+    service = await wired.service("member", "ws-1")
+    with wired.world.acting("member"):
+        await service.update_graph("ws-1", created.uri, "Sales EMEA", "Pipeline")
+    row = await wired.read_model.catalog.get_graph(created.uri)
+    assert row is not None and (row.label, row.description) == ("Sales EMEA", "Pipeline")
+
+    admin = await wired.service("admin", "ws-1")
+    with wired.world.acting("admin"):
+        await admin.delete_graph("ws-1", created.uri)
+    assert await wired.read_model.catalog.get_graph(created.uri) is None
+
+
+@pytest.mark.asyncio
+async def test_a_data_write_is_counted_and_indexed_in_the_background(wired):
+    created = await wired.create("member", "ws-1", "Sales")
+    await wired.person("member", "ws-1", created.uri, "Alice Martin")
+    await wired.person("member", "ws-1", created.uri, "Bob Durand")
+    await wired.settle()
+
+    stats = (await wired.read_model.stats_store.read([created.uri]))[created.uri]
+    assert stats.instances == 2
+    assert stats.data["graph_uri"] == created.uri
+    assert await wired.read_model.terms.graphs() == {created.uri}
+
+
+@pytest.mark.asyncio
+async def test_the_list_reads_the_read_model_once_built_and_stays_scoped(wired):
+    mine = await wired.create("member", "ws-1", "Sales")
+    theirs = await wired.create("member2", "ws-2", "Payroll")
+    await wired.read_model.rebuild()
+    assert (await wired.read_model.catalog.list_graphs(CatalogQuery())).total == 2
+
+    service = await wired.service("member", "ws-1")
+    with wired.world.acting("member"):
+        packs = await service.list_graphs("ws-1")
+    listed = {g.uri: g for pack in packs for g in pack.graphs}
+
+    assert mine.uri in listed and theirs.uri not in listed
+    assert listed[mine.uri].label == "Sales"
+    assert listed[mine.uri].updated_at is not None
+
+
+@pytest.mark.asyncio
+async def test_the_overview_never_counts_while_the_page_waits(wired):
+    created = await wired.create("member", "ws-1", "Sales")
+    await wired.person("member", "ws-1", created.uri, "Alice Martin")
+    wired.read_model.debouncer.cancel(f"graph:{created.uri}")
+
+    service = await wired.service("member", "ws-1")
+    with wired.world.acting("member"):
+        first = await service.explorer_overview("ws-1", [])
+    assert first["computed_at"] is None  # pending: counted behind the page
+    assert first["read_model"] is True
+    assert first["pending"] == [created.uri]
+
+    await wired.settle()
+    with wired.world.acting("member"):
+        second = await service.explorer_overview("ws-1", [])
+    assert second["computed_at"] is not None
+    assert second["pending"] == []
+    (metrics,) = second["graph_metrics"]
+    assert metrics["computed_at"] == second["computed_at"]
+    assert second["kpis"]["instances"] >= 1
+
+
+@pytest.mark.asyncio
+async def test_search_finds_only_what_the_caller_reads(wired):
+    mine = await wired.create("member", "ws-1", "Sales")
+    theirs = await wired.create("member2", "ws-2", "Payroll")
+    await wired.person("member", "ws-1", mine.uri, "Alice Martin")
+    await wired.person("member2", "ws-2", theirs.uri, "Alice Durand")
+    await wired.settle()
+
+    member = await wired.service("member", "ws-1")
+    with wired.world.acting("member"):
+        hits = await member.search_terms("ws-1", [], [], "alice", 30)
+    assert hits is not None
+    assert {h["label"] for h in hits if h["kind"] == "individual"} == {"Alice Martin"}
+    assert {h["graph_uri"] for h in hits} == {mine.uri}
+
+    other = await wired.service("member2", "ws-2")
+    with wired.world.acting("member2"):
+        hits = await other.search_terms("ws-2", [], [PERSON], "alice", 30)
+    assert hits is not None
+    assert [h["label"] for h in hits] == ["Alice Durand"]
+
+
+@pytest.mark.asyncio
+async def test_search_says_when_a_graph_is_not_indexed_yet(wired):
+    created = await wired.create("member", "ws-1", "Sales")
+    wired.read_model.debouncer.cancel(f"graph:{created.uri}")
+
+    service = await wired.service("member", "ws-1")
+    with wired.world.acting("member"):
+        assert await service.search_terms("ws-1", [], [], "alice", 30) is None
+
+
+class Broken(GraphReadModelService):
+    async def graph_written(self, iri: str) -> None:
+        raise ConnectionError("read model down")
+
+    async def graph_data_changed(self, iri: str) -> None:
+        raise ConnectionError("read model down")
+
+
+@pytest.mark.asyncio
+async def test_a_broken_read_model_never_fails_a_write_and_the_rebuild_repairs_it(wired):
+    healthy = wired.read_model
+    broken = Broken(healthy.catalog, healthy.stats_store, healthy.terms)
+    broken.bind_sources(healthy.graph_source)
+    wired.read_model = broken
+
+    created = await wired.create("member", "ws-1", "Sales")  # the write stands
+    await wired.person("member", "ws-1", created.uri, "Alice Martin")
+    assert await healthy.catalog.get_graph(created.uri) is None
+
+    await healthy.rebuild()
+    assert (await healthy.catalog.get_graph(created.uri)).label == "Sales"  # type: ignore[union-attr]
+    assert (await healthy.stats_store.read([created.uri]))[created.uri].instances == 1

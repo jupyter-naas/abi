@@ -1958,3 +1958,11 @@ from naas_abi.apps.nexus.apps.api.app.services.graph.adapters.primary.graph__pri
 )
 
 router.include_router(_snapshots_router)
+
+# The graph read model's routes (#1737): the term index search and Platform Settings'
+# read model (status, Rebuild), in their own module.
+from naas_abi.apps.nexus.apps.api.app.services.graph.adapters.primary.graph__primary_adapter__read_model import (  # noqa: E402, E501
+    router as _read_model_router,
+)
+
+router.include_router(_read_model_router)

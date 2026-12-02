@@ -19,7 +19,8 @@ import { systemOntologyPaths } from '@/lib/ontology-system-filter';
 import { dictionaryFiles } from '@/lib/ontology-file-filter';
 import { dictionaryFilters, ontologyBrowser } from '@/lib/ontology-navigation';
 import type { DictionaryTerm } from '@/lib/ontology-dictionary-tree';
-import { ontologiesBadge, ontologyRecords, type OntologyRecord } from '@/lib/ontology-page';
+import { oldestComputedAt, ontologiesBadge, ontologyRecords, type OntologyRecord } from '@/lib/ontology-page';
+import { computedNote } from '@/lib/computed-at';
 import { OntologiesDatabase } from './ontologies-database';
 import { OntologyDetailPage } from './ontology-detail-page';
 import { useOntologyInventory } from './use-ontology-inventory';
@@ -82,6 +83,9 @@ export function OntologyOverview({ onNewOntology }: {
     return <OntologyDetailPage workspaceId={workspaceId} tile={tile} record={records.find(item => item.path === filePath)} meta={inventory.meta.get(filePath)}
       terms={workspaceTerms} ontologies={ontologies} onReload={reload} />;
   }
+  // The server's counts of the listed ontologies (the read model, #1737): how old the oldest is.
+  const computedAt = oldestComputedAt(shown);
+  const computed = computedNote(computedAt);
   const open = (record: OntologyRecord) => router.push(`?${dashboardRoute(query, record.path)}`, { scroll: false });
   return <div className="ontology-page">
     <main className="ontology-page-body" aria-label="Ontologies">
@@ -89,6 +93,7 @@ export function OntologyOverview({ onNewOntology }: {
         badge={ontologiesBadge(shown.length)}
         actions={onNewOntology ? <Button size="sm" onClick={onNewOntology}><Plus size={14} aria-hidden="true" />New ontology</Button> : undefined} />
       {notice}
+      {computed && <p className="ontology-dashboard-notice" role="status" data-testid="ontologies-computed-at" title={computedAt ?? undefined}>{computed}</p>}
       <OntologiesDatabase workspaceId={workspaceId} records={shown} total={tiles.length} countLabel={countLabel} onOpen={open} />
     </main>
   </div>;

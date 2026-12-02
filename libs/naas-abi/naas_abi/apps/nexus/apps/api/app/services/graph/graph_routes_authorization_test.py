@@ -115,6 +115,7 @@ def routes(g: str) -> dict[str, tuple]:
         ),
         "columns": ("GET", "/columns", {**graph, "class_uri": CLASS}, None, None),
         "search": ("GET", "/search", {**ws, "q": "a"}, None, None),
+        "terms-search": ("GET", "/terms/search", {**ws, "q": "a"}, None, None),
         "explorer-catalog": ("POST", "/explorer/catalog", None, {**ws, "graph_uris": [g]}, None),
         "explorer-overview": ("POST", "/explorer/overview", None, {**ws, "graph_uris": [g]}, None),
         "explorer-instances": (

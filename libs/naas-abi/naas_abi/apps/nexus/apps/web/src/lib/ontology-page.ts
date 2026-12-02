@@ -44,10 +44,14 @@ export function importName(iri: string): string {
 /** What the ontology list API adds to a file: its imports and its source (`module`, or
  *  `workspace` for one created in a workspace: its IRI, the workspace that made it, and
  *  whether the caller may add classes and properties to it from this workspace). */
+/** One file's counts as the server's read model computed them (#1737), with when. */
+export type OntologyFileStats = { types: number; coverage: number | null; computedAt: string };
+
 export type OntologyFileMeta = {
   imports?: string[] | null; source?: string | null;
   license?: string | null; contributors?: string[] | null; date?: string | null;
   iri?: string | null; workspaceId?: string | null; editable?: boolean;
+  stats?: OntologyFileStats | null;
 };
 
 export interface OntologyRecord {
@@ -64,6 +68,8 @@ export interface OntologyRecord {
   imports: string[];
   failed: boolean;
   tile: DashboardTile;
+  /** When the server computed `types` and `coverage`; null when counted here. */
+  computedAt: string | null;
 }
 
 export function ontologyRecords(
@@ -73,23 +79,41 @@ export function ontologyRecords(
   meta: Map<string, OntologyFileMeta> = new Map(),
 ): OntologyRecord[] {
   return tiles.map((tile) => {
-    const declarations = dashboardOntologies(ontologies, [tile.path]);
-    const coverage = dashboardCoverage([...tile.terms, ...declarations], [tile.path]);
-    const ratios = coverage.metrics.map((metric) => metric.ratio).filter((ratio): ratio is number => ratio !== null);
     const info = meta.get(tile.path);
+    const counted = info?.stats ?? null;
+    const local = counted ? null : localCounts(tile, ontologies);
     return {
       path: tile.path,
       name: tile.name,
       module: tile.moduleName,
       source: info?.source === 'workspace' ? 'Workspace' : 'Module',
       description: tile.description || '',
-      types: coverage.total,
-      coverage: ratios.length ? ratios.reduce((sum, ratio) => sum + ratio, 0) / ratios.length : null,
+      types: counted ? counted.types : local!.types,
+      coverage: counted ? counted.coverage : local!.coverage,
       imports: (info?.imports || []).map(importName),
       failed: tile.failed,
       tile,
+      computedAt: counted?.computedAt ?? null,
     };
   });
+}
+
+/** Types and coverage of one file from the dictionary, when the server has not counted it. */
+function localCounts(tile: DashboardTile, ontologies: OntologyDeclaration[]) {
+  const declarations = dashboardOntologies(ontologies, [tile.path]);
+  const coverage = dashboardCoverage([...tile.terms, ...declarations], [tile.path]);
+  const ratios = coverage.metrics.map((metric) => metric.ratio).filter((ratio): ratio is number => ratio !== null);
+  return {
+    types: coverage.total,
+    coverage: ratios.length ? ratios.reduce((sum, ratio) => sum + ratio, 0) / ratios.length : null,
+  };
+}
+
+/** The oldest server count among `records`: what "computed N min ago" says; null when any
+ *  is counted here (no read model yet) or there are none. */
+export function oldestComputedAt(records: Array<{ computedAt: string | null }>): string | null {
+  if (!records.length || records.some((record) => !record.computedAt)) return null;
+  return records.map((record) => record.computedAt!).sort()[0];
 }
 
 export type OntologyKey = 'name' | 'module' | 'source' | 'description' | 'types' | 'coverage' | 'imports';

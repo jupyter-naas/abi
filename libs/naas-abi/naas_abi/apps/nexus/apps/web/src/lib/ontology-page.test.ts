@@ -13,6 +13,7 @@ import {
   ontologyKpis,
   ontologyMenuRoute,
   ontologyRecords,
+  oldestComputedAt,
   ontologyTabRoute,
   termGroups,
   termRecords,
@@ -72,6 +73,23 @@ describe('the ontologies database', () => {
     expect(byName.People.coverage).toBeCloseTo((1 + 0.6 + 0.2) / 3);
     expect(byName.Places).toMatchObject({ types: 1, imports: [] });
     expect(byName.Extra).toMatchObject({ source: 'Workspace', types: 0, coverage: null });
+  });
+
+  it('takes types and coverage from the server when it counted them (#1737), with when', () => {
+    const records = ontologyRecords(tiles(), TERMS, ONTOLOGIES, new Map([
+      [people.path, { stats: { types: 42, coverage: 0.5, computedAt: '2026-12-02T11:00:00+00:00' } }],
+    ]));
+    const byName = Object.fromEntries(records.map((r) => [r.name, r]));
+    expect(byName.People).toMatchObject({ types: 42, coverage: 0.5, computedAt: '2026-12-02T11:00:00+00:00' });
+    // Not counted by the server yet: counted here, from the dictionary.
+    expect(byName.Places).toMatchObject({ types: 1, computedAt: null });
+  });
+
+  it('dates the page by its oldest server count, none while one is counted here', () => {
+    expect(oldestComputedAt([{ computedAt: '2026-12-02T11:00:00Z' }, { computedAt: '2026-12-02T10:00:00Z' }]))
+      .toBe('2026-12-02T10:00:00Z');
+    expect(oldestComputedAt([{ computedAt: '2026-12-02T11:00:00Z' }, { computedAt: null }])).toBeNull();
+    expect(oldestComputedAt([])).toBeNull();
   });
 
   it('names an import by the last part of its IRI', () => {

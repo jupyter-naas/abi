@@ -50,6 +50,10 @@ export interface ExplorerOverview {
   unreadable_predicates?: Record<string, string[]>;
   /** Graph URIs whose snapshot is still computing; they are excluded from the totals meanwhile. */
   pending?: string[];
+  /** When the oldest of these counts was computed (ISO); null while any is pending. */
+  computed_at?: string | null;
+  /** The counts come from the server's read model (#1737), computed in the background. */
+  read_model?: boolean;
 }
 export type ExplorerCatalog = Pick<ExplorerOverview, 'permissions' | 'graphs' | 'selected_graphs' | 'classes' | 'pending'>;
 
