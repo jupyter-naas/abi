@@ -113,6 +113,12 @@ FEATURE_AGENTS: tuple[FeatureAgentSpec, ...] = (
         "workspace tasks: creating, moving, assigning, commenting, iterations, the activity feed, tasks settings",
     ),
     FeatureAgentSpec(
+        "Orchestrations",
+        "OrchestrationsAgent",
+        ("orchestrations",),
+        "the modules' jobs, workflows and pipelines: schedules, runs, failures, run now, cancel, pause",
+    ),
+    FeatureAgentSpec(
         "Skills",
         "SkillsAgent",
         ("skills",),
