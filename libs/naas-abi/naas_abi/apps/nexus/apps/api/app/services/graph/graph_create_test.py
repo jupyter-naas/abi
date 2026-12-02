@@ -119,6 +119,39 @@ async def test_the_description_is_stored_as_typed(world):
     assert detail.description == typed
 
 
+@pytest.mark.asyncio
+async def test_the_record_says_when_it_was_made_and_last_changed(world):
+    """The graphs' list says "Updated": ``dcterms:modified``, else ``dcterms:created``
+    (``explorer.catalog_update_dates``)."""
+    from naas_abi.apps.nexus.apps.api.app.services.graph.adapters.secondary.nexus_catalog import (  # noqa: E501
+        NexusCatalogStore,
+    )
+    from naas_abi.apps.nexus.apps.api.app.services.graph.explorer import catalog_update_dates
+    from naas_abi.ontologies.modules.NexusPlatformOntology import KnowledgeGraph
+
+    catalog = NexusCatalogStore(world.store)
+
+    def dates() -> dict[str, str]:
+        return catalog_update_dates(
+            catalog, "http://ontology.naas.ai/graph/nexus", KnowledgeGraph._class_uri
+        )
+
+    graph = await world.create("member", "ws-1", "Dated")
+    created = dates()[graph.uri]
+    assert created
+    service = await world.service("member", "ws-1")
+    with world.acting("member"):
+        await service.update_graph("ws-1", graph.uri, "Dated again", None)
+        await service.update_graph("ws-1", graph.uri, "Dated thrice", None)
+    modified = dates()[graph.uri]
+    assert modified >= created
+    rows = catalog.query(
+        f"SELECT ?m WHERE {{ GRAPH <http://ontology.naas.ai/graph/nexus> {{ "
+        f"<{graph.uri}> <http://purl.org/dc/terms/modified> ?m }} }}"
+    )
+    assert len(list(rows)) == 1  # replaced at each change, never piled up
+
+
 # -- given to other workspaces ----------------------------------------------------------------
 
 

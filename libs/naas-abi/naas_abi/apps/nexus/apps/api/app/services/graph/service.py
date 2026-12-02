@@ -11,7 +11,7 @@ import uuid
 from collections.abc import Callable, Iterable
 from concurrent.futures import Future, ThreadPoolExecutor, wait
 from dataclasses import replace
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from functools import partial
 from pathlib import Path
 from typing import Any
@@ -101,6 +101,9 @@ NEXUS_GRAPH_URI = URIRef("http://ontology.naas.ai/graph/nexus")
 SCHEMA_GRAPH_URI = URIRef("http://ontology.naas.ai/graph/schema")
 
 _PROTECTED_URIS = {SCHEMA_GRAPH_URI, NEXUS_GRAPH_URI}
+# When a graph's record was made and last changed: what the graphs' list says "Updated".
+DCTERMS_CREATED = URIRef("http://purl.org/dc/terms/created")
+DCTERMS_MODIFIED = URIRef("http://purl.org/dc/terms/modified")
 
 _OWL_TYPE_MAP: dict[str, str] = {
     str(OWL.NamedIndividual): "named_individual",
@@ -444,7 +447,6 @@ _EXPLORER_SNAPSHOT_JOBS: dict[str, Future[Any]] = {}
 def _build_explorer_snapshot(
     key: str, store: Any, graph_uri: str, previous: dict[str, Any] | None
 ) -> dict[str, Any]:
-    from datetime import UTC, datetime
 
     from naas_abi.apps.nexus.apps.api.app.services.graph.explorer import graph_snapshot
 
@@ -2358,6 +2360,7 @@ class GraphService:
         new_graph = KnowledgeGraph(
             _uri=new_graph_uri,
             label=graph_label,
+            created=datetime.now(UTC),
             creator=user_id,
             has_knowledge_graph_role=[knowledge_graph_role],
         )
@@ -2531,7 +2534,8 @@ class GraphService:
         if not self._graph_exists(store, graph_uri):
             raise ValueError(f"Graph not found: {graph_uri}")
 
-        # Replace only the predicates we manage, leaving creator / created intact.
+        # Replace only the predicates we manage (and when it changed), leaving creator /
+        # created intact.
         to_remove = Graph()
         current_query = f"""
         PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
@@ -2539,7 +2543,8 @@ class GraphService:
         WHERE {{
             GRAPH <{NEXUS_GRAPH_URI}> {{
                 <{graph_uri}> ?p ?o .
-                FILTER(?p IN (rdfs:label, <{description_uri}>, <{role_link_uri}>))
+                FILTER(?p IN (rdfs:label, <{description_uri}>, <{role_link_uri}>,
+                              <{DCTERMS_MODIFIED}>))
             }}
         }}
         """
@@ -2560,6 +2565,7 @@ class GraphService:
         if clean_description:
             to_add.add((uri, description_uri, Literal(clean_description)))
         to_add.add((uri, role_link_uri, URIRef(str(knowledge_graph_role._uri))))
+        to_add.add((uri, DCTERMS_MODIFIED, Literal(datetime.now(UTC), datatype=XSD.dateTime)))
         nexus.insert(to_add, graph_name=NEXUS_GRAPH_URI)
         _invalidate_graph_cache(graph_uri)
 
