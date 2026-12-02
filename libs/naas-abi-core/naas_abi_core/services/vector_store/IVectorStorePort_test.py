@@ -6,7 +6,117 @@ import pytest
 from .IVectorStorePort import IVectorStorePort, VectorDocument
 
 
-class GenericVectorStoreAdapterTest(ABC):
+class TextSearchContract(ABC):
+    """``search_text`` on one adapter: keyword search over the text fields (``text``
+    by default, looked up in the metadata then in the payload), exact filters, ``k``.
+
+    A subclass gives ``adapter``, ``test_collection_name`` and ``test_dimension``;
+    ``text_id`` maps a document's name to the id the backend takes (remote Qdrant only
+    takes unsigned integers and UUIDs)."""
+
+    @pytest.fixture
+    def text_id(self):
+        return lambda name: name
+
+    @pytest.fixture
+    def text_documents(self, test_dimension, text_id) -> list[VectorDocument]:
+        rng = np.random.default_rng(7)
+
+        def vector() -> np.ndarray:
+            return rng.standard_normal(test_dimension).astype(np.float32)
+
+        # One point per person, flat fields (as a CV collection holds them), and a
+        # conversation's chunk with its text in the payload.
+        return [
+            VectorDocument(
+                id=text_id("p1"),
+                vector=vector(),
+                metadata={
+                    "full_name": "Ada Example",
+                    "text": "Senior Python engineer at Acme",
+                    "organizations": ["acme", "demo"],
+                },
+            ),
+            VectorDocument(
+                id=text_id("p2"),
+                vector=vector(),
+                metadata={
+                    "full_name": "Bob Example",
+                    "text": "Data analyst: SQL, Python",
+                    "organizations": ["demo"],
+                },
+            ),
+            VectorDocument(
+                id=text_id("p3"),
+                vector=vector(),
+                metadata={"full_name": "Cy Example", "text": "Project manager"},
+                payload={"note": "python curious"},
+            ),
+            VectorDocument(
+                id=text_id("c1"),
+                vector=vector(),
+                metadata={"chunk_index": 0},
+                payload={"text": "A chunk about python"},
+            ),
+        ]
+
+    @pytest.fixture
+    def text_collection(
+        self, adapter, test_collection_name, test_dimension, text_documents
+    ):
+        adapter.initialize()
+        adapter.create_collection(test_collection_name, test_dimension)
+        adapter.store_vectors(test_collection_name, text_documents)
+        return test_collection_name
+
+    def _ids(self, results, text_id) -> set[str]:
+        names = {text_id(name): name for name in ("p1", "p2", "p3", "c1")}
+        return {names[str(result.id)] for result in results}
+
+    def test_supports_text_search(self, adapter):
+        assert adapter.supports_text_search() is True
+
+    def test_search_text_matches_the_text_field_case_ignored(
+        self, adapter, text_collection, text_id
+    ):
+        found = adapter.search_text(text_collection, "PYTHON", k=10)
+        # ``text`` in the metadata, and in the payload; p3's ``note`` is not searched.
+        assert self._ids(found, text_id) == {"p1", "p2", "c1"}
+        assert all(result.score == 1.0 for result in found)
+        (ada,) = [r for r in found if str(r.id) == text_id("p1")]
+        assert ada.metadata["full_name"] == "Ada Example"
+        assert ada.metadata["organizations"] == ["acme", "demo"]
+        assert ada.vector is None
+
+    def test_search_text_needs_every_word(self, adapter, text_collection, text_id):
+        found = adapter.search_text(text_collection, "python engineer", k=10)
+        assert self._ids(found, text_id) == {"p1"}
+
+    def test_search_text_over_named_fields(self, adapter, text_collection, text_id):
+        by_name = adapter.search_text(text_collection, "ada", fields=["full_name"])
+        assert self._ids(by_name, text_id) == {"p1"}
+        in_payload = adapter.search_text(text_collection, "python", fields=["note"])
+        assert self._ids(in_payload, text_id) == {"p3"}
+
+    def test_search_text_narrowed_by_exact_filters(
+        self, adapter, text_collection, text_id
+    ):
+        # A list holds the value when one of its elements equals it.
+        found = adapter.search_text(
+            text_collection, "python", k=10, filter={"organizations": "acme"}
+        )
+        assert self._ids(found, text_id) == {"p1"}
+        nowhere = adapter.search_text(
+            text_collection, "python", filter={"organizations": "nowhere"}
+        )
+        assert nowhere == []
+
+    def test_search_text_returns_at_most_k(self, adapter, text_collection):
+        assert len(adapter.search_text(text_collection, "python", k=2)) == 2
+        assert adapter.search_text(text_collection, "nothing-like-this") == []
+
+
+class GenericVectorStoreAdapterTest(TextSearchContract):
     @pytest.fixture
     def adapter(self) -> IVectorStorePort:
         raise NotImplementedError("Subclasses must provide an adapter fixture")

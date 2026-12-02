@@ -8,21 +8,27 @@ from qdrant_client.models import (
     Distance,
     FieldCondition,
     Filter,
+    MatchText,
     MatchValue,
     PointIdsList,
     PointStruct,
     PointVectors,
+    TextIndexParams,
+    TextIndexType,
+    TokenizerType,
     UpdateStatus,
     VectorParams,
 )
 
 from ..IVectorStorePort import (
+    DEFAULT_TEXT_FIELDS,
     CollectionInfo,
     IVectorStorePort,
     SearchResult,
     VectorDocument,
     VectorPage,
     check_collection_name,
+    field_paths,
 )
 
 logger = logging.getLogger(__name__)
@@ -200,6 +206,93 @@ class QdrantAdapter(IVectorStorePort):
             results.append(result)
 
         return results
+
+    def _ensure_text_indexes(self, collection_name: str, keys: list[str]) -> None:
+        """A full-text payload index on each key no index covers yet, so that
+        ``MatchText`` matches words, case ignored (unindexed, it is a case-sensitive
+        substring match). Idempotent; a key indexed otherwise is left as it is. A key
+        no point holds costs nothing."""
+        assert self.client is not None
+        indexed = self.client.get_collection(
+            collection_name=collection_name
+        ).payload_schema
+        for key in keys:
+            if key in (indexed or {}):
+                continue
+            self.client.create_payload_index(
+                collection_name=collection_name,
+                field_name=key,
+                field_schema=TextIndexParams(
+                    type=TextIndexType.TEXT,
+                    tokenizer=TokenizerType.WORD,
+                    lowercase=True,
+                ),
+                wait=True,
+            )
+            logger.info(f"Created a full-text index on {collection_name}.{key}")
+
+    def search_text(
+        self,
+        collection_name: str,
+        query: str,
+        fields: list[str] | None = None,
+        k: int = 10,
+        filter: dict[str, Any] | None = None,
+        include_vectors: bool = False,
+    ) -> list[SearchResult]:
+        """``MatchText`` on each field (a full-text index made when missing), exact
+        ``MatchValue`` for the filter; the first ``k`` points, unranked."""
+        check_collection_name(collection_name)  # also a URL path segment
+        if not self.client:
+            raise RuntimeError("Adapter not initialized")
+
+        text_keys = [
+            path
+            for field in (fields or DEFAULT_TEXT_FIELDS)
+            for path in field_paths(field)
+        ]
+        self._ensure_text_indexes(collection_name, text_keys)
+        must: list[Any] = [
+            Filter(
+                should=cast(
+                    Any,
+                    [
+                        FieldCondition(key=path, match=MatchValue(value=value))
+                        for path in field_paths(key)
+                    ],
+                )
+            )
+            for key, value in (filter or {}).items()
+        ]
+        should = [
+            FieldCondition(key=path, match=MatchText(text=query)) for path in text_keys
+        ]
+        points, _ = self.client.scroll(
+            collection_name=collection_name,
+            scroll_filter=Filter(must=must or None, should=cast(Any, should)),
+            limit=k,
+            with_payload=True,
+            with_vectors=include_vectors,
+        )
+        results = []
+        for point in points:
+            payload = dict(point.payload) if point.payload else {}
+            vector = point.vector if include_vectors else None
+            results.append(
+                SearchResult(
+                    id=str(point.id),
+                    score=1.0,
+                    vector=np.array(vector) if isinstance(vector, list) else None,
+                    metadata={
+                        key: value for key, value in payload.items() if key != "payload"
+                    },
+                    payload=payload.get("payload"),
+                )
+            )
+        return results
+
+    def supports_text_search(self) -> bool:
+        return True
 
     def get_vector(
         self, collection_name: str, vector_id: str, include_vector: bool = True

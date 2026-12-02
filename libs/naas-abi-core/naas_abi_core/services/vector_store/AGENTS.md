@@ -35,6 +35,9 @@ class IVectorStorePort:
     def store_vectors(collection_name, documents: List[VectorDocument])
     def search(collection_name, query_vector, k=10, filter=None,
                include_vectors=False, include_metadata=True) -> List[SearchResult]
+    def search_text(collection_name, query, fields=None, k=10, filter=None,
+                    include_vectors=False) -> List[SearchResult]
+    def supports_text_search() -> bool           # not abstract: False by default
     def get_vector(collection_name, vector_id, include_vector=True) -> VectorDocument | None
     def update_vector(collection_name, vector_id,
                       vector=None, metadata=None, payload=None)
@@ -45,6 +48,16 @@ class IVectorStorePort:
     def get_collection_info(collection_name) -> CollectionInfo
     def close()
 ```
+
+`search_text` is keyword search: the documents whose text `fields`
+(`DEFAULT_TEXT_FIELDS`, `("text",)`) hold every word of `query`, case ignored,
+narrowed by exact `filter` values, at most `k`, unranked (score 1.0). A bare field
+name is looked up in the metadata, then in the payload (`field_paths`: `text`,
+`payload.text`); a list value matches by any of its strings. Qdrant uses `MatchText`
+and makes a full-text payload index (word tokenizer, lowercase) on each key the
+first time it is searched; QdrantInMemory and SqliteVec scan (`scan_text`); the NATS
+client is not on the wire contract and raises `NotImplementedError`, with
+`supports_text_search()` False. The service checks it as `Search`.
 
 `list_vectors` pages through every document (metadata and payload, vectors only
 on request) in a stable, adapter-defined order: SqliteVec by id, Qdrant by point
@@ -68,6 +81,9 @@ add_documents(collection_name, ids, vectors,
 search_similar(collection_name, query_vector, k=10,
                filter=None, score_threshold=None,
                include_vectors=False, include_metadata=True) -> List[SearchResult]
+search_text(collection_name, query, fields=None, k=10,
+            filter=None, include_vectors=False) -> List[SearchResult]
+supports_text_search() -> bool
 
 get_document(collection_name, document_id, include_vector=True)
 update_document(collection_name, document_id,
@@ -136,7 +152,7 @@ Resource types: `collection/<name>` (`path`, placed container),
 | `DeleteCollection` | admin | `collection/<name>` | `delete_collection` |
 | `ListVectors` | list | each `vector/<c>/<id>`; the collection is checked first | `list_vectors` |
 | `ListVectorsStream` | list | as `ListVectors` | transfer subjects, operation `list_vectors` |
-| `Search` | read | `collection/<name>` (hits are not item-filtered) | `search` |
+| `Search` | read | `collection/<name>` (hits are not item-filtered) | `search`; `search_text` in process only |
 | `CountVectors` | read | `collection/<name>` | `count_vectors` |
 | `GetVector` | read | `vector/<c>/<id>` | `get_vector` |
 | `StoreVectors` | write | `vector/<c>/<id>` for each document | `store_vectors` |

@@ -319,6 +319,29 @@ class TestVectorStoreSecondaryAdapterNATSClient(GenericVectorStoreAdapterTest):
         client.close()
         server.stop()
 
+    # Keyword search is not on the wire contract: the client says so, and refuses.
+    def test_supports_text_search(self, adapter):
+        assert adapter.supports_text_search() is False
+
+    def test_search_text_is_not_implemented(self, adapter):
+        with pytest.raises(NotImplementedError):
+            adapter.search_text("docs", "python")
+
+    def test_search_text_matches_the_text_field_case_ignored(self, adapter):
+        pytest.skip("keyword search is not on the NATS wire contract")
+
+    def test_search_text_needs_every_word(self, adapter):
+        pytest.skip("keyword search is not on the NATS wire contract")
+
+    def test_search_text_over_named_fields(self, adapter):
+        pytest.skip("keyword search is not on the NATS wire contract")
+
+    def test_search_text_narrowed_by_exact_filters(self, adapter):
+        pytest.skip("keyword search is not on the NATS wire contract")
+
+    def test_search_text_returns_at_most_k(self, adapter):
+        pytest.skip("keyword search is not on the NATS wire contract")
+
 
 @pytest.mark.integration
 def test_wrong_secret_surfaces_as_runtime_error(nats_url):

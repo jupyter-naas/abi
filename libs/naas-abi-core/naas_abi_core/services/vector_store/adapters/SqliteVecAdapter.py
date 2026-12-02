@@ -29,11 +29,14 @@ from typing import Any
 import numpy as np
 
 from ..IVectorStorePort import (
+    DEFAULT_TEXT_FIELDS,
     CollectionInfo,
     IVectorStorePort,
     SearchResult,
     VectorDocument,
     VectorPage,
+    check_collection_name,
+    scan_text,
 )
 
 logger = logging.getLogger(__name__)
@@ -322,6 +325,32 @@ class SqliteVecAdapter(IVectorStorePort):
                     )
                 )
             return results
+
+    def search_text(
+        self,
+        collection_name: str,
+        query: str,
+        fields: list[str] | None = None,
+        k: int = 10,
+        filter: dict[str, Any] | None = None,
+        include_vectors: bool = False,
+    ) -> list[SearchResult]:
+        """A substring scan of the collection, in ``list_vectors`` order."""
+        check_collection_name(collection_name)
+        with self.list_vectors_stream(
+            collection_name, include_vectors=include_vectors
+        ) as documents:
+            return scan_text(
+                documents,
+                query,
+                list(fields or DEFAULT_TEXT_FIELDS),
+                k,
+                filter=filter,
+                include_vectors=include_vectors,
+            )
+
+    def supports_text_search(self) -> bool:
+        return True
 
     def get_vector(
         self,
