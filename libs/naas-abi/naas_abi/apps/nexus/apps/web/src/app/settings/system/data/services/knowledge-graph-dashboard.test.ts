@@ -1,0 +1,94 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { mount, type Mounted } from '@/lib/testing/mount';
+import type { ExplorerOverview } from '@/lib/graph-explorer';
+
+const nav = vi.hoisted(() => ({ query: '', push: vi.fn() }));
+const reads = vi.hoisted(() => [] as { endpoint: string; body: Record<string, unknown> }[]);
+
+vi.mock('next/navigation', () => ({
+  useRouter: () => ({ push: nav.push }),
+  usePathname: () => '/settings/data/knowledge-graph',
+  useSearchParams: () => new URLSearchParams(nav.query),
+}));
+
+const SALES = 'https://ontology.example.org/graph/sales';
+const KPIS = {
+  instances: 90,
+  named_individuals: 12,
+  triples: 1200,
+  classes: 4,
+  predicates: 9,
+  relations: 300,
+  literal_values: 500,
+  labeled_instances: 81,
+};
+const OVERVIEW: ExplorerOverview = {
+  graphs: [{ id: 'sales', uri: SALES, label: 'Sales', role_label: 'data' }],
+  selected_graphs: [SALES],
+  kpis: KPIS,
+  graph_metrics: [{ id: 'sales', uri: SALES, label: 'Sales', role_label: 'data', owner_workspace_id: 'ws-1', owner_workspace_name: 'Acme', ...KPIS }],
+  classes: [],
+};
+
+vi.mock('@/hooks/use-graph-request', () => ({
+  useGraphRequest: (endpoint: string, body: Record<string, unknown>, enabled = true) => {
+    if (enabled) reads.push({ endpoint, body });
+    const data = enabled && endpoint.endsWith('overview') ? OVERVIEW : enabled && endpoint.endsWith('catalog') ? { graphs: OVERVIEW.graphs, selected_graphs: [], classes: [] } : null;
+    return { data, error: null, loading: false, retry: () => undefined, refresh: () => undefined };
+  },
+}));
+vi.mock('@/components/graph/explorer/explorer-network', () => ({ ExplorerNetwork: () => null, preloadExplorerNetwork: () => Promise.resolve() }));
+vi.mock('@/components/graph/instance-inspector', () => ({ InstanceInspector: () => null }));
+vi.mock('@/components/graph/explorer/explorer-class-details', () => ({ ExplorerClassDetails: () => null }));
+vi.mock('@/components/graph/individuals-table', () => ({ IndividualsTable: () => null }));
+
+const { PlatformKnowledgeGraph } = await import('./knowledge-graph-dashboard');
+
+let mounted: Mounted | null = null;
+beforeEach(() => {
+  reads.length = 0;
+  nav.push.mockReset();
+});
+afterEach(async () => {
+  await mounted?.unmount();
+  mounted = null;
+  nav.query = '';
+});
+
+describe('Platform Settings › Data › Knowledge graph', () => {
+  it('renders the workspace page over every graph, through the admin routes', async () => {
+    mounted = await mount(PlatformKnowledgeGraph, {});
+    const page = mounted.host.querySelector('.knowledge-graph-page');
+    expect(page?.getAttribute('data-scope')).toBe('platform');
+    expect(page?.querySelector('h2')?.textContent).toBe('Knowledge graph');
+    expect(page?.textContent).toContain('1 graph');
+    expect(mounted.host.querySelectorAll('.graph-tile')).toHaveLength(1);
+    // No workspace is named: the platform reads its own routes.
+    expect(reads.map((r) => r.endpoint)).toEqual(expect.arrayContaining(['admin/explorer/catalog', 'admin/explorer/overview']));
+    expect(reads.every((r) => !('workspace_id' in r.body))).toBe(true);
+    // Graphs are created in a workspace: no New graph here.
+    expect(mounted.host.textContent).not.toContain('New graph');
+  });
+
+  it('keeps the browser for raw changes', async () => {
+    mounted = await mount(PlatformKnowledgeGraph, {});
+    const browse = [...mounted.host.querySelectorAll('button')].find((b) => b.textContent?.includes('Browse and edit'));
+    await mounted.click(browse ?? null);
+    expect(nav.push).toHaveBeenCalledWith('/settings/data/knowledge-graph?browse=1');
+  });
+
+  it('opens a graph on its detail page: its KPIs, then the tabs', async () => {
+    mounted = await mount(PlatformKnowledgeGraph, {});
+    await mounted.click(mounted.host.querySelector('.graph-tile'));
+    const target = nav.push.mock.calls[0][0] as string;
+    expect(target.startsWith('/settings/data/knowledge-graph?')).toBe(true);
+    await mounted.unmount();
+    nav.query = target.split('?')[1];
+    mounted = await mount(PlatformKnowledgeGraph, {});
+    expect(mounted.host.querySelector('h2')?.textContent).toBe('Sales');
+    expect(mounted.host.textContent).toContain('Label coverage');
+    expect([...mounted.host.querySelectorAll('[role="tab"]')].map((t) => t.textContent)).toEqual(['Instances', 'Network', 'Details']);
+    expect(reads.some((r) => r.endpoint === 'admin/explorer/instances' && (r.body.graph_uris as string[])[0] === SALES)).toBe(true);
+  });
+});
