@@ -4,7 +4,8 @@ name: CLI end-to-end
 # same way locally. No Docker, no model download.
 on:
   pull_request:
-    branches: [main]
+    # feat/work-platform is an integration branch: remove it when it merges into main.
+    branches: [main, feat/work-platform]
   workflow_dispatch:
 
 concurrency:
