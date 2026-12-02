@@ -42,6 +42,15 @@ vi.mock('@/components/graph/explorer/explorer-network', () => ({ ExplorerNetwork
 vi.mock('@/components/graph/instance-inspector', () => ({ InstanceInspector: () => null }));
 vi.mock('@/components/graph/explorer/explorer-class-details', () => ({ ExplorerClassDetails: () => null }));
 vi.mock('@/components/graph/individuals-table', () => ({ IndividualsTable: () => null }));
+const snapshotReads = vi.hoisted(() => ({ count: 0 }));
+vi.mock('./knowledge-graph-snapshots-api', () => ({
+  loadSnapshots: async () => {
+    snapshotReads.count += 1;
+    return { ok: true, data: { available: true, supported: true, jobs_available: true, schedule: null, time_zone: null, retention: 7, snapshots: [], runs: [] } };
+  },
+  takeSnapshot: async () => ({ ok: true, data: { run_id: 'r', job: 'triple_store_snapshot' } }),
+  restoreSnapshot: async () => ({ ok: true, data: { run_id: 'r', job: 'triple_store_restore' } }),
+}));
 
 const { PlatformKnowledgeGraph } = await import('./knowledge-graph-dashboard');
 
@@ -69,6 +78,8 @@ describe('Platform Settings › Data › Knowledge graph', () => {
     expect(reads.every((r) => !('workspace_id' in r.body))).toBe(true);
     // Graphs are created in a workspace: no New graph here.
     expect(mounted.host.textContent).not.toContain('New graph');
+    // The store's snapshots follow the graphs.
+    expect(mounted.host.querySelector('.kg-snapshots h3')?.textContent).toBe('Snapshots');
   });
 
   it('keeps the browser for raw changes', async () => {
@@ -87,6 +98,8 @@ describe('Platform Settings › Data › Knowledge graph', () => {
     nav.query = target.split('?')[1];
     mounted = await mount(PlatformKnowledgeGraph, {});
     expect(mounted.host.querySelector('h2')?.textContent).toBe('Sales');
+    // A graph's page shows the graph, not the store's snapshots.
+    expect(mounted.host.querySelector('.kg-snapshots')).toBeNull();
     expect(mounted.host.textContent).toContain('Label coverage');
     expect([...mounted.host.querySelectorAll('[role="tab"]')].map((t) => t.textContent)).toEqual(['Instances', 'Network', 'Details']);
     expect(reads.some((r) => r.endpoint === 'admin/explorer/instances' && (r.body.graph_uris as string[])[0] === SALES)).toBe(true);
