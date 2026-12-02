@@ -364,6 +364,11 @@ export function ResourceAccessEditor({
                         <td>
                           <p className="break-words font-medium">{item.name}</p>
                           <p className="break-words text-xs text-muted-foreground">{item.description}</p>
+                          {item.organizationShared && (
+                            <p className="text-xs text-muted-foreground" data-organization-shared="">
+                              Shared by the organization with all its workspaces
+                            </p>
+                          )}
                           {!item.available && (
                             <p className="text-xs text-amber-600 dark:text-amber-400">
                               Unavailable · remove the assignment if no longer needed
@@ -389,10 +394,12 @@ export function ResourceAccessEditor({
                                     ? 'Included by Read all graphs'
                                     : owned
                                       ? 'Included as a workspace-owned graph'
-                                      : undefined
+                                      : item.organizationShared
+                                        ? 'Shared by the organization: its admins change it'
+                                        : undefined
                                 }
                                 checked={item.readable}
-                                disabled={saving || !!policy.read_all || owned}
+                                disabled={saving || !!policy.read_all || owned || item.organizationShared}
                                 onCheckedChange={(checked) => toggleGraph(item.id, 'read', checked)}
                               />
                             </td>
