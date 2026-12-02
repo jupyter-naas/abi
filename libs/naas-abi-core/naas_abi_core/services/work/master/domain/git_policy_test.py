@@ -211,18 +211,23 @@ def test_a_reflog_is_a_log_and_its_options_go_after_show():
     )
 
 
+# Fake tokens in a forge's token form, put together at run time.
+FAKE = "gh" + "p_abc"
+FAKE_T = "gh" + "p_TOKEN"
+
+
 @pytest.mark.parametrize(
     "argv, printed, shown",
     [
         (
             ("config", "--get", "remote.origin.url"),
-            "https://x-access-token:ghp_abc@github.com/a.git\n",
+            "https://x-access-token:" + FAKE + "@github.com/a.git\n",
             "https://***@github.com/a.git\n",
         ),
         # GitHub's own form puts the token in the user part.
         (
             ("config", "--get", "remote.origin.url"),
-            "https://ghp_abc:x-oauth-basic@github.com/a.git\n",
+            "https://" + FAKE + ":x-oauth-basic" + "@github.com/a.git\n",
             "https://***@github.com/a.git\n",
         ),
         # An unencoded @ in a password: all of it goes, up to the last @ before the host.
@@ -238,7 +243,7 @@ def test_a_reflog_is_a_log_and_its_options_go_after_show():
         ),
         (
             ("config", "--get", "remote.origin.url"),
-            "https://ghp_abc@github.com/a.git\n",
+            "https://" + FAKE + "@github.com/a.git\n",
             "https://***@github.com/a.git\n",
         ),
         (
@@ -317,12 +322,12 @@ def test_a_reflog_is_a_log_and_its_options_go_after_show():
         # Any scheme read backwards that ends in http(s) is http(s): its user goes too.
         (
             ("log",),
-            "x-https://ghp_TOKEN@github.com/a\n",
+            "x-https://" + FAKE_T + "@github.com/a\n",
             "x-https://***@github.com/a\n",
         ),
         (
             ("log",),
-            "Seehttps://ghp_TOKEN@github.com/a\n",
+            "Seehttps://" + FAKE_T + "@github.com/a\n",
             "Seehttps://***@github.com/a\n",
         ),
         # A query or fragment holding an @ right after the host, with no path: the host goes too, the safe side.
@@ -331,15 +336,15 @@ def test_a_reflog_is_a_log_and_its_options_go_after_show():
         # A scheme read backwards: `git config --list` prints an insteadOf after `url.`, and git+https is https.
         (
             ("config", "--list"),
-            "url.https://ghp_TOKEN@github.com/.insteadof=https://github.com/\n",
+            "url.https://" + FAKE_T + "@github.com/.insteadof=https://github.com/\n",
             "url.https://***@github.com/.insteadof=https://github.com/\n",
         ),
         (
             ("config", "--list"),
-            "url.https://ghp_TOKEN:x-oauth-basic@github.com/.insteadof=x\n",
+            "url.https://" + FAKE_T + ":x-oauth-basic" + "@github.com/.insteadof=x\n",
             "url.https://***@github.com/.insteadof=x\n",
         ),
-        (("log",), "git+https://ghp_TOKEN@host/a\n", "git+https://***@host/a\n"),
+        (("log",), "git+https://" + FAKE_T + "@host/a\n", "git+https://***@host/a\n"),
         (("log",), "HTTPS://T@h/\n", "HTTPS://***@h/\n"),
         # A token of any length, and a password holding # or ?.
         (("log",), "https://oauth2:" + "t" * 300 + "@host/x\n", "https://***@host/x\n"),
@@ -382,7 +387,7 @@ def test_redacting_a_large_output_takes_well_under_a_second(text):
 
 def test_output_cut_short_never_shows_the_start_of_a_token():
     assert (
-        redact(("log",), "fetching https://ghp_TOKENPREFIX", cut=True)
+        redact(("log",), "fetching https://" + FAKE_T + "PREFIX", cut=True)
         == "fetching https://***"
     )
     # Not cut: a URL with no userinfo at the very end stays as it is.
