@@ -3,8 +3,8 @@
 ## Purpose
 
 ABI's one task system: projects, workflows and their stages, the board (tasks, events, notes, files, links), runs as a
-stage engine, landing, schedules and coordinators. A run starts an agent session of the `agent_session` service; the
-work service keeps what the board shows and moves tasks from stage to stage.
+stage engine, landing, schedules, coordinators, waits and the Masters. A run starts an agent session of the
+`agent_session` service; the work service keeps what the board shows and moves tasks from stage to stage.
 
 Concepts:
 
@@ -42,6 +42,9 @@ Each domain is hexagonal:
 | `runs/` | The stage engine (`domain/service.py`): what starts an agent session at a stage, what it is told (`briefs.py`, `moves.py`, the operation table `operations.py`), and what moves a task on; recipes, the join briefing, and the run, brief, recipe, landing and pull request repositories |
 | `board/` | The board of a workspace: tasks, their history, notes, files and uploads, links across projects, subtasks, the agents' operations, the board's settings |
 | `schedules/` | Schedules of a workspace: a task template, a cron expression in a time zone (read by the standard library), files for each run's task, and the run of each due time |
+| `coordinators/` | The coordinators of an organisation: their agent sessions, chats and threads, what wakes them, waits routed and escalated to them, requests to you, proposals, quiet tasks, secrets by name, and the ops their briefs name |
+| `waits/` | What waits on someone now (the inbox rules), its history and the KPI stats |
+| `master/` | The Masters: the owner's one per organisation and one per coordinator, their agent sessions (`MasterAgent`), `master.*` (`Master`), write requests that an admin approves, git through `MasterGit` |
 | `conftest.py` | Test fixtures: document roots on SQLite and PostgreSQL, object storage on the file system |
 
 ## Storage rules
@@ -171,6 +174,72 @@ Runs are read by task or by project: no read takes every run of the platform.
   operations.py` (`task.move`, `coordinator.escalate`…), a placeholder until the agent tools over MCP exist. A brief
   names a secret by its name only: the grant of a secret to one sandbox is the `agent_session` service's.
 
+## The coordinators' documents
+
+A coordinator is an agent session that keeps watch on a scope: a project, a workspace, or an organisation (every
+workspace of it). No coordinator spans organisations: one `Coordinators` service serves one organisation, and each
+document holds an indexed `organisation`. Numbered ids count per organisation and hold it (`<org>:<n>`).
+
+| Collection | Id | Partition | What |
+|---|---|---|---|
+| `coordinator_settings` | `<org>` | The organisation | Settings → Coordinators: recipes, wait timeout, idle stop, quiet time, open threads |
+| `coordinator_configs` | `<key>` (`project:3`, `workspace:w1`, `organisation:o1`) | The coordinator's | Its switch and recipe |
+| `coordinator_sessions` | `<key>`, or `<key>:thread:<n>` | The coordinator's | Its agent session (or a thread's): saved with its `run_id` before the start, so a restart asks again with the same id |
+| `coordinator_reasons` | `<org>:<n>` | The coordinator's | What woke it, waiting to go in |
+| `coordinator_log` | `<org>:<n>` | The coordinator's | Its chat and its threads' logs, with copied `by_you` and `addressed` fields |
+| `coordinator_log_reads` | `<key>`, or `<key>:thread:<n>` | The coordinator's | The read mark: unread is a count of the entries above it |
+| `coordinator_threads` | `<org>:<n>` | The coordinator's | A thread: its projects, tasks and state |
+| `coordinator_task_marks` | `<org>:<thread>:<task>` | The task's project | What a thread last read of a task: a fixed id, so a repeat writes the same document |
+| `coordinator_routed_waits` | `<org>:<wait>` | The wait's project (`project`), else the platform | Which coordinator or thread a wait went to |
+| `coordinator_requests` | `<org>:<n>` | The coordinator's | A request to you (steps, a Master, a secret), its answer and the follow-ups it still owes |
+| `coordinator_proposals` | `<org>:<n>` | The project | A task an agent filed for its coordinator to settle |
+
+- **Settings save by CAS.** `configure_settings` and `configure` save over the version they read
+  (`SettingsChanged`).
+- **Ask for steps** settles the open request by CAS (replaced, naming the new one), then creates the new one
+  create-only: a stop between them leaves no open request on the task.
+- **Approve steps** saves the answer with the follow-ups it owes (a task note, a chat entry, a wake) in the same
+  write; each follow-up is marked done as it runs. A sweep (`Requests.sweep`, on the tick) runs what a stop left,
+  after a delay. A follow-up runs at least once.
+- **Proposals and coordinator-made tasks carry an idempotency key** (`proposal:<id>`, the coordinator's create):
+  settling the same proposal twice makes one task (or one subtask).
+- **Escalation** (project → workspace → organisation) is ordered writes, safe to repeat: the log entry, then each
+  moved wait, then the wake.
+- **Threads** are read in two reads (the open ones, then the ended ones it lists).
+- **Agent sessions.** A coordinator, a thread's agent and a Master start through the `Runs` port (`Phase.COORDINATOR`,
+  `Phase.MASTER`, no task). Their briefs name operations of `runs/domain/operations.py`.
+
+## The waits' documents
+
+What waits on someone now (the inbox rules, `waits/domain/rules.py`, cases in `waits/domain/wait_cases.json`), its
+history and the KPI stats. An agent's wait is `agent:<session_id>`; a task's is `task:<id>:<kind>`. A coordinator's
+own wait is placed by `coordinator_of`: its project, its workspace, or none for the organisation.
+
+| Collection | Partition | What |
+|---|---|---|
+| `wait_spans` | The project, else the workspace, else the platform | One wait, open then closed. `open_id` is a sparse unique field, so a wait opens once; a close or a hand-over is a CAS on the span |
+| `wait_work_spans` | The project | Work time of a task, with `open_task` as a sparse unique field |
+| `wait_uptimes` | The platform | The time the service ran; `n` counts each run |
+
+- Ids come from platform counters named after the collections. Range reads use the `opened`, `closed`, `start`, `end`
+  and `alive` fields, never a full scan.
+- `BoardWaitFacts` reads the board, the runs, landings, workflows, projects and the live agent sessions
+  (`agent_fact`): an agent session that ended is no live agent.
+
+## The Master's documents
+
+| Collection | Id | What |
+|---|---|---|
+| `master_sessions` | `owner:<org>`, `project:<id>`, `workspace:<id>`, `organisation:<id>` | One Master per key, in the key's partition (the owner's: its organisation's), with an indexed `organisation`; saved before its start with its `run_id`, so a restart asks again with the same id |
+| `master_settings` | `<org>` | The Masters' project and recipe, per organisation (organisation partition) |
+| `master_requests` | `<org>:<n>` | A Master's write request and its decision, with a copied `has_output`; `n` counts per organisation (counter `master_requests`) |
+| `master_request_outputs` | `<org>:<n>` | What an approved request printed: read only when asked for |
+
+- A Master's write is a `work` API call through the `ApiDispatcher` port; it never writes a document itself.
+- Approve, deny and expire are a CAS on the request's version: a request is answered once across processes. A save
+  with an output writes the output, then the request, through `WorkStore.write`.
+- One `MasterAgent` per organisation writes its `master_sessions` (no CAS on them).
+
 ## The multi-document write
 
 `WorkStore.write(writes)` is the one function through which every write of more than one document goes. The
@@ -245,4 +314,18 @@ These ports have an in-memory adapter and no ABI binding yet:
 | `board.ProjectSecrets`, `board.TaskSecrets` | The secret service and the grants of secrets to sandboxes |
 | `board.TaskProposals` | The coordinators |
 | `board.AgentTaskServer`, `board.AgentTaskClient` | The agent sessions' tools, with the API |
+| `coordinators.CoordinatorPlaces` | `CatalogCoordinatorPlaces` joins it to the projects catalog; the composition comes with the API |
+| `coordinators.CoordinatorModels`, `master.MasterModels` | The offered models of the workspace (the offer readers) |
+| `coordinators.CoordinatorLauncher` | Already joined to the runs (`RunsCoordinatorLauncher`); composed with the API |
+| `coordinators.TaskAgents`, `RequestTasks`, `ProposalTasks`, `QuietTasks`, `TaskProgress`, `CoordinatorBoard` | Already joined to the board (`BoardTaskAgents`, `BoardRequestTasks`, `BoardProposalTasks`, `BoardQuietTasks`, `BoardTaskProgress`, `RouteCoordinatorBoard`); composed with the API |
+| `coordinators.CoordinatorMasters` | Already joined to the Masters (`AgentCoordinatorMasters`); composed with the API |
+| `coordinators.OpenItems` | `LogOpenItems` on the conversation log and the proposals; composed with the API |
+| `coordinators.CoordinatorSecrets` | The secret service: names, levels and descriptions, never a value |
+| `coordinators.CoordinatorSecretRights` | The work service's access port, bound to IAM (`AllowEverySecretRight` until then) |
+| `waits.WaitFacts` | Already joined (`BoardWaitFacts`) to the board, the runs and the live agent sessions; composed with the API |
+| `waits.ProjectPlaces` | The projects catalog with the workspace names, with the API |
+| `master.ApiDispatcher` | The work API's in-process dispatcher, when its routes land: a Master's write is a `work` API call |
+| `master.MasterGit` | The `agent_session` service's sandboxes |
+| `master.MasterCoordinators`, `master.MasterEvents` | Already joined to the coordinators (`ConversationsMasterCoordinators`, `CoordinatorMasterEvents`); composed with the API |
+| `master.AgentLauncher`, `master.MasterProjects`, `master.MasterBoard` | Already joined (`RunsAgentLauncher`, `RunsMasterProjects`, `RouteMasterBoard`); composed with the API |
 | `board.ProjectLabels`, `board.ProjectDirectory`, `board.WorkflowSource` | Already joined (`CatalogProjectLabels`, `CatalogProjectDirectory`, `CatalogWorkflowSource`); composed with the API |
