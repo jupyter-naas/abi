@@ -31,9 +31,22 @@ class FeatureAgentSpec:
         return getattr(importlib.import_module(self.module), self.class_name)
 
 
+# Every naas_abi office agent keyed to a Nexus feature flag.
 FEATURE_AGENTS: tuple[FeatureAgentSpec, ...] = (
     FeatureAgentSpec(
         "Slides", "SlidesAgent", ("slides",), "decks, presentations, slides"
+    ),
+    FeatureAgentSpec(
+        "Documents",
+        "DocumentsAgent",
+        ("documents",),
+        "business documents: HTML pages, Monaco editing, export",
+    ),
+    FeatureAgentSpec(
+        "Sheets",
+        "SheetsAgent",
+        ("sheets",),
+        "spreadsheets and workbooks: HTML tables, XLSX export",
     ),
     FeatureAgentSpec(
         "Apps",
@@ -100,6 +113,12 @@ FEATURE_AGENTS: tuple[FeatureAgentSpec, ...] = (
         "workspace tasks: creating, moving, assigning, commenting, iterations, the activity feed, tasks settings",
     ),
     FeatureAgentSpec(
+        "Orchestrations",
+        "OrchestrationsAgent",
+        ("orchestrations",),
+        "the modules' jobs, workflows and pipelines: schedules, runs, failures, run now, cancel, pause",
+    ),
+    FeatureAgentSpec(
         "Skills",
         "SkillsAgent",
         ("skills",),
@@ -107,26 +126,14 @@ FEATURE_AGENTS: tuple[FeatureAgentSpec, ...] = (
     ),
 )
 
-# Office agents with feature keys not yet in the competency eval suite.
-ADDITIONAL_FEATURE_OFFICE_AGENTS: tuple[FeatureAgentSpec, ...] = (
-    FeatureAgentSpec(
-        "Documents",
-        "DocumentsAgent",
-        ("documents",),
-        "business documents: HTML pages, Monaco editing, export",
-    ),
-    FeatureAgentSpec(
-        "Sheets",
-        "SheetsAgent",
-        ("sheets",),
-        "spreadsheets and workbooks: HTML tables, XLSX export",
-    ),
+# Office agents the competency eval does not cover yet (no competency
+# questions). They gate, hand off and sync like every other office agent.
+NOT_YET_EVALUATED: frozenset[str] = frozenset({"Documents", "Sheets"})
+
+# The office agents the competency eval and its contract tests run on.
+EVALUATED_FEATURE_AGENTS: tuple[FeatureAgentSpec, ...] = tuple(
+    spec for spec in FEATURE_AGENTS if spec.name not in NOT_YET_EVALUATED
 )
-
-
-def feature_office_agent_specs() -> tuple[FeatureAgentSpec, ...]:
-    """Every naas_abi office agent keyed to a Nexus feature flag."""
-    return FEATURE_AGENTS + ADDITIONAL_FEATURE_OFFICE_AGENTS
 
 
 def spec_for_agent(name: str) -> FeatureAgentSpec:

@@ -199,3 +199,53 @@ def test_reject_system_path_checks_every_path_given() -> None:
     # Rename: an ordinary file cannot be renamed into a system name either.
     with pytest.raises(HTTPException):
         files_api._reject_system_path("docs/readme.md", "docs/.readme.md")
+
+
+# -- the workspace's activity ----------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_a_workspace_files_change_is_recorded_by_its_path_in_the_drive(
+    workspace_activity,
+) -> None:
+    await files_api._record_file("workspace", "naas_abi/workspace-drive/ws-1/docs/a.md", "created")
+    # My Files and the drive's root belong to no workspace's activity.
+    await files_api._record_file("my_drive", "naas_abi/my-drive/u-1/a.md", "created")
+    await files_api._record_file("workspace", "naas_abi/workspace-drive/ws-1", "deleted")
+
+    assert [
+        (e.workspace_id, e.resource_type, e.resource_id) for e in workspace_activity.entries
+    ] == [("ws-1", "file", "docs/a.md")]
+
+
+@pytest.mark.asyncio
+async def test_an_edit_and_a_delete_are_recorded_after_they_succeed(
+    monkeypatch, workspace_activity
+) -> None:
+    async def authorized(current_user, path, workspace_id, scope, op, files_service=None):
+        return f"naas_abi/workspace-drive/{workspace_id}/{path}"
+
+    def updated(*, path, content, content_type):
+        return SimpleNamespace(
+            name="a.md", path=path, type="file", size=1, modified=None, content_type=content_type
+        )
+
+    def refused(*, path):
+        raise HTTPException(status_code=404, detail="Not found")
+
+    monkeypatch.setattr(files_api, "_authorize_path", authorized)
+    service = SimpleNamespace(update_file=updated, delete_path=refused)
+    user = SimpleNamespace(id="member")
+    payload = files_api.CreateFileRequest(path="docs/a.md", workspace_id="ws-1", content="x")
+
+    await files_api.update_file(
+        "docs/a.md", payload, "ws-1", "workspace", current_user=user, files_service=service
+    )
+    with pytest.raises(HTTPException):
+        await files_api.delete_file(
+            "docs/b.md", "ws-1", "workspace", current_user=user, files_service=service
+        )
+
+    assert [(e.action, e.resource_id, e.summary) for e in workspace_activity.entries] == [
+        ("updated", "docs/a.md", "Edited")
+    ]

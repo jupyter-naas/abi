@@ -706,6 +706,8 @@ class ABIModule(BaseModule):
                           agents:
                             - "naas_abi AbiAgent"
                             - "naas_abi SlidesAgent"
+                            - "naas_abi DocumentsAgent"
+                            - "naas_abi SheetsAgent"
                             - "naas_abi AppsAgent"
                             - "naas_abi MarketplaceAgent"
                             - "naas_abi OntologyAgent"
@@ -717,6 +719,7 @@ class ABIModule(BaseModule):
                             - "naas_abi CodeAgent"
                             - "naas_abi SettingsAgent"
                             - "naas_abi AgentCatalogAgent"
+                            - "naas_abi TasksAgent"
                             - "naas_abi SkillsAgent"
                           apps:
                             - example.module:dashboard

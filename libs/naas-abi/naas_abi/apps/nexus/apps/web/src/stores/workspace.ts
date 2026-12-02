@@ -288,6 +288,10 @@ interface WorkspaceState {
   contextPanelOpen: boolean;
   toggleContextPanel: () => void;
   setContextPanelOpen: (open: boolean) => void;
+  /** The Activity panel (recent changes), beside the Abi pane. Not persisted. */
+  activityPanelOpen: boolean;
+  toggleActivityPanel: () => void;
+  setActivityPanelOpen: (open: boolean) => void;
   /** Width of the dock (icon nav). Persisted. Same default as the feature column. */
   dockWidth: number;
   setDockWidth: (width: number) => void;
@@ -627,6 +631,9 @@ export const useWorkspaceStore = create<WorkspaceState>()(
   contextPanelOpen: false,
   toggleContextPanel: () => set((state) => ({ contextPanelOpen: !state.contextPanelOpen })),
   setContextPanelOpen: (open) => set({ contextPanelOpen: open }),
+  activityPanelOpen: false,
+  toggleActivityPanel: () => set((state) => ({ activityPanelOpen: !state.activityPanelOpen })),
+  setActivityPanelOpen: (open) => set({ activityPanelOpen: open }),
   dockWidth: DOCK_WIDTH_DEFAULT,
   setDockWidth: (width) => set({ dockWidth: clampDockWidth(width) }),
   sectionPanelWidth: 256,

@@ -103,6 +103,9 @@ from naas_abi.apps.nexus.apps.api.app.services.workflows.handlers import (
 from naas_abi.apps.nexus.apps.api.app.services.workflows.handlers import (
     workspace_router as workspace_workflows_router,
 )
+from naas_abi.apps.nexus.apps.api.app.services.workspace_activity.handlers import (
+    router as workspace_activity_router,
+)
 from naas_abi.apps.nexus.apps.api.app.services.workspaces.handlers import (
     router as workspaces_router,
 )
@@ -124,6 +127,8 @@ api_router.include_router(
     organizations.public_router, prefix="/organizations", tags=["organizations-public"]
 )
 api_router.include_router(workspaces_router, prefix="/workspaces", tags=["workspaces"])
+# The workspace's recent changes (the Activity panel), each shown to who may read it.
+api_router.include_router(workspace_activity_router, prefix="/workspaces", tags=["workspaces"])
 # Workspace settings › Features and › Files, and the offer ("<W> access") of the policy page.
 api_router.include_router(feature_access_router, prefix="/workspaces", tags=["workspaces"])
 api_router.include_router(platform_feature_access_router, prefix="/platform", tags=["platform"])

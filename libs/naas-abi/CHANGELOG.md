@@ -121,6 +121,85 @@
 
 <!-- version list -->
 
+## v7.14.0 (2026-12-02)
+
+### Bug Fixes
+
+- **nexus**: Activity panel polish: readable labels, one-line headers, active button, full-width
+  toggle ([#1727](https://github.com/jupyter-naas/abi/pull/1727),
+  [`de146a6`](https://github.com/jupyter-naas/abi/commit/de146a6bf01e8af68be2bc7250a8fbd64cef704c))
+
+### Features
+
+- **nexus**: Workspace activity keeps each resource's label
+  ([#1727](https://github.com/jupyter-naas/abi/pull/1727),
+  [`fa95000`](https://github.com/jupyter-naas/abi/commit/fa95000db39d16ac96cf6bfb6a2079a2ef65e956))
+
+
+## v7.13.0 (2026-12-02)
+
+### Features
+
+- **nexus**: Activity panel beside the Abi pane, This page / This workspace
+  ([#1727](https://github.com/jupyter-naas/abi/pull/1727),
+  [`89638c3`](https://github.com/jupyter-naas/abi/commit/89638c34d22eb03cba8eb3a75a6d9d2c90b738b3))
+
+- **nexus**: Graph, ontology and dataset writes are the workspace's activity
+  ([#1727](https://github.com/jupyter-naas/abi/pull/1727),
+  [`32adfbf`](https://github.com/jupyter-naas/abi/commit/32adfbf78a8c96606047fd783231c9be12dc33e9))
+
+- **nexus**: Office, tasks, files, apps and orchestration changes are the workspace's activity
+  ([#1727](https://github.com/jupyter-naas/abi/pull/1727),
+  [`9f27c9d`](https://github.com/jupyter-naas/abi/commit/9f27c9d25c2b9095241faed3cfdb9e4ca2d3969d))
+
+- **nexus**: Workspace activity table, recorder and read API
+  ([#1727](https://github.com/jupyter-naas/abi/pull/1727),
+  [`d844fce`](https://github.com/jupyter-naas/abi/commit/d844fceb9c97688b03b553a2de4c6f370e29aad4))
+
+
+## v7.12.0 (2026-12-02)
+
+### Features
+
+- **nexus**: CodingAgent follows the Code feature
+  ([#1726](https://github.com/jupyter-naas/abi/pull/1726),
+  [`b41d407`](https://github.com/jupyter-naas/abi/commit/b41d407a951a0abadf9e5eb58c9aa95bf2b896db))
+
+- **nexus**: OrchestrationsAgent, gated by the orchestrations feature
+  ([#1726](https://github.com/jupyter-naas/abi/pull/1726),
+  [`4e1676e`](https://github.com/jupyter-naas/abi/commit/4e1676ea5c5bd4e8449889fb2f81ab130823b2d4))
+
+### Testing
+
+- **nexus**: Every feature maps to an agent in the registry and the web map
+  ([#1726](https://github.com/jupyter-naas/abi/pull/1726),
+  [`b3e50d5`](https://github.com/jupyter-naas/abi/commit/b3e50d50c22d08a32d122338ba54233bfd4c271c))
+
+
+## v7.11.2 (2026-12-02)
+
+### Bug Fixes
+
+- **agents**: Gate, hand off and sync Documents and Sheets like every office agent
+  ([#1725](https://github.com/jupyter-naas/abi/pull/1725),
+  [`26febb9`](https://github.com/jupyter-naas/abi/commit/26febb9e18a98654b61f89d971ca4aebd107ee16))
+
+### Refactoring
+
+- **nexus**: Documents and Sheets panes pick through pickFeaturePaneAgent
+  ([#1725](https://github.com/jupyter-naas/abi/pull/1725),
+  [`50c340f`](https://github.com/jupyter-naas/abi/commit/50c340f204dd44ccd034f32bc0b74e7c29d13d34))
+
+
+## v7.11.1 (2026-12-02)
+
+### Bug Fixes
+
+- **nexus**: Apps page header shows a badge with the count of apps listed
+  ([#1724](https://github.com/jupyter-naas/abi/pull/1724),
+  [`edf890e`](https://github.com/jupyter-naas/abi/commit/edf890ec419ab03d72b56fb4af8a184774397090))
+
+
 ## v7.11.0 (2026-12-02)
 
 ### Bug Fixes

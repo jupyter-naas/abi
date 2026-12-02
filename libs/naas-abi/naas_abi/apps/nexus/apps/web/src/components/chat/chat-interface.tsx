@@ -20,9 +20,8 @@ import { useIntegrationsStore } from '@/stores/integrations';
 import { useAgentsStore } from '@/stores/agents';
 import {
   officeSurfaceFromPath,
-  pickDocumentsOfficeAgent,
+  pickFeaturePaneAgent,
   pickPaneOfficeAgent,
-  pickSheetsOfficeAgent,
   pickSlidesOfficeAgent,
   pickWorkspaceDefaultAgent,
 } from '@/lib/pick-workspace-default-agent';
@@ -1874,7 +1873,7 @@ export function ChatInterface({
       }
     } else if (officeSurface.onSheets) {
       const agents = useAgentsStore.getState().agents;
-      const sheets = pickSheetsOfficeAgent(agents);
+      const sheets = pickFeaturePaneAgent(agents, 'sheets');
       if (sheets) {
         effectiveAgent = sheets.id;
         if (isPane && useWorkspaceStore.getState().paneAgent !== sheets.id) {
@@ -1892,7 +1891,7 @@ export function ChatInterface({
       }
     } else if (officeSurface.onDocuments) {
       const agents = useAgentsStore.getState().agents;
-      const documents = pickDocumentsOfficeAgent(agents);
+      const documents = pickFeaturePaneAgent(agents, 'documents');
       if (documents) {
         effectiveAgent = documents.id;
         if (isPane && useWorkspaceStore.getState().paneAgent !== documents.id) {

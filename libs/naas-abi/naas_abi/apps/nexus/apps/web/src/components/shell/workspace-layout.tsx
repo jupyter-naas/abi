@@ -32,6 +32,7 @@ import { loadOrgBranding, resolveWorkspaceOrgId } from '@/lib/org-branding';
 import { OfficeCreateOverlay } from '@/components/office/office-create-overlay';
 
 const AIPane = dynamic(() => import('./ai-pane').then((m) => m.AIPane), { ssr: false });
+const ActivityPane = dynamic(() => import('./activity-pane').then((m) => m.ActivityPane), { ssr: false });
 const ChatSection = dynamic(
   () => import('@/app/workspace/[workspaceId]/chat/components/chat-section').then((m) => m.ChatSection),
   { ssr: false },
@@ -91,6 +92,7 @@ export function WorkspaceLayout({ children }: WorkspaceLayoutProps) {
   const mobilePendingChatSlug = useWorkspaceStore((state) => state.mobilePendingChatSlug);
   const setMobilePendingChatSlug = useWorkspaceStore((state) => state.setMobilePendingChatSlug);
   const contextPanelOpen = useWorkspaceStore((state) => state.contextPanelOpen);
+  const activityPanelOpen = useWorkspaceStore((state) => state.activityPanelOpen);
   const activePanelSection = useWorkspaceStore((state) => state.activePanelSection);
   const { setTheme } = useTheme();
   const [orgBorderRadius, setOrgBorderRadius] = useState('0');
@@ -432,6 +434,8 @@ export function WorkspaceLayout({ children }: WorkspaceLayoutProps) {
             </div>
           </main>
 
+          {/* Recent changes of the page or the workspace, beside the Abi pane. */}
+          {activityPanelOpen && <ActivityPane />}
           {contextPanelOpen && <AIPane />}
         </div>
 
