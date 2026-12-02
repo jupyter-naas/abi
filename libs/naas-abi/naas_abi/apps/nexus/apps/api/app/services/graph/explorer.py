@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import contextvars
 import logging
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Protocol
 
@@ -550,6 +550,8 @@ def overview(
             "id": g.id,
             "label": g.label,
             "role_label": pack.role_label,
+            "can_write": g.can_write,
+            "updated_at": g.updated_at,
         }
         for pack in packs
         for g in pack.graphs
@@ -630,6 +632,56 @@ def overview(
         "unavailable": sorted({m for item in snapshots for m in item["unavailable"]}),
         "pending": pending,
     }
+
+
+def with_owners(
+    result: dict[str, Any], owners: Mapping[str, str], names: Mapping[str, str]
+) -> dict[str, Any]:
+    """The overview with each graph's owner workspace (where IAM placed it) and its name.
+
+    ``owners`` maps a graph IRI to its workspace id, ``names`` a workspace id to its
+    name; a graph placed nowhere has neither, an unknown workspace keeps its id only.
+    """
+
+    def owned(entry: dict[str, Any]) -> dict[str, Any]:
+        owner = owners.get(entry["uri"])
+        return {
+            **entry,
+            "owner_workspace_id": owner,
+            "owner_workspace_name": names.get(owner) if owner else None,
+        }
+
+    return {
+        **result,
+        "graphs": [owned(g) for g in result.get("graphs", [])],
+        "graph_metrics": [owned(g) for g in result.get("graph_metrics", [])],
+    }
+
+
+def catalog_update_dates(store: QueryStore, catalog_graph: str, graph_class: str) -> dict[str, str]:
+    """``{graph IRI: last change}`` from the catalog: ``dcterms:modified``, else ``created``.
+
+    A nicety for the graphs' list: a failed read leaves every date unknown.
+    """
+    query = f"""
+    PREFIX dcterms: <http://purl.org/dc/terms/>
+    SELECT ?g ?date ?kind WHERE {{
+      GRAPH {sparql_iri(catalog_graph)} {{
+        ?g a {sparql_iri(graph_class)} .
+        {{ ?g dcterms:modified ?date . BIND("m" AS ?kind) }}
+        UNION {{ ?g dcterms:created ?date . BIND("c" AS ?kind) }}
+      }}
+    }}
+    """
+    found: dict[str, dict[str, str]] = {}
+    for row in _try_rows(store, query):
+        if row.get("g") is None or row.get("date") is None:
+            continue
+        kinds = found.setdefault(str(row["g"]), {})
+        kind, date = str(row["kind"]), str(row["date"])
+        kinds[kind] = max(kinds.get(kind, date), date)
+    dates = {graph: kinds.get("m") or kinds["c"] for graph, kinds in found.items()}
+    return dates
 
 
 def _instance_class_filter(class_uris: list[str]) -> str:

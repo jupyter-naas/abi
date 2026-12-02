@@ -9,11 +9,13 @@ from unittest.mock import AsyncMock, patch
 import requests
 from naas_abi.apps.nexus.apps.api.app.services.graph.explorer import (
     catalog,
+    catalog_update_dates,
     graph_snapshot,
     instances,
     network,
     overview,
     resolve_graphs,
+    with_owners,
 )
 from naas_abi.apps.nexus.apps.api.app.services.graph.graph__schema import (
     GraphAccessError,
@@ -459,6 +461,80 @@ class ExplorerProjectionTest(unittest.TestCase):
 
         with self.assertRaises(RuntimeError):
             overview(FailStore(), self.packs, [G1], SCHEMA)
+
+
+class GraphListingTest(unittest.TestCase):
+    """The per-graph properties the Knowledge graph database shows."""
+
+    def setUp(self) -> None:
+        self.store = Dataset()
+        self.store.graph(URIRef(G1)).add((ALICE, RDF.type, PERSON))
+        self.packs = [
+            GraphPackData(
+                role_label="data",
+                graphs=[
+                    GraphInfoData(
+                        id=G1,
+                        uri=G1,
+                        label="Sales",
+                        role_label="data",
+                        can_write=True,
+                        updated_at="2026-11-30T10:00:00+00:00",
+                    ),
+                    GraphInfoData(id=G2, uri=G2, label="Leads", role_label="data"),
+                ],
+            )
+        ]
+
+    def test_overview_tiles_carry_the_write_access_and_the_update_date(self) -> None:
+        for graphs in ([G1, G2], []):
+            data = overview(self.store, self.packs, graphs, SCHEMA)
+            tiles = {g["uri"]: g for g in data["graph_metrics"]}
+            self.assertIs(tiles[G1]["can_write"], True)
+            self.assertEqual(tiles[G1]["updated_at"], "2026-11-30T10:00:00+00:00")
+            self.assertIs(tiles[G2]["can_write"], False)
+            self.assertIsNone(tiles[G2]["updated_at"])
+
+    def test_owners_name_the_workspace_of_each_graph(self) -> None:
+        data = overview(self.store, self.packs, [G1, G2], SCHEMA)
+        listed = with_owners(data, {G1: "ws-1", G2: "ws-2", "urn:other": "ws-3"}, {"ws-1": "Acme"})
+        tiles = {g["uri"]: g for g in listed["graph_metrics"]}
+        self.assertEqual(tiles[G1]["owner_workspace_id"], "ws-1")
+        self.assertEqual(tiles[G1]["owner_workspace_name"], "Acme")
+        # A workspace whose name is unknown keeps its id only.
+        self.assertEqual(tiles[G2]["owner_workspace_id"], "ws-2")
+        self.assertIsNone(tiles[G2]["owner_workspace_name"])
+        catalog_entries = {g["uri"]: g for g in listed["graphs"]}
+        self.assertEqual(catalog_entries[G1]["owner_workspace_name"], "Acme")
+
+    def test_a_graph_placed_nowhere_has_no_owner(self) -> None:
+        data = overview(self.store, self.packs, [G1], SCHEMA)
+        tile = with_owners(data, {}, {})["graph_metrics"][0]
+        self.assertIsNone(tile["owner_workspace_id"])
+        self.assertIsNone(tile["owner_workspace_name"])
+
+    def test_update_dates_come_from_the_catalog_the_latest_first(self) -> None:
+        nexus = "urn:nexus"
+        kg = URIRef("http://ontology.naas.ai/nexus/KnowledgeGraph")
+        created = URIRef("http://purl.org/dc/terms/created")
+        modified = URIRef("http://purl.org/dc/terms/modified")
+        catalog_graph = self.store.graph(URIRef(nexus))
+        for uri in (G1, G2, EMPTY):
+            catalog_graph.add((URIRef(uri), RDF.type, kg))
+        catalog_graph.add((URIRef(G1), created, Literal("2026-01-01T00:00:00+00:00")))
+        catalog_graph.add((URIRef(G1), modified, Literal("2026-11-30T10:00:00+00:00")))
+        catalog_graph.add((URIRef(G2), created, Literal("2026-02-01T00:00:00+00:00")))
+        self.assertEqual(
+            catalog_update_dates(self.store, nexus, str(kg)),
+            {G1: "2026-11-30T10:00:00+00:00", G2: "2026-02-01T00:00:00+00:00"},
+        )
+
+    def test_update_dates_are_a_nicety_a_failed_read_is_none(self) -> None:
+        class FailStore:
+            def query(self, query: str) -> Never:
+                raise RuntimeError("offline")
+
+        self.assertEqual(catalog_update_dates(FailStore(), "urn:nexus", "urn:KG"), {})
 
 
 class ExplorerEndpointTest(unittest.IsolatedAsyncioTestCase):

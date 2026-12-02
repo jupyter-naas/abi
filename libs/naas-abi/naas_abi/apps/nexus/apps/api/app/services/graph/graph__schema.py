@@ -67,6 +67,8 @@ class GraphInfoData:
     label: str
     role_label: str = "unknown"
     can_write: bool = False
+    # The catalog's last change of the graph (``dcterms:modified``, else ``created``), ISO.
+    updated_at: str | None = None
 
 
 @dataclass(frozen=True)

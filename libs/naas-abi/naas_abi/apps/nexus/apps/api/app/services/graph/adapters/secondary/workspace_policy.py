@@ -67,6 +67,17 @@ def catalog_graphs(store: Any) -> set[str]:
     return without_system_graphs(graphs)
 
 
+# The scope Platform Settings reads the graphs in: no workspace's, the whole catalog's.
+PLATFORM_SCOPE = "platform"
+
+
+def platform_scope(store: Any) -> GraphAccessScope:
+    """Every graph of the catalog, read only. For platform administrators alone: the
+    caller authorizes them first (``require_superadmin``); the kernel still decides
+    every call as them."""
+    return GraphAccessScope(PLATFORM_SCOPE, frozenset(catalog_graphs(store)), frozenset())
+
+
 def build_scope(
     workspace_id: str,
     config: WorkspaceGraphPolicyConfig,

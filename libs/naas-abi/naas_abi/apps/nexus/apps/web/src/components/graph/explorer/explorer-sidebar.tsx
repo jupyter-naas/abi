@@ -264,11 +264,11 @@ export function GraphExplorerSidebar({ workspaceId }: { workspaceId: string }) {
     <button
       type="button"
       className="shell-sidebar-home"
-      aria-current={isExplorer && scope.dashboard ? 'page' : undefined}
-      onClick={() => navigate({ view: null, class: null, classFilter: null, page: null })}
+      aria-current={isExplorer && scope.dashboard && !scope.graphs.length ? 'page' : undefined}
+      onClick={() => navigate({ graph: null, view: null, class: null, classFilter: null, page: null })}
     >
       <LayoutGrid size={14} aria-hidden="true" />
-      <span>Dashboard</span>
+      <span>All graphs</span>
     </button>
     <div className="graph-explorer-sidebar">
       <div className="graph-explorer-sidebar-tools">
