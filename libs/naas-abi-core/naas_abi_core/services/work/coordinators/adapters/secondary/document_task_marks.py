@@ -16,7 +16,6 @@ from naas_abi_core.services.work.coordinators.adapters.secondary.document_keys i
 from naas_abi_core.services.work.coordinators.domain.models import TaskMark
 from naas_abi_core.services.work.store.documents import (
     Collection,
-    Delete,
     Stored,
     WorkStore,
 )
@@ -70,8 +69,8 @@ class DocumentTaskMarks:
         )
 
     async def remove(self, keys: list[tuple[int, int]]) -> None:
-        await self._documents.write(
-            [Delete(MARKS, self._id(thread, task)) for thread, task in keys]
+        await self._documents.delete(
+            MARKS, [self._id(thread, task) for thread, task in keys]
         )
 
     def _id(self, thread_id: int, task_id: int) -> str:

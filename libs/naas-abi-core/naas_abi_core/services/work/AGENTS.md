@@ -58,8 +58,15 @@ Each domain is hexagonal:
 - **Async.** The document service is sync: `WorkStore` calls it with `asyncio.to_thread`, which keeps the
   `CallContext`.
 - **The partition.** Each document holds its partition, set at create and never changed (`Partition`): its project,
-  else its workspace, else its organisation, else the platform. It holds the named field (`project`, `workspace`,
-  `organisation`) that finds filter on, and `_partition`. A move to another partition is a create, then a delete.
+  else its workspace, else its organisation, else the platform. A project's own document lives in its workspace's
+  partition. It holds the named field (`project`, `workspace`, `organisation`) that finds filter on, and
+  `_partition`, the partition key of each collection (`CollectionSpec.partition_key`). A move to another partition is
+  a create, then a delete. A read gives the partition (`Stored.partition`), and a `Delete` names it.
+- **Ids are unique across partitions by construction:** a platform counter, or the partition (or its organisation) in
+  the id. The SQL adapters refuse a write of an id that another partition holds: `PartitionMismatch`, or
+  `VersionConflict` for a create-only put. A partition key goes into ids, so it is printable ASCII without a space,
+  `/`, `\`, `?`, `#` or `%`.
+- **Unique fields apply per partition** (the document port's rule for a collection with a partition key).
 - **Schemas.** Each document holds `_schema`. A collection names its current shape and the upcasts from older shapes
   (`Collection.upcasts`); reads upcast at the adapter boundary. A new field needs no migration.
 - **CAS replaces locks.** Writes use `if_version` (0: create-only). A model read from a store carries the version it
@@ -69,8 +76,10 @@ Each domain is hexagonal:
 - **Counters.** One document per partition and name, moved by CAS (`WorkStore.next_number`). Workflow ids count per
   workspace; project, task and file ids count on the platform; note ids count per project.
 - **Idempotency keys.** A task made by a schedule fire, a proposal or a coordinator carries a key with a sparse
-  `unique`: a repeat finds the task.
-- **Unique names.** A copied `name_lower` field, unique together with its scope (`workspace`).
+  `unique`: a repeat finds the task. The board finds it in any project first; the `unique` holds per project only, so
+  two creates with one key at the same time in two projects can both go through.
+- **Unique names.** A copied `name_lower` field, unique together with its scope (`workspace`), in the scope's
+  partition: projects and workflows live in their workspace's.
 - **Files.** Bytes go to object storage first, then the metadata document. A sweep removes orphan bytes.
 - **Large fields** that a list view does not need are documents of their own (a task's body, a coordinator's output).
 
@@ -287,24 +296,44 @@ own wait is placed by `coordinator_of`: its project, its workspace, or none for 
 
 ## The multi-document write
 
-`WorkStore.write(writes)` is the one function through which every write of more than one document goes. The
-document port commits each document alone, so it writes one document at a time, in the order given, and stops at the
-first refusal. The caller orders the writes so that each prefix is a state that readers accept, and every write is
-safe to repeat:
+`WorkStore.write(writes)` is the one function through which every write of more than one document goes. Every write
+is safe to repeat:
 
 - a put without a version replaces what is there;
 - a put with a version whose check fails counts as done when the document holds exactly that data;
 - a delete of a document that is gone counts as done, except a `Delete` with `must_exist` (the old document of a
   move): it is refused, so a move does not bring back a document that another process deleted.
 
-So a repeat of the same writes after a stop completes them. When the document port has an atomic batch per
-partition, this function writes the batch, all or none, and its callers do not change.
+**All or none.** When the writes are more than one, in one partition, fit one batch (at most 100 documents and 2 MB
+of JSON, each document once) and have no `must_exist` delete, `write` sends them as one batch of the document port
+(`WorkStore.batch`): all of them or none, and a refusal writes nothing. When the batch is refused because a write
+holds its result already (a repeat, or a reply that was lost), the writes that hold their result are dropped and the
+others are sent again as one batch; a refusal of another write raises, and writes nothing.
 
-**The stage-change protocol** (until the batch): a change gets an op id (`store/ops.py`) and keeps its chosen target.
-It writes the event, then the run (create-only, ids from the task, the card version and the op), then the card with
-CAS and `<op>@<version>` added to `stage_ops` (the last 16), then marks the event and the run real. Readers take an
-event or a run as real only when it is marked real or its entry is in the card's `stage_ops`; a sweep removes the
-others after a lease.
+**Not all or none.** Else `write` writes one document at a time, in the order given, and stops at the first refusal:
+the documents before it stay written. That is a write across partitions (a schedule moved to another project: the
+port has no transaction across partitions), a write past the limits (a split that replaces many subtasks, large
+bodies), and a move's `must_exist` delete. Two calls of `write` are never one batch: an operation of several calls,
+or of several ports (the stage change: events, run, card; the family change: staging and commit, then each subtask
+settled), can stop between them. So the caller still orders the writes so that each prefix is a state that readers
+accept, and a repeat of the same writes after a stop completes them.
+
+A refusal raises the port's exception (`VersionConflict`, `UniqueViolation`, `PartitionMismatch`) with `index`, the
+position of the refused write in `writes`.
+
+**`WorkStore.batch(partition, writes, events=())`** is the batch itself, for writes that must be all or none, and
+the change events that go with them (`Event`, in the document outbox in the same transaction). A write of another
+partition, more than 100 entries (writes and events), more than 2 MB, or a `must_exist` delete without `if_version`
+is a `ValueError` before any I/O. It repeats as `write` does; when every write holds its result already, the events
+are not sent again (they went with the batch that wrote them), and a consumer accepts a repeat of an event anyway
+(delivery is at least once). Do not use a gap in an event's `seq` to find a lost event: one partition's `publish`
+and `enqueue` events share one `seq`.
+
+**The stage-change protocol** (until the stage change is one batch): a change gets an op id (`store/ops.py`) and
+keeps its chosen target. It writes the event, then the run (create-only, ids from the task, the card version and the
+op), then the card with CAS and `<op>@<version>` added to `stage_ops` (the last 16), then marks the event and the run
+real. Readers take an event or a run as real only when it is marked real or its entry is in the card's `stage_ops`; a
+sweep removes the others after a lease.
 
 **Seeding** writes fixed ids, then a marker last, and checks the marker only. The workflows catalog refuses a seed whose ids hold other
 workflows before it moves any project.

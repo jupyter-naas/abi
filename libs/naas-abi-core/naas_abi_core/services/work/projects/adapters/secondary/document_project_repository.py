@@ -1,8 +1,9 @@
 """The projects of one workspace, in the work service's documents.
 
-- `projects`: one document per project, id `<project id>`, in the project's own partition. `workspace` says whose it
-  is and never changes. `name_lower` keeps names unique in a workspace ignoring case (unique together with
-  `workspace`). Ids come from the platform's counter `projects`, so a project id is unique on the platform.
+- `projects`: one document per project, id `<project id>`, in its workspace's partition: a unique key applies per
+  partition, and `name_lower` keeps names unique in a workspace ignoring case (unique together with `workspace`).
+  `workspace` says whose it is and never changes; `project` is its id. Ids come from the platform's counter
+  `projects`, so a project id is unique on the platform.
 - `workspace_settings`: one document per workspace, id `<workspace>`.
 - `organisation_settings`: one document per organisation, id `<organisation>`: the instructions of every project.
 """
@@ -36,8 +37,9 @@ from naas_abi_core.services.work.store.documents import (
 
 PROJECTS = Collection(
     "projects",
-    "project",
+    "workspace",
     (
+        FieldSpec(name="project", type="int", indexed=True),
         FieldSpec(name="workspace", type="string", indexed=True),
         FieldSpec(name="name_lower", type="string"),
         FieldSpec(name="forge_detected_at", type="datetime"),
@@ -174,8 +176,8 @@ class DocumentProjectRepository:
             version = await self._store.put(
                 PROJECTS,
                 str(project.id),
-                Partition.project(project.id),
-                _data(project),
+                Partition.workspace(project.workspace),
+                {**_data(project), "project": project.id},
                 if_version=if_version,
             )
         except VersionConflict as conflict:

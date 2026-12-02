@@ -508,8 +508,9 @@ class DocumentTaskRepository:
             bodies = {card["body"]}
             if (state := (card.get("staged") or {}).get("state")) is not None:
                 bodies.add(state["body"])
-            writes: list[Write] = [Delete(CARDS, str(task_id))]
-            writes += [Delete(BODIES, body) for body in sorted(bodies)]
+            partition = read.card.partition
+            writes: list[Write] = [Delete(CARDS, str(task_id), partition)]
+            writes += [Delete(BODIES, body, partition) for body in sorted(bodies)]
             await self._store.write(writes)
             await self._free(task_id, set(card["agents"]))
         # The tasks that came after them don't any more.
@@ -648,7 +649,7 @@ class DocumentTaskRepository:
             Put(CARDS, str(task.id), partition, card, if_version=read.card.version)
         )
         if new_body:
-            writes.append(Delete(BODIES, effect["body"]))
+            writes.append(Delete(BODIES, effect["body"], partition))
         freed = stored_agents - {a.session_id for a in task.agents}
         try:
             versions = await self._store.write(writes)
@@ -695,10 +696,12 @@ class DocumentTaskRepository:
         """One family change: each subtask's change staged, then the parent's card takes the family op (the commit,
         with the parent's own change when it is saved too), then each subtask settled. The version of each task saved.
 
-        Staging and the commit are one multi-document write: a conflict there fails the change, and what it staged is
-        an orphan. After the commit the change is done: each subtask is settled and each old body and reservation
-        cleaned on its own, and a conflict there (a subtask saved meanwhile from its committed state) is left to the
-        sweep. A subtask whose earlier family change is committed but not settled is staged from that change's state."""
+        Staging and the commit are one multi-document write, so one batch when they fit one: a conflict there fails
+        the change and writes nothing. Past the limits of a batch they go one document at a time, and what a failed
+        change staged is an orphan. After the commit the change is done: each subtask is settled and each old body and
+        reservation cleaned on its own, and a conflict there (a subtask saved meanwhile from its committed state) is
+        left to the sweep. A subtask whose earlier family change is committed but not settled is staged from that
+        change's state."""
         family_op = new_op_id()
         partition = Partition.project(project_id)
         reads = dict(reads or {})
@@ -810,7 +813,12 @@ class DocumentTaskRepository:
                 settling.append(
                     (
                         task_id,
-                        Delete(CARDS, str(task_id), if_version=read.card.version + 1),
+                        Delete(
+                            CARDS,
+                            str(task_id),
+                            partition,
+                            if_version=read.card.version + 1,
+                        ),
                     )
                 )
                 old_bodies.append(read.effect["body"])
@@ -922,8 +930,13 @@ class DocumentTaskRepository:
                 if staged["state"] is None:
                     await self._store.write(
                         [
-                            Delete(CARDS, str(task_id), if_version=card.version),
-                            Delete(BODIES, card.data["body"]),
+                            Delete(
+                                CARDS,
+                                str(task_id),
+                                card.partition,
+                                if_version=card.version,
+                            ),
+                            Delete(BODIES, card.data["body"], card.partition),
                         ]
                     )
                     await self._free(task_id, set(card.data["agents"]))
@@ -950,8 +963,8 @@ class DocumentTaskRepository:
                 staged = card.data["staged"]
                 await self._store.write(
                     [
-                        Delete(CARDS, card.id, if_version=card.version),
-                        Delete(BODIES, staged["state"]["body"]),
+                        Delete(CARDS, card.id, card.partition, if_version=card.version),
+                        Delete(BODIES, staged["state"]["body"], card.partition),
                     ]
                 )
             else:

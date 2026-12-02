@@ -6,6 +6,8 @@ from typing import cast
 
 import pytest
 
+from naas_abi_core.services.document.DocumentPort import Delete as PortDelete
+from naas_abi_core.services.document.DocumentPort import Put as PortPut
 from naas_abi_core.services.document.DocumentPort import VersionConflict
 from naas_abi_core.services.document.DocumentService import DocumentService
 from naas_abi_core.services.work.board.adapters.contracts.task_file_repository_contract import (
@@ -44,7 +46,9 @@ class Stopped(Exception):
 
 
 class StopsAfter:
-    """The document service of a process that stops after `writes` writes."""
+    """The document service of a process that stops after `writes` writes. A batch is all or none: the process stops
+    before it when no write is left; else it commits, and the process stops before its reply when it took the last
+    writes."""
 
     def __init__(self, documents, writes: int) -> None:
         self._documents = documents
@@ -58,6 +62,16 @@ class StopsAfter:
 
     def delete(self, *args, **kwargs):
         return self._write(self._documents.delete, *args, **kwargs)
+
+    def batch(self, partition, operations, **kwargs):
+        if self._left == 0:
+            raise Stopped()
+        documents = self._documents.batch(partition, operations, **kwargs)
+        if self._left < len(operations):
+            self._left = 0
+            raise Stopped()
+        self._left -= len(operations)
+        return documents
 
     def _write(self, write, *args, **kwargs):
         if self._left == 0:
@@ -151,7 +165,8 @@ async def test_the_sweep_drops_idle_uploads_orphan_bytes_and_orphan_parts(
 
 
 class StopsAt:
-    """The document service of a process that stops at its first write to `collection` (a put or a delete)."""
+    """The document service of a process that stops at its first write to `collection` (a put or a delete), or
+    before a batch that holds one."""
 
     def __init__(self, documents, collection: str, write: str = "put") -> None:
         self._documents = documents
@@ -170,6 +185,14 @@ class StopsAt:
         if collection == self._collection and self._write == "delete":
             raise Stopped()
         return self._documents.delete(collection, *args, **kwargs)
+
+    def batch(self, partition, operations, **kwargs):
+        kind = PortPut if self._write == "put" else PortDelete
+        if any(
+            isinstance(o, kind) and o.collection == self._collection for o in operations
+        ):
+            raise Stopped()
+        return self._documents.batch(partition, operations, **kwargs)
 
 
 def at(
@@ -224,6 +247,16 @@ class PlanRefused:
         if collection == UPLOADS.name and data.get("commit") is not None:
             raise VersionConflict(document_id)
         return self._documents.put(collection, document_id, data, if_version=if_version)
+
+    def batch(self, partition, operations, **kwargs):
+        for index, o in enumerate(operations):
+            if (
+                isinstance(o, PortPut)
+                and o.collection == UPLOADS.name
+                and o.data.get("commit") is not None
+            ):
+                raise VersionConflict(o.id, index=index)
+        return self._documents.batch(partition, operations, **kwargs)
 
 
 async def test_a_commit_whose_plan_keeps_changing_says_so_and_attaches_nothing(
