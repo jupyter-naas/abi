@@ -7,7 +7,7 @@
  * collections record no change date: there is no Updated property.
  */
 import { useMemo, useState } from 'react';
-import { Boxes, LayoutGrid, List, Table2 } from 'lucide-react';
+import { LayoutGrid, List, Table2 } from 'lucide-react';
 import { DataCard } from '@/components/data-card';
 import { Badge } from '@/components/ui/badge';
 import { createSchema, type PropertyDef, type ViewConfig } from '@/components/database-view/model';
@@ -16,6 +16,7 @@ import { ViewBar, type ViewTypeDef } from '@/components/database-view/view-bar';
 import { DatabaseBody } from '@/components/database-view/views';
 import { formatCount, placementLabel } from './vectors-model';
 import type { VectorCollection } from './vectors-types';
+import { VectorsIcon } from './vectors-icon';
 import './vectors.css';
 
 export interface CollectionRecord {
@@ -154,7 +155,7 @@ function CollectionCard({
     }));
   return (
     <DataCard
-      icon={Boxes}
+      icon={VectorsIcon}
       title={record.name}
       titleHint={record.name}
       badges={badges.length > 0 ? badges : undefined}

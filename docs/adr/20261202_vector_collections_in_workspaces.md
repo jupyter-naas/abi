@@ -2,7 +2,7 @@
 
 - **Status:** Accepted
 - **Date:** 2026-12-02
-- **Relates to:** `20261125_offer_gives_outside_resources.md` ("Datasets"), `20261201_workspace_dataset_writes.md`. Epic #1720, S1 #1721.
+- **Relates to:** `20261125_offer_gives_outside_resources.md` ("Datasets"), `20261201_workspace_dataset_writes.md`. Epic #1720, S1 #1721, S3 #1723.
 
 ## Context
 
@@ -54,6 +54,14 @@ one. So a workspace has collections of its own besides those it is offered.
    `embedding_dimension`), as a conversation's file index writes them. A collection that records none answers 400
    and the page offers vector and id search only. The embedder is a port of the service; production uses the chat
    domain's embeddings.
+7. **Platform Settings › Data › Vector store** (S3) renders the workspace's pages with `scope="platform"` over the
+   platform admin's routes `/api/vectors/admin/collections[/{name}[/vectors|/search]]` (`require_superadmin`),
+   not over the generic `/api/admin/system/resources`: those routes call the same `VectorsService` as the
+   workspace routes, so describe, paging, the three searches, create, vector deletes and drops have one code
+   path, while the resources API has no search, no embedding model and no empty create. No workspace's offer is
+   in between: every collection the kernel lets the platform admin list, with the workspace it is placed in and
+   that workspace's name. A collection created there runs with no container in the call, so the kernel places it
+   in none (the platform's). The generic browser stays reachable (`?browse=1`, `?in=`, `?item=`) for raw writes.
 
 ## Consequences
 
@@ -67,3 +75,5 @@ one. So a workspace has collections of its own besides those it is offered.
 - A collection created empty records no embedding model until vectors that carry `metadata.embedding_model` are
   stored in it; until then it is searched by vector or id only.
 - Listing reads each shown collection's info (dimension, distance, size): one kernel call per collection.
+- Platform Settings reads each collection's placement once per call (one IAM read) and the workspaces' names once
+  per listing (one database read); without the database the Placement falls back to the workspace's id.

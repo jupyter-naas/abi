@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
-  Map as MapIcon, Search, MessageSquare, BrainCircuit, Files, Database, Boxes, Code, Presentation, FileText, Table2, SquareKanban, Network, LayoutGrid, Store, Settings, Home, MoreHorizontal,
+  Map as MapIcon, Search, MessageSquare, BrainCircuit, Files, Database, Code, Presentation, FileText, Table2, SquareKanban, Network, LayoutGrid, Store, Settings, Home, MoreHorizontal,
   GraphStar,
 } from 'lucide-react';
 import { useRouter, usePathname } from 'next/navigation';
@@ -35,6 +35,7 @@ import { awayFromDashboard, dashboardHref } from '@/lib/orchestrations-sidebar';
 import { RailBadgeMark, railLabel, useRailBadges } from './rail-badge';
 import { WorkspaceSwitcher } from '../workspace-switcher';
 import { useSettingsHref } from '@/hooks/use-avatar-settings-links';
+import { VectorsIcon } from '@/components/vectors/vectors-icon';
 
 type SectionDef = {
   id: SidebarSection;
@@ -56,7 +57,7 @@ const SECTIONS: SectionDef[] = [
   { id: 'ontology',    icon: <BrainCircuit size={18} />,  label: 'Ontology',    description: 'Explore ontology classes and relations', href: '/ontology',    feature: 'ontology' },
   { id: 'graph',       icon: <GraphStar size={18} />,     label: 'Knowledge Graph', description: 'Browse the knowledge graph',        href: '/graph', feature: 'graph' },
   { id: 'datasets',    icon: <Database size={18} />,      label: 'Datasets',    description: 'Manage structured datasets',            href: '/datasets',    feature: 'datasets' },
-  { id: 'vectors',     icon: <Boxes size={18} />,         label: 'Vectors',     description: 'Vector collections: inspect and search embeddings', href: '/vectors', feature: 'vectors' },
+  { id: 'vectors',     icon: <VectorsIcon size={18} />,   label: 'Vectors',     description: 'Vector collections: inspect and search embeddings', href: '/vectors', feature: 'vectors' },
   { id: 'slides',      icon: <Presentation size={18} />,  label: 'Slides',      description: 'Create and edit presentation decks',    href: '/slides',      feature: 'slides' },
   { id: 'documents',   icon: <FileText size={18} />,      label: 'Documents',   description: 'Create and edit rich documents',        href: '/documents',   feature: 'documents' },
   { id: 'sheets',      icon: <Table2 size={18} />,        label: 'Sheets',      description: 'Spreadsheets with HTML source and XLSX export', href: '/sheets', feature: 'sheets' },

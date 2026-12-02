@@ -27,6 +27,15 @@ export function placementLabel(collection: Pick<VectorCollection, 'workspace_id'
   return `Workspace ${collection.workspace_id}`;
 }
 
+/**
+ * Where a collection is placed, as Platform Settings says it: the workspace's name (its id when
+ * the name is unknown), or "Platform" for one placed in no workspace.
+ */
+export function platformPlacementLabel(collection: Pick<VectorCollection, 'workspace_id' | 'workspace_name'>): string {
+  if (!collection.workspace_id) return 'Platform';
+  return collection.workspace_name?.trim() || `Workspace ${collection.workspace_id}`;
+}
+
 /** "384 dimensions · cosine" (a card's line); what is unknown is left out. */
 export function collectionSubtitle(collection: Pick<VectorCollection, 'dimension' | 'distance'>): string {
   const parts: string[] = [];

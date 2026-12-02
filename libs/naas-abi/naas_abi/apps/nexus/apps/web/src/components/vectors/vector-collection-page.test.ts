@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { mount, type Mounted } from '@/lib/testing/mount';
-import { VectorsApiError, type VectorsApi } from './vectors-api';
+import { VectorsApiError, createPlatformVectorsApi, createWorkspaceVectorsApi, type VectorsApi } from './vectors-api';
+import { platformPlacementLabel } from './vectors-model';
 import { VectorCollectionPage, collectionTab, type VectorCollectionPageProps } from './vector-collection-page';
 import type { VectorCollection, VectorDocument, VectorPage } from './vectors-types';
 
@@ -218,5 +219,83 @@ describe('the Search tab', () => {
     expect(mode(m, 'More like this').getAttribute('aria-selected')).toBe('true');
     expect(input(m, 'id').value).toBe('v1');
     expect(api.search).toHaveBeenCalledWith('notes', { mode: 'id', id: 'v1', k: 10 }, expect.any(AbortSignal));
+  });
+});
+
+describe('the same page in both scopes', () => {
+  /** The API's answers, by route: the workspace's and the platform's routes answer the same. */
+  function fetcherFor(described: VectorCollection) {
+    return vi.fn(async (url: string, init?: RequestInit) => {
+      const path = url.split('?')[0];
+      const answer = (body: unknown) => new Response(JSON.stringify(body), { status: 200 });
+      if (init?.method === 'POST' && path.endsWith('/search'))
+        return answer({ mode: 'text', hits: [{ id: 'v2', score: 0.5, metadata: {}, payload: { title: 'Beta' }, vector: null }] });
+      if (path.endsWith('/vectors')) return answer(FIRST);
+      return answer(described);
+    });
+  }
+
+  async function renderIn(scope: 'workspace' | 'platform') {
+    const described: VectorCollection = {
+      ...NOTES,
+      embedding_model: 'hash-v1',
+      text_search: true,
+      ...(scope === 'platform' ? { workspace_name: 'Acme' } : {}),
+    };
+    const fetcher = fetcherFor(described);
+    const props: VectorCollectionPageProps =
+      scope === 'workspace'
+        ? { api: createWorkspaceVectorsApi('ws-1', fetcher), name: 'notes', workspaceId: 'ws-1', canWrite: true }
+        : { api: createPlatformVectorsApi(fetcher), name: 'notes', placementOf: platformPlacementLabel, canWrite: true, canDrop: true };
+    const m = await render(props);
+    return { m, fetcher };
+  }
+
+  it('shows the same KPIs, tabs and columns; the placement in each scope\'s words', async () => {
+    const seen: Record<string, unknown> = {};
+    for (const scope of ['workspace', 'platform'] as const) {
+      const { m, fetcher } = await renderIn(scope);
+      expect(m.host.querySelector('.vector-collection')?.getAttribute('data-scope')).toBe(scope);
+      seen[scope] = { kpis: kpis(m), tabs: tabs(m), headers: headers(m), rows: rows(m) };
+      // Both write: the workspace its own collection, the platform admin any.
+      expect(m.host.querySelector('[data-select-row="v1"]')).not.toBeNull();
+      await m.click(tab(m, 'Info'));
+      expect(m.host.querySelector('[data-info]')?.textContent).toContain(scope === 'workspace' ? 'This workspace' : 'Acme');
+      expect(!!m.host.querySelector('[data-action="drop-collection"]')).toBe(scope === 'platform');
+      const urls = fetcher.mock.calls.map(([url]) => url as string);
+      expect(urls.every((url) => (scope === 'platform' ? url.startsWith('/api/vectors/admin/collections/') : url.includes('workspace_id=ws-1')))).toBe(true);
+      await m.unmount();
+      mounted = null;
+    }
+    expect(seen.platform).toEqual(seen.workspace);
+  });
+
+  it('searches the platform\'s collection in all three modes', async () => {
+    const { m, fetcher } = await renderIn('platform');
+    await m.click(tab(m, 'Search'));
+    const mode = (label: string) =>
+      [...m.host.querySelectorAll<HTMLButtonElement>('[aria-label="Search by"] [role="tab"]')].find((t) => t.textContent === label)!;
+    const field = (name: string) => m.host.querySelector(`[data-field="${name}"]`) as HTMLInputElement;
+    const run = async () => {
+      await m.click(m.host.querySelector('[data-action="search"]'));
+      await m.flush();
+    };
+    await m.type(field('vector'), '[1, 0, 0]');
+    await run();
+    await m.click(mode('More like this'));
+    await m.type(field('id'), 'v1');
+    await run();
+    expect(mode('Text').disabled).toBe(false);
+    await m.click(mode('Text'));
+    await m.type(field('text'), 'north');
+    await run();
+    const searches = fetcher.mock.calls.filter(([, init]) => init?.method === 'POST');
+    expect(searches.map(([url]) => url)).toEqual(Array(3).fill('/api/vectors/admin/collections/notes/search'));
+    expect(searches.map(([, init]) => JSON.parse(String(init?.body)))).toEqual([
+      { vector: [1, 0, 0], k: 10 },
+      { id: 'v1', k: 10 },
+      { text: 'north', k: 10 },
+    ]);
+    expect(m.host.querySelector('[data-hit="v2"]')).not.toBeNull();
   });
 });

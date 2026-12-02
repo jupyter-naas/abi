@@ -15,6 +15,8 @@ export interface VectorCollection {
   vectors: number;
   /** The workspace it is placed in; null for the platform's (or an organization's). */
   workspace_id: string | null;
+  /** Platform Settings only: that workspace's name (null: the platform's, or a name unknown). */
+  workspace_name?: string | null;
   /** Only from `describe`: the model its vectors record, which a text search embeds with. */
   embedding_model?: string | null;
   /** Only from `describe`: whether a text search is possible. */
