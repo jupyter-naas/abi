@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import Link from 'next/link';
 import { Plus } from 'lucide-react';
 import { OfficeCoverFallback, OfficeCoverThumb, type OfficeCoverFit } from './office-cover-thumb';
@@ -30,6 +30,8 @@ export function OfficeIndexCard({
   onOpen,
   onRename,
   onArchive,
+  archived = false,
+  children,
 }: {
   kind: OfficeKind;
   fit: OfficeCoverFit;
@@ -39,6 +41,10 @@ export function OfficeIndexCard({
   onOpen: () => void;
   onRename?: (title: string) => void;
   onArchive?: () => void;
+  /** The menu offers Restore instead of Archive. */
+  archived?: boolean;
+  /** Under the title: the properties a database view shows on its cards. */
+  children?: ReactNode;
 }) {
   const preview = OFFICE_TEMPLATE_CATALOGS[kind.id].previewColors(project.template_id, templates);
   const href = officeItemHref(kind, workspaceId, project.slug);
@@ -112,9 +118,11 @@ export function OfficeIndexCard({
               setRenaming(true);
             }}
             onArchive={onArchive}
+            archived={archived}
           />
         ) : null}
       </div>
+      {children ? <div className="-mt-2 flex flex-col gap-2 px-4 pb-4">{children}</div> : null}
     </div>
   );
 }
@@ -123,11 +131,14 @@ export function OfficeTemplateStrip({
   kind,
   templates,
   creating,
+  compact = false,
   onSelect,
 }: {
   kind: OfficeKind;
   templates: OfficeGalleryTemplate[];
   creating?: boolean;
+  /** Inside a padded page (under its title): no band of its own. */
+  compact?: boolean;
   onSelect: (templateId: string) => void;
 }) {
   const catalog = OFFICE_TEMPLATE_CATALOGS[kind.id];
@@ -135,8 +146,13 @@ export function OfficeTemplateStrip({
   const prefix = kind.testIdPrefix;
 
   return (
-    <section data-testid={`${prefix}-template-strip`} className="border-b border-border bg-muted/50 px-6 py-5">
-      <h2 className="mb-4 text-sm font-medium text-foreground">{kind.startLabel}</h2>
+    <section
+      data-testid={`${prefix}-template-strip`}
+      className={compact ? undefined : 'border-b border-border bg-muted/50 px-6 py-5'}
+    >
+      <h2 className={compact ? 'mb-3 text-sm font-medium text-foreground' : 'mb-4 text-sm font-medium text-foreground'}>
+        {kind.startLabel}
+      </h2>
       <div className="flex gap-4 overflow-x-auto pb-1">
         {cards.map((card) => {
           const seed = templates.find((row) => row.id === card.id);

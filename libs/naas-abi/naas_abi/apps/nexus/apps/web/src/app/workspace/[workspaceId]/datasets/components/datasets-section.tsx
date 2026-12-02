@@ -139,7 +139,7 @@ export function DatasetsNamespaceGroups({ dense }: { dense?: boolean }) {
         onClick={() => router.push(datasetsCatalogPath(currentWorkspaceId))}
       >
         <LayoutGrid size={14} aria-hidden="true" />
-        <span>Dashboard</span>
+        <span>All datasets</span>
       </button>
       {datasets.length > 0 && (
         <div className="datasets-section-filters space-y-2 px-2 pb-2 pt-2">

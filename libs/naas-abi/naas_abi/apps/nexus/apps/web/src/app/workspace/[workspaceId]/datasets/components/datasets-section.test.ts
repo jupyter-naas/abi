@@ -68,7 +68,7 @@ describe('Datasets in the sidebar', () => {
   it('opens on Dashboard, with Ontology\'s filters, every namespace open, and a search that keeps what it finds', async () => {
     mounted = await mount(DatasetsNamespaceGroups, {});
     const dashboard = mounted.host.querySelector('button.shell-sidebar-home')!;
-    expect(dashboard.textContent).toBe('Dashboard');
+    expect(dashboard.textContent).toBe('All datasets');
     expect(dashboard.getAttribute('aria-current')).toBe('page');
     expect(mounted.host.querySelector('.search-picker-trigger')?.textContent).toContain('All namespaces');
     const rows = () => [...mounted!.host.querySelectorAll('.datasets-section-row')].map((r) => r.querySelector('.datasets-section-row__label')?.textContent);

@@ -1,6 +1,6 @@
 'use client';
 
-import { Archive, Edit2, MoreVertical } from 'lucide-react';
+import { Archive, ArchiveRestore, Edit2, MoreVertical } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Menu, type MenuEntry } from '@/components/ui/menu';
 import { cn } from '@/lib/utils';
@@ -17,13 +17,18 @@ import type { OfficeKind } from './office-kinds';
 export function officeProjectMenuItems({
   onRename,
   onArchive,
+  archived = false,
 }: {
   onRename: () => void;
   onArchive: () => void;
+  /** An archived project: the toggle reads Restore. */
+  archived?: boolean;
 }): MenuEntry[] {
   return [
     { id: 'rename', label: 'Rename', icon: <Edit2 size={12} />, onSelect: onRename },
-    { id: 'archive', label: 'Archive', icon: <Archive size={12} />, onSelect: onArchive },
+    archived
+      ? { id: 'archive', label: 'Restore', icon: <ArchiveRestore size={12} />, onSelect: onArchive }
+      : { id: 'archive', label: 'Archive', icon: <Archive size={12} />, onSelect: onArchive },
   ];
 }
 
@@ -33,9 +38,11 @@ export function OfficeProjectMenu({
   onOpenChange,
   onRename,
   onArchive,
+  archived = false,
   triggerClassName,
 }: {
   kind: Pick<OfficeKind, 'id'>;
+  archived?: boolean;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onRename: () => void;
@@ -49,7 +56,7 @@ export function OfficeProjectMenu({
         onOpenChange={onOpenChange}
         align="end"
         contentTestId={`${kind.id}-project-menu-panel`}
-        items={officeProjectMenuItems({ onRename, onArchive })}
+        items={officeProjectMenuItems({ onRename, onArchive, archived })}
         trigger={
           <Button
             variant="ghost"

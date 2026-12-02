@@ -2,9 +2,12 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
-import { Loader2 } from 'lucide-react';
+import { Loader2, Plus } from 'lucide-react';
+import { Button } from '@/components/ui/button';
+import { PageHeader } from '@/components/ui/page-header';
 import { Header } from '@/components/shell/header';
-import { OfficeIndexGallery, OfficeTemplateStrip } from '@/components/office/office-index-gallery';
+import { OfficeTemplateStrip } from '@/components/office/office-index-gallery';
+import { OfficeProjectsDatabase } from '@/components/office/office-projects-database';
 import { invalidateOfficeCover } from '@/components/office/office-cover-thumb';
 import { SHEETS_KIND } from '@/components/office/office-kinds';
 import { SHEETS_COVER_FIT } from '@/components/sheets/sheets-preview-fit';
@@ -35,11 +38,13 @@ export default function SheetsIndexPage() {
   const [loading, setLoading] = useState(true);
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [showArchived, setShowArchived] = useState(false);
   const setSelectedSlug = useSheetsStore((s) => s.setSelectedSlug);
   const setSelectedTitle = useSheetsStore((s) => s.setSelectedTitle);
   const { active, archived } = partitionSheetsProjects(projects);
-  const visibleProjects = showArchived ? archived : active;
+  // The title's badge: what the database below holds.
+  const badge = `${active.length} ${active.length === 1 ? 'workbook' : 'workbooks'}${
+    archived.length > 0 ? ` · ${archived.length} archived` : ''
+  }`;
 
   const onCreateFromTemplate = useCallback(
     async (templateId?: string) => {
@@ -98,10 +103,6 @@ export default function SheetsIndexPage() {
   }, [load]);
 
   useEffect(() => {
-    if (archived.length === 0 && showArchived) setShowArchived(false);
-  }, [archived.length, showArchived]);
-
-  useEffect(() => {
     const onUpdated = (event: Event) => {
       const slug = (event as CustomEvent<{ slug?: string }>).detail?.slug;
       invalidateOfficeCover('sheets', workspaceId, slug);
@@ -157,7 +158,19 @@ export default function SheetsIndexPage() {
         </div>
       )}
 
-      <div className="flex-1 overflow-auto">
+      {/* As Datasets: title, subtitle and badge, then the templates and the database. */}
+      <div className="flex-1 space-y-4 overflow-auto px-6 pb-8 pt-4">
+        <PageHeader
+          title="Sheets"
+          description="The workbooks of this workspace"
+          badge={loading ? undefined : badge}
+          actions={
+            <Button size="sm" disabled={creating} onClick={() => void onCreateFromTemplate()}>
+              <Plus size={14} aria-hidden="true" />
+              New workbook
+            </Button>
+          }
+        />
         {loading ? (
           <div className="flex items-center justify-center py-20 text-sm text-muted-foreground">
             <Loader2 size={16} className="mr-2 animate-spin" />
@@ -169,55 +182,24 @@ export default function SheetsIndexPage() {
               kind={SHEETS_KIND}
               templates={templates}
               creating={creating}
+              compact
               onSelect={(templateId) => void onCreateFromTemplate(templateId)}
             />
-            <div className="p-6">
-              <div className="mb-4 flex items-center justify-between gap-4">
-                <h2 className="text-sm font-medium text-foreground">
-                  {showArchived ? 'Archived' : 'Your sheets'}
-                </h2>
-                {archived.length > 0 ? (
-                  <div className="flex items-center gap-4">
-                    <button
-                      type="button"
-                      className={`chat-section-label${!showArchived ? '' : ' is-link'}`}
-                      onClick={() => setShowArchived(false)}
-                    >
-                      Sheets
-                    </button>
-                    <button
-                      type="button"
-                      data-testid="sheets-archived-filter"
-                      className={`chat-section-label${showArchived ? '' : ' is-link'}`}
-                      onClick={() => setShowArchived(true)}
-                    >
-                      Archived
-                    </button>
-                  </div>
-                ) : null}
-              </div>
-              {visibleProjects.length === 0 ? (
-                <p className="py-12 text-center text-sm text-muted-foreground">
-                  {showArchived ? 'No archived sheets.' : 'No sheets yet.'}
-                </p>
-              ) : (
-                <OfficeIndexGallery
-                  kind={SHEETS_KIND}
-                  fit={SHEETS_COVER_FIT}
-                  projects={visibleProjects}
-                  workspaceId={workspaceId}
-                  templates={templates}
-                  onOpen={(project) => {
-                    setSelectedSlug(project.slug);
-                    setSelectedTitle(project.title);
-                    openSheetsAgentPane({ slug: project.slug, title: project.title });
-                    router.push(`${base}/${project.slug}`);
-                  }}
-                  onRename={(project, title) => void renameProject(project, title)}
-                  onArchive={(project) => void archiveProject(project)}
-                />
-              )}
-            </div>
+            <OfficeProjectsDatabase
+              kind={SHEETS_KIND}
+              fit={SHEETS_COVER_FIT}
+              workspaceId={workspaceId}
+              projects={projects}
+              templates={templates}
+              onOpen={(project) => {
+                setSelectedSlug(project.slug);
+                setSelectedTitle(project.title);
+                openSheetsAgentPane({ slug: project.slug, title: project.title });
+                router.push(`${base}/${project.slug}`);
+              }}
+              onRename={(project, title) => void renameProject(project, title)}
+              onArchive={(project) => void archiveProject(project)}
+            />
           </>
         )}
       </div>
