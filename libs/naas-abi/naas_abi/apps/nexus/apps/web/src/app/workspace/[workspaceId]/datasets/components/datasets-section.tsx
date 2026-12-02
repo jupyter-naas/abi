@@ -23,9 +23,6 @@ import './datasets-components.css';
 /** The one filter of Datasets: the sidebar, the dashboard and its KPIs all read it. */
 export { filterDatasets };
 
-/** How the sidebar lists the tables: under their namespace, or all of them A–Z. */
-export type DatasetsLayout = 'namespaces' | 'alphabetical';
-
 /**
  * Datasets in the sidebar, as Ontology's: Dashboard (the catalog), a namespace picker and a
  * search, then the tables under their namespace (every one open unless folded) or A–Z. A
@@ -49,7 +46,6 @@ export function DatasetsNamespaceGroups({ dense }: { dense?: boolean }) {
     setNamespaceFilter,
     setSearchQuery,
   } = useDatasetsStore();
-  const [layout, setLayout] = useState<DatasetsLayout>('namespaces');
 
   useEffect(() => {
     void fetchDatasets(currentWorkspaceId);
@@ -63,7 +59,7 @@ export function DatasetsNamespaceGroups({ dense }: { dense?: boolean }) {
   const namespaceLabel =
     namespaces.length === 0 ? 'All namespaces' : namespaces.length === 1 ? namespaces[0] : `${namespaces.length} namespaces selected`;
 
-  const tableRow = (table: DatasetInfo, withNamespace: boolean) => {
+  const tableRow = (table: DatasetInfo) => {
     const active = activeNamespace === table.namespace && activeName === table.name;
     return (
       <button
@@ -79,7 +75,6 @@ export function DatasetsNamespaceGroups({ dense }: { dense?: boolean }) {
       >
         <Table2 size={14} className="datasets-section-row__icon" />
         <span className="datasets-section-row__label">{table.name}</span>
-        {withNamespace && <span className="datasets-namespace__count">{table.namespace}</span>}
       </button>
     );
   };
@@ -89,12 +84,6 @@ export function DatasetsNamespaceGroups({ dense }: { dense?: boolean }) {
   else if (error) body = <p className="datasets-section-empty">{error}</p>;
   else if (datasets.length === 0) body = <p className="datasets-section-empty">No datasets yet</p>;
   else if (shown.length === 0) body = <p className="datasets-section-empty">No table matches</p>;
-  else if (layout === 'alphabetical')
-    body = (
-      <div className="datasets-section-list">
-        {[...shown].sort((a, b) => a.name.localeCompare(b.name) || a.namespace.localeCompare(b.namespace)).map((table) => tableRow(table, true))}
-      </div>
-    );
   else
     body = (
       <div className="datasets-section-list">
@@ -104,7 +93,13 @@ export function DatasetsNamespaceGroups({ dense }: { dense?: boolean }) {
           const galleryOpen = activeNamespace === namespace && !activeName;
           return (
             <div key={namespace} className="datasets-namespace">
-              <div className={cn('datasets-namespace__header', shellTokens.sidebar.sectionLabel)}>
+              <div
+                className={cn(
+                  'datasets-namespace__header',
+                  shellTokens.sidebar.sectionLabel,
+                  galleryOpen && 'datasets-namespace__header--active',
+                )}
+              >
                 <button
                   type="button"
                   aria-label={isExpanded ? `Fold ${namespace}` : `Open ${namespace}`}
@@ -122,13 +117,13 @@ export function DatasetsNamespaceGroups({ dense }: { dense?: boolean }) {
                   data-namespace-gallery={namespace}
                   aria-current={galleryOpen ? 'page' : undefined}
                   onClick={() => router.push(datasetsNamespacePath(currentWorkspaceId, namespace))}
-                  className={cn('datasets-namespace__label', galleryOpen && 'datasets-namespace__label--active')}
+                  className="datasets-namespace__label"
                 >
                   {namespace}
                 </button>
                 <span className="datasets-namespace__count">{tables.length}</span>
               </div>
-              {isExpanded && <div className="datasets-namespace__items">{tables.map((table) => tableRow(table, false))}</div>}
+              {isExpanded && <div className="datasets-namespace__items">{tables.map((table) => tableRow(table))}</div>}
             </div>
           );
         })}
@@ -176,22 +171,6 @@ export function DatasetsNamespaceGroups({ dense }: { dense?: boolean }) {
               className="w-full rounded-md border bg-background py-2 pl-7 pr-2 text-xs"
             />
           </label>
-          <div className="flex flex-wrap gap-1" aria-label="Sidebar view">
-            {(['namespaces', 'alphabetical'] as const).map((value) => (
-              <button
-                key={value}
-                type="button"
-                aria-pressed={layout === value}
-                onClick={() => setLayout(value)}
-                className={cn(
-                  'rounded-md px-2 py-1 text-xs',
-                  layout === value ? 'bg-workspace-accent-10 text-workspace-accent' : 'text-muted-foreground hover:bg-muted'
-                )}
-              >
-                {value === 'namespaces' ? 'Namespaces' : 'A–Z'}
-              </button>
-            ))}
-          </div>
         </div>
       )}
       {body}

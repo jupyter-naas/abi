@@ -22,7 +22,8 @@ export function DataCard({
   className,
   ...rest
 }: {
-  icon: LucideIcon;
+  /** The icon tile; none leaves the title alone (a workspace's namespace cards). */
+  icon?: LucideIcon;
   title: ReactNode;
   /** The title's tooltip (the full id when the title is shortened). */
   titleHint?: string;
@@ -38,9 +39,11 @@ export function DataCard({
   return (
     <div className={cn('data-card', selected && 'data-card-selected', className)} {...rest}>
       <div className="data-card-head">
-        <span className="data-card-icon">
-          <Icon size={16} strokeWidth={1.75} aria-hidden="true" />
-        </span>
+        {Icon ? (
+          <span className="data-card-icon">
+            <Icon size={16} strokeWidth={1.75} aria-hidden="true" />
+          </span>
+        ) : null}
         <span className="data-card-title" title={titleHint}>
           {title}
         </span>

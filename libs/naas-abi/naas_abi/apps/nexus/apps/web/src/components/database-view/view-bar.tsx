@@ -32,7 +32,10 @@ function ViewTabs<K extends string, T extends string>({
   api,
   viewTypes,
   groupByForType,
+  flush = false,
 }: {
+  /** No space before the first tab (a flush bar). */
+  flush?: boolean;
   api: DatabaseViewsApi<K, T>;
   viewTypes: ViewTypeDef<T>[];
   groupByForType: (type: T, current: K | null) => K | null;
@@ -48,7 +51,7 @@ function ViewTabs<K extends string, T extends string>({
 
   return (
     <div className="flex items-center gap-0.5 overflow-x-auto">
-      {api.views.map((view) => {
+      {api.views.map((view, index) => {
         const Icon = iconFor(view.type);
         const isActive = view.id === api.activeViewId;
 
@@ -79,6 +82,7 @@ function ViewTabs<K extends string, T extends string>({
               }}
               className={cn(
                 'flex h-8 items-center gap-1.5 whitespace-nowrap px-2 text-sm transition-colors',
+                flush && index === 0 && 'pl-0',
                 isActive
                   ? 'border-b-2 border-foreground font-medium text-foreground'
                   : 'border-b-2 border-transparent text-muted-foreground hover:text-foreground',
@@ -304,6 +308,7 @@ export function ViewBar<R, K extends string, T extends string>({
   tabs,
   iconOnly = false,
   singleRow = false,
+  flush = false,
 }: {
   api: DatabaseViewsApi<K, T>;
   schema: DatabaseSchema<R, K>;
@@ -329,6 +334,9 @@ export function ViewBar<R, K extends string, T extends string>({
   iconOnly?: boolean;
   /** Tabs and tools on one row at any width: the tabs scroll, the tools stay compact. */
   singleRow?: boolean;
+  /** No side padding: the first tab lines up with the content under the bar (the last tool
+   *  keeps its own padding, so its highlight stays square). */
+  flush?: boolean;
 }) {
   const view = api.activeView;
   const activeFilters = view.filters.length;
@@ -361,15 +369,16 @@ export function ViewBar<R, K extends string, T extends string>({
     <div
       className={cn(
         'flex items-center border-b border-border/50',
-        singleRow ? 'flex-nowrap gap-2 px-2 sm:px-4' : 'flex-wrap gap-x-2 gap-y-1 px-4',
+        singleRow ? 'flex-nowrap gap-2' : 'flex-wrap gap-x-2 gap-y-1',
+        flush ? 'px-0' : singleRow ? 'px-2 sm:px-4' : 'px-4',
       )}
     >
       {singleRow ? (
         <div className="min-w-0 flex-1">
-          {tabs ?? <ViewTabs api={api} viewTypes={viewTypes} groupByForType={groupByForType} />}
+          {tabs ?? <ViewTabs api={api} viewTypes={viewTypes} groupByForType={groupByForType} flush={flush} />}
         </div>
       ) : (
-        (tabs ?? <ViewTabs api={api} viewTypes={viewTypes} groupByForType={groupByForType} />)
+        (tabs ?? <ViewTabs api={api} viewTypes={viewTypes} groupByForType={groupByForType} flush={flush} />)
       )}
 
       <div className={cn('ml-auto flex items-center gap-1 py-1', singleRow && 'shrink-0')}>

@@ -19,6 +19,7 @@ import { Loading } from '@/components/ui/spinner';
 import { useNow } from '@/app/settings/system/data/data-ui';
 import { NamespaceCard, TableCard } from './dataset-cards';
 import { DatasetsKpis } from './datasets-kpis';
+import { NamespacesDatabase } from './namespaces-database';
 import { datasetsTotals, filterDatasets, filterParts, groupByNamespace } from './datasets-model';
 import type { DatasetInfo, DatasetsFilters, DatasetsScope } from './datasets-types';
 import './datasets.css';
@@ -32,6 +33,10 @@ export interface DatasetsDashboardProps {
   loading?: boolean;
   /** Row counts still coming in (a workspace's, per namespace): the Rows KPI says so. */
   countingRows?: boolean;
+  /** A workspace's: its namespaces then show as a database (views saved per workspace). */
+  workspaceId?: string | null;
+  /** The module publishing a namespace (the database's Module property). */
+  moduleOf?: (namespace: string) => string | null;
   error?: string | null;
   /** A namespace's gallery (its tables), or null for the namespaces. */
   namespace?: string | null;
@@ -61,6 +66,8 @@ export function DatasetsDashboard({
   tables,
   loading = false,
   countingRows = false,
+  workspaceId = null,
+  moduleOf,
   error = null,
   namespace = null,
   filters = NO_FILTERS,
@@ -133,6 +140,16 @@ export function DatasetsDashboard({
           />
         ))}
       </div>
+    );
+  else if (scope === 'workspace')
+    body = (
+      <NamespacesDatabase
+        workspaceId={workspaceId}
+        groups={groups}
+        moduleOf={moduleOf}
+        badges={namespaceBadges}
+        onOpen={onOpenNamespace}
+      />
     );
   else
     body = (

@@ -7,7 +7,9 @@
  * renders the same dashboard over every namespace. A namespace's gallery takes a dropped CSV
  * from the workspace's owners and admins (`DatasetsDropZone`).
  */
-import { useEffect } from 'react';
+import { useCallback, useEffect } from 'react';
+import { Plus } from 'lucide-react';
+import { Button } from '@/components/ui/button';
 import { usePathname, useRouter } from 'next/navigation';
 import { Header } from '@/components/shell/header';
 import { DatasetsDashboard } from '@/components/datasets/datasets-dashboard';
@@ -19,6 +21,7 @@ import { DatasetsDropZone } from './components/datasets-drop-zone';
 import { useIsMobile } from '@/hooks/use-is-mobile';
 import { useDatasetsStore } from '@/stores/datasets';
 import { useWorkspaceStore } from '@/stores/workspace';
+import { useCanWriteDatasets, useDatasetWrites } from './lib/dataset-writes';
 import { datasetsNamespacePath, datasetsTablePath, parseDatasetsRoute } from './lib/datasets-route';
 import './datasets.css';
 
@@ -45,6 +48,9 @@ export default function DatasetsCatalog() {
   const { lineageFor } = useNamespaceJobs({ scope: 'workspace', workspaceId: currentWorkspaceId });
   const { namespaceBadges: freshnessBadges, tableBadges } = useFreshnessBadges(lineageFor);
   const namespaceBadges = useModuleBadges(freshnessBadges, lineageFor, { scope: 'workspace', workspaceId: currentWorkspaceId });
+  const moduleOf = useCallback((ns: string) => lineageFor(ns).moduleId, [lineageFor]);
+  const canWrite = useCanWriteDatasets();
+  const openWrite = useDatasetWrites((s) => s.open);
 
   if (isMobile) return null;
 
@@ -60,6 +66,16 @@ export default function DatasetsCatalog() {
             tables={datasets}
             loading={loading}
             countingRows={countingRows}
+            workspaceId={currentWorkspaceId}
+            moduleOf={moduleOf}
+            actions={
+              canWrite ? (
+                <Button size="sm" onClick={() => openWrite({ kind: 'create', namespace: namespace ?? '' })}>
+                  <Plus size={14} aria-hidden="true" />
+                  New table
+                </Button>
+              ) : undefined
+            }
             error={error}
             namespace={namespace}
             filters={{ namespaces, query }}

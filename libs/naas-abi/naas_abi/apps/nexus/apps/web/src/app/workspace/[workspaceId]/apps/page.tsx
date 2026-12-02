@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams, useRouter, useParams } from 'next/navigation';
 import { Header } from '@/components/shell/header';
+import { PageHeader } from '@/components/ui/page-header';
 import {
   appsLastOpenKey, appsPath, forgetAppsLastOpen, nextAppsRestoreUrl, shouldSkipAppsRestore,
 } from './lib/apps-route';
@@ -654,16 +655,16 @@ export default function AppsPage() {
         </div>
       )}
 
-      <ViewBar
-        api={views}
-        records={records}
-        search={search}
-        onSearchChange={setSearch}
-        count={visibleCount}
-      />
-
       <div className="flex-1 overflow-auto">
-        <div className="p-6">
+        <div className="space-y-4 p-6">
+          <PageHeader title="Apps" description="Your installed and configured apps" />
+          <ViewBar
+            api={views}
+            records={records}
+            search={search}
+            onSearchChange={setSearch}
+            count={visibleCount}
+          />
           {loading && (
             <div className="flex items-center justify-center py-20 text-sm text-muted-foreground">
               <AppWindow size={18} className="mr-2 animate-pulse" /> Loading apps...

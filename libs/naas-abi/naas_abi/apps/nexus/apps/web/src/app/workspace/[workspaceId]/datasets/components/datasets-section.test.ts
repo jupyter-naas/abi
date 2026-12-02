@@ -85,14 +85,11 @@ describe('Datasets in the sidebar', () => {
     await act(async () => undefined);
   });
 
-  it('lists the tables A–Z, and a namespace\'s name opens its gallery', async () => {
+  it('lists the tables under their namespace, with no A–Z switch, and a namespace\'s name opens its gallery', async () => {
     mounted = await mount(DatasetsNamespaceGroups, {});
-    const az = [...mounted.host.querySelectorAll('[aria-label="Sidebar view"] button')].find((b) => b.textContent === 'A–Z')!;
-    await mounted.click(az);
+    expect(mounted.host.querySelector('[aria-label="Sidebar view"]')).toBeNull();
     const rows = [...mounted.host.querySelectorAll('.datasets-section-row__label')].map((r) => r.textContent);
-    expect(rows).toEqual(['budgets', 'employees', 'invoices', 'orders']);
-    const namespaces = [...mounted.host.querySelectorAll('[aria-label="Sidebar view"] button')].find((b) => b.textContent === 'Namespaces')!;
-    await mounted.click(namespaces);
+    expect(rows).toEqual(['invoices', 'budgets', 'employees', 'orders']);
     await mounted.click(mounted.host.querySelector('[data-namespace-gallery="hr"]'));
     expect(nav.push).toHaveBeenCalledWith('/workspace/ws-1/datasets/hr');
   });

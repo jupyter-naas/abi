@@ -91,3 +91,40 @@
   color: var(--muted-foreground-hex);
   border-style: dashed;
 }
+
+/* A workspace's dashboard: its cards highlight in the workspace's colour, not the platform's. */
+.datasets-dashboard[data-scope='workspace'] .data-card:hover {
+  border-color: color-mix(in srgb, var(--workspace-accent, var(--color-primary)) 55%, transparent);
+}
+
+.datasets-dashboard[data-scope='workspace'] .data-card:focus-visible {
+  outline: 2px solid var(--workspace-accent, var(--color-primary));
+  outline-offset: 1px;
+}
+
+.datasets-dashboard[data-scope='workspace'] .data-card-selected {
+  border-color: var(--workspace-accent, var(--color-primary));
+  box-shadow: 0 0 0 1px var(--workspace-accent, var(--color-primary));
+}
+
+.datasets-dashboard[data-scope='workspace'] .data-card-icon {
+  color: var(--workspace-accent, var(--color-primary));
+  background-color: color-mix(in srgb, var(--workspace-accent, var(--color-primary)) 10%, transparent);
+}
+
+.datasets-dashboard[data-scope='workspace'] .datasets-filtered button {
+  color: var(--workspace-accent, var(--color-primary));
+}
+
+.datasets-namespaces-db {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.datasets-namespaces-db__empty {
+  padding: 24px 0;
+  font-size: var(--font-size-sm);
+  color: var(--muted-foreground-hex);
+  text-align: center;
+}
