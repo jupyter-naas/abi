@@ -68,6 +68,7 @@ RESERVED_TOPIC_IDS = frozenset(
         "slides",
         "sheets",
         "datasets",
+        "vectors",
         "ontology",
         "graph",
         "maps",

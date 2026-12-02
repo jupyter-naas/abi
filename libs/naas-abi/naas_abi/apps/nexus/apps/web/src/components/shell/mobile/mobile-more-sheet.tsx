@@ -2,7 +2,7 @@
 
 import { createPortal } from 'react-dom';
 import {
-  Search, BrainCircuit, Database, Map, Presentation, Store, Settings, X, Home,
+  Search, BrainCircuit, Database, Boxes, Map, Presentation, Store, Settings, X, Home,
   GraphStar,
 } from 'lucide-react';
 import { useRouter } from 'next/navigation';
@@ -19,7 +19,7 @@ type MoreItem = {
   icon: React.ReactNode;
   href: string;
   section?: SidebarSection | null;
-  feature?: 'maps' | 'search' | 'ontology' | 'graph' | 'datasets' | 'slides' | 'marketplace';
+  feature?: 'maps' | 'search' | 'ontology' | 'graph' | 'datasets' | 'vectors' | 'slides' | 'marketplace';
 };
 
 const MORE_ITEMS: MoreItem[] = [
@@ -29,6 +29,7 @@ const MORE_ITEMS: MoreItem[] = [
   { id: 'ontology', label: 'Ontology', icon: <BrainCircuit size={18} />, href: '/ontology', section: 'ontology', feature: 'ontology' },
   { id: 'graph', label: 'Knowledge Graph', icon: <GraphStar size={18} />, href: '/graph/explorer', section: 'graph', feature: 'graph' },
   { id: 'datasets', label: 'Datasets', icon: <Database size={18} />, href: '/datasets', section: 'datasets', feature: 'datasets' },
+  { id: 'vectors', label: 'Vectors', icon: <Boxes size={18} />, href: '/vectors', section: 'vectors', feature: 'vectors' },
   { id: 'slides', label: 'Slides', icon: <Presentation size={18} />, href: '/slides', section: 'slides', feature: 'slides' },
   { id: 'marketplace', label: 'Marketplace', icon: <Store size={18} />, href: '/marketplace', section: 'marketplace', feature: 'marketplace' },
   // The list of Settings, every level the caller may open (Account at least): no column.
@@ -51,6 +52,7 @@ export function MobileMoreSheet({ open, onClose }: MobileMoreSheetProps) {
   const canOntology = useFeature('ontology');
   const canGraph = useFeature('graph');
   const canDatasets = useFeature('datasets');
+  const canVectors = useFeature('vectors');
   const canSlides = useFeature('slides');
   const canMarketplace = useFeature('marketplace');
 
@@ -74,6 +76,7 @@ export function MobileMoreSheet({ open, onClose }: MobileMoreSheetProps) {
     if (item.feature === 'ontology') return !!canOntology;
     if (item.feature === 'graph') return !!canGraph;
     if (item.feature === 'datasets') return !!canDatasets;
+    if (item.feature === 'vectors') return !!canVectors;
     if (item.feature === 'slides') return !!canSlides;
     if (item.feature === 'marketplace') return !!canMarketplace;
     return true;

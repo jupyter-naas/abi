@@ -35,6 +35,7 @@ export const QUICK_OPEN_SECTIONS: readonly QuickOpenSection[] = [
   { id: 'ontology', label: 'Ontology', href: '/ontology', feature: 'ontology' },
   { id: 'graph', label: 'Knowledge Graph', href: '/graph/explorer', feature: 'graph' },
   { id: 'datasets', label: 'Datasets', href: '/datasets', feature: 'datasets' },
+  { id: 'vectors', label: 'Vectors', href: '/vectors', feature: 'vectors' },
   { id: 'slides', label: 'Slides', href: '/slides', feature: 'slides' },
   { id: 'documents', label: 'Documents', href: '/documents', feature: 'documents' },
   {
