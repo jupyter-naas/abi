@@ -2,13 +2,14 @@
 
 import './vector-store.css';
 
-import { Boxes, Quote, ScatterChart } from 'lucide-react';
+import { Quote, ScatterChart } from 'lucide-react';
 import { formatCount } from '../data-model';
 import type { ResourceDetail, ResourceEntry } from '../data-types';
 import { CopyButton } from '../data-ui';
 import { VectorBars, VectorView } from '../viewers/vector-view';
 import type { Level, ServiceView } from './types';
 import { VECTOR_TEMPLATE, parseSample, textExcerpt, validateVectorDocument } from './vector-store-model';
+import { VectorsIcon } from '@/components/vectors/vectors-icon';
 
 const EXCERPT_LIMIT = 1200;
 
@@ -125,9 +126,9 @@ export const vectorStoreView: ServiceView = {
   name: 'vector_store',
   label: 'Vector store',
   description: 'Embeddings and their payloads, by collection.',
-  icon: Boxes,
+  icon: VectorsIcon,
   noun: { one: 'vector', many: 'vectors' },
-  entryIcon: (e) => (e.kind === 'container' ? Boxes : ScatterChart),
+  entryIcon: (e) => (e.kind === 'container' ? VectorsIcon : ScatterChart),
   nounFor: (e) => (e.kind === 'container' ? { one: 'collection', many: 'collections' } : { one: 'vector', many: 'vectors' }),
   level,
   canCreate: (depth) => (depth >= 1 ? true : 'Open a collection to add vectors to it.'),

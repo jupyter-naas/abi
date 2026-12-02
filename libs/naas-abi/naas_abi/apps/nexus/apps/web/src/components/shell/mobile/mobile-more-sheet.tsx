@@ -2,7 +2,7 @@
 
 import { createPortal } from 'react-dom';
 import {
-  Search, BrainCircuit, Database, Boxes, Map, Presentation, Store, Settings, X, Home,
+  Search, BrainCircuit, Database, Map, Presentation, Store, Settings, X, Home,
   GraphStar,
 } from 'lucide-react';
 import { useRouter } from 'next/navigation';
@@ -12,6 +12,7 @@ import { useFeature } from '@/hooks/use-feature';
 import { useWorkspaceStore, type SidebarSection } from '@/stores/workspace';
 import { getWorkspacePath } from '../sidebar/utils';
 import { shellTokens } from '../tokens';
+import { VectorsIcon } from '@/components/vectors/vectors-icon';
 
 type MoreItem = {
   id: string;
@@ -29,7 +30,7 @@ const MORE_ITEMS: MoreItem[] = [
   { id: 'ontology', label: 'Ontology', icon: <BrainCircuit size={18} />, href: '/ontology', section: 'ontology', feature: 'ontology' },
   { id: 'graph', label: 'Knowledge Graph', icon: <GraphStar size={18} />, href: '/graph/explorer', section: 'graph', feature: 'graph' },
   { id: 'datasets', label: 'Datasets', icon: <Database size={18} />, href: '/datasets', section: 'datasets', feature: 'datasets' },
-  { id: 'vectors', label: 'Vectors', icon: <Boxes size={18} />, href: '/vectors', section: 'vectors', feature: 'vectors' },
+  { id: 'vectors', label: 'Vectors', icon: <VectorsIcon size={18} />, href: '/vectors', section: 'vectors', feature: 'vectors' },
   { id: 'slides', label: 'Slides', icon: <Presentation size={18} />, href: '/slides', section: 'slides', feature: 'slides' },
   { id: 'marketplace', label: 'Marketplace', icon: <Store size={18} />, href: '/marketplace', section: 'marketplace', feature: 'marketplace' },
   // The list of Settings, every level the caller may open (Account at least): no column.

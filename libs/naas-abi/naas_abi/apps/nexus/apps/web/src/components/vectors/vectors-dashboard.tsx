@@ -10,7 +10,6 @@
  * (Gallery, Table, List; views saved per workspace). No KPIs here: a collection's are on its page.
  */
 import type { ReactNode } from 'react';
-import { Boxes } from 'lucide-react';
 import { EmptyState } from '@/components/ui/empty-state';
 import { Notice } from '@/components/ui/notice';
 import { PageHeader } from '@/components/ui/page-header';
@@ -18,6 +17,7 @@ import { Loading } from '@/components/ui/spinner';
 import { CollectionsDatabase } from './collections-database';
 import { plural } from './vectors-model';
 import type { VectorCollection, VectorsScope } from './vectors-types';
+import { VectorsIcon } from './vectors-icon';
 import './vectors.css';
 
 const DESCRIPTION: Record<VectorsScope, string> = {
@@ -60,7 +60,7 @@ export function VectorsDashboard({
     body = error ? null : (
       <EmptyState
         framed
-        icon={<Boxes size={20} />}
+        icon={<VectorsIcon size={20} />}
         title="No vector collections yet"
         description={
           scope === 'workspace'
