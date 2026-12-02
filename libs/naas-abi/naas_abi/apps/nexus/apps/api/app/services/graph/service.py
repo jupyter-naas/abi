@@ -4,16 +4,14 @@ import asyncio
 import contextvars
 import hashlib
 import os
-import re
 import shutil
 import threading
 import time
-import unicodedata
 import uuid
 from collections.abc import Callable, Iterable
 from concurrent.futures import Future, ThreadPoolExecutor, wait
 from dataclasses import replace
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from functools import partial
 from pathlib import Path
 from typing import Any
@@ -49,6 +47,8 @@ from naas_abi.apps.nexus.apps.api.app.services.graph.graph__schema import (
     GraphExportData,
     GraphInfoData,
     GraphKpisData,
+    GraphNameInvalidError,
+    GraphNameTakenError,
     GraphNetworkData,
     GraphNodeData,
     GraphOverviewData,
@@ -64,10 +64,20 @@ from naas_abi.apps.nexus.apps.api.app.services.graph.query.sparql_safe import (
     sparql_string_literal,
 )
 from naas_abi.apps.nexus.apps.api.app.services.graph.read_ahead import read_ahead
-from naas_abi.apps.nexus.ontology_iri import graph_namespace
+from naas_abi.apps.nexus.graph_policy_config import is_nexus_system_graph
+from naas_abi.apps.nexus.ontology_iri import (
+    InvalidGraphSlugError,
+    graph_iri,
+    graph_namespace,
+    graph_slug,
+)
 from naas_abi.ontologies.modules.NexusPlatformOntology import KnowledgeGraph, KnowledgeGraphRole
 from naas_abi_core import logger
-from naas_abi_core.engine.call_context import current_call_context, use_call_context
+from naas_abi_core.engine.call_context import (
+    as_service_account,
+    current_call_context,
+    use_call_context,
+)
 from naas_abi_core.engine.nats_transfer import thread_frames
 from naas_abi_core.services.cache.CacheFactory import CacheFactory
 from naas_abi_core.services.cache.CachePort import DataType
@@ -83,15 +93,17 @@ _cache = CacheFactory.CacheFS_find_storage(subpath="nexus/graph")
 GRAPH_UPLOAD_MAX_BYTES = 20 * 1024 * 1024
 GRAPH_UPLOAD_PARSE_SECONDS = 60.0
 
-# New graphs are named under ``<namespace>graph/`` (``ontology_iri``); the system
+# New graphs are named ``<namespace>graph/<slug>`` (``ontology_iri``); the system
 # graphs below and the graphs already made keep their IRIs.
-GRAPH_BASE_URI = URIRef(
-    graph_namespace(ABIModule.get_instance().configuration.nexus_config.ontology_base_uri)
-)
+ONTOLOGY_NAMESPACE = str(ABIModule.get_instance().configuration.nexus_config.ontology_base_uri)
+GRAPH_BASE_URI = URIRef(graph_namespace(ONTOLOGY_NAMESPACE))
 NEXUS_GRAPH_URI = URIRef("http://ontology.naas.ai/graph/nexus")
 SCHEMA_GRAPH_URI = URIRef("http://ontology.naas.ai/graph/schema")
 
 _PROTECTED_URIS = {SCHEMA_GRAPH_URI, NEXUS_GRAPH_URI}
+# When a graph's record was made and last changed: what the graphs' list says "Updated".
+DCTERMS_CREATED = URIRef("http://purl.org/dc/terms/created")
+DCTERMS_MODIFIED = URIRef("http://purl.org/dc/terms/modified")
 
 _OWL_TYPE_MAP: dict[str, str] = {
     str(OWL.NamedIndividual): "named_individual",
@@ -262,13 +274,6 @@ _ABI_BUCKET_VALUES = " ".join(f"<{iri}>" for iri in _ABI_TO_BFO_BUCKET_ROOT)
 def _escape_sparql_string(value: str) -> str:
     """``value`` escaped for the inside of a double-quoted SPARQL string."""
     return sparql_string_literal(value)[1:-1]
-
-
-def _slugify(value: str) -> str:
-    normalized = unicodedata.normalize("NFKD", value)
-    ascii_value = normalized.encode("ascii", "ignore").decode("ascii")
-    cleaned = re.sub(r"[^\w\s-]", "", ascii_value).strip().lower()
-    return re.sub(r"[-\s]+", "-", cleaned)
 
 
 @_cache(
@@ -442,7 +447,6 @@ _EXPLORER_SNAPSHOT_JOBS: dict[str, Future[Any]] = {}
 def _build_explorer_snapshot(
     key: str, store: Any, graph_uri: str, previous: dict[str, Any] | None
 ) -> dict[str, Any]:
-    from datetime import UTC, datetime
 
     from naas_abi.apps.nexus.apps.api.app.services.graph.explorer import graph_snapshot
 
@@ -2337,8 +2341,13 @@ class GraphService:
         store = self._get_catalog_store()
         nexus = self._get_nexus_store()
         graph_label = label.strip()
-        graph_id = f"{_slugify(graph_label) or 'graph'}-{uuid.uuid4().hex}"
-        new_graph_uri = GRAPH_BASE_URI + graph_id
+        graph_id = graph_slug(graph_label)
+        new_graph_uri = URIRef(self.new_graph_iri(graph_label))
+        # Named by its slug alone: one already there (anyone's) is refused, not suffixed.
+        if self._graph_taken(store, str(new_graph_uri)):
+            raise GraphNameTakenError(
+                f"A graph named {graph_id!r} exists already ({new_graph_uri}): choose another name."
+            )
         # The kernel's create rule places the graph in the workspace the call
         # names (and refuses a caller who may not create graphs there): the
         # route authorized this user in ``workspace_id`` before getting here.
@@ -2351,11 +2360,13 @@ class GraphService:
         new_graph = KnowledgeGraph(
             _uri=new_graph_uri,
             label=graph_label,
+            created=datetime.now(UTC),
             creator=user_id,
             has_knowledge_graph_role=[knowledge_graph_role],
         )
         if description:
-            new_graph.description = _slugify(description)
+            # As typed (spaces, accents): a description is text, not a name.
+            new_graph.description = description
         nexus.insert(new_graph.rdf(), graph_name=NEXUS_GRAPH_URI)
         return GraphInfoData(
             id=graph_id,
@@ -2364,6 +2375,52 @@ class GraphService:
             role_label=normalized_role,
             can_write=True,
         )
+
+    @workspace_graph_operation(write=True)
+    async def discard_new_graph(self, workspace_id: str, graph_uri: str) -> None:
+        """Take back a graph this request made in ``workspace_id`` when what followed
+        failed (sharing it at creation): the graph, its placement and what Nexus kept of
+        it. The caller writes it (a scope read after it was made); dropping it is done as
+        ``api``, because its creator may hold no right to drop a graph (a Member)."""
+        uri = URIRef(graph_uri)
+        if uri in _PROTECTED_URIS:
+            raise GraphProtectedError("Schema or Nexus graph cannot be deleted.")
+
+        def discard() -> None:
+            with as_service_account("api"):
+                self._get_catalog_store().drop_graph(uri)
+            self._remove_subject_and_object_triples(self._get_nexus_store(), uri, NEXUS_GRAPH_URI)
+
+        await asyncio.to_thread(discard)
+        _invalidate_graph_cache(graph_uri)
+
+    @staticmethod
+    def new_graph_iri(label: str) -> str:
+        """The IRI a graph labelled ``label`` gets: ``<namespace>graph/<slug>``.
+
+        Raises ``GraphNameInvalidError`` when the label gives no slug.
+        """
+        slug = graph_slug(label.strip())
+        if not slug:
+            raise GraphNameInvalidError(
+                "The graph name needs a letter or a digit: it names the graph's IRI."
+            )
+        try:
+            return graph_iri(ONTOLOGY_NAMESPACE, slug)
+        except InvalidGraphSlugError as exc:
+            raise GraphNameInvalidError(str(exc)) from exc
+
+    def _graph_taken(self, store: TripleStoreService, graph_uri: str) -> bool:
+        """Whether ``graph_uri`` names a graph already: a system graph, a named graph of
+        the store, or a ``KnowledgeGraph`` record. Read as Nexus, whoever asks: a graph
+        of a workspace the caller cannot see is taken too."""
+        if URIRef(graph_uri) in _PROTECTED_URIS or is_nexus_system_graph(graph_uri):
+            return True
+        nexus = NexusCatalogStore(store)
+        if any(str(raw_uri) == graph_uri for raw_uri in nexus.list_graphs()):
+            return True
+        query = f"ASK {{ GRAPH <{NEXUS_GRAPH_URI}> {{ <{graph_uri}> ?p ?o . }} }}"
+        return bool(nexus.query(query).askAnswer)
 
     def _graph_exists(self, store: TripleStoreService, graph_uri: str) -> bool:
         """A graph exists if it is a named graph in the store or carries Nexus metadata.
@@ -2477,7 +2534,8 @@ class GraphService:
         if not self._graph_exists(store, graph_uri):
             raise ValueError(f"Graph not found: {graph_uri}")
 
-        # Replace only the predicates we manage, leaving creator / created intact.
+        # Replace only the predicates we manage (and when it changed), leaving creator /
+        # created intact.
         to_remove = Graph()
         current_query = f"""
         PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
@@ -2485,7 +2543,8 @@ class GraphService:
         WHERE {{
             GRAPH <{NEXUS_GRAPH_URI}> {{
                 <{graph_uri}> ?p ?o .
-                FILTER(?p IN (rdfs:label, <{description_uri}>, <{role_link_uri}>))
+                FILTER(?p IN (rdfs:label, <{description_uri}>, <{role_link_uri}>,
+                              <{DCTERMS_MODIFIED}>))
             }}
         }}
         """
@@ -2506,6 +2565,7 @@ class GraphService:
         if clean_description:
             to_add.add((uri, description_uri, Literal(clean_description)))
         to_add.add((uri, role_link_uri, URIRef(str(knowledge_graph_role._uri))))
+        to_add.add((uri, DCTERMS_MODIFIED, Literal(datetime.now(UTC), datatype=XSD.dateTime)))
         nexus.insert(to_add, graph_name=NEXUS_GRAPH_URI)
         _invalidate_graph_cache(graph_uri)
 

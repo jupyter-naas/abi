@@ -16,6 +16,15 @@ class GraphProtectedError(Exception):
     """Raised when an operation targets a protected system graph (nexus/schema)."""
 
 
+class GraphNameInvalidError(ValueError):
+    """Raised when a new graph's label gives no slug (no letter or digit): HTTP 400."""
+
+
+class GraphNameTakenError(Exception):
+    """Raised when a new graph's IRI is taken (a graph or a ``KnowledgeGraph`` record
+    already has it, in any workspace): HTTP 409. Graph IRIs carry no uuid suffix."""
+
+
 class GraphQuerySpecError(Exception):
     """Raised when a view query spec is malformed or violates a guard.
 

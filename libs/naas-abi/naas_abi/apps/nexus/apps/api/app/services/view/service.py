@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from typing import Any
 from uuid import uuid4
 
@@ -11,6 +11,7 @@ from naas_abi.apps.nexus.apps.api.app.services.graph.access import GraphAccessSc
 from naas_abi.apps.nexus.apps.api.app.services.graph.graph__schema import GraphAccessError
 from naas_abi.apps.nexus.apps.api.app.services.graph.query.sparql_safe import sparql_iri
 from naas_abi.apps.nexus.apps.api.app.services.graph.service import _list_individuals
+from naas_abi.apps.nexus.ontology_iri import DEFAULT_ONTOLOGY_NAMESPACE, graph_namespace
 from naas_abi_core.services.triple_store.TripleStoreService import TripleStoreService
 from rdflib import OWL, RDF, RDFS, URIRef
 from rdflib.query import ResultRow
@@ -18,7 +19,8 @@ from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 NEXUS_GRAPH_URI = URIRef("http://ontology.naas.ai/graph/nexus")
-GRAPH_BASE_URI = "http://ontology.naas.ai/graph/"
+# Where the graphs made before the platform's namespace are: they keep their IRIs.
+LEGACY_GRAPH_BASE_URI = graph_namespace(DEFAULT_ONTOLOGY_NAMESPACE)
 
 
 class ViewServiceUnavailableError(Exception):
@@ -55,13 +57,30 @@ def _normalize_path(raw: str | None) -> str:
     return path
 
 
-def _resolve_graph_uri(graph_name: str) -> str:
+def _graph_bases() -> tuple[str, ...]:
+    """Where a graph named by its slug alone may be: under the platform's namespace
+    (``<namespace>graph/``, where new graphs are made), then the legacy base."""
+    try:
+        from naas_abi import ABIModule
+
+        namespace = ABIModule.get_instance().configuration.nexus_config.ontology_base_uri
+        current = graph_namespace(str(namespace))
+    except Exception:  # noqa: BLE001 - no module loaded (a test): the legacy base alone
+        current = LEGACY_GRAPH_BASE_URI
+    return tuple(dict.fromkeys((current, LEGACY_GRAPH_BASE_URI)))
+
+
+def _resolve_graph_uri(graph_name: str, readable: Iterable[str] = ()) -> str:
+    """A view's graph name as an IRI: an IRI as is; a slug under the platform's
+    namespace, or the legacy base when that is the one ``readable`` holds."""
     candidate = graph_name.strip()
     if not candidate:
         return ""
     if candidate.startswith(("http://", "https://", "urn:")):
         return candidate
-    return f"{GRAPH_BASE_URI}{candidate}"
+    names = [f"{base}{candidate}" for base in _graph_bases()]
+    known = set(readable)
+    return next((name for name in names if name in known), names[0])
 
 
 def _sparql_iri(value: str | None) -> str | None:
@@ -300,9 +319,12 @@ class ViewService:
         object_uri: str | None = None,
     ) -> dict[str, list[dict[str, str]]]:
         store = self._get_triple_store()
-        graph_uris = [_resolve_graph_uri(name) for name in (graph_names or []) if name.strip()]
         if self._access_scope is None:
             raise GraphAccessError("A workspace graph scope is required")
+        readable = self._access_scope.readable
+        graph_uris = [
+            _resolve_graph_uri(name, readable) for name in (graph_names or []) if name.strip()
+        ]
         if not graph_uris:
             graph_uris = sorted(self._access_scope.readable)
         self._access_scope.require(self._access_scope.workspace_id, graph_uris)
@@ -432,9 +454,10 @@ class ViewService:
     ) -> dict[str, Any]:
         store = self._get_triple_store()
 
-        graph_uris = [_resolve_graph_uri(name) for name in graph_names if name.strip()]
         if self._access_scope is None:
             raise GraphAccessError("A workspace graph scope is required")
+        readable = self._access_scope.readable
+        graph_uris = [_resolve_graph_uri(name, readable) for name in graph_names if name.strip()]
         if not graph_uris:
             graph_uris = sorted(self._access_scope.readable)
         self._access_scope.require(self._access_scope.workspace_id, graph_uris)
@@ -738,8 +761,10 @@ class ViewService:
             raise ValueError("Network views do not support legacy network endpoint")
         if self._access_scope is None:
             raise GraphAccessError("A workspace graph scope is required")
+        readable = self._access_scope.readable
         self._access_scope.require(
-            workspace_id, [_resolve_graph_uri(g) for g in view_info.get("graph_names", [])]
+            workspace_id,
+            [_resolve_graph_uri(g, readable) for g in view_info.get("graph_names", [])],
         )
         graph_filters_resolved = self.get_graph_filters(view_info.get("graph_filters", []))
         return _list_individuals(

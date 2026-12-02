@@ -5,7 +5,14 @@ kernel) enforce, and the ontologies it offers, read by the ontology APIs. Each e
 offers only what the caller may assign, plus what the workspace already holds: a graph
 they may drop, an ontology they may assign there (``AssignOntology`` in the workspace's
 organization, ``services/ontology/ontology_access.py``). IAM refuses a graph given that
-the caller does not hold (grant only what you hold)."""
+the caller does not hold (grant only what you hold).
+
+The graphs the workspace's organization shares with all its workspaces
+(``organization``, ``GivenGraphsOrg``) show here and stay as they are: an organization
+admin shares them, when a graph is created (``graph/sharing.py``).
+
+``GET .../resource-access/{kind}/targets`` answers what a create form's Access section
+offers the caller (``workspaces/access_targets``)."""
 
 from __future__ import annotations
 
@@ -46,6 +53,10 @@ from naas_abi.apps.nexus.apps.api.app.services.ontology.ontology_access import a
 from naas_abi.apps.nexus.apps.api.app.services.registry import (
     ServiceRegistry,
     get_service_registry,
+)
+from naas_abi.apps.nexus.apps.api.app.services.workspaces.access_targets import (
+    Candidate,
+    offered_targets,
 )
 from naas_abi.apps.nexus.apps.api.app.services.workspaces.adapters.secondary.resource_access_postgres import (
     ResourcePolicyPostgres,
@@ -293,7 +304,9 @@ async def _require_graph_rights(user: Any, current: dict, data: dict) -> None:
 
 
 def _held(kind: Kind, data: dict) -> set[str]:
-    return set(data["read"]) | set(data["write"]) if kind == "graphs" else set()
+    if kind != "graphs":
+        return set()
+    return set(data["read"]) | set(data["write"]) | set(data.get("organization") or ())
 
 
 def _enabled(kind: Kind, data: dict) -> list[str]:
@@ -356,6 +369,9 @@ async def save_assignments(
     )
     try:
         data = validate_policy(kind, body.policy)
+        if kind == "graphs":
+            # The organization's grants are its admins', changed when they share a graph.
+            data["organization"] = list(current.data.get("organization") or [])
         known = {item["id"] for item in catalog}
         if kind == "ontologies":
             added = set(data["enabled"]) - set(current.data["enabled"])
@@ -406,3 +422,29 @@ async def save_assignments(
     except (ValueError, ValidationError) as exc:
         raise HTTPException(422, str(exc)) from exc
     return editor_payload(kind, saved, catalog)
+
+
+# The Access section of a create form (a graph; an ontology next): what the caller may
+# give a new resource to. Whoever works in the workspace asks it; each answer is the
+# decision the create route makes again (``authorize_targets``).
+@router.get(
+    "/{workspace_id}/resource-access/{kind}/targets",
+    dependencies=[guard("GetWorkspace")],
+)
+async def get_access_targets(
+    workspace_id: str,
+    kind: Kind,
+    user=Depends(get_current_user_required),
+    registry: ServiceRegistry = Depends(get_service_registry),
+):
+    workspaces = await registry.workspaces.list_workspaces(user.id)
+    candidates = [
+        Candidate(
+            id=w.id,
+            name=w.name,
+            organization_id=w.organization_id,
+            organization_name=w.organization_name,
+        )
+        for w in workspaces
+    ]
+    return await offered_targets(user, workspace_id, kind, candidates)

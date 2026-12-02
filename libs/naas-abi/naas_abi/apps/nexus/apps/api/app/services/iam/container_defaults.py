@@ -685,6 +685,20 @@ def make_workspace(
     )
 
 
+def organization_graphs(iam: Any, org_access_id: str | None) -> frozenset[str]:
+    """The graphs an organization shares with all its workspaces (``GivenGraphsOrg``,
+    ADR ``20261202_graph_shared_with_organization``): the names the access policies of
+    its workspaces (the sub-policies of "<O> access" a workspace owns) hold. A workspace
+    made later starts with them. As ``api``."""
+    if not org_access_id:
+        return frozenset()
+    names: set[str] = set()
+    for policy in iam.list_sub_policies(org_access_id):
+        if is_workspace_container(str(getattr(policy, "owner_scope", ""))):
+            names |= offer_of(policy.document).graphs_org
+    return frozenset(names)
+
+
 def make_org_late(iam: Any, org_id: str, label: str) -> DefaultsRecord:
     """``make_org`` for an organization the start-up pass has not seen yet: adopting
     the "<O> access" the sets' move made for it, as ``plan_and_apply`` would, rather
@@ -925,6 +939,12 @@ class ContainerDefaults:
             seed_of = getattr(store, "workspace_seed", None)
             seed = await seed_of(workspace_id) if callable(seed_of) else None
             offer = new_workspace_offer(*(seed or (None, None)))
+            # The graphs the organization shares with all its workspaces: this one too.
+            shared = await run_in_threadpool(
+                lambda: _as_api(lambda iam: organization_graphs(iam, parent))
+            )
+            if shared:
+                offer = replace(offer, graphs_org=offer.graphs_org | shared)
         return await self._record(
             store,
             lambda iam: make_workspace(
@@ -1473,6 +1493,7 @@ __all__ = [
     "moves_pending",
     "new_workspace_offer",
     "nothing_document",
+    "organization_graphs",
     "sync",
     "widen_offer",
 ]
