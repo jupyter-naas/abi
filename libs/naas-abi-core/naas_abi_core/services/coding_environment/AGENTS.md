@@ -147,9 +147,14 @@ coding_environment_adapter:
   configuration, a log or an error (an error text is scrubbed before it is cut).
 - **Tenancy.** One OpenShell workspace per ABI workspace (from the container
   of the call), named by a hash (OpenShell names are DNS labels of at most 19
-  characters), with labels `abi.managed`, `abi.org`, `abi.workspace`. The
-  adapter's own identity is added as its admin: with OIDC on, a gateway does
-  not take an mTLS client as a platform admin. ABI's members are not synced.
+  characters), with labels `abi.managed`, `abi.org`, `abi.workspace`. ABI's
+  members are not synced: the engine is the only actor in the gateway's
+  workspaces. On a gateway with OIDC (Kubernetes), the engine is an mTLS
+  operator (`OU=operator`, `GetCurrentUser` gives the role `operator`), an
+  admin of every workspace: the adapter adds no member (a membership names only
+  a subject, which an OIDC token with the same `sub` would hold). Another mTLS
+  client (a gateway with the Docker driver and no OIDC) is added as each
+  workspace's admin.
 - **Names and ownership.** A sandbox is named by a hash of its organization,
   workspace, owner and name; its environment id is
   `<OpenShell workspace>.<sandbox>`. Labels (`abi.owner`, `abi.environment`,
@@ -240,9 +245,26 @@ coding_environment_adapter:
   path against a real gateway and a real Forgejo when `OPENSHELL_LIVE_TEST=1`
   (its docstring lists the settings): a private clone, the leak checks (from
   the host, so no value enters the sandbox), egress, a granted key, processes
-  and delete with the token revoked.
+  and delete with the token revoked. The Kubernetes variant is described
+  under "Kubernetes".
 - **Networks.** With the Docker driver, the supervisor (the sandbox's proxy)
   uses the host network: `host.openshell.internal` is the host's loopback there.
+- **Kubernetes.** The gateway runs from OpenShell's Helm chart with ABI's
+  values: `.deploy/kubernetes/openshell/` (`values.yaml`, `README.md`). Images
+  by digest, telemetry off, a Kata runtime class (`kata-qemu` by default; the
+  RuntimeClass needs the label `openshell.ai/sandbox-attachable: "true"`),
+  `workspaceMode: managed` (one namespace per OpenShell workspace), OIDC with
+  ABI's IdP for people (one break-glass group) and the engine as an mTLS
+  operator. `gateway-pki.sh` makes the gateway's PKI and the operator
+  certificate (the chart's own Job keeps no CA key); the engine reads it by
+  the same three secret names. Reach the gateway over direct TLS only (an
+  ingress that ends TLS removes the client certificate); use `server_name`
+  when the address is not in the certificate. No adapter setting names a
+  runtime class: the chart's default applies. `render_check.sh` is the CI
+  check of the rendered chart (job `openshell-chart`).
+  `OpenShellAdapter_kubernetes_live_test.py` runs against such a gateway when
+  `OPENSHELL_K8S_LIVE_TEST=1`; `.deploy/kubernetes/openshell/live/k3d_live_test.sh`
+  makes a k3d cluster for it (Kata is a stand-in there: no KVM).
 
 ## Factory
 

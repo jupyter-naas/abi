@@ -1,0 +1,13 @@
+# Test values for the live test on k3d, on top of ../values.yaml. Only what
+# the test cluster needs changes: the CA of the IdP test server, the storage,
+# and a NodePort that k3d maps to the host. k3d_live_test.sh sets the issuer
+# and the audience (server.oidc.issuer, server.oidc.audience) with --set.
+server:
+  oidc:
+    caConfigMapName: idp-ca
+  dataStorageClass: local-path
+  dataStorageSize: 1Gi
+  workspaceStorageClass: local-path
+service:
+  type: NodePort
+  nodePort: 30444
