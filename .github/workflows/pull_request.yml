@@ -2,7 +2,8 @@ name: Pull Request Checks
 
 on:
   pull_request:
-    branches: [ main, master ]
+    # feat/work-platform is an integration branch: remove it when it merges into main.
+    branches: [ main, master, feat/work-platform ]
 
 jobs:
   # The locks that run hold no package with an advisory that
