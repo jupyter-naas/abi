@@ -23,6 +23,7 @@ from naas_abi_core.services.work.runs.domain.models import (
     PullStatus,
     PullUnreachable,
     Run,
+    RunRefused,
     SandboxUnreachable,
     SecretsInPush,
     TaskInfo,
@@ -102,7 +103,10 @@ class PullLanding:
     async def left_open(self, task_id: int) -> tuple[str | None, int | None]:
         """A new-branch task landed: its pull request stays open for others, and its record says so. Its link and its
         number, if it has one."""
-        record = await self._pulls.note(task_id, LEFT_OPEN)
+        try:
+            record = await self._pulls.note(task_id, LEFT_OPEN)
+        except RunRefused:  # saved elsewhere meanwhile: its link and number as stored
+            record = await self._pulls.pull_request(task_id)
         return (record.url, record.number) if record is not None else (None, None)
 
     async def discarded(self, task: TaskInfo, project: ProjectInfo) -> str | None:
@@ -181,6 +185,10 @@ class PullLanding:
                 record.number if record else None,
                 record.url if record else None,
             )
+        except (
+            RunRefused
+        ) as lost:  # its record was saved elsewhere meanwhile: a Retry reads it again
+            return _failed(str(lost), record)
         if opened is None or opened.number is None:
             if opened is not None and opened.failed:
                 return _failed(

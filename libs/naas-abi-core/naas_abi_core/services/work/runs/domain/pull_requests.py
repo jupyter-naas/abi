@@ -76,6 +76,7 @@ MERGED_ELSEWHERE = (
     "the task's checkout alone. Change the task's branch, or turn its landing off and discard it."
 )
 UNANSWERED = "The task's sandbox did not answer. Retry once it does."
+RECORD_LOST = "The task's pull request record was saved elsewhere meanwhile: look again, then retry."
 
 # The project secret that holds each forge's token, and where a token may go without the owner's word: only the
 # public GitHub or GitLab, or the origin the owner confirmed for the project (`ProjectInfo.forge_trusted`), so a remote
@@ -302,7 +303,7 @@ class PullRequestService:
 
     async def note(self, task_id: int, reason: str) -> PullRequestRecord | None:
         """Says something about the task's pull request on its record, as the reason it shows: None, and nothing
-        written, for a task with no pull request."""
+        written, for a task with no pull request. Raises RunRefused when the record was saved elsewhere meanwhile."""
         async with self._lock(task_id):
             record = await self._pulls.get(task_id)
             if record is None or record.number is None:
@@ -346,7 +347,7 @@ class PullRequestService:
                 dataclasses.replace(read, updated_at=latest.updated_at), tell=False
             )
         else:
-            await self._save(read)
+            await self._store(read)
 
     async def merge_for_landing(
         self,
@@ -371,7 +372,7 @@ class PullRequestService:
             if (
                 latest := await self._pulls.get(task.id)
             ) is not None and latest.number == record.number:
-                await self._save(_read_as(latest, status, self._clock()))
+                await self._store(_read_as(latest, status, self._clock()))
             return status
 
     async def close_for_discard(
@@ -394,11 +395,12 @@ class PullRequestService:
     ) -> str | None:
         """Closes the task's pull request, when open, with `comment` (its work discarded; nothing to land); when this
         call closed it, its record keeps `reason`, if one is given. A sentence saying what came of it, or None when
-        there was none to close."""
-        record = await self._pulls.get(task.id)
-        if record is None or record.number is None or record.forge is None:
-            return None
+        there was none to close. The record is read under the task's lock, so a refresh that keeps a read meanwhile
+        can't make this save a lost one."""
         async with self._lock(task.id):
+            record = await self._pulls.get(task.id)
+            if record is None or record.number is None or record.forge is None:
+                return None
             try:
                 token, _ = await self._token(project, record.forge)
                 try:
@@ -418,7 +420,7 @@ class PullRequestService:
             except (PullFailed, TokenUnreadable) as failure:
                 return f"PR #{record.number} stays open on the forge: {failure} Close it there."
             read = _read_as(record, status, self._clock())
-            await self._save(
+            await self._store(
                 dataclasses.replace(read, reason=reason)
                 if closed_now and reason is not None
                 else read
@@ -502,7 +504,7 @@ class PullRequestService:
             if (
                 latest := await self._pulls.get(task.id)
             ) is not None and latest.number == number:
-                await self._save(_read_as(latest, status, self._clock()))
+                await self._store(_read_as(latest, status, self._clock()))
         if for_landing:
             return status
         if status.state is PullState.MERGED:
@@ -520,10 +522,14 @@ class PullRequestService:
     ) -> PullRequestRecord | None:
         project = await self._projects.project(task.project_id)
         record = await self._pulls.get(task.id)
-        # A task that has a pull request keeps its forge until it lands, whatever became of the project's.
-        forge = project.forge or (
-            record.forge if record is not None and landing else None
+        # A task that has a pull request keeps its forge until it lands, whatever became of the project's: Done merges
+        # the one on its record, as `PullLanding` reads it, and never opens a second one on another forge.
+        own_forge = (
+            record.forge
+            if landing and record is not None and record.number is not None
+            else None
         )
+        forge = own_forge or project.forge
         if forge is None:
             return (
                 record  # no forge was detected: this behaves as without pull requests
@@ -879,11 +885,17 @@ class PullRequestService:
             f"`git reset --soft $(git merge-base {spec.base} HEAD)`, take the value out of the files, commit again, "
             f"and check with `git log -p {spec.base}..` that the value is gone"
         )
-        saved = await self._none(
-            task,
-            record,
-            f"{stopped} The work service sent the task back to its builder to rewrite the branch.",
-        )
+        lost: RunRefused | None = None
+        try:
+            saved = await self._none(
+                task,
+                record,
+                f"{stopped} The work service sent the task back to its builder to rewrite the branch.",
+            )
+        except (
+            RunRefused
+        ) as refusal:  # the record was saved elsewhere: the task still goes back
+            lost = refusal
         try:
             column = _builders(task.workflow, build)
             await self._tasks.add_note(
@@ -893,6 +905,8 @@ class PullRequestService:
                 await self._tasks.send_back(task.id, column)
         except LookupError:
             pass  # deleted or archived meanwhile: it stays where it is, with the reason on its record
+        if lost is not None:
+            raise lost
         return saved
 
     # Keeping it fresh
@@ -1061,7 +1075,7 @@ class PullRequestService:
                 moved,
             )
             return
-        await self._save(
+        await self._store(
             dataclasses.replace(
                 record, conflict_head=status.head_commit, updated_at=self._clock()
             )
@@ -1092,7 +1106,7 @@ class PullRequestService:
                 return
         self._told[task.id] = here
         if record.reason != reason:
-            await self._save(
+            await self._store(
                 dataclasses.replace(record, reason=reason, updated_at=self._clock())
             )
 
@@ -1236,7 +1250,7 @@ class PullRequestService:
             if (
                 latest := await self._still_open(record)
             ) is not None and latest.reason != reason:
-                await self._save(
+                await self._store(
                     dataclasses.replace(latest, reason=reason, updated_at=self._clock())
                 )
 
@@ -1246,7 +1260,7 @@ class PullRequestService:
         async with self._lock(record.task_id):
             if (latest := await self._still_open(record)) is not None:
                 now = self._clock()
-                await self._save(
+                await self._store(
                     dataclasses.replace(
                         latest, state=state, reason=reason, read_at=now, updated_at=now
                     )
@@ -1281,11 +1295,23 @@ class PullRequestService:
         self._changed()
 
     async def _save(self, record: PullRequestRecord) -> PullRequestRecord:
-        return await self._write(record, tell=True)
+        """Saves it for a caller that goes on with what was saved. Raises RunRefused when another process saved the
+        task's record meanwhile: that one stays, and the caller does not go on as if this one was saved."""
+        saved = await self._write(record, tell=True)
+        if saved is None:
+            raise RunRefused(RECORD_LOST)
+        return saved
 
-    async def _write(self, record: PullRequestRecord, tell: bool) -> PullRequestRecord:
-        """Saves by CAS on the version it was read or saved at: a record another process saved meanwhile is left as it
-        is, and logged. `tell`: the board hears it."""
+    async def _store(self, record: PullRequestRecord) -> None:
+        """Saves it for a caller that doesn't go on with it: a save lost to another process's is logged, and the next
+        read finds what that process saved."""
+        await self._write(record, tell=True)
+
+    async def _write(
+        self, record: PullRequestRecord, tell: bool
+    ) -> PullRequestRecord | None:
+        """Saves by CAS on the version it was read or saved at. None when another process saved the task's record
+        meanwhile: that one is left as it is, and logged. `tell`: the board hears it."""
         try:
             saved = await self._pulls.save(record)
         except PullRequestChanged:
@@ -1293,7 +1319,7 @@ class PullRequestService:
                 "the pull request record of #%s was saved elsewhere meanwhile: not saved here",
                 record.task_id,
             )
-            return record
+            return None
         if tell:
             self._changed()
         return saved

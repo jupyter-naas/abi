@@ -175,8 +175,12 @@ Runs are read by task or by project: no read takes every run of the platform.
 - **Landing.** `LandingService` lands a task that enters the column that lands (Done, on Standard): with git through
   `Lander`, or through its pull request (`PullLanding`) when its project has a forge and pull requests on. Entering
   QA opens or updates the pull request (`PullRequestService`); a refresh reads the open ones project by project. Each
-  service keeps one lock per task within a process; a landing or a record saved by another process since it was read
-  is not overwritten (`LandingChanged`, `PullRequestChanged`): the service logs it and the next event reads it again.
+  service keeps one lock per task within a process, and reads a record under that lock before it saves it. A landing
+  or a record saved by another process since it was read is not overwritten (`LandingChanged`, `PullRequestChanged`):
+  the service logs it, and a caller that would go on with the saved record stops there. A Retry or a discard is
+  refused ("saved elsewhere meanwhile"), a failure whose end is lost is not heard, and the next event reads the record
+  again. An error that no step names (the store, a forge or git adapter failing in a way it doesn't say) ends a
+  landing failed (`LAND_BROKE`) and a discard not landed (`DISCARD_BROKE`), never left running until a restart.
   "Where each task's work stands" (`RunsLandingStatus`) reads the runs, the landings and the pull requests of the
   tasks' projects, one read of each per project, and applies the rule for readers to the runs.
 - **Git and the forge stay behind ports.** `Landing`, `BaseUpdates` and `RetargetGit` are git in the task's checkout
@@ -184,7 +188,10 @@ Runs are read by task or by project: no read takes every run of the platform.
   services call `Lander` and `Retargeter` through the `Lands` and `Retargeting` seams. A forge token is a secret of
   the project (`GH_TOKEN`, `GITLAB_TOKEN`, `GITEA_TOKEN`), read through `ForgeTokens` and never stored by the work
   service; `ProjectSecrets` gives the values the landing scan looks for. Opening a pull request, merging it and
-  reading its checks is `Forges`; the git steps around them are `Landing`.
+  reading its checks is `Forges`; the git steps around them are `Landing`. The git ports raise only
+  `SandboxUnreachable`, `GitRefused` and `LandingFailed` (with git's reason); `Forges` raises the `Pull*` errors. A
+  change of branch gives the board each git error as `RetargetRefused` (InvalidTask on the board). A task that has a
+  pull request lands through the one on its record, on its forge, whatever became of the project's forge.
 - **Briefs name operations, not commands.** Each operation an agent is told to run is a name of `runs/domain/
   operations.py` (`task.move`, `coordinator.escalate`…), a placeholder until the agent tools over MCP exist. A brief
   names a secret by its name only: the grant of a secret to one sandbox is the `agent_session` service's.

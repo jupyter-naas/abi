@@ -390,7 +390,8 @@ class Retargeting(Protocol):
     `Retargeter`, over the `RetargetGit` port."""
 
     async def retarget(self, spec: RetargetSpec) -> RetargetResult:
-        """Raises RetargetRefused with the reason, SandboxUnreachable."""
+        """Raises RetargetRefused with the reason, and what `RetargetGit` raises: SandboxUnreachable, GitRefused and
+        LandingFailed."""
         ...
 
 
@@ -615,7 +616,11 @@ class BaseUpdates(Protocol):
 
 class RetargetGit(Protocol):
     """git, as a change of a started task's branch uses it, in the project's checkout. The `source_control` adapters
-    bind it; `InMemoryRetargetGit` is for tests."""
+    bind it; `InMemoryRetargetGit` is for tests.
+
+    Each method raises SandboxUnreachable when the project's checkout does not answer, and GitRefused or LandingFailed
+    (`WorkGone`, `GitTimedOut`) with git's reason when git refuses or fails. Nothing else: `RetargetService` gives the
+    board each of these as RetargetRefused, which the board's `Retargets` port says as InvalidTask."""
 
     async def remotes(self, repo: Checkout) -> tuple[str, ...]: ...
 

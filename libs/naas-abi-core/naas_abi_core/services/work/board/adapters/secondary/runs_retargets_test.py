@@ -20,6 +20,7 @@ from naas_abi_core.services.work.runs.adapters.secondary.in_memory_runs import (
 )
 from naas_abi_core.services.work.runs.domain.landing import LandingService
 from naas_abi_core.services.work.runs.domain.models import (
+    GitRefused,
     LandingStatus,
     ProjectInfo,
     RetargetRefused,
@@ -52,12 +53,17 @@ class Retargeting:
 
     def __init__(self) -> None:
         self.refusals: dict[str, str] = {}
+        self.failures: dict[
+            str, Exception
+        ] = {}  # git failing, as the RetargetGit port says it may
 
     async def retarget(self, spec):
         if spec.project_id != 10:
             raise LookupError(spec.project_id)
         if reason := self.refusals.get(spec.new):
             raise RetargetRefused(reason)
+        if failure := self.failures.get(spec.new):
+            raise failure
         if spec.undo:
             return RetargetResult(spec.new)
         base = spec.new.removeprefix("origin/")
@@ -131,3 +137,15 @@ async def test_recorded_a_landing_that_failed_on_the_old_base_names_the_new_one(
 async def test_a_task_whose_project_is_gone_is_refused(harness):
     with pytest.raises(InvalidTask, match="Its project is gone"):
         await harness.retargets.check(Retarget(12, 99, "main", "release"))
+
+
+async def test_git_refusing_in_the_project_s_checkout_is_an_invalid_task_with_git_s_reason(
+    harness,
+):
+    harness.git.failures["release"] = GitRefused("fatal: bad object 1a2b3c")
+
+    with pytest.raises(
+        InvalidTask,
+        match="^git failed in the project's checkout: fatal: bad object 1a2b3c$",
+    ):
+        await harness.retargets.check(Retarget(12, 10, "main", "release"))

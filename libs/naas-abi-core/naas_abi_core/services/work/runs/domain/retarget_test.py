@@ -8,10 +8,15 @@ import pytest
 from naas_abi_core.services.work.runs.adapters.secondary.in_memory_landing_repository import (
     InMemoryLandingRepository,
 )
+from naas_abi_core.services.work.runs.adapters.secondary.in_memory_retarget_git import (
+    InMemoryRetargetGit,
+)
 from naas_abi_core.services.work.runs.adapters.secondary.in_memory_run_repository import (
     InMemoryRunRepository,
 )
 from naas_abi_core.services.work.runs.domain.models import (
+    GitRefused,
+    GitTimedOut,
     LandedWork,
     LandingStatus,
     RetargetRefused,
@@ -22,12 +27,14 @@ from naas_abi_core.services.work.runs.domain.models import (
     RunStatus,
     SandboxUnreachable,
     TaskLanding,
+    WorkGone,
 )
 from naas_abi_core.services.work.runs.domain.providers import AgentPreset
 from naas_abi_core.services.work.runs.domain.retarget import (
     RetargetChange,
     RetargetService,
 )
+from naas_abi_core.services.work.runs.domain.retargeter import Retargeter
 
 pytestmark = pytest.mark.anyio
 
@@ -227,6 +234,77 @@ async def test_undo_sends_the_remote_branch_the_work_was_cut_from_to_write_back(
 async def test_an_undo_that_fails_is_logged_not_raised(world, caplog):
     caplog.set_level(logging.ERROR)
     world.git.error = RetargetRefused("git config failed")
+
+    await world.service.undo(
+        RetargetChange(12, PROJECT, "main", "feat/new"), RETARGETED
+    )
+
+    assert "could not undo moving #12 onto release-2.3" in caplog.text
+
+
+class FailingGit(InMemoryRetargetGit):
+    """The project's checkout where one git step refuses or fails, as the `RetargetGit` port says it may."""
+
+    def __init__(self, step: str, error: Exception) -> None:
+        super().__init__(
+            {"main": None, "release": None, "work/12-fix-login": "main"},
+            remote_branches=("origin/next",),
+        )
+        self.step, self.error = step, error
+
+    async def merge_base(self, repo, branch, other):
+        if self.step == "merge_base":
+            raise self.error
+        return await super().merge_base(repo, branch, other)
+
+    async def holds(self, repo, branch, commit):
+        if self.step == "holds":
+            raise self.error
+        return await super().holds(repo, branch, commit)
+
+    async def track(self, repo, branch, remote_branch):
+        if self.step == "track":
+            raise self.error
+        return await super().track(repo, branch, remote_branch)
+
+    async def remember_base(self, repo, branch, base, remote=None):
+        if self.step == "remember_base":
+            raise self.error
+        await super().remember_base(repo, branch, base, remote)
+
+
+@pytest.mark.parametrize("step", ["merge_base", "holds", "track", "remember_base"])
+@pytest.mark.parametrize(
+    "error",
+    [
+        GitRefused("fatal: bad object 1a2b3c"),
+        WorkGone("fatal: bad object 1a2b3c"),
+        GitTimedOut("fatal: bad object 1a2b3c"),
+    ],
+    ids=["refused", "work-gone", "timed-out"],
+)
+async def test_git_refusing_or_failing_in_the_project_s_checkout_is_a_refusal_with_git_s_reason(
+    step, error
+):
+    """The board hears RetargetRefused only: the `Retargets` port says a check raises InvalidTask, never a RunError."""
+    runs = InMemoryRunRepository()
+    await runs.save(build(12, "work/12-fix-login"))
+    service = RetargetService(
+        Retargeter(FailingGit(step, error)), runs, InMemoryLandingRepository()
+    )
+
+    with pytest.raises(
+        RetargetRefused,
+        match="^git failed in the project's checkout: fatal: bad object 1a2b3c$",
+    ):
+        await service.retarget(RetargetChange(12, PROJECT, "main", "origin/next"))
+
+
+async def test_an_undo_that_fails_in_a_way_it_doesn_t_say_is_logged_not_raised(
+    world, caplog
+):
+    caplog.set_level(logging.ERROR)
+    world.git.error = RuntimeError("the adapter broke")
 
     await world.service.undo(
         RetargetChange(12, PROJECT, "main", "feat/new"), RETARGETED

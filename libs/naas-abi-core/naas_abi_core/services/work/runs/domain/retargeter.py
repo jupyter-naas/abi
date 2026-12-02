@@ -55,9 +55,9 @@ class Retargeter:
                 f"{spec.new} belongs to a task, and goes when that task lands: choose another branch to land on."
             )
         base, made = await self._branch(spec, remotes)
-        # Read once: the branches checked are the branches told.
-        branches = await self._present(repo, spec.branches)
         try:
+            # Read once: the branches checked are the branches told.
+            branches = await self._present(repo, spec.branches)
             await self._check(spec, base, branches)
         except (
             Exception

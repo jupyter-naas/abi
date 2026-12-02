@@ -27,7 +27,12 @@ from naas_abi_core.services.work.runs.adapters.secondary.in_memory_run_repositor
     InMemoryRunRepository,
 )
 from naas_abi_core.services.work.runs.adapters.secondary.workflow_view import seeded
-from naas_abi_core.services.work.runs.domain.landing import LandingService
+from naas_abi_core.services.work.runs.domain.landing import (
+    ARCHIVED_WAITING,
+    LAND_BROKE,
+    PULL_NOT_CLOSED,
+    LandingService,
+)
 from naas_abi_core.services.work.runs.domain.models import (
     CheckState,
     DiscardResult,
@@ -64,6 +69,7 @@ from naas_abi_core.services.work.runs.domain.pull_requests import (
     BASE_MOVED,
     CLOSED_EMPTY,
     MERGED_ELSEWHERE,
+    RECORD_LOST,
     PullRequestService,
 )
 
@@ -294,7 +300,7 @@ async def setup(
     landing_service.on_landed(heard.landed.append)
     return SimpleNamespace(
         service=landing_service, again=service, tasks=tasks, sandbox=sandbox, world=world, pulls=pulls,
-        records=pulls_repository, landings=landings, tokens=tokens, heard=heard, runs=runs,
+        records=pulls_repository, landings=landings, tokens=tokens, heard=heard, runs=runs, projects=projects,
     )  # fmt: skip
 
 
@@ -384,6 +390,41 @@ async def test_a_landing_that_waits_is_ended_by_leaving_done():
     assert w.sandbox.merges == [] and not any(
         call[0] == "merge" for call in w.world.calls
     )
+
+
+async def test_a_task_archived_while_its_landing_waits_for_checks_says_so_and_merges_nothing():
+    w = await setup()
+    w.world.set_checks(1, RUNNING)
+    w.service.task_moved(12, "done", "security")
+    await asyncio.sleep(0.05)
+
+    w.tasks.task_info = dataclasses.replace(w.tasks.task_info, archived=True)
+    await asyncio.sleep(0.05)
+    await w.service.settled()
+    landing = await w.landings.get(12)
+
+    assert (landing.status, landing.error, landing.waiting) == (
+        LandingStatus.FAILED,
+        ARCHIVED_WAITING,
+        None,
+    )
+    assert w.sandbox.merges == [] and not any(
+        call[0] == "merge" for call in w.world.calls
+    )
+
+
+async def test_a_project_whose_forge_changed_after_qa_merges_the_pull_request_on_its_record_and_opens_none_elsewhere():
+    """Done reads the record's forge first: it never opens a second pull request on the new forge and leaves the first
+    one open."""
+    w = await setup()
+    gitlab = ForgeInfo("gitlab", "gitlab.com", "globex", "web")
+    w.projects.project_info = dataclasses.replace(WEB, forge=gitlab)
+
+    landed = await entered_done(w)
+
+    assert landed.status is LandingStatus.LANDED and landed.pull_number == 1
+    assert w.world.pull(1).state is PullState.MERGED
+    assert not [call for call in w.world.calls if gitlab in call]
 
 
 async def test_a_restart_during_the_wait_resumes_it():
@@ -924,6 +965,81 @@ async def test_discarding_leaves_a_pull_request_it_cannot_close_open_and_says_so
         "PR #1 stays open on the forge: 403 Forbidden"
     )
     assert landing.branch_note.endswith("Close it there.")
+
+
+async def test_discarding_whose_pull_request_close_breaks_is_discarded_and_says_to_close_it():
+    """The work is gone once git discarded it: an adapter failing while it closes the pull request can't undo that."""
+    w = await setup()
+    w.tasks.choose_landing(False)
+    await entered_done(w)
+
+    async def broken(forge, number, comment, token):
+        raise RuntimeError("the adapter broke")
+
+    w.world.close = broken
+
+    await w.service.discard(12)
+    await w.service.settled()
+    landing = await w.landings.get(12)
+
+    assert (landing.status, landing.branch_note) == (
+        LandingStatus.DISCARDED,
+        PULL_NOT_CLOSED,
+    )
+
+
+# An error no step names, on the pull request's way
+
+
+async def broke(*args, **kwargs):
+    raise RuntimeError("the adapter broke")
+
+
+@pytest.mark.parametrize("where", ["forge-merge", "forge-read", "token-use"])
+async def test_an_error_no_step_names_fails_the_landing_for_a_retry_instead_of_leaving_it_landing(
+    where,
+):
+    """The forge adapter, or the record of a token's use, failing in a way it doesn't say: the landing ends failed,
+    heard, and a Retry lands it, not "It is landing already"."""
+    w = await setup()
+    target = {"forge-merge": (w.world, "merge"), "forge-read": (w.world, "pull_request"), "token-use": (w.tokens, "record_use")}[where]  # fmt: skip
+    kept = getattr(*target)
+    setattr(*target, broke)
+
+    failed = await entered_done(w)
+
+    assert (failed.status, failed.error, failed.git_refused) == (
+        LandingStatus.FAILED,
+        LAND_BROKE,
+        False,
+    )
+    assert w.heard.failures == [failed] and w.tasks.refusals == 0
+    setattr(*target, kept)
+    await w.service.land(12)
+    await w.service.settled()
+    assert (await w.landings.get(12)).status is LandingStatus.LANDED
+
+
+async def test_a_pull_request_record_saved_elsewhere_while_done_pushes_fails_the_landing_for_a_retry():
+    w = await setup()
+    opened = w.pulls.open_for_landing
+
+    async def lost(task):
+        raise RunRefused(RECORD_LOST)
+
+    w.pulls.open_for_landing = lost
+
+    failed = await entered_done(w)
+
+    assert (failed.status, failed.error, failed.git_refused) == (
+        LandingStatus.FAILED,
+        RECORD_LOST,
+        False,
+    )
+    w.pulls.open_for_landing = opened
+    await w.service.land(12)
+    await w.service.settled()
+    assert (await w.landings.get(12)).status is LandingStatus.LANDED
 
 
 # Nothing to land

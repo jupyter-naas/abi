@@ -38,6 +38,7 @@ from naas_abi_core.services.work.runs.domain.models import (
     ProjectInfo,
     PullCheck,
     PullFailed,
+    PullRequestChanged,
     PullRequestRecord,
     PullState,
     PullStatus,
@@ -55,7 +56,10 @@ from naas_abi_core.services.work.runs.domain.models import (
     TaskLanding,
 )
 from naas_abi_core.services.work.runs.domain.providers import AgentPreset
-from naas_abi_core.services.work.runs.domain.pull_requests import PullRequestService
+from naas_abi_core.services.work.runs.domain.pull_requests import (
+    RECORD_LOST,
+    PullRequestService,
+)
 
 pytestmark = pytest.mark.anyio
 
@@ -1794,3 +1798,80 @@ async def test_a_save_made_elsewhere_meanwhile_is_not_overwritten():
     assert (await w.pulls.get(12)).reason == "Saved elsewhere." == elsewhere.reason
     await w.service.refresh()
     assert (await w.pulls.get(12)).summary == "1 passing"
+
+
+# A record saved elsewhere meanwhile (CAS)
+
+
+def lose_next_save(pulls) -> None:
+    """Another process saves the task's record just before the next save here: that one is refused."""
+    save = pulls.save
+
+    async def lost(record):
+        pulls.save = save
+        raise PullRequestChanged(f"the record of #{record.task_id} changed")
+
+    pulls.save = lost
+
+
+async def test_an_open_whose_record_is_saved_elsewhere_meanwhile_is_refused_and_a_retry_records_it():
+    """The caller goes on with the record it gets: one not stored is never given back as if it was."""
+    w = await setup()
+    w.tasks.change(stage="qa")
+    lose_next_save(w.pulls)
+
+    with pytest.raises(RunRefused) as refused:
+        await w.service.open(12)
+
+    assert str(refused.value) == RECORD_LOST and await w.pulls.get(12) is None
+    assert (await w.service.open(12)).number == 1
+
+
+async def test_a_note_whose_record_is_saved_elsewhere_meanwhile_is_refused():
+    w = await setup()
+    await entered_qa(w)
+    lose_next_save(w.pulls)
+
+    with pytest.raises(RunRefused) as refused:
+        await w.service.note(12, "Left open on the forge for others to merge.")
+
+    assert str(refused.value) == RECORD_LOST
+    assert (await w.pulls.get(12)).reason is None
+
+
+async def test_closing_reads_the_record_under_the_lock_so_a_refresh_kept_meanwhile_does_not_lose_its_reason():
+    """A refresh keeps what it read under the task's lock: a close that read the record before it took the lock would
+    save over a version saved since, and lose the reason a later landing reads."""
+    w = await setup()
+    await entered_qa(w)
+    w.world.set_checks(
+        1, [PullCheck("test", CheckState.PASSING)]
+    )  # the refresh has something to keep
+    save, gate, held = w.pulls.save, asyncio.Event(), asyncio.Event()
+
+    async def slow(record):
+        w.pulls.save = save
+        held.set()
+        await gate.wait()
+        return await save(record)
+
+    w.pulls.save = slow
+    refreshing = asyncio.create_task(w.service.refresh())
+    await held.wait()  # the refresh keeps its read, holding the task's lock
+    closing = asyncio.create_task(
+        w.service.close(
+            w.tasks.task_info, WEB, "Nothing to land.", reason="nothing to land"
+        )
+    )
+    for _ in range(5):
+        await asyncio.sleep(0)  # the close waits for the lock
+    gate.set()
+    await refreshing
+
+    assert await closing == "PR #1 was closed on the forge."
+    record = await w.pulls.get(12)
+    assert (record.state, record.reason, record.summary) == (
+        PullState.CLOSED,
+        "nothing to land",
+        "1 passing",
+    )

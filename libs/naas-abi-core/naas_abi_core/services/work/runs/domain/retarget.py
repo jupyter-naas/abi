@@ -7,11 +7,11 @@ from naas_abi_core.services.work.runs.domain.builds import build_to_land
 from naas_abi_core.services.work.runs.domain.landing import discarded
 from naas_abi_core.services.work.runs.domain.models import (
     LandedWork,
+    LandingFailed,
     LandingStatus,
     RetargetRefused,
     RetargetResult,
     RetargetSpec,
-    RunError,
     SandboxUnreachable,
 )
 from naas_abi_core.services.work.runs.ports import (
@@ -56,7 +56,8 @@ class RetargetService:
         self._landings = landings
 
     async def retarget(self, change: RetargetChange) -> RetargetResult:
-        """Raises RetargetRefused with the reason: git's, or that the project's checkout did not answer."""
+        """Raises RetargetRefused with the reason: the check's, git's (git refusing or failing in the project's
+        checkout), or that the project's checkout did not answer."""
         branches, landed = await self._work(change)
         spec = RetargetSpec(
             change.project_id,
@@ -72,6 +73,10 @@ class RetargetService:
         except SandboxUnreachable as error:
             raise RetargetRefused(
                 "The project's checkout did not answer: try again once it does."
+            ) from error
+        except LandingFailed as error:  # GitRefused included
+            raise RetargetRefused(
+                f"git failed in the project's checkout: {error}"
             ) from error
 
     async def undo(self, change: RetargetChange, done: RetargetResult) -> None:
@@ -90,7 +95,7 @@ class RetargetService:
                 remotes=done.remotes,
             )
             await self._retargeter.retarget(spec)
-        except (RunError, LookupError):
+        except Exception:
             log.exception(
                 "could not undo moving #%s onto %s", change.task_id, done.base
             )

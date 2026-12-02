@@ -50,7 +50,9 @@ async def test_git_failing_partway_puts_back_the_branches_it_told_with_their_rem
     ]
 
 
-@pytest.mark.parametrize("fails", ["cut_remote", "remember_base", "merge_base"])
+@pytest.mark.parametrize(
+    "fails", ["cut_remote", "remember_base", "merge_base", "has_branch"]
+)
 async def test_a_branch_made_for_a_change_that_fails_goes_even_when_putting_back_fails_too(
     fails,
 ):
@@ -58,6 +60,11 @@ async def test_a_branch_made_for_a_change_that_fails_goes_even_when_putting_back
     the same name."""
 
     class Failing(Git):
+        async def has_branch(self, repo, branch):
+            if fails == "has_branch" and branch == "work/55-a":
+                raise RetargetRefused("git rev-parse failed")
+            return await super().has_branch(repo, branch)
+
         async def cut_remote(self, repo, branch):
             if fails == "cut_remote":
                 raise RetargetRefused("git config failed")

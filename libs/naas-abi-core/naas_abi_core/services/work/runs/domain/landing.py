@@ -286,6 +286,8 @@ class LandingService:
                     )
                 await self._pull_landing.reopen(task_id)
             landing = await self._started(task_id, build)
+            if landing is None:
+                raise RunRefused(SAVED_ELSEWHERE)
         self._spawn(self._land(landing, build, project))
         return landing
 
@@ -326,6 +328,8 @@ class LandingService:
                     version=landing.version if landing is not None else 0,
                 )
             )
+            if discarding is None:
+                raise RunRefused(SAVED_ELSEWHERE)
         self._spawn(self._discard(discarding, build, project))
         return discarding
 
@@ -445,13 +449,12 @@ class LandingService:
             if landed is not None and landed.status in BUSY:
                 return None  # back in Done while git lands or discards its work: that finishes
             # The task waits where it lands with the reason, for a Retry.
-            await self._end(
-                await self._started(task_id, found),
-                LandingStatus.FAILED,
-                error=str(refusal),
-            )
+            if (started := await self._started(task_id, found)) is not None:
+                await self._end(started, LandingStatus.FAILED, error=str(refusal))
             return None
-        return await self._started(task_id, build), build, project
+        if (landing := await self._started(task_id, build)) is None:
+            return None  # saved elsewhere meanwhile: what is stored stands
+        return landing, build, project
 
     async def _left_done(self, task_id: int, here: str) -> None:
         """A landing or discard still waiting for the task's agents ends: a new build may use its checkout."""
@@ -580,7 +583,8 @@ class LandingService:
             return None
         return family_work(task, sessions)
 
-    async def _started(self, task_id: int, build: Run) -> TaskLanding:
+    async def _started(self, task_id: int, build: Run) -> TaskLanding | None:
+        """The landing saved as landing; None when another process saved the task's landing meanwhile."""
         current = await self._landings.get(task_id)
         return await self._save(
             TaskLanding(
@@ -595,6 +599,17 @@ class LandingService:
         )
 
     async def _land(
+        self, landing: TaskLanding, build: Run, project: ProjectInfo
+    ) -> None:
+        """Lands it. An error that no step names (the store, a forge, an adapter failing in a way it doesn't say) ends
+        the landing failed, with LAND_BROKE, instead of leaving it landing until a restart: a Retry tries again."""
+        try:
+            await self._land_steps(landing, build, project)
+        except Exception:
+            log.exception("could not land #%s", landing.task_id)
+            await self._broke(landing, LandingStatus.FAILED, LAND_BROKE)
+
+    async def _land_steps(
         self, landing: TaskLanding, build: Run, project: ProjectInfo
     ) -> None:
         for listener in self._start_listeners:
@@ -711,11 +726,6 @@ class LandingService:
             )
             await self._end(landing, LandingStatus.FAILED, error=error)
             return
-        except Exception:
-            # An adapter failing in a way it doesn't say must not leave the landing running: a Retry tries again.
-            log.exception("could not land #%s", landing.task_id)
-            await self._end(landing, LandingStatus.FAILED, error=LAND_BROKE)
-            return
         if result.secrets_found:
             await self._stopped_by_secrets(
                 landing, result.base, result.secrets_found, result.against
@@ -738,8 +748,14 @@ class LandingService:
             return
         link, number = result.pull_request, None
         if new_branch and self._pull_landing is not None:
-            # The one opened at QA, left for others.
-            opened, number = await self._pull_landing.left_open(landing.task_id)
+            # The one opened at QA, left for others. The branch landed: reading it can't fail the landing.
+            try:
+                opened, number = await self._pull_landing.left_open(landing.task_id)
+            except Exception:
+                log.exception(
+                    "could not note the pull request left open by #%s", landing.task_id
+                )
+                opened = None
             link = opened or link
         landed = await self._end(
             landing,
@@ -752,6 +768,8 @@ class LandingService:
             pull_number=number,
             branch_note=" ".join(filter(None, (result.unpushed, result.note))) or None,
         )
+        if landed is None:
+            return  # saved elsewhere meanwhile: what is stored stands, and the next event reads it
         # A note on an empty branch can only say its checkout couldn't go: nothing landed to follow.
         await self._say_if_nothing(landed, cleaned=not result.note)
         if result.note and not nothing_landed(
@@ -841,6 +859,8 @@ class LandingService:
                 branch_note=merged.note,
                 **pull,
             )
+            if landed is None:
+                return  # saved elsewhere meanwhile: what is stored stands, and the next event reads it
             await self._say_if_nothing(landed)
             await self._landed_and_told(landing.task_id)
 
@@ -876,6 +896,17 @@ class LandingService:
         return True
 
     async def _discard(
+        self, discarding: TaskLanding, build: Run, project: ProjectInfo
+    ) -> None:
+        """Discards the work. An error that no step names ends the discard as not landed, with DISCARD_BROKE, instead
+        of leaving it discarding until a restart: Discard again tries again."""
+        try:
+            await self._discard_steps(discarding, build, project)
+        except Exception:
+            log.exception("could not discard the work of #%s", discarding.task_id)
+            await self._broke(discarding, LandingStatus.NOT_LANDED, DISCARD_BROKE)
+
+    async def _discard_steps(
         self, discarding: TaskLanding, build: Run, project: ProjectInfo
     ) -> None:
         if blocker := await self._agents_left(build, discarding, "Discard again"):
@@ -938,15 +969,16 @@ class LandingService:
             else result.kept
         )
         if self._pull_landing is not None:
-            # Its open pull request is closed on the forge, with a comment naming why.
-            kept = (
-                " ".join(
-                    filter(
-                        None, (kept, await self._pull_landing.discarded(task, project))
-                    )
+            # Its open pull request is closed on the forge, with a comment naming why. The work is gone already:
+            # a failure here is said on the discard, and doesn't undo it.
+            try:
+                closed = await self._pull_landing.discarded(task, project)
+            except Exception:
+                log.exception(
+                    "could not close the pull request of #%s", discarding.task_id
                 )
-                or None
-            )
+                closed = PULL_NOT_CLOSED
+            kept = " ".join(filter(None, (kept, closed))) or None
         await self._end(discarding, LandingStatus.DISCARDED, branch_note=kept)
 
     async def _landing_on(self, branch: str, task: TaskInfo) -> int | None:
@@ -1061,7 +1093,9 @@ class LandingService:
 
     async def _end(
         self, landing: TaskLanding, status: LandingStatus, **changes: Any
-    ) -> TaskLanding:
+    ) -> TaskLanding | None:
+        """Ends the landing as `status`; the failure listeners hear a failure that is saved. None when another process
+        saved the task's landing meanwhile: nothing is ended here, and nobody hears it."""
         ended = await self._save(
             dataclasses.replace(
                 landing,
@@ -1070,6 +1104,8 @@ class LandingService:
                 **{"waiting": None, **changes},
             )
         )
+        if ended is None:
+            return None
         if status is LandingStatus.FAILED:
             log.info(
                 "landing #%s failed%s: %s",
@@ -1081,6 +1117,23 @@ class LandingService:
                 listener(ended)
         return ended
 
+    async def _broke(
+        self, started: TaskLanding, status: LandingStatus, error: str
+    ) -> None:
+        """Ends the landing or discard `started`, still busy as it was started, as `status` with `error`. One that
+        ended meanwhile stays as it is. When the store fails here too, a restart ends it (`adopt`)."""
+        try:
+            async with self._lock(started.task_id):
+                current = await self._landings.get(started.task_id)
+                if (
+                    current is not None
+                    and current.status is started.status
+                    and current.started_at == started.started_at
+                ):
+                    await self._end(current, status, error=error)
+        except Exception:
+            log.exception("could not end the landing of #%s", started.task_id)
+
     def _lock(self, task_id: int) -> asyncio.Lock:
         return self._locks.setdefault(task_id, asyncio.Lock())
 
@@ -1089,9 +1142,9 @@ class LandingService:
         self._pending.add(task)
         task.add_done_callback(self._pending.discard)
 
-    async def _save(self, landing: TaskLanding) -> TaskLanding:
-        """Saves by CAS on the version it was read or saved at: a landing another process saved meanwhile is left as it
-        is, and logged."""
+    async def _save(self, landing: TaskLanding) -> TaskLanding | None:
+        """Saves by CAS on the version it was read or saved at. None when another process saved the task's landing
+        meanwhile: that one is left as it is, and logged, and the caller does not go on as if this one was saved."""
         try:
             saved = await self._landings.save(landing)
         except LandingChanged:
@@ -1099,13 +1152,17 @@ class LandingService:
                 "the landing of #%s was saved elsewhere meanwhile: not saved here",
                 landing.task_id,
             )
-            return landing
+            return None
         for listener in self._listeners:
             listener()
         return saved
 
 
 LAND_BROKE = "The landing failed without saying why: Retry, and ask for help when it fails again."
+DISCARD_BROKE = "The discard failed without saying why: Discard again, and ask for help when it fails again."
+PULL_NOT_CLOSED = "Its pull request may still be open on the forge: close it there."
+SAVED_ELSEWHERE = "Its landing was saved elsewhere meanwhile: look again."
+ARCHIVED_WAITING = "It was archived while it waited for the checks of its pull request: nothing landed."
 
 
 class _Wait:
@@ -1123,11 +1180,14 @@ class _Wait:
                 return False
             service._at_work.discard(task_id)
             if self.landing.waiting != text:
-                self.landing = await service._save(
+                saved = await service._save(
                     dataclasses.replace(
                         self.landing, pull_request=url, pull_number=number, waiting=text
                     )
                 )
+                if saved is None:
+                    return False  # saved elsewhere meanwhile: this landing is no longer the task's
+                self.landing = saved
             return True
 
     async def resume(self) -> bool:
@@ -1143,11 +1203,12 @@ class _Wait:
                 # Turned off while it waited: its work stays.
                 await service._end(self.landing, LandingStatus.NOT_LANDED)
                 return False
-            if (
-                task.archived
-                or not task.workflow.lands_in(task.stage)
-                or service._leaving.get(task_id)
-            ):
+            if task.archived:
+                await service._end(
+                    self.landing, LandingStatus.FAILED, error=ARCHIVED_WAITING
+                )
+                return False
+            if not task.workflow.lands_in(task.stage) or service._leaving.get(task_id):
                 await service._left(self.landing, _here(task.workflow))
                 return False
             service._at_work.add(task_id)

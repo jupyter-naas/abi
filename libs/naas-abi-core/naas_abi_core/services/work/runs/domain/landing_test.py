@@ -18,7 +18,9 @@ from naas_abi_core.services.work.runs.adapters.secondary.in_memory_run_repositor
 from naas_abi_core.services.work.runs.adapters.secondary.workflow_view import seeded
 from naas_abi_core.services.work.runs.domain.builds import has_landed
 from naas_abi_core.services.work.runs.domain.landing import (
+    DISCARD_BROKE,
     LAND_BROKE,
+    SAVED_ELSEWHERE,
     LandingService,
     family_work,
     nothing_landed,
@@ -27,6 +29,7 @@ from naas_abi_core.services.work.runs.domain.models import (
     DiscardResult,
     DiscardSpec,
     GitRefused,
+    LandingChanged,
     LandingFailed,
     LandingStatus,
     LandResult,
@@ -1383,8 +1386,9 @@ async def test_discard_is_refused_with_the_reason(stage, lands, landing, reason)
             SandboxUnreachable("no answer"),
             "The task's sandbox did not answer: Discard again once it does.",
         ),
+        (RuntimeError("the adapter broke"), DISCARD_BROKE),
     ],
-    ids=["git-failed", "no-answer"],
+    ids=["git-failed", "no-answer", "adapter-broke"],
 )
 async def test_a_discard_that_fails_keeps_the_work_with_the_reason(fail, error):
     w = await setup(lands=False, lander=Lander(fail=fail))
@@ -2306,3 +2310,97 @@ async def test_a_landing_saved_elsewhere_meanwhile_is_not_overwritten(caplog):
 
     assert await w.landings.get(12) == elsewhere
     assert "saved elsewhere meanwhile" in caplog.text
+
+
+def lose_next_save(landings) -> None:
+    """Another process saves the task's landing just before the next save here: that one is refused (CAS)."""
+    save = landings.save
+
+    async def lost(landing):
+        landings.save = save
+        raise LandingChanged(f"the landing of #{landing.task_id} changed")
+
+    landings.save = lost
+
+
+async def test_a_retry_whose_start_is_saved_elsewhere_meanwhile_is_refused_and_lands_nothing():
+    w = await setup(lander=Lander(fail="rejected"))
+    await entered_done(w)
+    w.lander.fail = None
+    lose_next_save(w.landings)
+
+    with pytest.raises(RunRefused, match=f"^{SAVED_ELSEWHERE}$"):
+        await w.service.land(12)
+    await w.service.settled()
+
+    assert len(w.lander.lands) == 1 and w.heard.starts == [12]
+    assert (await w.landings.get(12)).status is LandingStatus.FAILED
+
+
+async def test_a_discard_whose_start_is_saved_elsewhere_meanwhile_is_refused_and_deletes_nothing():
+    w = await setup(lands=False)
+    await entered_done(w)
+    lose_next_save(w.landings)
+
+    with pytest.raises(RunRefused, match=f"^{SAVED_ELSEWHERE}$"):
+        await w.service.discard(12)
+    await w.service.settled()
+
+    assert w.lander.discards == []
+
+
+async def test_a_failure_whose_end_is_saved_elsewhere_meanwhile_is_not_heard():
+    """No landing agent starts for a failure the store doesn't hold."""
+    w = await setup(lander=Lander(fail="rejected"))
+    w.lander.gate = asyncio.Event()
+    w.service.task_moved(12, "done", "security")
+    while not w.lander.lands:
+        await asyncio.sleep(0.001)
+    elsewhere = await put(
+        w, dataclasses.replace(await w.landings.get(12), error="saved elsewhere")
+    )
+
+    w.lander.gate.set()
+    await w.service.settled()
+
+    assert await w.landings.get(12) == elsewhere
+    assert w.heard.failures == []
+
+
+async def test_a_landing_whose_end_is_saved_elsewhere_meanwhile_tells_nobody_it_landed():
+    w = await setup()
+    w.lander.gate = asyncio.Event()
+    w.service.task_moved(12, "done", "security")
+    while not w.lander.lands:
+        await asyncio.sleep(0.001)
+    await put(w, dataclasses.replace(await w.landings.get(12), error="saved elsewhere"))
+
+    w.lander.gate.set()
+    await w.service.settled()
+
+    assert (w.heard.landed, w.tasks.landed, w.tasks.written) == ([], [], [])
+
+
+async def test_the_store_failing_while_the_landing_waits_for_the_agent_sessions_fails_it_for_a_retry():
+    """Not left landing until a restart: a Retry lands it."""
+    w = await setup()
+    of_task, reads = w.runs.of_task, []
+
+    async def failing(task_id):
+        reads.append(task_id)
+        if (
+            len(reads) > 1
+        ):  # the landing's own read is the first: the store fails after it saved the landing
+            raise RuntimeError("the store broke")
+        return await of_task(task_id)
+
+    w.runs.of_task = failing
+
+    failed = await entered_done(w)
+
+    assert (failed.status, failed.error) == (LandingStatus.FAILED, LAND_BROKE)
+    assert w.heard.failures == [failed] and w.lander.lands == []
+    w.runs.of_task = of_task
+    await w.service.land(12)
+    await w.service.settled()
+    assert (await w.landings.get(12)).status is LandingStatus.LANDED
