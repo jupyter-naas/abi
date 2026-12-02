@@ -66,11 +66,19 @@ notify(recipients, category, key, title, body, link,
        container=None, closable_by_recipient=False) -> list[str]   # ids kept
 ```
 
-- `recipients`: user principal ids (at most 500). One item per recipient,
-  producer and key.
+- `recipients`: the ids of users (at most 500). One item per recipient,
+  producer and key. A recipient id is the id that `call_subject()` gives for
+  that user's own calls: the IAM principal id (`usr_…`) of a linked user, or
+  the Nexus user id of a user of the old Nexus login who is not linked yet.
+  Get it from `call_subject()` in the user's call, or from
+  `IAMService.user_name(record)`. A raw `usr_…` id for a user who is not
+  linked puts the item in an inbox that nobody reads.
 - `key`: the producer's stable key for this notification, at most 200
   characters, one line. Use one key per wait (for example
   `agent_session:<session>:permission:<request>`). A new wait uses a new key.
+  **Never use a key again**: the retention job removes a closed wait 90 days
+  after its last change, and after that a `notify` with the same key makes a
+  new open wait.
   **Keys are each producer's own**: the producer is the calling principal
   (the service account's name, `engine` for core services), and it is part of
   the item id. Another producer's `approval:42` is another item, which this
@@ -87,7 +95,8 @@ notify(recipients, category, key, title, body, link,
 
 **Safe to do again.** When the item with that key is open, `notify` updates
 its text and sends nothing again (no push, no new email). When it is closed,
-`notify` changes nothing. When the feature is off, `notify` returns `[]`.
+`notify` changes nothing (until retention removes the closed item, see
+`key`). When the feature is off, `notify` returns `[]`.
 
 ### `close`
 
@@ -118,9 +127,10 @@ dependency `"notification"`), as itself.
 ### Push text and links
 
 Push text is short and has no secret: the lock screen shows it. Each push has
-the title, the body, the link, the item id and a tag (the key). A push is at
-most 3993 bytes of JSON: a longer one drops its body and uses the item id as
-its tag, then drops its link (the page opens the inbox); if it is still too
+the title, the body, the link, the item id and a tag. The tag is the item id,
+not the key: keys are unique per producer only, and a notification on the
+device replaces the one with the same tag. A push is at most 3993 bytes of
+JSON: a longer one drops its body, then drops its link (the page opens the inbox); if it is still too
 long, no push goes. A message that cannot be encrypted is a failure and never
 removes a device; only invalid subscription keys, a 404 or a 410 do. There is no
 silent push (iOS needs a visible notification for each push): a wait closed
@@ -152,6 +162,10 @@ send requests to another host. At most 20 devices per user.
 
 ## Delivery
 
+- **Gate.** When the platform stops offering the feature, nothing goes: a
+  push scheduled before is dropped, and the email job sends nothing. The job
+  keeps `email_due_at` as it is: if the platform offers the feature again, an
+  item still unread (and open, for a wait) gets its email at the next run.
 - **Push** goes outside the producer's call (a small thread pool in the owner
   process): a slow push service never slows `notify`. A pending push is lost
   if the process stops; the email is the fallback. Each push is encrypted
@@ -209,6 +223,11 @@ engine.configure_notifications(gate=..., base_url=settings.frontend_url)
 (`Engine.configure_notifications`, also on the unlocked `EngineProxy`). It
 configures the engine's own service (the owner), makes the VAPID key if
 needed, and returns False on a client engine, which has none.
+
+Only a Nexus that runs on the engine that owns the service sets the gate and
+the base URL. On another topology (Nexus on a client engine, or no Nexus) the
+gate of the owner stays closed: `notify` keeps nothing, and no push or email
+goes.
 
 `services.notification` is loaded on demand: always in NATS mode, else when a
 module declares `NotificationService`. It pulls in the document, email, bus and

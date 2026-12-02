@@ -208,6 +208,14 @@ class PushDevice:
     failures: int = 0
     version: int = 0
 
+    def works_with(self, public_key: str) -> bool:
+        """Whether this subscription gets pushes signed with ``public_key``: it
+        was made with that key. A subscription with no known key is stale too:
+        the service never sends to it, and the device list says so."""
+        return bool(self.application_server_key) and (
+            self.application_server_key == public_key
+        )
+
 
 @dataclass(frozen=True)
 class Counts:

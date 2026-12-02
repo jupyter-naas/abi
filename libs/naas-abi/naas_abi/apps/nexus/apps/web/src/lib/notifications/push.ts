@@ -16,6 +16,7 @@ import {
   type Fetcher,
   type PushDevice,
 } from './api';
+import { rememberPushEndpoint } from './push-endpoint';
 
 export type DeviceState = 'unsupported' | 'ios-needs-home-screen' | 'blocked' | 'off' | 'on';
 
@@ -129,7 +130,9 @@ export async function currentSubscription(): Promise<PushSubscription | null> {
   if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return null;
   try {
     const registration = await navigator.serviceWorker.getRegistration('/');
-    return (await registration?.pushManager?.getSubscription()) ?? null;
+    const subscription = (await registration?.pushManager?.getSubscription()) ?? null;
+    rememberPushEndpoint(subscription?.endpoint ?? null);
+    return subscription;
   } catch {
     return null;
   }
@@ -172,7 +175,7 @@ export async function turnOnPush(fetcher: Fetcher = authFetch): Promise<PushDevi
   if (!json.endpoint || !json.keys?.p256dh || !json.keys?.auth) {
     throw new PushError('The browser gave an incomplete subscription.');
   }
-  return registerDevice(
+  const device = await registerDevice(
     {
       endpoint: json.endpoint,
       keys: { p256dh: json.keys.p256dh, auth: json.keys.auth },
@@ -180,6 +183,8 @@ export async function turnOnPush(fetcher: Fetcher = authFetch): Promise<PushDevi
     },
     fetcher,
   );
+  rememberPushEndpoint(json.endpoint);
+  return device;
 }
 
 /** Remove one of the caller's devices; one already gone is fine. */
@@ -210,20 +215,10 @@ async function reusable(
   return false;
 }
 
-/**
- * At sign-out: the server forgets this browser's device of the person signing out, then
- * the browser drops the subscription, so their pushes stop showing on this machine.
- * Best effort: the subscription is dropped even when the server cannot be reached.
- */
-export async function releasePush(fetcher: Fetcher = authFetch): Promise<void> {
-  const subscription = await currentSubscription();
-  if (!subscription) return;
-  try {
-    const mine = (await fetchDevices(subscription.endpoint, fetcher)).find((device) => device.current);
-    if (mine) await forgetDevice(mine.id, fetcher);
-  } catch {
-    // The session may be gone already: the push service's 404/410 removes the device later.
-  }
+/** The browser drops its subscription; never rejects. Once dropped, the push service
+ *  answers 404/410 for the endpoint, and the server removes a device it still has. */
+async function dropSubscription(subscription: PushSubscription): Promise<void> {
+  rememberPushEndpoint(null);
   try {
     await subscription.unsubscribe();
   } catch {
@@ -231,12 +226,30 @@ export async function releasePush(fetcher: Fetcher = authFetch): Promise<void> {
   }
 }
 
-/** Turn push off for this device: the server forgets it, then the browser drops it. */
+/**
+ * At sign-out, after the logout request has gone: the browser drops the subscription, so
+ * the pushes of the person signing out stop showing on this machine. The server forgot
+ * the device in the logout request itself (`rememberedPushEndpoint`), so this step sends
+ * nothing to the server: the session is ending.
+ */
+export async function releasePush(): Promise<void> {
+  const subscription = await currentSubscription();
+  if (subscription) await dropSubscription(subscription);
+}
+
+/**
+ * Turn push off for this device: the server forgets it, then the browser drops it. The
+ * browser drops it also when the server step fails (the feature was just turned off, the
+ * server is down, no network): push must stop on this device all the same.
+ */
 export async function turnOffPush(fetcher: Fetcher = authFetch): Promise<void> {
   const subscription = await currentSubscription();
   if (!subscription) return;
-  const devices = await fetchDevices(subscription.endpoint, fetcher);
-  const mine = devices.find((device) => device.current);
-  if (mine) await forgetDevice(mine.id, fetcher);
-  await subscription.unsubscribe();
+  try {
+    const mine = (await fetchDevices(subscription.endpoint, fetcher)).find((device) => device.current);
+    if (mine) await forgetDevice(mine.id, fetcher);
+  } catch {
+    // The push service's 404/410 removes the device at its next push.
+  }
+  await dropSubscription(subscription);
 }

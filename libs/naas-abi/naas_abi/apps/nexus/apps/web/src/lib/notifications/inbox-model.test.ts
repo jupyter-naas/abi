@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import type { NotificationItem } from './api';
 import {
   applyClosed,
+  applyClosedIds,
   applyPage,
   applyRead,
   bellView,
@@ -60,6 +61,18 @@ describe('the inbox model', () => {
     inbox = applyPage(inbox, 'recent', { items: [item('e', 10), item('c', 8)], cursor: 'p2b' });
     expect(ids(inbox.recent.items)).toEqual(['e', 'c', 'b', 'a']);
     expect(inbox.recent.cursor).toBe('p3');
+  });
+
+  it('removes a wait closed elsewhere, also one that Load more brought', () => {
+    let inbox = applyPage(emptyInbox(), 'needs_you', { items: [item('a', 1), item('b', 2)], cursor: 'p2' });
+    inbox = applyPage(inbox, 'needs_you', { items: [item('c', 3), item('d', 4)], cursor: null }, { more: true });
+    // `d` is closed on the server: the first page read again does not cover it.
+    inbox = applyPage(inbox, 'needs_you', { items: [item('a', 1), item('b', 2)], cursor: 'p2' });
+    expect(ids(inbox.needs_you.items)).toEqual(['a', 'b', 'c', 'd']);
+    inbox = applyClosedIds(inbox, ['d']);
+    expect(ids(inbox.needs_you.items)).toEqual(['a', 'b', 'c']);
+    expect(applyClosedIds(inbox, [])).toBe(inbox);
+    expect(applyClosedIds(inbox, ['unknown'])).toBe(inbox);
   });
 
   it('replaces the list when the first page holds everything', () => {

@@ -300,8 +300,10 @@ def test_a_failed_push_counts_on_the_device():
         vapid_store=MemoryVapidKeyStore(),
         push_runner=lambda work: work(),
     )
+    with use_call_context(CallContext(principal=user("bob"))):
+        public = service.vapid_public_key()
     with push_service(500, 500, 500) as endpoint:
-        store.put_device(device(endpoint))
+        store.put_device(device(endpoint, application_server_key=public))
         service.notify(["bob"], NEEDS_YOU, "k", "Title", "Body", "/x")
     [kept] = store.list_devices("bob")
     assert kept.failures == 1 and kept.last_success_at is None

@@ -478,7 +478,9 @@ class NotificationService(ServiceBase, INotificationDomain):
         claimed first with a compare-and-set write of ``emailed_at``, so two
         runs never send one email twice. Runs as the engine (a job)."""
         now = now or self._clock()
-        if self._email is None:
+        if self._email is None or not self.enabled():
+            # Off: nothing goes, and ``email_due_at`` stays. When the platform
+            # offers the feature again, an item still unread gets its email.
             return 0
         sent = 0
         preferences: dict[str, Preferences] = {}
@@ -779,18 +781,20 @@ class NotificationService(ServiceBase, INotificationDomain):
 
     def _push_message(self, item: Notification) -> PushMessage | None:
         """The push of ``item``, at most ``MAX_PLAINTEXT`` bytes: a long one
-        loses its body and its key, then its link (the page opens the inbox).
+        loses its body, then its link (the page opens the inbox).
         None if it is still too long."""
         payload: dict[str, object] = {
             "title": _clip(item.title, PUSH_TITLE),
             "body": _clip(item.body, PUSH_BODY),
             "link": item.link,
             "id": item.id,
-            "tag": item.key,
+            # The item id, not the key: keys are unique per producer only, and
+            # a tag replaces the device's notification with the same tag.
+            "tag": item.id,
             "category": item.category,
         }
         data = json.dumps(payload, ensure_ascii=False).encode()
-        for shorter in ({"body": "", "tag": item.id}, {"link": ""}):
+        for shorter in ({"body": ""}, {"link": ""}):
             if len(data) <= MAX_PLAINTEXT:
                 break
             payload.update(shorter)
@@ -830,14 +834,17 @@ class NotificationService(ServiceBase, INotificationDomain):
 
     def _deliver(self, recipient: str, message: PushMessage) -> None:
         """Push ``message`` to each device of ``recipient`` (outside the
-        producer's call). Never raises."""
+        producer's call). Nothing goes when the platform stopped offering the
+        feature since the push was scheduled. Never raises."""
         try:
+            if not self.enabled():
+                return
             vapid = self._vapid()
             sender = self._sender()
             subject = self._push_subject()
             for device in self._store.list_devices(recipient):
-                if device.application_server_key not in ("", vapid.public_key):
-                    continue  # subscribed with an old key: cannot work
+                if not device.works_with(vapid.public_key):
+                    continue  # subscribed with an old or unknown key: cannot work
                 result = sender.send(device, message, vapid, subject)
                 if result.outcome == "gone":
                     self._store.remove_device(recipient, device.id)

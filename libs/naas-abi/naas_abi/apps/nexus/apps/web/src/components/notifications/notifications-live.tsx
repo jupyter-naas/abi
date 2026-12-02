@@ -57,7 +57,7 @@ export function NotificationsLive() {
     const onNotification = (event: NotificationEvent) => {
       const store = useNotificationsStore.getState();
       if (event?.counts) store.setCounts(event.counts);
-      store.bump();
+      store.bump(event?.change === 'closed' ? event.id : null);
     };
     // Events may have been missed while disconnected.
     const onConnect = () => {

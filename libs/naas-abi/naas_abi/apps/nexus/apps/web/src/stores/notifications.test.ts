@@ -9,7 +9,7 @@ function json(body: unknown, status = 200): Response {
 }
 
 beforeEach(() => {
-  useNotificationsStore.setState({ status: 'unknown', counts: null, revision: 0 });
+  useNotificationsStore.setState({ status: 'unknown', counts: null, revision: 0, closedIds: [] });
 });
 
 describe('the notifications store', () => {
@@ -72,5 +72,19 @@ describe('the notifications store', () => {
     answer(json({ open_waits: 1, unread: 1 }));
     await pending;
     expect(useNotificationsStore.getState()).toMatchObject({ status: 'off', counts: null });
+  });
+});
+
+describe('waits closed by live events', () => {
+  it('keeps their ids for the inbox, each once, and forgets them at a reset', () => {
+    const store = useNotificationsStore.getState();
+    store.bump('w1');
+    store.bump(null);
+    store.bump('w2');
+    store.bump('w1');
+    expect(useNotificationsStore.getState().closedIds).toEqual(['w2', 'w1']);
+    expect(useNotificationsStore.getState().revision).toBe(4);
+    useNotificationsStore.getState().reset();
+    expect(useNotificationsStore.getState().closedIds).toEqual([]);
   });
 });
