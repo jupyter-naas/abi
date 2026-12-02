@@ -36,6 +36,7 @@ export const FEATURE_OFFICE_AGENTS: Partial<Record<FeatureKey, FeatureOfficeAgen
   agents: { name: 'Agent Catalog', className: 'AgentCatalogAgent' },
   skills: { name: 'Skills', className: 'SkillsAgent' },
   tasks: { name: 'Tasks', className: 'TasksAgent' },
+  orchestrations: { name: 'Orchestrations', className: 'OrchestrationsAgent' },
 };
 
 type OfficeAgentLike = { name?: string; class_name?: string | null };

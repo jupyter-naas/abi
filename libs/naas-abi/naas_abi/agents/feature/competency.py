@@ -471,6 +471,42 @@ COMPETENCY_QUESTIONS: dict[str, tuple[CompetencyQuestion, ...]] = {
             terms=("workspace", "organization"),
         ),
     ),
+    "Orchestrations": (
+        _q(
+            "What can I do with Orchestrations in Nexus?",
+            "capabilities",
+            terms=("job", "workflow", "run"),
+        ),
+        _q(
+            "How does Nexus Orchestrations decide what a workspace user reads of a run? Read the code and cite the files.",
+            "implementation",
+            SOURCE_TOOLS,
+            ("restricted", "can_read_runs", "access.py"),
+        ),
+        _q(
+            "Which Nexus orchestrations can I see in this workspace?",
+            "operate",
+            ("list_orchestrations",),
+            ("orchestration", "job", "workflow", "none"),
+        ),
+        _q(
+            "Which Nexus orchestrations failed in this workspace recently?",
+            "operate",
+            ("list_orchestration_failures", "list_orchestration_runs"),
+            ("fail", "no ", "none", "échou"),
+        ),
+        _q(
+            "Pourquoi un run Nexus Orchestrations peut-il s'afficher sans son erreur ni ses logs ?",
+            "other",
+            terms=(
+                "restricted",
+                "restreint",
+                "ReadJobRuns",
+                "every-run",
+                "tous les runs",
+            ),
+        ),
+    ),
 }
 
 
