@@ -121,7 +121,15 @@ def _over_nats(request, monkeypatch):
     """The service tests' ``build`` serves the service over NATS (a test of
     this module that needs no broker asks for none)."""
     if request.node.name.startswith(
-        ("test_construction", "test_each_refusal", "test_a_not_found", "test_close_")
+        (
+            "test_construction",
+            "test_each_refusal",
+            "test_a_not_found",
+            "test_close_takes",
+            "test_failures_of_separate",
+            "test_a_thread_that_cannot",
+            "test_a_failed_transfer",
+        )
     ):
         yield
         return
@@ -329,10 +337,10 @@ def test_a_frame_the_client_cannot_read_is_raised_not_retried(served, monkeypatc
     remote, session = _idle(served)
     opens = _count_opens(served, monkeypatch)
 
-    def unreadable(frame):
+    def unreadable(raw):
         raise ValueError("'brand_new' is not a valid EventKind")
 
-    monkeypatch.setattr(module, "decode_frame", unreadable)
+    monkeypatch.setattr(module, "pb_to_event", unreadable)
     with (
         remote.stream(session.id) as stream,
         pytest.raises(module.FollowUnreadableError),
@@ -411,3 +419,124 @@ def test_bad_answer_content_and_negative_limits_are_refused_or_bounded(served):
             )
     assert len(client.events(session.id, limit=-1)) == 1
     assert len(client.list(limit=-5).items) == 1
+
+
+# -- follow: round 2 ---------------------------------------------------------------------
+
+
+def _client_module():
+    import naas_abi_core.services.agent_session.adapters.secondary.AgentSessionSecondaryAdapterNATSClient as module
+
+    return module
+
+
+def test_failures_of_separate_outages_never_give_up():
+    """Failures at 0, 40 and 75 s with reconnect_seconds=60 (fake clock): each
+    transfer between them stayed up, so no outage lasted 60 s."""
+    module = _client_module()
+    now = [0.0]
+    outage = module._Outage(60, clock=lambda: now[0])
+    assert outage.transfer_ended(got=0, up_seconds=0.1, failed=True) == 0.05
+    for at, up in ((40.0, 39.9), (75.0, 35.0)):
+        now[0] = at
+        assert outage.transfer_ended(got=0, up_seconds=up, failed=True) == 0.05
+    # One outage: a short empty end is a failure of it too, then give up.
+    now[0] = 100.0
+    assert outage.transfer_ended(got=0, up_seconds=0.01, failed=False) == 0.1
+    now[0] = 135.0
+    with pytest.raises(module._GiveUp):
+        outage.failed()
+
+
+def test_close_from_another_thread_ends_a_blocked_iteration(served):
+    import threading
+
+    remote, session = _idle(served)
+    stream = remote.stream(session.id)
+    seen: list = []
+    done = threading.Event()
+
+    def iterate():
+        for event in stream:  # read() with no timeout
+            seen.append(event.seq)
+        done.set()
+
+    threading.Thread(target=iterate, daemon=True).start()
+    wait_for(lambda: len(seen) == len(events(served.service, session.id)))
+    time.sleep(0.3)  # blocked on an idle session
+    stream.close()
+    assert done.wait(5), "the iteration did not end"
+
+
+def test_next_seq_is_the_readers_not_the_buffers(served):
+    remote = served.remote()
+    session = remote.start(workspace_id="ws-1", profile_id="fake", prompt="text tool")
+    wait_state(served.service, session.id, "idle")
+    with remote.stream(session.id) as stream:
+        first = stream.read(timeout=5)
+        wait_for(lambda: stream._follower.items.qsize() > 2, what="a buffer")
+        assert first.seq == 1 and stream.next_seq == 2
+
+
+def test_the_events_before_an_unreadable_one_are_given_first(served, monkeypatch):
+    module = _client_module()
+    remote, session = _idle(served)
+    real = module.pb_to_event
+
+    def third_unreadable(raw):
+        if raw.seq == 3:
+            raise ValueError("'brand_new' is not a valid EventKind")
+        return real(raw)
+
+    monkeypatch.setattr(module, "pb_to_event", third_unreadable)
+    with remote.stream(session.id) as stream:
+        got = [stream.read(timeout=5).seq, stream.read(timeout=5).seq]
+        with pytest.raises(module.FollowUnreadableError):
+            stream.read(timeout=5)
+    assert got == [1, 2]
+
+
+class _Transfer:
+    def __init__(self, frames=()):
+        self.frames, self.exits = frames, []
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.exits.append(exc)
+        return False
+
+
+def test_a_thread_that_cannot_start_closes_the_first_transfer(monkeypatch):
+    import threading
+
+    module = _client_module()
+    transfer = _Transfer()
+    rpc = module._AgentSessionRPC("nats://127.0.0.1:1", TEST_TOKENS.source("api"))
+    monkeypatch.setattr(
+        rpc, "open_follow", lambda *a: (transfer, iter(()), time.monotonic())
+    )
+
+    def no_thread(self):
+        raise RuntimeError("can't start new thread")
+
+    monkeypatch.setattr(threading.Thread, "start", no_thread)
+    with pytest.raises(RuntimeError, match="new thread"):
+        module.FollowStream(rpc, "s-1", 0, 60)
+    assert transfer.exits == [(None, None, None)]
+
+
+def test_a_failed_transfer_is_closed_with_its_failure():
+    module = _client_module()
+    transfer = _Transfer()
+
+    def frames():
+        raise ConnectionError("dropped")
+        yield b""  # a generator
+
+    follower = module._Follower(None, "s-1", 0, 60)
+    got, failure = follower.read((transfer, frames(), time.monotonic()))
+    assert got == 0 and isinstance(failure, ConnectionError)
+    ((kind, value, _tb),) = transfer.exits
+    assert kind is ConnectionError and value is failure

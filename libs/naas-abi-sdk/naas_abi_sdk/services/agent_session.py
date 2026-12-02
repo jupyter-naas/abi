@@ -13,7 +13,7 @@ from __future__ import annotations
 import asyncio
 import builtins
 import time
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from typing import Any
 
 from google.protobuf.message import DecodeError
@@ -44,6 +44,8 @@ _TRANSIENT = frozenset(
 
 _FIRST_DELAY = 0.05
 _MAX_DELAY = 2.0
+# A transfer up this long, or one that gave an event, ends an outage.
+_HEALTHY_SECONDS = 5.0
 
 Content = str | list[dict[str, Any]]
 
@@ -201,18 +203,18 @@ class AgentSessionService:
         gap and no duplicate, until the session is closed or failed.
 
         A follow ends when its engine drains (a deploy): it is opened again at
-        once from the last ``seq`` received, on the next serving engine. A
-        follow that fails (no engine, a transfer error) is opened again after
-        a backoff (0.05 s, doubled, at most 2 s); its give-up timer is reset
-        only by an event, or by a follow that stayed up ``reconnect_seconds``.
-        After ``reconnect_seconds`` of failures: ``ProviderUnavailable``. A
-        refusal at the open (``NotFound``, ``PermissionDenied``), and a frame
-        or an event this client cannot read, or a gap (``FollowUnreadable``),
-        are raised at once.
+        once from the last ``seq`` received, on the next serving engine.
+        Failures make an outage: an open or a follow that fails, or a follow
+        that ends short with no event. Each is followed by a backoff (0.05 s,
+        doubled, at most 2 s); after ``reconnect_seconds`` of one outage,
+        ``ProviderUnavailable``. A follow that gives an event, or stays up 5 s,
+        ends the outage. A refusal at the open (``NotFound``,
+        ``PermissionDenied``), and a frame or an event this client cannot
+        read, or a gap (``FollowUnreadable``), are raised at once, after the
+        readable events before it.
         """
         last = max(0, after_seq)
-        failing_since: float | None = None
-        delay = _FIRST_DELAY
+        outage = _Outage(reconnect_seconds)
         while True:
             metadata = pb.Follow(session_id=session_id, after_seq=last)
             opened_at: float | None = None
@@ -228,9 +230,13 @@ class AgentSessionService:
                         )
                     opened_at = time.monotonic()
                     async for frame in frames:
-                        batch, events = _read_frame(frame, last)
-                        for seq, event in events:
-                            last = seq
+                        batch = _frame(frame)
+                        for raw in batch.events:
+                            if raw.seq <= last:
+                                continue  # received before a reopen
+                            # The events before an unreadable one are given first.
+                            event = _event(raw, last)
+                            last = raw.seq
                             got += 1
                             yield event
                         if batch.end:
@@ -245,44 +251,85 @@ class AgentSessionService:
                 ):
                     raise  # refused: NotFound, PermissionDenied...
                 failure = exc
-            now = time.monotonic()
-            if got or (opened_at is not None and now - opened_at >= reconnect_seconds):
-                failing_since, delay = None, _FIRST_DELAY
-            if failure is None:  # the engine drained: open it again
-                if not got:
-                    await asyncio.sleep(_FIRST_DELAY)
-                continue
-            failing_since = failing_since or now
-            if now - failing_since >= reconnect_seconds:
+            try:
+                if opened_at is None:
+                    wait = outage.failed()
+                else:
+                    wait = outage.transfer_ended(
+                        got=got,
+                        up_seconds=time.monotonic() - opened_at,
+                        failed=failure is not None,
+                    )
+            except _GiveUp:
                 raise ProviderUnavailable(
                     "UNAVAILABLE", "No engine serves agent sessions"
                 ) from failure
-            await asyncio.sleep(delay)
-            delay = min(delay * 2, _MAX_DELAY)
+            if wait:
+                await asyncio.sleep(wait)
 
 
-def _read_frame(
-    frame: bytes, last: int
-) -> tuple[pb.FollowFrame, builtins.list[tuple[int, AgentSessionEvent]]]:
-    """A frame's events after ``last``, in order; ``FollowUnreadable`` for a
-    frame or an event this client cannot read, or a gap."""
+class _GiveUp(Exception):
+    pass
+
+
+class _Outage:
+    """The failures of one outage of a follow: the backoff, and the give-up
+    timer. An outage ends when a transfer gives an event or stays up for
+    ``_HEALTHY_SECONDS``: a later failure starts a new one."""
+
+    def __init__(
+        self, give_up_seconds: float, clock: Callable[[], float] = time.monotonic
+    ) -> None:
+        self.give_up_seconds, self.clock = give_up_seconds, clock
+        self.since: float | None = None
+        self.delay = _FIRST_DELAY
+
+    def over(self) -> None:
+        self.since, self.delay = None, _FIRST_DELAY
+
+    def failed(self) -> float:
+        """The wait before the next try; ``_GiveUp`` after ``give_up_seconds``."""
+        now = self.clock()
+        if self.since is None:
+            self.since = now
+        if now - self.since >= self.give_up_seconds:
+            raise _GiveUp()
+        delay, self.delay = self.delay, min(self.delay * 2, _MAX_DELAY)
+        return delay
+
+    def transfer_ended(self, *, got: int, up_seconds: float, failed: bool) -> float:
+        """The wait before the follow opens again (0: at once). A transfer that
+        failed, or ended short with no event, is a failure of the outage."""
+        healthy = got > 0 or up_seconds >= _HEALTHY_SECONDS
+        if healthy:
+            self.over()
+        if failed or not healthy:
+            return self.failed()
+        return 0.0
+
+
+def _frame(frame: bytes) -> pb.FollowFrame:
     try:
-        batch = pb.FollowFrame.FromString(frame)
-        events = []
-        for event in batch.events:
-            if event.seq <= last:
-                continue  # received before a reopen
-            if event.seq != last + 1:
-                raise FollowUnreadable(
-                    "UNREADABLE_FOLLOW", f"The follow skipped to seq {event.seq}"
-                )
-            events.append((event.seq, decode(event)))
-            last = event.seq
-    except (DecodeError, ValueError) as exc:
+        return pb.FollowFrame.FromString(frame)
+    except DecodeError as exc:
         raise FollowUnreadable(
             "UNREADABLE_FOLLOW", f"An unreadable follow frame: {exc}"
         ) from exc
-    return batch, events
+
+
+def _event(raw: pb.AgentSessionEvent, last: int) -> AgentSessionEvent:
+    """The event after ``last``; ``FollowUnreadable`` for a gap or an event
+    this client cannot read."""
+    if raw.seq != last + 1:
+        raise FollowUnreadable(
+            "UNREADABLE_FOLLOW", f"The follow skipped to seq {raw.seq}"
+        )
+    try:
+        return decode(raw)
+    except ValueError as exc:
+        raise FollowUnreadable(
+            "UNREADABLE_FOLLOW", f"An unreadable event (seq {raw.seq}): {exc}"
+        ) from exc
 
 
 def _page(response: Any) -> AgentSessionPage:

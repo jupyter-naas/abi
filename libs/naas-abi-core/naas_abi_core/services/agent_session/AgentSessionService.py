@@ -118,12 +118,13 @@ class EventStream(SessionEventStream):
 
     def _fill(self) -> None:
         self._read_store = False
-        self._polled = time.monotonic()
         self._backlog.extend(
             self._store.read_events(
                 self._session_id, after_seq=self._next - 1, limit=self.PAGE
             )
         )
+        # After the read: a slow store never makes the next poll due at once.
+        self._polled = time.monotonic()
         if len(self._backlog) >= self.PAGE:
             self._read_store = True  # more after this page
 
@@ -157,17 +158,19 @@ class EventStream(SessionEventStream):
                         continue
                     self.close()
                     return None
+            # The caller's deadline first: a slow store never keeps a read past it.
+            now = time.monotonic()
+            if deadline is not None and now >= deadline:
+                return None
             # The store is read again once ``poll_seconds`` pass with no store
             # read and no live event, however short the caller's timeouts are.
-            quiet = time.monotonic() - self._polled
+            quiet = now - self._polled
             if quiet >= self._poll:
                 self._read_store = True  # the store is the truth
                 continue
             wait = self._poll - quiet
             if deadline is not None:
-                wait = min(wait, deadline - time.monotonic())
-                if wait <= 0:
-                    return None
+                wait = min(wait, deadline - now)
             try:
                 live = self._live.get(timeout=wait)
             except queue.Empty:

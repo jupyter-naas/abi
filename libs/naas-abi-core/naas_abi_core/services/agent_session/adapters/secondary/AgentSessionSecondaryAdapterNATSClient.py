@@ -18,14 +18,20 @@ without its last frame (the serving engine drained, a transfer expired, the
 connection dropped), it opens the follow again from the last ``seq`` it got,
 and drops what it got already: no gap and no duplicate.
 
-- A transfer that the engine ends (a drain) is opened again at once.
-- A transfer that fails is opened again after a backoff (0.05 s, doubled, at
-  most 2 s). The give-up timer starts at the first failure and is reset only
-  by an event, or by a transfer that stayed up for ``reconnect_seconds``.
-  After ``reconnect_seconds`` of failures: ``ServiceNotRunningError``.
+- A transfer that the engine ends (a drain) after an event, or after
+  ``HEALTHY_SECONDS`` (5), is opened again at once.
+- Failures make an outage (``_Outage``): an open that fails, a transfer that
+  fails, or one that ends short with no event. Each is followed by a backoff
+  (0.05 s, doubled, at most 2 s). After ``reconnect_seconds`` of one outage:
+  ``ServiceNotRunningError``. A transfer that gives an event, or stays up
+  ``HEALTHY_SECONDS``, ends the outage: a later failure starts a new one.
 - A refusal at an open, a frame or an event this client cannot read (an event
-  kind it does not know), or a gap in the ``seq``: raised to the reader at once.
-- Close the stream after use (a context manager). A stream that is dropped
+  kind it does not know), or a gap in the ``seq``: raised to the reader at
+  once, after the readable events before it.
+- ``next_seq`` is the seq after the last one ``read`` returned: a resume
+  point that loses no buffered event.
+- Close the stream after use (a context manager); ``close`` from another
+  thread makes a blocked ``read`` return None. A stream that is dropped
   without ``close`` stops its thread when it is garbage collected.
 """
 
@@ -51,7 +57,6 @@ from naas_abi_core.engine.nats_rpc import NatsRPCClient
 from naas_abi_core.services.agent_session.adapters.agent_session_codec import (
     answer_to_pb,
     content_to_pb,
-    decode_frame,
     pb_to_event,
     pb_to_session,
 )
@@ -83,6 +88,8 @@ from naas_abi_core.services.iam.IAMPorts import (
 FOLLOW_BUFFER = 1000
 FIRST_DELAY_SECONDS = 0.05
 MAX_DELAY_SECONDS = 2.0
+# A transfer up this long, or one that gave an event, ends an outage.
+HEALTHY_SECONDS = 5.0
 
 _END = object()
 
@@ -290,6 +297,46 @@ class AgentSessionSecondaryAdapterNATSClient(AgentSessions):
         )
 
 
+class _GiveUp(Exception):
+    """An outage lasted ``reconnect_seconds``."""
+
+
+class _Outage:
+    """The failures of one outage of a follow: the backoff, and the give-up
+    timer. An outage ends when a transfer gives an event or stays up for
+    ``HEALTHY_SECONDS``: a later failure starts a new one."""
+
+    def __init__(
+        self, give_up_seconds: float, clock: Callable[[], float] = time.monotonic
+    ) -> None:
+        self.give_up_seconds, self.clock = give_up_seconds, clock
+        self.since: float | None = None
+        self.delay = FIRST_DELAY_SECONDS
+
+    def over(self) -> None:
+        self.since, self.delay = None, FIRST_DELAY_SECONDS
+
+    def failed(self) -> float:
+        """The wait before the next try; ``_GiveUp`` after ``give_up_seconds``."""
+        now = self.clock()
+        if self.since is None:
+            self.since = now
+        if now - self.since >= self.give_up_seconds:
+            raise _GiveUp()
+        delay, self.delay = self.delay, min(self.delay * 2, MAX_DELAY_SECONDS)
+        return delay
+
+    def transfer_ended(self, *, got: int, up_seconds: float, failed: bool) -> float:
+        """The wait before the follow opens again (0: at once). A transfer that
+        failed, or ended short with no event, is a failure of the outage."""
+        healthy = got > 0 or up_seconds >= HEALTHY_SECONDS
+        if healthy:
+            self.over()
+        if failed or not healthy:
+            return self.failed()
+        return 0.0
+
+
 class _Follower:
     """The reading thread of a ``FollowStream``. It holds no reference to its
     stream, so a stream dropped without ``close`` can be collected (its
@@ -303,12 +350,10 @@ class _Follower:
         reconnect_seconds: float,
     ) -> None:
         self.rpc, self.session_id = rpc, session_id
-        self.reconnect_seconds = reconnect_seconds
-        self.last = after_seq  # the newest seq received
+        self.last = after_seq  # the newest seq put in the buffer
         self.items: queue.Queue[Any] = queue.Queue(maxsize=FOLLOW_BUFFER)
         self.left = threading.Event()
-        self.failing_since: float | None = None
-        self.delay = FIRST_DELAY_SECONDS
+        self.outage = _Outage(reconnect_seconds)
 
     def open(self) -> Opened:
         return self.rpc.open_follow(self.session_id, self.last, self.left.is_set)
@@ -330,73 +375,87 @@ class _Follower:
                 if failure is None and got is None:
                     self.put(_END)  # the session's end
                     return
-                now = time.monotonic()
-                if got or now - opened[2] >= self.reconnect_seconds:
-                    self.failing_since, self.delay = None, FIRST_DELAY_SECONDS
-                if failure is not None:
-                    self.failed(failure, now)
-                elif not got:
-                    self.left.wait(FIRST_DELAY_SECONDS)  # ended with nothing
+                wait = self.outage.transfer_ended(
+                    got=got or 0,
+                    up_seconds=time.monotonic() - opened[2],
+                    failed=failure is not None,
+                )
+                if wait and self.left.wait(wait):
+                    raise _Left()
                 opened = self.reopen()
         except _Left:
             return
+        except _GiveUp as exc:
+            self.give(ServiceNotRunningError("No engine serves agent sessions"), exc)
         except BaseException as exc:  # noqa: BLE001 - the reader raises it
-            try:
-                self.put(exc)
-            except _Left:
-                return
+            self.give(exc)
+
+    def give(self, exc: BaseException, cause: BaseException | None = None) -> None:
+        """Hand ``exc`` to the reader (unless it left)."""
+        if cause is not None:
+            exc.__cause__ = cause
+        try:
+            self.put(exc)
+        except _Left:
+            return
 
     def read(self, opened: Opened) -> tuple[int | None, BaseException | None]:
         """Put the transfer's new events. ``(None, None)`` at the session's
         end; ``(n, None)`` when the transfer ended first (a drain) after ``n``
-        events; ``(n, error)`` when it failed."""
+        events; ``(n, error)`` when it failed. An event that cannot be read is
+        raised after the events before it."""
         stream, frames, _ = opened
         got = 0
+        error: BaseException | None = None
         try:
             for frame in frames:
                 try:
-                    events, end = decode_frame(frame)
-                except (ValueError, DecodeError) as exc:
+                    message = pb.FollowFrame.FromString(frame)
+                except DecodeError as exc:
                     raise FollowUnreadableError(
                         f"An unreadable follow frame: {exc}"
                     ) from exc
-                for event in events:
-                    if event.seq <= self.last:
+                for raw in message.events:
+                    if raw.seq <= self.last:
                         continue  # got already, before a reopen
-                    if event.seq != self.last + 1:
+                    if raw.seq != self.last + 1:
                         raise FollowUnreadableError(
-                            f"The follow skipped to seq {event.seq}"
+                            f"The follow skipped to seq {raw.seq}"
                         )
+                    try:
+                        event = pb_to_event(raw)
+                    except ValueError as exc:
+                        raise FollowUnreadableError(
+                            f"An unreadable event (seq {raw.seq}): {exc}"
+                        ) from exc
                     self.put(event)
                     self.last = event.seq
                     got += 1
-                if end:
+                if message.end:
                     return None, None
             if self.left.is_set():
                 raise _Left()
             return got, None
-        except (FollowUnreadableError, _Left):
+        except _Left:
+            raise
+        except FollowUnreadableError as exc:
+            error = exc
             raise
         except Exception as exc:  # noqa: BLE001 - open it again from the last seq
+            error = exc
             logger.debug(
                 f"agent_session follow of {self.session_id} failed "
                 f"({type(exc).__name__}); opening it again"
             )
             return got, exc
         finally:
-            try:
-                stream.__exit__(None, None, None)
+            try:  # the failure, if any, ends the transfer's span
+                if error is None:
+                    stream.__exit__(None, None, None)
+                else:
+                    stream.__exit__(type(error), error, error.__traceback__)
             except Exception as exc:  # noqa: BLE001 - idle expiry releases it
                 logger.debug(f"Closing a follow failed: {type(exc).__name__}")
-
-    def failed(self, failure: BaseException, now: float) -> None:
-        """Count a failure; give up after ``reconnect_seconds``, else back off."""
-        self.failing_since = self.failing_since or now
-        if now - self.failing_since >= self.reconnect_seconds:
-            raise ServiceNotRunningError("No engine serves agent sessions") from failure
-        if self.left.wait(self.delay):
-            raise _Left()
-        self.delay = min(self.delay * 2, MAX_DELAY_SECONDS)
 
     def reopen(self) -> Opened:
         """Open the follow again after the last seq."""
@@ -408,7 +467,12 @@ class _Follower:
             except Exception as exc:
                 if _final(exc):
                     raise
-                self.failed(exc, time.monotonic())
+                try:
+                    wait = self.outage.failed()
+                except _GiveUp as give_up:
+                    raise give_up from exc
+                if self.left.wait(wait):
+                    raise _Left() from None
 
 
 class FollowStream(SessionEventStream):
@@ -424,20 +488,27 @@ class FollowStream(SessionEventStream):
         follower = _Follower(rpc, session_id, after_seq, reconnect_seconds)
         opened = follower.open()  # in the call: its refusal is the caller's
         self._follower = follower
+        self._read_last = after_seq  # the newest seq ``read`` returned
         self.ended = False
         # The thread runs as the caller (its user, container and trace).
         context = contextvars.copy_context()
-        threading.Thread(
-            target=context.run,
-            args=(follower.run, opened),
-            name="agent-session-follow",
-            daemon=True,
-        ).start()
+        try:
+            threading.Thread(
+                target=context.run,
+                args=(follower.run, opened),
+                name="agent-session-follow",
+                daemon=True,
+            ).start()
+        except BaseException:
+            follower.left.set()
+            opened[0].__exit__(None, None, None)  # frees the caller's slot now
+            raise
         weakref.finalize(self, follower.left.set)
 
     @property
     def next_seq(self) -> int:
-        return self._follower.last + 1
+        """The next seq ``read`` returns: a resume point that loses nothing."""
+        return self._read_last + 1
 
     def read(self, timeout: float | None = None) -> SessionEvent | None:
         if self.ended:
@@ -446,14 +517,22 @@ class FollowStream(SessionEventStream):
             item = self._follower.items.get(timeout=timeout)
         except queue.Empty:
             return None
-        if item is _END:
+        if item is _END or self.ended:
             self.close()
             return None
         if isinstance(item, BaseException):
             self.close()
             raise item
+        self._read_last = item.seq
         return item
 
     def close(self) -> None:
+        """End the stream. A ``read`` blocked in another thread returns None."""
+        if self.ended:
+            return
         self.ended = True
         self._follower.left.set()
+        try:
+            self._follower.items.put_nowait(_END)  # wakes a blocked reader
+        except queue.Full:
+            pass  # the buffer has items: no reader waits

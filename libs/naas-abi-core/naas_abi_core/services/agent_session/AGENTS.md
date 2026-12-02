@@ -106,7 +106,9 @@ state moves), sends them, and ends. `read(timeout)` returns None on a timeout
 (for keep-alives). Short timeouts cost no store read: the store is read again
 once `stream_poll_seconds` pass with no store read and no live event, however
 the reads are timed (a quiet time longer than that, then live events, still
-gives them).
+gives them). The quiet time counts from the end of the last store read, and
+the caller's deadline is checked first: a store read slower than
+`stream_poll_seconds` never keeps `read(timeout)` past its deadline.
 
 ## Events
 
@@ -387,7 +389,9 @@ the client:
   hands its frames to the NATS loop with `call_soon_threadsafe`, into an
   `asyncio.Queue` (at most 2 frames wait unread): an idle follow holds no
   worker of the loop's default pool, so open follows never delay the other
-  services' `to_thread` calls. An engine has at most 256 open follows
+  services' `to_thread` calls. A producer also stops on a drain or a stop of
+  the primary, even when the loop never closes its generator. An engine has
+  at most 256 open follows
   (`FOLLOW_MAX_SESSIONS`), so at most 256 such threads, and one caller (an
   actor acting for one user) at most 32 (`FOLLOW_MAX_CALLER_SESSIONS`).
 - **Why:** the bus topic `agent_session` carries every user's sessions and is
@@ -400,21 +404,31 @@ the client:
   drops a `seq` it has: no gap and no duplicate. The core client's `stream()`
   (`FollowStream`) does it on its own thread; the SDK's `follow()` in its
   iterator.
-- **Failures.** A follow that fails (no engine, a transfer that expired, a
-  dropped connection, an error of the producer) is opened again after a
-  backoff: 0.05 s, doubled, at most 2 s. The give-up timer starts at the
-  first failure and is reset only by an event, or by a follow that stayed up
-  for `reconnect_seconds` (60); after `reconnect_seconds` of failures the
-  reader gets `UNAVAILABLE` (`ServiceNotRunningError`, SDK
-  `ProviderUnavailable`). A refusal at the open, a frame or an event the
-  client cannot read (an event kind it does not know) and a gap in the `seq`
-  are raised to the reader at once and never retried (core
-  `FollowUnreadableError`, SDK `FollowUnreadable`).
+- **Failures and outages.** Failures make an outage: an open that fails (no
+  engine), a transfer that fails (it expired, the connection dropped, the
+  producer failed), and a transfer that ends short (under 5 s) with no event.
+  Each is followed by a backoff: 0.05 s, doubled, at most 2 s. A transfer
+  that gives an event, or stays up 5 s (`HEALTHY_SECONDS`), ends the outage,
+  so failures hours apart never add up. After `reconnect_seconds` (60) of one
+  outage the reader gets `UNAVAILABLE` (`ServiceNotRunningError`, SDK
+  `ProviderUnavailable`). A drain after an event, or after 5 s, opens the
+  follow again at once.
+- **Unreadable.** A refusal at the open, a frame or an event the client cannot
+  read, and a gap in the `seq` are raised to the reader at once, after the
+  readable events before them, and never retried (core
+  `FollowUnreadableError`, SDK `FollowUnreadable`). An event kind that a
+  client does not know is unreadable, and a follow opened again from the same
+  `seq` meets it again. So **clients and the serving engine must use the same
+  event kinds: update the clients (remote modules, client engines) first, or
+  with the engine**, before an engine writes a new kind.
 - **Backpressure.** The core client's `FollowStream` holds at most 1000 events
   for its reader (`FOLLOW_BUFFER`); past it, its thread stops reading frames,
   so the server's producer waits too (a transfer that is not read expires
-  after 60 s, and the follow is opened again when the reader reads). Close the
-  stream after use (a context manager): it frees its server slot. A stream
+  after 60 s, and the follow is opened again when the reader reads). Its
+  `next_seq` is the seq after the last one `read` returned, never one in the
+  buffer: a resume point that loses nothing. Close the stream after use (a
+  context manager): it frees its server slot. `close` from another thread
+  makes a blocked `read` (and a `for` loop over the stream) return. A stream
   dropped without `close` stops its thread when it is garbage collected.
 - `ReadEvents` grants the follow's transfer subjects
   (`abi.svc.agent_session.v1.transfer.open`, `*.start`, `*.read`, `*.close`).
@@ -494,7 +508,7 @@ uv run pytest libs/naas-abi-sdk/tests/test_agent_session.py
 - `AgentSessionService_test.py`: each event kind, permission and question
   answers, cancel with an open permission (answered `cancelled`), close, a
   stream read with timeouts after a quiet time longer than
-  `stream_poll_seconds`,
+  `stream_poll_seconds`, a stream read with a timeout on a slow store,
   resume with `session/load` (no duplicate events), `RESUME_UNSUPPORTED`,
   `TURN_RUNNING`, `CAPACITY`, an agent that never asks, a turn with no event
   for more than 600 s (fake clock), the stream with lost live messages,
@@ -518,9 +532,10 @@ uv run pytest libs/naas-abi-sdk/tests/test_agent_session.py
   (`tests/nats_support.RemoteService`); a follow from a `seq` in the middle of
   a turn; a follow across an engine drain, with no gap and no duplicate; the
   workspace of a start; a follow that fails after its open (backoff, then
-  give up), an unreadable frame (raised once), a slow reader (a bounded
-  buffer), a stream dropped without `close`, 40 idle follows and the loop's
-  pool; bad answer content and negative limits. Needs `nats-server` on `PATH`
+  give up), an unreadable frame (raised once, after the events before it), a
+  slow reader (a bounded buffer, `next_seq`), a stream dropped without
+  `close`, `close` from another thread, outages with a fake clock, 40 idle
+  follows and the loop's pool; bad answer content and negative limits. Needs `nats-server` on `PATH`
   (no Docker).
 - `agent_session_sdk_test.py`: a module starts a session through the SDK,
   prompts, answers a permission and follows the events, from a `seq` too.

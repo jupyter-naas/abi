@@ -155,3 +155,62 @@ def test_a_frame_the_client_cannot_read_is_raised_not_retried(frame):
     with pytest.raises(FollowUnreadable):
         asyncio.run(_all(_sessions(owner).follow("s-1")))
     assert len(owner.opened) == 1
+
+
+def test_two_failures_of_separate_outages_never_give_up():
+    """Failures at 0, 40 and 75 s with reconnect_seconds=60: the engine answered
+    between them (each transfer stayed up), so no outage lasted 60 s."""
+    from naas_abi_sdk.services.agent_session import _GiveUp, _Outage
+
+    now = [0.0]
+    outage = _Outage(60, clock=lambda: now[0])
+    assert outage.transfer_ended(got=0, up_seconds=0.1, failed=True) == 0.05
+    for at, up in ((40.0, 39.9), (75.0, 35.0)):
+        now[0] = at
+        assert outage.transfer_ended(got=0, up_seconds=up, failed=True) == 0.05
+    # One outage: opens that fail from 75 s on give up 60 s later.
+    now[0] = 134.9
+    assert outage.failed() == 0.1
+    now[0] = 135.0
+    with pytest.raises(_GiveUp):
+        outage.failed()
+
+
+def test_a_short_empty_end_is_a_failure_and_a_drain_after_events_is_not():
+    from naas_abi_sdk.services.agent_session import _Outage
+
+    outage = _Outage(60, clock=lambda: 0.0)
+    assert outage.transfer_ended(got=0, up_seconds=0.01, failed=False) == 0.05
+    assert outage.transfer_ended(got=0, up_seconds=0.01, failed=False) == 0.1
+    assert outage.transfer_ended(got=3, up_seconds=0.01, failed=False) == 0.0
+    assert outage.since is None
+
+
+def test_a_follow_that_ends_empty_again_and_again_gives_up():
+    from naas_abi_sdk.services.errors import ProviderUnavailable
+
+    owner = Owners([[]])  # each transfer ends at once, with nothing
+
+    async def drive():
+        async for _ in _sessions(owner).follow("s-1", reconnect_seconds=0.5):
+            pass
+
+    with pytest.raises(ProviderUnavailable):
+        asyncio.run(drive())
+    assert 2 <= len(owner.opened) <= 8, len(owner.opened)
+
+
+def test_the_events_before_an_unreadable_one_are_given_first():
+    from naas_abi_sdk.services.agent_session import FollowUnreadable
+
+    bad = pb.AgentSessionEvent(session_id="s-1", seq=3, data=b"[1]")
+    owner = Owners([[_frame(_event(1), _event(2), bad)]])
+    got = []
+
+    async def drive():
+        async for event in _sessions(owner).follow("s-1"):
+            got.append(event.seq)
+
+    with pytest.raises(FollowUnreadable):
+        asyncio.run(drive())
+    assert got == [1, 2]

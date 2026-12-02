@@ -555,6 +555,49 @@ def test_a_stream_has_no_gap_and_no_duplicate_when_live_messages_are_lost(tmp_pa
         service.stop_runner()
 
 
+def test_a_stream_read_keeps_its_deadline_when_the_store_is_slow(tmp_path):
+    """Each store read takes longer than ``stream_poll_seconds``: a read with a
+    timeout still returns at its deadline, not after one store read more."""
+    import threading
+
+    from naas_abi_core.services.agent_session.adapters.secondary.SessionStoreInMemoryAdapter import (
+        SessionStoreInMemoryAdapter,
+    )
+
+    class SlowStore(SessionStoreInMemoryAdapter):
+        slow = False
+        reads = 0
+
+        def read_events(self, session_id, **options):
+            if self.slow:
+                self.reads += 1
+                time.sleep(0.15)
+            return super().read_events(session_id, **options)
+
+    store = SlowStore()
+    service = build(tmp_path, store=store, stream_poll_seconds=0.05)
+    service.start_runner("engine-1")
+    try:
+        session = started(service)
+        with service.stream(session.id) as stream:
+            for _ in kinds(service, session.id):
+                assert stream.read(timeout=2) is not None
+            store.slow = True
+            results: list = []
+            reader = threading.Thread(
+                target=lambda: results.append(stream.read(timeout=0.3)), daemon=True
+            )
+            began = time.monotonic()
+            reader.start()
+            reader.join(5)
+            assert not reader.is_alive(), "read(timeout) kept reading the store"
+            assert results == [None]
+            assert time.monotonic() - began < 1.5
+            assert store.reads <= 4  # with pauses, not one read after another
+    finally:
+        service.stop_runner()
+
+
 def test_a_stream_read_with_timeouts_goes_on_after_a_quiet_period(tmp_path):
     """Short reads, a quiet time longer than ``stream_poll_seconds``, then live
     events: the stream still gives them (it reads the store, and goes on)."""

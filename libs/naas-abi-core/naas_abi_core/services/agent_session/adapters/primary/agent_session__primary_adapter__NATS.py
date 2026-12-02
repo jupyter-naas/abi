@@ -357,7 +357,9 @@ class AgentSessionPrimaryAdapterNATS(ServiceWithTransfers):
                 left.set()
 
         def emit(frame: bytes) -> bool:
-            while not left.is_set():
+            # Also on a drain or a stop: a loop that stopped without closing
+            # this generator never sets ``left``.
+            while not (left.is_set() or self._draining.is_set()):
                 if room.acquire(timeout=FOLLOW_POLL_SECONDS):
                     hand("frame", frame)
                     return True
