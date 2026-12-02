@@ -24,6 +24,15 @@
 
 <!-- version list -->
 
+## v6.7.0 (2026-12-02)
+
+### Features
+
+- **dataset**: Table history and stats (last change, size) in the port and the Nexus API
+  ([#1687](https://github.com/jupyter-naas/abi/pull/1687),
+  [`7812ae7`](https://github.com/jupyter-naas/abi/commit/7812ae7cc82695dde290d4a23c3e635f9e15b613))
+
+
 ## v6.6.0 (2026-12-01)
 
 ### Features
