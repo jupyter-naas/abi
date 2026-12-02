@@ -46,6 +46,12 @@ def test_orchestrations_is_introduced_and_no_member_or_viewer_uses_it_by_default
     assert "orchestrations" not in VIEWER_FEATURES
 
 
+def test_vectors_is_introduced_and_every_level_reads_it() -> None:
+    assert INTRODUCED["vectors"] == "feature_vectors_offered_v1"
+    assert "vectors" in MEMBER_FEATURES
+    assert "vectors" in VIEWER_FEATURES
+
+
 def test_every_offer_with_features_offers_it_and_the_others_are_left_alone() -> None:
     level = {
         "version": "2026-10-13",
