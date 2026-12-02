@@ -1,0 +1,415 @@
+# Agent Session Service — AGENTS.md
+
+> Scope: `libs/naas-abi-core/naas_abi_core/services/agent_session/`. Canonical reference for agents.
+
+## Purpose
+
+ABI's one agent system. Every agent speaks the
+[Agent Client Protocol](https://agentclientprotocol.com) (ACP), protocol
+version 1, through the Python library `agent-client-protocol` 1.1.0 (pinned).
+A **session** is one ACP session of one agent profile, owned by one person. A
+**turn** is one prompt and the agent's work until its stop reason. An **event**
+is one stored item of a session, with a sequence number `seq`.
+
+- A turn has **no time limit** and no "no event" limit: it can last hours, and
+  a wait for an answer can last days.
+- The service, not the browser, holds the stream to the agent: a closed
+  browser does not stop a turn. A client reads the events again from a `seq`.
+- Events are **typed** (below) and stored in the Document Service, one
+  document each, numbered 1..n with no gap.
+- The service is **off unless configured** (`services.agent_session`).
+
+## Files
+
+```
+agent_session/
+├── AgentSessionPorts.py        # domain: Session, states, events, errors, ports (no adapter import)
+├── AgentSessionService.py      # the operations, IAM checks, EventStream
+├── AgentSessionRunner.py       # the ACP runner: its own asyncio loop thread
+├── acp_transport.py            # ACP's Transport seam over the port's byte stream (NDJSON)
+├── iam_catalog.py              # the agent_session:* actions
+├── ontologies/modules/AgentSessionEventOntology.{ttl,py}   # audit events
+├── adapters/secondary/
+│   ├── SessionStoreDocumentAdapter.py      # default store: the Document Service
+│   ├── SessionStoreInMemoryAdapter.py
+│   ├── session_codec.py                    # documents <-> domain, with _schema
+│   ├── AgentTransportLocalProcessAdapter.py  # development only
+│   ├── AgentTransportInMemoryAdapter.py      # tests: agents as coroutines
+│   ├── LivePublisherAdapters.py            # bus (default) and in memory
+│   └── StaticAdapters.py                   # no-op waits, static profiles, fake clock and ids
+├── testing/fake_acp_agent.py   # a fake ACP agent (python -m ...)
+└── tests/
+    ├── agent_session__session_store__generic_test.py   # SessionStore contract
+    ├── agent_session_transport__generic_test.py        # AgentTransport contract
+    ├── AgentSessionService_test.py
+    ├── agent_session_restart_test.py
+    ├── agent_session_authorization_test.py
+    └── support.py
+```
+
+## Session
+
+Document `sessions/<session id>` (`_schema` 1), written with `if_version`:
+id, owner (principal id), workspace id, container (the IAM container of the
+start call), profile id, title, state, ACP session id, agent info (name,
+version, protocol version, `loadSession`), mode, current turn id, open
+requests (id and kind), `last_seq`, runner (the engine instance id that runs
+its agent, or none), created, updated and last-activity times.
+
+| State | Meaning |
+|---|---|
+| `starting` | the agent process starts (`session/new`), or loads the session again (`session/load`) |
+| `idle` | agent live, no turn |
+| `running` | a turn runs |
+| `waiting` | a turn waits for a permission or a question |
+| `stopped` | no live agent (idle stop, engine restart, agent exit); a prompt or a resume starts it again |
+| `closed` | read only |
+| `failed` | the first start failed; read only, with an `error` event |
+
+## Operations (`AgentSessionService`)
+
+| Operation | What it does |
+|---|---|
+| `start(workspace_id, profile_id, title?, prompt?)` | Checks the profile and the live-agent limit, writes the session (`starting`) and returns at once. In the background: open the transport, `initialize`, `session/new`, `session/set_mode` if the profile names a mode, then the first prompt if given. |
+| `prompt(session, content)` | Returns the turn id at once; the turn runs in the background. On `stopped`, it resumes first. A turn running: `TURN_RUNNING`. |
+| `answer(session, request_id, Answer)` | A permission takes an offered `option_id`; a question takes `action` (`accept` with `content`, `decline`, `cancel`). Not open: `REQUEST_NOT_OPEN`; an option not offered: `INVALID_ANSWER`. |
+| `cancel(session)` | Sends `session/cancel` and answers each open request with `cancelled`, as ACP requires. The turn ends with the agent's `cancelled`. A turn not sent to the agent yet ends at once with `cancelled`. No turn: nothing (returns False). |
+| `resume(session)` | On `stopped`: open the transport, `initialize`, `session/load`. The updates that `session/load` sends again are dropped (they are stored). No `loadSession`: `RESUME_UNSUPPORTED`, the session stays `stopped` and readable. A live agent: nothing. |
+| `close(session)` | Ends a running turn (`cancelled`), closes the waits, stops the agent, state `closed`. Can be done again. |
+| `list(workspace_id?, state?, cursor, limit)`, `list_all(...)`, `get(session)` | The caller's own sessions, newest first; `list_all` is every user's (admin). |
+| `events(session, after_seq, limit)` | A page of stored events, in `seq` order. |
+| `stream(session, after_seq)` | An `EventStream`: stored events after `after_seq`, then live ones, with no gap and no duplicate. |
+
+Errors (`AgentSessionPorts.py`) carry a wire `code` and an HTTP `status`:
+`TURN_RUNNING` 409, `REQUEST_NOT_OPEN` 409, `RESUME_UNSUPPORTED` 409,
+`SESSION_CLOSED` 409, `INVALID_ANSWER` 422, `INVALID_REQUEST` 422 (a prompt
+that is not text blocks), `CAPACITY` 503, `PROFILE_NOT_FOUND` 404,
+`UNAVAILABLE` 503 (this engine does not run the runner), and
+`SessionNotFoundError` (a `ResourceNotFoundError`, 404). A caller who sees a
+session but cannot act on it gets `PermissionDeniedError` (403).
+
+**The stream.** `EventStream` subscribes first, reads the store from
+`after_seq`, then takes live events in `seq` order and drops a `seq` it sent.
+A live event past the next `seq` (a lost message) makes it read the store
+again, and so does `stream_poll_seconds` (15) with no live event: a lost last
+message is late, never lost. It ends right after the `status` event of `closed` or
+`failed`. When the store has nothing more and the session is closed or
+failed, it reads the store once more (the last events are stored before the
+state moves), sends them, and ends. `read(timeout)` returns None on a timeout
+(for keep-alives).
+
+## Events
+
+Collection `events`, id `<session id>#<seq, 20 digits>`, create-only. Each
+event: session id, `seq`, `at` (UTC), turn id (or none), kind, data,
+`_schema`. The runner writes the event first, then moves the session's
+`last_seq` to it by compare-and-set, then publishes it live. Live is best
+effort; the store is the truth.
+
+| Kind | Data | From ACP |
+|---|---|---|
+| `status` | `state`, `detail` | the service |
+| `user_message` | `content` blocks (text) | the prompt |
+| `text` | `role` (`agent`, `thought`), `text` | `agent_message_chunk`, `agent_thought_chunk`, merged for up to `text_merge_ms` (250) or `text_merge_bytes` (4096) |
+| `tool_call` | `tool_call_id`, `title`, `kind`, `status`, `input`, `output`, `content` (text, terminal, diff paths), `locations`; `update: true` with the changed fields only | `tool_call`, `tool_call_update` |
+| `diff` | `tool_call_id`, `path`, `old_text` (none for a new file), `new_text` | tool call content of type `diff` |
+| `plan` | `entries` (`content`, `priority`, `status`), the whole plan each time | `plan` |
+| `permission` / `permission_answer` | `request_id`, `tool_call_id`, `title`, `options` (`id`, `name`, `kind`) / `outcome` (`selected` with `option_id`, or `cancelled`), `by` | `session/request_permission` |
+| `question` / `question_answer` | `request_id`, `message`, `schema` (form) or `url`, `tool_call_id` / `action` (`accept`, `decline`, `cancel`), `content`, `by` | `elicitation/create` |
+| `usage` | `context` (`used`, `size`) and `cost` (`amount`, `currency`), or `tokens` (`input`, `output`, `total`, `thought`, `cache_read`, `cache_write`) | `usage_update`, or the prompt answer's `usage` |
+| `mode` | `mode` | `current_mode_update` |
+| `turn_start` / `turn_end` | `turn_id` / `turn_id`, `stop_reason`: ACP's `end_turn`, `max_tokens`, `max_turn_requests`, `refusal`, `cancelled`, or the service's `interrupted`, `error` | `session/prompt` and its answer |
+| `error` | `code` (`start_failed`, `resume_failed`, `agent_exit`, `acp_error`, `internal_error`), `message`, `stderr` (a short tail) | the service |
+
+- `by` is the principal that answered, or `service` for what the service
+  closed itself (a turn's end, a restart).
+- Other ACP updates (`available_commands_update`, ...) are not stored.
+- An event is at most `max_event_bytes` (256 KiB) of JSON: the longest strings
+  are cut, and the data gets `truncated: true`. Values are made portable for
+  the document store (no NUL, integers within 64 bits).
+
+## Runner (`AgentSessionRunner.py`)
+
+- Its own asyncio loop thread, in **one process** only. In NATS mode, the
+  engine that holds the lease starts it (`start_runner(instance_id)`, at load
+  or after a handover) and stops it (`stop_runner()`) in `Engine.shutdown`
+  **before** the lease release. **Without NATS**, `Engine.load` starts no
+  runner: the API process asks for it (`Engine.serve_agent_sessions()`, in
+  `apps/api/api.py`). A CLI command or a script that loads the engine with the
+  same configuration has no runner (its calls give `UNAVAILABLE`): a second
+  runner would take the first one's sessions for a crash's leftovers.
+- **ACP methods.** To the agent, stable methods only: `initialize`,
+  `session/new`, `session/load`, `session/set_mode`, `session/prompt`,
+  `session/cancel`. From the agent: `session/update`,
+  `session/request_permission`, and `elicitation/create` (unstable in schema
+  v1.35.0) when the agent sends it. The client declares no `fs` and no
+  `terminal` capability (agents use their own tools in their sandbox), and
+  declares **form elicitation**. The library answers an incoming unstable
+  method with "method not found" unless `use_unstable_protocol` is on, so the
+  client connection turns it on; the client still sends only stable methods.
+  `usage_update` is used when the agent sends it; the service works without it.
+- **One writer.** While a session names this runner, only it writes the
+  session's events. When an event's `seq` is taken, the runner reads the
+  stored session: if it still names this runner (an append of its own was
+  stored, but its reply was lost), the runner skips the write when the stored
+  event is this very one, else writes it after the newest stored event. If
+  the session names another runner, or none, the live session is **fenced**:
+  the agent stops and nothing more is written. A session write is fenced the
+  same way. A failed session write keeps its change in memory, so the next
+  event follows the one stored. Each new live session starts from the stored
+  session at its newest stored event.
+- **A turn ends once.** The turn is done as soon as its `turn_end` is stored,
+  before the session write; a start of the agent, or an adoption, that finds
+  an open turn whose end is stored only clears it.
+- **Nothing after a final status.** Once a session's `closed` or `failed`
+  status is written, every later write for it is refused: an idle stop, a
+  recovery or an agent exit that ends after a close writes nothing.
+- **Turns wait for the agent.** A prompt reserves its turn at once
+  (`TURN_RUNNING` from then), and the turn starts only when the agent is up.
+  If the start (or the `session/load`) fails, or a cancel comes first, the
+  turn is written whole (`turn_start`, `user_message`, `turn_end` with `error`
+  or `cancelled`) and never reaches the agent; a cancel then leaves the agent
+  to come up. The replayed updates of `session/load` are dropped until the
+  load ends, not later.
+- **A live session that stops is never reused.** An idle stop, an agent exit,
+  a failed start or an error marks it as stopping before it awaits anything; a
+  prompt or a resume then starts a new agent, which waits until the old one
+  has written its last event.
+- **Unexpected errors** (a store error, a bug) in a turn, a callback of the
+  agent or the text merge never leave a session `running`: the runner stops
+  the session's tasks and agent, writes `error` (`internal_error`) and the
+  turn's end, and sets `stopped`. One recovery per live session, as a task of
+  it (a close or an interruption cancels it). When the store cannot take
+  those writes either, the stored session keeps its turn open; the next
+  start of its agent ends that turn (`interrupted`) and closes its requests
+  first.
+- **No turn deadline.** **Idle stop:** an agent with no turn and no open
+  request for `idle_stop_seconds` (1800) stops; the session becomes `stopped`
+  (checked each `idle_check_seconds`, 30).
+- **Limit:** `max_live_agents` (8) live agents per engine. Over it, `start`,
+  `prompt` on `stopped` and `resume` give `CAPACITY`.
+- **Engine shutdown:** each running turn ends with `interrupted`, open requests
+  are answered `cancelled`, waits close, agents stop, `runner` is cleared; a
+  session becomes `stopped` (or `failed` if it never had an ACP session).
+- **A new runner** treats each session in a live state that it does not hold
+  as a crash leftover. It first claims it (`runner` = its own id, with
+  `if_version`), so a runner of the old engine that still runs is fenced at
+  its next write; then it reads past `last_seq` by key, ends the turn with
+  `interrupted`, closes the requests and the waits, and sets `stopped`.
+  `stop()` also stops an agent that is still opening. The next prompt (or a
+  resume) starts the agent again with `session/load`.
+- **Agent exit.** During a turn: `error` (`agent_exit`, exit status, stderr
+  tail), `turn_end` with `error`, state `stopped`. While idle: `error`, then
+  `stopped`.
+- Background work runs with the caller's `CallContext` (the owner's); the
+  store and the bus are the service's own storage (`own_storage`).
+
+## Ports
+
+| Port | Adapters |
+|---|---|
+| `SessionStore` | `SessionStoreDocumentAdapter` (namespace `naas_abi_core.services.agent_session`, collections `sessions` and `events`; indexes `owner`, `workspace_id`, `state`, `created_at` and `session_id`, `seq`), `SessionStoreInMemoryAdapter` |
+| `AgentTransport` | `AgentTransportLocalProcessAdapter` (development), `AgentTransportInMemoryAdapter` (tests). A sandbox adapter implements the same port. |
+| `LivePublisher` | `LivePublisherBusAdapter` (topic `agent_session`, routing key = session id; one bus subscription per process, to `#`, fanned out locally), `LivePublisherInMemoryAdapter`. The topic carries every user's sessions, and the bus checks no subscriber: it is a **reserved topic root** (`iam/broker.py` `RESERVED_TOPIC_ROOTS`), so no module manifest can be granted it, even approved. Clients read events through `events`/`stream` (`ReadEvents`). |
+| `WaitNotifier` | `WaitNotifierNoopAdapter`; `WaitNotifierRecordingAdapter` for tests. A notification adapter uses key `agent_session/<session id>/<request id>` and links to `/workspace/<workspace id>/agent-sessions/<session id>` |
+| `ProfileResolver` | `ProfileResolverStaticAdapter` (the engine configuration's `profiles`) |
+| `Clock`, `Ids` | `SystemClock`, `RandomIds`; `FakeClock`, `SequentialIds` |
+
+`SessionStore` contract: `create_session` is create-only; `put_session` is a
+compare-and-set on `session.version`; `append_event` is create-only and its
+`seq` must follow the newest stored event (1 first), else `StoreConflict`;
+lists are newest first by `created_at`, paged by an opaque cursor;
+`sessions_in_states`; `newest_seq` reads past a lagging `last_seq` by key.
+
+### The `AgentTransport` contract
+
+A sandbox adapter builds to this, and runs
+`tests/agent_session_transport__generic_test.py` with the fake agent.
+
+- `open(LaunchSpec)` starts **one** agent process and returns an
+  `AgentConnection`: a duplex byte stream to its stdin (`write`) and stdout
+  (`read`, `b""` at the end), ACP frames being newline-delimited JSON; a short
+  tail of stderr (`stderr_tail`, for errors); the exit status (`exit_status`,
+  `wait`); and `cwd`, the working folder as the agent sees it. The service
+  wraps the stream in the ACP library's `Transport` seam (`acp_transport.py`).
+- `LaunchSpec`: command, arguments, non-secret environment values, working
+  folder (relative), an opaque `placement` for the adapter (for example a
+  sandbox id), the owner and the session id. **Secrets are never in a launch
+  spec**: an adapter that needs one gets it its own way (a credential granted
+  to the sandbox).
+- The same owner and session id open the same working folder each time, so
+  `session/load` finds what the agent stored.
+- `close()` stops the agent process **and every process it started**: a tool
+  child can outlive its agent when the stream drops. It can be called again.
+- `write` after the agent stopped raises `ConnectionError`.
+
+**Local process** (`local_process`): refuses to start without
+`single_user_development: true` (the constructor and the engine configuration),
+as the `local_directory` coding environment does. It runs the agent as the
+engine's OS user, with no sandbox, in `<root>/<owner>/<session>` with its own
+home `<root>/<owner>/<session>/.home` and `TMPDIR`, with the allow-listed
+environment (`utils/process_environment.py`) plus the launch spec's values:
+never the engine's own environment or provider keys. Each agent has its own
+process group; `close` stops the group and every descendant (read from
+`/proc`), first with SIGTERM, then SIGKILL.
+
+### The profile seam
+
+`ProfileResolver.resolve(profile_id, workspace_id) -> Profile` (command,
+args, non-secret env, cwd, first mode, placement). `start` checks it before it
+writes anything (`PROFILE_NOT_FOUND`); the runner resolves it again at each
+start of the agent. Today: static profiles from the engine configuration, the
+same in every workspace. A real profile resolver replaces it with stored
+profiles and the offer check (the feature, the model, the profile granted in
+the workspace); a refusal is `PROFILE_NOT_FOUND` before the session exists.
+A profile can set a first mode with `mode` (`session/set_mode` after
+`session/new`): Claude Code's adapter starts in mode `auto`, which runs shell
+commands with no permission request; its profile sets `default`.
+
+## Agents and their permissions
+
+- **Claude Code** (`@agentclientprotocol/claude-agent-acp`, read at 0.113.0):
+  sends `session/request_permission` in mode `default`, not in `auto`.
+  **AskUserQuestion** reaches the client **only as a form
+  `elicitation/create`**, never as a permission request, and only when the
+  client declares `elicitation.form` in `initialize`; otherwise the adapter
+  disables the tool (`disallowedTools: ["AskUserQuestion"]`). The form has a
+  field `question_<n>` per question (a string with `oneOf` labels, or an array
+  for a multi-select) and an optional free-text `question_<n>_custom`
+  ("Other"); `message` is the question when there is one. The answer goes back
+  as `accept` with those fields; `decline` skips; `cancel` aborts the tool. So
+  these questions are `question` events, and the client declares form
+  elicitation.
+- **Codex in a sandbox** sends no permission request (its own sandbox cannot
+  run there, so it runs in full-access mode): the service works with an agent
+  that never asks, and the sandbox policy is its guard.
+- `session/load` and `session/resume` both work with Claude Code, Codex and
+  OpenCode. The runner uses `session/load` (stable); `session/resume` replaces
+  it in ACP v2, behind the same runner code.
+
+## Authorization
+
+Every operation is checked inside `AgentSessionService` (`iam_catalog.py`,
+registered at boot with the kernel catalogs) once the service is wired with
+IAM; the guard is described in [`services/iam/AGENTS.md`](../iam/AGENTS.md).
+
+| Level | Action: resource (subject under `abi.svc.agent_session.v1.`) |
+|---|---|
+| list | `ListSessions`: each of the caller's sessions (`list`) |
+| read | `GetSession` (`get`), `ReadEvents` (`events`, `stream`): `session` |
+| write | `StartSession`: `session/<the call's principal>/-` (creates, `start`); `Prompt`, `Answer`, `Cancel`, `Resume`, `CloseSession`: `session` |
+| admin | `ListAllSessions`: each session (`list_all`), read only |
+
+- `session/<owner principal id>/<session id>` is **personal** and placed in
+  the container of the start call; a role reaches it only through its owner.
+  `service/-` is the platform singleton.
+- The owner is the call's (`call_subject`), never a request field.
+- **Only the owner acts.** A write by anyone else, a platform admin included,
+  is `PermissionDeniedError`; a platform admin lists every session and reads
+  it.
+- A session the caller cannot see: `SessionNotFoundError` (404); one it sees
+  but cannot act on: `PermissionDeniedError` (403).
+- Audit events go through `EventService.emit`: `AgentSessionStarted`,
+  `AgentSessionPrompted`, `AgentSessionAnswered`, `AgentSessionCancelled`,
+  `AgentSessionClosed`.
+- Nexus's `api` and the `engine` hold the service's actions for the users they
+  act for (`roles.py`); the group `service:agent_session` shows on Access ›
+  Services.
+
+## Engine configuration
+
+Off unless `services.agent_session` is set
+(`engine_configuration/EngineConfiguration_AgentSessionService.py`):
+
+```yaml
+services:
+  agent_session:
+    store: document              # or in_memory
+    live: bus                    # or in_memory
+    transport:
+      adapter: local_process     # or in_memory, custom
+      config:
+        root: storage/agent_sessions
+        single_user_development: true
+    profiles:
+      - id: fake
+        command: python
+        args: ["-m", "naas_abi_core.services.agent_session.testing.fake_acp_agent"]
+        mode: default
+    max_live_agents: 8
+    idle_stop_seconds: 1800
+    idle_check_seconds: 30
+    text_merge_ms: 250
+    text_merge_bytes: 4096
+    max_event_bytes: 262144
+    stream_poll_seconds: 15
+```
+
+With it, the engine loads the Document Service (store `document`), the bus
+(live `bus`) and the event service, and wires them as the activity log does
+(`set_services` → each adapter's `wire_services`). `local_storage` reports
+the sessions and the agents' folders for deploys that hand over.
+
+## The fake ACP agent
+
+`python -m naas_abi_core.services.agent_session.testing.fake_acp_agent
+[--state-dir DIR]` (default `$FAKE_ACP_STATE_DIR`, else `.fake_acp_agent`).
+It keeps each session's history in `DIR`, so `session/load` works after a
+restart (`loadSession: true`). Words in the prompt choose what it does: `text`,
+`tool`, `diff`, `plan`, `permission`, `question` (only with form elicitation),
+`usage`, `mode`, `wait` (until a cancel), `hold` (until a file `release` in
+`DIR`), `error`, `env`, `stderr`, `spawn` (a child `sleep 300`), `exit`
+(status 3). Modes: `auto` (first) and `default`. The in-memory transport runs
+it as a coroutine (`serve`).
+
+## Decisions
+
+- **Events in the document store, not the event service:** one gapless `seq`
+  per session, no expiry, and access checked per session. The event service
+  gets the audit emits only.
+- **An engine restart interrupts a running turn** (`interrupted`); the session
+  stays and resumes with `session/load`. A turn of hours survives a closed
+  browser, not a deploy.
+- **A session is personal**, as a coding environment is.
+- **The engine lease is the fence**: one serving engine runs the agents;
+  compare-and-set writes stop an engine that lost a session.
+- Large fields are cut (`truncated: true`); a payload store can be added later
+  without a change of event shape.
+
+## Tests
+
+```bash
+uv run pytest libs/naas-abi-core/naas_abi_core/services/agent_session --import-mode=importlib
+# The store contract on PostgreSQL documents too:
+DOCUMENT_TEST_POSTGRES_DSN='postgresql://localhost/test' uv run pytest \
+  libs/naas-abi-core/naas_abi_core/services/agent_session --import-mode=importlib
+uv run pytest libs/naas-abi-core/naas_abi_core/engine/engine_configuration/EngineConfiguration_AgentSessionService_test.py --import-mode=importlib
+```
+
+- `AgentSessionService_test.py`: each event kind, permission and question
+  answers, cancel with an open permission (answered `cancelled`), close,
+  resume with `session/load` (no duplicate events), `RESUME_UNSUPPORTED`,
+  `TURN_RUNNING`, `CAPACITY`, an agent that never asks, a turn with no event
+  for more than 600 s (fake clock), the stream with lost live messages,
+  truncation, waits.
+- `agent_session_restart_test.py`: shutdown → `interrupted`; a new engine
+  cleans a crashed runner's session; the next prompt resumes; a fenced engine
+  writes nothing.
+- `agent_session_races_test.py`: a prompt or a cancel during the start, the
+  resume or the idle stop; errors and failed writes in background work (one
+  recovery); a close during the start, an idle stop or a recovery (it stays
+  closed); a turn left open by a store outage; streams of closed and failed
+  sessions, and the final events written while a stream reads; a runner
+  stopped with its store down, or with an agent still opening.
+- `agent_session_restart_test.py` also: an engine that still runs is fenced
+  by the adoption of its session.
+- `agent_session_authorization_test.py`: the `AuthorizationContract` in
+  process, ownership, placement, the admin view.
+- Store and transport contracts: see "Ports".
+
+## Adding an adapter
+
+1. Implement the port in `adapters/secondary/<Name>Adapter.py`.
+2. Subclass the generic contract test (`GenericSessionStoreTest` or
+   `GenericAgentTransportTest`) next to it.
+3. Add it to `EngineConfiguration_AgentSessionService.py`.

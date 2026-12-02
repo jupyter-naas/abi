@@ -1,0 +1,199 @@
+"""Agents in this process (tests): each ``open`` runs an agent coroutine on the
+caller's event loop, joined to the connection by a byte pipe in each way.
+
+``agent`` is called with the launch spec and the agent's end of the pipe (an
+``AgentConnection`` too: it reads what the client writes, and the reverse). The
+default agent is the fake ACP agent, with its history in
+``<state_root>/<owner>/<session>``, so ``session/load`` works on the next open.
+"""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import Awaitable, Callable
+from pathlib import Path
+
+from naas_abi_core.services.agent_session.AgentSessionPorts import (
+    AgentConnection,
+    AgentTransport,
+    LaunchSpec,
+)
+
+STDERR_TAIL_BYTES = 4096
+
+
+class AgentExit(Exception):
+    """Raised by an in-process agent to stop with an exit status."""
+
+    def __init__(self, status: int) -> None:
+        super().__init__(status)
+        self.status = status
+
+
+class _Pipe:
+    """One way of a byte pipe; ``b""`` after ``close``."""
+
+    def __init__(self) -> None:
+        self._queue: asyncio.Queue[bytes] = asyncio.Queue()
+        self.closed = False
+
+    def put(self, data: bytes) -> None:
+        if self.closed:
+            raise ConnectionError("The pipe is closed")
+        if data:
+            self._queue.put_nowait(data)
+
+    def close(self) -> None:
+        if not self.closed:
+            self.closed = True
+            self._queue.put_nowait(b"")
+
+    async def get(self) -> bytes:
+        data = await self._queue.get()
+        if not data:
+            self._queue.put_nowait(b"")  # every later read sees the end too
+        return data
+
+
+class AgentEnd(AgentConnection):
+    """The agent's end: reads the client's bytes, writes its own, and stderr."""
+
+    def __init__(self, inbound: _Pipe, outbound: _Pipe, cwd: str) -> None:
+        self._inbound, self._outbound, self._cwd = inbound, outbound, cwd
+        self.stderr = bytearray()
+
+    @property
+    def cwd(self) -> str:
+        return self._cwd
+
+    async def read(self) -> bytes:
+        return await self._inbound.get()
+
+    async def write(self, data: bytes) -> None:
+        self._outbound.put(data)
+
+    def write_stderr(self, text: str) -> None:
+        self.stderr.extend(text.encode())
+        del self.stderr[:-STDERR_TAIL_BYTES]
+
+    def stderr_tail(self) -> str:
+        return self.stderr.decode("utf-8", errors="replace")
+
+    @property
+    def exit_status(self) -> int | None:
+        return None
+
+    async def wait(self) -> int:
+        return 0
+
+    async def close(self) -> None:
+        self._outbound.close()
+
+    def close_all(self) -> None:
+        self._outbound.close()
+        self._inbound.close()
+
+
+class _InMemoryConnection(AgentConnection):
+    def __init__(
+        self, to_agent: _Pipe, from_agent: _Pipe, agent_end: AgentEnd, cwd: str
+    ) -> None:
+        self._to_agent, self._from_agent = to_agent, from_agent
+        self._agent_end = agent_end
+        self._cwd = cwd
+        self._status: int | None = None
+        self.task: asyncio.Task[None] | None = None
+
+    def _finished(self, status: int) -> None:
+        if self._status is None:
+            self._status = status
+        self._from_agent.close()
+        self._to_agent.close()
+
+    @property
+    def cwd(self) -> str:
+        return self._cwd
+
+    async def read(self) -> bytes:
+        return await self._from_agent.get()
+
+    async def write(self, data: bytes) -> None:
+        if self._status is not None:
+            raise ConnectionError("The agent has stopped")
+        self._to_agent.put(data)
+
+    def stderr_tail(self) -> str:
+        return self._agent_end.stderr_tail()
+
+    @property
+    def exit_status(self) -> int | None:
+        return self._status
+
+    async def wait(self) -> int:
+        if self.task is not None:
+            await asyncio.wait({self.task})  # raises only when the waiter is cancelled
+        return self._status if self._status is not None else 0
+
+    async def close(self) -> None:
+        self._to_agent.close()
+        task = self.task
+        if task is not None and not task.done():
+            task.cancel()
+            await asyncio.wait({task})
+        self._finished(-15)
+
+
+AgentFactory = Callable[[LaunchSpec, AgentEnd], Awaitable[None]]
+
+
+def fake_agent(state_root: str) -> AgentFactory:
+    async def run(spec: LaunchSpec, end: AgentEnd) -> None:
+        from naas_abi_core.services.agent_session.testing.fake_acp_agent import (
+            serve,
+        )
+
+        state = Path(state_root) / (spec.owner or "-") / (spec.session_id or "-")
+        await serve(end, state_dir=str(state), in_process=True)
+
+    return run
+
+
+class AgentTransportInMemoryAdapter(AgentTransport):
+    def __init__(
+        self,
+        agent: AgentFactory | None = None,
+        *,
+        state_root: str | None = None,
+    ) -> None:
+        if agent is None:
+            if state_root is None:
+                raise ValueError("Give an agent, or a state_root for the fake agent")
+            agent = fake_agent(state_root)
+        self._agent = agent
+        self.opened: list[LaunchSpec] = []
+        self.connections: list[AgentConnection] = []
+
+    async def open(self, spec: LaunchSpec) -> AgentConnection:
+        to_agent, from_agent = _Pipe(), _Pipe()
+        cwd = spec.cwd or "/sandbox"
+        end = AgentEnd(to_agent, from_agent, cwd)
+        connection = _InMemoryConnection(to_agent, from_agent, end, cwd)
+
+        async def run() -> None:
+            try:
+                await self._agent(spec, end)
+            except AgentExit as stop:
+                connection._finished(stop.status)
+            except asyncio.CancelledError:
+                connection._finished(-15)
+                raise
+            except Exception as exc:  # noqa: BLE001 - a crash is an exit status
+                end.write_stderr(f"{type(exc).__name__}: {exc}\n")
+                connection._finished(1)
+            else:
+                connection._finished(0)
+
+        connection.task = asyncio.ensure_future(run())
+        self.opened.append(spec)
+        self.connections.append(connection)
+        return connection

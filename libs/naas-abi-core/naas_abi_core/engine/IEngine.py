@@ -34,6 +34,11 @@ from naas_abi_core.services.vector_store.VectorStoreService import VectorStoreSe
 if TYPE_CHECKING:
     from naas_abi_core.module.Module import BaseModule
 
+    # Imported for its type only: the ACP library loads when the service does.
+    from naas_abi_core.services.agent_session.AgentSessionService import (
+        AgentSessionService,
+    )
+
 
 @runtime_checkable
 class ServicesAware(Protocol):
@@ -59,6 +64,7 @@ class IEngine:
         __source_control: SourceControlService | None
         __iam: IIAMService | None
         __identity: IIdentityService | None
+        __agent_session: AgentSessionService | None
         __notification: INotificationDomain | None
 
         def __init__(
@@ -80,6 +86,7 @@ class IEngine:
             document: DocumentService | None = None,
             iam: IIAMService | None = None,
             identity: IIdentityService | None = None,
+            agent_session: AgentSessionService | None = None,
             notification: INotificationDomain | None = None,
         ):
             self.__object_storage = object_storage
@@ -99,6 +106,7 @@ class IEngine:
             self.__source_control = source_control
             self.__iam = iam
             self.__identity = identity
+            self.__agent_session = agent_session
             self.__notification = notification
 
         @property
@@ -236,6 +244,17 @@ class IEngine:
             return self.__source_control is not None
 
         @property
+        def agent_session(self) -> AgentSessionService:
+            """Agent sessions: on the serving engine, when configured."""
+            assert self.__agent_session is not None, (
+                "Agent session service is not initialized"
+            )
+            return self.__agent_session
+
+        def agent_session_available(self) -> bool:
+            return self.__agent_session is not None
+
+        @property
         def iam(self) -> IIAMService:
             """IAM: in process on the serving engine, over NATS on a client engine."""
             assert self.__iam is not None, "IAM service is not initialized"
@@ -296,6 +315,7 @@ class IEngine:
             | ModelRegistryService
             | CodingEnvironmentService
             | SourceControlService
+            | AgentSessionService
             | IIAMService
             | IIdentityService
             | INotificationDomain
@@ -318,6 +338,7 @@ class IEngine:
                 self.__model_registry,
                 self.__coding_environment,
                 self.__source_control,
+                self.__agent_session,
                 # Last: it wires itself on the services above.
                 self.__notification,
             ]

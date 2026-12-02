@@ -1,0 +1,1698 @@
+"""The ACP runner: it holds each live agent of this engine.
+
+It runs on its own asyncio loop thread in the serving engine and is the only
+writer of a session's events while the session names it (``runner``). Each
+event is written create-only (``seq`` = the session's ``last_seq`` + 1), then
+the session moves to it by compare-and-set, then the event goes out live. A
+write that loses (another engine took the session) stops the live session at
+once, with no more writes.
+
+ACP: stable methods only to the agent (``initialize``, ``session/new``,
+``session/load``, ``session/set_mode``, ``session/prompt``, ``session/cancel``).
+From the agent: ``session/update``, ``session/request_permission``, and
+``elicitation/create`` when it sends it (the client declares form elicitation;
+the library refuses that method unless ``use_unstable_protocol`` is on).
+
+No turn deadline and no "no event" limit. An idle agent (no turn, no open
+request) stops after ``idle_stop_seconds``.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import json
+import math
+import threading
+from collections.abc import Awaitable, Callable, Coroutine
+from concurrent.futures import Future
+from dataclasses import dataclass, field
+from typing import Any, cast
+
+from acp import PROTOCOL_VERSION, RequestError
+from acp.client.connection import ClientSideConnection
+from acp.schema import (
+    AcceptElicitationResponse,
+    AgentMessageChunk,
+    AgentPlanUpdate,
+    AgentThoughtChunk,
+    AllowedOutcome,
+    CancelElicitationResponse,
+    ClientCapabilities,
+    CurrentModeUpdate,
+    DeclineElicitationResponse,
+    DeniedOutcome,
+    ElicitationCapabilities,
+    ElicitationFormCapabilities,
+    FileSystemCapabilities,
+    Implementation,
+    RequestPermissionResponse,
+    TextContentBlock,
+    ToolCallProgress,
+    ToolCallStart,
+    UsageUpdate,
+)
+
+from naas_abi_core import logger
+from naas_abi_core.engine.call_context import (
+    CallContext,
+    as_service_account,
+    use_call_context,
+)
+from naas_abi_core.services.agent_session.acp_transport import ByteStreamTransport
+from naas_abi_core.services.agent_session.AgentSessionPorts import (
+    FINAL_STATES,
+    LIVE_STATES,
+    AgentConnection,
+    AgentInfo,
+    AgentTransport,
+    Answer,
+    CapacityError,
+    Clock,
+    EventKind,
+    Ids,
+    InvalidAnswerError,
+    LaunchSpec,
+    LivePublisher,
+    ProfileResolver,
+    RequestNotOpenError,
+    ResumeUnsupportedError,
+    ServiceNotRunningError,
+    Session,
+    SessionClosedError,
+    SessionEvent,
+    SessionState,
+    SessionStore,
+    StopReason,
+    StoreConflict,
+    TurnRunningError,
+    WaitNotifier,
+)
+
+CLIENT_NAME = "naas-abi"
+STDERR_IN_ERRORS = 2048
+CLOSE_TIMEOUT = 30.0
+# An operation that may wait for a predecessor (CLOSE_TIMEOUT) and stop an
+# agent: the caller waits longer than both.
+CALL_TIMEOUT = 3 * CLOSE_TIMEOUT
+SERVICE_ACTOR = "service"  # ``by`` of what the service closes itself
+
+
+@dataclass(frozen=True)
+class RunnerSettings:
+    max_live_agents: int = 8
+    idle_stop_seconds: float = 1800.0
+    idle_check_seconds: float = 30.0
+    text_merge_seconds: float = 0.25
+    text_merge_bytes: int = 4096
+    max_event_bytes: int = 256 * 1024
+
+
+class _Fenced(Exception):
+    """Another engine runs this session now: write nothing more."""
+
+
+@dataclass
+class _Request:
+    id: str
+    kind: EventKind  # PERMISSION or QUESTION
+    future: asyncio.Future[tuple[Answer | None, str]]
+    option_ids: tuple[str, ...] = ()
+
+
+@dataclass
+class _Live:
+    """One live agent of a session, held by this runner.
+
+    A live session is usable while it is in ``_lives`` and not ``stopping``. A
+    prompt, a resume or an answer never reuses one that is stopping: a new live
+    session takes its place, and its bring-up waits for the old one to be
+    ``down``.
+    """
+
+    session: Session
+    context: CallContext
+    connection: AgentConnection | None = None
+    client: ClientSideConnection | None = None
+    ready: bool = False
+    # The bring-up: ``up`` is set when it ends, ``up_ok`` says how.
+    up: asyncio.Event = field(default_factory=asyncio.Event)
+    up_ok: bool = False
+    # Set once this live session is stopped and forgotten.
+    down: asyncio.Event = field(default_factory=asyncio.Event)
+    predecessor: _Live | None = None  # a live session of the same session, stopping
+    turn_id: str | None = None  # reserved by prompt (TURN_RUNNING from then)
+    turn_content: list[dict[str, Any]] | None = None
+    active_turn: str | None = None  # started: sent to the agent
+    turn_task: asyncio.Task[None] | None = None
+    tasks: set[asyncio.Task[Any]] = field(default_factory=set)
+    requests: dict[str, _Request] = field(default_factory=dict)
+    replaying: bool = False
+    text: tuple[str, str] | None = None  # (role, text) not yet written
+    text_timer: asyncio.TimerHandle | None = None
+    stopping: bool = False  # the runner stops it: its exit is expected
+    fenced: bool = False
+    recovering: bool = False  # one recovery only, whatever failed first
+
+
+def _core_version() -> str:
+    try:
+        from importlib.metadata import version
+
+        return version("naas-abi-core")
+    except Exception:  # noqa: BLE001
+        return "0"
+
+
+# -- event data ---------------------------------------------------------------------
+
+
+def _portable(value: Any) -> Any:
+    """A JSON value the document store takes: no NUL, integers within 64 bits."""
+    if isinstance(value, str):
+        return value.replace("\x00", "")
+    if isinstance(value, bool) or value is None:
+        return value
+    if isinstance(value, int):
+        return value if -(2**63) <= value < 2**63 else str(value)
+    if isinstance(value, float):
+        return value if math.isfinite(value) else None
+    if isinstance(value, dict):
+        return {str(k).replace("\x00", ""): _portable(v) for k, v in value.items()}
+    if isinstance(value, list | tuple):
+        return [_portable(v) for v in value]
+    return str(value)
+
+
+def _size(data: Any) -> int:
+    return len(json.dumps(data, separators=(",", ":"), ensure_ascii=False).encode())
+
+
+def _longest_string(
+    value: Any, path: tuple[Any, ...] = ()
+) -> tuple[int, tuple[Any, ...]]:
+    best: tuple[int, tuple[Any, ...]] = (-1, ())
+    if isinstance(value, str):
+        return (len(value), path)
+    items = (
+        value.items()
+        if isinstance(value, dict)
+        else enumerate(value)
+        if isinstance(value, list)
+        else ()
+    )
+    for key, child in items:
+        found = _longest_string(child, (*path, key))
+        if found[0] > best[0]:
+            best = found
+    return best
+
+
+def fit_event_data(data: dict[str, Any], max_bytes: int) -> dict[str, Any]:
+    """``data`` within ``max_bytes`` of JSON: the longest strings are cut, and
+    the event gets ``truncated: true``."""
+    data = _portable(data)
+    if _size(data) <= max_bytes:
+        return data
+    for _ in range(64):
+        size = _size(data)
+        if size <= max_bytes:
+            break
+        length, path = _longest_string(data)
+        if length <= 0 or not path:
+            break
+        parent = data
+        for key in path[:-1]:
+            parent = parent[key]
+        keep = max(0, length - (size - max_bytes) - 64)
+        parent[path[-1]] = parent[path[-1]][:keep]
+    if _size(data) > max_bytes:
+        # Not strings: keep what names the event.
+        data = {
+            key: data[key]
+            for key in ("tool_call_id", "request_id", "turn_id", "path", "role", "code")
+            if key in data
+        }
+    data["truncated"] = True
+    return data
+
+
+def _text_of(block: Any) -> str | None:
+    return block.text if isinstance(block, TextContentBlock) else None
+
+
+def _content_items(content: list[Any] | None) -> tuple[list[dict[str, Any]], list[Any]]:
+    """A tool call's content as event items, and its diffs apart."""
+    items: list[dict[str, Any]] = []
+    diffs: list[Any] = []
+    for entry in content or []:
+        kind = getattr(entry, "type", None)
+        if kind == "diff":
+            diffs.append(entry)
+            items.append({"type": "diff", "path": entry.path})
+        elif kind == "terminal":
+            items.append({"type": "terminal", "terminal_id": entry.terminal_id})
+        elif kind == "content":
+            text = _text_of(entry.content)
+            items.append(
+                {"type": "text", "text": text}
+                if text is not None
+                else {"type": getattr(entry.content, "type", "other")}
+            )
+    return items, diffs
+
+
+def _tool_call_data(
+    update: ToolCallStart | ToolCallProgress,
+) -> tuple[dict[str, Any], list[Any]]:
+    is_update = isinstance(update, ToolCallProgress)
+    data: dict[str, Any] = {"tool_call_id": update.tool_call_id}
+    if is_update:
+        data["update"] = True
+    fields = {
+        "title": update.title,
+        "kind": update.kind,
+        "status": update.status,
+        "input": update.raw_input,
+        "output": update.raw_output,
+    }
+    for key, value in fields.items():
+        if value is not None or not is_update:
+            data[key] = value
+    if update.locations is not None or not is_update:
+        data["locations"] = [
+            {"path": loc.path, "line": loc.line} for loc in update.locations or []
+        ]
+    items, diffs = _content_items(update.content)
+    if update.content is not None or not is_update:
+        data["content"] = items
+    return data, diffs
+
+
+# -- the ACP client of one live session ---------------------------------------------------
+
+
+class _Client:
+    """What the agent calls: ``session/update``, ``session/request_permission``,
+    ``elicitation/create``. ``fs/*`` and ``terminal/*`` are not declared."""
+
+    def __init__(self, runner: AcpRunner, live: _Live) -> None:
+        self._runner, self._live = runner, live
+
+    async def session_update(self, session_id: str, update: Any, **kwargs: Any) -> None:
+        try:
+            self._runner._on_update(self._live, update)
+        except _Fenced:
+            asyncio.ensure_future(self._runner._drop(self._live))
+        except Exception as exc:  # noqa: BLE001 - not left to the ACP library
+            self._runner._fail_soon(self._live, exc)
+
+    async def request_permission(
+        self, session_id: str, tool_call: Any, options: list[Any], **kwargs: Any
+    ) -> RequestPermissionResponse:
+        answer, _by = await self._runner._ask(
+            self._live,
+            EventKind.PERMISSION,
+            {
+                "tool_call_id": tool_call.tool_call_id,
+                "title": tool_call.title or "",
+                "options": [
+                    {"id": o.option_id, "name": o.name, "kind": o.kind} for o in options
+                ],
+            },
+            option_ids=tuple(o.option_id for o in options),
+            title=tool_call.title or "Permission",
+        )
+        if answer is None or answer.option_id is None:
+            return RequestPermissionResponse(outcome=DeniedOutcome(outcome="cancelled"))
+        return RequestPermissionResponse(
+            outcome=AllowedOutcome(outcome="selected", option_id=answer.option_id)
+        )
+
+    async def create_elicitation(self, message: str, mode: Any, **kwargs: Any) -> Any:
+        data: dict[str, Any] = {"message": message}
+        schema = getattr(mode, "requested_schema", None)
+        if schema is not None:
+            data["schema"] = schema.model_dump(
+                mode="json", by_alias=True, exclude_none=True
+            )
+        url = getattr(mode, "url", None)
+        if url is not None:
+            data["url"] = str(url)
+        tool_call_id = getattr(mode, "tool_call_id", None)
+        if tool_call_id is not None:
+            data["tool_call_id"] = tool_call_id
+        answer, _by = await self._runner._ask(
+            self._live, EventKind.QUESTION, data, title=message
+        )
+        if answer is None or answer.action in (None, "cancel"):
+            return CancelElicitationResponse(action="cancel")
+        if answer.action == "decline":
+            return DeclineElicitationResponse(action="decline")
+        return AcceptElicitationResponse(action="accept", content=answer.content or {})
+
+    async def ext_method(self, method: str, params: dict[str, Any]) -> dict[str, Any]:
+        raise RequestError.method_not_found(method)
+
+    async def ext_notification(self, method: str, params: dict[str, Any]) -> None:
+        return None
+
+
+CLIENT_CAPABILITIES = ClientCapabilities(
+    fs=FileSystemCapabilities(read_text_file=False, write_text_file=False),
+    terminal=False,
+    elicitation=ElicitationCapabilities(form=ElicitationFormCapabilities()),
+)
+
+
+class AcpRunner:
+    def __init__(
+        self,
+        *,
+        store: SessionStore,
+        transport: AgentTransport,
+        publisher: LivePublisher,
+        waits: WaitNotifier,
+        profiles: ProfileResolver,
+        clock: Clock,
+        ids: Ids,
+        settings: RunnerSettings | None = None,
+    ) -> None:
+        self.store, self.transport, self.publisher = store, transport, publisher
+        self.waits, self.profiles, self.clock, self.ids = waits, profiles, clock, ids
+        self.settings = settings or RunnerSettings()
+        self.instance_id: str | None = None
+        # Guards _lives, and each live session's stopping, turn and requests.
+        self._lock = threading.RLock()
+        self._lives: dict[str, _Live] = {}
+        self._loop: asyncio.AbstractEventLoop | None = None
+        self._thread: threading.Thread | None = None
+        self._idle_task: Future[None] | None = None
+        # Agents that still open (``_open``): stop() closes them too.
+        self._opening: set[asyncio.Future[AgentConnection]] = set()
+
+    # -- life of the runner ------------------------------------------------------
+
+    @property
+    def running(self) -> bool:
+        return self._loop is not None and self.instance_id is not None
+
+    def start(self, instance_id: str) -> None:
+        """Start the loop thread, then clean the sessions a crashed runner left."""
+        if self.running:
+            return
+        ready = threading.Event()
+        loop = asyncio.new_event_loop()
+
+        def run() -> None:
+            asyncio.set_event_loop(loop)
+            loop.call_soon(ready.set)
+            loop.run_forever()
+            loop.close()
+
+        self._thread = threading.Thread(
+            target=run, name="agent-session-runner", daemon=True
+        )
+        self._thread.start()
+        ready.wait(10)
+        self._loop = loop
+        self.instance_id = instance_id
+        with as_service_account("engine"):
+            self._call(self._adopt_leftovers(), timeout=None)
+        if self.settings.idle_check_seconds > 0:
+            self._idle_task = asyncio.run_coroutine_threadsafe(self._idle_loop(), loop)
+
+    def stop(self) -> None:
+        """End each running turn with ``interrupted``, close the waits, stop the
+        agents and clear ``runner``; then stop the loop. Before the lease goes."""
+        loop = self._loop
+        if loop is None:
+            return
+        if self._idle_task is not None:
+            self._idle_task.cancel()
+        try:
+            with as_service_account("engine"):
+                self._call(self._interrupt_all("engine shutdown"), timeout=CALL_TIMEOUT)
+        except Exception as exc:  # noqa: BLE001 - shutdown goes on
+            logger.warning(
+                f"agent_session: interrupting the live sessions failed: {exc}"
+            )
+        loop.call_soon_threadsafe(loop.stop)
+        if self._thread is not None:
+            self._thread.join(timeout=10)
+        with self._lock:
+            self._lives.clear()  # a runner started again holds none of them
+        self._loop = None
+        self._thread = None
+        self.instance_id = None
+
+    def _call(
+        self, coro: Coroutine[Any, Any, Any], timeout: float | None = CALL_TIMEOUT
+    ) -> Any:
+        loop = self._require_loop()
+        context = _current_context()
+
+        async def run() -> Any:
+            with use_call_context(context):
+                return await coro
+
+        return asyncio.run_coroutine_threadsafe(run(), loop).result(timeout)
+
+    def _submit(self, live: _Live, coro: Callable[[], Awaitable[Any]]) -> None:
+        loop = self._require_loop()
+
+        async def run() -> None:
+            task = asyncio.current_task()
+            assert task is not None
+            live.tasks.add(task)
+            try:
+                with use_call_context(live.context):
+                    await coro()
+            except asyncio.CancelledError:
+                pass
+            except _Fenced:
+                await self._drop(live)
+            except Exception as exc:  # noqa: BLE001 - written, never left running
+                logger.exception(f"agent_session {live.session.id}: {exc}")
+                with use_call_context(live.context):
+                    await self._recover(live, exc)
+            finally:
+                live.tasks.discard(task)
+
+        asyncio.run_coroutine_threadsafe(run(), loop)
+
+    def _require_loop(self) -> asyncio.AbstractEventLoop:
+        if self._loop is None or self.instance_id is None:
+            raise ServiceNotRunningError(
+                "Agent sessions run on the serving engine, which has not started them"
+            )
+        return self._loop
+
+    # -- what the service asks (any thread) -----------------------------------------------
+
+    def live_count(self) -> int:
+        with self._lock:
+            return len(self._lives)
+
+    def is_live(self, session_id: str) -> bool:
+        with self._lock:
+            return self._usable(session_id) is not None
+
+    def _usable(self, session_id: str) -> _Live | None:
+        """The live session that operations use (the caller holds the lock):
+        none while the one held is stopping."""
+        live = self._lives.get(session_id)
+        return None if live is None or live.stopping else live
+
+    def _reserve(self, session: Session, context: CallContext) -> _Live:
+        """A slot for a live agent (the caller holds the lock). A live session
+        of the same session that is stopping becomes its predecessor."""
+        held = self._lives.get(session.id)
+        if held is None and len(self._lives) >= self.settings.max_live_agents:
+            raise CapacityError(
+                f"This engine runs {self.settings.max_live_agents} live agents already"
+            )
+        live = _Live(session=session, context=context, predecessor=held)
+        self._lives[session.id] = live
+        return live
+
+    def start_session(
+        self, session: Session, prompt: list[dict[str, Any]] | None
+    ) -> str | None:
+        """Run a new session's agent; the first prompt's turn id, if any."""
+        self._require_loop()
+        with self._lock:
+            live = self._reserve(session, _current_context())
+            turn_id = self.ids.new("turn") if prompt else None
+            live.turn_id, live.turn_content = turn_id, prompt
+        self._submit(live, lambda: self._run_bring_up(live, load=False))
+        if turn_id is not None:
+            self._submit(live, lambda: self._turn(live, turn_id))
+        return turn_id
+
+    def check_can_run(self, session: Session) -> None:
+        """Refuse what cannot start or resume the agent of a stored session."""
+        if session.state in FINAL_STATES:
+            raise SessionClosedError(f"Session {session.id} is {session.state.value}")
+        if session.state == SessionState.STOPPED and not (
+            session.agent and session.agent.load_session and session.acp_session_id
+        ):
+            raise ResumeUnsupportedError(
+                f"The agent of session {session.id} cannot load a session again"
+            )
+
+    def prompt(self, session: Session, content: list[dict[str, Any]]) -> str:
+        self._require_loop()
+        with self._lock:
+            live = self._usable(session.id)
+            if live is not None and live.turn_id is not None:
+                raise TurnRunningError(f"A turn runs in session {session.id}")
+            bring_up = live is None
+            if live is None:
+                self.check_can_run(session)
+                live = self._reserve(session, _current_context())
+            turn_id = live.turn_id = self.ids.new("turn")
+            live.turn_content = content
+        if bring_up:
+            self._submit(live, lambda: self._run_bring_up(live, load=True))
+        self._submit(live, lambda: self._turn(live, turn_id))
+        return turn_id
+
+    def resume(self, session: Session) -> SessionState:
+        self._require_loop()
+        with self._lock:
+            held = self._usable(session.id)
+            if held is not None:
+                return held.session.state
+            self.check_can_run(session)
+            live = self._reserve(session, _current_context())
+        self._submit(live, lambda: self._run_bring_up(live, load=True))
+        return SessionState.STARTING
+
+    def answer(
+        self, session_id: str, request_id: str, answer: Answer, by: str
+    ) -> EventKind:
+        with self._lock:
+            live = self._usable(session_id)
+            request = live.requests.get(request_id) if live is not None else None
+            if live is None or request is None or request.future.done():
+                raise RequestNotOpenError(f"Request {request_id} is not open")
+            if request.kind == EventKind.PERMISSION:
+                if answer.option_id not in request.option_ids:
+                    raise InvalidAnswerError(
+                        f"Option {answer.option_id!r} is not offered: {list(request.option_ids)}"
+                    )
+                answer = Answer(option_id=answer.option_id)
+            else:
+                if answer.action not in ("accept", "decline", "cancel"):
+                    raise InvalidAnswerError(
+                        "A question's answer is accept, decline or cancel"
+                    )
+                if answer.content is not None and not isinstance(answer.content, dict):
+                    raise InvalidAnswerError("A question's content is an object")
+            del live.requests[request_id]
+            kind = request.kind
+        self._require_loop().call_soon_threadsafe(
+            _resolve, request.future, (answer, by)
+        )
+        return kind
+
+    def cancel(self, session_id: str, by: str) -> bool:
+        """Cancel the running turn; False when there is none."""
+        with self._lock:
+            live = self._usable(session_id)
+            if live is None or live.turn_id is None:
+                return False
+        return bool(self._call(self._cancel(live, by)))
+
+    def close(self, session: Session, by: str) -> Session:
+        return self._call(self._close(session, by))
+
+    def check_idle(self) -> list[str]:
+        """Stop the idle agents now (the periodic check does it too); their ids."""
+        return self._call(self._stop_idle())
+
+    # -- writes (loop thread) -------------------------------------------------------
+
+    def _emit(
+        self,
+        live: _Live,
+        kind: EventKind,
+        data: dict[str, Any],
+        *,
+        turn_id: str | None = None,
+        on_stored: Callable[[], None] | None = None,
+        **changes: Any,
+    ) -> SessionEvent:
+        """Store an event, move the session to it, publish it. ``on_stored``
+        runs once the event is stored, before the session write (which can
+        fail on its own)."""
+        if live.fenced or live.session.state in FINAL_STATES:
+            # After a final status, nothing more is written for the session.
+            live.fenced = True
+            raise _Fenced()
+        if kind != EventKind.TEXT:
+            self._flush_text(live)
+        now = self.clock.now()
+        fitted = fit_event_data(data, self.settings.max_event_bytes)
+        for attempt in (1, 2, 3):
+            event = SessionEvent(
+                session_id=live.session.id,
+                seq=live.session.last_seq + 1,
+                at=now,
+                turn_id=turn_id,
+                kind=kind,
+                data=fitted,
+            )
+            try:
+                self.store.append_event(event)
+                break
+            except StoreConflict as exc:
+                # The seq is taken. Still this runner's session (an append of
+                # its own that was stored, but whose reply was lost)? Then
+                # this event, if it is the one stored, is written already;
+                # else it goes after the newest. Another runner's, or none:
+                # fenced.
+                if attempt == 3 or not self._caught_up(live):
+                    live.fenced = True
+                    raise _Fenced() from exc
+                if self._is_stored(event):
+                    break
+        if on_stored is not None:
+            on_stored()
+        self._save(
+            live, last_seq=event.seq, updated_at=now, last_activity_at=now, **changes
+        )
+        self.publisher.publish(event)
+        return event
+
+    def _caught_up(self, live: _Live) -> bool:
+        """After a refused event: True when the stored session still names this
+        runner (and is not final), with ``live.session`` moved to its newest
+        stored event; False when another runner holds it, or none."""
+        current = self.store.get_session(live.session.id)
+        if current.runner != self.instance_id or current.state in FINAL_STATES:
+            return False
+        newest = self.store.newest_seq(
+            current.but(last_seq=max(current.last_seq, live.session.last_seq))
+        )
+        live.session = live.session.but(last_seq=newest, version=current.version)
+        return True
+
+    def _is_stored(self, event: SessionEvent) -> bool:
+        """Whether the store holds this very event at its seq."""
+        stored = self.store.read_events(
+            event.session_id, after_seq=event.seq - 1, limit=1
+        )
+        return bool(stored) and stored[0] == event
+
+    def _save(self, live: _Live, **changes: Any) -> None:
+        session = live.session.but(**changes)
+        try:
+            live.session = self.store.put_session(session)
+            return
+        except StoreConflict:
+            pass
+        except Exception:
+            # Unknown outcome: keep the change here (the next write carries it,
+            # and the next event follows the one just stored).
+            live.session = session
+            raise
+        current = self.store.get_session(session.id)
+        # Still what this writer holds? Another runner that took it, or cleaned
+        # it (``runner`` cleared), fences this one.
+        if current.runner != live.session.runner or current.state in FINAL_STATES:
+            live.fenced = True
+            raise _Fenced()
+        try:
+            live.session = self.store.put_session(
+                current.but(
+                    **{**changes, "last_seq": max(current.last_seq, session.last_seq)}
+                )
+            )
+        except StoreConflict as exc:
+            live.fenced = True
+            raise _Fenced() from exc
+
+    def _status(
+        self,
+        live: _Live,
+        state: SessionState,
+        detail: str | None = None,
+        **changes: Any,
+    ) -> None:
+        self._emit(
+            live,
+            EventKind.STATUS,
+            {"state": state.value, "detail": detail},
+            turn_id=live.active_turn
+            if state in (SessionState.RUNNING, SessionState.WAITING)
+            else None,
+            state=state,
+            **changes,
+        )
+
+    def _fresh(self, session_id: str) -> Session:
+        """The stored session, at its newest stored event."""
+        session = self.store.get_session(session_id)
+        newest = self.store.newest_seq(session)
+        return session if newest == session.last_seq else session.but(last_seq=newest)
+
+    # -- text ------------------------------------------------------------------------
+
+    def _add_text(self, live: _Live, role: str, text: str) -> None:
+        if live.text is not None and live.text[0] != role:
+            self._flush_text(live)
+        live.text = (role, (live.text[1] if live.text else "") + text)
+        if len(live.text[1].encode()) >= self.settings.text_merge_bytes:
+            self._flush_text(live)
+        elif live.text_timer is None:
+            loop = asyncio.get_running_loop()
+            live.text_timer = loop.call_later(
+                self.settings.text_merge_seconds, self._flush_text_safely, live
+            )
+
+    def _flush_text_safely(self, live: _Live) -> None:
+        """The merge timer's flush: outside any task, so its errors go where a
+        task's go."""
+        try:
+            self._flush_text(live)
+        except _Fenced:
+            asyncio.ensure_future(self._drop(live))
+        except Exception as exc:  # noqa: BLE001 - ends the turn, stops the agent
+            self._fail_soon(live, exc)
+
+    def _fail_soon(self, live: _Live, exc: BaseException) -> None:
+        """An unexpected error outside the live session's tasks (the merge
+        timer, a callback of the agent): recover in a task of the live session,
+        which a close or an interruption cancels. One recovery only."""
+        logger.exception(f"agent_session {live.session.id}: {exc}")
+        if live.stopping or live.recovering:
+            return
+
+        async def recover() -> None:
+            with use_call_context(live.context):
+                await self._recover(live, exc)
+
+        self._spawn(live, recover())
+
+    def _spawn(self, live: _Live, coro: Coroutine[Any, Any, Any]) -> None:
+        """A background task of the live session: ``_halt`` cancels it."""
+        task = asyncio.ensure_future(coro)
+        live.tasks.add(task)
+        task.add_done_callback(live.tasks.discard)
+
+    def _flush_text(self, live: _Live) -> None:
+        if live.text_timer is not None:
+            live.text_timer.cancel()
+            live.text_timer = None
+        pending, live.text = live.text, None
+        if pending is not None and pending[1]:
+            self._emit(
+                live,
+                EventKind.TEXT,
+                {"role": pending[0], "text": pending[1]},
+                turn_id=live.active_turn,
+            )
+
+    # -- what the agent sends ----------------------------------------------------------
+
+    def _on_update(self, live: _Live, update: Any) -> None:
+        if live.replaying or live.fenced:
+            return  # session/load sends again what is stored already
+        turn = live.active_turn
+        if isinstance(update, AgentMessageChunk | AgentThoughtChunk):
+            text = _text_of(update.content)
+            if text:
+                role = "agent" if isinstance(update, AgentMessageChunk) else "thought"
+                self._add_text(live, role, text)
+        elif isinstance(update, ToolCallStart | ToolCallProgress):
+            data, diffs = _tool_call_data(update)
+            self._emit(live, EventKind.TOOL_CALL, data, turn_id=turn)
+            for diff in diffs:
+                self._emit(
+                    live,
+                    EventKind.DIFF,
+                    {
+                        "tool_call_id": update.tool_call_id,
+                        "path": diff.path,
+                        "old_text": diff.old_text,
+                        "new_text": diff.new_text,
+                    },
+                    turn_id=turn,
+                )
+        elif isinstance(update, AgentPlanUpdate):
+            self._emit(
+                live,
+                EventKind.PLAN,
+                {
+                    "entries": [
+                        {
+                            "content": e.content,
+                            "priority": e.priority,
+                            "status": e.status,
+                        }
+                        for e in update.entries
+                    ]
+                },
+                turn_id=turn,
+            )
+        elif isinstance(update, UsageUpdate):
+            usage: dict[str, Any] = {
+                "context": {"used": update.used, "size": update.size}
+            }
+            if update.cost is not None:
+                usage["cost"] = {
+                    "amount": update.cost.amount,
+                    "currency": update.cost.currency,
+                }
+            self._emit(live, EventKind.USAGE, usage, turn_id=turn)
+        elif isinstance(update, CurrentModeUpdate):
+            self._emit(
+                live,
+                EventKind.MODE,
+                {"mode": update.current_mode_id},
+                turn_id=turn,
+                mode=update.current_mode_id,
+            )
+        # Other updates (available commands, ...) are not stored.
+
+    async def _ask(
+        self,
+        live: _Live,
+        kind: EventKind,
+        data: dict[str, Any],
+        *,
+        option_ids: tuple[str, ...] = (),
+        title: str,
+    ) -> tuple[Answer | None, str]:
+        """``_open_request``, its errors not left to the ACP library (which
+        only answers the agent with an error)."""
+        try:
+            return await self._open_request(
+                live, kind, data, option_ids=option_ids, title=title
+            )
+        except asyncio.CancelledError:
+            raise
+        except _Fenced:
+            asyncio.ensure_future(self._drop(live))
+            raise
+        except Exception as exc:
+            self._fail_soon(live, exc)
+            raise
+
+    async def _open_request(
+        self,
+        live: _Live,
+        kind: EventKind,
+        data: dict[str, Any],
+        *,
+        option_ids: tuple[str, ...] = (),
+        title: str,
+    ) -> tuple[Answer | None, str]:
+        """Open a request, wait for its answer (no limit), write the answer."""
+        request_id = self.ids.new("request")
+        future: asyncio.Future[tuple[Answer | None, str]] = (
+            asyncio.get_running_loop().create_future()
+        )
+        request = _Request(request_id, kind, future, option_ids)
+        open_requests = (*live.session.open_requests, (request_id, kind.value))
+        with self._lock:
+            live.requests[request_id] = request
+        try:
+            self._emit(
+                live,
+                kind,
+                {"request_id": request_id, **data},
+                turn_id=live.active_turn,
+                open_requests=open_requests,
+            )
+            if live.session.state == SessionState.RUNNING:
+                self._status(live, SessionState.WAITING)
+        except _Fenced:
+            with self._lock:
+                live.requests.pop(request_id, None)
+            raise
+        self.waits.open(live.session, request_id, kind, title)
+        answer, by = await future  # cancelled with the turn or the connection
+        self._answered(live, request_id, kind, answer, by)
+        return answer, by
+
+    def _answered(
+        self,
+        live: _Live,
+        request_id: str,
+        kind: EventKind,
+        answer: Answer | None,
+        by: str,
+    ) -> None:
+        if all(r[0] != request_id for r in live.session.open_requests):
+            return  # closed already (a cancel, the turn's end)
+        remaining = tuple(r for r in live.session.open_requests if r[0] != request_id)
+        if kind == EventKind.PERMISSION:
+            data: dict[str, Any] = (
+                {
+                    "request_id": request_id,
+                    "outcome": "selected",
+                    "option_id": answer.option_id,
+                    "by": by,
+                }
+                if answer is not None and answer.option_id is not None
+                else {"request_id": request_id, "outcome": "cancelled", "by": by}
+            )
+            answer_kind = EventKind.PERMISSION_ANSWER
+        else:
+            action = answer.action if answer is not None and answer.action else "cancel"
+            data = {"request_id": request_id, "action": action, "by": by}
+            if answer is not None and action == "accept":
+                data["content"] = answer.content or {}
+            answer_kind = EventKind.QUESTION_ANSWER
+        self._emit(
+            live, answer_kind, data, turn_id=live.active_turn, open_requests=remaining
+        )
+        self.waits.close(live.session, request_id)
+        if not remaining and live.session.state == SessionState.WAITING:
+            self._status(live, SessionState.RUNNING)
+
+    def _close_requests(self, live: _Live, by: str) -> None:
+        """Every open request ends cancelled (cancel, turn end, interruption, close)."""
+        with self._lock:
+            requests, live.requests = live.requests, {}
+        for request in requests.values():
+            if not request.future.done():
+                request.future.cancel()
+        for request_id, kind in live.session.open_requests:
+            self._answered(live, request_id, EventKind(kind), None, by)
+
+    # -- agent life ---------------------------------------------------------------
+
+    async def _run_bring_up(self, live: _Live, *, load: bool) -> None:
+        try:
+            live.up_ok = await self._bring_up(live, load=load)
+        finally:
+            live.up.set()  # the turns that wait for it go on, or stop
+
+    async def _bring_up(self, live: _Live, *, load: bool) -> bool:
+        """Start the agent: ``session/new`` (and the profile's mode), or
+        ``session/load``. False when it failed (the error is written)."""
+        if live.predecessor is not None:
+            await live.predecessor.down.wait()  # it writes its last events first
+            live.predecessor = None
+        # From the store: the newest event, and what an earlier write left.
+        session = live.session = self._fresh(live.session.id)
+        if session.state in FINAL_STATES:
+            self._forget(live)  # closed meanwhile: nothing to start
+            return False
+        try:
+            # A turn or requests that an earlier failure left open end first.
+            left = session.current_turn_id
+            if left is not None and self._turn_end_stored(session, left):
+                self._save(live, current_turn_id=None, open_requests=())
+            elif left is not None:
+                self._end_turn(
+                    live,
+                    left,
+                    StopReason.INTERRUPTED,
+                    state=SessionState.STOPPED,
+                    detail="turn left open",
+                    runner=None,
+                )
+            elif session.open_requests:
+                self._close_requests(live, SERVICE_ACTOR)
+            self._status(
+                live,
+                SessionState.STARTING,
+                "resume" if load else None,
+                runner=self.instance_id,
+            )
+            profile = self.profiles.resolve(session.profile_id, session.workspace_id)
+            connection = await self._open(
+                LaunchSpec(
+                    command=profile.command,
+                    args=profile.args,
+                    env=dict(profile.env),
+                    cwd=profile.cwd,
+                    placement=dict(profile.placement),
+                    owner=session.owner,
+                    session_id=session.id,
+                )
+            )
+            live.connection = connection
+            if live.stopping:  # closed or interrupted while it opened
+                await self._stop_connection(live)
+                return False
+            client = ClientSideConnection(
+                cast(Any, _Client(self, live)),
+                ByteStreamTransport(connection),
+                use_unstable_protocol=True,
+            )
+            live.client = client
+            init = await client.initialize(
+                protocol_version=PROTOCOL_VERSION,
+                client_capabilities=CLIENT_CAPABILITIES,
+                client_info=Implementation(name=CLIENT_NAME, version=_core_version()),
+            )
+            info = init.agent_info
+            capabilities = init.agent_capabilities
+            agent = AgentInfo(
+                name=info.name if info else "",
+                version=info.version if info else "",
+                protocol_version=init.protocol_version,
+                load_session=bool(capabilities and capabilities.load_session),
+            )
+            if load:
+                if not agent.load_session or not session.acp_session_id:
+                    raise ResumeUnsupportedError(
+                        "The agent cannot load its session again"
+                    )
+                live.replaying = True
+                loaded = await client.load_session(
+                    cwd=connection.cwd,
+                    session_id=session.acp_session_id,
+                    mcp_servers=[],
+                )
+                await _updates_handled(client, session.acp_session_id)
+                live.replaying = False  # what comes now is new
+                mode = (
+                    loaded.modes.current_mode_id
+                    if loaded and loaded.modes
+                    else live.session.mode
+                )
+                acp_session_id = session.acp_session_id
+            else:
+                created = await client.new_session(cwd=connection.cwd, mcp_servers=[])
+                acp_session_id = created.session_id
+                mode = created.modes.current_mode_id if created.modes else None
+                live.session = live.session.but(acp_session_id=acp_session_id)
+                if profile.mode and profile.mode != mode:
+                    await client.set_session_mode(
+                        session_id=acp_session_id, mode_id=profile.mode
+                    )
+                    mode = profile.mode
+            live.ready = True
+            self._watch(live, connection)
+            self._status(
+                live,
+                SessionState.IDLE,
+                acp_session_id=acp_session_id,
+                agent=agent,
+                mode=mode,
+            )
+            return True
+        except asyncio.CancelledError:
+            raise
+        except _Fenced:
+            raise
+        except Exception as exc:  # noqa: BLE001 - written as an error event
+            await self._fail_bring_up(live, exc, load=load)
+            live.replaying = False  # the agent is stopped: nothing more comes
+            return False
+
+    async def _open(self, spec: LaunchSpec) -> AgentConnection:
+        """``transport.open``, safe to cancel: an agent that starts after a
+        cancel (a close, an interruption) is stopped when it is there."""
+        opening = asyncio.ensure_future(self.transport.open(spec))
+        self._opening.add(opening)
+        opening.add_done_callback(self._opening.discard)
+        try:
+            return await asyncio.shield(opening)
+        except asyncio.CancelledError:
+
+            def stop_late(done: asyncio.Future[AgentConnection]) -> None:
+                if not done.cancelled() and done.exception() is None:
+                    asyncio.ensure_future(done.result().close())
+
+            opening.add_done_callback(stop_late)
+            raise
+
+    async def _fail_bring_up(
+        self, live: _Live, exc: BaseException, *, load: bool
+    ) -> None:
+        stderr = live.connection.stderr_tail() if live.connection else ""
+        with self._lock:
+            live.stopping = True
+        try:
+            await self._stop_connection(live)
+            self._emit(
+                live,
+                EventKind.ERROR,
+                {
+                    "code": "resume_failed" if load else "start_failed",
+                    "message": _message(exc),
+                    "stderr": stderr[-STDERR_IN_ERRORS:],
+                },
+            )
+            self._end_unstarted_turn(live, StopReason.ERROR)
+            # A session that never had an agent session is failed (read only);
+            # one that had stays stopped and readable.
+            self._status(
+                live,
+                self._without_agent(live),
+                "start failed",
+                runner=None,
+                current_turn_id=None,
+            )
+        finally:
+            self._forget(live)
+
+    @staticmethod
+    def _without_agent(live: _Live) -> SessionState:
+        """The state of a session whose agent stopped."""
+        return (
+            SessionState.STOPPED if live.session.acp_session_id else SessionState.FAILED
+        )
+
+    def _watch(self, live: _Live, connection: AgentConnection) -> None:
+        async def watch() -> None:
+            status = await connection.wait()
+            await asyncio.sleep(0)  # a turn in progress reports the exit itself
+            with self._lock:
+                if (
+                    live.stopping
+                    or live.fenced
+                    or live.turn_id is not None
+                    or self._lives.get(live.session.id) is not live
+                ):
+                    return
+                live.stopping = True  # from now on, a prompt starts a new agent
+            with use_call_context(live.context):
+                try:
+                    await self._stop_connection(live)
+                    self._close_requests(live, SERVICE_ACTOR)
+                    self._emit(
+                        live,
+                        EventKind.ERROR,
+                        {
+                            "code": "agent_exit",
+                            "message": f"The agent stopped (exit status {status})",
+                            "stderr": connection.stderr_tail()[-STDERR_IN_ERRORS:],
+                        },
+                    )
+                    self._status(
+                        live, SessionState.STOPPED, "agent stopped", runner=None
+                    )
+                except _Fenced:
+                    pass
+                finally:
+                    self._forget(live)
+
+        self._spawn(live, watch())
+
+    async def _stop_connection(self, live: _Live) -> None:
+        live.stopping = True
+        live.ready = False
+        client, live.client = live.client, None
+        connection, live.connection = live.connection, None
+        closing = [
+            asyncio.ensure_future(target.close())
+            for target in (client, connection)
+            if target is not None
+        ]
+        if closing:
+            # A cancel of the caller does not stop the closes (no process stays).
+            await asyncio.shield(asyncio.gather(*closing, return_exceptions=True))
+
+    def _forget(self, live: _Live) -> None:
+        """Drop a live session that has stopped (its writes are done)."""
+        with self._lock:
+            live.stopping = True
+            if self._lives.get(live.session.id) is live:
+                del self._lives[live.session.id]
+        if live.text_timer is not None:
+            live.text_timer.cancel()
+            live.text_timer = None
+        live.up.set()
+        live.down.set()
+
+    async def _drop(self, live: _Live) -> None:
+        """Fenced: stop the agent and write nothing."""
+        live.fenced = True
+        live.stopping = True
+        for task in list(live.tasks):
+            if task is not asyncio.current_task():
+                task.cancel()
+        try:
+            await self._stop_connection(live)
+        finally:
+            self._forget(live)
+
+    async def _recover(self, live: _Live, exc: BaseException) -> None:
+        """An unexpected error in a background task: the turn ends with
+        ``error``, the agent stops, and the session is ``stopped``, so nothing
+        stays locked in ``running``."""
+        if live.recovering:
+            return
+        live.recovering = True
+        try:
+            await self._halt(live)  # its other tasks write nothing more
+            if live.fenced:
+                return
+            turn_id = live.turn_id
+            self._emit(
+                live,
+                EventKind.ERROR,
+                {"code": "internal_error", "message": _message(exc)},
+                turn_id=turn_id if live.active_turn == turn_id else None,
+            )
+            if turn_id is not None and live.active_turn == turn_id:
+                self._end_turn(
+                    live,
+                    turn_id,
+                    StopReason.ERROR,
+                    state=self._without_agent(live),
+                    runner=None,
+                )
+            else:
+                self._end_unstarted_turn(live, StopReason.ERROR)
+                self._close_requests(live, SERVICE_ACTOR)
+                self._status(
+                    live,
+                    self._without_agent(live),
+                    "internal error",
+                    runner=None,
+                    current_turn_id=None,
+                )
+        except _Fenced:
+            pass  # closed meanwhile, or another runner's now
+        except Exception as again:  # noqa: BLE001 - the store may be down too
+            # The store keeps the turn open: the next bring-up ends it.
+            logger.warning(f"agent_session {live.session.id}: recovery failed: {again}")
+        finally:
+            self._forget(live)
+
+    # -- turns ------------------------------------------------------------------------
+
+    async def _turn(self, live: _Live, turn_id: str) -> None:
+        await live.up.wait()  # never before the agent is up
+        if not live.up_ok or live.stopping or live.turn_id != turn_id:
+            return  # the bring-up failed, or the turn was cancelled or closed
+        content = live.turn_content or []
+        live.turn_task = asyncio.current_task()  # type: ignore[assignment]
+        live.active_turn = turn_id
+        self._emit(live, EventKind.TURN_START, {"turn_id": turn_id}, turn_id=turn_id)
+        self._emit(live, EventKind.USER_MESSAGE, {"content": content}, turn_id=turn_id)
+        self._status(live, SessionState.RUNNING, current_turn_id=turn_id)
+        client = live.client
+        acp_session_id = live.session.acp_session_id
+        if client is None or acp_session_id is None:
+            raise RuntimeError("The agent is up but has no client")
+        try:
+            response = await client.prompt(
+                session_id=acp_session_id,
+                prompt=[
+                    TextContentBlock(type="text", text=block.get("text", ""))
+                    for block in content
+                    if block.get("type", "text") == "text"
+                ],
+            )
+        except asyncio.CancelledError:
+            raise
+        except RequestError as exc:  # the agent answered with an error: it lives
+            self._emit(
+                live,
+                EventKind.ERROR,
+                {"code": "acp_error", "message": _message(exc)},
+                turn_id=turn_id,
+            )
+            self._end_turn(live, turn_id, StopReason.ERROR)
+            return
+        except Exception as exc:  # noqa: BLE001 - the stream to the agent is lost
+            await self._agent_lost(live, turn_id, exc)
+            return
+        self._flush_text(live)
+        usage = response.usage
+        if usage is not None:
+            tokens = {
+                "input": usage.input_tokens,
+                "output": usage.output_tokens,
+                "total": usage.total_tokens,
+                "thought": usage.thought_tokens,
+                "cache_read": usage.cached_read_tokens,
+                "cache_write": usage.cached_write_tokens,
+            }
+            self._emit(
+                live,
+                EventKind.USAGE,
+                {"tokens": {k: v for k, v in tokens.items() if v is not None}},
+                turn_id=turn_id,
+            )
+        try:
+            reason = StopReason(response.stop_reason)
+        except ValueError:
+            reason = StopReason.END_TURN  # a stop reason of a later ACP version
+        self._end_turn(live, turn_id, reason)
+
+    def _end_turn(
+        self,
+        live: _Live,
+        turn_id: str,
+        reason: StopReason,
+        *,
+        state: SessionState | None = None,
+        detail: str | None = None,
+        **changes: Any,
+    ) -> None:
+        live.active_turn = turn_id
+        self._flush_text(live)
+        self._close_requests(live, SERVICE_ACTOR)
+        self._emit(
+            live,
+            EventKind.TURN_END,
+            {"turn_id": turn_id, "stop_reason": reason.value},
+            turn_id=turn_id,
+            on_stored=lambda: self._turn_done(live, turn_id),
+        )
+        self._status(
+            live, state or SessionState.IDLE, detail, current_turn_id=None, **changes
+        )
+
+    def _end_unstarted_turn(self, live: _Live, reason: StopReason) -> None:
+        """A reserved turn that never reached the agent (its bring-up failed, a
+        cancel came first): its start, its prompt and its end, so the history
+        stays whole. The session's state does not change."""
+        turn_id = live.turn_id
+        if turn_id is None or live.active_turn == turn_id:
+            return
+        content = live.turn_content or []
+
+        def started() -> None:
+            live.active_turn = turn_id  # stored: an error now ends it, once
+
+        self._emit(
+            live,
+            EventKind.TURN_START,
+            {"turn_id": turn_id},
+            turn_id=turn_id,
+            on_stored=started,
+        )
+        self._emit(live, EventKind.USER_MESSAGE, {"content": content}, turn_id=turn_id)
+        self._emit(
+            live,
+            EventKind.TURN_END,
+            {"turn_id": turn_id, "stop_reason": reason.value},
+            turn_id=turn_id,
+            on_stored=lambda: self._turn_done(live, turn_id),
+        )
+
+    def _turn_done(self, live: _Live, turn_id: str) -> None:
+        """The turn's end is stored: nothing ends it again."""
+        live.active_turn = None
+        with self._lock:
+            if live.turn_id == turn_id:
+                live.turn_id = None
+                live.turn_content = None
+                live.turn_task = None
+
+    def _turn_end_stored(self, session: Session, turn_id: str) -> bool:
+        """Whether the store has the end of ``turn_id`` among the session's
+        newest events (an end whose session write failed)."""
+        recent = self.store.read_events(
+            session.id, after_seq=max(0, session.last_seq - 50), limit=100
+        )
+        return any(
+            e.kind == EventKind.TURN_END and e.data.get("turn_id") == turn_id
+            for e in recent
+        )
+
+    async def _agent_lost(self, live: _Live, turn_id: str, exc: BaseException) -> None:
+        with self._lock:
+            live.stopping = True
+        connection = live.connection
+        status = None
+        if connection is not None:
+            with contextlib.suppress(Exception):
+                status = await asyncio.wait_for(connection.wait(), timeout=2)
+        stderr = connection.stderr_tail() if connection else ""
+        try:
+            self._emit(
+                live,
+                EventKind.ERROR,
+                {
+                    "code": "agent_exit",
+                    "message": f"The agent stopped (exit status {status}): {_message(exc)}",
+                    "stderr": stderr[-STDERR_IN_ERRORS:],
+                },
+                turn_id=turn_id,
+            )
+            await self._stop_connection(live)
+            self._end_turn(
+                live, turn_id, StopReason.ERROR, state=SessionState.STOPPED, runner=None
+            )
+        finally:
+            self._forget(live)
+
+    async def _cancel(self, live: _Live, by: str) -> bool:
+        try:
+            return await self._cancel_turn(live, by)
+        except _Fenced:
+            await self._drop(live)
+            return False
+
+    async def _cancel_turn(self, live: _Live, by: str) -> bool:
+        if live.predecessor is not None:
+            # A new agent that waits for the old one: the old one writes its
+            # last events first, and this one reads the store after them.
+            await self._settle(live)
+        turn_id = live.turn_id
+        if turn_id is None or live.stopping:
+            return False
+        if live.active_turn != turn_id:
+            # Not sent to the agent yet (it may still start): the turn ends
+            # here, and its task finds it ended. The agent goes on.
+            self._end_unstarted_turn(live, StopReason.CANCELLED)
+            return True
+        client = live.client
+        acp_session_id = live.session.acp_session_id
+        if client is not None and acp_session_id is not None:
+            with contextlib.suppress(Exception):
+                await client.cancel(session_id=acp_session_id)
+        # ACP: the client answers each open permission request with ``cancelled``.
+        with self._lock:
+            requests, live.requests = live.requests, {}
+        for request in requests.values():
+            _resolve(request.future, (None, by))
+        return True
+
+    async def _halt(self, live: _Live) -> None:
+        """Stop a live session's tasks and its agent (close, interruption)."""
+        with self._lock:
+            live.stopping = True
+        current = asyncio.current_task()
+        tasks = [task for task in live.tasks if task is not current]
+        for task in tasks:
+            task.cancel()
+        for task in tasks:
+            with contextlib.suppress(BaseException):
+                await task
+        await self._stop_connection(live)
+
+    async def _settle(self, live: _Live) -> None:
+        """After ``_halt``: the predecessor is down, and ``live.session`` is the
+        stored one, at its newest event."""
+        if live.predecessor is not None:
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(live.predecessor.down.wait(), CLOSE_TIMEOUT)
+            live.predecessor = None
+        live.session = self._fresh(live.session.id)
+
+    async def _close(self, session: Session, by: str) -> Session:
+        try:
+            return await self._close_session(session, by)
+        except _Fenced:
+            raise SessionClosedError(
+                f"Session {session.id} is closed, or held by another engine"
+            ) from None
+
+    async def _close_session(self, session: Session, by: str) -> Session:
+        with self._lock:
+            live = self._lives.get(session.id)
+        if live is None:
+            current = self._fresh(session.id)
+            if current.state in FINAL_STATES:
+                return current
+            if current.runner not in (None, self.instance_id):
+                raise SessionClosedError(f"Session {session.id} runs on another engine")
+            live = _Live(session=current, context=_current_context())
+            self._status(
+                live,
+                SessionState.CLOSED,
+                f"closed by {by}",
+                runner=None,
+                current_turn_id=None,
+            )
+            return live.session
+        try:
+            await self._halt(live)
+            await self._settle(live)
+            if live.session.state in FINAL_STATES:
+                return live.session
+            turn_id = live.turn_id
+            if turn_id is not None and live.active_turn == turn_id:
+                self._end_turn(
+                    live,
+                    turn_id,
+                    StopReason.CANCELLED,
+                    state=SessionState.CLOSED,
+                    detail=f"closed by {by}",
+                    runner=None,
+                )
+            else:
+                self._end_unstarted_turn(live, StopReason.CANCELLED)
+                self._close_requests(live, SERVICE_ACTOR)
+                self._status(
+                    live,
+                    SessionState.CLOSED,
+                    f"closed by {by}",
+                    runner=None,
+                    current_turn_id=None,
+                )
+            return live.session
+        finally:
+            self._forget(live)
+
+    async def _interrupt(self, live: _Live, detail: str) -> None:
+        try:
+            await self._halt(live)
+            if live.fenced:
+                return
+            await self._settle(live)
+            if live.session.state in FINAL_STATES:
+                return
+            final = self._without_agent(live)
+            turn_id = live.turn_id
+            if turn_id is not None and live.active_turn == turn_id:
+                self._end_turn(
+                    live,
+                    turn_id,
+                    StopReason.INTERRUPTED,
+                    state=final,
+                    detail=detail,
+                    runner=None,
+                )
+            else:
+                self._end_unstarted_turn(live, StopReason.INTERRUPTED)
+            if live.session.state != final or live.session.runner is not None:
+                self._close_requests(live, SERVICE_ACTOR)
+                self._status(live, final, detail, runner=None, current_turn_id=None)
+        except _Fenced:
+            pass
+        except Exception as exc:  # noqa: BLE001 - every other session still stops
+            logger.warning(
+                f"agent_session {live.session.id}: interrupting it failed: {exc}"
+            )
+        finally:
+            self._forget(live)
+
+    async def _interrupt_all(self, detail: str) -> None:
+        with self._lock:
+            lives = list(self._lives.values())
+        await asyncio.gather(*(self._interrupt(live, detail) for live in lives))
+
+        # An agent that still opens has no live session to stop it: stop it here.
+        async def stop_opening(opening: asyncio.Future[AgentConnection]) -> None:
+            try:
+                connection = await asyncio.wait_for(
+                    asyncio.shield(opening), CLOSE_TIMEOUT
+                )
+                await connection.close()
+            except Exception as exc:  # noqa: BLE001 - shutdown goes on
+                logger.warning(f"agent_session: an opening agent did not stop: {exc}")
+
+        await asyncio.gather(*(stop_opening(o) for o in list(self._opening)))
+
+    async def _adopt_leftovers(self) -> None:
+        """Sessions in a live state that no live runner holds (a crashed engine,
+        or one that stopped between two writes): their turn ends with
+        ``interrupted``, their waits close, they become ``stopped``."""
+        for session in list(self.store.sessions_in_states(LIVE_STATES)):
+            if session.runner == self.instance_id:
+                continue
+            try:
+                # Claim it first: the runner it names, if it still runs, is
+                # fenced at its next write, before this one writes events.
+                claimed = self.store.put_session(session.but(runner=self.instance_id))
+                newest = self.store.newest_seq(claimed)
+                live = _Live(
+                    session=claimed.but(last_seq=newest), context=_current_context()
+                )
+                final = self._without_agent(live)
+                left = session.current_turn_id
+                if left is not None and self._turn_end_stored(live.session, left):
+                    # Its end is stored (a session write failed after it).
+                    self._status(
+                        live,
+                        final,
+                        "engine restart",
+                        runner=None,
+                        current_turn_id=None,
+                        open_requests=(),
+                    )
+                elif left is not None:
+                    live.turn_id = live.active_turn = left
+                    self._end_turn(
+                        live,
+                        left,
+                        StopReason.INTERRUPTED,
+                        state=final,
+                        detail="engine restart",
+                        runner=None,
+                    )
+                else:
+                    self._close_requests(live, SERVICE_ACTOR)
+                if live.session.state != final or live.session.runner is not None:
+                    self._status(
+                        live, final, "engine restart", runner=None, current_turn_id=None
+                    )
+            except (_Fenced, StoreConflict):
+                logger.info(f"agent_session {session.id}: another engine cleaned it")
+            except Exception as exc:  # noqa: BLE001 - one session never stops the start
+                logger.warning(f"agent_session {session.id}: cleanup failed: {exc}")
+
+    async def _idle_loop(self) -> None:
+        while True:
+            await asyncio.sleep(self.settings.idle_check_seconds)
+            try:
+                with as_service_account("engine"):
+                    await self._stop_idle()
+            except Exception as exc:  # noqa: BLE001
+                logger.warning(f"agent_session: idle check failed: {exc}")
+
+    async def _stop_idle(self) -> list[str]:
+        now = self.clock.now()
+        stopping: list[_Live] = []
+        with self._lock:
+            for live in self._lives.values():
+                if (
+                    live.stopping
+                    or not live.ready
+                    or live.turn_id is not None
+                    or live.requests
+                ):
+                    continue
+                idle = (now - live.session.last_activity_at).total_seconds()
+                if idle >= self.settings.idle_stop_seconds:
+                    live.stopping = True  # from now on, a prompt starts a new agent
+                    stopping.append(live)
+        for live in stopping:
+            try:
+                await self._stop_connection(live)
+                self._status(live, SessionState.STOPPED, "idle", runner=None)
+            except _Fenced:
+                pass
+            except Exception as exc:  # noqa: BLE001 - the other agents still stop
+                logger.warning(f"agent_session {live.session.id}: idle stop: {exc}")
+            finally:
+                self._forget(live)
+        return [live.session.id for live in stopping]
+
+
+def _resolve(future: asyncio.Future[Any], value: Any) -> None:
+    if not future.done():
+        future.set_result(value)
+
+
+async def _updates_handled(client: ClientSideConnection, session_id: str) -> None:
+    """Wait for the ``session/update`` notifications received so far."""
+    tracker = getattr(client, "_session_updates", None)
+    wait = getattr(tracker, "wait", None)
+    for _ in range(3):
+        await asyncio.sleep(0)
+    if wait is not None:
+        await wait(session_id)
+
+
+def _message(exc: BaseException) -> str:
+    text = str(exc) or type(exc).__name__
+    data = getattr(exc, "data", None)
+    if isinstance(data, dict) and data.get("details"):
+        text = f"{text}: {data['details']}"
+    return text[:2000]
+
+
+def _current_context() -> CallContext:
+    from naas_abi_core.engine.call_context import current_call_context
+
+    return current_call_context()
+
+
+__all__ = ["AcpRunner", "RunnerSettings", "fit_event_data"]

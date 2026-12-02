@@ -989,6 +989,7 @@ operations map):
 | `discovery` | `module`, `agent`, `model`, `app`, `job`, `job_run` (path, platform), `run` (path, personal, platform) |
 | `source_control` | `repo` (id prefix), `branch`, `proposal` (path), `forge_user` (personal, platform) |
 | `coding_environment` | `environment` (path, personal, placed), `template` (platform), `coder_user` (personal, platform) |
+| `agent_session` | `session` (path, personal, placed), `service` (singleton, platform) |
 | `identity` | `provider` (opaque, platform) |
 | `iam` | `attachment` (path, at its scope's container), `policy` and `group` (opaque, at their owner); `principal`, `key` (personal for personal keys), `manifest`, `placement`, `container`, `catalog`, `audience` (platform); `scope` (deprecated, authorizes nothing) |
 | `module` | `agent`, `app`, `workflow`, `pipeline` (path, module scopes): see "Module scopes" |
@@ -2240,7 +2241,8 @@ iam.broker_permissions(principal, key)  # records from authenticate_key; never c
   checked at submission, registered at approval.
   `modules.auto_approve` approves on submission (the `abi dev` overlay only; fresh
   configs and the Docker templates keep `false`). A manifest whose bus topics sit under a
-  reserved root or nested in another approved topic is refused at submission and approval.
+  reserved root (`abi`, `evt`, `_INBOX`, `triple_store`, `agent_session`, `$`, `_`) or
+  nested in another approved topic is refused at submission and approval.
 - **First-party modules.** `provision_first_party_module(project, module_id, key=,
   manifest=)` readies a module that ships with the engine, at boot, in process only
   (unchecked like `bootstrap`; no NATS endpoint). The engine calls it for the built-in
@@ -2516,8 +2518,10 @@ The engine's broker control (`engine/nats_broker_control.py`,
 `abi.broker.v1.<operation>`) creates the streams and consumers modules use
 and writes the jobs stream for them, checked against `broker_grants`:
 modules never create or change a stream or a consumer. `broker.py` documents what each grant
-reaches; a bus topic under `abi`, `evt`, `_INBOX`, `triple_store`, `$` or `_` is
-refused at submission and approval. A module's connection is offered `broker.IAM_ALWAYS`
+reaches; a bus topic under `abi`, `evt`, `_INBOX`, `triple_store`, `agent_session`,
+`$` or `_` is refused at submission and approval (the platform's topics: the bus
+checks no subscriber, so a granted platform topic would skip the owning service's
+checks). A module's connection is offered `broker.IAM_ALWAYS`
 only; the other IAM operations (every mutation, every list) need
 the matching `iam:` action. Bus and event grants follow the action
 (`bus:Publish` vs `bus:Consume`; `event:Append` publishes, the read actions

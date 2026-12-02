@@ -1,0 +1,183 @@
+"""The ``SessionStore`` contract: each adapter's test subclasses
+``GenericSessionStoreTest`` and gives a ``store`` fixture on an empty store."""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime, timedelta
+
+import pytest
+
+from naas_abi_core.services.agent_session.adapters.secondary.SessionStoreInMemoryAdapter import (
+    SessionStoreInMemoryAdapter,
+)
+from naas_abi_core.services.agent_session.AgentSessionPorts import (
+    LIVE_STATES,
+    AgentInfo,
+    EventKind,
+    Session,
+    SessionEvent,
+    SessionState,
+    SessionStore,
+    StoreConflict,
+    StoredSessionNotFound,
+)
+
+T0 = datetime(2026, 12, 1, 12, 0, tzinfo=UTC)
+
+
+def a_session(
+    id: str,
+    *,
+    owner: str = "alice",
+    workspace: str = "ws-1",
+    state: SessionState = SessionState.IDLE,
+    minute: int = 0,
+) -> Session:
+    at = T0 + timedelta(minutes=minute)
+    return Session(
+        id=id,
+        owner=owner,
+        workspace_id=workspace,
+        profile_id="fake",
+        state=state,
+        created_at=at,
+        updated_at=at,
+        last_activity_at=at,
+    )
+
+
+def an_event(
+    session_id: str, seq: int, kind: EventKind = EventKind.TEXT
+) -> SessionEvent:
+    return SessionEvent(
+        session_id=session_id,
+        seq=seq,
+        at=T0 + timedelta(seconds=seq),
+        kind=kind,
+        data={
+            "role": "agent",
+            "text": f"chunk {seq}",
+            "nested": {"list": [1, "two", None]},
+        },
+        turn_id="turn-1",
+    )
+
+
+class GenericSessionStoreTest:
+    @pytest.fixture
+    def store(self) -> SessionStore:
+        raise NotImplementedError
+
+    # -- sessions -----------------------------------------------------------------
+
+    def test_a_session_round_trips(self, store: SessionStore):
+        session = a_session("s1").but(
+            container="abi:nexus:organization/o/nexus:workspace/ws-1",
+            title="A title",
+            acp_session_id="acp-1",
+            agent=AgentInfo(
+                name="fake", version="1", protocol_version=1, load_session=True
+            ),
+            mode="default",
+            current_turn_id="turn-1",
+            open_requests=(("r1", "permission"), ("r2", "question")),
+            last_seq=0,
+            runner="engine-1",
+        )
+        created = store.create_session(session)
+        assert created.version >= 1
+        read = store.get_session("s1")
+        assert read == created
+        assert read.open_request_ids == ("r1", "r2")
+
+    def test_create_is_create_only(self, store: SessionStore):
+        store.create_session(a_session("s1"))
+        with pytest.raises(StoreConflict):
+            store.create_session(a_session("s1"))
+
+    def test_put_uses_the_version(self, store: SessionStore):
+        created = store.create_session(a_session("s1"))
+        moved = store.put_session(created.but(state=SessionState.RUNNING))
+        assert moved.version > created.version
+        assert store.get_session("s1").state == SessionState.RUNNING
+        with pytest.raises(StoreConflict):  # a stale version loses
+            store.put_session(created.but(state=SessionState.STOPPED))
+        assert store.get_session("s1").state == SessionState.RUNNING
+        with pytest.raises(StoreConflict):  # never stored
+            store.put_session(a_session("s2"))
+
+    def test_a_missing_session(self, store: SessionStore):
+        with pytest.raises(StoredSessionNotFound):
+            store.get_session("nope")
+
+    def test_lists_are_newest_first_and_filtered(self, store: SessionStore):
+        store.create_session(a_session("a1", minute=1))
+        store.create_session(a_session("a2", minute=2, workspace="ws-2"))
+        store.create_session(a_session("a3", minute=3, state=SessionState.STOPPED))
+        store.create_session(a_session("b1", minute=4, owner="bob"))
+        assert [s.id for s in store.list_sessions(owner="alice").items] == [
+            "a3",
+            "a2",
+            "a1",
+        ]
+        assert [s.id for s in store.list_sessions().items] == ["b1", "a3", "a2", "a1"]
+        assert [
+            s.id for s in store.list_sessions(owner="alice", workspace_id="ws-2").items
+        ] == ["a2"]
+        assert [
+            s.id for s in store.list_sessions(state=SessionState.STOPPED).items
+        ] == ["a3"]
+        first = store.list_sessions(owner="alice", limit=2)
+        assert [s.id for s in first.items] == ["a3", "a2"] and first.cursor is not None
+        rest = store.list_sessions(owner="alice", limit=2, cursor=first.cursor)
+        assert [s.id for s in rest.items] == ["a1"] and rest.cursor is None
+
+    def test_sessions_in_states(self, store: SessionStore):
+        store.create_session(a_session("s1", state=SessionState.RUNNING))
+        store.create_session(a_session("s2", state=SessionState.STOPPED))
+        store.create_session(a_session("s3", state=SessionState.STARTING))
+        store.create_session(a_session("s4", state=SessionState.CLOSED))
+        assert {s.id for s in store.sessions_in_states(LIVE_STATES)} == {"s1", "s3"}
+
+    # -- events -------------------------------------------------------------------
+
+    def test_events_come_back_in_seq_order(self, store: SessionStore):
+        for seq in range(1, 13):  # past 9, so that a text order would differ
+            store.append_event(an_event("s1", seq))
+        store.append_event(an_event("s2", 1))
+        events = store.read_events("s1")
+        assert [e.seq for e in events] == list(range(1, 13))
+        assert events[0] == an_event("s1", 1)
+        assert [e.seq for e in store.read_events("s1", after_seq=10)] == [11, 12]
+        assert [e.seq for e in store.read_events("s1", after_seq=3, limit=2)] == [4, 5]
+        assert [e.seq for e in store.read_events("s2")] == [1]
+
+    def test_events_are_create_only(self, store: SessionStore):
+        store.append_event(an_event("s1", 1))
+        with pytest.raises(StoreConflict):
+            store.append_event(an_event("s1", 1, EventKind.STATUS))
+        assert store.read_events("s1")[0].kind == EventKind.TEXT
+
+    def test_events_have_no_gap(self, store: SessionStore):
+        with pytest.raises(StoreConflict):
+            store.append_event(an_event("s1", 2))
+        with pytest.raises(StoreConflict):
+            store.append_event(an_event("s1", 0))
+        store.append_event(an_event("s1", 1))
+        with pytest.raises(StoreConflict):
+            store.append_event(an_event("s1", 3))
+        store.append_event(an_event("s1", 2))
+        assert [e.seq for e in store.read_events("s1")] == [1, 2]
+
+    def test_newest_seq_reads_past_a_lagging_session(self, store: SessionStore):
+        session = store.create_session(a_session("s1").but(last_seq=1))
+        for seq in (1, 2, 3):
+            store.append_event(an_event("s1", seq))
+        assert store.event_exists("s1", 3) and not store.event_exists("s1", 4)
+        assert store.newest_seq(session) == 3
+
+
+class TestSessionStoreInMemory(GenericSessionStoreTest):
+    @pytest.fixture
+    def store(self) -> SessionStore:
+        return SessionStoreInMemoryAdapter()

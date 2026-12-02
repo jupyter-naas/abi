@@ -1,0 +1,116 @@
+"""Sessions and events as document values, with ``_schema`` (shared by the
+store adapters)."""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime
+from typing import Any
+
+from naas_abi_core.services.agent_session.AgentSessionPorts import (
+    SCHEMA,
+    AgentInfo,
+    EventKind,
+    Session,
+    SessionEvent,
+    SessionState,
+)
+
+
+def event_id(session_id: str, seq: int) -> str:
+    # Zero-padded, so that ids sort in ``seq`` order.
+    return f"{session_id}#{seq:020d}"
+
+
+def _utc(value: datetime) -> datetime:
+    return value.replace(tzinfo=UTC) if value.tzinfo is None else value
+
+
+def session_to_data(session: Session) -> dict[str, Any]:
+    agent = session.agent
+    return {
+        "_schema": SCHEMA,
+        "id": session.id,
+        "owner": session.owner,
+        "workspace_id": session.workspace_id,
+        "container": session.container,
+        "profile_id": session.profile_id,
+        "title": session.title,
+        "state": session.state.value,
+        "acp_session_id": session.acp_session_id,
+        "agent": None
+        if agent is None
+        else {
+            "name": agent.name,
+            "version": agent.version,
+            "protocol_version": agent.protocol_version,
+            "load_session": agent.load_session,
+        },
+        "mode": session.mode,
+        "current_turn_id": session.current_turn_id,
+        "open_requests": [
+            {"id": request_id, "kind": kind}
+            for request_id, kind in session.open_requests
+        ],
+        "last_seq": session.last_seq,
+        "runner": session.runner,
+        "created_at": _utc(session.created_at),
+        "updated_at": _utc(session.updated_at),
+        "last_activity_at": _utc(session.last_activity_at),
+    }
+
+
+def session_from_data(data: dict[str, Any], version: int) -> Session:
+    # ``_schema`` 1 is the only shape so far: upcast older shapes here.
+    agent = data.get("agent")
+    return Session(
+        id=data["id"],
+        owner=data["owner"],
+        workspace_id=data["workspace_id"],
+        container=data.get("container"),
+        profile_id=data["profile_id"],
+        title=data.get("title") or "",
+        state=SessionState(data["state"]),
+        acp_session_id=data.get("acp_session_id"),
+        agent=None
+        if not agent
+        else AgentInfo(
+            name=agent.get("name") or "",
+            version=agent.get("version") or "",
+            protocol_version=int(agent.get("protocol_version") or 0),
+            load_session=bool(agent.get("load_session")),
+        ),
+        mode=data.get("mode"),
+        current_turn_id=data.get("current_turn_id"),
+        open_requests=tuple(
+            (str(r["id"]), str(r["kind"])) for r in data.get("open_requests") or ()
+        ),
+        last_seq=int(data.get("last_seq") or 0),
+        runner=data.get("runner"),
+        created_at=_utc(data["created_at"]),
+        updated_at=_utc(data["updated_at"]),
+        last_activity_at=_utc(data["last_activity_at"]),
+        version=version,
+    )
+
+
+def event_to_data(event: SessionEvent) -> dict[str, Any]:
+    return {
+        "_schema": SCHEMA,
+        "session_id": event.session_id,
+        "seq": event.seq,
+        "at": _utc(event.at),
+        "turn_id": event.turn_id,
+        "kind": event.kind.value,
+        "data": event.data,
+    }
+
+
+def event_from_data(data: dict[str, Any]) -> SessionEvent:
+    return SessionEvent(
+        session_id=data["session_id"],
+        seq=int(data["seq"]),
+        at=_utc(data["at"]),
+        turn_id=data.get("turn_id"),
+        kind=EventKind(data["kind"]),
+        data=dict(data.get("data") or {}),
+    )

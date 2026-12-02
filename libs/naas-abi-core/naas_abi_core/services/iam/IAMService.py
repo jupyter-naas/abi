@@ -6399,7 +6399,8 @@ def _check_placement(placement: Placement) -> None:
 
 def _refuse_reserved_topics(document: PolicyDocument) -> None:
     """A manifest naming a bus topic under a platform root (``abi``, ``evt``,
-    ``_INBOX``, ``$...``) would reach those subjects through the broker; one
+    ``_INBOX``, ``triple_store``, ``agent_session``, ``$...``) would reach those
+    subjects through the broker; one
     naming a variable its module variables do not fill (``${principal.id}``)
     would be granted it as written. ``document`` has its module variables bound."""
     errors = [

@@ -68,3 +68,13 @@ def test_none_denies_the_feature_itself_even_one_with_no_action_of_its_own():
     # Each feature's UseFeature is told apart by the feature it names.
     assert read["feature:slides"] == "none" and read["feature:graph"] == "read"
     assert read["feature:documents"] == "read"
+
+
+def test_agent_sessions_are_a_service_group():
+    group = levels.group("service:agent_session")
+    assert group is not None and group.label == "Agent sessions"
+    assert {a.action for a in group.actions} >= {
+        "agent_session:StartSession",
+        "agent_session:GetSession",
+        "agent_session:ListAllSessions",
+    }

@@ -554,6 +554,7 @@ _API_FOR_USERS = (
         "repositories of slides, documents, sheets and code",
     ),
     ("CodingEnvironment", "coding_environment", "coding workspaces"),
+    ("AgentSession", "agent_session", "agent sessions"),
     (
         "Notification",
         "notification",
@@ -577,6 +578,7 @@ _ENGINE_SERVICES = (
     ("Discovery", "discovery"),
     ("SourceControl", "source_control"),
     ("CodingEnvironment", "coding_environment"),
+    ("AgentSession", "agent_session"),
     ("Identity", "identity"),
     # Core services notify and close waits as the engine.
     ("Notification", "notification"),

@@ -39,6 +39,8 @@ dependencies = [
     # Identity: OIDC providers' ID tokens and their HTTP endpoints.
     "pyjwt[crypto]>=2.11.0",
     "httpx>=0.28.1",
+    # Agent sessions: the Agent Client Protocol client and test agent.
+    "agent-client-protocol==1.1.0",
 ]
 license = { text = "MIT License" }
 
