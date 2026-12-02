@@ -13,14 +13,20 @@ from naas_abi.apps.nexus.apps.api.app.api.endpoints.auth import (
     User,
     get_current_user_required,
 )
+from naas_abi.apps.nexus.apps.api.app.core.workspace_catalog_seed import live_settings
+from naas_abi.apps.nexus.apps.api.app.services.files.adapters.primary.files__primary_adapter__dependencies import (  # noqa: E501
+    get_files_service,
+)
 from naas_abi.apps.nexus.apps.api.app.services.iam import authz
 from naas_abi.apps.nexus.apps.api.app.services.iam.guards import declares, guard
 from naas_abi.apps.nexus.apps.api.app.services.ontology.adapters.primary.ontology__primary_adapter__dependencies import (  # noqa: E501
     get_ontology_service,
 )
 from naas_abi.apps.nexus.apps.api.app.services.ontology.adapters.primary.ontology__primary_adapter__schemas import (  # noqa: E501
+    CreatedOntology,
     EntityCreate,
     ImportRequest,
+    OntologyCreate,
     OntologyFileItem,
     OntologyItem,
     OntologyOverviewAggregateStats,
@@ -33,15 +39,22 @@ from naas_abi.apps.nexus.apps.api.app.services.ontology.adapters.primary.ontolog
     ReferenceOntology,
     ReferenceProperty,
     RelationshipCreate,
+    SavedToDrive,
+)
+from naas_abi.apps.nexus.apps.api.app.services.ontology.adapters.secondary.ontology_drive import (
+    save_to_workspace_drive,
 )
 from naas_abi.apps.nexus.apps.api.app.services.ontology.adapters.secondary.ontology_icons_postgres import (
     OntologyIconsPostgres,
 )
 from naas_abi.apps.nexus.apps.api.app.services.ontology.ontology__schema import (
     OntologyFileNotFoundError,
+    OntologyNameInvalidError,
+    OntologyNameTakenError,
     OntologyParseError,
     OntologyPathNotFoundError,
     OntologyQueryError,
+    OntologyReadOnlyError,
     OntologyServiceUnavailableError,
 )
 from naas_abi.apps.nexus.apps.api.app.services.ontology.ontology_access import readable_paths
@@ -54,6 +67,14 @@ from naas_abi.apps.nexus.apps.api.app.services.ontology.service import (
     remember_listing,
     remember_listings,
 )
+from naas_abi.apps.nexus.apps.api.app.services.ontology.sharing import share_new_ontology
+from naas_abi.apps.nexus.apps.api.app.services.workspaces.access_targets import (
+    AccessTarget,
+    AccessTargetInvalidError,
+    AccessTargetRefusedError,
+    authorize_targets,
+)
+from naas_abi_core.services.iam.IAMPorts import PermissionDeniedError
 from pydantic import BaseModel, Field
 
 router = APIRouter(dependencies=[Depends(get_current_user_required)])
@@ -133,7 +154,7 @@ async def _catalog_refs_for_workspace(workspace_id: str, user: Any = None) -> li
     container = await AUTHZ.container_of(workspace_id) if user is not None else None
     offer = await AUTHZ.offer_of(container) if container else None
     if offer is not None:
-        refs = sorted(offer.ontologies)
+        refs = sorted(offer.ontology_refs())
         allowed = await AUTHZ.allowed_ids(
             "UseOntology", user=user, workspace=workspace_id, ids=refs
         )
@@ -269,14 +290,22 @@ async def list_relations(
 
 @router.get("/ontologies", dependencies=[guard("ListOntologies", literal="-")])
 async def list_ontology_files(
+    workspace_id: str = Query(..., min_length=1),
+    current_user: User = Depends(get_current_user_required),
     ontology_service: OntologyService = Depends(get_ontology_service),
     catalog_refs: list[str] = Depends(ontology_catalog_scope),
 ) -> dict:
-    """List ontology files in the workspace catalog."""
+    """List the workspace's ontologies: the modules' files and the ones created in
+    workspaces (``source``), and whether the caller may add to each (``editable``: a
+    created one of this workspace, for its writers)."""
     try:
         items = await ontology_service.list_ontology_files(catalog_refs=catalog_refs)
     except OntologyServiceUnavailableError as exc:
         raise HTTPException(status_code=500, detail=str(exc)) from exc
+    created = {i.path for i in items if getattr(i, "source", "module") == "workspace"}
+    writer = bool(created) and await authz.allowed(
+        "CreateOntologyEntity", user=current_user, workspace=workspace_id, id="-"
+    )
     return {
         "items": [
             OntologyFileItem(
@@ -289,10 +318,85 @@ async def list_ontology_files(
                 contributors=i.contributors,
                 date=i.date,
                 imports=i.imports,
+                source="workspace" if i.path in created else "module",
+                iri=getattr(i, "iri", None),
+                workspace_id=getattr(i, "workspace_id", None),
+                editable=writer and i.path in created and i.workspace_id == workspace_id,
             )
             for i in items
         ]
     }
+
+
+# Creating an ontology given to others at once: each target is decided inline
+# (``workspaces/access_targets``), then written by Nexus (``ontology/sharing``).
+@router.post(
+    "/ontologies",
+    dependencies=[
+        guard("CreateOntologyEntity", literal="-"),
+        declares("UpdateResourceAccess"),
+        declares("UpdateOrganization"),
+    ],
+)
+async def create_ontology(
+    payload: OntologyCreate,
+    workspace_id: str = Query(..., min_length=1),
+    current_user: User = Depends(get_current_user_required),
+    ontology_service: OntologyService = Depends(get_ontology_service),
+) -> CreatedOntology:
+    """Create an ontology, ``<namespace><Name>``: a named graph headed by an
+    ``owl:Ontology``, in the workspace, given to it and to the ``access`` targets (other
+    workspaces the caller administers, the organization for its admins; each to read).
+    400 for a name that gives none (``Graph`` is reserved), 409 when it is taken, 403 or
+    422 for a target refused, before anything is made."""
+    if any(t.access != "read" for t in payload.access):
+        raise HTTPException(
+            status_code=422,
+            detail="An ontology is given to read: the workspace that makes it edits it.",
+        )
+    try:
+        targets = await authorize_targets(
+            current_user,
+            workspace_id,
+            "ontologies",
+            [AccessTarget(t.kind, t.id, t.access) for t in payload.access],
+        )
+    except AccessTargetRefusedError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except AccessTargetInvalidError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    try:
+        created = await ontology_service.create_ontology(
+            namespace=live_settings().ontology_namespace(),
+            workspace_id=workspace_id,
+            user_id=str(current_user.id),
+            name=payload.name,
+            label=payload.label,
+            description=payload.description,
+        )
+    except OntologyNameInvalidError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except OntologyNameTakenError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except OntologyServiceUnavailableError as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+    try:
+        await share_new_ontology(current_user, workspace_id, created.iri, targets)
+    except Exception as exc:
+        # Nothing half made: the grants written were taken back, the ontology goes too.
+        await ontology_service.discard_ontology(created.iri)
+        if isinstance(exc, PermissionDeniedError):
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
+        raise
+    return CreatedOntology(
+        iri=created.iri,
+        name=created.name,
+        label=created.label,
+        description=created.description,
+        path=created.iri,
+        workspace_id=created.workspace_id,
+        created=created.created,
+    )
 
 
 @router.get("/overview/stats", dependencies=[guard("GetOntology", id="ontology_path")])
@@ -471,18 +575,46 @@ async def clear_ontology_cache(
     return {"success": True}
 
 
+async def _editable(
+    ontology: str | None,
+    workspace_id: str,
+    catalog_refs: list[str],
+    ontology_service: OntologyService,
+):
+    """The created ontology a term goes to: one the workspace reads (404 else) and
+    made (a module's, or one given here to read, is read-only: 409)."""
+    try:
+        if ontology:
+            await _require_catalog_path(ontology, catalog_refs, ontology_service)
+        return await ontology_service.editable_ontology(ontology, workspace_id)
+    except OntologyPathNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except OntologyReadOnlyError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+def _term_errors(exc: Exception) -> HTTPException:
+    if isinstance(exc, OntologyNameTakenError):
+        return HTTPException(status_code=409, detail=str(exc))
+    return HTTPException(status_code=400, detail=str(exc))
+
+
 @router.post("/entity", dependencies=[guard("CreateOntologyEntity", literal="-")])
 async def create_entity(
     data: EntityCreate,
     workspace_id: str = Query(..., min_length=1),
     ontology_service: OntologyService = Depends(get_ontology_service),
+    catalog_refs: list[str] = Depends(ontology_catalog_scope),
 ) -> OntologyItem:
-    """Create a new ontology entity."""
-    item = await ontology_service.create_entity(
-        name=data.name,
-        description=data.description,
-        base_class=data.base_class,
-    )
+    """Add a class to an ontology created in this workspace (``ontology``: its IRI),
+    saved in its named graph. A module ontology is read-only (409)."""
+    target = await _editable(data.ontology, workspace_id, catalog_refs, ontology_service)
+    try:
+        item = await ontology_service.add_class(
+            target, name=data.name, description=data.description, base_class=data.base_class
+        )
+    except (OntologyNameInvalidError, OntologyNameTakenError, OntologyQueryError) as exc:
+        raise _term_errors(exc) from exc
     return _item_to_schema(item)
 
 
@@ -491,13 +623,22 @@ async def create_relationship(
     data: RelationshipCreate,
     workspace_id: str = Query(..., min_length=1),
     ontology_service: OntologyService = Depends(get_ontology_service),
+    catalog_refs: list[str] = Depends(ontology_catalog_scope),
 ) -> OntologyItem:
-    """Create a new ontology relationship."""
-    item = await ontology_service.create_relationship(
-        name=data.name,
-        description=data.description,
-        base_property=data.base_property,
-    )
+    """Add an object property to an ontology created in this workspace, saved in its
+    named graph. A module ontology is read-only (409)."""
+    target = await _editable(data.ontology, workspace_id, catalog_refs, ontology_service)
+    try:
+        item = await ontology_service.add_object_property(
+            target,
+            name=data.name,
+            description=data.description,
+            base_property=data.base_property,
+            domain=data.domain,
+            range_=data.range,
+        )
+    except (OntologyNameInvalidError, OntologyNameTakenError, OntologyQueryError) as exc:
+        raise _term_errors(exc) from exc
     return _item_to_schema(item)
 
 
@@ -576,12 +717,48 @@ async def export_ontology_file(
             filename=export.filename,
             media_type="application/octet-stream",
         )
-    # A remote module's ontology has no file: its stored text is the download.
+    # A remote module's ontology, or a created one, has no file: its text is the download.
     return Response(
         content=export.content or b"",
         media_type="application/octet-stream",
         headers={"Content-Disposition": _attachment(export.filename)},
     )
+
+
+@router.post(
+    "/ontologies/drive",
+    dependencies=[guard("ExportOntology", id="ontology_path"), declares("PutFile")],
+)
+async def save_ontology_to_drive(
+    ontology_path: str = Query(..., alias="ontology_path", min_length=1),
+    workspace_id: str = Query(..., min_length=1),
+    current_user: User = Depends(get_current_user_required),
+    ontology_service: OntologyService = Depends(get_ontology_service),
+    catalog_refs: list[str] = Depends(ontology_catalog_scope),
+    files_service: Any = Depends(get_files_service),
+) -> SavedToDrive:
+    """Save an ontology into the workspace drive: a created one as Turtle,
+    ``<OntologyName>.ttl`` (a module's as its file), at the drive's root, replacing a
+    file of that name. Files' rule applies: the caller puts files there (``PutFile``)."""
+    try:
+        await _require_catalog_path(ontology_path, catalog_refs, ontology_service)
+        export = await ontology_service.export_ontology(ontology_path=ontology_path)
+    except OntologyPathNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except OntologyFileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail="Ontology file does not exist") from exc
+    except OntologyServiceUnavailableError as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+    if export.content is not None:
+        content = export.content
+    elif export.path is not None:
+        content = export.path.read_bytes()
+    else:
+        raise HTTPException(status_code=404, detail="Ontology file does not exist")
+    saved = await save_to_workspace_drive(
+        current_user, workspace_id, export.filename, content, files_service
+    )
+    return SavedToDrive(name=saved.name, path=saved.path, size=saved.size)
 
 
 # Workspace-shared UI icons. Reads and writes use the same permitted catalog as the dictionary.

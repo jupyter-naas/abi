@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+from typing import Literal
 
 from pydantic import BaseModel, Field
 
@@ -52,6 +53,50 @@ class OntologyFileItem(BaseModel):
     contributors: list[str] | None = None
     date: str | None = None
     imports: list[str] | None = None
+    # ``module``: a module's file, read-only; ``workspace``: created in a workspace.
+    source: Literal["module", "workspace"] = "module"
+    iri: str | None = None
+    # The workspace that made a created ontology, and whether the caller may add
+    # classes and properties to it from this workspace.
+    workspace_id: str | None = None
+    editable: bool = False
+
+
+class OntologyAccessTarget(BaseModel):
+    """One target of the create form's Access section: another workspace or the
+    creating workspace's organization, each given the ontology to read."""
+
+    kind: Literal["workspace", "organization"]
+    id: str = Field(..., min_length=1, max_length=100)
+    access: Literal["read", "write"] = "read"
+
+
+class OntologyCreate(BaseModel):
+    # The PascalCase name of its IRI (``<namespace><Name>``); the form suggests it.
+    name: str = Field(..., min_length=1, max_length=100)
+    label: str = Field(..., min_length=1, max_length=200)
+    description: str | None = Field(None, max_length=2000)
+    # Who else it is given to; the creating workspace always holds it.
+    access: list[OntologyAccessTarget] = Field(default_factory=list, max_length=200)
+
+
+class CreatedOntology(BaseModel):
+    iri: str
+    name: str
+    label: str
+    description: str | None = None
+    path: str
+    source: Literal["workspace"] = "workspace"
+    workspace_id: str
+    created: datetime
+
+
+class SavedToDrive(BaseModel):
+    """An ontology written into the workspace drive, as the Files page names it."""
+
+    name: str
+    path: str
+    size: int
 
 
 class OntologyOverviewStats(BaseModel):
@@ -110,12 +155,20 @@ class EntityCreate(BaseModel):
     name: str = Field(..., min_length=1, max_length=200, description="Entity name")
     description: str | None = Field(None, max_length=2000, description="Entity description")
     base_class: str | None = Field(None, max_length=500, description="Base class IRI")
+    ontology: str | None = Field(
+        None, max_length=4096, description="The created ontology it goes to (its IRI)"
+    )
 
 
 class RelationshipCreate(BaseModel):
     name: str = Field(..., min_length=1, max_length=200, description="Relationship name")
     description: str | None = Field(None, max_length=2000, description="Relationship description")
     base_property: str | None = Field(None, max_length=500, description="Base property IRI")
+    domain: str | None = Field(None, max_length=500, description="Domain class IRI")
+    range: str | None = Field(None, max_length=500, description="Range class IRI")
+    ontology: str | None = Field(
+        None, max_length=4096, description="The created ontology it goes to (its IRI)"
+    )
 
 
 class ImportRequest(BaseModel):
