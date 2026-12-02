@@ -186,7 +186,7 @@ async def ontologies(query: ListingQuery) -> list[ListedResource]:
 
         offer = await AUTHZ.offer_of(query.container)
         if offer is not None:
-            refs = sorted(offer.ontologies)
+            refs = sorted(offer.ontology_refs())
         else:
             async with AsyncSessionLocal() as db:
                 saved = await load_resource_policy(db, workspace, "ontologies")
