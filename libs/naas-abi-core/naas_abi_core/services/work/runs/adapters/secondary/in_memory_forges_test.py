@@ -1,0 +1,20 @@
+import pytest
+
+from naas_abi_core.services.work.runs.adapters.contracts.forges_contract import (
+    ForgesContract,
+)
+from naas_abi_core.services.work.runs.adapters.secondary.in_memory_forges import (
+    InMemoryForges,
+)
+
+pytestmark = pytest.mark.anyio
+
+
+class TestInMemoryForges(ForgesContract):
+    @pytest.fixture
+    def world(self):
+        return InMemoryForges()
+
+    @pytest.fixture
+    def forges(self, world):
+        return world

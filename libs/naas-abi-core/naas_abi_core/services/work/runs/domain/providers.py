@@ -1,0 +1,92 @@
+"""The coding agents a stage can start, how each takes a model and an effort, and which can resume a session.
+
+The agent itself runs as an agent session; this module only checks what a stage asks for.
+"""
+
+import re
+from dataclasses import dataclass
+
+
+class InvalidPreset(ValueError):
+    pass
+
+
+@dataclass(frozen=True)
+class Provider:
+    id: str
+    label: str
+    executable: str
+    efforts: tuple[str, ...]  # empty: the agent has no effort setting
+    effort_needs_model: bool = False
+    resumes: bool = True  # can pick a conversation up again from its session ID
+
+
+PROVIDERS: dict[str, Provider] = {
+    p.id: p
+    for p in (
+        Provider(
+            "claude", "Claude", "claude", ("low", "medium", "high", "xhigh", "max")
+        ),
+        Provider("codex", "Codex", "codex", ("low", "medium", "high")),
+        Provider(
+            "cursor",
+            "Cursor",
+            "cursor-agent",
+            ("low", "medium", "high"),
+            effort_needs_model=True,
+        ),
+        Provider("opencode", "OpenCode", "opencode", ()),
+    )
+}
+
+
+def provider_label(provider: str) -> str:
+    """How a provider is named: its label, or its id when it is not known here."""
+    return PROVIDERS[provider].label if provider in PROVIDERS else provider
+
+
+# Both are matched whole (`fullmatch`): `$` also matches before a final newline.
+# Which models an agent offers comes from the offer of its workspace; none are listed here. Model names travel as
+# single arguments (never through a shell), but stay plain anyway.
+MODEL = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/@\[\]=,+-]{0,127}$")
+# Session IDs come from the agents (UUIDs, or `ses_…` for OpenCode). They can become arguments too: never a flag.
+SESSION_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
+
+
+@dataclass(frozen=True)
+class AgentPreset:
+    """Which agent works on a task: provider, plus optional model and effort (the agent's defaults otherwise)."""
+
+    provider: str
+    model: str | None = None
+    effort: str | None = None
+
+
+def validate_preset(
+    provider: str, model: str | None, effort: str | None
+) -> AgentPreset:
+    if provider not in PROVIDERS:
+        raise InvalidPreset(
+            f"Unknown provider {provider!r}; choose one of {', '.join(PROVIDERS)}."
+        )
+    spec = PROVIDERS[provider]
+    model = (model or "").strip() or None
+    effort = (effort or "").strip() or None
+    if model is not None and not MODEL.fullmatch(model):
+        raise InvalidPreset(f"That model name is not valid: {model!r}.")
+    if effort is not None:
+        if not spec.efforts:
+            raise InvalidPreset(f"{spec.label} has no effort setting.")
+        if effort not in spec.efforts:
+            raise InvalidPreset(
+                f"{spec.label} effort must be one of {', '.join(spec.efforts)}."
+            )
+        if spec.effort_needs_model and model is None:
+            raise InvalidPreset(
+                f"{spec.label} sets the effort through the model: choose a model too."
+            )
+    return AgentPreset(provider, model, effort)
+
+
+def usable_session_id(session_id: str | None) -> bool:
+    return session_id is not None and SESSION_ID.fullmatch(session_id) is not None

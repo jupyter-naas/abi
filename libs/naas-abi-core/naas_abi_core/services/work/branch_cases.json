@@ -1,0 +1,27 @@
+{
+  "slug": [
+    {"name": "words, lower case", "title": "Fix the login redirect!", "expected": "fix-the-login-redirect"},
+    {"name": "accents dropped", "title": "Écrire la doc — v2", "expected": "ecrire-la-doc-v2"},
+    {"name": "nothing left", "title": "!!!", "expected": "task"},
+    {"name": "digits kept, runs folded", "title": "  Bump  v1.2 -> v1.3  ", "expected": "bump-v1-2-v1-3"},
+    {"name": "cut at 40, no dash at the end", "title": "It should be possible to create a branch from the 'New task' modal", "expected": "it-should-be-possible-to-create-a-branch"},
+    {"name": "cut at 40, dash dropped", "title": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa b", "expected": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
+    {"name": "non-latin letters only", "title": "日本語", "expected": "task"}
+  ],
+  "new_branch_name": [
+    {"name": "id and slug", "number": 125, "title": "Fix the login bug", "expected": "125-fix-the-login-bug"},
+    {"name": "nothing to slug", "number": 7, "title": "???", "expected": "7-task"}
+  ],
+  "new_branch": [
+    {"name": "plain", "branch": "125-fix-the-login-bug", "error": null},
+    {"name": "with a folder", "branch": "feature/login", "error": null},
+    {"name": "named like a remote's but not one", "branch": "originals/x", "error": null},
+    {"name": "team/work is no task's", "branch": "team/work/infra", "error": null},
+    {"name": "a space", "branch": "a b", "error": "'a b' isn't a branch name the work service can make: use letters, digits, '.', '_', '/' and '-'."},
+    {"name": "dots", "branch": "a..b", "error": "'a..b' isn't a branch name the work service can make: use letters, digits, '.', '_', '/' and '-'."},
+    {"name": "a task's branch", "branch": "work/4-fix", "error": "work/4-fix is named like the branches the work service makes for tasks, which go when their task lands: name the new branch otherwise."},
+    {"name": "origin", "branch": "origin/fix", "error": "origin/fix starts with the remote origin: name the new branch without it, as the work service pushes it there itself."},
+    {"name": "upstream", "branch": "upstream/fix", "error": "upstream/fix starts with the remote upstream: name the new branch without it, as the work service pushes it there itself."},
+    {"name": "a remote's task branch", "branch": "origin/work/4-fix", "error": "origin/work/4-fix is named like the branches the work service makes for tasks, which go when their task lands: name the new branch otherwise."}
+  ]
+}
