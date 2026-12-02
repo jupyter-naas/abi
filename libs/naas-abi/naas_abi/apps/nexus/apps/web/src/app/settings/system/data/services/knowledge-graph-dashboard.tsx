@@ -9,6 +9,8 @@
  *   /settings/data/knowledge-graph                      → the graphs, as a database
  *   /settings/data/knowledge-graph?graph=…&view=…       → one graph: KPIs, Instances · Network · Details
  *   /settings/data/knowledge-graph?browse=1             → the browser
+ *
+ * The graphs' list ends with the store's snapshots (`knowledge-graph-snapshots`).
  */
 import { useMemo } from 'react';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
@@ -18,13 +20,15 @@ import { KnowledgeGraphPage } from '@/components/graph/explorer/knowledge-graph-
 import { useGraphRequest } from '@/hooks/use-graph-request';
 import { explorerRequest, explorerScope, type ExplorerCatalog, type KnowledgeGraphTarget } from '@/lib/graph-explorer';
 import { SystemFrame, SystemRefresh } from '../../system-frame';
+import { KnowledgeGraphSnapshots } from './knowledge-graph-snapshots';
 
 const PLATFORM: KnowledgeGraphTarget = { scope: 'platform' };
 
 export function PlatformKnowledgeGraph() {
   const router = useRouter();
   const pathname = usePathname();
-  const scope = explorerScope(useSearchParams().toString());
+  const params = useSearchParams();
+  const scope = explorerScope(params.toString());
   const read = explorerRequest(PLATFORM, 'catalog', { graph_uris: scope.graphs });
   const request = useGraphRequest<ExplorerCatalog>(read.endpoint, read.body);
   const catalog = useMemo(() => ({ data: request.data, revision: 0 }), [request.data]);
@@ -51,6 +55,7 @@ export function PlatformKnowledgeGraph() {
             </>
           }
         />
+        {params.get('graph') ? null : <KnowledgeGraphSnapshots />}
       </div>
     </SystemFrame>
   );

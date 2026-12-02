@@ -18,6 +18,8 @@ from rdflib import RDFS, BNode, Graph, URIRef, query
 class TripleStoreService__SecondaryAdaptor__Filesystem(
     ITripleStorePort, TripleStoreService__SecondaryAdaptor__FileBase
 ):
+    supports_graph_management = False
+
     __store_path: str
     __triples_path: str
 

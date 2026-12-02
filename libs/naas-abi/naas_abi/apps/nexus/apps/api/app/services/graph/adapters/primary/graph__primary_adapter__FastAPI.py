@@ -1914,3 +1914,12 @@ async def graph_policy_inventory(
     return await asyncio.to_thread(
         catalog_inventory, graph_service._get_catalog_store(), live_settings(), policies
     )
+
+
+# ── Platform Settings › Knowledge graph › Snapshots (#1738) ──────────────────────
+# Platform administrators' routes, under ``/admin/snapshots``: their own module.
+from naas_abi.apps.nexus.apps.api.app.services.graph.adapters.primary.graph__primary_adapter__snapshots import (  # noqa: E402, E501
+    router as _snapshots_router,
+)
+
+router.include_router(_snapshots_router)
