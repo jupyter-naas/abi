@@ -1,0 +1,231 @@
+import { describe, expect, it } from 'vitest';
+import { sanitizeViews } from '@/components/database-view/use-database-views';
+import { buildOntologyDashboard, type OntologyDeclaration } from './ontology-dashboard';
+import type { DictionaryTerm } from './ontology-dictionary-tree';
+import {
+  ONTOLOGY_VIEWS,
+  TERM_COLUMNS,
+  importName,
+  limitGroups,
+  ontologiesBadge,
+  ontologyDetailTab,
+  ontologyGroups,
+  ontologyKpis,
+  ontologyMenuRoute,
+  ontologyRecords,
+  ontologyTabRoute,
+  termGroups,
+  termRecords,
+  termViewsFor,
+  termsKind,
+} from './ontology-page';
+
+const people = { path: '/m/people/PeopleOntology.ttl', name: 'People', moduleName: 'people' };
+const places = { path: '/m/places/PlacesOntology.ttl', name: 'Places', moduleName: 'places' };
+const extra = { path: '/m/people/ExtraOntology.ttl', name: 'Extra', moduleName: 'people' };
+
+const person: DictionaryTerm = {
+  id: 'https://example.org/Person', name: 'Person', type: 'entity', sources: [people],
+  description: 'A human being.', parents: [{ id: 'http://purl.obolibrary.org/obo/BFO_0000040', name: 'material entity' }],
+  bfoBucket: 'http://purl.obolibrary.org/obo/BFO_0000040',
+  metadata: { label: [people.path], definition: [people.path], example: [] },
+  relations: [{ property: { id: 'https://example.org/livesIn', name: 'lives in' }, target: { id: 'https://example.org/Place', name: 'Place' },
+    kind: 'restriction', constraint: 'some', sources: [people] }],
+};
+const livesIn: DictionaryTerm = {
+  id: 'https://example.org/livesIn', name: 'lives in', type: 'relationship', sources: [people],
+  domain: [{ id: person.id, name: 'Person' }], range: [{ id: 'https://example.org/Place', name: 'Place' }],
+  inverse: [{ id: 'https://example.org/hasResident', name: 'has resident' }],
+  metadata: { label: [people.path], definition: [], example: [] },
+};
+const age: DictionaryTerm = {
+  id: 'https://example.org/age', name: 'age', type: 'attribute', sources: [people],
+  domain: [{ id: person.id, name: 'Person' }], range: [{ id: 'xsd:integer', name: 'integer' }],
+  metadata: { label: [people.path], definition: [people.path], example: [people.path] },
+};
+const alice: DictionaryTerm = {
+  id: 'https://example.org/alice', name: 'Alice', type: 'individual', sources: [people],
+  parents: [{ id: person.id, name: 'Person' }], metadata: { label: [people.path], definition: [], example: [] },
+};
+const place: DictionaryTerm = {
+  id: 'https://example.org/Place', name: 'Place', type: 'entity', sources: [places],
+  metadata: { label: [places.path], definition: [], example: [] },
+};
+const TERMS = [person, livesIn, age, alice, place];
+const ONTOLOGIES: OntologyDeclaration[] = [{
+  id: 'https://example.org/people', name: 'People', type: 'ontology', sources: [people],
+  metadata: { label: [people.path], definition: [people.path], example: [] },
+}];
+
+const tiles = () => buildOntologyDashboard([people, places, extra], TERMS);
+
+describe('the ontologies database', () => {
+  it('reads one record per ontology: module, source, types, coverage and imports', () => {
+    const records = ontologyRecords(tiles(), TERMS, ONTOLOGIES, new Map([
+      [people.path, { imports: ['https://example.org/places/PlacesOntology.ttl', 'http://purl.obolibrary.org/obo/bfo.owl'] }],
+      [extra.path, { source: 'workspace' }],
+    ]));
+    const byName = Object.fromEntries(records.map((r) => [r.name, r]));
+    // People: Person, lives in, age, Alice and its owl:Ontology declaration.
+    expect(byName.People).toMatchObject({ module: 'people', source: 'Module', types: 5, imports: ['PlacesOntology', 'bfo'] });
+    // Labels 5/5, definitions 3/5, examples 1/5: the mean of the three.
+    expect(byName.People.coverage).toBeCloseTo((1 + 0.6 + 0.2) / 3);
+    expect(byName.Places).toMatchObject({ types: 1, imports: [] });
+    expect(byName.Extra).toMatchObject({ source: 'Workspace', types: 0, coverage: null });
+  });
+
+  it('names an import by the last part of its IRI', () => {
+    expect(importName('https://example.org/ontologies/Core.ttl')).toBe('Core');
+    expect(importName('https://example.org/core#')).toBe('core');
+    expect(importName('https://example.org/core/')).toBe('core');
+  });
+
+  it('starts on a Gallery grouped by module, then a Table and a List', () => {
+    const views = ONTOLOGY_VIEWS.defaultViews();
+    expect(views.map((v) => [v.type, v.name])).toEqual([['gallery', 'Gallery'], ['table', 'Table'], ['list', 'List']]);
+    expect(views[0].groupBy).toBe('module');
+    expect(views[1].visible).toEqual(['module', 'source', 'types', 'coverage', 'imports']);
+    expect(ONTOLOGY_VIEWS.storagePrefix).toMatch(/^nexus\.ontology\.ontologies\.views/);
+  });
+
+  it('searches, filters and sorts the ontologies; types sort as numbers', () => {
+    const records = ontologyRecords(tiles(), TERMS, ONTOLOGIES);
+    const table = { id: 't', ...ONTOLOGY_VIEWS.createView('table', 'Table') };
+    const names = (patch: Partial<typeof table>, search = '') =>
+      ontologyGroups(records, { ...table, ...patch }, search).flatMap((g) => g.records.map((r) => r.name));
+    expect(names({})).toEqual(['Extra', 'People', 'Places']);
+    expect(names({}, 'plac')).toEqual(['Places']);
+    expect(names({ filters: [{ id: 'f', property: 'module', operator: 'is', value: 'people' }] })).toEqual(['Extra', 'People']);
+    expect(names({ sort: { property: 'types', direction: 'desc' } })).toEqual(['People', 'Places', 'Extra']);
+  });
+
+  it('keeps a saved view on known properties only', () => {
+    const [saved] = sanitizeViews(
+      [{ id: '1', name: 'Table', type: 'table', visible: ['module', 'nope'], filters: [], sort: null, groupBy: 'module' }],
+      ONTOLOGY_VIEWS,
+    )!;
+    expect(saved.visible).toEqual(['module']);
+  });
+
+  it('badges the ontologies shown', () => {
+    expect(ontologiesBadge(0)).toBe('0 ontologies');
+    expect(ontologiesBadge(1)).toBe('1 ontology');
+    expect(ontologiesBadge(12)).toBe('12 ontologies');
+  });
+});
+
+describe('the ontology detail', () => {
+  it('measures one ontology: types, coverage and the breakdown by kind', () => {
+    const tile = tiles().find((t) => t.path === people.path)!;
+    const kpis = ontologyKpis(tile, TERMS, ONTOLOGIES);
+    expect(kpis.total).toBe(5);
+    expect(kpis.metrics.map((m) => [m.key, m.present, m.missing])).toEqual([['label', 5, 0], ['definition', 3, 2], ['example', 1, 4]]);
+    // Its own owl:Ontology is no row of the breakdown: one ontology is in view.
+    expect(kpis.breakdown.map((b) => [b.type, b.count])).toEqual([
+      ['entity', 1], ['relationship', 1], ['attribute', 1], ['annotation', 0], ['individual', 1], ['restriction', 1],
+    ]);
+    // Places' terms are not counted.
+    const placesKpis = ontologyKpis(tiles().find((t) => t.path === places.path)!, TERMS, ONTOLOGIES);
+    expect(placesKpis.total).toBe(1);
+    expect(placesKpis.breakdown.find((b) => b.type === 'restriction')!.count).toBe(0);
+  });
+
+  it('reads its tab off the route: Types, Network or Details', () => {
+    const base = `browser=dictionary&dashboardFile=${encodeURIComponent(people.path)}`;
+    expect(ontologyDetailTab(`${base}&view=overview`)).toBe('types');
+    expect(ontologyDetailTab(`${base}&view=network`)).toBe('network');
+    expect(ontologyDetailTab(`${base}&view=classes&term=x&termType=entity`)).toBe('details');
+    expect(ontologyDetailTab(`${base}&view=details`)).toBe('details');
+    // A type view without a term (the sidebar's type picker) lists the types.
+    expect(ontologyDetailTab(`${base}&view=classes`)).toBe('types');
+  });
+
+  it('opens a tab and keeps the open ontology', () => {
+    const base = `browser=dictionary&dashboardFile=${encodeURIComponent(people.path)}&view=overview&termFilter=entity`;
+    const network = ontologyTabRoute(base, 'network');
+    expect(network.get('view')).toBe('network');
+    expect(network.get('dashboardFile')).toBe(people.path);
+    const details = ontologyTabRoute(`${base}&term=${encodeURIComponent(person.id)}&termType=entity`, 'details');
+    expect(details.get('view')).toBe('classes');
+    expect(details.get('term')).toBe(person.id);
+    // No term open: the ontology's own details.
+    expect(ontologyTabRoute(base, 'details').get('view')).toBe('details');
+    const types = ontologyTabRoute(details.toString(), 'types');
+    expect(types.get('view')).toBe('overview');
+    expect(types.get('dashboardFile')).toBe(people.path);
+    expect(types.getAll('termFilter')).toEqual(['entity']);
+  });
+
+  it('View › Dashboard opens the Types tab of the open ontology, else the ontologies', () => {
+    const open = `browser=dictionary&dashboardFile=${encodeURIComponent(people.path)}&dictionaryFile=${encodeURIComponent(people.path)}&view=network`;
+    const inside = ontologyMenuRoute(open, 'overview');
+    expect(inside.get('view')).toBe('overview');
+    expect(inside.get('dashboardFile')).toBe(people.path);
+    const landing = ontologyMenuRoute('browser=dictionary&view=network', 'overview');
+    expect(landing.get('view')).toBe('overview');
+    expect(landing.has('dashboardFile')).toBe(false);
+    expect(ontologyMenuRoute(open, 'network').get('dashboardFile')).toBe(people.path);
+    expect(ontologyDetailTab(ontologyMenuRoute(open, 'details').toString())).toBe('details');
+    // Without an ontology open, Details is the dictionary's type view, as before.
+    expect(ontologyMenuRoute('browser=dictionary&view=overview', 'details').get('view')).toBe('classes');
+  });
+});
+
+describe('the terms by type', () => {
+  it('takes its type from the sidebar picker, or OWL Restriction from the breakdown', () => {
+    expect(termsKind('view=overview')).toEqual({ kind: 'all', kinds: [] });
+    expect(termsKind('view=overview&termFilter=all')).toEqual({ kind: 'all', kinds: [] });
+    expect(termsKind('view=overview&termFilter=relationship')).toEqual({ kind: 'relationship', kinds: ['relationship'] });
+    // Several picked: every type's columns, the rows of the picked types only.
+    expect(termsKind('view=overview&termFilter=entity&termFilter=attribute')).toEqual({ kind: 'all', kinds: ['entity', 'attribute'] });
+    expect(termsKind('view=overview&dashboardType=restriction')).toEqual({ kind: 'restriction', kinds: [] });
+  });
+
+  it('lists the terms of the picked types, restrictions as subject, property, constraint and target', () => {
+    const fileTerms = [person, livesIn, age, alice];
+    expect(termRecords({ kind: 'all', kinds: [] }, fileTerms, []).map((r) => r.name)).toEqual(['Person', 'lives in', 'age', 'Alice']);
+    expect(termRecords({ kind: 'all', kinds: ['entity', 'individual'] }, fileTerms, []).map((r) => r.name)).toEqual(['Person', 'Alice']);
+    const [cls] = termRecords({ kind: 'entity', kinds: ['entity'] }, fileTerms, []);
+    expect(cls).toMatchObject({ name: 'Person', typeLabel: 'Class', definition: 'A human being.', parents: ['material entity'], bucket: 'Material Entity' });
+    const [property] = termRecords({ kind: 'relationship', kinds: ['relationship'] }, fileTerms, []);
+    expect(property).toMatchObject({ domain: ['Person'], range: ['Place'], inverse: ['has resident'] });
+    const [restriction] = termRecords({ kind: 'restriction', kinds: [] }, fileTerms, [
+      { key: 'k', subject: person, property: { id: livesIn.id, name: 'lives in' }, target: { id: place.id, name: 'Place' }, constraint: 'some', sources: [people] },
+    ]);
+    expect(restriction).toMatchObject({ name: 'Person', property: 'lives in', constraint: 'some', target: 'Place', term: person });
+  });
+
+  it('shows the columns of the type', () => {
+    expect(TERM_COLUMNS.all).toEqual(['type', 'definition', 'iri']);
+    expect(TERM_COLUMNS.entity).toEqual(['subClassOf', 'bucket', 'definition']);
+    expect(TERM_COLUMNS.relationship).toEqual(['domain', 'range', 'inverse', 'definition']);
+    expect(TERM_COLUMNS.attribute).toEqual(['domain', 'range', 'definition']);
+    expect(TERM_COLUMNS.individual).toEqual(['instanceOf', 'definition']);
+    expect(TERM_COLUMNS.restriction).toEqual(['property', 'constraint', 'target']);
+    const table = termViewsFor('relationship').defaultViews().find((v) => v.type === 'table')!;
+    expect(table.visible).toEqual(TERM_COLUMNS.relationship);
+  });
+
+  it('saves each type\'s views apart, and gives the same options for a type every time', () => {
+    expect(termViewsFor('entity').storagePrefix).not.toBe(termViewsFor('relationship').storagePrefix);
+    expect(termViewsFor('entity')).toBe(termViewsFor('entity'));
+    expect(termViewsFor('entity').defaultViews().map((v) => v.type)).toEqual(['gallery', 'table']);
+  });
+
+  it('searches and sorts the terms', () => {
+    const records = termRecords({ kind: 'all', kinds: [] }, [person, livesIn, age, alice], []);
+    const view = { id: 'v', ...termViewsFor('all').createView('table', 'Table') };
+    const names = (patch: Partial<typeof view>, search = '') => termGroups(records, { ...view, ...patch }, search).flatMap((g) => g.records.map((r) => r.name));
+    expect(names({})).toEqual(['age', 'Alice', 'lives in', 'Person']);
+    expect(names({}, 'human')).toEqual(['Person']);
+    expect(names({ filters: [{ id: 'f', property: 'type', operator: 'is', value: 'Data Property' }] })).toEqual(['age']);
+  });
+});
+
+describe('a long list', () => {
+  it('shows the first rows across the groups', () => {
+    const groups = [{ key: 'a', label: 'a', records: [1, 2, 3] }, { key: 'b', label: 'b', records: [4, 5] }, { key: 'c', label: 'c', records: [6] }];
+    expect(limitGroups(groups, 4).map((g) => g.records)).toEqual([[1, 2, 3], [4]]);
+    expect(limitGroups(groups, 10).map((g) => g.records)).toEqual([[1, 2, 3], [4, 5], [6]]);
+  });
+});
