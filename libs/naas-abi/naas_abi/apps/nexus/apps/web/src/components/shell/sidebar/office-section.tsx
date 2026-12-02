@@ -9,7 +9,13 @@ import { authFetch } from '@/stores/auth';
 import '@/app/workspace/[workspaceId]/chat/components/chat-components.css';
 import { CollapsibleSection } from './collapsible-section';
 import { SidebarToolbar, SidebarToolbarButton } from './sidebar-toolbar';
-import { buildOfficeTree, filterOfficeItems, initialExpandedItems, type OfficeProjectTree } from './office-tree';
+import {
+  buildOfficeTree,
+  filterOfficeItems,
+  initialExpandedItems,
+  isOfficeGalleryPath,
+  type OfficeProjectTree,
+} from './office-tree';
 import { OfficeAllRow, OfficeTreeView, type OfficeTreeViewProps } from './office-tree-view';
 import { getWorkspacePath } from './utils';
 
@@ -205,28 +211,30 @@ export function OfficeSection<V extends string>({
       archived: listed.filter((project) => project.archived),
     };
   }, [projects]);
-  const openIsArchived = Boolean(openSlug && archived.some((row) => row.slug === openSlug));
+  // On the gallery ("All slides") no item is the page: the last one opened keeps no highlight.
+  const treeSlug = isOfficeGalleryPath(pathname, base) ? null : openSlug;
+  const openIsArchived = Boolean(treeSlug && archived.some((row) => row.slug === treeSlug));
 
   const items = useMemo(
     () =>
       buildOfficeTree(kind, active, {
         workspaceId,
-        openSlug: openIsArchived ? null : openSlug,
+        openSlug: openIsArchived ? null : treeSlug,
         openTitle: openIsArchived ? null : selectedTitle,
         trees,
       }),
-    [kind, active, workspaceId, openSlug, openIsArchived, selectedTitle, trees],
+    [kind, active, workspaceId, treeSlug, openIsArchived, selectedTitle, trees],
   );
 
   const archivedItems = useMemo(
     () =>
       buildOfficeTree(kind, archived, {
         workspaceId,
-        openSlug: openIsArchived ? openSlug : null,
+        openSlug: openIsArchived ? treeSlug : null,
         openTitle: openIsArchived ? selectedTitle : null,
         trees,
       }),
-    [kind, archived, workspaceId, openSlug, openIsArchived, selectedTitle, trees],
+    [kind, archived, workspaceId, treeSlug, openIsArchived, selectedTitle, trees],
   );
   // The search under "All slides": the decks (and archived ones) whose title holds it.
   const [search, setSearch] = useState('');

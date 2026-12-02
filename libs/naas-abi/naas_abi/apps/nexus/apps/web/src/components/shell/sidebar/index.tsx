@@ -372,7 +372,8 @@ export function Sidebar() {
         router.push(dashboardHref(path, window.location.search));
         return;
       }
-      if (section.id === 'slides' || section.id === 'documents') {
+      // In an item of Slides, Documents or Sheets: back to its "All …" gallery, the panel kept.
+      if (section.id === 'slides' || section.id === 'documents' || section.id === 'sheets') {
         const gallery = getDefaultPath(section.id);
         if (gallery && isOfficeNestedPath(pathname, gallery)) {
           router.push(gallery);
