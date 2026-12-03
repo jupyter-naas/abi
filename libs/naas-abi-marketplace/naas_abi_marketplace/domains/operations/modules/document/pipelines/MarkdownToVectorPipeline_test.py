@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 
 import numpy as np
+import pytest
 from naas_abi_marketplace.domains.operations.modules.document.pipelines.MarkdownToVectorPipeline import (
     MarkdownToVectorPipeline,
     MarkdownToVectorPipelineConfiguration,
@@ -178,3 +179,81 @@ class TestEmbeddingCache:
         # A manually constructed key should match
         expected_hash = hashlib.sha256(text.encode("utf-8")).hexdigest()
         assert key1 == f"test-model_4_{expected_hash}"
+
+
+# ---------------------------------------------------------------------------
+# The collection's embedding model (docs/adr/20261203_vector_collection_model_in_core.md)
+# ---------------------------------------------------------------------------
+
+
+class TestCollectionModel:
+    """The collection records the model the pipeline embeds with; one holding
+    vectors of another model is refused before anything is embedded."""
+
+    @staticmethod
+    def _store():
+        from naas_abi_core.services.vector_store.adapters.QdrantInMemoryAdapter import (
+            QdrantInMemoryAdapter,
+        )
+        from naas_abi_core.services.vector_store.VectorStoreService import (
+            VectorStoreService,
+        )
+
+        return VectorStoreService(QdrantInMemoryAdapter(storage_path=":memory:"))
+
+    @staticmethod
+    def _pipeline(model_id: str = "model-a"):
+        pipeline = object.__new__(MarkdownToVectorPipeline)
+        pipeline._configuration = MarkdownToVectorPipelineConfiguration(
+            collection_name="documents", model_id=model_id, dimension=4
+        )
+        return pipeline
+
+    @staticmethod
+    def _fill(store, metadata: dict | None = None) -> None:
+        store.add_documents(
+            "documents",
+            ["00000000-0000-0000-0000-000000000001"],
+            [np.ones(4)],
+            metadata=[metadata or {"content": "older"}],
+        )
+
+    def test_a_new_collection_records_the_model(self):
+        store = self._store()
+
+        self._pipeline()._ensure_collection(store)
+
+        info = store.get_collection_info("documents")
+        assert (info.embedding_model, info.dimension) == ("model-a", 4)
+
+    def test_an_empty_collection_takes_the_model(self):
+        store = self._store()
+        store.ensure_collection("documents", dimension=4, embedding_model="model-b")
+
+        self._pipeline()._ensure_collection(store)
+
+        assert store.get_collection_info("documents").embedding_model == "model-a"
+
+    def test_a_collection_of_another_model_is_refused(self):
+        from naas_abi_core.services.vector_store.IVectorStorePort import (
+            EmbeddingModelLockedError,
+        )
+
+        store = self._store()
+        store.ensure_collection("documents", dimension=4, embedding_model="model-b")
+        self._fill(store)
+
+        with pytest.raises(EmbeddingModelLockedError, match="model-b"):
+            self._pipeline()._ensure_collection(store)
+        assert store.get_collection_info("documents").embedding_model == "model-b"
+
+    def test_an_unrecorded_filled_collection_is_written_as_before(self):
+        """Older than the record: its vectors' model is unknown, and only an empty
+        collection can take one."""
+        store = self._store()
+        store.ensure_collection("documents", dimension=4)
+        self._fill(store)
+
+        self._pipeline()._ensure_collection(store)
+
+        assert store.get_collection_info("documents").embedding_model is None
