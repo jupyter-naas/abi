@@ -53,6 +53,8 @@ logger = logging.getLogger("abi-node")
 
 GATEWAY_READY_SECONDS = 120.0
 DOWN_WAIT_SECONDS = 30.0
+# How long ``remove`` tries to revoke the key before it goes on without.
+REVOKE_SECONDS = 30.0
 
 
 @dataclass
@@ -534,7 +536,17 @@ async def revoke_own_keys(ctx: Context, record: NodeRecord, key: str) -> None:
     from naas_abi_sdk.iam import IamClient
     from naas_abi_sdk.transport import RPCError
 
-    transport = ctx.transport(record, key, allow_reconnect=False)
+    async def quiet(error: Exception) -> None:
+        logger.debug("Broker: %s", type(error).__name__)
+
+    transport = ctx.transport(
+        record,
+        key,
+        allow_reconnect=False,
+        max_reconnect_attempts=0,
+        connect_timeout=10,
+        error_cb=quiet,
+    )
     try:
         await transport.connect()
         iam = IamClient(transport)
@@ -576,7 +588,9 @@ def cmd_remove(ctx: Context, args: argparse.Namespace) -> int:
             return EXIT_FAILED
     failed = False
     try:
-        asyncio.run(revoke_own_keys(ctx, record, state.key()))
+        asyncio.run(
+            asyncio.wait_for(revoke_own_keys(ctx, record, state.key()), REVOKE_SECONDS)
+        )
         ctx.say("The machine's key is revoked")
     except Exception as exc:  # noqa: BLE001 - the local part goes on
         message = str(exc)
@@ -591,7 +605,7 @@ def cmd_remove(ctx: Context, args: argparse.Namespace) -> int:
     gateway = ctx.gateway(record)
     try:
         gateway.check_docker()
-        removed = gateway.remove()
+        removed = gateway.remove(used=state.images())
         ctx.say(f"Removed the gateway and its sandboxes ({removed})")
     except GatewayError as exc:
         failed = True

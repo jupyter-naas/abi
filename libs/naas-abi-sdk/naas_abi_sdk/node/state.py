@@ -72,6 +72,10 @@ class NodePaths:
     def lock_file(self) -> Path:
         return self.state_dir / "node.lock"
 
+    @property
+    def images_file(self) -> Path:
+        return self.state_dir / "images.json"
+
     def private_files(self) -> list[Path]:
         """The files that hold a secret: the key and each credential."""
         found = [self.key_file, self.node_file, self.credentials_index]
@@ -231,6 +235,21 @@ class NodeState:
 
     def save_key(self, key: str) -> None:
         write_private(self.paths.key_file, key.encode() + b"\n")
+
+    # -- images ---------------------------------------------------------------------
+
+    def images(self) -> list[str]:
+        """The sandbox images the node used: ``remove`` deletes them."""
+        if not self.paths.images_file.exists():
+            return []
+        return [str(i) for i in json.loads(read_private(self.paths.images_file))]
+
+    def note_image(self, image: str) -> None:
+        known = self.images()
+        if image not in known:
+            write_private(
+                self.paths.images_file, json.dumps([*known, image], indent=2).encode()
+            )
 
     # -- machine-local credentials -----------------------------------------------
 

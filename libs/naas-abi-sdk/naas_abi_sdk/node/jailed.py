@@ -211,6 +211,7 @@ class JailedSessions:
         name = sandbox_name(session_id)
         found = self.client.sandbox(self.workspace, name)
         if found is None:
+            self.state.note_image(image)
             self.client.create_sandbox(
                 self.workspace,
                 name,

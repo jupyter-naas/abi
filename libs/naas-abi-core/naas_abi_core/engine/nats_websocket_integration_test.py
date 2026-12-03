@@ -740,7 +740,7 @@ def test_the_node_rotates_its_key_and_drops_no_process(stack, tmp_path):
     async def scenario(engine, served):
         await server.start()
         try:
-            opened, reader = await _open_ticker(engine, token)
+            _, reader = await _open_ticker(engine, token)
             before = await _ticks(reader, 5)
             old_connection = server.nc
             assert not await server.check_key()  # 90 days left: nothing to do

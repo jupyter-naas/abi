@@ -274,6 +274,7 @@ def test_output_and_input_go_as_frames_in_a_sandbox(broker, gateway, paths):
         assert len(sandboxes) == 1
         assert sandboxes[0].metadata.annotations["abi.node.session"] == "ses_1"
         assert sandboxes[0].spec.template.image == IMAGE
+        assert node.state.images() == [IMAGE]  # for abi-node remove
 
     run(broker, gateway, paths, body)
 

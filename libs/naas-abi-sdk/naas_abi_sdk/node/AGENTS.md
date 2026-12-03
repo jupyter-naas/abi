@@ -34,7 +34,8 @@ The gRPC client of the gateway is `naas_abi_sdk.openshell` (extra
 
 Linux: `$XDG_CONFIG_HOME/abi-node` (`node.json`, `key`, `credentials/`,
 `credentials.json`) and `$XDG_STATE_HOME/abi-node` (`gateway/` with the TLS
-material and `gateway.toml`, `sessions/` for direct mode, `node.lock`). macOS:
+material and `gateway.toml`, `sessions/` for direct mode, `images.json`,
+`node.lock`). macOS:
 both in one folder. Every file is 0600 and every folder 0700; `NodeState.check`
 refuses a file or folder that is a symbolic link, belongs to another user or
 that another user may read or write, with the `chmod` to run. `node.json` never
@@ -54,7 +55,8 @@ Docker Desktop's host networking must be on; `up` checks its settings file,
 `ABI_NODE_SKIP_HOST_NETWORK_CHECK=1` skips the check). The gateway stays up when
 `up` stops, so that the sandboxes outlive the node; `down` stops it (its volume
 stays); `remove` deletes it, its volume, the sandbox containers and volumes of
-its namespace, and the images they ran when nothing else uses them.
+its namespace, and its images: the gateway's and the sandbox images the node
+used (`images.json` in the state folder), when no other container uses them.
 
 ## node/v1, as the node serves it
 

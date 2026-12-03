@@ -75,7 +75,7 @@ class FakeGateway:
     def __init__(self, running: bool = False) -> None:
         self._running = running
         self.stopped = False
-        self.removed = False
+        self.removed: list[str] | None = None
 
     def check_docker(self) -> str:
         return "27.0"
@@ -87,8 +87,8 @@ class FakeGateway:
         self.stopped = True
         return True
 
-    def remove(self) -> str:
-        self.removed = True
+    def remove(self, used=()) -> str:
+        self.removed = list(used)
         return "0 sandbox container(s), 1 volume(s), 3 image(s)"
 
 
@@ -480,6 +480,8 @@ def test_remove_revokes_the_key_and_deletes_everything(paths):
     node.save_credential(
         "ANTHROPIC_API_KEY", "v", "abi-claude-code", "ANTHROPIC_API_KEY"
     )
+    image = "ghcr.io/example/agent@sha256:" + "b" * 64
+    node.note_image(image)
     revoked: list[str] = []
 
     class Transport:
@@ -503,7 +505,7 @@ def test_remove_revokes_the_key_and_deletes_everything(paths):
     ctx, out, err = context(paths, gw=gw, transport_factory=Transport)
     assert commands.main(["remove", "--yes"], ctx) == 0, err.getvalue()
     assert revoked == ["k01"]
-    assert gw.removed
+    assert gw.removed == [image]  # the images its sandboxes used go too
     assert not paths.config_dir.exists() and not paths.state_dir.exists()
     assert key not in out.getvalue() + err.getvalue()
 
@@ -658,3 +660,26 @@ def test_the_sdk_imports_no_naas_abi_core():
         "assert not bad, bad\n"
     )
     subprocess.run([sys.executable, "-c", script], check=True)
+
+
+def test_a_running_gateway_is_kept_unless_its_tls_or_configuration_changed(
+    paths, monkeypatch
+):
+    class Running(Docker):
+        def __call__(self, args):
+            self.calls.append(list(args))
+            if args[0] == "inspect":
+                return SimpleNamespace(returncode=0, stdout="true", stderr="")
+            return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    docker = Running()
+    gw = gateway.LocalGateway(paths, "mch_01", run=docker, platform="linux")
+    made = iter([True, False, False])
+    monkeypatch.setattr(gw, "ensure_tls", lambda: next(made))
+    assert gw.start()  # new TLS material: started again
+    assert ["rm", "-f", gw.container] in docker.calls
+    docker.calls.clear()
+    assert not gw.start()  # nothing changed: kept
+    assert not any(c[0] in ("rm", "run") for c in docker.calls)
+    gw.port = 17999
+    assert gw.start()  # a new configuration: started again

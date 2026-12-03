@@ -200,15 +200,16 @@ class LocalGateway:
 
     # -- the PKI and the configuration -------------------------------------------
 
-    def ensure_tls(self) -> None:
-        """Make the PKI once (the image's ``generate-certs``)."""
+    def ensure_tls(self) -> bool:
+        """Make the PKI once (the image's ``generate-certs``). True when it
+        was made now."""
         private_dir(self.paths.state_dir)
         private_dir(self.paths.gateway_dir)
         if (self.tls_dir / "ca.crt").exists() and (
             self.tls_dir / "client" / "tls.key"
         ).exists():
             self._check_tls_modes()
-            return
+            return False
         folder = str(self.paths.gateway_dir)
         user = f"{os.getuid()}:{os.getgid()}" if hasattr(os, "getuid") else "0:0"
         self._docker(
@@ -242,6 +243,7 @@ class LocalGateway:
 
             shutil.rmtree(cli_copy, ignore_errors=True)
         self._check_tls_modes()
+        return True
 
     def _check_tls_modes(self) -> None:
         for path in [self.tls_dir, *self.tls_dir.rglob("*")]:
@@ -292,10 +294,15 @@ sandbox_label = "{self.sandbox_label}"
 app_armor_profile = "Unconfined"
 """
 
-    def write_config(self) -> None:
-        from naas_abi_sdk.node.state import write_private
+    def write_config(self) -> bool:
+        """Write the configuration; True when it changed."""
+        from naas_abi_sdk.node.state import read_private, write_private
 
-        write_private(self.config_file, self.config_text().encode())
+        text = self.config_text().encode()
+        if self.config_file.exists() and read_private(self.config_file) == text:
+            return False
+        write_private(self.config_file, text)
+        return True
 
     # -- the container ------------------------------------------------------------
 
@@ -314,10 +321,12 @@ app_armor_profile = "Unconfined"
         return self.run(["inspect", "-f", "{{.Id}}", self.container]).returncode == 0
 
     def start(self) -> bool:
-        """Start the gateway (made when missing). True when it was started now."""
-        self.ensure_tls()
-        self.write_config()
-        if self.running():
+        """Start the gateway (made when missing). True when it was started now.
+        A running gateway is started again when its TLS material or its
+        configuration changed (the node's state folder was made again)."""
+        changed = self.ensure_tls()
+        changed = self.write_config() or changed
+        if self.running() and not changed:
             return False
         if self.exists():
             self._docker("rm", "-f", self.container)
@@ -374,13 +383,14 @@ app_armor_profile = "Unconfined"
         self._docker("rm", "-f", self.container)
         return True
 
-    def remove(self) -> str:
+    def remove(self, used: Sequence[str] = ()) -> str:
         """The container, its volume, every container and volume of its
-        sandboxes that the gateway left, and the images they ran (an image
-        that another container uses stays). Returns what went."""
+        sandboxes that the gateway left, and the images they ran, the
+        gateway's and ``used`` (an image that another container uses
+        stays). Returns what went."""
         namespace = f"label=openshell.ai/sandbox-namespace={self.sandbox_label}"
         left = self._docker("ps", "-aq", "--filter", namespace, check=False).split()
-        images = {GATEWAY_IMAGE, SUPERVISOR_IMAGE, SANDBOX_RUNTIME_IMAGE}
+        images = {GATEWAY_IMAGE, SUPERVISOR_IMAGE, SANDBOX_RUNTIME_IMAGE, *used}
         if left:
             used = self._docker("inspect", "-f", "{{.Image}}", *left, check=False)
             images.update(line for line in used.split() if line)
