@@ -13,6 +13,24 @@
 
 <!-- version list -->
 
+## v0.11.0 (2026-12-03)
+
+### Features
+
+- **sdk**: A vector collection's embedding model for modules
+  ([`c3d53a8`](https://github.com/jupyter-naas/abi/commit/c3d53a8437ecc469bf72d846db12f9e1135362a5))
+
+- **sdk**: Vector documents and hits carry metadata only
+  ([#1749](https://github.com/jupyter-naas/abi/pull/1749),
+  [`2337b9f`](https://github.com/jupyter-naas/abi/commit/2337b9fad9538a6523846fffc9f48039d2ea9401))
+
+- **vector-store**: A first embedding model is declared on a filled collection
+  ([`5071783`](https://github.com/jupyter-naas/abi/commit/5071783fcddce7ab06d192cfac5c90570472bb9d))
+
+- **vector-store**: Keyword search travels over NATS
+  ([`a6811b7`](https://github.com/jupyter-naas/abi/commit/a6811b70b5223ed2ff1eb684a6d86b40d3f0b344))
+
+
 ## v0.10.0 (2026-12-02)
 
 ### Features

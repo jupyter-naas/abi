@@ -22,6 +22,7 @@ export function Tabs<T extends string>({
   onChange,
   variant = 'underline',
   label,
+  fill = false,
   className,
 }: {
   items: TabItem<T>[];
@@ -30,6 +31,8 @@ export function Tabs<T extends string>({
   variant?: 'underline' | 'segmented';
   /** Accessible name of the tab list. */
   label: string;
+  /** The tabs share the strip's full width (a scope switch in a side panel). */
+  fill?: boolean;
   className?: string;
 }) {
   const refs = useRef<(HTMLButtonElement | null)[]>([]);
@@ -54,6 +57,7 @@ export function Tabs<T extends string>({
       className={cn(
         'flex min-w-0 items-center',
         variant === 'underline' ? 'gap-4 border-b border-border' : 'gap-0.5 border border-border bg-muted/40 p-0.5',
+        fill && 'w-full',
         className
       )}
     >
@@ -82,7 +86,8 @@ export function Tabs<T extends string>({
               'inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap text-sm transition-colors disabled:pointer-events-none disabled:opacity-50',
               variant === 'underline'
                 ? cn('-mb-px border-b-2 px-0.5 py-2', selected ? 'border-primary font-medium text-foreground' : 'border-transparent text-muted-foreground hover:text-foreground')
-                : cn('h-7 px-2.5 text-xs', selected ? 'bg-background font-medium text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground')
+                : cn('h-7 px-2.5 text-xs', selected ? 'bg-background font-medium text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'),
+              fill && 'min-w-0 flex-1 justify-center'
             )}
           >
             {item.icon}

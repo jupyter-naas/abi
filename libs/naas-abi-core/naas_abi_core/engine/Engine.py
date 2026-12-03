@@ -271,6 +271,7 @@ class Engine(IEngine):
         if self.__configuration.nats is None or claim is Claim.SERVING:
             self.__start_outbox_relay()
             self.__start_jobs()
+            self.__backfill_collection_models()
         # Agents run in one process only: under the lease in NATS mode; without
         # NATS, in the process that serves (``serve_agent_sessions``).
         if claim is Claim.SERVING:
@@ -733,6 +734,7 @@ class Engine(IEngine):
             self.__start_outbox_relay()
         self.__start_jobs()
         self.__start_agent_sessions()
+        self.__backfill_collection_models()
 
     def serve_agent_sessions(self) -> None:
         """Without NATS, the process that serves (the API) runs the agents of
@@ -769,6 +771,18 @@ class Engine(IEngine):
             stop_runner()
         except Exception as exc:  # noqa: BLE001 - shutdown goes on
             logger.warning(f"Engine.shutdown: stopping agent sessions failed: {exc}")
+
+    def __backfill_collection_models(self) -> None:
+        """Collections made before their embedding model was theirs record the one
+        their vectors record: in the background, as the engine, on the engine that
+        owns the store (``CollectionModelBackfill``)."""
+        if not self.__services.vector_store_available():
+            return
+        from naas_abi_core.services.vector_store.CollectionModelBackfill import (
+            start_collection_model_backfill,
+        )
+
+        start_collection_model_backfill(self.__services.vector_store)
 
     def __bind_agent_memory(self) -> None:
         """Agents built with memory=None checkpoint into the document service.

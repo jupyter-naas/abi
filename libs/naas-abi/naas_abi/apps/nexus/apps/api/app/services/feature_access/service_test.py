@@ -795,6 +795,95 @@ async def test_the_datasets_say_so_where_the_deployment_lists_none(nexus, acme, 
     assert state["rows"] == [] and "no dataset" in state["error"]
 
 
+# -- the vector collections a workspace (or an organization) does not use --------------
+
+VECTOR_COLLECTIONS = ["docs", "archive"]
+
+
+@pytest.fixture
+def vectors(nexus_db, audit) -> FeatureAccessService:
+    async def vector_catalog() -> list[str]:
+        return list(VECTOR_COLLECTIONS)
+
+    return FeatureAccessService(
+        EngineIamGateway(),
+        SqlFeaturePolicyStore(nexus_db),
+        audit,
+        container_of=AUTHZ.container_of,
+        defaults_of=CONTAINER_DEFAULTS.record_of,
+        features=lambda: FEATURES,
+        vector_catalog=vector_catalog,
+    )
+
+
+def _vector_rows(state: dict) -> dict[str, dict]:
+    return {row["collection"]: row for row in state["rows"]}
+
+
+class TestVectors:
+    @pytest.mark.asyncio
+    async def test_every_collection_is_offered_until_the_workspace_closes_it(
+        self, nexus, acme, vectors, audit
+    ):
+        state = await vectors.read_vectors("olivia", "alpha")
+        assert state["editable"] and state["error"] is None
+        assert [row["collection"] for row in state["rows"]] == ["archive", "docs"]
+        assert all(r["offered"] and r["editable"] and r["available"] for r in state["rows"])
+
+        state = await vectors.set_vectors("olivia", "alpha", {"docs": False})
+        assert not _vector_rows(state)["docs"]["offered"]
+        assert offer_of(_access(nexus, acme).document).vectors_closed == {"docs"}
+        # One policy, sections apart: the features are kept.
+        assert offer_of(_access(nexus, acme).document).features == {"chat", "files"}
+        assert audit.phases("workspace-offer.vectors") == ["requested", "succeeded"]
+
+        # Reopening lifts a Deny of the workspace's bound: the platform admin's alone (IAM).
+        with pytest.raises(PermissionDeniedError):
+            await vectors.set_vectors("olivia", "alpha", {"docs": True})
+        state = await vectors.set_vectors("root", "alpha", {"docs": True})
+        assert _vector_rows(state)["docs"]["offered"]
+        assert offer_of(_access(nexus, acme).document).vectors_closed == frozenset()
+
+    @pytest.mark.asyncio
+    async def test_what_the_organization_closes_no_workspace_reopens(self, nexus, acme, vectors):
+        org = org_container("acme")
+        state = await vectors.set_vectors("root", org, {"docs": False})
+        assert not _vector_rows(state)["docs"]["offered"]
+
+        row = _vector_rows(await vectors.read_vectors("olivia", "alpha"))["docs"]
+        assert not row["offered"] and row["closed_above"] and not row["editable"]
+        assert "Acme access" in row["reason"]
+        with pytest.raises(ValueError, match="Acme access"):
+            await vectors.set_vectors("olivia", "alpha", {"docs": True})
+
+    @pytest.mark.asyncio
+    async def test_a_closed_collection_gone_from_the_deployment_is_still_listed(
+        self, nexus, acme, vectors
+    ):
+        await vectors.set_vectors("olivia", "alpha", {"old_index": False})
+        row = _vector_rows(await vectors.read_vectors("olivia", "alpha"))["old_index"]
+        assert (row["available"], row["offered"]) == (False, False)
+
+    @pytest.mark.asyncio
+    async def test_a_collection_must_be_named_and_plain(self, nexus, acme, vectors):
+        for changes in ({}, {"a/b": False}, {"*": False}, {" docs": False}):
+            with pytest.raises(ValueError):
+                await vectors.set_vectors("olivia", "alpha", changes)
+
+    @pytest.mark.asyncio
+    async def test_a_member_cannot_close_a_collection(self, nexus, acme, vectors):
+        assert not (await vectors.read_vectors("dave", "alpha"))["editable"]
+        with pytest.raises((PermissionDeniedError, IAMNotFoundError)):
+            await vectors.set_vectors("dave", "alpha", {"docs": False})
+        assert offer_of(_access(nexus, acme).document).vectors_closed == frozenset()
+
+
+@pytest.mark.asyncio
+async def test_the_vectors_say_so_where_the_deployment_lists_none(nexus, acme, service):
+    state = await service.read_vectors("olivia", "alpha")
+    assert state["rows"] == [] and "no vector collection" in state["error"]
+
+
 # -- another policy of the workspace, edited as Features and Modules edit "<W> access" ----
 
 

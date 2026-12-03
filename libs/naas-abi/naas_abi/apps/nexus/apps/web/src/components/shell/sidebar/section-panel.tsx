@@ -32,6 +32,10 @@ const DatasetsSection = dynamic(() => import('./datasets-section').then((m) => m
   ssr: false,
   loading: sectionLoading,
 });
+const VectorsSection = dynamic(() => import('./vectors-section').then((m) => m.VectorsSection), {
+  ssr: false,
+  loading: sectionLoading,
+});
 const OntologySection = dynamic(() => import('./ontology-section').then((m) => m.OntologySection), {
   ssr: false,
   loading: sectionLoading,
@@ -84,6 +88,7 @@ const SECTION_CHUNK: Partial<Record<SidebarSection, () => Promise<unknown>>> = {
   search: () => import('./search-section'),
   files: () => import('./files-section'),
   datasets: () => import('./datasets-section'),
+  vectors: () => import('./vectors-section'),
   ontology: () => import('./ontology-section'),
   graph: () => import('./knowledge-graph-section'),
   code: () => import('./code-section'),
@@ -106,6 +111,7 @@ function SectionContent({ section }: { section: SidebarSection }) {
   const canChat = useFeature('chat');
   const canFiles = useFeature('files');
   const canDatasets = useFeature('datasets');
+  const canVectors = useFeature('vectors');
   const canMarketplace = useFeature('marketplace');
   const canSearch = useFeature('search');
   const canOntology = useFeature('ontology');
@@ -123,6 +129,7 @@ function SectionContent({ section }: { section: SidebarSection }) {
   if (section === 'graph' && canGraph) return <KnowledgeGraphSection collapsed={false} detailOnly />;
   if (section === 'files' && canFiles) return <FilesSection collapsed={false} detailOnly />;
   if (section === 'datasets' && canDatasets) return <DatasetsSection collapsed={false} detailOnly />;
+  if (section === 'vectors' && canVectors) return <VectorsSection collapsed={false} detailOnly />;
   if (section === 'code') return <CodeSection collapsed={false} detailOnly />;
   if (section === 'slides' && canSlides) return <SlidesSection collapsed={false} detailOnly />;
   if (section === 'documents' && canDocuments) return <DocumentsSection collapsed={false} detailOnly />;

@@ -1,6 +1,6 @@
 'use client';
 
-/** An embedding: its shape at a glance, then metadata and payload. */
+/** An embedding: its shape at a glance, then its metadata. */
 import { JsonTree } from './json-tree';
 
 const BARS = 96;
@@ -47,17 +47,14 @@ export function VectorView({
   components,
   norm,
   metadata,
-  payload,
 }: {
   dimension: number;
   components: number[];
   norm?: number | null;
   metadata?: unknown;
-  payload?: unknown;
 }) {
   const s = stats(components);
   const hasMeta = metadata !== undefined && metadata !== null && Object.keys(metadata as object).length > 0;
-  const hasPayload = payload !== undefined && payload !== null && Object.keys(payload as object).length > 0;
   return (
     <div className="vector">
       <div className="vector-card">
@@ -84,12 +81,6 @@ export function VectorView({
             : `${Math.min(components.length, BARS)} components shown`}
         </p>
       </div>
-      {hasPayload && (
-        <section className="data-section">
-          <h4 className="data-section-title">Payload</h4>
-          <JsonTree value={payload} />
-        </section>
-      )}
       {hasMeta && (
         <section className="data-section">
           <h4 className="data-section-title">Metadata</h4>

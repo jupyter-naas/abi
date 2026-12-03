@@ -142,6 +142,25 @@ const PROVIDERS: Record<string, Provider> = {
     };
   },
 
+  vectors: async (q, ctx) => {
+    const { collections } = await cachedList(`vectors:${ctx.workspaceId}`, () =>
+      getJson<{ collections: { name: string; dimension: number | null; distance: string | null; vectors: number }[] }>(
+        `/api/vectors/?workspace_id=${encodeURIComponent(ctx.workspaceId)}`,
+      ));
+    const ranked = rankItems(collections, q, c => [c.name, c.distance], ctx.limit);
+    return {
+      hasMore: ranked.hasMore,
+      hits: ranked.items.map(c => ({
+        id: c.name,
+        title: c.name,
+        subtitle: [`${c.vectors.toLocaleString('en-US')} vectors`, c.dimension ? `${c.dimension} dimensions` : null, c.distance]
+          .filter(Boolean)
+          .join(' · '),
+        action: href(ws(ctx, `/vectors/${encodeURIComponent(c.name)}`)),
+      })),
+    };
+  },
+
   ontology: async (q, ctx) => {
     const store = useOntologyDictionaryStore.getState();
     if (store.workspaceId !== ctx.workspaceId) await store.load(ctx.workspaceId);

@@ -1610,3 +1610,29 @@ def test_versions_from_commits_tracks_running_total_per_commit() -> None:
         "5": "0.2.0",
         "6": "0.2.1",
     }
+
+
+def test_a_documents_changes_are_the_workspaces_activity(monkeypatch, workspace_activity) -> None:
+    client = _sections_client(monkeypatch, SourceControlService(InMemoryAdapter()))
+    created = client.post(
+        "/documents/projects",
+        json={
+            "workspace_id": "ws-test",
+            "title": "Policy",
+            "slug": "policy",
+            "template_id": "article-light-v1",
+        },
+    )
+    assert created.status_code == 200, created.text
+    renamed = client.patch(
+        "/documents/projects/policy", json={"workspace_id": "ws-test", "title": "Travel policy"}
+    )
+    assert renamed.status_code == 200, renamed.text
+
+    assert [
+        (e.workspace_id, e.action, e.resource_type, e.resource_id, e.summary)
+        for e in workspace_activity.entries
+    ] == [
+        ("ws-test", "created", "documents", "policy", "Policy"),
+        ("ws-test", "updated", "documents", "policy", "Renamed to Travel policy"),
+    ]

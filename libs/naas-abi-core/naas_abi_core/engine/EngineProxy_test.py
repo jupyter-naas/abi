@@ -133,6 +133,39 @@ def test_engine_proxy_services_denies_dataset_service_when_not_allowed():
         _ = proxy.services.dataset
 
 
+def test_engine_proxy_vector_store_available_follows_the_module_and_the_engine():
+    from unittest.mock import MagicMock
+
+    from naas_abi_core.services.vector_store.VectorStoreService import (
+        VectorStoreService,
+    )
+
+    store = VectorStoreService(adapter=MagicMock())
+    allowed = ModuleDependencies(modules=[], services=[VectorStoreService])
+
+    with_store = EngineProxy(
+        engine=_DummyEngine(services=IEngine.Services(vector_store=store)),
+        module_name="test_module",
+        module_dependencies=allowed,
+    )
+    assert with_store.services.vector_store_available() is True
+    assert with_store.services.vector_store is store
+
+    without_store = EngineProxy(
+        engine=_DummyEngine(services=IEngine.Services()),
+        module_name="test_module",
+        module_dependencies=allowed,
+    )
+    assert without_store.services.vector_store_available() is False
+
+    not_declared = EngineProxy(
+        engine=_DummyEngine(services=IEngine.Services(vector_store=store)),
+        module_name="test_module",
+        module_dependencies=ModuleDependencies(modules=[], services=[]),
+    )
+    assert not_declared.services.vector_store_available() is False
+
+
 def test_engine_proxy_services_exposes_document_service_scoped_to_module():
     from unittest.mock import MagicMock
 
