@@ -56,6 +56,7 @@ beforeEach(() => {
     error: null,
     workspaceId: 'ws-1',
     searchQuery: '',
+    modelDimension: { model: '', dimension: '' },
     fetchCollections: vi.fn(async () => undefined),
   });
 });
@@ -151,5 +152,29 @@ describe('Vectors in the sidebar', () => {
     expect(nav.push).toHaveBeenCalledWith('/workspace/ws-1/vectors/chat_c1');
     await mounted.click(mounted.host.querySelector('button.shell-sidebar-home'));
     expect(nav.push).toHaveBeenLastCalledWith('/workspace/ws-1/vectors');
+  });
+
+  it('holds All models and All dimensions under All collections; they narrow the list and the page', async () => {
+    setWorkspace('member');
+    mounted = await mount(VectorsCollectionList, {});
+    const home = mounted.host.querySelector('button.shell-sidebar-home');
+    const filters = home?.nextElementSibling;
+    expect(filters?.classList.contains('vectors-section-filters')).toBe(true);
+    const [models, dimensions] = [...filters!.querySelectorAll('select')];
+    expect([...models.options].map((o) => o.textContent)).toEqual(['All models', 'acme-embed', 'No model']);
+    expect([...dimensions.options].map((o) => o.textContent)).toEqual(['All dimensions', '3', '1,536']);
+    const rows = () => [...mounted!.host.querySelectorAll('[data-collection-row]')].map((r) => r.getAttribute('data-collection-row'));
+
+    await mounted.select(models, '__none__');
+    expect(rows()).toEqual(['chat_c1', 'docs']);
+    await mounted.select(dimensions, '1536');
+    expect(rows()).toEqual(['docs']);
+    await mounted.unmount();
+
+    // The page shows the same choice, and has no such dropdowns of its own.
+    mounted = await mount(VectorsCatalog, {});
+    const cards = [...mounted.host.querySelectorAll('[data-collection]')].map((c) => c.getAttribute('data-collection'));
+    expect(cards).toEqual(['docs']);
+    expect([...mounted.host.querySelectorAll('option')].map((o) => o.textContent)).not.toContain('All models');
   });
 });

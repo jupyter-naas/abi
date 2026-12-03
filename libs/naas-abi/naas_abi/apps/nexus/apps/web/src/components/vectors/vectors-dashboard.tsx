@@ -39,6 +39,8 @@ export interface VectorsDashboardProps {
   description?: ReactNode;
   /** Top-right of the header: New collection, for whoever may create one. */
   actions?: ReactNode;
+  /** The collections the database shows (a workspace: the sidebar's model and dimension). */
+  include?: (collection: VectorCollection) => boolean;
 }
 
 export function VectorsDashboard({
@@ -52,6 +54,7 @@ export function VectorsDashboard({
   title,
   description,
   actions,
+  include,
 }: VectorsDashboardProps) {
   const waiting = loading && collections.length === 0;
   let body: ReactNode;
@@ -71,7 +74,15 @@ export function VectorsDashboard({
     );
   else
     body = (
-      <CollectionsDatabase workspaceId={workspaceId} collections={collections} placementOf={placementOf} onOpen={onOpen} />
+      <CollectionsDatabase
+        workspaceId={workspaceId}
+        collections={collections}
+        placementOf={placementOf}
+        onOpen={onOpen}
+        // A workspace's Vectors sidebar holds "All models" and "All dimensions"; the platform's page has none.
+        barFilters={scope === 'platform'}
+        include={include}
+      />
     );
 
   return (

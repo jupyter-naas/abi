@@ -106,6 +106,45 @@ export function groupByModel<T extends VectorCollection>(collections: T[]): Mode
   return groups;
 }
 
+// -- the model and dimension filters ---------------------------------------------------------
+
+/** The model filter's choice for the collections without a model. */
+export const NO_MODEL_CHOICE = '__none__';
+
+/**
+ * A model and a dimension to narrow the collections to ('' for all). `model` is a model id or
+ * `NO_MODEL_CHOICE`; `dimension` is a dimension as digits ("1024").
+ */
+export interface ModelDimensionChoice {
+  model: string;
+  dimension: string;
+}
+
+export const ALL_MODELS_AND_DIMENSIONS: ModelDimensionChoice = { model: '', dimension: '' };
+
+/** The filters' options: the models A to Z (and whether some have none), the dimensions in order. */
+export function modelDimensionOptions(collections: Pick<VectorCollection, 'embedding_model' | 'dimension'>[]): {
+  models: string[];
+  noModel: boolean;
+  dimensions: number[];
+} {
+  const models = [...new Set(collections.map(modelOf).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+  const dimensions = [
+    ...new Set(collections.map((c) => c.dimension).filter((d): d is number => d !== null && d !== undefined)),
+  ].sort((a, b) => a - b);
+  return { models, noModel: collections.some((c) => !modelOf(c)), dimensions };
+}
+
+/** Whether the collection has the chosen model and dimension. */
+export function matchesModelDimension(
+  collection: Pick<VectorCollection, 'embedding_model' | 'dimension'>,
+  choice: ModelDimensionChoice,
+): boolean {
+  const model = modelOf(collection);
+  if (choice.model === NO_MODEL_CHOICE ? model !== '' : choice.model !== '' && model !== choice.model) return false;
+  return choice.dimension === '' || String(collection.dimension ?? '') === choice.dimension;
+}
+
 /** "Qwen3 Embedding · ollama · 1,024 dims": a model in a picker. */
 export function modelOptionLabel(model: EmbeddingModelOption): string {
   const parts = [model.name || model.id];

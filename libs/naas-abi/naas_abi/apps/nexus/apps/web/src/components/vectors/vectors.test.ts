@@ -13,6 +13,7 @@ import {
   quickChoice,
   quickOptions,
   withQuickFilter,
+  withoutQuickFilters,
   workspacePlacement,
 } from './collections-database';
 import { VectorsDashboard, type VectorsDashboardProps } from './vectors-dashboard';
@@ -25,7 +26,9 @@ import {
   groupByModel,
   hitText,
   hitTitle,
+  matchesModelDimension,
   metadataKeys,
+  modelDimensionOptions,
   modelOptionLabel,
   modelsForDimension,
   newCollectionProblems,
@@ -332,6 +335,23 @@ describe('the collections database', () => {
     for (const v of COLLECTION_VIEWS.defaultViews()) expect(v.visible.slice(0, 2)).toEqual(['model', 'dimension']);
   });
 
+  it('narrows by model (or No model) and by dimension, the sidebar\'s choice', () => {
+    expect(modelDimensionOptions(COLLECTIONS)).toEqual({ models: ['acme-embed'], noModel: true, dimensions: [384, 1536] });
+    const pick = (model: string, dimension: string) =>
+      COLLECTIONS.filter((c) => matchesModelDimension(c, { model, dimension })).map((c) => c.name);
+    expect(pick('', '')).toEqual(['chat_c1', 'docs', 'notes']);
+    expect(pick('acme-embed', '')).toEqual(['chat_c1', 'notes']);
+    expect(pick(NO_MODEL_CHOICE, '')).toEqual(['docs']);
+    expect(pick('', '1536')).toEqual(['docs']);
+    expect(pick('acme-embed', '1536')).toEqual([]);
+  });
+
+  it('drops the bar\'s dropdown filters from a view, and keeps the others', () => {
+    const other = { id: 'f1', property: 'placement' as const, operator: 'is' as const, value: 'Platform' };
+    const filters = [...withQuickFilter(withQuickFilter([], MODEL_FILTER_ID, 'acme-embed'), DIMENSION_FILTER_ID, '384'), other];
+    expect(withoutQuickFilters(filters)).toEqual([other]);
+  });
+
   it('filters by model (or No model) and by dimension from the bar\'s dropdowns, saved in the view', () => {
     expect(quickOptions(records)).toEqual({ models: ['acme-embed'], noModel: true, dimensions: ['384', '1,536'] });
     let filters = withQuickFilter([], MODEL_FILTER_ID, 'acme-embed');
@@ -409,6 +429,20 @@ describe('VectorsDashboard', () => {
     await mounted.unmount();
     mounted = await mount(VectorsDashboard, props());
     expect(mounted.host.querySelector('[data-action="new-collection"]')).toBeNull();
+  });
+
+  it('leaves All models and All dimensions to the sidebar in a workspace, and shows only what it includes', async () => {
+    const options = (host: HTMLElement) => [...host.querySelectorAll('option')].map((o) => o.textContent);
+    mounted = await mount(VectorsDashboard, props({ include: (c) => c.name !== 'docs' }));
+    expect(options(mounted.host)).not.toContain('All models');
+    expect(options(mounted.host)).not.toContain('All dimensions');
+    const cards = [...mounted.host.querySelectorAll('[data-collection]')];
+    expect(cards.map((c) => c.getAttribute('data-collection'))).toEqual(['chat_c1', 'notes']);
+    expect(titleBadge(mounted.host)).toBe('3 collections');
+    await mounted.unmount();
+    mounted = await mount(VectorsDashboard, props({ scope: 'platform' }));
+    expect(options(mounted.host)).toContain('All models');
+    expect(options(mounted.host)).toContain('All dimensions');
   });
 
   it('says when it loads, or when there is no collection', async () => {

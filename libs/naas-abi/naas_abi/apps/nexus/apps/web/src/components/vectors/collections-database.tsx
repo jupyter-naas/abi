@@ -4,10 +4,12 @@
  * Vector collections as a database (the Datasets pattern, `namespaces-database.tsx`): gallery,
  * table and list views, a search, filters, a sort, a grouping and the properties shown, saved
  * per workspace. A collection is one row: its embedding model, dimension, distance, vectors and
- * placement. Two dropdowns of the bar ("All models", "All dimensions") are filters of the view,
- * saved with it. The collections record no change date: there is no Updated property.
+ * placement. "All models" and "All dimensions" narrow the collections: in a workspace they are
+ * the sidebar's (`include`, the vectors store); where there is no Vectors sidebar (Platform
+ * Settings) they are two dropdowns of the bar (`barFilters`), filters of the view. The
+ * collections record no change date: there is no Updated property.
  */
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { LayoutGrid, List, Table2 } from 'lucide-react';
 import { DataCard } from '@/components/data-card';
 import { Badge } from '@/components/ui/badge';
@@ -16,7 +18,7 @@ import { MenuSelect } from '@/components/database-view/primitives';
 import { useDatabaseViews, type DatabaseViewsOptions } from '@/components/database-view/use-database-views';
 import { ViewBar, type ViewTypeDef } from '@/components/database-view/view-bar';
 import { DatabaseBody } from '@/components/database-view/views';
-import { formatCount, modelOf, NO_MODEL, placementLabel } from './vectors-model';
+import { formatCount, modelOf, NO_MODEL, NO_MODEL_CHOICE, placementLabel } from './vectors-model';
 import type { VectorCollection } from './vectors-types';
 import { VectorsIcon } from './vectors-icon';
 import './vectors.css';
@@ -138,7 +140,7 @@ const BADGE_KEYS: CollectionKey[] = ['model', 'dimension', 'placement', 'distanc
 export const MODEL_FILTER_ID = 'quick-model';
 export const DIMENSION_FILTER_ID = 'quick-dimension';
 /** "No model": the collections without one. */
-export const NO_MODEL_CHOICE = '__none__';
+export { NO_MODEL_CHOICE };
 
 type CollectionFilter = Filter<CollectionKey>;
 
@@ -153,6 +155,11 @@ export function withQuickFilter(
   const property: CollectionKey = id === MODEL_FILTER_ID ? 'model' : 'dimension';
   if (choice === NO_MODEL_CHOICE) return [...others, { id, property, operator: 'is_empty', value: '' }];
   return [...others, { id, property, operator: 'is', value: choice }];
+}
+
+/** The view's filters without the dropdowns' (a workspace's views saved before they moved to the sidebar). */
+export function withoutQuickFilters(filters: CollectionFilter[]): CollectionFilter[] {
+  return filters.filter((filter) => filter.id !== MODEL_FILTER_ID && filter.id !== DIMENSION_FILTER_ID);
 }
 
 /** The dropdown's choice the view's filters hold ('' for all). */
@@ -265,17 +272,30 @@ export function CollectionsDatabase({
   collections,
   placementOf,
   onOpen,
+  barFilters = false,
+  include,
 }: {
   /** Where the views are saved; none shows the default views at once. */
   workspaceId: string | null;
   collections: VectorCollection[];
   placementOf: (collection: VectorCollection) => string;
   onOpen: (collection: VectorCollection) => void;
+  /** "All models" and "All dimensions" as dropdowns of the bar: where no sidebar holds them. */
+  barFilters?: boolean;
+  /** The collections shown (the sidebar's model and dimension); all when none. */
+  include?: (collection: VectorCollection) => boolean;
 }) {
   const api = useDatabaseViews(workspaceId, COLLECTION_VIEWS);
   const [search, setSearch] = useState('');
-  const records = useMemo(() => collectionRecords(collections, placementOf), [collections, placementOf]);
+  const narrowed = useMemo(() => (include ? collections.filter(include) : collections), [collections, include]);
+  const records = useMemo(() => collectionRecords(narrowed, placementOf), [narrowed, placementOf]);
   const view = api.activeView;
+  const { updateActiveView } = api;
+  // Without the bar's dropdowns, a view saved with their filters would narrow with nothing to undo it.
+  const staleQuick = !barFilters && withoutQuickFilters(view.filters).length !== view.filters.length;
+  useEffect(() => {
+    if (staleQuick) updateActiveView({ filters: withoutQuickFilters(view.filters) });
+  }, [staleQuick, updateActiveView, view.filters]);
   const shown = useMemo(() => collectionGroups(records, view, search), [records, view, search]);
   const count = shown.reduce((n, group) => n + group.records.length, 0);
 
@@ -297,7 +317,9 @@ export function CollectionsDatabase({
         singleRow
         flush
         actions={
-          <QuickFilters records={records} view={view} onChange={(filters) => api.updateActiveView({ filters })} />
+          barFilters ? (
+            <QuickFilters records={records} view={view} onChange={(filters) => api.updateActiveView({ filters })} />
+          ) : undefined
         }
       />
       {api.hydrated || !workspaceId ? (

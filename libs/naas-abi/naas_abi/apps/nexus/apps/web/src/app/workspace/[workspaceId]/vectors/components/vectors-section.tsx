@@ -1,16 +1,26 @@
 'use client';
 
 /**
- * Vectors in the sidebar: All collections (the page), a search, then the collections grouped by
- * embedding model (the models A to Z, "No model" last), each group A to Z with their number of
- * vectors. A row opens its collection.
+ * Vectors in the sidebar: All collections (the page), its "All models" and "All dimensions"
+ * filters (they narrow this list and the page alike, `useVectorsStore`), a search, then the
+ * collections grouped by embedding model (the models A to Z, "No model" last), each group A to Z
+ * with their number of vectors. A row opens its collection.
  */
 import React, { useEffect, useMemo } from 'react';
 import { Boxes, LayoutGrid, Search } from 'lucide-react';
 import { usePathname, useRouter } from 'next/navigation';
 import { cn } from '@/lib/utils';
 import { useIsMobile } from '@/hooks/use-is-mobile';
-import { filterCollections, formatCount, groupByModel } from '@/components/vectors/vectors-model';
+import { MenuSelect } from '@/components/database-view/primitives';
+import {
+  filterCollections,
+  formatCount,
+  groupByModel,
+  matchesModelDimension,
+  modelDimensionOptions,
+  NO_MODEL,
+  NO_MODEL_CHOICE,
+} from '@/components/vectors/vectors-model';
 import { useVectorsStore } from '@/stores/vectors';
 import { useWorkspaceStore } from '@/stores/workspace';
 import { CollapsibleSection } from '@/components/shell/sidebar/collapsible-section';
@@ -29,6 +39,8 @@ export function VectorsCollectionList({ dense }: { dense?: boolean }) {
   const error = useVectorsStore((s) => s.error);
   const query = useVectorsStore((s) => s.searchQuery);
   const setSearchQuery = useVectorsStore((s) => s.setSearchQuery);
+  const modelDimension = useVectorsStore((s) => s.modelDimension);
+  const setModelDimension = useVectorsStore((s) => s.setModelDimension);
   const fetchCollections = useVectorsStore((s) => s.fetchCollections);
 
   useEffect(() => {
@@ -36,7 +48,11 @@ export function VectorsCollectionList({ dense }: { dense?: boolean }) {
   }, [workspaceId, fetchCollections]);
 
   const mine = useMemo(() => (listedFor === workspaceId ? collections : []), [listedFor, workspaceId, collections]);
-  const shown = useMemo(() => filterCollections(mine, query), [mine, query]);
+  const options = useMemo(() => modelDimensionOptions(mine), [mine]);
+  const shown = useMemo(
+    () => filterCollections(mine, query).filter((c) => matchesModelDimension(c, modelDimension)),
+    [mine, query, modelDimension],
+  );
   const groups = useMemo(() => groupByModel(shown), [shown]);
 
   let body: React.ReactNode;
@@ -91,6 +107,27 @@ export function VectorsCollectionList({ dense }: { dense?: boolean }) {
         <LayoutGrid size={14} aria-hidden="true" />
         <span>All collections</span>
       </button>
+      {mine.length > 0 && (
+        <div className="vectors-section-filters">
+          <MenuSelect value={modelDimension.model} onChange={(model) => setModelDimension({ model })}>
+            <option value="">All models</option>
+            {options.models.map((model) => (
+              <option key={model} value={model}>
+                {model}
+              </option>
+            ))}
+            {options.noModel ? <option value={NO_MODEL_CHOICE}>{NO_MODEL}</option> : null}
+          </MenuSelect>
+          <MenuSelect value={modelDimension.dimension} onChange={(dimension) => setModelDimension({ dimension })}>
+            <option value="">All dimensions</option>
+            {options.dimensions.map((dimension) => (
+              <option key={dimension} value={String(dimension)}>
+                {formatCount(dimension)}
+              </option>
+            ))}
+          </MenuSelect>
+        </div>
+      )}
       {mine.length > 0 && (
         <div className="px-2 pb-2 pt-2">
           <label className="relative block">
