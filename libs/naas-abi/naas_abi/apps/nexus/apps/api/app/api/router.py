@@ -19,6 +19,9 @@ from naas_abi.apps.nexus.apps.api.app.api.endpoints import (
     websocket,
 )
 from naas_abi.apps.nexus.apps.api.app.services.accounts.handlers import router as accounts_router
+from naas_abi.apps.nexus.apps.api.app.services.agent_sessions.handlers import (
+    router as agent_sessions_router,
+)
 from naas_abi.apps.nexus.apps.api.app.services.agents.handlers import router as agents_router
 from naas_abi.apps.nexus.apps.api.app.services.api_keys.handlers import router as api_keys_router
 from naas_abi.apps.nexus.apps.api.app.services.apps.handlers import router as apps_router
@@ -138,6 +141,8 @@ api_router.include_router(chat_router, prefix="/chat", tags=["chat"])
 api_router.include_router(
     coding_environment_router, prefix="/coding-environments", tags=["coding-environments"]
 )
+# Agent sessions (the core agent_session service): behind the feature agent_session.
+api_router.include_router(agent_sessions_router, prefix="/agent-sessions", tags=["agent-sessions"])
 api_router.include_router(slides_router, prefix="/slides", tags=["slides"])
 api_router.include_router(documents_router, prefix="/documents", tags=["documents"])
 api_router.include_router(sheets_router, prefix="/sheets", tags=["sheets"])
