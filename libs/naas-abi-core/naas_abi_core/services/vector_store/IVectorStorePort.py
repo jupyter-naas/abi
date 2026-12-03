@@ -43,6 +43,76 @@ class CollectionNotFoundError(LookupError):
         super().__init__(message or f"Collection {collection_name!r} not found")
 
 
+# A collection's embedding model: the name of the model its vectors come from, an
+# attribute of the collection (docs/adr/20261203_vector_collection_model_in_core.md).
+# One per collection; the store never embeds, it records the name and returns it.
+EMBEDDING_MODEL_KEY = "embedding_model"
+MAX_EMBEDDING_MODEL_LENGTH = 255
+
+
+class InvalidEmbeddingModelError(ValueError):
+    """An embedding model name that is not None nor a non-empty string without
+    surrounding spaces, at most 255 characters (wire code ``INVALID_ARGUMENT``)."""
+
+
+def check_embedding_model(embedding_model: object) -> str | None:
+    """``embedding_model`` if it is None or a valid model name, else
+    ``InvalidEmbeddingModelError``."""
+    if embedding_model is None:
+        return None
+    if (
+        not isinstance(embedding_model, str)
+        or not embedding_model.strip()
+        or embedding_model != embedding_model.strip()
+        or len(embedding_model) > MAX_EMBEDDING_MODEL_LENGTH
+    ):
+        raise InvalidEmbeddingModelError(
+            f"Invalid embedding model {embedding_model!r}: a non-empty name without "
+            f"surrounding spaces, at most {MAX_EMBEDDING_MODEL_LENGTH} characters"
+        )
+    return embedding_model
+
+
+class EmbeddingModelLockedError(Exception):
+    """The embedding model of a collection holding vectors cannot change: its
+    vectors would no longer be comparable with new ones. Re-embed into a new
+    collection instead (wire code ``EMBEDDING_MODEL_LOCKED``)."""
+
+    def __init__(
+        self,
+        collection_name: str,
+        current: str | None = None,
+        requested: str | None = None,
+        size: int | None = None,
+        message: str | None = None,
+    ) -> None:
+        self.collection_name = collection_name
+        self.current = current
+        self.requested = requested
+        self.size = size
+        super().__init__(
+            message
+            or (
+                f"Collection {collection_name!r} holds {size} vectors made with "
+                f"{current!r}: its embedding model cannot change to {requested!r}. "
+                "Re-embed into a new collection."
+            )
+        )
+
+
+def must_write_embedding_model(
+    collection_name: str, current: str | None, wanted: str | None, size: int
+) -> bool:
+    """The rule of ``set_collection_embedding_model``, for the adapters: False when
+    ``wanted`` is already recorded (nothing to do), True when the collection is empty
+    (write it), ``EmbeddingModelLockedError`` when it holds vectors."""
+    if current == wanted:
+        return False
+    if size > 0:
+        raise EmbeddingModelLockedError(collection_name, current, wanted, size)
+    return True
+
+
 # The data attached to a vector is its ``metadata``: the term of Pinecone, Chroma,
 # LangChain, LlamaIndex and sqlite-vec. Each adapter maps it to its backend's own term
 # (Qdrant: the point's payload). Older code also kept a nested dict, ``payload``, which
@@ -129,6 +199,8 @@ class CollectionInfo:
     dimension: int | None
     distance_metric: str | None
     size: int
+    # The model its vectors come from; None when nothing is recorded.
+    embedding_model: str | None = None
 
 
 @dataclass
@@ -254,9 +326,18 @@ class IVectorStorePort(ABC):
         collection_name: str,
         dimension: int,
         distance_metric: str = "cosine",
+        embedding_model: str | None = None,
         **kwargs,
     ) -> None:
-        pass
+        """Create the collection, recording ``embedding_model`` (None: nothing)."""
+
+    @abstractmethod
+    def set_collection_embedding_model(
+        self, collection_name: str, embedding_model: str | None
+    ) -> None:
+        """Record the collection's embedding model (None clears it). The model already
+        recorded is a no-op; another one is written only while the collection holds no
+        vector, else ``EmbeddingModelLockedError`` (``must_write_embedding_model``)."""
 
     @abstractmethod
     def delete_collection(self, collection_name: str) -> None:
@@ -374,7 +455,8 @@ class IVectorStorePort(ABC):
 
     @abstractmethod
     def get_collection_info(self, collection_name: str) -> CollectionInfo:
-        """Dimension and distance metric (``None`` when unknown) and size."""
+        """Dimension and distance metric (``None`` when unknown), size and embedding
+        model (``None`` when nothing is recorded)."""
 
     @abstractmethod
     def close(self) -> None:

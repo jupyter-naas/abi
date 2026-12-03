@@ -28,8 +28,9 @@ def _subject(name: str) -> str:
 CATALOG = ActionCatalog(
     service=SERVICE,
     # 2: Search travels on search_text and supports_text_search too; an older
-    # engine's v1 does not replace it.
-    version=2,
+    # engine's v1 does not replace it. 3: CreateCollection travels on
+    # set_collection_embedding_model too.
+    version=3,
     resource_types=(
         ResourceType(
             COLLECTION, id="path", id_prefix=True, description="A collection."
@@ -49,11 +50,14 @@ CATALOG = ActionCatalog(
         service_action(
             "GetCollectionInfo", "read", (COLLECTION,), _subject("get_collection_info")
         ),
+        # Setting a collection's embedding model is a collection update: the same
+        # rights as creating it. Reading it is part of GetCollectionInfo.
         service_action(
             "CreateCollection",
             "write",
             (COLLECTION,),
             _subject("create_collection"),
+            _subject("set_collection_embedding_model"),
             creates=True,
         ),
         service_action(

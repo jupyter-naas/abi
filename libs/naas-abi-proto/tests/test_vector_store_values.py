@@ -107,3 +107,46 @@ def test_keyword_search_is_on_the_contract():
     assert decoded_answer.WhichOneof("result") == "supported"
     assert decoded_answer.supported is False
     assert vector_store_pb2.SupportsTextSearchResponse().WhichOneof("result") is None
+
+
+def test_a_collections_embedding_model_is_on_the_contract():
+    # Recorded at creation; unset is None (nothing recorded), as an older peer sends.
+    create = vector_store_pb2.CreateCollectionRequest(
+        collection_name="docs", dimension=4, embedding_model="acme/embed-a"
+    )
+    decoded = vector_store_pb2.CreateCollectionRequest.FromString(
+        create.SerializeToString()
+    )
+    assert decoded.embedding_model == "acme/embed-a"
+    assert not vector_store_pb2.CreateCollectionRequest().HasField("embedding_model")
+
+    # Read back with the collection's info.
+    info = vector_store_pb2.CollectionInfo(name="docs", embedding_model="acme/embed-a")
+    assert vector_store_pb2.CollectionInfo.FromString(
+        info.SerializeToString()
+    ).HasField("embedding_model")
+    assert not vector_store_pb2.CollectionInfo(name="docs").HasField("embedding_model")
+
+    # Set later: unset clears it.
+    set_model = vector_store_pb2.SetCollectionEmbeddingModelRequest(
+        collection_name="docs", embedding_model="acme/embed-b"
+    )
+    decoded_set = vector_store_pb2.SetCollectionEmbeddingModelRequest.FromString(
+        set_model.SerializeToString()
+    )
+    assert (decoded_set.collection_name, decoded_set.embedding_model) == (
+        "docs",
+        "acme/embed-b",
+    )
+    cleared = vector_store_pb2.SetCollectionEmbeddingModelRequest(collection_name="docs")
+    assert not cleared.HasField("embedding_model")
+    assert vector_store_pb2.SetCollectionEmbeddingModelResponse().HasField("error") is False
+
+    # The field numbers an older peer will never reuse.
+    numbers = {f.name: f.number for f in vector_store_pb2.CollectionInfo.DESCRIPTOR.fields}
+    assert numbers["embedding_model"] == 5
+    numbers = {
+        f.name: f.number
+        for f in vector_store_pb2.CreateCollectionRequest.DESCRIPTOR.fields
+    }
+    assert numbers["embedding_model"] == 5

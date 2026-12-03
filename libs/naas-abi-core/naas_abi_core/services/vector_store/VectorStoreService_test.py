@@ -5,6 +5,8 @@ import pytest
 
 from .IVectorStorePort import (
     CollectionInfo,
+    EmbeddingModelLockedError,
+    InvalidEmbeddingModelError,
     IVectorStorePort,
     SearchResult,
     VectorDocument,
@@ -263,3 +265,87 @@ class TestVectorStoreService:
 
         assert service.get_collection_info("docs") is info
         mock_adapter.get_collection_info.assert_called_once_with("docs")
+
+    # ------------------------------------------------------------------
+    # The collection's embedding model: recorded and read, never used to embed.
+    # ------------------------------------------------------------------
+
+    def test_ensure_collection_records_the_model_of_a_new_collection(
+        self, service, mock_adapter
+    ):
+        service.ensure_collection("docs", 4, embedding_model="acme/embed-a")
+
+        mock_adapter.create_collection.assert_called_once_with(
+            "docs", 4, "cosine", embedding_model="acme/embed-a"
+        )
+
+    def test_ensure_collection_leaves_an_existing_collections_model(
+        self, service, mock_adapter
+    ):
+        mock_adapter.list_collections.return_value = ["docs"]
+
+        service.ensure_collection("docs", 4, embedding_model="acme/embed-a")
+
+        mock_adapter.create_collection.assert_not_called()
+        mock_adapter.set_collection_embedding_model.assert_not_called()
+
+    def test_recreating_a_collection_records_the_model_given(
+        self, service, mock_adapter
+    ):
+        mock_adapter.list_collections.return_value = ["docs"]
+
+        service.ensure_collection(
+            "docs", 4, recreate=True, embedding_model="acme/embed-b"
+        )
+
+        mock_adapter.create_collection.assert_called_once_with(
+            "docs", 4, "cosine", embedding_model="acme/embed-b"
+        )
+
+    def test_create_collection_passes_the_model(self, service, mock_adapter):
+        service.create_collection("docs", 4, "dot", embedding_model="acme/embed-a")
+        service.create_collection("bare", 4)
+
+        assert mock_adapter.create_collection.call_args_list == [
+            (("docs", 4, "dot"), {"embedding_model": "acme/embed-a"}),
+            (("bare", 4, "cosine"), {}),
+        ]
+
+    def test_set_collection_embedding_model_goes_to_the_adapter(
+        self, service, mock_adapter
+    ):
+        service.set_collection_embedding_model("docs", "acme/embed-a")
+        service.set_collection_embedding_model("docs", None)
+
+        assert mock_adapter.set_collection_embedding_model.call_args_list == [
+            (("docs", "acme/embed-a"), {}),
+            (("docs", None), {}),
+        ]
+
+    def test_a_refused_model_change_reaches_the_caller(self, service, mock_adapter):
+        mock_adapter.set_collection_embedding_model.side_effect = (
+            EmbeddingModelLockedError("docs", "acme/embed-a", "acme/embed-b", 2)
+        )
+
+        with pytest.raises(EmbeddingModelLockedError):
+            service.set_collection_embedding_model("docs", "acme/embed-b")
+
+    @pytest.mark.parametrize("model", ["", "  ", " acme/embed-a"])
+    def test_an_invalid_model_name_never_reaches_the_adapter(
+        self, service, mock_adapter, model
+    ):
+        with pytest.raises(InvalidEmbeddingModelError):
+            service.set_collection_embedding_model("docs", model)
+        with pytest.raises(InvalidEmbeddingModelError):
+            service.ensure_collection("docs", 4, embedding_model=model)
+        with pytest.raises(InvalidEmbeddingModelError):
+            service.create_collection("docs", 4, embedding_model=model)
+        mock_adapter.set_collection_embedding_model.assert_not_called()
+        mock_adapter.create_collection.assert_not_called()
+
+    def test_collection_info_carries_the_model(self, service, mock_adapter):
+        info = CollectionInfo("docs", 4, "cosine", 2, embedding_model="acme/embed-a")
+        mock_adapter.get_collection_info.return_value = info
+
+        assert service.get_collection_info("docs").embedding_model == "acme/embed-a"
+        assert CollectionInfo("docs", 4, "cosine", 2).embedding_model is None
