@@ -63,8 +63,11 @@ stay today's.
 - **Files** is no longer reset to All Views by the rail or the Home desk; the URL keeps its
   state, so the kept route reopens the view and folder. "All Views" in its sidebar still
   goes to the top.
-- **Mobile** navigation is not changed here (S2, #1759); the shell writes the memory on
-  mobile too.
+- **Mobile** (S2, #1759): the bottom nav and the More sheet read the same memory through
+  `useFeatureEntryPath()` (`components/shell/mobile/mobile-nav-target.ts`); the entry of the
+  feature already shown goes to its top, as the bottom nav always did. The More sheet's
+  Settings opens the last Settings page (`useSettingsHref({ mobile: true })`), else the
+  phone's list of Settings with its level tabs. The shell writes the memory on mobile too.
 
 ## Consequences
 
