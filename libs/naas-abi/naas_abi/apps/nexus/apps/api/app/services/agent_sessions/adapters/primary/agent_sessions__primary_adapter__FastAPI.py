@@ -60,12 +60,12 @@ from naas_abi.apps.nexus.apps.api.app.services.view_as.active import viewing
 from naas_abi_core.engine.call_context import current_call_context, use_call_context
 from naas_abi_core.services.agent_session.AgentSessionPorts import (
     AgentSessionError,
+    AgentSessions,
     Answer,
     Session,
     SessionNotFoundError,
     SessionState,
 )
-from naas_abi_core.services.agent_session.AgentSessionService import AgentSessionService
 from naas_abi_core.services.iam.IAMPorts import PermissionDeniedError
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -86,7 +86,7 @@ def _not_found() -> HTTPException:
 # -- the service -------------------------------------------------------------------
 
 
-def get_agent_session_service(request: Request) -> AgentSessionService | None:
+def get_agent_session_service(request: Request) -> AgentSessions | None:
     """The engine's ``agent_session`` service, or None when it is not configured."""
     service = getattr(request.app.state, "agent_session", None)
     if service is not None:
@@ -104,8 +104,8 @@ def get_agent_session_service(request: Request) -> AgentSessionService | None:
 
 
 def _service(
-    service: AgentSessionService | None = Depends(get_agent_session_service),
-) -> AgentSessionService:
+    service: AgentSessions | None = Depends(get_agent_session_service),
+) -> AgentSessions:
     if service is None:
         raise _not_found()
     return service
@@ -129,7 +129,7 @@ async def _require_feature(user: User, workspace_id: str) -> None:
         raise _not_found()
 
 
-async def _session(service: AgentSessionService, user: User, session_id: str) -> Session:
+async def _session(service: AgentSessions, user: User, session_id: str) -> Session:
     """The session, if the caller sees it and may use the feature in its workspace."""
     if viewing():
         raise _not_found()  # the person's sessions are private to them
@@ -226,7 +226,7 @@ class AnswerRequest(BaseModel):
 async def start_session(
     body: StartRequest,
     user: User = Depends(get_current_user_required),
-    service: AgentSessionService = Depends(_service),
+    service: AgentSessions = Depends(_service),
 ) -> dict[str, Any]:
     """Start a session in ``workspace_id``; it is ``starting`` and the agent starts
     in the background, then takes ``prompt`` if given."""
@@ -258,7 +258,7 @@ async def list_sessions(
     cursor: str | None = Query(default=None, max_length=4096),
     limit: int = Query(default=50, ge=1, le=200),
     user: User = Depends(get_current_user_required),
-    service: AgentSessionService = Depends(_service),
+    service: AgentSessions = Depends(_service),
 ) -> dict[str, Any]:
     """The caller's own sessions in ``workspace_id``, newest first."""
     await _require_feature(user, workspace_id)
@@ -277,7 +277,7 @@ async def list_sessions(
 async def get_session(
     session_id: str,
     user: User = Depends(get_current_user_required),
-    service: AgentSessionService = Depends(_service),
+    service: AgentSessions = Depends(_service),
 ) -> dict[str, Any]:
     return session_json(await _session(service, user, session_id))
 
@@ -289,7 +289,7 @@ async def prompt_session(
     session_id: str,
     body: PromptRequest,
     user: User = Depends(get_current_user_required),
-    service: AgentSessionService = Depends(_service),
+    service: AgentSessions = Depends(_service),
 ) -> dict[str, str]:
     """Start a turn; its id at once. A ``stopped`` session resumes first."""
     await _session(service, user, session_id)
@@ -306,7 +306,7 @@ async def answer_request(
     request_id: str,
     body: AnswerRequest,
     user: User = Depends(get_current_user_required),
-    service: AgentSessionService = Depends(_service),
+    service: AgentSessions = Depends(_service),
 ) -> Response:
     """Answer an open permission (``option_id``) or question (``action``)."""
     await _session(service, user, session_id)  # first: with the feature off, a 404
@@ -323,7 +323,7 @@ async def answer_request(
 async def cancel_turn(
     session_id: str,
     user: User = Depends(get_current_user_required),
-    service: AgentSessionService = Depends(_service),
+    service: AgentSessions = Depends(_service),
 ) -> dict[str, bool]:
     """Cancel the running turn; ``cancelled`` is false when none runs."""
     await _session(service, user, session_id)
@@ -334,7 +334,7 @@ async def cancel_turn(
 async def resume_session(
     session_id: str,
     user: User = Depends(get_current_user_required),
-    service: AgentSessionService = Depends(_service),
+    service: AgentSessions = Depends(_service),
 ) -> dict[str, str]:
     """Start the agent of a ``stopped`` session again (``session/load``)."""
     await _session(service, user, session_id)
@@ -346,7 +346,7 @@ async def resume_session(
 async def close_session(
     session_id: str,
     user: User = Depends(get_current_user_required),
-    service: AgentSessionService = Depends(_service),
+    service: AgentSessions = Depends(_service),
 ) -> dict[str, Any]:
     """Stop the agent and close the session (read only from then). Can be done again."""
     await _session(service, user, session_id)
@@ -359,7 +359,7 @@ async def list_events(
     after_seq: int = Query(default=0, ge=0, le=sse.MAX_SEQ),
     limit: int = Query(default=100, ge=1, le=500),
     user: User = Depends(get_current_user_required),
-    service: AgentSessionService = Depends(_service),
+    service: AgentSessions = Depends(_service),
 ) -> dict[str, Any]:
     """A page of stored events after ``after_seq``, in ``seq`` order."""
     await _session(service, user, session_id)
@@ -373,7 +373,7 @@ async def stream_events(
     after_seq: int | None = Query(default=None, ge=0, le=sse.MAX_SEQ),
     last_event_id: str | None = Header(default=None, alias="Last-Event-ID", max_length=32),
     user: User = Depends(get_current_user_required),
-    service: AgentSessionService = Depends(_service),
+    service: AgentSessions = Depends(_service),
 ) -> StreamingResponse:
     """The events after ``Last-Event-ID`` (else ``after_seq``, else 0) as SSE: the
     stored ones, then the live ones. It ends after the last event of a closed

@@ -5,6 +5,7 @@ import pytest
 
 from naas_abi_core.services.document.DocumentPort import (
     FieldSpec,
+    PartitionMismatch,
     UniqueViolation,
     VersionConflict,
 )
@@ -19,7 +20,12 @@ from naas_abi_core.services.work.store.documents import (
 pytestmark = pytest.mark.anyio
 
 NOTES = Collection(
-    "notes", "project", (FieldSpec(name="key", type="string", unique=True),)
+    "notes",
+    "project",
+    (
+        FieldSpec(name="key", type="string", unique=True),
+        FieldSpec(name="rank", type="int"),
+    ),
 )
 T0 = datetime(2026, 12, 1, 9, 0, tzinfo=UTC)
 
@@ -44,12 +50,39 @@ def test_each_partition_kind_gives_its_named_field_and_one_value():
         ("project", True),
         ("workspace", ""),
         ("workspace", "a/b"),
+        ("workspace", "a b"),
+        ("organisation", "o#1"),
+        ("organisation", "é"),
         ("platform", "x"),
     ],
 )
 def test_a_partition_refuses_a_key_of_the_wrong_kind(kind, key):
     with pytest.raises(ValueError):
         Partition(kind, key)
+
+
+@pytest.mark.parametrize(
+    "partition",
+    [
+        Partition.project(42),
+        Partition.project(-1),
+        Partition.workspace("w:1"),
+        Partition.organisation("o1"),
+        Partition.platform(),
+    ],
+)
+def test_a_partition_is_read_back_from_its_value(partition):
+    assert Partition.parse(partition.value) == partition
+
+
+@pytest.mark.parametrize("value", ["", "project:", "project:x", "workspace:", "team:1"])
+def test_a_value_of_no_partition_is_refused(value):
+    with pytest.raises(ValueError):
+        Partition.parse(value)
+
+
+def test_the_partition_field_is_the_partition_key_of_each_collection():
+    assert NOTES.spec.partition_key == "_partition"
 
 
 def test_a_document_lives_in_the_partition_kind_of_its_collection():
@@ -78,10 +111,11 @@ async def test_a_document_comes_back_without_the_store_s_fields(work_store):
 
     stored = await work_store.get(NOTES, "n1")
 
-    assert (stored.id, stored.version, stored.data) == (
+    assert (stored.id, stored.version, stored.data, stored.partition) == (
         "n1",
         version,
         {"text": "hello", "at": T0, "project": 7},
+        Partition.project(7),
     )
     assert await work_store.get(NOTES, "gone") is None
 
@@ -125,15 +159,30 @@ async def test_create_only_and_cas_writes_refuse_a_changed_document(work_store):
     assert (await work_store.get(NOTES, "n1")).version == second
 
 
-async def test_a_sparse_unique_field_refuses_a_second_document_with_the_value(
+async def test_a_sparse_unique_field_refuses_a_second_document_with_the_value_in_its_partition(
     work_store,
 ):
     await work_store.put(NOTES, "n1", Partition.project(7), {"key": "fire-1"})
     await work_store.put(NOTES, "n2", Partition.project(7), {})
-    await work_store.put(NOTES, "n3", Partition.project(8), {})
+    await work_store.put(NOTES, "n3", Partition.project(7), {})
 
     with pytest.raises(UniqueViolation):
-        await work_store.put(NOTES, "n4", Partition.project(8), {"key": "fire-1"})
+        await work_store.put(NOTES, "n4", Partition.project(7), {"key": "fire-1"})
+    # A unique field applies per partition (the partition key).
+    await work_store.put(NOTES, "n5", Partition.project(8), {"key": "fire-1"})
+
+
+async def test_an_id_another_partition_holds_is_refused(work_store):
+    await work_store.put(NOTES, "n1", Partition.project(7), {"text": "seven"})
+
+    with pytest.raises(PartitionMismatch):
+        await work_store.put(NOTES, "n1", Partition.project(8), {"text": "eight"})
+    with pytest.raises(VersionConflict):
+        await work_store.put(
+            NOTES, "n1", Partition.project(8), {"text": "eight"}, if_version=0
+        )
+
+    assert (await work_store.get(NOTES, "n1")).data["text"] == "seven"
 
 
 async def test_finds_read_one_partition_by_its_named_field_page_by_page(work_store):

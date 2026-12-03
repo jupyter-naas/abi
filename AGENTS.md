@@ -254,7 +254,7 @@ An older project upgrades with `abi user migrate` (dry run), then `abi user migr
 
 ### Deploying with Dokploy
 
-`abi deploy dokploy --domain <domain> [--coding] [--wildcard-cert-resolver <name>]` renders `docker-compose.dokploy.yml`, `config.dokploy.yaml` and a gitignored `.env.dokploy` for a Dokploy server: Traefik labels instead of Caddy, no host ports, `abi` built from the project `Dockerfile`. Code: `libs/naas-abi-cli/naas_abi_cli/cli/deploy/dokploy.py`, template in `deploy/templates/dokploy/`, tests in `deploy/dokploy_test.py`. Guide: https://docs.naas.ai/user-guide/deploy/dokploy.
+`abi deploy dokploy --domain <domain> [--coding] [--wildcard-cert-resolver <name>]` renders `docker-compose.dokploy.yml`, `config.dokploy.yaml` and a gitignored `.env.dokploy` for a Dokploy server: Traefik labels instead of Caddy, no host ports, `abi` built from the project `Dockerfile`. In NATS mode, the Compose profile `machines` adds the `nats-ws` relay, which serves the broker's WebSocket listener to enrolled machines at `wss://<PUBLIC_API_HOST>/nats`; `nats` stays off `dokploy-network` (see the decision in `libs/naas-abi-cli/AGENTS.md`). Code: `libs/naas-abi-cli/naas_abi_cli/cli/deploy/dokploy.py`, template in `deploy/templates/dokploy/`, tests in `deploy/dokploy_test.py`. Guide: https://docs.naas.ai/user-guide/deploy/dokploy.
 
 ## Stack Management
 

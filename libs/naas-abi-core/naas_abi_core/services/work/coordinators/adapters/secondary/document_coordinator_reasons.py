@@ -82,13 +82,14 @@ class DocumentCoordinatorReasons:
         return dict(Counter(key_of(stored.data["key"]) for stored in main))
 
     async def remove(self, reason_id: int) -> None:
-        await self._documents.write(
-            [Delete(REASONS, self._documents.numbered(reason_id))]
-        )
+        await self._documents.delete(REASONS, [self._documents.numbered(reason_id)])
 
     async def clear(self, key: CoordinatorKey, thread: int | None = None) -> None:
         await self._documents.write(
-            [Delete(REASONS, stored.id) for stored in await self._of(key, thread)]
+            [
+                Delete(REASONS, stored.id, stored.partition)
+                for stored in await self._of(key, thread)
+            ]
         )
 
     async def _of(self, key: CoordinatorKey, thread: int | None) -> list[Stored]:

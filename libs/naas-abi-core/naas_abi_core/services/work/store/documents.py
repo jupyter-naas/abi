@@ -8,17 +8,23 @@ Only the secondary adapters of the work service use this module: domain code nev
 - **The partition.** Each document holds its partition, set at create and never changed: its project, else its
   workspace, else its organisation, else the platform. `Partition.fields` gives the fields that a document holds: the
   named field (`project`, `workspace`, `organisation`) that finds filter on, and `_partition`, one value for every
-  kind. A move to another partition is a create, then a delete, through `WorkStore.write`.
+  kind: the partition key of each collection (`CollectionSpec.partition_key`). A move to another partition is a
+  create, then a delete, through `WorkStore.write`. Ids are unique in a collection across its partitions by
+  construction (a platform counter, or the partition in the id): the SQL adapters refuse a write of an id that another
+  partition holds (`PartitionMismatch`, `VersionConflict` for a create-only put). `unique` fields apply per partition.
 - **Schemas.** Each document holds `_schema`, the shape number of its collection. A read upcasts an older shape at
   this boundary (`Collection.upcasts`), so a new field needs no migration. A shape newer than the code is refused.
 - **CAS.** Each write can take `if_version` (0: create-only). It replaces in-process locks.
-- **The multi-document write** (`WorkStore.write`): every write of more than one document goes through it.
+- **The atomic batch** (`WorkStore.batch`): writes of one partition and their change events, all or none.
+- **The multi-document write** (`WorkStore.write`): every write of more than one document goes through it. It sends
+  one batch when it can, else it writes one document at a time.
 - **Counters** (`WorkStore.next_number`): one document per partition and name, moved on by CAS.
 """
 
 from __future__ import annotations
 
 import asyncio
+import re
 import threading
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -26,14 +32,25 @@ from datetime import datetime
 from typing import Any, Literal
 
 from naas_abi_core.services.document.DocumentPort import (
+    MAX_BATCH_BYTES,
+    MAX_BATCH_ENTRIES,
+    BatchOperation,
     CollectionSpec,
+    DocumentError,
     DocumentNotFound,
+    Event,
     FieldSpec,
     OrderBy,
+    PartitionMismatch,
     Predicate,
     Value,
     VersionConflict,
+    document_size,
+    validate_batch,
+    validate_portable_id,
 )
+from naas_abi_core.services.document.DocumentPort import Delete as PortDelete
+from naas_abi_core.services.document.DocumentPort import Put as PortPut
 from naas_abi_core.services.document.DocumentService import DocumentService
 
 NAMESPACE = "naas_abi_core.services.work"
@@ -91,19 +108,36 @@ class Partition:
                 raise ValueError(
                     "A project partition's key is the project's number id."
                 )
-        elif (
-            not isinstance(self.key, str)
-            or not self.key
-            or "/" in self.key
-            or "\\" in self.key
-        ):
-            raise ValueError(
-                f"A {self.kind} partition's key is a nonempty id without '/' or '\\'."
-            )
+        else:
+            try:
+                valid = isinstance(self.key, str) and bool(
+                    validate_portable_id(self.key)
+                )
+            except ValueError:
+                valid = False
+            if not valid:
+                raise ValueError(
+                    f"A {self.kind} partition's key is a nonempty id of printable ASCII, without a space, '/', '\\', "
+                    "'?', '#' or '%': it goes in document ids."
+                )
+
+    @classmethod
+    def parse(cls, value: str) -> Partition:
+        """The partition of a `value` (`project:42`, `workspace:w1`, `platform`)."""
+        kind, _, key = value.partition(":")
+        if kind == "platform" and not key:
+            return cls.platform()
+        if kind == "project" and re.fullmatch(r"-?[0-9]+", key):
+            return cls.project(int(key))
+        if kind == "workspace" and key:
+            return cls.workspace(key)
+        if kind == "organisation" and key:
+            return cls.organisation(key)
+        raise ValueError(f"{value!r} is not a partition of the work service.")
 
     @property
     def value(self) -> str:
-        """One string for every kind, `project:42` or `platform`: the future partition key of the document port."""
+        """One string for every kind, `project:42` or `platform`: the partition value of the document port."""
         return self.kind if self.key is None else f"{self.kind}:{self.key}"
 
     def fields(self) -> dict[str, Value]:
@@ -148,6 +182,7 @@ class Collection:
             name=self.name,
             fields=(*self.fields, *(spec for spec in own if spec.name not in declared)),
             unique_together=self.unique_together,
+            partition_key=PARTITION,
         )
 
     def stored(
@@ -191,13 +226,15 @@ class Collection:
 
 @dataclass(frozen=True)
 class Stored:
-    """A document as a read gives it: in the current shape, without `_schema` and `_partition`."""
+    """A document as a read gives it: in the current shape, without `_schema` and `_partition`, and the partition it
+    lives in."""
 
     id: str
     data: dict[str, Any]
     version: int
     created_at: datetime
     updated_at: datetime
+    partition: Partition
 
 
 @dataclass(frozen=True)
@@ -214,12 +251,13 @@ class Put:
 
 @dataclass(frozen=True)
 class Delete:
-    """Delete the document; with `if_version`, only that version of it. With `must_exist`, a document that is gone is
-    refused (`VersionConflict`) in `WorkStore.write`, not counted as done: the last write of a move, whose old document
-    another process may have deleted."""
+    """Delete the document, which lives in `partition` (a batch refuses a document of another partition); with
+    `if_version`, only that version of it. With `must_exist`, a document that is gone is refused (`VersionConflict`),
+    not counted as done: the last write of a move, whose old document another process may have deleted."""
 
     collection: Collection
     id: str
+    partition: Partition
     if_version: int | None = None
     must_exist: bool = False
 
@@ -277,9 +315,7 @@ class WorkStore:
         self, collection: Collection, document_id: str, *, if_version: int | None = None
     ) -> None:
         """Without a version, deleting a document that is gone does nothing."""
-        await asyncio.to_thread(
-            self._delete, Delete(collection, document_id, if_version)
-        )
+        await asyncio.to_thread(self._delete, collection, document_id, if_version)
 
     # Many documents
 
@@ -312,21 +348,53 @@ class WorkStore:
     ) -> int:
         return await asyncio.to_thread(self._count, collection, tuple(where))
 
+    async def batch(
+        self,
+        partition: Partition,
+        writes: Sequence[Write],
+        events: Sequence[Event] = (),
+    ) -> list[int | None]:
+        """The atomic batch: `writes` in one partition and `events` for the outbox, all or none, in one call of the
+        document port's `batch`.
+
+        - Each write is in `partition`; at most `MAX_BATCH_ENTRIES` entries (writes and events) and `MAX_BATCH_BYTES`
+          of JSON; each document at most once; a `must_exist` delete with `if_version`. Else `ValueError`, before any
+          I/O. `WorkStore.write` writes across partitions, and past the limits, one document at a time.
+        - A refusal raises the port's exception (`VersionConflict`, `UniqueViolation`, `PartitionMismatch`), with
+          `index` the position of the refused write in `writes`, and writes nothing.
+        - Safe to repeat, as `WorkStore.write` (a reply that was lost): when a write is refused because it holds its
+          result already, each write that holds its result is dropped and the others are sent again as one batch,
+          with the events. When every write holds its result, the batch returns the versions and the events are not
+          sent again: the port takes no batch without a write. So give events that the writes make sure of: data that
+          only this change writes (its op id in it), so that writes that hold their result mean that this change's
+          batch, events included, committed. Data that another writer can write the same, with other events or none,
+          can lose this call's events.
+
+        Returns the new version of each put, and None for each delete, in order.
+        """
+        writes, events = tuple(writes), tuple(events)
+        return await asyncio.to_thread(self._batch, partition, writes, events)
+
     async def write(self, writes: Sequence[Write]) -> list[int | None]:
         """The multi-document write: every write of more than one document in the work service goes through here.
 
-        The document port commits each document alone. So this writes one document at a time, in the order given, and
-        stops at the first refusal: the documents before it stay written. The caller orders the writes so that each
-        prefix is a state that readers accept (a task's body before its card, an event before the task moves), and so
-        that a repeat of the same writes after a stop completes them. Each write is safe to repeat:
+        When there are several writes, in one partition, that fit one batch (`MAX_BATCH_ENTRIES`, `MAX_BATCH_BYTES`,
+        each document once) and have no `must_exist` delete, they go as one batch (`WorkStore.batch`): all of them or
+        none, and a refusal writes nothing. Else this writes one document at a time (one write alone is atomic), in
+        the order given, and stops at the first refusal: the documents before it stay written. A move to another
+        partition is such a write: the port has no transaction across partitions.
+
+        So the caller still orders the writes so that each prefix is a state that readers accept (a task's body before
+        its card, an event before the task moves), and so that a repeat of the same writes after a stop completes
+        them. Two calls are never one batch: a stop between them leaves the first one written. Each write is safe to
+        repeat:
 
         - a put without a version replaces what is there;
         - a put with a version (0 included) whose check fails counts as done when the document holds exactly this
           data already: an earlier attempt wrote it;
         - a delete of a document that is gone counts as done, except with `must_exist`: then it is refused.
 
-        When the document port has an atomic batch per partition, this function writes the batch, all of it or none,
-        and its callers do not change.
+        A refusal raises the port's exception, with `index` the position of the refused write in `writes`.
 
         Returns the new version of each put, and None for each delete, in order.
         """
@@ -375,11 +443,11 @@ class WorkStore:
             put.collection.name, put.id, data, if_version=put.if_version
         ).version
 
-    def _delete(self, delete: Delete) -> None:
-        self._ensure((delete.collection,))
-        self._documents.delete(
-            delete.collection.name, delete.id, if_version=delete.if_version
-        )
+    def _delete(
+        self, collection: Collection, document_id: str, if_version: int | None
+    ) -> None:
+        self._ensure((collection,))
+        self._documents.delete(collection.name, document_id, if_version=if_version)
 
     def _find(
         self,
@@ -408,16 +476,112 @@ class WorkStore:
         self._ensure((collection,))
         return self._documents.count(collection.name, where)
 
-    def _write(self, writes: tuple[Write, ...]) -> list[int | None]:
+    def _batch(
+        self, partition: Partition, writes: tuple[Write, ...], events: tuple[Event, ...]
+    ) -> list[int | None]:
+        for position, write in enumerate(writes):
+            if write.partition != partition:
+                raise ValueError(
+                    f"Batch write {position} ({write.collection.name}/{write.id}) is in {write.partition.value}, not "
+                    f"{partition.value}: a batch writes one partition. WorkStore.write writes across partitions, one "
+                    "document at a time."
+                )
+            if (
+                isinstance(write, Delete)
+                and write.must_exist
+                and write.if_version is None
+            ):
+                raise ValueError(
+                    f"Batch write {position} ({write.collection.name}/{write.id}) must find its document: give it "
+                    "if_version, as a batch deletes a document that is gone without an error."
+                )
+        operations = _operations(writes)
+        validate_batch(partition.value, operations, events)
         self._ensure(tuple(write.collection for write in writes))
+        return self._send(partition, writes, operations, events)
+
+    def _write(self, writes: tuple[Write, ...]) -> list[int | None]:
+        if not writes:
+            return []
+        operations = _operations(writes)
+        partitions = {write.partition for write in writes}
+        self._ensure(tuple(write.collection for write in writes))
+        if (
+            len(writes) > 1
+            and len(partitions) == 1
+            and not any(isinstance(w, Delete) and w.must_exist for w in writes)
+            and _fits(operations)
+        ):
+            [partition] = partitions
+            return self._send(partition, writes, operations, ())
         versions: list[int | None] = []
-        for write in writes:
-            if isinstance(write, Delete):
-                self._delete_once(write)
-                versions.append(None)
-            else:
-                versions.append(self._put_once(write))
+        for position, write in enumerate(writes):
+            try:
+                if isinstance(write, Delete):
+                    self._delete_once(write)
+                    versions.append(None)
+                else:
+                    versions.append(self._put_once(write))
+            except DocumentError as refused:
+                raise _at(refused, position)
         return versions
+
+    def _send(
+        self,
+        partition: Partition,
+        writes: tuple[Write, ...],
+        operations: tuple[BatchOperation, ...],
+        events: tuple[Event, ...],
+    ) -> list[int | None]:
+        """One batch; on a refusal of a write that holds its result already, the writes that do not, again."""
+        versions: dict[int, int | None] = {}
+        pending = list(range(len(writes)))
+        while pending:
+            try:
+                documents = self._documents.batch(
+                    partition.value,
+                    [operations[position] for position in pending],
+                    events=events,
+                )
+            except DocumentError as refused:
+                index = refused.index
+                if index is None or not 0 <= index < len(pending):
+                    raise
+                position = pending[index]
+                if not isinstance(refused, VersionConflict):
+                    raise _at(refused, position)
+                done = self._holds(writes[position], operations[position])
+                if done is None:
+                    raise _at(refused, position)
+                versions[position] = done.version
+                rest = []
+                for other in pending:
+                    if other == position:
+                        continue
+                    done = self._holds(writes[other], operations[other])
+                    if done is None:
+                        rest.append(other)
+                    else:
+                        versions[other] = done.version
+                pending = rest
+                continue
+            for position, document in zip(pending, documents, strict=True):
+                versions[position] = None if document is None else document.version
+            pending = []
+        return [versions[position] for position in range(len(writes))]
+
+    def _holds(self, write: Write, operation: BatchOperation) -> _Done | None:
+        """Whether the write holds its result already, and its version: a put whose data is there, a delete whose
+        document is gone (not with `must_exist`). None: it does not."""
+        try:
+            there = self._documents.get(write.collection.name, write.id)
+        except DocumentNotFound:
+            if isinstance(write, Delete) and not write.must_exist:
+                return _Done(None)
+            return None
+        if isinstance(operation, PortPut) and there.data == operation.data:
+            return _Done(there.version)
+        return None
 
     def _put_once(self, put: Put) -> int:
         data = put.collection.stored(put.partition, put.data)
@@ -437,21 +601,42 @@ class WorkStore:
             raise
 
     def _delete_once(self, delete: Delete) -> None:
-        if (
-            delete.must_exist
-            and delete.if_version is None
-            and not self._documents.exists(delete.collection.name, delete.id)
-        ):
-            raise VersionConflict(f"{delete.collection.name}/{delete.id} is gone")
-        try:
-            self._documents.delete(
-                delete.collection.name, delete.id, if_version=delete.if_version
-            )
-        except VersionConflict:
-            if delete.must_exist or self._documents.exists(
-                delete.collection.name, delete.id
-            ):
-                raise
+        """Deletes the document, as a batch would: one of another partition is refused (`PartitionMismatch`), one that
+        is gone counts as done (except with `must_exist`). It reads the document first, then deletes the version
+        read (or the caller's): another write in between makes it read again."""
+        name = f"{delete.collection.name}/{delete.id}"
+        for _ in range(MAX_ATTEMPTS):
+            try:
+                there = self._documents.get(delete.collection.name, delete.id)
+            except DocumentNotFound:
+                if delete.must_exist:
+                    raise VersionConflict(f"{name} is gone") from None
+                return
+            held = there.data.get(PARTITION)
+            if held != delete.partition.value:
+                raise PartitionMismatch(
+                    f"{name} is in {held!r}, not {delete.partition.value!r}"
+                )
+            if delete.if_version is not None and there.version != delete.if_version:
+                raise VersionConflict(
+                    f"{name} is at version {there.version}, not {delete.if_version}"
+                )
+            try:
+                self._documents.delete(
+                    delete.collection.name, delete.id, if_version=there.version
+                )
+            except VersionConflict:
+                if delete.if_version is not None:
+                    if delete.must_exist or self._documents.exists(
+                        delete.collection.name, delete.id
+                    ):
+                        raise
+                    return
+                continue  # changed or deleted since it was read: read it again
+            return
+        raise VersionConflict(
+            f"{name} changed {MAX_ATTEMPTS} times while it was deleted: try again."
+        )
 
     def _move_counter(
         self, partition: Partition, name: str, move: Callable[[int], int]
@@ -490,11 +675,75 @@ def _counter_id(partition: Partition, name: str) -> str:
     return f"{partition.value}:{name}"
 
 
+@dataclass(frozen=True)
+class _Done:
+    """A write that holds its result already: the version of a put, None for a delete."""
+
+    version: int | None
+
+
+def _operations(writes: Sequence[Write]) -> tuple[BatchOperation, ...]:
+    """The document port's batch operations of `writes`: each put's data as it is written."""
+    return tuple(
+        PortDelete(write.collection.name, write.id, write.if_version)
+        if isinstance(write, Delete)
+        else PortPut(
+            write.collection.name,
+            write.id,
+            write.collection.stored(write.partition, write.data),
+            write.if_version,
+        )
+        for write in writes
+    )
+
+
+def _fits(operations: Sequence[BatchOperation]) -> bool:
+    """Whether the operations fit one batch: at most `MAX_BATCH_ENTRIES`, `MAX_BATCH_BYTES` of JSON (measured as the
+    port measures it), each document once."""
+    if len(operations) > MAX_BATCH_ENTRIES:
+        return False
+    if len({(o.collection, o.id) for o in operations}) < len(operations):
+        return False
+    size = 0
+    for operation in operations:
+        size += len(operation.collection.encode())
+        if isinstance(operation, PortPut):
+            size += document_size(operation.id, operation.data)
+        else:
+            size += len(operation.id.encode())
+        if size > MAX_BATCH_BYTES:
+            return False
+    return True
+
+
+_BATCH_OPERATION = re.compile(r"^Batch operation \d+")
+
+
+def _at(refused: DocumentError, position: int) -> DocumentError:
+    """The port's refusal, named after the position of the refused write in the caller's writes."""
+    if refused.index != position:
+        refused.index = position
+        message = str(refused)
+        refused.args = (
+            _BATCH_OPERATION.sub(f"Batch operation {position}", message)
+            if _BATCH_OPERATION.match(message)
+            else f"Write {position}: {message}",
+        )
+    return refused
+
+
 def _stored(collection: Collection, document: Any) -> Stored:
+    try:
+        partition = Partition.parse(document.data[PARTITION])
+    except (KeyError, TypeError, ValueError):
+        raise DocumentShapeError(
+            f"{collection.name}/{document.id} has no readable {PARTITION}."
+        ) from None
     return Stored(
         document.id,
         collection.upcast(document.id, document.data),
         document.version,
         document.created_at,
         document.updated_at,
+        partition,
     )

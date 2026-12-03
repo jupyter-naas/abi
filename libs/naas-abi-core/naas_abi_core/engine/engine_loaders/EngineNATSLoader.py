@@ -389,7 +389,6 @@ class EngineNATSLoader:
             nats_runtime.run_coro(primary_agent_session.start(nc))
             started.append(primary_agent_session)
             logger.debug("EngineNATSLoader: exposed agent_session over NATS")
-
         if services.notification_available() and not isinstance(
             services.notification, NotificationSecondaryAdapterNATSClient
         ):

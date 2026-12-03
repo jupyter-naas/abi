@@ -21,7 +21,6 @@ from naas_abi_core.services.work.coordinators.domain.models import (
 )
 from naas_abi_core.services.work.store.documents import (
     Collection,
-    Delete,
     Stored,
     WorkStore,
 )
@@ -87,8 +86,8 @@ class DocumentRoutedWaits:
         )
 
     async def remove(self, wait_ids: list[str]) -> None:
-        await self._documents.write(
-            [Delete(ROUTED, self._id(wait_id)) for wait_id in wait_ids]
+        await self._documents.delete(
+            ROUTED, [self._id(wait_id) for wait_id in wait_ids]
         )
 
     def _id(self, wait_id: str) -> str:

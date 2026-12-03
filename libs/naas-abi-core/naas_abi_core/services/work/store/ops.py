@@ -1,4 +1,4 @@
-"""Op ids for the stage-change protocol, until the document port has an atomic batch.
+"""Op ids for the stage-change protocol, until the stage change is one batch of the document port.
 
 A stage change writes a task event, then a run, then the task's card (with CAS), then marks the event and the run real.
 Each change gets an op id when it starts, and keeps its chosen change with it: a repeat after a stop uses the same op

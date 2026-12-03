@@ -41,9 +41,7 @@ from naas_abi_core.services.vector_store.VectorStoreService import VectorStoreSe
 
 if TYPE_CHECKING:
     from naas_abi_core.module.Module import BaseModule, ModuleDependencies
-    from naas_abi_core.services.agent_session.AgentSessionPorts import (
-        AgentSessions,
-    )
+    from naas_abi_core.services.agent_session.AgentSessionPorts import AgentSessions
 
 
 class ServicesProxy:

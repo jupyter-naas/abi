@@ -302,8 +302,12 @@ class DocumentScheduleRepository:
         # The copies of a stopped move first, the schedule last, then its bytes.
         await self._store.write(
             [
-                *(Delete(SCHEDULES, c.id) for c in copies if c is not stored),
-                Delete(SCHEDULES, stored.id),
+                *(
+                    Delete(SCHEDULES, c.id, c.partition)
+                    for c in copies
+                    if c is not stored
+                ),
+                Delete(SCHEDULES, stored.id, stored.partition),
             ]
         )
         for path in await self._list(object_prefix(schedule_id)):
@@ -438,9 +442,15 @@ class DocumentScheduleRepository:
         back."""
         new_id = document_id(project_id, kept.id)
         writes: list[Write] = [
-            *(Delete(SCHEDULES, c.id) for c in copies if c is not stored),
+            *(Delete(SCHEDULES, c.id, c.partition) for c in copies if c is not stored),
             Put(SCHEDULES, new_id, Partition.project(project_id), data),
-            Delete(SCHEDULES, stored.id, if_version=stored.version, must_exist=True),
+            Delete(
+                SCHEDULES,
+                stored.id,
+                stored.partition,
+                if_version=stored.version,
+                must_exist=True,
+            ),
         ]
         try:
             await self._store.write(writes)

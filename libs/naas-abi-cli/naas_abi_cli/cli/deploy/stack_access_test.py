@@ -420,6 +420,48 @@ def test_nats_monitoring_keeps_off_the_shared_network(stack: str) -> None:
     assert members == ["abi", "nats"]
 
 
+# -- The broker's WebSocket listener on Dokploy -----------------------------
+
+
+DOKPLOY_NATS_STACKS = sorted(
+    name for name in NATS_STACKS if name.startswith("dokploy:nats=True")
+)
+
+
+@pytest.mark.parametrize("stack", DOKPLOY_NATS_STACKS)
+def test_dokploy_broker_keeps_off_the_shared_network(stack: str) -> None:
+    """dokploy-network is every stack's: nats there would open its client port
+    (4222) to the server's other stacks. Only the nats-ws relay joins both."""
+    doc = NATS_STACKS[stack]
+    services = doc["services"]
+    assert "dokploy-network" not in services["nats"]["networks"]
+    assert doc["networks"]["nats-ws"]["internal"] is True
+    members = sorted(
+        name
+        for name, service in services.items()
+        if "nats-ws" in (service.get("networks") or [])
+    )
+    assert members == ["nats", "nats-ws"]
+    relay = services["nats-ws"]
+    assert sorted(relay["networks"]) == ["dokploy-network", "nats-ws"]
+    assert relay["profiles"] == ["machines"]
+    # The relay calls the broker by its stack-unique alias, never by `nats`,
+    # a name another stack's service can hold on dokploy-network.
+    upstream = relay["command"][relay["command"].index("--to") + 1]
+    assert upstream == "${ABI_STACK_NAME}-nats:8080"
+    assert services["nats"]["networks"]["nats-ws"]["aliases"] == [
+        "${ABI_STACK_NAME}-nats"
+    ]
+
+
+@pytest.mark.parametrize(
+    "stack", sorted(name for name in STACKS if name.startswith("dokploy:nats=False"))
+)
+def test_classic_dokploy_stack_keeps_no_broker_relay(stack: str) -> None:
+    assert "nats-ws" not in STACKS[stack]["services"]
+    assert "nats-ws" not in STACKS[stack]["networks"]
+
+
 # -- Upgrading a project ---------------------------------------------------
 
 
