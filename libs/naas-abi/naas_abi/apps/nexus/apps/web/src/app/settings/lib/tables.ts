@@ -70,6 +70,8 @@ export const LEGACY_WORKSPACE_SETTINGS_SLUGS: readonly string[] = [
   'apps',
   // Settings › Datasets (new, but `getWorkspacePath(null, ...)` yields it too).
   'datasets',
+  // Settings › Vectors (new, but `getWorkspacePath(null, ...)` yields it too).
+  'vectors',
   'models',
   // Workspace settings › Drives, gone: its page redirects (Platform Settings' own is /settings/drives).
   'drives',

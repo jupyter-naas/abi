@@ -39,7 +39,8 @@ the Maps items W uses without owning them (``given_maps``): ``GivenMaps`` and
 another workspace shares with W) and ``OfferMapsDeny``, ``OfferBasemapsDeny`` (the
 deployment items W does not use, within ``${scope}``). And the dataset namespaces W does
 not use (``given_datasets``): ``OfferDatasetsDeny``, within ``${scope}``, which Nexus
-applies (IAM decides datasets on their platform names).
+applies (IAM decides datasets on their platform names). And the vector collections W
+does not use (``given_vectors``): ``OfferVectorsDeny``, the same way.
 
 An offer of nothing is ``container_defaults.nothing_document`` (an Allow no name
 matches). ``offer_of`` reads the sections back: what the Features and Agents/Apps
@@ -66,6 +67,7 @@ from naas_abi.apps.nexus.apps.api.app.services.iam import (
     given_files,
     given_graphs,
     given_maps,
+    given_vectors,
 )
 from naas_abi.apps.nexus.apps.api.app.services.iam.given_files import Mode
 from naas_abi.apps.nexus.apps.api.app.services.iam.names import scoped_resource
@@ -141,6 +143,7 @@ OFFER_SIDS = frozenset(
         DEFAULT_MODEL_SID,
         *given_maps.SIDS,
         *given_datasets.SIDS,
+        *given_vectors.SIDS,
     }
 )
 # The given sections' ``Offer`` fields (``given_files``).
@@ -158,8 +161,17 @@ _GRAPH_SID_FIELD = {
 MAP_FIELDS = given_maps.FIELDS
 # The Datasets part's ``Offer`` field (``given_datasets``): the namespaces closed.
 DATASET_FIELDS = given_datasets.FIELDS
+# The Vectors part's ``Offer`` field (``given_vectors``): the collections closed.
+VECTOR_FIELDS = given_vectors.FIELDS
 # Sections whose statements are Denies: W's own, within ``${scope}``.
-DENY_SECTIONS = frozenset({given_graphs.DENY_SID, *given_maps.DENY_SIDS, *given_datasets.DENY_SIDS})
+DENY_SECTIONS = frozenset(
+    {
+        given_graphs.DENY_SID,
+        *given_maps.DENY_SIDS,
+        *given_datasets.DENY_SIDS,
+        *given_vectors.DENY_SIDS,
+    }
+)
 
 Item = tuple[str, str]  # (module, name); name ``*`` is the whole module
 
@@ -259,6 +271,8 @@ class Offer:
     maps_closed: frozenset[str] = field(default_factory=frozenset)
     # The dataset namespaces it does not use (``given_datasets``), within ``${scope}``.
     datasets_closed: frozenset[str] = field(default_factory=frozenset)
+    # The vector collections it does not use (``given_vectors``), within ``${scope}``.
+    vectors_closed: frozenset[str] = field(default_factory=frozenset)
 
     @classmethod
     def of(
@@ -288,6 +302,7 @@ class Offer:
         maps: Iterable[str] = (),
         maps_closed: Iterable[str] = (),
         datasets_closed: Iterable[str] = (),
+        vectors_closed: Iterable[str] = (),
     ) -> Offer:
         """An offer; each of ``modules`` adds every agent, app, workflow,
         pipeline and job of that module (a shared module offered whole)."""
@@ -316,6 +331,7 @@ class Offer:
             maps=frozenset(maps),
             maps_closed=frozenset(maps_closed),
             datasets_closed=frozenset(datasets_closed),
+            vectors_closed=frozenset(vectors_closed),
         )
 
     def items(self, kind: str) -> frozenset[Item]:
@@ -339,6 +355,7 @@ class Offer:
             or self.default_model is not None
             or any(getattr(self, f) for f in MAP_FIELDS)
             or any(getattr(self, f) for f in DATASET_FIELDS)
+            or any(getattr(self, f) for f in VECTOR_FIELDS)
         )
 
     def merged(self, other: Offer) -> Offer:
@@ -356,6 +373,7 @@ class Offer:
             graphs_no_create=self.graphs_no_create or other.graphs_no_create,
             **{f: getattr(self, f) | getattr(other, f) for f in MAP_FIELDS},
             **{f: getattr(self, f) | getattr(other, f) for f in DATASET_FIELDS},
+            **{f: getattr(self, f) | getattr(other, f) for f in VECTOR_FIELDS},
         )
 
     def without(self, other: Offer) -> Offer:
@@ -374,6 +392,7 @@ class Offer:
             graphs_no_create=self.graphs_no_create and not other.graphs_no_create,
             **{f: getattr(self, f) - getattr(other, f) for f in MAP_FIELDS},
             **{f: getattr(self, f) - getattr(other, f) for f in DATASET_FIELDS},
+            **{f: getattr(self, f) - getattr(other, f) for f in VECTOR_FIELDS},
         )
 
     def offers(self, kind: str, module: str, name: str) -> bool:
@@ -465,6 +484,7 @@ def offer_statements(offer: Offer) -> list[dict[str, Any]]:
     )
     statements += given_maps.statements(offer.maps, offer.maps_closed)
     statements += given_datasets.statements(offer.datasets_closed)
+    statements += given_vectors.statements(offer.vectors_closed)
     return statements
 
 
@@ -517,12 +537,17 @@ def offer_of(document: Any) -> Offer:
     default_model: str | None = None
     maps: dict[str, set[str]] = {f: set() for f in MAP_FIELDS}
     datasets_closed: set[str] = set()
+    vectors_closed: set[str] = set()
     for statement in _statements_of(document):
         sid, effect, actions, resources = _statement_parts(statement)
         section = offer_section(sid)
         if section in given_datasets.DENY_SIDS:
             if effect == "Deny":
                 datasets_closed.update(given_datasets.closed_of(resources))
+            continue
+        if section in given_vectors.DENY_SIDS:
+            if effect == "Deny":
+                vectors_closed.update(given_vectors.closed_of(resources))
             continue
         if section in given_maps.DENY_SIDS:
             if effect == "Deny":
@@ -571,6 +596,7 @@ def offer_of(document: Any) -> Offer:
         default_model=default_model,
         **{f: frozenset(v) for f, v in maps.items()},
         datasets_closed=frozenset(datasets_closed),
+        vectors_closed=frozenset(vectors_closed),
     )
 
 
@@ -677,6 +703,7 @@ __all__ = [
     "DENY_SECTIONS",
     "MAP_FIELDS",
     "OFFER_SIDS",
+    "VECTOR_FIELDS",
     "Offer",
     "OrgFiles",
     "SECTIONS",
@@ -858,6 +885,7 @@ def instances_only(offer: Offer) -> Offer:
         **without_graphs_fields(),
         **without_maps_fields(),
         datasets_closed=frozenset(),
+        vectors_closed=frozenset(),
     )
 
 

@@ -91,6 +91,9 @@ from naas_abi.apps.nexus.apps.api.app.services.skills.handlers import router as 
 from naas_abi.apps.nexus.apps.api.app.services.slides.handlers import router as slides_router
 from naas_abi.apps.nexus.apps.api.app.services.sysadmin.handlers import router as sysadmin_router
 from naas_abi.apps.nexus.apps.api.app.services.tasks.handlers import router as tasks_router
+from naas_abi.apps.nexus.apps.api.app.services.vectors.handlers import (
+    router as vectors_router,
+)
 from naas_abi.apps.nexus.apps.api.app.services.view_as.adapters.primary.view_as__primary_adapter__FastAPI import (  # noqa: E501
     router as view_as_router,
 )
@@ -167,6 +170,7 @@ api_router.include_router(maps_basemaps_router, prefix="/maps/basemaps", tags=["
 api_router.include_router(maps_catalog_router, prefix="/maps/catalog", tags=["maps"])
 api_router.include_router(maps_permissions_router, prefix="/maps/permissions", tags=["maps"])
 api_router.include_router(datasets_router, prefix="/datasets", tags=["datasets"])
+api_router.include_router(vectors_router, prefix="/vectors", tags=["vectors"])
 api_router.include_router(secrets.router, prefix="/secrets", tags=["secrets"])
 api_router.include_router(providers_router, prefix="/providers", tags=["providers"])
 api_router.include_router(websocket.router, prefix="/websocket", tags=["websocket"])

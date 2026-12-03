@@ -61,7 +61,13 @@ class ModelRegistryNATSClient(ModelRegistryService):
             return ChatModel(
                 **kwargs, context_window=value.metadata.get("context_window")
             )
-        return EmbeddingModel(**kwargs, dimensions=value.metadata.get("dimensions"))
+        return EmbeddingModel(
+            **kwargs,
+            dimensions=value.metadata.get("dimensions"),
+            # How the model expects a query; an engine older than the field says none.
+            query_template=value.metadata.get("query_template"),
+            query_task=value.metadata.get("query_task"),
+        )
 
     def register(self, canonical_id, model):
         self.owner.register(canonical_id, model)

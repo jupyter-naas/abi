@@ -228,6 +228,8 @@ FeatureKey = Literal[
     # Workspace tasks (weekly iterations, board view). Owners and admins by default.
     "tasks",
     "orchestrations",
+    # The workspace's vector collections (the engine's vector store).
+    "vectors",
 ]
 
 # Default catalog (excludes opt-in features like "code").
@@ -249,6 +251,7 @@ _ALL_FEATURES: list[FeatureKey] = [
     "sheets",
     "tasks",
     "orchestrations",
+    "vectors",
 ]
 
 

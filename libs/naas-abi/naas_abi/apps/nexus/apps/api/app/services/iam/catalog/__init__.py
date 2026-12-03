@@ -31,6 +31,7 @@ from naas_abi.apps.nexus.apps.api.app.services.iam.catalog import (
     settings,
     tasks,
     users,
+    vectors,
     workflows,
     workspaces,
 )
@@ -78,7 +79,12 @@ SERVICE = "nexus"
 #     that chat and bounded by each workspace's offer (``OfferModels``).
 # 23: dataset writes from a workspace (``dataset_table``: ``CreateDatasetTable``,
 #     ``WriteDatasetTable``, ``DropDatasetTable``), admin: its owners and admins.
-VERSION = 23
+# 24: vector collections (``vector_collection``, platform-level: ``ListVectorCollections``,
+#     ``GetVectorCollection``, ``ListCollectionVectors``, ``SearchVectorCollection``,
+#     ``DeleteVectorCollection``) and their writes from a workspace (``vector_collection_write``:
+#     ``CreateVectorCollection``, ``DeleteCollectionVectors``, ``SetVectorCollectionModel``,
+#     admin).
+VERSION = 24
 
 _MODULES = (
     organizations,
@@ -88,6 +94,7 @@ _MODULES = (
     agents,
     files,
     datasets,
+    vectors,
     search,
     office,
     knowledge,

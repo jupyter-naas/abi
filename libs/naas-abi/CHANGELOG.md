@@ -121,6 +121,21 @@
 
 <!-- version list -->
 
+## v7.14.0 (2026-12-02)
+
+### Bug Fixes
+
+- **nexus**: Activity panel polish: readable labels, one-line headers, active button, full-width
+  toggle ([#1727](https://github.com/jupyter-naas/abi/pull/1727),
+  [`de146a6`](https://github.com/jupyter-naas/abi/commit/de146a6bf01e8af68be2bc7250a8fbd64cef704c))
+
+### Features
+
+- **nexus**: Workspace activity keeps each resource's label
+  ([#1727](https://github.com/jupyter-naas/abi/pull/1727),
+  [`fa95000`](https://github.com/jupyter-naas/abi/commit/fa95000db39d16ac96cf6bfb6a2079a2ef65e956))
+
+
 ## v7.13.0 (2026-12-02)
 
 ### Features

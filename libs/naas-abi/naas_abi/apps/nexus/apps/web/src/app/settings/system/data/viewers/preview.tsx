@@ -52,7 +52,6 @@ export function StructuredView({ detail, ctx = {} }: { detail: ResourceDetail; c
         components: number[];
         norm?: number | null;
         metadata?: unknown;
-        payload?: unknown;
       };
       return <VectorView {...v} />;
     }
