@@ -113,6 +113,7 @@ def test_a_viewer_reads_every_dataset_route(tmp_path, team) -> None:
     assert client.get("/datasets/", params=params).status_code == 200
     assert client.get("/datasets/clockify/hours", params=params).status_code == 200
     assert client.get("/datasets/clockify/hours/preview", params=params).status_code == 200
+    assert client.get("/datasets/clockify/hours/history", params=params).status_code == 200
     assert client.post("/datasets/clockify/query", json=QUERY).json()["rows"][0]["total"] == 2.5
 
 
@@ -124,6 +125,7 @@ def test_a_stranger_reads_nothing(tmp_path, team, user: str) -> None:
     assert client.get("/datasets/", params=params).status_code == 403
     assert client.get("/datasets/clockify/hours", params=params).status_code == 403
     assert client.get("/datasets/clockify/hours/preview", params=params).status_code == 403
+    assert client.get("/datasets/clockify/hours/history", params=params).status_code == 403
     assert client.post("/datasets/clockify/query", json=QUERY).status_code == 403
 
 
@@ -230,3 +232,217 @@ def test_a_policy_on_the_namespace_alone_hides_every_route(tmp_path, team) -> No
     # The other namespace is untouched.
     assert client.get("/datasets/clockify/hours", params=params).status_code == 200
     assert client.get("/datasets/clockify/hours/preview", params=params).status_code == 200
+
+
+def _rows(client: TestClient, namespace: str, workspace_id: str = "ws-1"):
+    return client.get(
+        "/datasets/rows", params={"workspace_id": workspace_id, "namespace": namespace}
+    )
+
+
+def _counting(client: TestClient) -> list[tuple[str | None, str]]:
+    """The count queries the warehouse runs from now on: ``(namespace, sql)``."""
+    warehouse = client.app.dependency_overrides[get_datasets_service]()._dataset
+    real_query = warehouse.query
+    counts: list[tuple[str | None, str]] = []
+
+    def query(sql, *args, **kwargs):
+        if "COUNT(*)" in sql:
+            counts.append((kwargs.get("namespace"), sql))
+        return real_query(sql, *args, **kwargs)
+
+    warehouse.query = query
+    return counts
+
+
+def test_rows_counts_each_table_of_a_namespace(tmp_path, team) -> None:
+    client = _second_namespace(tmp_path, "member")
+
+    assert _rows(client, "clockify").json() == {"namespace": "clockify", "rows": {"hours": 1}}
+    assert _rows(client, "hr").json() == {"namespace": "hr", "rows": {"secrets": 0}}
+
+
+def test_the_list_answers_without_counting(tmp_path, team) -> None:
+    client = _second_namespace(tmp_path, "member")
+    counts = _counting(client)
+
+    listed = client.get("/datasets/", params={"workspace_id": "ws-1"}).json()["datasets"]
+
+    assert [d["rows"] for d in listed] == [None, None]
+    assert counts == []
+
+
+def test_rows_are_counted_once_until_the_namespace_changes(tmp_path, team) -> None:
+    client = _client(tmp_path, "member")
+    counts = _counting(client)
+
+    assert _rows(client, "clockify").json()["rows"] == {"hours": 1}
+    assert _rows(client, "clockify").json()["rows"] == {"hours": 1}
+    assert len(counts) == 1
+
+    warehouse = client.app.dependency_overrides[get_datasets_service]()._dataset
+    warehouse.write("hours", [{"person": "ana", "hours": 1.0}], namespace="clockify")
+
+    assert _rows(client, "clockify").json()["rows"] == {"hours": 2}
+    assert len(counts) == 2
+
+
+def test_rows_count_only_what_the_caller_may_list(tmp_path, team) -> None:
+    team.deny(
+        "member",
+        ["nexus:*"],
+        [nexus_resource("dataset", id="hr")],
+        team.workspace("org-1", "ws-1"),
+    )
+    client = _second_namespace(tmp_path, "member")
+    counts = _counting(client)
+
+    assert _rows(client, "hr").json() == {"namespace": "hr", "rows": {}}
+    assert counts == []  # the hidden namespace is never read
+
+
+def test_the_list_reads_stats_only_for_what_the_caller_may_list(tmp_path, team) -> None:
+    team.deny(
+        "member",
+        ["nexus:*"],
+        [nexus_resource("dataset", id="hr")],
+        team.workspace("org-1", "ws-1"),
+    )
+    client = _second_namespace(tmp_path, "member")
+    warehouse = client.app.dependency_overrides[get_datasets_service]()._dataset
+    real_stats = warehouse.stats
+    asked: list[str | None] = []
+
+    def stats(*, namespace=None):
+        asked.append(namespace)
+        return real_stats(namespace=namespace)
+
+    warehouse.stats = stats
+
+    listed = client.get("/datasets/", params={"workspace_id": "ws-1"}).json()["datasets"]
+
+    assert {d["namespace"] for d in listed} == {"clockify"}
+    assert asked == ["clockify"]
+
+
+def test_rows_refuse_a_stranger(tmp_path, team) -> None:
+    client = _client(tmp_path, "stranger")
+    counts = _counting(client)
+
+    assert _rows(client, "clockify").status_code == 403
+    assert counts == []
+
+
+def test_a_failing_count_leaves_the_rows_out(tmp_path, team) -> None:
+    client = _second_namespace(tmp_path, "member")
+    warehouse = client.app.dependency_overrides[get_datasets_service]()._dataset
+    real_query = warehouse.query
+
+    def failing_query(sql, *args, **kwargs):
+        if "COUNT(*)" in sql and kwargs.get("namespace") == "hr":
+            raise RuntimeError("count failed")
+        return real_query(sql, *args, **kwargs)
+
+    warehouse.query = failing_query
+
+    assert _rows(client, "hr").json()["rows"] == {}
+    assert _rows(client, "clockify").json()["rows"] == {"hours": 1}
+
+
+def test_a_failing_count_service_still_answers(tmp_path, team) -> None:
+    client = _client(tmp_path, "member")
+    service = client.app.dependency_overrides[get_datasets_service]()
+
+    def broken(_items):
+        raise RuntimeError("no counts")
+
+    service.row_counts = broken
+
+    response = _rows(client, "clockify")
+    assert response.status_code == 200
+    assert response.json()["rows"] == {}
+
+
+def test_the_list_carries_updated_at_and_size_bytes(tmp_path, team) -> None:
+    client = _client(tmp_path)
+    params = {"workspace_id": "ws-1"}
+
+    (listed,) = client.get("/datasets/", params=params).json()["datasets"]
+    history = client.get("/datasets/clockify/hours/history", params=params).json()
+
+    assert listed["size_bytes"] == 0  # one row, inlined in the catalog
+    assert listed["updated_at"] == history["snapshots"][-1]["created_at"]
+    assert client.get("/datasets/clockify/hours", params=params).json()["size_bytes"] == 0
+
+
+def test_a_backend_without_stats_answers_the_list_with_nulls(tmp_path, team) -> None:
+    client = _client(tmp_path)
+    service = client.app.dependency_overrides[get_datasets_service]()
+
+    class NoStats:
+        def __getattr__(self, name):
+            return getattr(service._dataset, name)
+
+        def stats(self, *, namespace=None):
+            raise NotImplementedError
+
+        def history(self, name, *, namespace="default"):
+            raise NotImplementedError
+
+    client.app.dependency_overrides[get_datasets_service] = lambda: DatasetsService(
+        NoStats()  # type: ignore[arg-type]
+    )
+    params = {"workspace_id": "ws-1"}
+
+    listed = client.get("/datasets/", params=params)
+    assert listed.status_code == 200
+    (item,) = listed.json()["datasets"]
+    assert (item["name"], item["updated_at"], item["size_bytes"]) == ("hours", None, None)
+    assert client.get("/datasets/clockify/hours/history", params=params).status_code == 501
+
+
+def test_history_lists_snapshots_to_time_travel_to(tmp_path, team) -> None:
+    client = _client(tmp_path)
+    service = client.app.dependency_overrides[get_datasets_service]()
+    service._dataset.write("hours", [{"person": "ann", "hours": 4.0}], namespace="clockify")
+    params = {"workspace_id": "ws-1"}
+
+    snapshots = client.get("/datasets/clockify/hours/history", params=params).json()["snapshots"]
+
+    assert [set(item) for item in snapshots] == [{"snapshot_id", "created_at"}] * 3
+    first_write = snapshots[1]["snapshot_id"]
+    preview = client.get(
+        "/datasets/clockify/hours/preview",
+        params={**params, "snapshot_id": first_write},
+    ).json()
+    assert [row["person"] for row in preview["rows"]] == ["maxime"]
+    queried = client.post(
+        "/datasets/clockify/query",
+        json={**QUERY, "snapshot_id": first_write},
+    ).json()
+    assert queried["rows"][0]["total"] == 2.5
+    assert client.get("/datasets/clockify/missing/history", params=params).status_code == 404
+
+
+def test_describe_counts_the_rows_of_the_table(tmp_path, team) -> None:
+    client = _client(tmp_path, "member")
+
+    described = client.get("/datasets/clockify/hours", params={"workspace_id": "ws-1"})
+
+    assert described.status_code == 200
+    assert described.json()["rows"] == 1
+
+
+def test_a_failing_count_leaves_describe_without_rows(tmp_path, team) -> None:
+    client = _client(tmp_path, "member")
+    service = client.app.dependency_overrides[get_datasets_service]()
+
+    def broken(_items):
+        raise RuntimeError("no counts")
+
+    service.row_counts = broken
+
+    described = client.get("/datasets/clockify/hours", params={"workspace_id": "ws-1"})
+
+    assert described.status_code == 200
+    assert described.json()["rows"] is None

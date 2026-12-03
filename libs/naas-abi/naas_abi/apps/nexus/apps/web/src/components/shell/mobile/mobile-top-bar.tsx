@@ -15,6 +15,7 @@ import { WorkspacesSection } from '../sidebar/workspaces-section';
 import { useShellTitle } from '../shell-title';
 import { resolveMobileTopBarTitle } from './mobile-top-bar-title';
 import { AccountMenu } from '../account-menu';
+import { NotificationBell } from '@/components/notifications/notification-bell';
 import { toggleWorkspacesPanel } from '../toggle-workspaces-panel';
 
 type MobileTopBarProps = {
@@ -140,7 +141,8 @@ export function MobileTopBar({
 
         {actions}
 
-        {/* Profile only on list / top-level tabs. Detail views stay immersive. */}
+        {/* Bell and profile only on list / top-level tabs. Detail views stay immersive. */}
+        {variant === 'top' && mounted && <NotificationBell placement="phone" />}
         {variant === 'top' && <AccountMenu placement="phone" />}
       </header>
 

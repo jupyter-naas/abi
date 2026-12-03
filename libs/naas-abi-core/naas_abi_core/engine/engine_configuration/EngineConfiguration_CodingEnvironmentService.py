@@ -62,6 +62,60 @@ class CodingEnvironmentAdapterLocalDirectoryConfiguration(BaseModel):
     opencode_startup_timeout: int = 15
 
 
+class OpenShellTemplateConfiguration(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    id: str
+    image: str  # <name>@sha256:<digest>: a reference without a digest is refused
+    name: str = ""
+
+
+class OpenShellEgressConfiguration(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    host: str
+    port: int = 443
+    binaries: list[str]  # absolute paths of the binaries that may reach the host
+    protocol: Literal["rest", "tcp"] = "rest"
+    access: Literal["read-only", "read-write", "full"] = "read-write"
+    name: str = ""
+
+
+class CodingEnvironmentAdapterOpenShellConfiguration(BaseModel):
+    """Sandboxes on an OpenShell gateway (see coding_environment/AGENTS.md).
+
+    coding_environment_adapter:
+      adapter: "openshell"
+      config:
+        gateway: "openshell-gateway:17670"
+        # Secret keys, read from the secret service; never the PEM itself.
+        ca_cert_secret: OPENSHELL_CA_CERT
+        client_cert_secret: OPENSHELL_CLIENT_CERT
+        client_key_secret: OPENSHELL_CLIENT_KEY
+        templates:
+          - id: agents
+            image: "ghcr.io/jupyter-naas/abi/agent-sandbox@sha256:..."
+        git_url: "https://forge.example.com"
+        egress:
+          - host: pypi.org
+            binaries: [/usr/bin/python3]
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    gateway: str
+    ca_cert_secret: str
+    client_cert_secret: str
+    client_key_secret: str
+    templates: list[OpenShellTemplateConfiguration]
+    egress: list[OpenShellEgressConfiguration] = Field(default_factory=list)
+    git_url: str | None = None
+    server_name: str | None = None
+    ready_timeout_seconds: float = 120.0
+    timeout_seconds: float = 30.0
+    clone_timeout_seconds: float = 600.0
+
+
 class CodingEnvironmentAdapterNATSConfiguration(BaseModel):
     """Coding environment adapter NATS RPC client configuration.
 
@@ -84,7 +138,13 @@ class CodingEnvironmentAdapterNATSConfiguration(BaseModel):
 
 class CodingEnvironmentAdapterConfiguration(GenericLoader):
     adapter: Literal[
-        "coder", "code_server", "in_memory", "local_directory", "nats_rpc", "custom"
+        "coder",
+        "code_server",
+        "in_memory",
+        "local_directory",
+        "openshell",
+        "nats_rpc",
+        "custom",
     ]
     config: dict | None = None
 
@@ -129,6 +189,37 @@ class CodingEnvironmentAdapterConfiguration(GenericLoader):
                 )
 
                 raise ValueError(SINGLE_USER_ONLY)
+        elif self.adapter == "openshell":
+            pydantic_model_validator(
+                CodingEnvironmentAdapterOpenShellConfiguration,
+                self.config,
+                "Invalid configuration for services.coding_environment."
+                "coding_environment_adapter 'openshell' adapter",
+            )
+            from naas_abi_core.services.coding_environment.adapters.secondary.OpenShellAdapter import (
+                image_reference_ok,
+            )
+            from naas_abi_core.services.secret.SecretPorts import SECRET_KEY_PATTERN
+
+            loaded = config_model(
+                CodingEnvironmentAdapterOpenShellConfiguration, self.config
+            )
+            for template in loaded.templates:
+                if not image_reference_ok(template.image):
+                    raise ValueError(
+                        f"openshell template {template.id}: the image must be "
+                        "pinned by digest (<name>@sha256:<digest>)"
+                    )
+            for key in (
+                loaded.ca_cert_secret,
+                loaded.client_cert_secret,
+                loaded.client_key_secret,
+            ):
+                if not SECRET_KEY_PATTERN.fullmatch(key):
+                    raise ValueError(
+                        "openshell: the TLS material is named by secret keys, "
+                        "never given in the configuration"
+                    )
         elif self.adapter == "nats_rpc":
             pydantic_model_validator(
                 CodingEnvironmentAdapterNATSConfiguration,
@@ -169,6 +260,15 @@ class CodingEnvironmentAdapterConfiguration(GenericLoader):
             )
 
             return LocalDirectoryAdapter(**self.config)
+        elif self.adapter == "openshell":
+            from naas_abi_core.services.coding_environment.adapters.secondary.OpenShellAdapter import (
+                OpenShellAdapter,
+            )
+
+            loaded = config_model(
+                CodingEnvironmentAdapterOpenShellConfiguration, self.config
+            )
+            return OpenShellAdapter(**loaded.model_dump())
         elif self.adapter == "nats_rpc":
             assert self.config is not None, "config is required for nats_rpc adapter"
             from naas_abi_core.services.coding_environment.adapters.secondary.CodingEnvironmentSecondaryAdapterNATSClient import (
@@ -194,7 +294,7 @@ class CodingEnvironmentAdapterConfiguration(GenericLoader):
             return f"workspaces under {root}"
         if self.adapter == "custom":
             return self.custom_local_storage()
-        return None  # coder, code_server; nats_rpc is another engine's
+        return None  # coder, code_server, openshell (the gateway's); nats_rpc is another engine's
 
 
 class CodingEnvironmentServiceConfiguration(BaseModel):

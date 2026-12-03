@@ -33,6 +33,7 @@ from naas_abi_core.services.source_control.SourceControlPorts import (
     DiffFile,
     FileContent,
     FileWrite,
+    GitToken,
     ISourceControlAdapter,
     MergeBlockedError,
     MergeConflictError,
@@ -904,12 +905,50 @@ class ForgejoAdapter(ISourceControlAdapter):
         return MergeResult(merged=True, sha=None, message=None)
 
     def mint_git_token(self, *, user_id: str, external_id: str | None = None) -> str:
+        return self.mint_revocable_git_token(
+            user_id=user_id, external_id=external_id
+        ).token
+
+    def mint_revocable_git_token(
+        self, *, user_id: str, external_id: str | None = None
+    ) -> GitToken:
         # ``user_id`` is the forge USERNAME. Forgejo/Gitea's token endpoint
         # requires BASIC auth as the user and rejects admin-token + Sudo
         # ("auth required"). So the admin resets a throwaway password, then we
         # basic-auth as the user to mint a scoped token (the password is never
         # persisted or returned). Token names must be unique per user. The
         # PATCH keeps the user's binding to its principal (login_name).
+        password = self._user_password(user_id, external_id)
+        name = f"abi-{user_id}-{secrets.token_hex(4)}"
+        token = self._request(
+            "POST",
+            f"/users/{_seg(user_id)}/tokens",
+            json={"name": name, "scopes": ["write:repository"]},
+            basic_auth=(user_id, password),
+        )
+        return GitToken(
+            name=str(token.get("name") or name),
+            token=str(token.get("sha1") or token.get("token") or ""),
+        )
+
+    def revoke_git_token(
+        self, *, user_id: str, name: str, external_id: str | None = None
+    ) -> None:
+        # The same endpoint family as the mint: BASIC auth as the user. A token
+        # that is gone already answers 404, which is not an error here.
+        password = self._user_password(user_id, external_id)
+        try:
+            self._request(
+                "DELETE",
+                f"/users/{_seg(user_id)}/tokens/{_seg(name)}",
+                basic_auth=(user_id, password),
+            )
+        except RepoNotFoundError:
+            return
+
+    def _user_password(self, user_id: str, external_id: str | None) -> str:
+        """A throwaway password of the forge user, set by the admin, for one
+        call of the token endpoints; never persisted or returned."""
         password = secrets.token_urlsafe(24)
         self._bind(
             user_id,
@@ -917,16 +956,7 @@ class ForgejoAdapter(ISourceControlAdapter):
             password=password,
             must_change_password=False,
         )
-        token = self._request(
-            "POST",
-            f"/users/{_seg(user_id)}/tokens",
-            json={
-                "name": f"abi-{user_id}-{secrets.token_hex(4)}",
-                "scopes": ["write:repository"],
-            },
-            basic_auth=(user_id, password),
-        )
-        return str(token.get("sha1") or token.get("token") or "")
+        return password
 
     # -- mappers ------------------------------------------------------------
 

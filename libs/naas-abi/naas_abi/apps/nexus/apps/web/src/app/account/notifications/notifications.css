@@ -65,46 +65,85 @@
   color: var(--muted-foreground-hex);
 }
 
-/* Save button */
+/* Save */
 .account-notifications-actions {
   display: flex;
   justify-content: flex-end;
 }
 
-.account-notifications-save-button {
+.account-notifications-load-error {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+/* This device */
+.account-notifications-device {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.account-notifications-device-state {
+  margin: 0;
+  font-size: var(--font-size-sm);
+  line-height: var(--line-height-sm);
+  color: var(--foreground-hex);
+}
+
+.account-notifications-device-loading {
+  justify-content: flex-start;
+  padding: 0;
+}
+
+/* Your devices */
+.account-notifications-devices {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.account-notifications-devices-error {
+  padding: var(--space-4);
+}
+
+.account-notifications-device-row {
   display: flex;
   align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+  padding: var(--space-3) var(--space-4);
+  border-bottom: 1px solid var(--border-hex);
+}
+
+.account-notifications-device-row:last-child {
+  border-bottom: none;
+}
+
+.account-notifications-device-text {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.account-notifications-device-label {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
   gap: var(--space-2);
-  padding: var(--space-2) var(--space-4);
-  border: none;
-  border-radius: var(--org-border-radius, 0px);
-  background-color: var(--color-primary);
-  font-size: var(--font-size-sm);
+  margin: 0;
   font-weight: var(--font-weight-medium);
+  color: var(--foreground-hex);
+}
+
+.account-notifications-device-meta {
+  margin: 0;
+  font-size: var(--font-size-sm);
   line-height: var(--line-height-sm);
-  color: var(--color-primary-foreground);
-  cursor: pointer;
-  transition: background-color 0.15s ease, color 0.15s ease;
-}
-
-.account-notifications-save-button:hover:not(:disabled) {
-  background-color: var(--color-primary-hover);
-}
-
-/* Faded until something changes, as Organization › General's Save. */
-.account-notifications-save-button:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
-}
-
-.account-notifications-save-button-saved {
-  background-color: var(--color-primary-subtle);
-  color: var(--color-primary);
-}
-
-.account-notifications-save-button-saved:hover {
-  background-color: var(--color-primary-subtle);
-  color: var(--color-primary);
+  color: var(--muted-foreground-hex);
 }
 
 @media (max-width: 767px) {
@@ -119,12 +158,12 @@
     padding: var(--space-3);
   }
 
-  .account-notifications-actions {
-    justify-content: stretch;
+  .account-notifications-actions > * {
+    flex: 1;
   }
 
-  .account-notifications-save-button {
-    width: 100%;
-    justify-content: center;
+  .account-notifications-device-row {
+    flex-direction: column;
+    align-items: flex-start;
   }
 }

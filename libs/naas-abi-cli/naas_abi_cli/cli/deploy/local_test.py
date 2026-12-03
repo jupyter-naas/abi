@@ -1,4 +1,5 @@
 import asyncio
+import contextlib
 import os
 import re
 import shutil
@@ -651,6 +652,7 @@ NATS_USERS = {
 # trusted key.
 BROKER_ENV = (*NATS_USERS.values(), "NATS_AUTH_CALLOUT_ISSUER")
 MONITORING_LINE = 'http: "nats-monitor:8222"\n'
+WEBSOCKET_PORT_LINE = "  port: 8080\n"
 
 
 def _nats_service(compose: Path) -> dict:
@@ -718,27 +720,30 @@ def test_the_broker_does_not_start_without_a_password(tmp_path: Path, missing) -
     assert missing in result.stderr
 
 
-@pytest.mark.skipif(
-    shutil.which("nats-server") is None, reason="nats-server not installed"
-)
-def test_the_generated_broker_admits_only_its_users(tmp_path: Path) -> None:
-    import nats
-    from nats.errors import Error as NATSError
-
-    setup_local_deploy(str(tmp_path), base_domain="localhost")
-    env = _env_values(tmp_path / ".env")
-    # The monitoring address is a compose network alias, which this host does
-    # not resolve: the rest of the file runs as generated.
-    conf = tmp_path / "nats.conf"
-    conf.write_text(
-        (tmp_path / ".deploy/docker/nats/nats.conf")
-        .read_text(encoding="utf-8")
-        .replace(MONITORING_LINE, ""),
-        encoding="utf-8",
-    )
+def _free_port() -> int:
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
-        port = sock.getsockname()[1]
+        return sock.getsockname()[1]
+
+
+@contextlib.contextmanager
+def _generated_broker(tmp_path: Path):
+    """nats-server on the generated nats.conf; yields (client port, WebSocket
+    port, .env). The monitoring address is a compose network alias, which
+    this host does not resolve, and the WebSocket port moves to a free one: the
+    rest of the file runs as generated."""
+    setup_local_deploy(str(tmp_path), base_domain="localhost")
+    env = _env_values(tmp_path / ".env")
+    port, ws_port = _free_port(), _free_port()
+    generated = (tmp_path / ".deploy/docker/nats/nats.conf").read_text(encoding="utf-8")
+    assert WEBSOCKET_PORT_LINE in generated
+    conf = tmp_path / "nats.conf"
+    conf.write_text(
+        generated.replace(MONITORING_LINE, "").replace(
+            WEBSOCKET_PORT_LINE, f"  port: {ws_port}\n"
+        ),
+        encoding="utf-8",
+    )
     server = subprocess.Popen(
         [
             str(shutil.which("nats-server")),
@@ -756,15 +761,40 @@ def test_the_generated_broker_admits_only_its_users(tmp_path: Path) -> None:
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
     )
+    try:
+        deadline = time.monotonic() + 5
+        for ready in (port, ws_port):
+            while True:
+                try:
+                    socket.create_connection(("127.0.0.1", ready), timeout=0.1).close()
+                    break
+                except OSError:
+                    assert server.poll() is None, (
+                        "nats-server refused the generated nats.conf"
+                    )
+                    assert time.monotonic() < deadline
+                    time.sleep(0.05)
+        yield port, ws_port, env
+    finally:
+        server.terminate()
+        server.wait(timeout=5)
 
-    async def connect(credentials: str):
+
+@pytest.mark.skipif(
+    shutil.which("nats-server") is None, reason="nats-server not installed"
+)
+def test_the_generated_broker_admits_only_its_users(tmp_path: Path) -> None:
+    import nats
+    from nats.errors import Error as NATSError
+
+    async def connect(port: int, credentials: str):
         return await nats.connect(
             f"nats://{credentials}127.0.0.1:{port}",
             allow_reconnect=False,
             connect_timeout=2,
         )
 
-    async def scenario() -> None:
+    async def scenario(port: int, env: dict[str, str]) -> None:
         # Nobody answers the callout here: only the static users get in.
         for credentials in (
             "",
@@ -772,31 +802,113 @@ def test_the_generated_broker_admits_only_its_users(tmp_path: Path) -> None:
             f"intruder:{env['NATS_ENGINE_PASSWORD']}@",
         ):
             with pytest.raises((NATSError, TimeoutError)):
-                await connect(credentials)
+                await connect(port, credentials)
         for user, key in NATS_USERS.items():
-            nc = await connect(f"{user}:{env[key]}@")
+            nc = await connect(port, f"{user}:{env[key]}@")
             if (
                 user == "engine"
             ):  # the engine reaches JetStream; auth answers callouts only
                 await nc.jetstream().account_info()
             await nc.close()
 
-    try:
-        deadline = time.monotonic() + 5
-        while True:
-            try:
-                socket.create_connection(("127.0.0.1", port), timeout=0.1).close()
-                break
-            except OSError:
-                assert server.poll() is None, (
-                    "nats-server refused the generated nats.conf"
-                )
-                assert time.monotonic() < deadline
-                time.sleep(0.05)
-        asyncio.run(scenario())
-    finally:
-        server.terminate()
-        server.wait(timeout=5)
+    with _generated_broker(tmp_path) as (port, _, env):
+        asyncio.run(scenario(port, env))
+
+
+def _upgrade(port: int, origin: str | None) -> str:
+    """The status line nats-server answers a WebSocket upgrade with."""
+    headers = [
+        "GET /nats HTTP/1.1",
+        f"Host: 127.0.0.1:{port}",
+        "Upgrade: websocket",
+        "Connection: Upgrade",
+        "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==",
+        "Sec-WebSocket-Version: 13",
+    ]
+    if origin is not None:
+        headers.append(f"Origin: {origin}")
+    with socket.create_connection(("127.0.0.1", port), timeout=2) as sock:
+        sock.sendall(("\r\n".join(headers) + "\r\n\r\n").encode())
+        return sock.recv(4096).decode(errors="replace").split("\r\n", 1)[0]
+
+
+@pytest.mark.skipif(
+    shutil.which("nats-server") is None, reason="nats-server not installed"
+)
+def test_the_generated_listener_refuses_a_cross_origin_upgrade(tmp_path: Path) -> None:
+    """A machine's client sends no Origin: it gets the upgrade. A web page of
+    another origin does not."""
+    with _generated_broker(tmp_path) as (_, ws_port, _env):
+        assert " 101 " in _upgrade(ws_port, None)
+        assert " 101 " not in _upgrade(ws_port, "https://elsewhere.example")
+        assert " 403 " in _upgrade(ws_port, "https://elsewhere.example")
+
+
+def _site(caddyfile: str, address: str) -> str:
+    """The body of the Caddyfile site block that starts with ``address``."""
+    body = caddyfile.split(address + " {", 1)[1]
+    depth, end = 1, 0
+    for end, char in enumerate(body):
+        depth += {"{": 1, "}": -1}.get(char, 0)
+        if depth == 0:
+            break
+    return body[:end]
+
+
+def test_the_websocket_listener_is_served_by_the_edge_and_on_no_host_port(
+    tmp_path: Path,
+) -> None:
+    setup_local_deploy(str(tmp_path), base_domain="localhost", nats=True)
+    repo_root = Path(__file__).resolve().parents[5]
+
+    for root in (repo_root, tmp_path):
+        conf = (root / ".deploy/docker/nats/nats.conf").read_text(encoding="utf-8")
+        listener = conf.split("\nwebsocket {\n", 1)[1].split("\n}", 1)[0]
+        assert WEBSOCKET_PORT_LINE.strip() in listener
+        # TLS ends at the edge; browsers of another origin get no upgrade.
+        assert "no_tls: true" in listener
+        assert "same_origin: true" in listener
+        assert "handshake_timeout:" in listener
+        # Published on no host port: the client port alone, on localhost.
+        service = _nats_service(root / "docker-compose.yml")
+        assert service["ports"] == ["127.0.0.1:4222:4222"]
+        api = _site(
+            (root / ".deploy/docker/Caddyfile").read_text(encoding="utf-8"),
+            "{$PUBLIC_API_HOST:api.localhost}",
+        )
+        assert "@nats path /nats" in api
+        assert "reverse_proxy @nats nats:8080" in api
+        # The API's body limit matches its own routes only.
+        assert "@api_routes path /api/*" in api
+
+
+@pytest.mark.parametrize("nats", [True, False])
+def test_the_static_users_log_in_on_the_client_port_only(
+    tmp_path: Path, nats: bool
+) -> None:
+    """engine, auth and sys skip the auth callout, whose listener rule keeps
+    every other key but a machine's off the WebSocket listener: nats.conf
+    keeps them off it."""
+    setup_local_deploy(str(tmp_path), base_domain="localhost", nats=nats)
+    repo_root = Path(__file__).resolve().parents[5]
+
+    for root in (repo_root, tmp_path):
+        conf = (root / ".deploy/docker/nats/nats.conf").read_text(encoding="utf-8")
+        users = re.findall(r"^\s*\{ user: (\w+), .*\}\s*$", conf, re.MULTILINE)
+        assert sorted(users) == sorted(NATS_USERS)
+        for user in NATS_USERS:
+            (line,) = [
+                found
+                for found in conf.splitlines()
+                if found.strip().startswith(f"{{ user: {user},")
+            ]
+            assert 'allowed_connection_types: ["STANDARD"]' in line, line
+
+
+def test_a_classic_stack_serves_no_broker_websocket(tmp_path: Path) -> None:
+    setup_local_deploy(str(tmp_path), base_domain="localhost", nats=False)
+    caddyfile = (tmp_path / ".deploy/docker/Caddyfile").read_text(encoding="utf-8")
+    assert "/nats" not in caddyfile
 
 
 @pytest.mark.skipif(os.geteuid() == 0, reason="root can write any file")

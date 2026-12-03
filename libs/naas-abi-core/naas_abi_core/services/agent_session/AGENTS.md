@@ -29,7 +29,12 @@ agent_session/
 ├── acp_transport.py            # ACP's Transport seam over the port's byte stream (NDJSON)
 ├── iam_catalog.py              # the agent_session:* actions
 ├── ontologies/modules/AgentSessionEventOntology.{ttl,py}   # audit events
+├── adapters/agent_session_nats_contract.py  # subjects, auth header, error codes (both NATS sides)
+├── adapters/agent_session_codec.py         # sessions, events, prompts, answers <-> agent_session.v1
+├── adapters/primary/
+│   └── agent_session__primary_adapter__NATS.py  # the serving engine's service over NATS, and follow
 ├── adapters/secondary/
+│   ├── AgentSessionSecondaryAdapterNATSClient.py  # AgentSessions over NATS (a client engine)
 │   ├── SessionStoreDocumentAdapter.py      # default store: the Document Service
 │   ├── SessionStoreInMemoryAdapter.py
 │   ├── session_codec.py                    # documents <-> domain, with _schema
@@ -43,7 +48,9 @@ agent_session/
     ├── agent_session_transport__generic_test.py        # AgentTransport contract
     ├── AgentSessionService_test.py
     ├── agent_session_restart_test.py
-    ├── agent_session_authorization_test.py
+    ├── agent_session_authorization_test.py   # in process and over NATS
+    ├── agent_session_sdk_test.py             # a module through the SDK, over NATS
+    ├── nats_support.py                       # the service on a local nats-server
     └── support.py
 ```
 
@@ -96,7 +103,12 @@ message is late, never lost. It ends right after the `status` event of `closed` 
 `failed`. When the store has nothing more and the session is closed or
 failed, it reads the store once more (the last events are stored before the
 state moves), sends them, and ends. `read(timeout)` returns None on a timeout
-(for keep-alives).
+(for keep-alives). Short timeouts cost no store read: the store is read again
+once `stream_poll_seconds` pass with no store read and no live event, however
+the reads are timed (a quiet time longer than that, then live events, still
+gives them). The quiet time counts from the end of the last store read, and
+the caller's deadline is checked first: a store read slower than
+`stream_poll_seconds` never keeps `read(timeout)` past its deadline.
 
 ## Events
 
@@ -316,6 +328,112 @@ IAM; the guard is described in [`services/iam/AGENTS.md`](../iam/AGENTS.md).
   act for (`roles.py`); the group `service:agent_session` shows on Access ›
   Services.
 
+## NATS
+
+The contract is `naas_abi_proto/agent_session/v1/agent_session.proto`. Request
+and reply on `abi.svc.agent_session.v1.<operation>`: `start`, `prompt`,
+`answer`, `cancel`, `resume`, `close`, `list`, `list_all`, `get`, `events`.
+`follow` (the `stream` operation) is a `transfer/v1` stream on
+`abi.svc.agent_session.v1.transfer`. `AgentSessions` (`AgentSessionPorts.py`)
+is the operations' port: the service implements it, and so does the NATS client.
+
+- **Primary** (`AgentSessionPrimaryAdapterNATS`, a `ServicePrimary` with a
+  `TransferHost`). The serving engine starts it when the service is configured
+  (`EngineNATSLoader`). Each call is authenticated
+  (`nats_rpc.authenticate_request`) and runs on the domain's workers as the
+  verified caller, with the container of its request envelope. It never reads
+  identity from a request field: the service checks IAM as for an in-process
+  caller.
+- **The workspace of a start.** The session is placed in the call's container,
+  and the feature check and the profile offer read its `workspace_id`. So over
+  NATS the container must be the workspace that `workspace_id` names
+  (`abi:.../nexus:workspace/<id>`); an empty `workspace_id` is read from it.
+  Anything else is `INVALID_REQUEST` (422). A remote caller makes the call in
+  that container (the SDK: `call_context.inside(container)`).
+- **Errors.** A refusal of the service goes as `CallError` with its `code`
+  (the table in "Operations") and `status`; `CAPACITY` and `UNAVAILABLE` are
+  `retryable`. A session the caller cannot see: `NOT_FOUND`; one it sees but
+  cannot act on: `PERMISSION_DENIED`. The client raises the same exceptions
+  (`agent_session_nats_contract.raise_for_error`); no engine to answer is
+  `ServiceNotRunningError` (`UNAVAILABLE`).
+- **Client** (`AgentSessionSecondaryAdapterNATSClient`, on a private
+  `NatsRPCClient`). A client engine's `services.agent_session` when
+  `services.agent_session` is configured (`EngineNATSDependencies.build_clients`).
+  It has no runner. On the serving engine, modules get the service itself (as
+  IAM). Calls are never replayed: a timeout can hide a completed operation.
+  `close(session_id)` closes a session; `close_connection()` closes the
+  client's NATS connection (the engine's teardown calls it). A refused call
+  that names no session (a start, a list) is IAM's `ResourceNotFoundError`, as
+  in process.
+- **Limits of a call.** A list gives at least 1 and at most 500 sessions, a
+  page at least 1 and at most 1000 events. An answer whose `content` is not
+  one JSON object is `INVALID_REQUEST`.
+
+### Follow: the choice
+
+`follow` is a **transfer session that the serving engine owns**, as transfers
+and model streams are (`engine/nats_sessions.py`), not a bus subscription of
+the client:
+
+- Its `open` goes to the engine's queue group; its reads go to the subjects of
+  the engine that opened it (`nats_sessions.owned_by`). The `open` checks
+  `ReadEvents` on the session (`TransferHost(checked=...)`) before anything
+  is read; a refusal is the caller's at once.
+- Its producer runs the service's own `stream` (`EventStream`: subscribe,
+  read the store up to its newest `seq`, then live events, a gap read from the
+  store) on a thread of its own, as the opener, and sends `FollowFrame`
+  batches (at most 200 events or 512 KiB). The frame after the final `status`
+  (`closed`, `failed`) has `end` set. A reader that leaves stops it within a
+  quarter of a second.
+- **Threads.** Each open follow has one thread of its own (its producer). It
+  hands its frames to the NATS loop with `call_soon_threadsafe`, into an
+  `asyncio.Queue` (at most 2 frames wait unread): an idle follow holds no
+  worker of the loop's default pool, so open follows never delay the other
+  services' `to_thread` calls. A producer also stops on a drain or a stop of
+  the primary, even when the loop never closes its generator. An engine has
+  at most 256 open follows
+  (`FOLLOW_MAX_SESSIONS`), so at most 256 such threads, and one caller (an
+  actor acting for one user) at most 32 (`FOLLOW_MAX_CALLER_SESSIONS`).
+- **Why:** the bus topic `agent_session` carries every user's sessions and is
+  a reserved topic root: no client may subscribe to it. The service's stream
+  already gives "no gap, no duplicate" in process; the transfer carries it as
+  is, with the backpressure of a pull stream (reads of half a second at most).
+- **Drain.** When the engine drains (`stop_accepting`, at a handover), each
+  follow ends without `end`, so the drain does not wait for it. The client
+  opens it again on the next serving engine, from the last `seq` it got, and
+  drops a `seq` it has: no gap and no duplicate. The core client's `stream()`
+  (`FollowStream`) does it on its own thread; the SDK's `follow()` in its
+  iterator.
+- **Failures and outages.** Failures make an outage: an open that fails (no
+  engine), a transfer that fails (it expired, the connection dropped, the
+  producer failed), and a transfer that ends short (under 5 s) with no event.
+  Each is followed by a backoff: 0.05 s, doubled, at most 2 s. A transfer
+  that gives an event, or stays up 5 s (`HEALTHY_SECONDS`), ends the outage,
+  so failures hours apart never add up. After `reconnect_seconds` (60) of one
+  outage the reader gets `UNAVAILABLE` (`ServiceNotRunningError`, SDK
+  `ProviderUnavailable`). A drain after an event, or after 5 s, opens the
+  follow again at once.
+- **Unreadable.** A refusal at the open, a frame or an event the client cannot
+  read, and a gap in the `seq` are raised to the reader at once, after the
+  readable events before them, and never retried (core
+  `FollowUnreadableError`, SDK `FollowUnreadable`). An event kind that a
+  client does not know is unreadable, and a follow opened again from the same
+  `seq` meets it again. So **clients and the serving engine must use the same
+  event kinds: update the clients (remote modules, client engines) first, or
+  with the engine**, before an engine writes a new kind.
+- **Backpressure.** The core client's `FollowStream` holds at most 1000 events
+  for its reader (`FOLLOW_BUFFER`); past it, its thread stops reading frames,
+  so the server's producer waits too (a transfer that is not read expires
+  after 60 s, and the follow is opened again when the reader reads). Its
+  `next_seq` is the seq after the last one `read` returned, never one in the
+  buffer: a resume point that loses nothing. Close the stream after use (a
+  context manager): it frees its server slot. `close` from another thread
+  makes a blocked `read` (and a `for` loop over the stream) return. A stream
+  dropped without `close` stops its thread when it is garbage collected.
+- `ReadEvents` grants the follow's transfer subjects
+  (`abi.svc.agent_session.v1.transfer.open`, `*.start`, `*.read`, `*.close`).
+- A follow is one transfer span for as long as it lasts.
+
 ## Nexus routes
 
 Nexus serves the operations under `/api/agent-sessions`, behind the feature
@@ -393,10 +511,13 @@ uv run pytest libs/naas-abi-core/naas_abi_core/services/agent_session --import-m
 DOCUMENT_TEST_POSTGRES_DSN='postgresql://localhost/test' uv run pytest \
   libs/naas-abi-core/naas_abi_core/services/agent_session --import-mode=importlib
 uv run pytest libs/naas-abi-core/naas_abi_core/engine/engine_configuration/EngineConfiguration_AgentSessionService_test.py --import-mode=importlib
+uv run pytest libs/naas-abi-sdk/tests/test_agent_session.py
 ```
 
 - `AgentSessionService_test.py`: each event kind, permission and question
-  answers, cancel with an open permission (answered `cancelled`), close,
+  answers, cancel with an open permission (answered `cancelled`), close, a
+  stream read with timeouts after a quiet time longer than
+  `stream_poll_seconds`, a stream read with a timeout on a slow store,
   resume with `session/load` (no duplicate events), `RESUME_UNSUPPORTED`,
   `TURN_RUNNING`, `CAPACITY`, an agent that never asks, a turn with no event
   for more than 600 s (fake clock), the stream with lost live messages,
@@ -413,7 +534,20 @@ uv run pytest libs/naas-abi-core/naas_abi_core/engine/engine_configuration/Engin
 - `agent_session_restart_test.py` also: an engine that still runs is fenced
   by the adoption of its session.
 - `agent_session_authorization_test.py`: the `AuthorizationContract` in
-  process, ownership, placement, the admin view.
+  process and over NATS, ownership, placement, the admin view; over NATS,
+  another user gets not found and a delegated token acts for its user only.
+- `adapters/secondary/AgentSessionSecondaryAdapterNATSClient_test.py`: the
+  tests of `AgentSessionService_test.py` again, each operation over NATS
+  (`tests/nats_support.RemoteService`); a follow from a `seq` in the middle of
+  a turn; a follow across an engine drain, with no gap and no duplicate; the
+  workspace of a start; a follow that fails after its open (backoff, then
+  give up), an unreadable frame (raised once, after the events before it), a
+  slow reader (a bounded buffer, `next_seq`), a stream dropped without
+  `close`, `close` from another thread, outages with a fake clock, 40 idle
+  follows and the loop's pool; bad answer content and negative limits. Needs `nats-server` on `PATH`
+  (no Docker).
+- `agent_session_sdk_test.py`: a module starts a session through the SDK,
+  prompts, answers a permission and follows the events, from a `seq` too.
 - Store and transport contracts: see "Ports".
 
 ## Adding an adapter

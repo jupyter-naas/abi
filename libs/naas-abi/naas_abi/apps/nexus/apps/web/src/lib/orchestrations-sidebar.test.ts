@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { job, workflowJob } from '@/app/settings/system/orchestrations/jobs-fixtures';
 import {
+  awayFromDashboard,
+  dashboardHref,
   facetsOf,
   groupJobs,
   moduleOptions,
@@ -25,9 +27,12 @@ describe('Orchestrations sidebar', () => {
     expect(withFacets('view=runs&run=a%2Fb%3A1&module=x', { module: 'ops.flows', type: 'automation' })).toBe(
       'view=runs&module=ops.flows&type=automation',
     );
-    // The Dashboard: the Jobs tab, named in the URL as every tab is.
-    expect(withFacets('view=runs&module=x', { module: 'x', type: 'all' }, null, 'jobs')).toBe('view=jobs&module=x');
-    expect(withFacets('', { module: null, type: 'all' }, 'ops.flows/ingest')).toBe('view=jobs&job=ops.flows%2Fingest');
+    // The Dashboard: the Overview, named in the URL as every tab is (#1706).
+    expect(withFacets('view=runs&module=x', { module: 'x', type: 'all' }, null, 'overview')).toBe(
+      'view=overview&module=x',
+    );
+    // A job opens from the default tab, the Overview.
+    expect(withFacets('', { module: null, type: 'all' }, 'ops.flows/ingest')).toBe('view=overview&job=ops.flows%2Fingest');
   });
 
   it('keeps what the pickers and the search let through, A–Z', () => {
@@ -73,5 +78,28 @@ describe('Orchestrations sidebar', () => {
     expect(orchestrationsCount(12, 192)).toBe('12 of 192 orchestrations');
     expect(orchestrationsCount(0, 192)).toBe('0 of 192 orchestrations');
     expect(orchestrationsCount(1, 1)).toBe('1 orchestration');
+  });
+});
+
+describe('the Dashboard', () => {
+  const base = '/workspace/ws/orchestrations';
+  it('is the Overview, named in the URL or not, with no job nor run open', () => {
+    expect(awayFromDashboard(base, '', base)).toBe(false);
+    expect(awayFromDashboard(base, 'view=overview', base)).toBe(false);
+    expect(awayFromDashboard(base, 'view=overview&module=acme.crm', base)).toBe(false);
+    expect(awayFromDashboard(base, 'view=jobs', base)).toBe(true);
+    expect(awayFromDashboard(base, 'view=runs', base)).toBe(true);
+    expect(awayFromDashboard(base, 'view=overview&job=acme.crm%3Async', base)).toBe(true);
+    expect(awayFromDashboard('/workspace/ws/datasets', 'view=jobs', base)).toBe(false);
+  });
+
+  it('is reached with the pickers kept, the tab, job and run dropped', () => {
+    const to = dashboardHref(base, 'view=runs&module=acme.crm&job=acme.crm%3Async&run=r1');
+    expect(to.startsWith(`${base}?`)).toBe(true);
+    const params = new URLSearchParams(to.split('?')[1]);
+    expect(params.get('module')).toBe('acme.crm');
+    expect(params.get('job')).toBeNull();
+    expect(params.get('run')).toBeNull();
+    expect(['overview', null]).toContain(params.get('view'));
   });
 });

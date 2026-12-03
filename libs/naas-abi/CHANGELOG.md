@@ -119,7 +119,88 @@
   module, the manifest's `catalog` for a remote one); see core
   `services/iam/AGENTS.md`, "Module scopes".
 
+## Next release: WebSockets for remote module apps
+
+- **apps**: A remote app's page opens a WebSocket at a relative URL below its grant
+  root (`/app-remote/<grant>/<module_id>/<app>/<path>`). Nexus checks the grant at the
+  handshake and every 60 seconds (1008 when IAM no longer honours it), refuses a link
+  made in a view (403), forwards the headers through the HTTP allow-lists, and relays
+  the frames over NATS once the module's app accepted the socket. 256 open sockets per
+  module per API worker, 1 MiB per message. uvicorn's WebSocket log lines hide the
+  grant. A module needs an SDK with WebSocket support: Nexus refuses the handshake to
+  an older one (503).
+
 <!-- version list -->
+
+## v7.11.0 (2026-12-02)
+
+### Bug Fixes
+
+- **nexus**: Datasets list answers at once, rows counted per namespace and cached
+  ([#1684](https://github.com/jupyter-naas/abi/pull/1684),
+  [`2eb996d`](https://github.com/jupyter-naas/abi/commit/2eb996dcc8735c0ad4f8194ad14c10f8113e1927))
+
+- **nexus**: Office panels land on "All …", no item highlighted there
+  ([#1684](https://github.com/jupyter-naas/abi/pull/1684),
+  [`cc8c6b3`](https://github.com/jupyter-naas/abi/commit/cc8c6b3382b154c3ab28a2f72480baeae06a3b72))
+
+- **nexus**: Orchestrations opens on its highlighted Dashboard; page tops aligned with Datasets
+  ([#1684](https://github.com/jupyter-naas/abi/pull/1684),
+  [`35acb75`](https://github.com/jupyter-naas/abi/commit/35acb75bc247b038f966e46010202b82dcfc715a))
+
+### Features
+
+- **nexus**: Datasets namespaces as a database, workspace-coloured highlights, Apps page title
+  ([#1684](https://github.com/jupyter-naas/abi/pull/1684),
+  [`54d8181`](https://github.com/jupyter-naas/abi/commit/54d818161f1a6acc5ee291710c94440ee5e11bca))
+
+- **nexus**: Datasets without KPIs, namespace properties, column sort and filters, table page tabs
+  ([#1684](https://github.com/jupyter-naas/abi/pull/1684),
+  [`e6743d2`](https://github.com/jupyter-naas/abi/commit/e6743d2ddb2049d4ad0cc8d943dc10e64afef3c9))
+
+- **nexus**: Office items and templates open a preview in the page; audit fixes
+  ([#1684](https://github.com/jupyter-naas/abi/pull/1684),
+  [`3f23501`](https://github.com/jupyter-naas/abi/commit/3f235013755ee020b670d70f5f765de94f6b26dd))
+
+- **nexus**: Office New opens a template chooser, a Templates tab, no New in the sidebar
+  ([#1684](https://github.com/jupyter-naas/abi/pull/1684),
+  [`4b2f453`](https://github.com/jupyter-naas/abi/commit/4b2f453026c7f8da4c14a60723b7dd838eb18311))
+
+- **nexus**: Sheets, Slides and Documents landings as Datasets: header, database with covers
+  ([#1684](https://github.com/jupyter-naas/abi/pull/1684),
+  [`4c3633d`](https://github.com/jupyter-naas/abi/commit/4c3633d73c6ac0c9065e6ab96c8b64f3d15b3bcf))
+
+- **nexus**: Slides, Documents and Sheets panels as the others: New, All, search, views
+  ([#1684](https://github.com/jupyter-naas/abi/pull/1684),
+  [`6c570d5`](https://github.com/jupyter-naas/abi/commit/6c570d529645c700cdb573d0408ebc9892476209))
+
+
+## v7.10.4 (2026-12-01)
+
+### Bug Fixes
+
+- **nexus**: Orchestrations opens on the Overview, its failures notice aligned, the Apps gallery no
+  longer one column ([#1706](https://github.com/jupyter-naas/abi/pull/1706),
+  [`904c565`](https://github.com/jupyter-naas/abi/commit/904c56515c3f45c912fcd8c8bb70562fdc1c7b0d))
+
+
+## v7.10.3 (2026-12-01)
+
+### Bug Fixes
+
+- **nexus**: An offer save takes up to 1,000 changes, every module offered at once
+  ([#1702](https://github.com/jupyter-naas/abi/pull/1702),
+  [`a0ca136`](https://github.com/jupyter-naas/abi/commit/a0ca136f06f324c4c40e503c436651af7730a7d0))
+
+
+## v7.10.2 (2026-12-01)
+
+### Bug Fixes
+
+- **nexus**: Workspace settings show only what the organization offers, as Features do
+  ([#1690](https://github.com/jupyter-naas/abi/pull/1690),
+  [`c9a2e9a`](https://github.com/jupyter-naas/abi/commit/c9a2e9a71f1313d642133c0ffc7a364305d0e569))
+
 
 ## v7.10.1 (2026-12-01)
 

@@ -18,6 +18,9 @@ from naas_abi_core.services.keyvalue.KeyValueService import KeyValueService
 from naas_abi_core.services.model_registry.ModelRegistryService import (
     ModelRegistryService,
 )
+from naas_abi_core.services.notification.NotificationPorts import (
+    INotificationDomain,
+)
 from naas_abi_core.services.object_storage.ObjectStorageService import (
     ObjectStorageService,
 )
@@ -31,9 +34,9 @@ from naas_abi_core.services.vector_store.VectorStoreService import VectorStoreSe
 if TYPE_CHECKING:
     from naas_abi_core.module.Module import BaseModule
 
-    # Imported for its type only: the ACP library loads when the service does.
-    from naas_abi_core.services.agent_session.AgentSessionService import (
-        AgentSessionService,
+    # Imported for its type only.
+    from naas_abi_core.services.agent_session.AgentSessionPorts import (
+        AgentSessions,
     )
 
 
@@ -61,7 +64,8 @@ class IEngine:
         __source_control: SourceControlService | None
         __iam: IIAMService | None
         __identity: IIdentityService | None
-        __agent_session: AgentSessionService | None
+        __agent_session: AgentSessions | None
+        __notification: INotificationDomain | None
 
         def __init__(
             self,
@@ -82,7 +86,8 @@ class IEngine:
             document: DocumentService | None = None,
             iam: IIAMService | None = None,
             identity: IIdentityService | None = None,
-            agent_session: AgentSessionService | None = None,
+            agent_session: AgentSessions | None = None,
+            notification: INotificationDomain | None = None,
         ):
             self.__object_storage = object_storage
             self.__dataset = dataset
@@ -102,6 +107,7 @@ class IEngine:
             self.__iam = iam
             self.__identity = identity
             self.__agent_session = agent_session
+            self.__notification = notification
 
         @property
         def kv(self) -> KeyValueService:
@@ -238,8 +244,9 @@ class IEngine:
             return self.__source_control is not None
 
         @property
-        def agent_session(self) -> AgentSessionService:
-            """Agent sessions: on the serving engine, when configured."""
+        def agent_session(self) -> AgentSessions:
+            """Agent sessions, when configured: the service on the serving engine,
+            its NATS client on a client engine."""
             assert self.__agent_session is not None, (
                 "Agent session service is not initialized"
             )
@@ -268,6 +275,28 @@ class IEngine:
             return self.__identity is not None
 
         @property
+        def notification(self) -> INotificationDomain:
+            """The notification service: the owner on the serving engine, a
+            NATS facade in a module's dependencies and on a client engine."""
+            assert self.__notification is not None, (
+                "Notification service is not initialized"
+            )
+            return self.__notification
+
+        def notification_available(self) -> bool:
+            return self.__notification is not None
+
+        def notification_owner(self) -> Any:
+            """The ``NotificationService`` this engine owns, else None (a
+            facade over NATS, or no service)."""
+            from naas_abi_core.services.notification.NotificationService import (
+                NotificationService,
+            )
+
+            service = self.__notification
+            return service if isinstance(service, NotificationService) else None
+
+        @property
         def all(
             self,
         ) -> list[
@@ -287,9 +316,10 @@ class IEngine:
             | ModelRegistryService
             | CodingEnvironmentService
             | SourceControlService
-            | AgentSessionService
+            | AgentSessions
             | IIAMService
             | IIdentityService
+            | INotificationDomain
         ]:
             return [
                 self.__iam,
@@ -310,6 +340,8 @@ class IEngine:
                 self.__coding_environment,
                 self.__source_control,
                 self.__agent_session,
+                # Last: it wires itself on the services above.
+                self.__notification,
             ]
 
         def wire_services(self, dependencies: IEngine.Services | None = None) -> None:

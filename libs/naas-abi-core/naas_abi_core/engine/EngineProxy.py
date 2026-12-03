@@ -23,6 +23,12 @@ from naas_abi_core.services.keyvalue.KeyValueService import KeyValueService
 from naas_abi_core.services.model_registry.ModelRegistryService import (
     ModelRegistryService,
 )
+from naas_abi_core.services.notification.NotificationPorts import (
+    INotificationDomain,
+)
+from naas_abi_core.services.notification.NotificationService import (
+    NotificationService,
+)
 from naas_abi_core.services.object_storage.ObjectStorageService import (
     ObjectStorageService,
 )
@@ -35,9 +41,7 @@ from naas_abi_core.services.vector_store.VectorStoreService import VectorStoreSe
 
 if TYPE_CHECKING:
     from naas_abi_core.module.Module import BaseModule, ModuleDependencies
-    from naas_abi_core.services.agent_session.AgentSessionService import (
-        AgentSessionService,
-    )
+    from naas_abi_core.services.agent_session.AgentSessionPorts import AgentSessions
 
 
 class ServicesProxy:
@@ -236,7 +240,7 @@ class ServicesProxy:
         return self.__engine.services.identity_available()
 
     @property
-    def agent_session(self) -> AgentSessionService:
+    def agent_session(self) -> AgentSessions:
         # A kernel service like IAM: no dependency declaration, and it
         # authorizes every operation for the caller's own CallContext. The
         # Nexus routes reach it here (off unless ``services.agent_session``).
@@ -266,6 +270,19 @@ class ServicesProxy:
         # Platform service used by the Nexus API resolvers — exempt from the
         # per-module dependency check (like ``model_registry``).
         return self.__engine.services.source_control
+
+    @property
+    def notification(self) -> INotificationDomain:
+        self.__ensure_access(NotificationService)
+        return self.__engine.services.notification
+
+    def notification_available(self) -> bool:
+        if (
+            not self.__unlocked
+            and NotificationService not in self.__module_dependencies.services
+        ):
+            return False
+        return self.__engine.services.notification_available()
 
 
 class EngineProxy:
@@ -344,6 +361,25 @@ class EngineProxy:
         return self.__engine.workflow(
             module_id, name, input_type=input_type, output_type=output_type
         )
+
+    def configure_notifications(
+        self,
+        *,
+        gate: Any = None,
+        base_url: str | None = None,
+        vapid_subject: str | None = None,
+    ) -> bool:
+        """``Engine.configure_notifications``, for the unlocked proxy (the
+        platform module, Nexus) only."""
+        if not self.__unlocked:
+            raise PermissionError(
+                f"Module {self.__module_name} is not the platform module: "
+                "configuring notifications needs the unlocked engine proxy"
+            )
+        configure = getattr(self.__engine, "configure_notifications", None)
+        if configure is None:
+            return False
+        return configure(gate=gate, base_url=base_url, vapid_subject=vapid_subject)
 
     def job_owners(self) -> dict[str, object]:
         """``Engine.job_owners``: the modules and the kernel job owners, for the

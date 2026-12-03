@@ -58,6 +58,7 @@ from naas_abi_core.services.iam import (
     grants,
     keys,
     listing,
+    machines,
     module_scopes,
     modules,
     roles,
@@ -302,7 +303,9 @@ SEEDED_KEY_DESCRIPTION = "deployment key (registered at engine boot)"
 # Who approved a first-party module's own manifest.
 FIRST_PARTY_DECIDER = "engine (first-party module)"
 _LAST_USED_RESOLUTION = timedelta(minutes=1)
-_CI_KEY_EXPIRY = timedelta(days=90)
+# The default life of a ``ci/`` or ``machine/`` key (``_KeySpec.expiry``).
+_ROTATED_KEY_EXPIRY = timedelta(days=90)
+_ROTATED_KEY_PREFIXES = ("ci/", machines.PREFIX)
 
 
 class _TTLCache:
@@ -5148,8 +5151,8 @@ class IAMService(IIAMService, PolicySource):
         """A new key; its value is in the result only.
 
         * A service account's key is ``service``: at most five active;
-          ``ci/*`` keys expire in 90 days unless told otherwise, module keys
-          never do.
+          ``ci/*`` and ``machine/*`` keys expire in 90 days unless told
+          otherwise, module keys never do.
         * A user's key is ``personal`` (default): an API key for
           ``abi:delegated:api-key``, or a coding environment's with
           ``audience=abi:delegated:coding`` and the environment as ``resource``.
@@ -6310,8 +6313,8 @@ class _KeySpec:
         if requested is not None and requested <= now:
             raise ValueError("A key cannot expire in the past")
         if self.kind == "service":
-            if requested is None and (name or "").startswith("ci/"):
-                return now + timedelta(days=90)
+            if requested is None and (name or "").startswith(_ROTATED_KEY_PREFIXES):
+                return now + _ROTATED_KEY_EXPIRY
             return requested
         if self.kind == "grant":
             if requested is None:
@@ -6384,6 +6387,7 @@ def _check_service_account_name(name: str) -> None:
         name.startswith(prefix + "_") for prefix in KIND_PREFIXES.values()
     ):
         raise ValueError(f"A service account name cannot look like an id: {name!r}")
+    machines.check_account_name(name)
 
 
 def _check_placement(placement: Placement) -> None:

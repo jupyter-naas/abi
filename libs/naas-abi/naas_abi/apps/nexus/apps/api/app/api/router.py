@@ -76,6 +76,9 @@ from naas_abi.apps.nexus.apps.api.app.services.maps.permissions.handlers import 
     router as maps_permissions_router,
 )
 from naas_abi.apps.nexus.apps.api.app.services.modules.handlers import router as modules_router
+from naas_abi.apps.nexus.apps.api.app.services.notifications.handlers import (
+    router as notifications_router,
+)
 from naas_abi.apps.nexus.apps.api.app.services.oidc.adapters.primary.oidc__primary_adapter__FastAPI import (  # noqa: E501
     router as oidc_router,
 )
@@ -172,6 +175,8 @@ api_router.include_router(providers_router, prefix="/providers", tags=["provider
 api_router.include_router(websocket.router, prefix="/websocket", tags=["websocket"])
 api_router.include_router(abi.router, prefix="/abi", tags=["abi"])
 api_router.include_router(tenant.router, prefix="/tenant", tags=["tenant"])
+# The signed-in user's inbox, switches and push devices (404 while not offered).
+api_router.include_router(notifications_router, prefix="/notifications", tags=["notifications"])
 api_router.include_router(transcribe.router, prefix="/transcribe", tags=["transcribe"])
 api_router.include_router(speech.router, prefix="/speech", tags=["speech"])
 api_router.include_router(analytics.router, prefix="/analytics", tags=["analytics"])

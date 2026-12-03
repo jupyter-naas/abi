@@ -2,7 +2,7 @@
 
 import { useMemo } from 'react';
 import { usePathname } from 'next/navigation';
-import { accountSettingsNavVisible } from '@/app/account/lib/nav';
+import { accountSettingsNavFor } from '@/app/account/lib/nav';
 import { orgSettingsNavForRole, type OrgSettingsNavItem } from '@/app/organizations/[orgId]/settings/lib/nav';
 import { visiblePlatformSettingsGroups } from '@/app/settings/lib/nav';
 import { organizationContainer, workspaceContainer } from '@/components/access/access-scope';
@@ -26,6 +26,7 @@ import { useWorkspaceResourcesStore } from '@/hooks/use-workspace-resources';
 import { useWorkspaceSettingsAccess } from '@/hooks/use-workspace-settings-access';
 import { useIamAccess } from '@/lib/iam-admin/use-access';
 import { settingsLevelReturnPath } from '@/lib/settings-scope-path';
+import { selectNotificationsOn, useNotificationsStore } from '@/stores/notifications';
 import { useWorkspaceStore } from '@/stores/workspace';
 
 type PageOrganization = { id: string; items: OrgSettingsNavItem[] };
@@ -51,6 +52,8 @@ export function useSettingsLevels({ organization }: { organization?: PageOrganiz
   // The tab list is the roles and these two reads. Resources, analytics and the access
   // pages' actions start once the tabs can paint.
   const pagesReady = orgsStatus !== 'checking' && platformStatus !== 'checking';
+  // Account › Notifications is listed when the platform offers notifications.
+  const notificationsOn = useNotificationsStore(selectNotificationsOn);
   // Resources are the open page's data. The column reads them when that page has, and
   // does not ask on its own: that read is what was queueing Analytics and Access.
   const resources = useWorkspaceResourcesStore((s) =>
@@ -119,7 +122,7 @@ export function useSettingsLevels({ organization }: { organization?: PageOrganiz
           })
         : []);
     return settingsLevels({
-      account: accountSettingsNavVisible,
+      account: accountSettingsNavFor({ notifications: notificationsOn }),
       workspace: workspace && workspaceGroups ? { id: workspace.id, name: workspace.name, groups: workspaceGroups } : null,
       organization: activeId
         ? { id: activeId, name: listed?.name ?? activeId, items: organizationItems, current: activeId === workspaceOrgId }
@@ -148,6 +151,7 @@ export function useSettingsLevels({ organization }: { organization?: PageOrganiz
     orgs,
     platformStatus,
     actions,
+    notificationsOn,
   ]);
   return { levels, pagesReady };
 }

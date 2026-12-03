@@ -25,8 +25,6 @@ export const DOCUMENTS_SECTION: OfficeSectionConfig<DocumentsSidebarView> = {
       empty: 'Open a document to see its sections.',
     },
   },
-  newItem: { label: 'New document', title: 'New document' },
-  create: { overlay: 'document' },
   patch: patchDocumentsProject,
   openAgentPane: openDocumentsAgentPane,
   recoverList: true,

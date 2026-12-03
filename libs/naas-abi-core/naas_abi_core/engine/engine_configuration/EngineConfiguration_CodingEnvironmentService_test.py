@@ -128,3 +128,46 @@ def test_coding_environment_configuration_coder_requires_admin_token():
                 "wildcard_access_url": "*.coder.example.com",
             },
         )
+
+
+_OPENSHELL = {
+    "gateway": "openshell-gateway:17670",
+    "ca_cert_secret": "OPENSHELL_CA_CERT",
+    "client_cert_secret": "OPENSHELL_CLIENT_CERT",
+    "client_key_secret": "OPENSHELL_CLIENT_KEY",
+    "templates": [
+        {"id": "agents", "image": "registry.example.com/agents@sha256:" + "a" * 64}
+    ],
+    "git_url": "https://forge.example.com",
+    "egress": [{"host": "pypi.org", "binaries": ["/usr/bin/python3"]}],
+}
+
+
+def test_coding_environment_configuration_openshell_adapter():
+    from naas_abi_core.services.coding_environment.adapters.secondary.OpenShellAdapter import (
+        OpenShellAdapter,
+    )
+
+    configuration = CodingEnvironmentServiceConfiguration(
+        coding_environment_adapter=CodingEnvironmentAdapterConfiguration(
+            adapter="openshell", config=dict(_OPENSHELL)
+        )
+    )
+    adapter = configuration.coding_environment_adapter.load()
+    assert isinstance(adapter, OpenShellAdapter)
+    assert [t.id for t in adapter.list_templates()] == ["agents"]
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"templates": [{"id": "agents", "image": "registry.example.com/agents:latest"}]},
+        {"ca_cert_secret": "-----BEGIN CERTIFICATE-----\nMIIB\n"},
+    ],
+    ids=["image-without-digest", "pem-in-the-configuration"],
+)
+def test_coding_environment_configuration_openshell_refuses(change):
+    with pytest.raises(ValueError):
+        CodingEnvironmentAdapterConfiguration(
+            adapter="openshell", config={**_OPENSHELL, **change}
+        )

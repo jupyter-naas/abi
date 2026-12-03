@@ -2,13 +2,19 @@
 
 import './dataset.css';
 
-import { Database, KeyRound, Layers, Sheet, Table2 } from 'lucide-react';
+import { Database, KeyRound, Layers, Table2 } from 'lucide-react';
+import { NAMESPACE_ICON, TableChips } from '@/components/datasets/dataset-cards';
+import { DatasetSchemaList } from '@/components/datasets/dataset-schema';
 import { formatCount } from '../data-model';
 import type { ResourceDetail, ResourceEntry } from '../data-types';
 import { Badge } from '@/components/ui/badge';
 import { CopyButton } from '../data-ui';
-import { DataGrid } from '../viewers/data-grid';
+import { DataGrid } from '@/components/datasets/data-grid';
+import { csvDropName, csvProblem } from '@/components/datasets/dataset-csv';
 import type { ServiceView } from './types';
+
+// Shared with a workspace's Datasets (`components/datasets/dataset-csv`).
+export { csvProblem };
 
 // Mirrors the dataset port's identifiers: a table, or namespace/table at the top level.
 const TABLE_NAME = /^([A-Za-z][A-Za-z0-9_]*\/)?[A-Za-z][A-Za-z0-9_]*$/;
@@ -41,42 +47,15 @@ export function splitNames(summary: string | undefined): { names: string[]; more
   return { names: parts, more: null };
 }
 
-/** An error for CSV the adapter would refuse, or null. Comment lines (#) are skipped. */
-export function csvProblem(text: string): string | null {
-  const lines = text.split(/\r?\n/).filter((line) => !line.startsWith('#'));
-  const header = lines.find((line) => line.trim() !== '');
-  if (!header) return 'Start with a header row naming the columns, e.g. id,name.';
-  const columns = header.split(',').map((c) => c.trim().replace(/^"|"$/g, ''));
-  if (columns.some((c) => c === '')) return 'The header row has an empty column name.';
-  const seen = new Set<string>();
-  for (const column of columns) {
-    if (seen.has(column)) return `The column "${column}" appears twice in the header.`;
-    seen.add(column);
-  }
-  return null;
-}
-
 function NamespaceCard({ entry }: { entry: ResourceEntry }) {
   const { names, more } = splitNames(entry.attributes.summary);
-  return (
-    <div className="data-dataset-chips">
-      {names.map((name) => (
-        <span key={name} className="data-dataset-chip">
-          <Table2 size={11} aria-hidden="true" />
-          {name}
-        </span>
-      ))}
-      {more && <span className="data-dataset-chip data-dataset-chip-more">{more}</span>}
-    </div>
-  );
+  return <TableChips names={names} more={more} />;
 }
 
 export function TablePreview({ detail }: { detail: ResourceDetail }) {
   const view = tableView(detail);
   if (!view) return null;
   const [namespace, table] = detail.entry.id.split('/');
-  const keys = new Set(view.primary_key ?? []);
-  const partitions = new Map((view.partitions ?? []).map((p) => [p.column, p.transform]));
   const total = view.total ?? view.rows.length;
   const sql = `SELECT * FROM "${table}" LIMIT 100`;
   return (
@@ -99,25 +78,7 @@ export function TablePreview({ detail }: { detail: ResourceDetail }) {
         <summary>
           Schema <span className="data-muted">· {view.columns.length} columns</span>
         </summary>
-        <ul className="data-dataset-columns">
-          {view.columns.map((c) => (
-            <li key={c.name} className="data-dataset-column">
-              <span className="data-dataset-column-name">{c.name}</span>
-              {c.type && <span className={`data-dataset-type data-dataset-type-${c.type}`}>{c.type}</span>}
-              {keys.has(c.name) && (
-                <span className="data-dataset-marker" title="Primary key (advisory, used to match upserts)">
-                  <KeyRound size={11} aria-hidden="true" /> key
-                </span>
-              )}
-              {partitions.has(c.name) && (
-                <span className="data-dataset-marker" title="Partition column">
-                  <Layers size={11} aria-hidden="true" />
-                  {partitions.get(c.name) === 'identity' ? 'partition' : `by ${partitions.get(c.name)}`}
-                </span>
-              )}
-            </li>
-          ))}
-        </ul>
+        <DatasetSchemaList columns={view.columns.map((c) => ({ name: c.name, type: c.type ?? '' }))} primaryKey={view.primary_key} partitions={view.partitions} />
       </details>
       {total === 0 ? (
         <p className="data-muted">No rows yet. Edit the table to paste CSV, or upload a file.</p>
@@ -139,10 +100,10 @@ export const datasetView: ServiceView = {
   name: 'dataset',
   label: 'Datasets',
   description: 'Tables in the dataset warehouse, by namespace.',
-  icon: Sheet,
+  icon: Database,
   noun: { one: 'table', many: 'tables' },
   nounFor: (entry) => (entry.kind === 'container' ? { one: 'namespace', many: 'namespaces' } : { one: 'table', many: 'tables' }),
-  entryIcon: (entry) => (entry.kind === 'container' ? Database : Table2),
+  entryIcon: (entry) => (entry.kind === 'container' ? NAMESPACE_ICON : Table2),
   // Tables: the column count and names; namespaces show their tables on the card.
   summary: (entry) => {
     if (entry.kind === 'container') return entry.attributes.summary;
@@ -226,10 +187,7 @@ export const datasetView: ServiceView = {
   preview: (detail) => (tableView(detail) ? <TablePreview detail={detail} /> : null),
   createLabel: 'New table',
   acceptsDrops: true,
-  dropName: (file) => {
-    const match = file.name.match(/^([A-Za-z_][A-Za-z0-9_]*)\.csv$/i);
-    return match ? match[1] : null;
-  },
+  dropName: csvDropName,
   dropHint: 'Drop CSV files named after a table, e.g. orders.csv, inside a namespace.',
   inspectorWidth: 640,
   editor: {

@@ -511,3 +511,45 @@ def test_a_delegation_carries_the_scope_of_the_calls_credential():
             rpc.call("abi.svc.keyvalue.v1.get", kv.GetRequest(), kv.GetResponse)
         )
     assert seen == [scope]
+
+
+# -- the broker over a WebSocket (an enrolled machine) ---------------------------
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "wss://api.example.com/nats",
+        "ws://127.0.0.1:8080/nats",
+        "WSS://api.example.com/nats",
+        "nats://127.0.0.1:4222, wss://api.example.com/nats",
+    ],
+)
+def test_a_websocket_url_without_the_extra_fails_at_once_naming_it(monkeypatch, url):
+    from nats.aio import transport as nats_transport
+
+    monkeypatch.setattr(nats_transport, "aiohttp", None)
+    with pytest.raises(ImportError, match=r"naas-abi-sdk\[websocket\]"):
+        Transport(url, "abi_sk_aaaaaaaaaaaaaaaa_c2VjcmV0")
+
+
+@pytest.mark.parametrize("url", ["nats://127.0.0.1:4222", "tls://broker:4222"])
+def test_a_client_port_url_needs_no_extra(monkeypatch, url):
+    from nats.aio import transport as nats_transport
+
+    monkeypatch.setattr(nats_transport, "aiohttp", None)
+    Transport(url, "abi_sk_aaaaaaaaaaaaaaaa_c2VjcmV0")
+
+
+def test_a_websocket_transport_takes_the_callers_tls_context(monkeypatch):
+    import ssl
+
+    from nats.aio import transport as nats_transport
+
+    monkeypatch.setattr(nats_transport, "aiohttp", object())
+    context = ssl.create_default_context()
+    t = Transport(
+        "wss://api.example.com/nats", "abi_sk_aaaaaaaaaaaaaaaa_c2VjcmV0", tls=context
+    )
+    assert t.options["tls"] is context
+    assert t.options["user"] == "sa"

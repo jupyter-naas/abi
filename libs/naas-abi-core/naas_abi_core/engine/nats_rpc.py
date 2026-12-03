@@ -246,12 +246,16 @@ def _stream_frames(
     exchange: Callable[[Any, Any], Any],
     transfer_id: str,
     deadline: float | None = None,
+    stop: Callable[[], bool] | None = None,
 ) -> Iterator[bytes]:
     """The stream's frames; ``deadline`` (``time.monotonic()``) bounds the
-    wait for them."""
+    wait for them. ``stop``: asked before each read; true ends the frames
+    there (the reader left), as if the stream were done."""
     sequence, frame = 0, bytearray()
     while True:
         _check_deadline(deadline)
+        if stop is not None and stop():
+            return
         reply = exchange(
             transfer_pb.ReadRequest(id=transfer_id, sequence=sequence),
             transfer_pb.ReadResponse,
@@ -704,6 +708,7 @@ class NatsRPCClient:
         raise_error: Callable[[Any], None],
         upload: Iterable[bytes] | None = None,
         timeout_seconds: float | None = None,
+        stop: Callable[[], bool] | None = None,
     ) -> Iterator[Iterator[bytes] | None]:
         """Yield the frames of one stream, or ``None`` when no host answers the
         open (an engine without it: use the unary call). ``upload`` is sent
@@ -711,6 +716,9 @@ class NatsRPCClient:
         ``raise_error`` raises the domain's exception for an error reply.
         ``timeout_seconds`` bounds the whole stream with ``TimeoutError``
         (``None``: each exchange has the client's deadline, the stream none).
+        ``stop``: asked between reads (each at most about half a second); true
+        ends the frames, so a reader in another thread can leave a stream that
+        sends nothing for a long time.
         Leaving closes the session, which discards an unfinished upload."""
         deadline = (
             None if timeout_seconds is None else time.monotonic() + timeout_seconds
@@ -765,7 +773,7 @@ class NatsRPCClient:
                 exchange(
                     transfer_pb.StartRequest(id=opened.id), transfer_pb.StartResponse
                 )
-                yield _stream_frames(exchange, opened.id, deadline)
+                yield _stream_frames(exchange, opened.id, deadline, stop)
             finally:
                 try:
                     exchange(

@@ -50,6 +50,7 @@ if TYPE_CHECKING:
     from naas_abi_sdk.bus import BusClient
     from naas_abi_sdk.services import (
         ActivityLogService,
+        AgentSessionService,
         CacheService,
         CodingEnvironmentService,
         DatasetService,
@@ -60,6 +61,7 @@ if TYPE_CHECKING:
         IdentityService,
         KeyValueService,
         ModelRegistryService,
+        NotificationService,
         ObjectStorageService,
         SecretService,
         SourceControlService,
@@ -102,6 +104,7 @@ class _ServicesAccess:
 
 class ServicesProxy(_ServicesAccess):
     activity_log: ActivityLogService
+    agent_session: AgentSessionService
     cache: CacheService
     coding_environment: CodingEnvironmentService
     dataset: DatasetService
@@ -119,6 +122,7 @@ class ServicesProxy(_ServicesAccess):
     triple_store: TripleStoreService
     vector_store: VectorStoreService
     model_registry: ModelRegistryService
+    notification: NotificationService
     bus: BusClient
 
     def __getattr__(self, name: str):

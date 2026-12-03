@@ -6,6 +6,7 @@ from collections.abc import Callable
 from typing import Any
 
 from naas_abi_sdk.activity_log import ActivityLogClient
+from naas_abi_sdk.agent_session import AgentSessionClient
 from naas_abi_sdk.bus import BusClient
 from naas_abi_sdk.cache import CacheClient
 from naas_abi_sdk.coding_environment import CodingEnvironmentClient
@@ -17,6 +18,7 @@ from naas_abi_sdk.iam import IamClient
 from naas_abi_sdk.identity import IdentityClient
 from naas_abi_sdk.keyvalue import KeyvalueClient
 from naas_abi_sdk.model_registry import ModelRegistryClient
+from naas_abi_sdk.notification import NotificationClient
 from naas_abi_sdk.object_storage import ObjectStorageClient
 from naas_abi_sdk.secret import SecretClient
 from naas_abi_sdk.source_control import SourceControlClient
@@ -37,6 +39,7 @@ class ABIClient:
         self._transport = Transport(url, token, timeout, **connection_options)
         self.bus = BusClient(self._transport)
         self.activity_log = ActivityLogClient(self._transport)
+        self.agent_session = AgentSessionClient(self._transport)
         self.cache = CacheClient(self._transport)
         self.coding_environment = CodingEnvironmentClient(self._transport)
         self.dataset = DatasetClient(self._transport)
@@ -47,6 +50,7 @@ class ABIClient:
         self.identity = IdentityClient(self._transport)
         self.keyvalue = KeyvalueClient(self._transport)
         self.model_registry = ModelRegistryClient(self._transport)
+        self.notification = NotificationClient(self._transport)
         self.object_storage = ObjectStorageClient(self._transport)
         self.secret = SecretClient(self._transport)
         self.source_control = SourceControlClient(self._transport)

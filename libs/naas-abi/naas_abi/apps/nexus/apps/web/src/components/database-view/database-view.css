@@ -1,0 +1,7 @@
+/* The database kit's table: its header funnels (Settings' `org-settings-users-filter`) light up
+ * in the workspace's colour, as the view bar's Filter button does. */
+.database-view-table .org-settings-users-filter:hover,
+.database-view-table .org-settings-users-filter.is-active {
+  color: var(--workspace-accent, var(--color-primary));
+  background-color: color-mix(in srgb, var(--workspace-accent, var(--color-primary)) 10%, transparent);
+}

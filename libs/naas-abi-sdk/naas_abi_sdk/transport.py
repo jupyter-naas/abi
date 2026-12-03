@@ -14,6 +14,7 @@ from collections.abc import Awaitable, Callable
 from typing import Any, TypeVar, cast
 
 from google.protobuf.message import Message
+from nats.aio import transport as nats_transport
 from nats.aio.client import Client
 from nats.errors import MaxPayloadError, NoRespondersError
 
@@ -46,6 +47,30 @@ Response = TypeVar("Response", bound=Message)
 # to discovery, but kernel services refuse it and discovery accepts it from
 # that host only.
 HOST_SUBJECT_PREFIXES = ("abi.agent.", "abi.mod.")
+# The broker over a WebSocket: an enrolled machine outside the host connects at
+# wss://<api host>/nats, through the TLS edge. nats-py needs aiohttp for it.
+WEBSOCKET_SCHEMES = ("ws", "wss")
+WEBSOCKET_EXTRA = "naas-abi-sdk[websocket]"
+
+
+def check_websocket_support(url: str) -> None:
+    """Fail at once when ``url`` (one URL, or several separated by commas)
+    names a WebSocket server and nats-py cannot open one: without aiohttp it
+    would fail only at the first connection, with a message that names no
+    extra."""
+    schemes = {
+        part.strip().partition("://")[0].lower()
+        for part in url.split(",")
+        if "://" in part
+    }
+    if (
+        schemes & set(WEBSOCKET_SCHEMES)
+        and getattr(nats_transport, "aiohttp", None) is None
+    ):
+        raise ImportError(
+            "A ws:// or wss:// broker URL needs the WebSocket extra: "
+            f"pip install '{WEBSOCKET_EXTRA}'"
+        )
 
 
 def host_recipient(subject: str) -> str | None:
@@ -109,9 +134,17 @@ class Transport:
         A connection logged in with a service key keeps the subjects the
         broker gave it until the engine ends it on an IAM change; nats-py then
         reconnects, and the broker's auth callout answers with the subjects the
-        policy allows now (ADR 20261119_kick_connections_on_iam_change)."""
+        policy allows now (ADR 20261119_kick_connections_on_iam_change).
+
+        ``url`` may be ``wss://<api host>/nats``: an enrolled machine outside
+        the host, logged in with a ``machine/<name>`` key, through the TLS edge
+        (the extra ``naas-abi-sdk[websocket]``; without it this fails at once).
+        ``tls=`` in ``connection_options`` is the ``ssl.SSLContext`` to verify
+        the server with, for a private CA; the default trusts the system's
+        CAs (``SSL_CERT_FILE`` adds one)."""
         if not math.isfinite(timeout) or timeout <= 0:
             raise ValueError("timeout must be finite and positive")
+        check_websocket_support(url)
         if isinstance(token, str) and token.startswith(SERVICE_KEY_PREFIX):
             token = ServiceKey(token)
         self.credentials = token if isinstance(token, ServiceKey) else None

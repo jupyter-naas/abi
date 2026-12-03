@@ -1,0 +1,1354 @@
+import asyncio
+from dataclasses import replace
+from datetime import UTC, datetime
+
+import pytest
+
+from naas_abi_core.services.work.coordinators.adapters.secondary.in_memory_coordinator_launcher import (
+    InMemoryCoordinatorLauncher,
+)
+from naas_abi_core.services.work.coordinators.adapters.secondary.in_memory_coordinator_models import (
+    InMemoryCoordinatorModels,
+)
+from naas_abi_core.services.work.coordinators.adapters.secondary.in_memory_coordinator_places import (
+    InMemoryCoordinatorPlaces,
+)
+from naas_abi_core.services.work.coordinators.adapters.secondary.in_memory_coordinator_reasons import (
+    InMemoryCoordinatorReasons,
+)
+from naas_abi_core.services.work.coordinators.adapters.secondary.in_memory_coordinator_sessions import (
+    InMemoryCoordinatorSessions,
+)
+from naas_abi_core.services.work.coordinators.adapters.secondary.in_memory_coordinator_settings import (
+    InMemoryCoordinatorSettings,
+)
+from naas_abi_core.services.work.coordinators.adapters.secondary.in_memory_coordinator_threads import (
+    InMemoryCoordinatorThreads,
+)
+from naas_abi_core.services.work.coordinators.adapters.secondary.in_memory_open_items import (
+    InMemoryOpenItems,
+)
+from naas_abi_core.services.work.coordinators.adapters.secondary.in_memory_task_progress import (
+    InMemoryTaskProgress,
+)
+from naas_abi_core.services.work.coordinators.domain.coordinators import (
+    CUT,
+    OFF,
+    Coordinators,
+)
+from naas_abi_core.services.work.coordinators.domain.models import (
+    CoordinatorConfig,
+    CoordinatorLaunch,
+    CoordinatorNotFound,
+    CoordinatorSession,
+    CoordinatorSettings,
+    InvalidRequest,
+    NewThread,
+    Opener,
+    Place,
+    Recipe,
+    ScopeProject,
+    ScopeWorkspace,
+    SettingsChanged,
+    StartRefused,
+    organisation_key,
+    project_key,
+    workspace_key,
+)
+from naas_abi_core.services.work.runs.domain.models import SessionState
+
+pytestmark = pytest.mark.anyio
+
+WEB = project_key(3)
+API = project_key(4)
+ACME = workspace_key("w1")
+ORG = organisation_key("o1")
+WEB_SCOPE = ScopeProject(3, "web", "acme", "w1")
+API_SCOPE = ScopeProject(4, "api", "acme", "w1")
+WEB_PLACE = Place(WEB, "w1", "acme", "web", (WEB_SCOPE,), organisation_id="o1")
+API_PLACE = Place(API, "w1", "acme", "api", (API_SCOPE,), organisation_id="o1")
+ACME_PLACE = Place(
+    ACME, "w1", "acme", None, (WEB_SCOPE, API_SCOPE), organisation_id="o1"
+)
+ORG_PLACE = Place(
+    ORG,
+    None,
+    "",
+    None,
+    (WEB_SCOPE, API_SCOPE),
+    workspaces=(ScopeWorkspace("w1", "acme"),),
+    organisation_id="o1",
+)
+ON = CoordinatorConfig(WEB, enabled=True)
+IDLE_STOP = 15 * 60
+FIRST = "session-5"  # the first agent session the launcher starts
+
+
+class Clock:
+    def __init__(self) -> None:
+        self.now = 1_000.0
+
+    def __call__(self) -> float:
+        return self.now
+
+
+class Parts:
+    def __init__(self, *configs, sessions=(), settings=None):
+        self.clock = Clock()
+        self.store = InMemoryCoordinatorSettings(settings, *(configs or (ON,)))
+        self.sessions = InMemoryCoordinatorSessions(*sessions)
+        self.reasons = InMemoryCoordinatorReasons()
+        self.places = InMemoryCoordinatorPlaces(
+            WEB_PLACE, API_PLACE, ACME_PLACE, ORG_PLACE
+        )
+        self.models = InMemoryCoordinatorModels({("claude", "opus")})
+        self.launcher = InMemoryCoordinatorLauncher(clock=self.clock)
+        self.items = InMemoryOpenItems()
+        self.progress = InMemoryTaskProgress()
+        self.threads = InMemoryCoordinatorThreads()
+        self.ids = iter(f"r{n}" for n in range(1, 100))
+        self.changes = 0
+        self.heard = 0
+
+    def coordinators(self, threads: bool = True, **options) -> Coordinators:
+        coordinators = Coordinators(
+            self.store,
+            self.sessions,
+            self.reasons,
+            self.places,
+            self.models,
+            self.launcher,
+            self.items,
+            lambda: next(self.ids),
+            self.clock,
+            settle=60.0,
+            threads=self.threads if threads else None,
+            progress=self.progress,
+            **options,
+        )
+        coordinators.on_change(self._changed)
+        coordinators.on_session(self._session)
+        return coordinators
+
+    def _changed(self):
+        self.changes += 1
+
+    def _session(self):
+        self.heard += 1
+
+
+@pytest.fixture
+def parts():
+    return Parts()
+
+
+async def woken(coordinators, reason="a task is blocked", key=WEB, **given):
+    state = await coordinators.wake(key, reason, **given)
+    await coordinators.settled()
+    return state
+
+
+async def reported(parts, coordinators, state, session_id=FIRST, after=0.0):
+    """The agent session service reports `state` for the session `after` seconds from now."""
+    parts.clock.now += after
+    parts.launcher.report(session_id, state)
+    coordinators.sessions_changed({session_id})
+    await coordinators.settled()
+
+
+async def idle(parts, coordinators, session_id=FIRST, after=5.0):
+    """Its agent's turn ends `after` seconds from now, and the service says so."""
+    await reported(parts, coordinators, SessionState.IDLE, session_id, after)
+
+
+def briefs(parts) -> list[str]:
+    return [text for _, text in parts.launcher.briefs]
+
+
+LIVE = CoordinatorSession(
+    WEB,
+    "claude",
+    session_id=FIRST,
+    live=True,
+    run_id="r1",
+    label="Coordinator · acme/web",
+)
+
+
+# Starting fresh
+
+
+async def test_waking_a_coordinator_starts_it_fresh_in_an_agent_session_of_its_own(
+    parts,
+):
+    coordinators = parts.coordinators()
+
+    state = await coordinators.wake(WEB, "a task is blocked")
+
+    assert state.starting and not state.live and state.queued == 1
+    await coordinators.settled()
+    [launch] = parts.launcher.launches
+    assert (launch.run_id, launch.resume, launch.provider, launch.place) == (
+        "r1",
+        None,
+        "claude",
+        WEB_PLACE,
+    )
+    assert await parts.sessions.get(WEB) == LIVE
+    state = await coordinators.state(WEB)
+    assert (state.live, state.starting, state.session_id, state.label, state.error) == (
+        True,
+        False,
+        FIRST,
+        "Coordinator · acme/web",
+        None,
+    )
+    # Its listeners hear whose agent session it is.
+    assert coordinators.live_sessions() == {FIRST: LIVE}
+    assert parts.heard == 1
+
+
+async def test_a_fresh_coordinator_takes_what_woke_it_once_done_with_its_brief(parts):
+    coordinators = parts.coordinators()
+
+    await woken(coordinators)
+
+    assert parts.launcher.briefs == []  # working on its brief
+    await idle(parts, coordinators)
+    assert parts.launcher.briefs == [(FIRST, "a task is blocked")]
+    assert (await coordinators.state(WEB)).queued == 0
+
+
+async def test_a_workspace_s_coordinator_starts_on_its_workspace_s_place():
+    parts = Parts(CoordinatorConfig(ACME, enabled=True))
+    coordinators = parts.coordinators()
+
+    await woken(coordinators, key=ACME)
+
+    [launch] = parts.launcher.launches
+    assert (launch.place, launch.label) == (ACME_PLACE, "Coordinator · acme")
+
+
+async def test_a_coordinator_runs_its_own_recipe_or_the_default_of_its_kind():
+    parts = Parts(
+        CoordinatorConfig(WEB, enabled=True, recipe=Recipe("codex", None, "high")),
+        CoordinatorConfig(API, enabled=True),
+        settings=CoordinatorSettings(project_recipe=Recipe("claude", "opus", None)),
+    )
+    coordinators = parts.coordinators()
+
+    await woken(coordinators)
+    await woken(coordinators, key=API)
+
+    assert [
+        (launch.provider, launch.model, launch.effort)
+        for launch in parts.launcher.launches
+    ] == [
+        ("codex", None, "high"),
+        ("claude", "opus", None),
+    ]
+    assert [
+        (s.inherits, s.recipe.provider)
+        for s in [await coordinators.state(WEB), await coordinators.state(API)]
+    ] == [
+        (False, "codex"),
+        (True, "claude"),
+    ]
+
+
+# Resuming
+
+
+async def test_a_coordinator_resumes_its_last_conversation(parts):
+    parts.sessions = InMemoryCoordinatorSessions(
+        replace(LIVE, live=False, session_id="session-1")
+    )
+    coordinators = parts.coordinators()
+    assert (await coordinators.state(WEB)).resumes
+
+    await woken(coordinators)
+
+    [launch] = parts.launcher.launches
+    assert launch.resume == "session-1"
+    # A resumed one takes what woke it at once: its conversation has its brief.
+    assert parts.launcher.briefs == [("session-1", "a task is blocked")]
+
+
+@pytest.mark.parametrize(
+    "before",
+    [
+        replace(LIVE, live=False, session_id="session-1", provider="codex"),
+        replace(LIVE, live=False, session_id=None),
+    ],
+)
+async def test_a_conversation_of_another_provider_starts_fresh(parts, before):
+    parts.sessions = InMemoryCoordinatorSessions(before)
+    coordinators = parts.coordinators()
+
+    await woken(coordinators)
+
+    assert parts.launcher.launches[0].resume is None
+
+
+async def test_it_resumes_after_it_stopped(parts):
+    coordinators = parts.coordinators()
+    await woken(coordinators)
+    await idle(parts, coordinators)
+    await idle(parts, coordinators)
+    parts.clock.now += IDLE_STOP
+    await coordinators.tick()
+    assert (
+        await parts.sessions.get(WEB)
+    ).session_id == FIRST  # kept, for the next start to resume
+
+    await woken(coordinators, "a second wait")
+
+    assert parts.launcher.launches[1].resume == FIRST
+    assert parts.launcher.briefs[-1] == (FIRST, "a second wait")
+
+
+# Waking a live one
+
+
+async def test_waking_a_live_idle_coordinator_sends_the_reason(parts):
+    coordinators = parts.coordinators()
+    await woken(coordinators)
+    await idle(parts, coordinators)
+
+    await idle(parts, coordinators)  # done with the first
+    await woken(coordinators, "and another")
+
+    assert len(parts.launcher.launches) == 1
+    assert briefs(parts) == ["a task is blocked", "and another"]
+
+
+async def test_reasons_queue_while_it_works_and_go_in_one_at_a_time(parts):
+    coordinators = parts.coordinators()
+    await woken(coordinators, "first")
+    await woken(coordinators, "second")
+    await woken(coordinators, "third")
+    assert len(parts.launcher.launches) == 1  # one start at a time
+    assert parts.launcher.briefs == []  # working on its brief
+    assert (await coordinators.state(WEB)).queued == 3
+
+    await idle(parts, coordinators)
+    assert briefs(parts) == ["first"]
+    coordinators.sessions_changed({FIRST})  # still working on it
+    await coordinators.settled()
+    assert len(parts.launcher.briefs) == 1
+
+    await idle(parts, coordinators)
+    await idle(parts, coordinators)
+    assert briefs(parts) == ["first", "second", "third"]
+
+
+async def test_every_state_counts_what_waits_to_go_in_from_one_read(parts):
+    coordinators = parts.coordinators()
+    await woken(coordinators, "first")
+    await woken(coordinators, "second")
+    read = []
+    pending, counts = parts.reasons.pending, parts.reasons.counts
+
+    async def pending_read(key, thread=None):
+        read.append("pending")
+        return await pending(key, thread)
+
+    async def counts_read():
+        read.append("counts")
+        return await counts()
+
+    parts.reasons.pending, parts.reasons.counts = pending_read, counts_read
+
+    states = {state.key: state.queued for state in await coordinators.states()}
+
+    assert states[WEB] == 2 and sum(states.values()) == 2
+    assert read == ["counts"], "one read, not one per coordinator"
+
+
+async def test_reasons_wait_while_it_waits_at_a_request(parts):
+    coordinators = parts.coordinators()
+    await woken(coordinators)
+
+    await reported(parts, coordinators, SessionState.WAITING)
+
+    assert parts.launcher.briefs == []
+    assert (await coordinators.state(WEB)).queued == 1
+
+
+async def test_a_report_that_missed_its_turn_lets_the_next_reason_in_after_a_while(
+    parts,
+):
+    coordinators = parts.coordinators()
+    await woken(coordinators)
+    await idle(parts, coordinators)
+    # Its turn ended before the service reported it working: idle since before the reason went in.
+    parts.launcher.report(FIRST, SessionState.IDLE, since=0.0)
+    await woken(coordinators, "second")
+    assert len(parts.launcher.briefs) == 1
+
+    parts.clock.now += 61
+    await coordinators.tick()
+
+    assert briefs(parts) == ["a task is blocked", "second"]
+
+
+async def test_a_reason_the_service_didn_t_take_is_tried_again(parts):
+    coordinators = parts.coordinators()
+    await woken(coordinators)
+    parts.launcher.answers = False
+    await idle(parts, coordinators)
+    assert (await coordinators.state(WEB)).queued == 1
+
+    parts.launcher.answers = True
+    await coordinators.tick()
+
+    assert briefs(parts) == ["a task is blocked"]
+
+
+async def test_a_reason_a_session_waiting_at_a_request_took_nothing_of_stays_queued(
+    parts,
+):
+    coordinators = parts.coordinators()
+    await woken(coordinators)
+    parts.launcher.sends = False
+    await idle(parts, coordinators)
+    assert (await coordinators.state(WEB)).queued == 1
+
+    parts.launcher.sends = True
+    await coordinators.tick()
+
+    assert briefs(parts) == ["a task is blocked"]
+
+
+async def test_an_empty_or_huge_reason_is_refused(parts):
+    coordinators = parts.coordinators()
+
+    with pytest.raises(InvalidRequest):
+        await coordinators.wake(WEB, "  ")
+    with pytest.raises(InvalidRequest):
+        await coordinators.wake(WEB, "x" * 9_000)
+    assert parts.launcher.launches == []
+
+
+# Sleeping
+
+
+async def test_it_stops_once_idle_for_the_idle_stop(parts):
+    coordinators = parts.coordinators()
+    await woken(coordinators)
+    await idle(parts, coordinators)
+    await idle(parts, coordinators, after=60)
+
+    parts.clock.now += IDLE_STOP - 1
+    await coordinators.tick()
+    assert parts.launcher.stops == []
+
+    parts.clock.now += 1
+    await coordinators.tick()
+    assert parts.launcher.stops == [FIRST]
+    assert await parts.sessions.get(WEB) == replace(LIVE, live=False)
+    assert coordinators.live_sessions() == {}
+
+
+async def test_it_follows_the_idle_stop_setting():
+    parts = Parts(settings=CoordinatorSettings(idle_stop_minutes=1))
+    coordinators = parts.coordinators()
+    await woken(coordinators)
+    await idle(parts, coordinators)
+    await idle(parts, coordinators)
+
+    parts.clock.now += 60
+    await coordinators.tick()
+
+    assert len(parts.launcher.stops) == 1
+
+
+async def test_a_coordinator_with_an_open_item_never_stops_for_being_idle(parts):
+    coordinators = parts.coordinators()
+    await woken(coordinators)
+    await idle(parts, coordinators)
+    await idle(parts, coordinators)  # done with what woke it
+    parts.items.counts[WEB] = 1
+
+    parts.clock.now += IDLE_STOP * 3
+    await coordinators.tick()
+    assert parts.launcher.stops == []
+
+    # Once its last item is settled, it has the whole idle stop again.
+    parts.items.counts[WEB] = 0
+    parts.clock.now += IDLE_STOP - 1
+    await coordinators.tick()
+    assert parts.launcher.stops == []
+    parts.clock.now += 1
+    await coordinators.tick()
+    assert len(parts.launcher.stops) == 1
+
+
+@pytest.mark.parametrize("state", [SessionState.RUNNING, SessionState.WAITING])
+async def test_a_working_or_waiting_coordinator_never_stops(parts, state):
+    coordinators = parts.coordinators()
+    await woken(coordinators)
+    await idle(parts, coordinators)
+    parts.launcher.report(FIRST, state)
+
+    parts.clock.now += IDLE_STOP * 3
+    await coordinators.tick()
+
+    assert parts.launcher.stops == []
+
+
+async def test_switching_it_off_stops_it_and_drops_what_woke_it(parts):
+    coordinators = parts.coordinators()
+    await woken(coordinators, "first")
+    await woken(coordinators, "second")
+
+    state = await coordinators.configure(replace(ON, enabled=False))
+
+    assert parts.launcher.stops == [FIRST]
+    assert (state.enabled, state.live, state.queued) == (False, False, 0)
+    with pytest.raises(StartRefused, match="off"):
+        await coordinators.wake(WEB, "third")
+    assert (await coordinators.state(WEB)).error == OFF
+
+
+async def test_the_owner_s_stop_stops_it_until_the_next_wake_which_resumes_it(parts):
+    coordinators = parts.coordinators()
+    await woken(coordinators)
+
+    state = await coordinators.stop(WEB)
+    await coordinators.tick()  # stopped on purpose: no look starts it again
+
+    assert parts.launcher.stops == [FIRST]
+    assert (state.enabled, state.live, state.starting) == (True, False, False)
+    assert len(parts.launcher.launches) == 1
+    await woken(coordinators, "a second wait")
+    assert parts.launcher.launches[1].resume == FIRST
+
+
+async def test_the_owner_s_stop_keeps_what_has_not_gone_in_for_the_next_start(parts):
+    coordinators = parts.coordinators()
+    await woken(coordinators, "first")
+    await woken(coordinators, "second")  # its brief hasn't gone in yet: both wait
+
+    await coordinators.stop(WEB)
+
+    assert (await coordinators.state(WEB)).queued == 2
+
+
+async def test_the_owner_s_stop_is_refused_while_it_starts_and_changes_nothing_when_it_sleeps(
+    parts,
+):
+    coordinators = parts.coordinators()
+    assert not (await coordinators.stop(WEB)).live  # never started: nothing to stop
+    await coordinators.wake(WEB, "first")
+
+    with pytest.raises(StartRefused, match="is starting: stop it once it runs"):
+        await coordinators.stop(WEB)
+    await coordinators.settled()
+    with pytest.raises(CoordinatorNotFound):
+        await coordinators.stop(project_key(99))
+    assert parts.launcher.stops == []
+
+
+async def test_the_owner_s_stop_the_service_does_not_answer_says_so_in_its_state(parts):
+    coordinators = parts.coordinators()
+    await woken(coordinators)
+    parts.launcher.answers = False
+
+    with pytest.raises(StartRefused, match="did not answer"):
+        await coordinators.stop(WEB)
+
+    state = await coordinators.state(WEB)
+    assert (state.live, state.error) == (
+        False,
+        "The agent session service did not answer.",
+    )
+    assert state.stop_unanswered and not state.failed_to_start, (
+        "no failed start: what it holds stays with it"
+    )
+
+    parts.launcher.answers = True
+    await woken(coordinators, "again")
+    state = await coordinators.state(WEB)
+    assert (state.live, state.error, state.stop_unanswered) == (True, None, False), (
+        "a start that goes through clears it"
+    )
+
+
+async def test_a_start_that_fails_after_an_unanswered_stop_is_a_failed_start(parts):
+    coordinators = parts.coordinators()
+    await woken(coordinators)
+    parts.launcher.answers = False
+    with pytest.raises(StartRefused):
+        await coordinators.stop(WEB)
+    parts.launcher.answers = True
+    parts.launcher.failure = "no sandbox is free"
+
+    await coordinators.wake(WEB, "again")
+    await coordinators.settled()
+
+    state = await coordinators.state(WEB)
+    assert (state.error, state.stop_unanswered, state.failed_to_start) == (
+        "no sandbox is free",
+        False,
+        True,
+    )
+
+
+async def test_switched_off_while_it_starts_it_stops_once_started(parts):
+    coordinators = parts.coordinators()
+    await coordinators.wake(WEB, "first")
+
+    await coordinators.configure(replace(ON, enabled=False))
+    await coordinators.settled()
+
+    assert len(parts.launcher.launches) == 1
+    assert parts.launcher.stops == [FIRST]
+    assert not (await coordinators.state(WEB)).live
+
+
+# Failures
+
+
+async def test_a_failed_start_says_why_and_keeps_what_woke_it(parts):
+    before = replace(LIVE, live=False, session_id="session-1")
+    parts.sessions = InMemoryCoordinatorSessions(before)
+    coordinators = parts.coordinators()
+    parts.launcher.failure = "no sandbox is free"
+
+    await woken(coordinators)
+
+    state = await coordinators.state(WEB)
+    assert (state.live, state.starting, state.error, state.queued) == (
+        False,
+        False,
+        "no sandbox is free",
+        1,
+    )
+    # Back to its last conversation, which the next start resumes.
+    assert await parts.sessions.get(WEB) == before
+
+    await woken(coordinators, "second")
+
+    assert parts.launcher.launches[1].resume == "session-1"
+    assert briefs(parts) == ["a task is blocked"]  # one at a time, oldest first
+    assert (await coordinators.state(WEB)).error is None
+
+
+async def test_a_service_that_doesn_t_answer_fails_the_start(parts):
+    parts.launcher.answers = False
+    coordinators = parts.coordinators()
+
+    await woken(coordinators)
+
+    assert (
+        await coordinators.state(WEB)
+    ).error == "The agent session service did not answer."
+    assert not (await parts.sessions.get(WEB)).launching
+
+
+@pytest.mark.parametrize("state", [SessionState.CLOSED, SessionState.FAILED, None])
+async def test_a_session_that_ended_ends_it(parts, state):
+    coordinators = parts.coordinators()
+    await woken(coordinators)
+    await idle(parts, coordinators)  # what woke it went in: nothing waits
+
+    if state is None:
+        del parts.launcher.states[FIRST]  # the service doesn't know it any more
+        coordinators.sessions_changed({FIRST})
+        await coordinators.settled()
+    else:
+        await reported(parts, coordinators, state)
+    await coordinators.tick()
+
+    assert not (await coordinators.state(WEB)).live
+    assert coordinators.live_sessions() == {}
+    assert len(parts.launcher.launches) == 1  # the next wake starts it
+
+
+async def test_a_session_that_ended_with_reasons_waiting_starts_again_and_takes_them(
+    parts,
+):
+    coordinators = parts.coordinators()
+    await woken(coordinators, "first")
+
+    await reported(
+        parts, coordinators, SessionState.CLOSED
+    )  # it ended while working on its brief
+
+    [_, again] = parts.launcher.launches
+    assert again.resume == FIRST  # resumed as usual
+    assert parts.launcher.briefs == [(FIRST, "first")]
+    assert (await coordinators.state(WEB)).queued == 0
+
+
+async def test_a_start_again_that_fails_is_not_tried_again(parts):
+    coordinators = parts.coordinators()
+    await woken(coordinators, "first")
+    parts.launcher.failure = "no sandbox is free"
+
+    await reported(parts, coordinators, SessionState.CLOSED)
+    await coordinators.tick()
+    await coordinators.settled()
+
+    assert len(parts.launcher.launches) == 2
+    state = await coordinators.state(WEB)
+    assert (state.live, state.error, state.queued) == (False, "no sandbox is free", 1)
+
+
+# Refusals
+
+
+async def test_an_off_coordinator_is_refused():
+    parts = Parts(CoordinatorConfig(WEB))
+    coordinators = parts.coordinators()
+
+    with pytest.raises(StartRefused, match="off"):
+        await coordinators.wake(WEB, "x")
+    assert (await coordinators.state(WEB)).queued == 0
+
+
+async def test_an_unknown_project_is_not_found(parts):
+    coordinators = parts.coordinators()
+
+    with pytest.raises(CoordinatorNotFound):
+        await coordinators.wake(project_key(99), "x")
+    with pytest.raises(CoordinatorNotFound):
+        await coordinators.configure(
+            CoordinatorConfig(workspace_key("w9"), enabled=True)
+        )
+
+
+# Settings
+
+
+async def test_a_bad_recipe_is_refused(parts):
+    coordinators = parts.coordinators()
+
+    with pytest.raises(InvalidRequest):
+        await coordinators.configure(replace(ON, recipe=Recipe("gemini")))
+    with pytest.raises(InvalidRequest):
+        await coordinators.configure(
+            replace(ON, recipe=Recipe("claude", "opus", "extreme"))
+        )
+    # Checked against the workspace's offer, which has no sonnet.
+    with pytest.raises(InvalidRequest):
+        await coordinators.configure(
+            CoordinatorConfig(API, enabled=True, recipe=Recipe("claude", "sonnet"))
+        )
+    with pytest.raises(InvalidRequest):
+        await coordinators.configure_settings(
+            CoordinatorSettings(workspace_recipe=Recipe("claude", None, "extreme"))
+        )
+
+
+async def test_a_recipe_comes_back_as_the_work_service_keeps_it(parts):
+    coordinators = parts.coordinators()
+
+    state = await coordinators.configure(
+        replace(ON, recipe=Recipe(" claude ", "opus", ""))
+    )
+
+    assert (state.recipe, state.inherits) == (Recipe("claude", "opus", None), False)
+
+
+async def test_global_settings_are_kept(parts):
+    coordinators = parts.coordinators()
+    wanted = CoordinatorSettings(
+        Recipe("codex"),
+        Recipe("claude", "opus"),
+        wait_timeout_minutes=5,
+        idle_stop_minutes=30,
+    )
+
+    assert await coordinators.configure_settings(wanted) == wanted
+    assert await coordinators.settings() == wanted
+
+
+async def test_settings_read_before_another_save_are_refused():
+    parts = Parts()
+    coordinators = parts.coordinators()
+    await coordinators.configure_settings(CoordinatorSettings(quiet_minutes=5))
+    read = await coordinators.settings()
+    await coordinators.configure_settings(replace(read, quiet_minutes=7))
+
+    with pytest.raises(SettingsChanged):
+        await coordinators.configure_settings(replace(read, quiet_minutes=9))
+
+    assert (await coordinators.settings()).quiet_minutes == 7
+    await coordinators.close()
+
+
+async def test_a_switch_read_before_another_save_is_refused():
+    parts = Parts()
+    coordinators = parts.coordinators()
+    await coordinators.configure(CoordinatorConfig(WEB, enabled=False))
+    read = await parts.store.config(WEB)
+    await coordinators.configure(replace(read, recipe=Recipe("codex")))
+
+    with pytest.raises(SettingsChanged):
+        await coordinators.configure(replace(read, recipe=Recipe("claude")))
+
+    assert (await parts.store.config(WEB)).recipe == Recipe("codex")
+    await coordinators.close()
+
+
+@pytest.mark.parametrize("minutes", [0, -1, 24 * 60 + 1, 1.5, True])
+async def test_minutes_must_be_whole_and_sensible(parts, minutes):
+    coordinators = parts.coordinators()
+
+    with pytest.raises(InvalidRequest):
+        await coordinators.configure_settings(
+            CoordinatorSettings(idle_stop_minutes=minutes)
+        )
+    with pytest.raises(InvalidRequest):
+        await coordinators.configure_settings(
+            CoordinatorSettings(wait_timeout_minutes=minutes)
+        )
+    if minutes != 0:
+        with pytest.raises(InvalidRequest):
+            await coordinators.configure_settings(
+                CoordinatorSettings(quiet_minutes=minutes)
+            )
+
+
+@pytest.mark.parametrize("cap", [0, 51, 2.5, False])
+async def test_open_threads_per_coordinator_is_a_sensible_whole_number(parts, cap):
+    coordinators = parts.coordinators()
+
+    with pytest.raises(InvalidRequest):
+        await coordinators.configure_settings(CoordinatorSettings(max_open_threads=cap))
+
+
+async def test_a_quiet_time_of_0_turns_the_quiet_wakes_off(parts):
+    coordinators = parts.coordinators()
+
+    assert (
+        await coordinators.configure_settings(CoordinatorSettings(quiet_minutes=0))
+    ).quiet_minutes == 0
+    assert (
+        await coordinators.configure_settings(
+            CoordinatorSettings(quiet_minutes=24 * 60)
+        )
+    ).quiet_minutes == 24 * 60
+
+
+async def test_every_coordinator_is_listed_the_organisation_first_then_workspaces(
+    parts,
+):
+    coordinators = parts.coordinators()
+
+    states = await coordinators.states()
+
+    assert [s.key for s in states] == [ORG, ACME, WEB, API]
+    assert [s.enabled for s in states] == [False, False, True, False]
+    assert states[0].label == "Organisation coordinator"
+
+
+# The organisation coordinator
+
+ORG_ON = CoordinatorConfig(ORG, enabled=True)
+
+
+async def test_the_organisation_coordinator_is_off_until_switched_on(parts):
+    coordinators = parts.coordinators()
+
+    assert (await coordinators.state(ORG)).enabled is False
+    with pytest.raises(StartRefused, match="off"):
+        await coordinators.wake(ORG, "From the owner: hello")
+    state = await coordinators.configure(ORG_ON)
+    assert (state.enabled, state.label) == (True, "Organisation coordinator")
+    assert coordinators.organisation == ORG
+    with pytest.raises(CoordinatorNotFound):
+        await coordinators.configure(
+            CoordinatorConfig(organisation_key("o2"), enabled=True)
+        )
+
+
+async def test_the_organisation_coordinator_starts_fresh_naming_the_coordinators_on():
+    parts = Parts(ON, ORG_ON)
+    coordinators = parts.coordinators()
+
+    await woken(coordinators, "From the owner: hello", key=ORG)
+
+    [launch] = parts.launcher.launches
+    assert (launch.resume, launch.place, launch.place.workspace_id, launch.label) == (
+        None,
+        ORG_PLACE,
+        None,
+        "Organisation coordinator",
+    )
+    assert launch.on == (("acme", "web"),)
+    session = await parts.sessions.get(ORG)
+    assert (session.label, session.live, session.session_id) == (
+        "Organisation coordinator",
+        True,
+        FIRST,
+    )
+    assert coordinators.live_sessions() == {FIRST: session}
+
+
+async def test_the_organisation_coordinator_runs_its_own_recipe_or_the_organisation_default():
+    parts = Parts(
+        ORG_ON,
+        settings=CoordinatorSettings(
+            organisation_recipe=Recipe("claude", "opus", None)
+        ),
+    )
+    coordinators = parts.coordinators()
+
+    await woken(coordinators, key=ORG)
+    assert (
+        parts.launcher.launches[0].model,
+        (await coordinators.state(ORG)).inherits,
+    ) == ("opus", True)
+
+    await coordinators.configure(replace(ORG_ON, enabled=False))
+    await coordinators.configure(replace(ORG_ON, recipe=Recipe("codex")))
+    await woken(coordinators, key=ORG)
+    assert parts.launcher.launches[1].provider == "codex"
+
+
+async def test_the_organisation_default_recipe_is_checked_as_the_others_are(parts):
+    coordinators = parts.coordinators()
+
+    saved = await coordinators.configure_settings(
+        CoordinatorSettings(organisation_recipe=Recipe("claude", "opus"))
+    )
+    assert saved.organisation_recipe == Recipe("claude", "opus")
+    with pytest.raises(InvalidRequest):
+        await coordinators.configure_settings(
+            CoordinatorSettings(organisation_recipe=Recipe("claude", "no-such-model"))
+        )
+
+
+async def test_the_organisation_coordinator_stops_after_the_idle_stop_and_resumes_its_conversation():
+    parts = Parts(ORG_ON)
+    coordinators = parts.coordinators()
+    await woken(coordinators, key=ORG)
+    await idle(parts, coordinators)
+    await idle(parts, coordinators)
+
+    parts.clock.now += IDLE_STOP
+    await coordinators.tick()
+    assert parts.launcher.stops == [FIRST]
+    assert (await parts.sessions.get(ORG)).session_id == FIRST
+
+    await woken(coordinators, "From the Master: look at api", key=ORG)
+    assert (parts.launcher.launches[1].resume, parts.launcher.launches[1].on) == (
+        FIRST,
+        (),
+    )
+    assert parts.launcher.briefs[-1] == (FIRST, "From the Master: look at api")
+
+
+# One at a time, and restarts
+
+
+async def test_one_start_at_a_time(parts):
+    coordinators = parts.coordinators()
+
+    await coordinators.wake(WEB, "first")
+    await coordinators.wake(WEB, "second")
+    await coordinators.settled()
+    await coordinators.wake(WEB, "third")
+    await coordinators.settled()
+
+    assert len(parts.launcher.launches) == 1
+
+
+async def test_a_live_coordinator_is_adopted_after_a_restart(parts):
+    coordinators = parts.coordinators()
+    await woken(coordinators)
+    await coordinators.close()
+
+    again = parts.coordinators()
+    await again.adopt()
+
+    assert again.live_sessions() == {FIRST: LIVE}
+    await idle(parts, again)
+    assert briefs(parts) == ["a task is blocked"]  # its queue outlived the restart
+    await woken(again, "second")
+    assert len(parts.launcher.launches) == 1
+
+
+LAUNCHING = CoordinatorSession(
+    WEB, "claude", run_id="r7", launching=True, label="Coordinator · acme/web"
+)
+
+
+async def test_a_start_a_restart_cut_is_asked_again_with_its_run_id_and_gets_its_session(
+    parts,
+):
+    # The first ask went through before the restart: the service started its session.
+    first = await parts.launcher.launch(CoordinatorLaunch("r7", WEB_PLACE, "claude"))
+    parts.launcher.launches.clear()
+    parts.sessions = InMemoryCoordinatorSessions(LAUNCHING)
+    coordinators = parts.coordinators()
+
+    await coordinators.adopt()
+    assert (await coordinators.state(WEB)).starting
+    await coordinators.settled()
+
+    [launch] = parts.launcher.launches
+    assert launch.run_id == "r7"
+    state = await coordinators.state(WEB)
+    assert (state.live, state.starting, state.session_id) == (
+        True,
+        False,
+        first.session_id,
+    )
+    assert len(parts.launcher.states) == 1, "no second session"
+    await coordinators.close()
+
+
+async def test_a_start_a_restart_cut_before_it_was_asked_starts_it_on_its_run_id(parts):
+    parts.sessions = InMemoryCoordinatorSessions(LAUNCHING)
+    coordinators = parts.coordinators()
+
+    await coordinators.adopt()
+    await coordinators.settled()
+
+    [launch] = parts.launcher.launches
+    assert (launch.run_id, launch.resume) == ("r7", None)
+    assert (await coordinators.state(WEB)).live
+    await coordinators.close()
+
+
+async def test_a_resume_a_restart_cut_resumes_the_same_session(parts):
+    parts.sessions = InMemoryCoordinatorSessions(
+        replace(LAUNCHING, session_id="session-1", resume=True)
+    )
+    coordinators = parts.coordinators()
+
+    await coordinators.adopt()
+    await coordinators.settled()
+
+    [launch] = parts.launcher.launches
+    assert (launch.run_id, launch.resume) == ("r7", "session-1")
+    state = await coordinators.state(WEB)
+    assert (state.live, state.session_id) == (True, "session-1")
+    await coordinators.close()
+
+
+async def test_a_start_a_restart_cut_whose_place_is_gone_is_no_longer_starting(parts):
+    parts.sessions = InMemoryCoordinatorSessions(LAUNCHING)
+    coordinators = parts.coordinators()
+    del parts.places.places_by_key[WEB]
+
+    await coordinators.adopt()
+    await coordinators.settled()
+    parts.places.places_by_key[WEB] = WEB_PLACE
+
+    state = await coordinators.state(WEB)
+    assert (state.live, state.starting, state.error) == (False, False, CUT)
+    assert parts.launcher.launches == []
+    await woken(coordinators)
+    assert len(parts.launcher.launches) == 1
+
+
+async def test_the_loop_looks_every_so_often(parts):
+    coordinators = parts.coordinators(every=0.01)
+    await woken(coordinators)
+    await idle(parts, coordinators)
+    await idle(parts, coordinators)
+    parts.clock.now += IDLE_STOP
+
+    await coordinators.start()
+    for _ in range(100):
+        if parts.launcher.stops:
+            break
+        await asyncio.sleep(0.01)
+    await coordinators.close()
+
+    assert len(parts.launcher.stops) == 1
+
+
+async def test_a_start_a_restart_cut_that_was_switched_off_is_stopped_once_started(
+    parts,
+):
+    parts.sessions = InMemoryCoordinatorSessions(LAUNCHING)
+    coordinators = parts.coordinators()
+    await coordinators.adopt()
+    await coordinators.configure(replace(ON, enabled=False))
+
+    await coordinators.settled()
+
+    assert parts.launcher.stops == [FIRST]
+    state = await coordinators.state(WEB)
+    assert (state.live, state.starting) == (False, False)
+    await coordinators.close()
+
+
+async def test_a_fresh_start_stopped_at_a_request_takes_its_brief_before_any_reason(
+    parts,
+):
+    parts.launcher.waiting = True
+    coordinators = parts.coordinators()
+    await woken(coordinators, "first")  # it waits at a request first
+
+    # Answered: idle a moment, before its brief goes in.
+    await idle(parts, coordinators, after=30)
+    assert parts.launcher.briefs == []
+    await reported(parts, coordinators, SessionState.RUNNING)  # its brief
+    assert parts.launcher.briefs == []
+
+    await idle(parts, coordinators)
+    assert parts.launcher.briefs == [(FIRST, "first")]
+
+
+async def test_a_request_answered_whose_brief_never_shows_lets_reasons_in_after_a_while(
+    parts,
+):
+    parts.launcher.waiting = True
+    coordinators = parts.coordinators()
+    await woken(coordinators, "first")
+    await idle(parts, coordinators)
+    assert parts.launcher.briefs == []
+
+    parts.clock.now += 61
+    await coordinators.tick()
+
+    assert parts.launcher.briefs == [(FIRST, "first")]
+
+
+async def test_a_request_never_answered_holds_every_reason(parts):
+    parts.launcher.waiting = True
+    coordinators = parts.coordinators()
+    await woken(coordinators, "first")
+
+    parts.clock.now += IDLE_STOP * 2
+    await coordinators.tick()
+
+    assert parts.launcher.briefs == [] and parts.launcher.stops == []
+    assert (await coordinators.state(WEB)).queued == 1
+
+
+async def test_a_refusal_goes_once_its_cause_is_fixed():
+    parts = Parts(CoordinatorConfig(WEB))
+    coordinators = parts.coordinators()
+    with pytest.raises(StartRefused):
+        await coordinators.wake(WEB, "x")
+
+    assert (await coordinators.configure(ON)).error is None
+
+
+async def test_settings_changed_clear_a_failed_start(parts):
+    coordinators = parts.coordinators()
+    parts.launcher.failure = "no sandbox is free"
+    await woken(coordinators)
+    assert (await coordinators.state(WEB)).error == "no sandbox is free"
+
+    await coordinators.configure_settings(
+        CoordinatorSettings(project_recipe=Recipe("codex"))
+    )
+
+    assert (await coordinators.state(WEB)).error is None
+
+
+async def test_a_coordinator_whose_project_is_gone_can_still_be_switched_off(parts):
+    coordinators = parts.coordinators()
+    await woken(coordinators)
+    del parts.places.places_by_key[WEB]
+
+    with pytest.raises(CoordinatorNotFound):
+        await coordinators.configure(replace(ON, enabled=False))
+
+    assert parts.launcher.stops == [FIRST]
+    assert await parts.reasons.pending(WEB) == []
+
+
+async def test_a_coordinator_whose_project_is_gone_stops_on_the_next_look(parts):
+    coordinators = parts.coordinators()
+    await woken(coordinators)
+    del parts.places.places_by_key[WEB]
+
+    await coordinators.tick()
+
+    assert parts.launcher.stops == [FIRST]
+    assert coordinators.live_sessions() == {}
+
+
+# Escalations through the organisation coordinator
+
+ACME_ON = CoordinatorConfig(ACME, enabled=True)
+
+
+@pytest.mark.parametrize(
+    ("configs", "organisation_on"), [((ON, ORG_ON), True), ((ON,), False)]
+)
+async def test_a_fresh_project_s_or_workspace_s_coordinator_is_told_whether_the_organisation_s_is_on(
+    configs, organisation_on
+):
+    parts = Parts(*configs, ACME_ON)
+    coordinators = parts.coordinators()
+
+    await woken(coordinators)
+    await woken(coordinators, key=ACME)
+
+    assert [
+        (launch.place.key, launch.organisation_on) for launch in parts.launcher.launches
+    ] == [
+        (WEB, organisation_on),
+        (ACME, organisation_on),
+    ]
+
+
+@pytest.mark.parametrize("threads", [True, False])
+async def test_a_coordinator_is_told_whether_coordinator_threads_run(threads):
+    """Only a coordinator whose service runs threads is briefed to open threads and link tasks."""
+    parts = Parts(ON)
+    coordinators = parts.coordinators(threads=threads)
+
+    await woken(coordinators)
+
+    assert [launch.threads for launch in parts.launcher.launches] == [threads]
+
+
+async def test_a_resumed_coordinator_and_the_organisation_s_itself_are_not_told_of_the_organisation_s():
+    parts = Parts(
+        ON, ORG_ON, sessions=[replace(LIVE, live=False, session_id="session-1")]
+    )
+    coordinators = parts.coordinators()
+
+    await woken(coordinators)
+    await woken(coordinators, key=ORG)
+
+    assert [
+        (launch.place.key, launch.resume, launch.organisation_on)
+        for launch in parts.launcher.launches
+    ] == [
+        (WEB, "session-1", False),
+        (ORG, None, False),
+    ]
+
+
+# What goes in first: messages, then tasks closest to Done, then the rest
+
+
+async def queue_one_of_each(coordinators, parts, thread=None):
+    """A proposal, a reason about task 45 in Ready, a message and one about task 44 in Review, queued while it works."""
+    parts.progress.put(44, "review")
+    parts.progress.put(45, "ready")
+    if thread is None:
+        await coordinators.wake(WEB, "A proposal to settle")
+        await coordinators.wake(WEB, "Task 45 waits", task_id=45)
+        await coordinators.wake(WEB, "From the owner: hello", message=True)
+        await coordinators.wake(WEB, "Task 44 waits", task_id=44)
+    else:
+        await coordinators.wake_thread(WEB, thread, "A proposal to settle")
+        await coordinators.wake_thread(WEB, thread, "Task 45 waits", task_id=45)
+        await coordinators.wake_thread(
+            WEB, thread, "From the owner: hello", message=True
+        )
+        await coordinators.wake_thread(WEB, thread, "Task 44 waits", task_id=44)
+    await coordinators.settled()
+
+
+async def test_a_message_goes_in_first_then_tasks_closest_to_done_then_the_rest(parts):
+    coordinators = parts.coordinators()
+    await queue_one_of_each(coordinators, parts)
+
+    for _ in range(4):
+        await idle(parts, coordinators)
+
+    assert briefs(parts) == [
+        "From the owner: hello",
+        "Task 44 waits",
+        "Task 45 waits",
+        "A proposal to settle",
+    ]
+
+
+async def test_a_thread_s_agent_gets_them_in_the_same_order(parts):
+    coordinators = parts.coordinators()
+    at = datetime(2026, 11, 18, 9, 0, tzinfo=UTC)
+    thread = await parts.threads.add(
+        NewThread(WEB, "Fix the CI", "Find why.", Opener("Ada"), (3,), (44, 45), at)
+    )
+    await queue_one_of_each(coordinators, parts, thread.id)
+    [session] = [s for s in await parts.sessions.all() if s.thread_id == thread.id]
+
+    for _ in range(4):
+        await idle(parts, coordinators, session.session_id)
+
+    assert briefs(parts) == [
+        "From the owner: hello",
+        "Task 44 waits",
+        "Task 45 waits",
+        "A proposal to settle",
+    ]
+    assert session.label == "Thread · Fix the CI"
+
+
+async def test_a_task_ranks_by_the_column_it_is_in_when_its_reason_goes_in(parts):
+    coordinators = parts.coordinators()
+    parts.progress.put(44, "review")
+    parts.progress.put(45, "ready")
+    await woken(coordinators, "Task 44 waits", task_id=44)
+    await woken(coordinators, "Task 45 waits", task_id=45)
+    await woken(
+        coordinators, "Task 46 waits", task_id=46
+    )  # gone from the board: with the rest
+
+    parts.progress.put(45, "qa")  # it moved on meanwhile
+    parts.progress.remove(44)  # archived meanwhile
+    for _ in range(3):
+        await idle(parts, coordinators)
+
+    assert briefs(parts) == ["Task 45 waits", "Task 44 waits", "Task 46 waits"]
+
+
+async def test_a_failing_read_lets_them_in_oldest_first(parts, caplog):
+    coordinators = parts.coordinators()
+    parts.progress.put(45, "qa")
+    await woken(coordinators, "Task 44 waits", task_id=44)
+    await woken(coordinators, "Task 45 waits", task_id=45)
+    parts.progress.fails = OSError("disk")
+
+    await idle(parts, coordinators)
+
+    assert briefs(parts) == ["Task 44 waits"]
+    assert "oldest first" in caplog.text
+
+
+async def test_switches_are_heard_as_they_change_and_the_ones_on_are_read_from_the_settings_alone():
+    """A quiet project's stretch starts again at its coordinator's switch."""
+    parts = Parts(ON)
+    coordinators = parts.coordinators()
+    heard = []
+    coordinators.on_switch(lambda key, enabled: heard.append((key, enabled)))
+    coordinators.on_switch(
+        lambda key, enabled: 1 / 0
+    )  # a listener failing keeps none of the others from hearing
+
+    assert await coordinators.switched_on() == {WEB}
+    await coordinators.configure(
+        CoordinatorConfig(WEB, enabled=True, recipe=Recipe("codex"))
+    )  # still on
+    await coordinators.configure(CoordinatorConfig(WEB, enabled=False))
+    await coordinators.configure(CoordinatorConfig(API, enabled=True))
+
+    assert heard == [(WEB, False), (API, True)]
+    assert await coordinators.switched_on() == {API}
+    await coordinators.close()
+
+
+async def test_a_switch_saved_is_heard_even_when_what_follows_it_fails():
+    """The config is saved before the stop, so its listeners hear it whatever the stop does."""
+    parts = Parts(ON)
+    coordinators = parts.coordinators()
+    heard, changes = [], []
+    coordinators.on_switch(lambda key, enabled: heard.append((key, enabled)))
+    coordinators.on_change(lambda: changes.append(1))
+
+    async def fails(*_):
+        raise OSError("disk")
+
+    parts.reasons.clear = fails
+    with pytest.raises(OSError):
+        await coordinators.configure(CoordinatorConfig(WEB, enabled=False))
+
+    assert heard == [(WEB, False)] and changes
+    assert await coordinators.switched_on() == set()
+    await coordinators.close()

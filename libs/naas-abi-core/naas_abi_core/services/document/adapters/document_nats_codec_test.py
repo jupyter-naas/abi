@@ -92,6 +92,27 @@ def test_a_collection_spec_round_trips():
     assert decode_spec(_over_the_wire(encode_spec(spec))) == spec
 
 
+def test_compound_indexes_round_trip_in_their_order():
+    from naas_abi_core.services.document.DocumentPort import IndexSpec
+
+    spec = CollectionSpec(
+        name="cards",
+        partition_key="project",
+        fields=(
+            FieldSpec(name="project", type="string"),
+            FieldSpec(name="stage", type="string"),
+            FieldSpec(name="rank", type="float"),
+        ),
+        indexes=(
+            IndexSpec(equal=("project", "stage"), sort="rank"),
+            IndexSpec(equal=("stage",), sort="rank"),
+        ),
+    )
+
+    assert decode_spec(_over_the_wire(encode_spec(spec))) == spec
+    assert not encode_spec(CollectionSpec(name="c")).indexes
+
+
 def test_predicates_and_order_round_trip():
     where = (
         ("n", "gte", 2**62),
@@ -108,3 +129,33 @@ def test_predicates_and_order_round_trip():
     assert decode_where(decoded.where) == where
     assert decode_order(decoded) == ("n", "desc")
     assert decode_order(pb.FindRequest()) is None
+
+
+def test_partition_keys_and_batch_entries_round_trip():
+    from naas_abi_core.services.document.adapters.document_nats_codec import (
+        decode_event,
+        decode_operation,
+        decode_spec,
+        encode_event,
+        encode_operation,
+        encode_spec,
+    )
+    from naas_abi_core.services.document.DocumentPort import (
+        CollectionSpec,
+        Delete,
+        Event,
+        Put,
+    )
+
+    for spec in (CollectionSpec(name="c"), CollectionSpec(name="c", partition_key="p")):
+        assert decode_spec(encode_spec(spec)) == spec
+    for operation in (
+        Put("c", "1", {"p": "a"}),
+        Put("c", "1", {"p": "a"}, 0),
+        Put("c", "1", {"p": "a"}, 3),
+        Delete("c", "1"),
+        Delete("c", "1", 0),
+    ):
+        assert decode_operation(encode_operation(operation)) == operation
+    event = Event("t", {"n": 1}, "enqueue")
+    assert decode_event(encode_event(event)) == event

@@ -19,6 +19,7 @@ from naas_abi_core.services.source_control.SourceControlPorts import (
     Diff,
     FileContent,
     FileWrite,
+    GitToken,
     ISourceControlAdapter,
     MergeBlockedError,
     MergeResult,
@@ -55,6 +56,7 @@ class InMemoryAdapter(ISourceControlAdapter):
         self._owners: dict[str, str] = {}  # username -> external id
         self._forge_users: dict[str, str] = {}  # external id -> username
         self._repos: dict[str, dict] = {}  # repo_id -> record
+        self._git_tokens: dict[str, dict[str, str]] = {}  # username -> name -> token
         self._counter = 0
 
     def _next_id(self, prefix: str) -> str:
@@ -498,3 +500,21 @@ class InMemoryAdapter(ISourceControlAdapter):
 
     def mint_git_token(self, *, user_id: str, external_id: str | None = None) -> str:
         return self._next_id("git-token")
+
+    def mint_revocable_git_token(
+        self, *, user_id: str, external_id: str | None = None
+    ) -> GitToken:
+        minted = GitToken(
+            name=self._next_id(f"abi-{user_id}"), token=self._next_id("git-token")
+        )
+        self._git_tokens.setdefault(user_id, {})[minted.name] = minted.token
+        return minted
+
+    def revoke_git_token(
+        self, *, user_id: str, name: str, external_id: str | None = None
+    ) -> None:
+        self._git_tokens.get(user_id, {}).pop(name, None)
+
+    def git_token_names(self, user_id: str) -> list[str]:
+        """The names of the user's tokens that are not revoked (for tests)."""
+        return sorted(self._git_tokens.get(user_id, {}))

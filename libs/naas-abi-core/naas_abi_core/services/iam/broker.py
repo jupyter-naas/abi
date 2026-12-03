@@ -245,6 +245,7 @@ KERNEL_SERVICES = (
     "event",
     "keyvalue",
     "model_registry",
+    "notification",
     "object_storage",
     "secret",
     "source_control",
@@ -256,8 +257,17 @@ KERNEL_SERVICES = (
 # changes on, and ``agent_session`` the one agent sessions broadcast their
 # events on (every user's): the bus checks no subscriber, so a module reads
 # graphs through ``triple_store:Subscribe`` and sessions through
-# ``agent_session:ReadEvents``, never by naming the topic.
-RESERVED_TOPIC_ROOTS = ("abi", "evt", "_INBOX", "triple_store", "agent_session")
+# ``agent_session:ReadEvents``, never by naming the topic. ``notification``
+# carries each person's inbox changes (the notification service's live
+# messages, relayed by Nexus to that person alone): no module reads or writes it.
+RESERVED_TOPIC_ROOTS = (
+    "abi",
+    "evt",
+    "_INBOX",
+    "triple_store",
+    "agent_session",
+    "notification",
+)
 TOPIC_PREFIX = "abi:bus:topic/"
 
 # Names shared with naas_abi_sdk (claim_check, jobs, bus); a test keeps them equal.
@@ -810,7 +820,10 @@ def _discovery_subjects(action: str | None, project: str) -> list[str]:
         "GetAgentRun": [f"abi.agent.{project}.*.*.*.v1.*"],
         "CancelAgentRun": [f"abi.agent.{project}.*.*.*.v1.*"],
         "ChatModel": [f"abi.mod.{project}.*.*.model.*.chat"],
-        "OpenApp": [f"abi.mod.{project}.*.*.app.*.http"],
+        "OpenApp": [
+            f"abi.mod.{project}.*.*.app.*.http",
+            f"abi.mod.{project}.*.*.app.*.ws",
+        ],
     }
     if action is None:
         for extra in reach.values():

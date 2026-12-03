@@ -16,6 +16,7 @@ from naas_abi_core.services.event.EventService import EventService
 from naas_abi_core.services.model_registry.ModelRegistryService import (
     ModelRegistryService,
 )
+from naas_abi_core.services.notification.NotificationService import NotificationService
 from naas_abi_core.services.object_storage.ObjectStorageService import (
     ObjectStorageService,
 )
@@ -210,6 +211,9 @@ FeatureKey = Literal[
     # Workspace tasks (weekly iterations, board view). Owners and admins by default.
     "tasks",
     "orchestrations",
+    # The inbox, the bell and web push. Opt-in, read at the platform only: not in
+    # _ALL_FEATURES.
+    "notifications",
     # Agent sessions (/api/agent-sessions). Opt-in: not in _ALL_FEATURES.
     "agent_session",
 ]
@@ -649,6 +653,8 @@ class ABIModule(BaseModule):
             ActivityLogService,
             EventService,
             ModelRegistryService,
+            # Nexus's inbox, bell and web push (services/notifications).
+            NotificationService,
         ],
     )
 

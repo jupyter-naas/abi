@@ -66,6 +66,20 @@ CATALOG = ActionCatalog(
         _action("Start", "write", ("environment",), "start"),
         _action("Stop", "write", ("environment",), "stop"),
         _action("Delete", "write", ("environment",), "delete"),
+        # In process only (no subject): a process stream into a sandbox, and a
+        # secret given to one sandbox as a credential.
+        _action(
+            "Exec",
+            "write",
+            ("environment",),
+            description="Run a process in a sandbox and stream its input and output.",
+        ),
+        _action(
+            "GrantSecret",
+            "write",
+            ("environment",),
+            description="Give a secret to one sandbox as a credential, unread.",
+        ),
         _action("EnsureUser", "admin", ("coder_user",), "ensure_user"),
     ),
 )

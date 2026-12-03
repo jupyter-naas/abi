@@ -24,8 +24,10 @@ from naas_abi.apps.nexus.apps.api.app.services.iam.names import (
 )
 from naas_abi.apps.nexus.apps.api.app.services.iam.testing import NexusIam
 from naas_abi.apps.nexus.apps.api.app.services.iam.workspace_offer import (
+    WHOLE_MODULE,
     Offer,
     OrgFiles,
+    ceiling_of,
     in_offer_form,
     instances_only,
     item_pattern,
@@ -611,3 +613,42 @@ def test_a_new_workspace_is_given_every_platform_map_its_organization_never_is(w
         org_access = world.iam.get_policy(records[org_container("acme")].access_policy_id)
     assert offer_of(w_access.document) == seeded
     assert offer_of(org_access.document) == Offer.of(features=["chat"])
+
+
+def test_the_ceiling_is_what_every_offer_above_names():
+    org = Offer.of(
+        agents=[("acme", "Helper")],
+        jobs=[("bob", "nightly")],
+        modules=["shared"],
+    )
+    platform = Offer.of(modules=["acme", "bob", "shared"])
+    found = ceiling_of([offer_document(org), offer_document(platform)])
+    assert found is not None
+    # An item the organization names (and the platform offers whole) is under the ceiling.
+    assert found.offers("agents", "acme", "Helper")
+    assert found.offers("jobs", "bob", "nightly")
+    # The organization names it, the platform offers it whole: whole stays whole.
+    assert ("shared", WHOLE_MODULE) in found.items("workflows")
+    # Not named by the organization: above the ceiling, whatever the platform offers.
+    assert not found.offers("agents", "acme", "Other")
+    assert not found.offers("jobs", "bob", "weekly")
+
+
+def test_an_item_one_offer_above_leaves_out_is_above_the_ceiling():
+    org = Offer.of(modules=["acme"])
+    platform = Offer.of(agents=[("acme", "Helper")])
+    found = ceiling_of([offer_document(org), offer_document(platform)])
+    assert found is not None
+    assert found.offers("agents", "acme", "Helper")
+    assert not found.offers("agents", "acme", "Other")
+    assert not any(found.items("apps"))
+
+
+def test_nothing_above_or_an_older_ceiling_bounds_nothing():
+    assert ceiling_of([]) is None
+    older = {"statements": [{"effect": "Allow", "actions": ["*"], "resources": ["*"]}]}
+    assert ceiling_of([older]) is None
+    # An older ceiling beside one in sections: the one in sections bounds.
+    org = Offer.of(agents=[("acme", "Helper")])
+    found = ceiling_of([offer_document(org), older])
+    assert found is not None and found.offers("agents", "acme", "Helper")

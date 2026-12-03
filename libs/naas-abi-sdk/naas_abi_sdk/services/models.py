@@ -233,6 +233,14 @@ class DatasetSnapshotInfo:
 
 
 @dataclass
+class DatasetStats:
+    name: str = ""
+    namespace: str = "default"
+    updated_at: datetime | None = None
+    size_bytes: int = 0
+
+
+@dataclass
 class QueryResult:
     columns: list[str] = field(default_factory=list)
     rows: list[dict[str, Any]] = field(default_factory=list)
@@ -305,6 +313,52 @@ class StoredEvent:
 
 
 @dataclass
+class AgentInfo:
+    name: str = ""
+    version: str = ""
+    protocol_version: int = 0
+    load_session: bool = False
+
+
+@dataclass
+class RequestRef:
+    request_id: str = ""
+    kind: str = ""
+
+
+@dataclass
+class AgentSession:
+    id: str = ""
+    owner: str = ""
+    workspace_id: str = ""
+    profile_id: str = ""
+    state: str = ""
+    created_at: datetime | None = None
+    updated_at: datetime | None = None
+    last_activity_at: datetime | None = None
+    container: str | None = None
+    title: str = ""
+    acp_session_id: str | None = None
+    agent: AgentInfo | None = None
+    mode: str | None = None
+    current_turn_id: str | None = None
+    open_requests: list[RequestRef] = field(default_factory=list)
+    last_seq: int = 0
+    runner: str | None = None
+    version: int = 0
+
+
+@dataclass
+class AgentSessionEvent:
+    session_id: str = ""
+    seq: int = 0
+    at: datetime | None = None
+    kind: str = ""
+    data: dict[str, Any] = field(default_factory=dict)
+    turn_id: str | None = None
+
+
+@dataclass
 class FileWrite:
     path: str
     content: str | bytes
@@ -319,10 +373,49 @@ class FieldSpec:
 
 
 @dataclass
+class IndexSpec:
+    # A compound index: 1 to 6 equality fields, then one sort field. It serves
+    # a find with an eq on each equality field, ordered by the sort field.
+    equal: tuple[str, ...]
+    sort: str
+
+
+@dataclass
 class CollectionSpec:
     name: str
     fields: tuple[FieldSpec, ...] = ()
     unique_together: tuple[tuple[str, ...], ...] = ()
+    # The data field holding each document's partition: set when the
+    # collection is created, never changed. Unique constraints apply per partition.
+    partition_key: str | None = None
+    # Compound indexes: declarations add up, none is removed.
+    indexes: tuple[IndexSpec, ...] = ()
+
+
+@dataclass(frozen=True)
+class Put:
+    # A batch put: if_version None (upsert), 0 (create only) or a version.
+    collection: str
+    id: str
+    data: dict[str, Any]
+    if_version: int | None = None
+
+
+@dataclass(frozen=True)
+class Delete:
+    # A batch delete; without a version, a missing document is no error.
+    collection: str
+    id: str
+    if_version: int | None = None
+
+
+@dataclass(frozen=True)
+class Event:
+    # A change event, written to the outbox with the batch. Its payload
+    # reaches every subscriber of the namespace: ids and small facts only.
+    type: str
+    payload: dict[str, Any] = field(default_factory=dict)
+    delivery: str = "publish"
 
 
 @dataclass
@@ -338,6 +431,12 @@ class Document:
 class Page:
     items: list[Document]
     cursor: str | None
+
+
+@dataclass
+class AgentSessionPage:
+    items: list[AgentSession]
+    cursor: str | None = None
 
 
 DTO_TYPES = {
@@ -365,6 +464,7 @@ DTO_TYPES = {
     "abi.dataset.v1.DatasetSpec": DatasetSpec,
     "abi.dataset.v1.DatasetInfo": DatasetInfo,
     "abi.dataset.v1.DatasetSnapshotInfo": DatasetSnapshotInfo,
+    "abi.dataset.v1.DatasetStats": DatasetStats,
     "abi.dataset.v1.QueryResult": QueryResult,
     "abi.email.v1.EmailAttachment": EmailAttachment,
     "abi.email.v1.SentEmailSummary": SentEmailSummary,
@@ -374,4 +474,8 @@ DTO_TYPES = {
     "abi.vector_store.v1.VectorPage": VectorPage,
     "abi.vector_store.v1.CollectionInfo": CollectionInfo,
     "abi.event.v1.StoredEvent": StoredEvent,
+    "abi.agent_session.v1.AgentInfo": AgentInfo,
+    "abi.agent_session.v1.RequestRef": RequestRef,
+    "abi.agent_session.v1.AgentSession": AgentSession,
+    "abi.agent_session.v1.AgentSessionEvent": AgentSessionEvent,
 }

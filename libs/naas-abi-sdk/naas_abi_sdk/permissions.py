@@ -26,6 +26,9 @@ that needs more names it in a manifest of its own, where the admin sees it.
   asked for by name;
 * ``source_control``: every action but ``AddCollaborator``, an admin action
   that grants a forge user access to any repository (name it to ask for it);
+* ``agent_session``: every action on the platform, never ``ListAllSessions``
+  (every user's sessions). A session starts in a workspace, a container: a
+  module that starts sessions names that container's sessions in its manifest;
 * any other service it declares (``event`` among them): every action of that
   service on what the platform holds, never on what a container holds;
 * the modules it depends on: their agents, models and apps, and the runs it
@@ -140,12 +143,18 @@ _ALSO = {
 
 # What a default grant of a service is limited to, where "every action" is
 # too much to approve unread.
-_ACTIONS = {"email": ("email:Send",)}
+_ACTIONS = {
+    "email": ("email:Send",),
+    # A module produces notifications; a user's own inbox is the user's.
+    "notification": ("notification:Notify", "notification:Close"),
+}
 # Actions a default grant of ``<service>:*`` never includes: a Deny.
 _NEVER = {
     "source_control": ("source_control:AddCollaborator",),
     # SQL the query check cannot vouch for reads the engine host's files.
     "dataset": ("dataset:QueryUnchecked",),
+    # Every user's sessions: a platform admin's list.
+    "agent_session": ("agent_session:ListAllSessions",),
 }
 
 

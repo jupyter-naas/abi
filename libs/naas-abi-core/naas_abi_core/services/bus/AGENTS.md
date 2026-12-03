@@ -86,6 +86,14 @@ uv run pytest libs/naas-abi-core/naas_abi_core/services/bus/adapters/secondary/P
 uv run pytest libs/naas-abi-core/naas_abi_core/services/bus/adapters/secondary/RabbitMQAdapter_test.py
 ```
 
+## Document change events
+
+The document service's outbox relay publishes the change events of document
+batches on `abi.document.outbox.<namespace>` and enqueues them on
+`abi.document.outbox_queue.<namespace>`, routing key `<partition>`; compute both
+with `outbox_topic` / `outbox_route` in `services/document/DocumentPort.py`
+(see "Partitions, batches and change events" in `../document/AGENTS.md`).
+
 ## Caller identity
 
 The bus has no IAM catalog: it carries messages, and what a consumer does with

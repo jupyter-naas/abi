@@ -32,8 +32,10 @@ from typing import Any
 
 import anyio
 from fastapi import HTTPException
-from naas_abi_core.services.agent_session.AgentSessionPorts import SessionEvent
-from naas_abi_core.services.agent_session.AgentSessionService import EventStream
+from naas_abi_core.services.agent_session.AgentSessionPorts import (
+    SessionEvent,
+    SessionEventStream,
+)
 
 # A comment line after this many seconds with no event.
 KEEP_ALIVE_SECONDS = 15.0
@@ -111,7 +113,7 @@ class SseBody:
     started (the client went away before the first byte) calls it when it is
     collected."""
 
-    def __init__(self, stream: EventStream) -> None:
+    def __init__(self, stream: SessionEventStream) -> None:
         self._stream = stream
         self._lock = threading.Lock()
         self._released = False

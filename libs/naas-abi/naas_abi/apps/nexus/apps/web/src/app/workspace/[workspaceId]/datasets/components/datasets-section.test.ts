@@ -52,7 +52,10 @@ describe('Datasets in the sidebar', () => {
       datasets: TABLES,
       loading: false,
       error: null,
+      workspaceId: 'ws-1',
       collapsedNamespaces: [],
+      namespaceFilter: [],
+      searchQuery: '',
       toggleNamespace: vi.fn(),
       fetchDatasets: vi.fn(async () => undefined),
     } as never);
@@ -65,7 +68,7 @@ describe('Datasets in the sidebar', () => {
   it('opens on Dashboard, with Ontology\'s filters, every namespace open, and a search that keeps what it finds', async () => {
     mounted = await mount(DatasetsNamespaceGroups, {});
     const dashboard = mounted.host.querySelector('button.shell-sidebar-home')!;
-    expect(dashboard.textContent).toBe('Dashboard');
+    expect(dashboard.textContent).toBe('All datasets');
     expect(dashboard.getAttribute('aria-current')).toBe('page');
     expect(mounted.host.querySelector('.search-picker-trigger')?.textContent).toContain('All namespaces');
     const rows = () => [...mounted!.host.querySelectorAll('.datasets-section-row')].map((r) => r.querySelector('.datasets-section-row__label')?.textContent);
@@ -75,19 +78,18 @@ describe('Datasets in the sidebar', () => {
     expect(search.placeholder).toBe('Search tables…');
     await mounted.type(search, 'customer');
     expect(rows()).toEqual(['invoices', 'orders']);
+    // The search is the store's: the dashboard and its KPIs read the same one.
+    expect(useDatasetsStore.getState().searchQuery).toBe('customer');
     await mounted.type(search, 'nothing-like-it');
     expect(mounted.host.textContent).toContain('No table matches');
     await act(async () => undefined);
   });
 
-  it('lists the tables A–Z, and a namespace\'s name opens its gallery', async () => {
+  it('lists the tables under their namespace, with no A–Z switch, and a namespace\'s name opens its gallery', async () => {
     mounted = await mount(DatasetsNamespaceGroups, {});
-    const az = [...mounted.host.querySelectorAll('[aria-label="Sidebar view"] button')].find((b) => b.textContent === 'A–Z')!;
-    await mounted.click(az);
+    expect(mounted.host.querySelector('[aria-label="Sidebar view"]')).toBeNull();
     const rows = [...mounted.host.querySelectorAll('.datasets-section-row__label')].map((r) => r.textContent);
-    expect(rows).toEqual(['budgets', 'employees', 'invoices', 'orders']);
-    const namespaces = [...mounted.host.querySelectorAll('[aria-label="Sidebar view"] button')].find((b) => b.textContent === 'Namespaces')!;
-    await mounted.click(namespaces);
+    expect(rows).toEqual(['invoices', 'budgets', 'employees', 'orders']);
     await mounted.click(mounted.host.querySelector('[data-namespace-gallery="hr"]'));
     expect(nav.push).toHaveBeenCalledWith('/workspace/ws-1/datasets/hr');
   });

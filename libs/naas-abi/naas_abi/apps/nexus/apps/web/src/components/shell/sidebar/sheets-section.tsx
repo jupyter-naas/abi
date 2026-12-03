@@ -4,7 +4,7 @@ import { LayoutGrid } from 'lucide-react';
 import { SHEETS_KIND } from '@/components/office/office-kinds';
 import { SheetsFilmstrip } from '@/components/sheets/sheets-filmstrip';
 import { clampTabIndex, parseWorkbookTabs } from '@/components/sheets/sheets-outline';
-import { openSheetsAgentPane, sheetsApiErrorMessage, startNewWorkbook } from '@/lib/create-sheets-project';
+import { openSheetsAgentPane } from '@/lib/create-sheets-project';
 import { patchSheetsProject } from '@/lib/sheets-project-actions';
 import { SHEETS_DECK_UPDATED_EVENT, useSheetsStore, type SheetsSidebarView } from '@/stores/sheets';
 import { OfficeSection, type OfficeSectionConfig } from './office-section';
@@ -24,11 +24,6 @@ export const SHEETS_SECTION: OfficeSectionConfig<SheetsSidebarView> = {
       loading: 'Loading sheets…',
       empty: 'Open a workbook to see sheet tabs.',
     },
-  },
-  newItem: { label: 'New workbook', title: 'New workbook' },
-  create: {
-    start: startNewWorkbook,
-    errorMessage: (message) => sheetsApiErrorMessage(message, 'Could not create the workbook.'),
   },
   patch: patchSheetsProject,
   openAgentPane: openSheetsAgentPane,

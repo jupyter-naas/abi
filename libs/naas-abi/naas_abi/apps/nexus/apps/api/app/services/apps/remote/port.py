@@ -28,6 +28,11 @@ INTERNAL_MODULES = frozenset({"idp"})
 # Responses streaming at once from one module, per API worker (downloads,
 # server-sent events): one module's streams cannot take a worker for all.
 MAX_STREAMS_PER_MODULE = 256
+# WebSockets open at once to one module, per API worker.
+MAX_SOCKETS_PER_MODULE = 256
+# The largest WebSocket message Nexus relays, both ways: a larger one closes
+# the socket with 1009 (naas_abi_sdk.app_frames.MAX_MESSAGE_BYTES).
+MAX_SOCKET_MESSAGE_BYTES = 1024 * 1024
 
 
 class RemoteAppUnavailable(Exception):
@@ -109,6 +114,68 @@ class AppResponse:
     body_stream: AsyncIterator[bytes] | None = None
 
 
+@dataclass(frozen=True)
+class SocketRequest:
+    """A browser's WebSocket handshake to a remote app."""
+
+    path: str  # below the app's root, starting with "/"
+    query: str = ""
+    headers: tuple[tuple[str, str], ...] = ()
+    # Sec-WebSocket-Protocol: what the browser asks for, in its order.
+    subprotocols: tuple[str, ...] = ()
+    user_id: str = ""
+    workspace_id: str = ""
+    container: str = ""
+    root_path: str = ""
+
+
+@dataclass(frozen=True)
+class SocketMessage:
+    """One whole WebSocket message, or the end of one direction (``closed``,
+    with its close code and reason)."""
+
+    data: bytes = b""
+    text: bool = False  # UTF-8 text; else binary
+    closed: bool = False
+    code: int = 0
+    reason: str = ""
+
+
+class RemoteSocketRefused(Exception):
+    """The app closed the socket before it accepted it."""
+
+    def __init__(self, code: int, reason: str) -> None:
+        super().__init__(reason)
+        self.code, self.reason = code, reason
+
+
+class RemoteSocketClosed(Exception):
+    """The module's side of the socket is gone: nothing more can be sent."""
+
+
+class RemoteSocket(Protocol):
+    """An open WebSocket to a module's app."""
+
+    # The subprotocol the app chose ("" for none), and the handshake's headers.
+    subprotocol: str
+    headers: tuple[tuple[str, str], ...]
+
+    async def receive(self) -> SocketMessage:
+        """The app's next message. The last one is ``closed``: the app's close,
+        or an abnormal end (code 1006) when the module is gone."""
+        ...
+
+    async def send(self, message: SocketMessage) -> None:
+        """Send one of the browser's messages. Waits while the module's queue
+        is full; RemoteSocketClosed once the module is gone."""
+        ...
+
+    async def close(self, code: int, reason: str = "") -> None:
+        """End the socket: the module gets the close, and nothing more is
+        read from it. Also releases a socket the module ended."""
+        ...
+
+
 class RemoteAppDirectory(Protocol):
     async def list_apps(self) -> list[RemoteApp]:
         """Apps of READY module instances, one entry per module and app."""
@@ -131,4 +198,18 @@ class RemoteAppDirectory(Protocol):
 
     async def upload_limit(self, module_id: str, app: str) -> int:
         """The largest request body to forward to the app."""
+        ...
+
+    async def open_socket(
+        self,
+        module_id: str,
+        app: str,
+        request: SocketRequest,
+        *,
+        service_account: str | None = None,
+    ) -> RemoteSocket:
+        """A WebSocket the app accepted, on a READY instance (another one when
+        the first refuses before it accepts). RemoteSocketRefused when the app
+        refuses it; RemoteAppUnavailable when no instance can take it (a
+        module whose SDK has no WebSocket support included)."""
         ...

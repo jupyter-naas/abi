@@ -286,6 +286,37 @@ class NexusSignInContract(NexusHarness):
         client.cookies.set(settings.oidc_session_cookie, cookie or "", domain="testserver")
         assert (await client.get("/api/auth/me")).status_code == 401
 
+    @pytest.mark.asyncio
+    async def test_logout_releases_the_named_push_device(self, nexus, harness, monkeypatch):
+        """The browser names its push endpoint in the logout body: the server forgets
+        that device of the person signing out, in the same request."""
+        from naas_abi.apps.nexus.apps.api.app.services.notifications import (
+            runtime as notifications_runtime,
+        )
+
+        released: list[tuple[str, object]] = []
+
+        async def release(request, user_id, endpoint):
+            released.append((user_id, endpoint))
+            # Before the session ends: it still answers.
+            assert (await client.get("/api/auth/me")).status_code == 200
+            return True
+
+        monkeypatch.setattr(notifications_runtime, "release_device_at_sign_out", release)
+        client, _, _ = nexus
+        user = harness.create_user(f"gus-{os.urandom(3).hex()}@example.com")
+        await self._sign_in(client, harness, user)
+        me = (await client.get("/api/auth/me")).json()["id"]
+        csrf = (await client.get("/api/auth/oidc/session")).json()["csrf_token"]
+        out = await client.post(
+            "/api/auth/oidc/logout",
+            headers={"X-CSRF-Token": csrf},
+            json={"push_endpoint": "https://fcm.googleapis.com/fcm/send/abc"},
+        )
+        assert out.status_code == 200
+        assert released == [(me, "https://fcm.googleapis.com/fcm/send/abc")]
+        assert (await client.get("/api/auth/me")).status_code == 401
+
     # -- the cookie never authenticates a page or a frame ----------------------------
 
     NAVIGATIONS = (
