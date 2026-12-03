@@ -33,9 +33,9 @@ VECTORS_CODE_MAP = f"""API (mounted at /api/vectors, every route takes ?workspac
 - {_API}/services/iam/given_vectors.py: the offer's closed collections (vectors_closed).
 - {_CORE}/VectorStoreService.py and {_CORE}/IVectorStorePort.py: the engine's vector store (search_similar, search_text, list_documents, placements) and its IAM.
 Web:
-- {_PAGE}/vectors.tsx and {_PAGE}/[collection]/vector-collection.tsx: the workspace pages.
+- {_PAGE}/page.tsx, {_PAGE}/vectors.tsx and {_PAGE}/vector-collection.tsx: the workspace pages (/vectors, and a collection at /vectors?collection=<name>&tab=search|table|info); {_PAGE}/lib/vectors-route.ts: those URLs.
 - {_SHARED}/vectors-dashboard.tsx, collections-database.tsx, new-collection-dialog.tsx: the collections page (Gallery, Table, List) and New collection.
-- {_SHARED}/vector-collection-page.tsx, vectors-table.tsx, vector-search.tsx, vectors-api.ts: a collection's tabs (Vectors, Search, Info) and the API client.
+- {_SHARED}/vector-collection-page.tsx, vectors-table.tsx, vector-search.tsx, vectors-api.ts: a collection's tabs (Search, Table, Info) and the API client.
 - {_WEB}/app/settings/system/data/services/vectors-dashboard.tsx: Platform Settings > Data > Vector store (the same components, scope platform).
 Decision records: docs/adr/20261202_vector_collections_in_workspaces.md, docs/adr/20261202_vector_collection_embedding_model.md.
 Agent: naas_abi/agents/VectorsAgent.py and naas_abi/tools/vectors_tools.py."""

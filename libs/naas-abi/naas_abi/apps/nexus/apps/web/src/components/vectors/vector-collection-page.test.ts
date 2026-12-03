@@ -93,7 +93,9 @@ async function render(over: Partial<VectorCollectionPageProps> = {}) {
   return mounted;
 }
 
-const tabs = (m: Mounted) => [...m.host.querySelectorAll('[role="tab"]')].map((t) => t.textContent);
+/** The page's tabs (not the Search tab's own modes). */
+const tabs = (m: Mounted) =>
+  [...m.host.querySelectorAll('[role="tab"]')].filter((t) => !t.closest('[aria-label="Search mode"]')).map((t) => t.textContent);
 const tab = (m: Mounted, label: string) =>
   [...m.host.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find((t) => t.textContent?.startsWith(label))!;
 const kpis = (m: Mounted) =>
@@ -112,11 +114,13 @@ describe('VectorCollectionPage', () => {
     expect(collectionTab('table')).toBe('table');
     // The Table tab's old name still opens it.
     expect(collectionTab('vectors')).toBe('table');
-    expect(collectionTab('nope')).toBe('info');
-    expect(collectionTab(null)).toBe('info');
+    expect(collectionTab('info')).toBe('info');
+    // Search is the default.
+    expect(collectionTab('nope')).toBe('search');
+    expect(collectionTab(null)).toBe('search');
   });
 
-  it('opens on Info, then Search and Table, under its KPIs', async () => {
+  it('opens on Search, then Table and Info last, under its KPIs', async () => {
     const m = await render();
     expect(kpis(m)).toEqual([
       expect.stringContaining('Vectors3'),
@@ -125,14 +129,14 @@ describe('VectorCollectionPage', () => {
       // title, page, source: the metadata keys of the first page.
       expect.stringContaining('Metadata fields3'),
     ]);
-    expect(tabs(m)).toEqual(['Info', 'Search', 'Table3']);
-    expect(tab(m, 'Info').getAttribute('aria-selected')).toBe('true');
+    expect(tabs(m)).toEqual(['Search', 'Table3', 'Info']);
+    expect(tab(m, 'Search').getAttribute('aria-selected')).toBe('true');
+    expect(m.host.querySelector('[data-search-mode]')).not.toBeNull();
+    await m.click(tab(m, 'Info'));
     const info = m.host.querySelector('[data-info]')!;
     expect(info.textContent).toContain('This workspace');
     expect(info.querySelector('[data-embedding-model]')?.textContent).toContain('None');
     expect(info.querySelector('[data-model-source]')?.getAttribute('data-model-source')).toBe('none');
-    await m.click(tab(m, 'Search'));
-    expect(m.host.querySelector('[data-search-mode]')).not.toBeNull();
   });
 
   it('lists one column per metadata key of the vectors loaded, with no search box', async () => {
@@ -149,7 +153,7 @@ describe('VectorCollectionPage', () => {
       ['setting', 'Set in Nexus'],
       ['vectors', 'Recorded by its vectors'],
     ] as const) {
-      const m = await render({ api: fakeApi({}, { ...NOTES, embedding_model: 'acme-embed', model_source: source }) });
+      const m = await render({ api: fakeApi({}, { ...NOTES, embedding_model: 'acme-embed', model_source: source }), tab: 'info' });
       expect(m.host.querySelector('[data-embedding-model]')?.textContent).toContain('acme-embed');
       expect(m.host.querySelector('[data-model-source]')?.textContent).toBe(words);
       await m.unmount();
@@ -160,7 +164,7 @@ describe('VectorCollectionPage', () => {
   it('sets the model on Info, offering the models of its dimension only', async () => {
     const api = fakeApi();
     const onModelChanged = vi.fn();
-    const m = await render({ api, canWrite: true, onModelChanged });
+    const m = await render({ api, canWrite: true, onModelChanged, tab: 'info' });
     await m.flush();
     const select = m.host.querySelector('[data-field="embedding-model"]') as HTMLSelectElement;
     const options = [...select.options].map((o) => o.value);
@@ -179,7 +183,7 @@ describe('VectorCollectionPage', () => {
     expect(member.host.querySelector('[data-model-form]')).toBeNull();
     await member.unmount();
     mounted = null;
-    const other = await render({ api: fakeApi({}, { ...NOTES, workspace_id: null }), canWrite: true });
+    const other = await render({ api: fakeApi({}, { ...NOTES, workspace_id: null }), canWrite: true, tab: 'info' });
     expect(other.host.querySelector('[data-model-form]')).toBeNull();
   });
 
@@ -375,6 +379,7 @@ describe('the same page in both scopes', () => {
     const seen: Record<string, unknown> = {};
     for (const scope of ['workspace', 'platform'] as const) {
       const { m, fetcher } = await renderIn(scope);
+      await m.click(tab(m, 'Info'));
       expect(m.host.querySelector('.vector-collection')?.getAttribute('data-scope')).toBe(scope);
       expect(m.host.querySelector('[data-info]')?.textContent).toContain(scope === 'workspace' ? 'This workspace' : 'Acme');
       expect(!!m.host.querySelector('[data-action="drop-collection"]')).toBe(scope === 'platform');

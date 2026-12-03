@@ -138,6 +138,9 @@ describe('Platform Settings › Data › Vector store', () => {
     await m.click([...m.host.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find((t) => t.textContent?.startsWith('Table'))!);
     expect(nav.replace).toHaveBeenCalledWith('/settings/data/vector-store?collection=chat_one&tab=table', { scroll: false });
     await m.click([...m.host.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find((t) => t.textContent?.startsWith('Info'))!);
+    expect(nav.replace).toHaveBeenLastCalledWith('/settings/data/vector-store?collection=chat_one&tab=info', { scroll: false });
+    // Search, the default tab, leaves no tab in the URL.
+    await m.click([...m.host.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find((t) => t.textContent?.startsWith('Search'))!);
     expect(nav.replace).toHaveBeenLastCalledWith('/settings/data/vector-store?collection=chat_one', { scroll: false });
     await m.unmount();
     nav.query = 'collection=chat_one&tab=table';

@@ -42,15 +42,15 @@
 }
 
 /* The figures, left-aligned: cards of a fixed width from the start, not stretched across. */
+/* The KPIs share the page's width (the Datasets table page's `dataset-table-stats`). */
 .vector-collection-stats {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: flex-start;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
   gap: var(--space-3);
 }
 
 .vector-collection-stats > * {
-  flex: 0 0 180px;
+  min-width: 0;
   text-align: left;
 }
 

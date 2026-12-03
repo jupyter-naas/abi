@@ -128,8 +128,11 @@ export function resourceFromPath(pathname: string | null | undefined): FeatureRe
   if (feature === 'datasets' && seg[1] && seg[2]) {
     return { feature, kind: 'dataset', id: `${decode(seg[1])}/${decode(seg[2])}` };
   }
-  if (feature === 'vectors' && seg[1]) {
-    return { feature, kind: 'vector_collection', id: decode(seg[1]) };
+  if (feature === 'vectors') {
+    // `/vectors?collection={name}`; a first-version path, `/vectors/{name}`, until it redirects.
+    const named = new URLSearchParams(routeQuery(path)).get('collection')?.trim();
+    const id = named || (seg[1] ? decode(seg[1]) : '');
+    if (id) return { feature, kind: 'vector_collection', id };
   }
   if (feature === 'maps') {
     const layers = parseMapsLayerIds(routeQuery(path));

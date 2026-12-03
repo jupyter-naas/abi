@@ -2,12 +2,12 @@
 
 /**
  * One vector collection, one component for both pages (the Datasets table page pattern): the
- * workspace feature (`/workspace/{id}/vectors/{collection}`) and Platform Settings › Data ›
+ * workspace feature (`/workspace/{id}/vectors?collection={name}`) and Platform Settings › Data ›
  * Vector store (#1723). The page gives the API (its scope), who may write, and where the back
  * arrow leads.
  *
  * A back arrow and the title, the KPIs (Vectors · Dimension · Distance · Metadata fields: the
- * keys of the first page), then the tabs Info (the default) · Search · Table. The tab is the
+ * keys of the first page), then the tabs Search (the default) · Table · Info. The tab is the
  * page's to keep (`tab`, `onTabChange`: the URL's `?tab=`), else the component's. Info sets the
  * collection's embedding model (owners and admins of its workspace, the platform admin).
  */
@@ -41,10 +41,10 @@ import {
 import type { EmbeddingModelOption, VectorCollection, VectorDocument } from './vectors-types';
 import './vectors.css';
 
-export const COLLECTION_TABS = ['info', 'search', 'table'] as const;
+export const COLLECTION_TABS = ['search', 'table', 'info'] as const;
 export type CollectionTab = (typeof COLLECTION_TABS)[number];
 /** The tab a collection opens on (no `?tab=`). */
-export const DEFAULT_COLLECTION_TAB: CollectionTab = 'info';
+export const DEFAULT_COLLECTION_TAB: CollectionTab = 'search';
 
 /** `?tab=` as a tab of the page: Info unless it names another (`vectors`, the Table's old name). */
 export function collectionTab(value: string | null | undefined): CollectionTab {
@@ -365,7 +365,6 @@ export function VectorCollectionPage({
 
   const fields = pages.firstFields;
   const items: TabItem<CollectionTab>[] = [
-    { id: 'info', label: 'Info', icon: <Info size={14} aria-hidden="true" /> },
     { id: 'search', label: 'Search', icon: <Search size={14} aria-hidden="true" /> },
     {
       id: 'table',
@@ -373,6 +372,7 @@ export function VectorCollectionPage({
       icon: <Rows3 size={14} aria-hidden="true" />,
       count: collection ? formatCount(collection.vectors) : undefined,
     },
+    { id: 'info', label: 'Info', icon: <Info size={14} aria-hidden="true" /> },
   ];
 
   let panel: ReactNode;

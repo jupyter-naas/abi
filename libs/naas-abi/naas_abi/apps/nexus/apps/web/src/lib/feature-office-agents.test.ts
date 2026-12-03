@@ -83,6 +83,11 @@ describe('resourceFromPath', () => {
       kind: 'repo',
       id: 'abi/monorepo',
     });
+    expect(resourceFromPath('/workspace/ws-1/vectors?collection=chat+notes&tab=search')).toEqual({
+      feature: 'vectors',
+      kind: 'vector_collection',
+      id: 'chat notes',
+    });
     expect(resourceFromPath('/workspace/ws-1/vectors/chat%20notes?tab=search')).toEqual({
       feature: 'vectors',
       kind: 'vector_collection',

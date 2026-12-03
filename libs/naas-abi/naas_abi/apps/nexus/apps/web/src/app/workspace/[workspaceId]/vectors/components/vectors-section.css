@@ -1,10 +1,8 @@
 /* The Vectors column of the sidebar. Org radius; no rounded-full pills. */
 
-/* "All models" and "All dimensions", under All collections. */
+/* "All models" and "All dimensions", under All collections: the sidebar's pickers (Datasets,
+   Ontology), stacked by `search-picker-stack`. */
 .vectors-section-filters {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
   padding: var(--space-2) var(--space-2) 0;
 }
 

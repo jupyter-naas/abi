@@ -8,10 +8,10 @@
  */
 import React, { useEffect, useMemo } from 'react';
 import { Boxes, LayoutGrid, Search } from 'lucide-react';
-import { usePathname, useRouter } from 'next/navigation';
+import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { cn } from '@/lib/utils';
 import { useIsMobile } from '@/hooks/use-is-mobile';
-import { MenuSelect } from '@/components/database-view/primitives';
+import { SearchPicker } from '@/components/shell/sidebar/search-picker';
 import {
   filterCollections,
   formatCount,
@@ -31,8 +31,9 @@ import './vectors-section.css';
 export function VectorsCollectionList({ dense }: { dense?: boolean }) {
   const router = useRouter();
   const pathname = usePathname();
+  const searchParams = useSearchParams();
   const workspaceId = useWorkspaceStore((s) => s.currentWorkspaceId);
-  const { collection: active } = parseVectorsRoute(pathname);
+  const { collection: active } = parseVectorsRoute(pathname, searchParams);
   const collections = useVectorsStore((s) => s.collections);
   const listedFor = useVectorsStore((s) => s.workspaceId);
   const loading = useVectorsStore((s) => s.loading);
@@ -49,6 +50,24 @@ export function VectorsCollectionList({ dense }: { dense?: boolean }) {
 
   const mine = useMemo(() => (listedFor === workspaceId ? collections : []), [listedFor, workspaceId, collections]);
   const options = useMemo(() => modelDimensionOptions(mine), [mine]);
+  const modelItems = useMemo(
+    () => [
+      ...options.models.map((model) => ({ value: model, label: model })),
+      ...(options.noModel ? [{ value: NO_MODEL_CHOICE, label: NO_MODEL }] : []),
+    ],
+    [options],
+  );
+  const dimensionItems = useMemo(
+    () => options.dimensions.map((dimension) => ({ value: String(dimension), label: formatCount(dimension) })),
+    [options],
+  );
+  const modelLabel =
+    modelDimension.model === '' ? 'All models' : modelDimension.model === NO_MODEL_CHOICE ? NO_MODEL : modelDimension.model;
+  const dimensionLabel = modelDimension.dimension === '' ? 'All dimensions' : formatCount(Number(modelDimension.dimension));
+  // One choice each: picking the chosen one again goes back to all.
+  const pickModel = (model: string) => setModelDimension({ model: model === modelDimension.model ? '' : model });
+  const pickDimension = (dimension: string) =>
+    setModelDimension({ dimension: dimension === modelDimension.dimension ? '' : dimension });
   const shown = useMemo(
     () => filterCollections(mine, query).filter((c) => matchesModelDimension(c, modelDimension)),
     [mine, query, modelDimension],
@@ -108,24 +127,33 @@ export function VectorsCollectionList({ dense }: { dense?: boolean }) {
         <span>All collections</span>
       </button>
       {mine.length > 0 && (
-        <div className="vectors-section-filters">
-          <MenuSelect value={modelDimension.model} onChange={(model) => setModelDimension({ model })}>
-            <option value="">All models</option>
-            {options.models.map((model) => (
-              <option key={model} value={model}>
-                {model}
-              </option>
-            ))}
-            {options.noModel ? <option value={NO_MODEL_CHOICE}>{NO_MODEL}</option> : null}
-          </MenuSelect>
-          <MenuSelect value={modelDimension.dimension} onChange={(dimension) => setModelDimension({ dimension })}>
-            <option value="">All dimensions</option>
-            {options.dimensions.map((dimension) => (
-              <option key={dimension} value={String(dimension)}>
-                {formatCount(dimension)}
-              </option>
-            ))}
-          </MenuSelect>
+        <div className="vectors-section-filters search-picker-stack">
+          <SearchPicker
+            key={`models:${workspaceId}`}
+            single
+            items={modelItems}
+            value={modelDimension.model ? [modelDimension.model] : []}
+            onToggle={pickModel}
+            onClear={() => setModelDimension({ model: '' })}
+            loading={false}
+            error={null}
+            label={modelLabel}
+            noun="models"
+            allLabel="All models"
+          />
+          <SearchPicker
+            key={`dimensions:${workspaceId}`}
+            single
+            items={dimensionItems}
+            value={modelDimension.dimension ? [modelDimension.dimension] : []}
+            onToggle={pickDimension}
+            onClear={() => setModelDimension({ dimension: '' })}
+            loading={false}
+            error={null}
+            label={dimensionLabel}
+            noun="dimensions"
+            allLabel="All dimensions"
+          />
         </div>
       )}
       {mine.length > 0 && (

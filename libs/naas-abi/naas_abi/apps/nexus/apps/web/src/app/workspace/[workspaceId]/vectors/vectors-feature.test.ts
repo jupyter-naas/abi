@@ -3,11 +3,17 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mount, type Mounted } from '@/lib/testing/mount';
 import type { VectorCollection } from '@/components/vectors/vectors-types';
 
-const nav = vi.hoisted(() => ({ push: vi.fn(), replace: vi.fn(), prefetch: vi.fn(), path: '/workspace/ws-1/vectors' }));
+const nav = vi.hoisted(() => ({
+  push: vi.fn(),
+  replace: vi.fn(),
+  prefetch: vi.fn(),
+  path: '/workspace/ws-1/vectors',
+  search: '',
+}));
 vi.mock('next/navigation', () => ({
   usePathname: () => nav.path,
   useRouter: () => nav,
-  useSearchParams: () => new URLSearchParams(),
+  useSearchParams: () => new URLSearchParams(nav.search),
   useParams: () => ({ workspaceId: 'ws-1' }),
 }));
 vi.mock('@/components/shell/header', () => ({ Header: () => null }));
@@ -50,6 +56,7 @@ beforeEach(() => {
   vi.stubGlobal('ResizeObserver', NoResizeObserver);
   nav.push.mockClear();
   nav.path = '/workspace/ws-1/vectors';
+  nav.search = '';
   useVectorsStore.setState({
     collections: COLLECTIONS,
     loading: false,
@@ -70,9 +77,17 @@ afterEach(async () => {
 describe('the Vectors routes', () => {
   it('reads the collection of the URL, and builds its path', () => {
     expect(parseVectorsRoute('/workspace/ws-1/vectors')).toEqual({ isVectorsRoute: true, collection: null });
+    // The collection is a query parameter, given with the path or apart (Next's search params).
+    expect(parseVectorsRoute('/workspace/ws-1/vectors?collection=notes&tab=table')).toEqual({ isVectorsRoute: true, collection: 'notes' });
+    expect(parseVectorsRoute('/workspace/ws-1/vectors', new URLSearchParams('collection=acme~notes'))).toEqual({
+      isVectorsRoute: true,
+      collection: 'acme~notes',
+    });
+    // A first-version path still reads as its collection (its page redirects).
     expect(parseVectorsRoute('/workspace/ws-1/vectors/notes?tab=search')).toEqual({ isVectorsRoute: true, collection: 'notes' });
     expect(parseVectorsRoute('/workspace/ws-1/datasets')).toEqual({ isVectorsRoute: false, collection: null });
-    expect(vectorsCollectionPath('ws-1', 'acme~notes')).toBe('/workspace/ws-1/vectors/acme~notes');
+    expect(vectorsCollectionPath('ws-1', 'acme~notes')).toBe('/workspace/ws-1/vectors?collection=acme%7Enotes');
+    expect(vectorsCollectionPath('ws-1', 'people', 'table')).toBe('/workspace/ws-1/vectors?collection=people&tab=table');
     expect(canWriteVectors('admin')).toBe(true);
     expect(canWriteVectors('member')).toBe(false);
   });
@@ -98,7 +113,7 @@ describe('the Vectors page of a workspace', () => {
     setWorkspace('member');
     mounted = await mount(VectorsCatalog, {});
     await mounted.click(mounted.host.querySelector('[data-collection="docs"]'));
-    expect(nav.push).toHaveBeenCalledWith('/workspace/ws-1/vectors/docs');
+    expect(nav.push).toHaveBeenCalledWith('/workspace/ws-1/vectors?collection=docs');
   });
 });
 
@@ -131,7 +146,7 @@ describe('Vectors in the sidebar', () => {
 
   it('lists the collections by model, No model last, each A to Z; searches them, and opens one', async () => {
     setWorkspace('member');
-    nav.path = '/workspace/ws-1/vectors/notes';
+    nav.search = 'collection=notes';
     mounted = await mount(VectorsCollectionList, {});
     const rows = () => [...mounted!.host.querySelectorAll('[data-collection-row]')].map((r) => r.getAttribute('data-collection-row'));
     const groups = () =>
@@ -149,7 +164,7 @@ describe('Vectors in the sidebar', () => {
     await mounted.type(mounted.host.querySelector('input[aria-label="Search collections"]'), 'dot');
     expect(rows()).toEqual(['chat_c1']);
     await mounted.click(mounted.host.querySelector('[data-collection-row="chat_c1"]'));
-    expect(nav.push).toHaveBeenCalledWith('/workspace/ws-1/vectors/chat_c1');
+    expect(nav.push).toHaveBeenCalledWith('/workspace/ws-1/vectors?collection=chat_c1');
     await mounted.click(mounted.host.querySelector('button.shell-sidebar-home'));
     expect(nav.push).toHaveBeenLastCalledWith('/workspace/ws-1/vectors');
   });
@@ -160,14 +175,21 @@ describe('Vectors in the sidebar', () => {
     const home = mounted.host.querySelector('button.shell-sidebar-home');
     const filters = home?.nextElementSibling;
     expect(filters?.classList.contains('vectors-section-filters')).toBe(true);
-    const [models, dimensions] = [...filters!.querySelectorAll('select')];
-    expect([...models.options].map((o) => o.textContent)).toEqual(['All models', 'acme-embed', 'No model']);
-    expect([...dimensions.options].map((o) => o.textContent)).toEqual(['All dimensions', '3', '1,536']);
+    // The sidebar's pickers (Datasets, Ontology), one choice each.
+    const [models, dimensions] = [...filters!.querySelectorAll<HTMLButtonElement>('.search-picker-trigger')];
+    expect(models.textContent).toBe('All models');
+    expect(dimensions.textContent).toBe('All dimensions');
+    const choices = () => [...document.querySelectorAll<HTMLButtonElement>('[role="option"]')];
     const rows = () => [...mounted!.host.querySelectorAll('[data-collection-row]')].map((r) => r.getAttribute('data-collection-row'));
 
-    await mounted.select(models, '__none__');
+    await mounted.click(models);
+    expect(choices().map((o) => o.textContent)).toEqual(['All models', 'acme-embed', 'No model']);
+    await mounted.click(choices().find((o) => o.textContent === 'No model'));
+    expect(models.textContent).toBe('No model');
     expect(rows()).toEqual(['chat_c1', 'docs']);
-    await mounted.select(dimensions, '1536');
+    await mounted.click(dimensions);
+    expect(choices().map((o) => o.textContent)).toEqual(['All dimensions', '3', '1,536']);
+    await mounted.click(choices().find((o) => o.textContent === '1,536'));
     expect(rows()).toEqual(['docs']);
     await mounted.unmount();
 
