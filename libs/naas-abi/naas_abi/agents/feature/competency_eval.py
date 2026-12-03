@@ -33,7 +33,7 @@ from naas_abi.agents.feature.competency import (
     CompetencyQuestion,
     grade,
 )
-from naas_abi.agents.feature.registry import FEATURE_AGENTS, FeatureAgentSpec
+from naas_abi.agents.feature.registry import EVALUATED_FEATURE_AGENTS, FeatureAgentSpec
 
 _EXCERPT = 600
 ABI_ORCHESTRATOR = "naas_abi.agents.AbiAgent:AbiAgent"
@@ -251,7 +251,7 @@ def main(argv: list[str] | None = None) -> int:
     wanted = {name.strip() for name in args.agents.split(",") if name.strip()}
     specs = [
         s
-        for s in FEATURE_AGENTS
+        for s in EVALUATED_FEATURE_AGENTS
         if not wanted or s.name in wanted or s.class_name in wanted
     ]
     if wanted and not specs:

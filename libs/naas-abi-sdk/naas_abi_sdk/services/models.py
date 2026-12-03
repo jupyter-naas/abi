@@ -277,7 +277,6 @@ class VectorDocument:
     id: str = ""
     vector: list[float] | None = None
     metadata: dict[str, Any] = field(default_factory=dict)
-    payload: dict[str, Any] | None = None
 
 
 @dataclass
@@ -286,7 +285,6 @@ class SearchResult:
     score: float = 0.0
     vector: list[float] | None = None
     metadata: dict[str, Any] | None = None
-    payload: dict[str, Any] | None = None
 
 
 @dataclass
@@ -301,6 +299,9 @@ class CollectionInfo:
     dimension: int | None = None
     distance_metric: str | None = None
     size: int = 0
+    # The model its vectors come from; None when nothing is recorded (or an
+    # engine older than the field answers).
+    embedding_model: str | None = None
 
 
 @dataclass

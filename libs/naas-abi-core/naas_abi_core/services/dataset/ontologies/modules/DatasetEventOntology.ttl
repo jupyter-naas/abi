@@ -3,6 +3,7 @@
 @prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
 @prefix abi: <http://ontology.naas.ai/abi/> .
 @prefix ds: <http://ontology.naas.ai/abi/dataset/> .
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
 
 ds:DatasetEventOntology a owl:Ontology ;
     owl:imports <http://ontology.naas.ai/abi/EventService> .
@@ -13,10 +14,14 @@ ds:DatasetCatalogPressure a owl:Class ;
     rdfs:comment "Unflushed insertion records reached a warning threshold; this does not indicate data loss." .
 
 ds:datasetName a owl:DatatypeProperty ;
-    rdfs:domain ds:DatasetCatalogPressure ; rdfs:range xsd:string .
+    rdfs:domain ds:DatasetCatalogPressure ; rdfs:range xsd:string ;
+    skos:definition "Name of the dataset whose unflushed catalog records reached the warning threshold."@en .
 ds:namespace a owl:DatatypeProperty ;
-    rdfs:domain ds:DatasetCatalogPressure ; rdfs:range xsd:string .
+    rdfs:domain ds:DatasetCatalogPressure ; rdfs:range xsd:string ;
+    skos:definition "Namespace of the dataset whose catalog pressure was checked."@en .
 ds:inlinedRecords a owl:DatatypeProperty ;
-    rdfs:domain ds:DatasetCatalogPressure ; rdfs:range xsd:nonNegativeInteger .
+    rdfs:domain ds:DatasetCatalogPressure ; rdfs:range xsd:nonNegativeInteger ;
+    skos:definition "Number of unflushed (inlined) catalog records the dataset had when the catalog pressure check ran."@en .
 ds:thresholdRecords a owl:DatatypeProperty ;
-    rdfs:domain ds:DatasetCatalogPressure ; rdfs:range xsd:positiveInteger .
+    rdfs:domain ds:DatasetCatalogPressure ; rdfs:range xsd:positiveInteger ;
+    skos:definition "Number of unflushed catalog records at or above which the catalog pressure check emits the warning event."@en .

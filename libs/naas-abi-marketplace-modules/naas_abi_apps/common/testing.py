@@ -50,7 +50,10 @@ class FakeRegistry:
         return SimpleNamespace(model=self.model)
 
     async def get_default_embedding_model(self):
-        return SimpleNamespace(model=FakeEmbeddings())
+        return SimpleNamespace(canonical_id="fake-embeddings", model=FakeEmbeddings())
+
+    async def get_embedding_model(self, name: str):
+        return SimpleNamespace(canonical_id=name, model=FakeEmbeddings())
 
 
 class FakeDocuments:
@@ -171,15 +174,33 @@ class FakeVectorStore:
 
     def __init__(self) -> None:
         self.collections: dict[str, dict[str, tuple[list[float], dict]]] = {}
+        self.models: dict[str, str | None] = {}
         self.added: list[tuple[str, int]] = []
 
     async def list_collections(self) -> list[str]:
         return list(self.collections)
 
     async def ensure_collection(
-        self, collection_name: str, dimension: int, distance_metric: str = "cosine"
+        self,
+        collection_name: str,
+        dimension: int,
+        distance_metric: str = "cosine",
+        recreate: bool = False,
+        embedding_model: str | None = None,
     ) -> None:
-        self.collections.setdefault(collection_name, {})
+        """As the engine's: the model is recorded when the collection is created."""
+        if recreate:
+            self.collections.pop(collection_name, None)
+        if collection_name not in self.collections:
+            self.collections[collection_name] = {}
+            self.models[collection_name] = embedding_model
+
+    async def get_collection_info(self, collection_name: str):
+        return SimpleNamespace(
+            name=collection_name,
+            size=len(self.collections[collection_name]),
+            embedding_model=self.models.get(collection_name),
+        )
 
     async def add_documents(self, collection_name, ids, vectors, metadata=None):
         collection = self.collections[collection_name]

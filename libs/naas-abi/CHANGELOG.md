@@ -132,6 +132,177 @@
 
 <!-- version list -->
 
+## v7.15.0 (2026-12-03)
+
+### Bug Fixes
+
+- **nexus**: All models and All dimensions move to the Vectors sidebar, under All collections
+  ([`d3ff7a4`](https://github.com/jupyter-naas/abi/commit/d3ff7a472c2af0bbb9da58b9e56a44c9400444ab))
+
+- **nexus**: Datasets, Maps and Settings agents' code maps name files that exist
+  ([`2adb2ab`](https://github.com/jupyter-naas/abi/commit/2adb2ab11b7e524cb138a0029a65487bda493673))
+
+- **nexus**: The Datasets table page's Data tab is named Table
+  ([`531c287`](https://github.com/jupyter-naas/abi/commit/531c287cb78c35cf92dd52204f45e30cacd4a844))
+
+- **nexus**: The Vectors search form takes the page's width, as the results' table
+  ([`9f19139`](https://github.com/jupyter-naas/abi/commit/9f1913959c43c9521542f3269c6fb3bda2dbd1db))
+
+- **nexus**: Vectors collection in ?collection=, Info tab last, full-width KPIs, borderless sidebar
+  filters
+  ([`415f6b5`](https://github.com/jupyter-naas/abi/commit/415f6b5b6e4ab14593175ad00ccc301b8423e39a))
+
+- **nexus**: Vectors gallery cards all take the tallest one's height, five properties at most
+  ([`b03bb10`](https://github.com/jupyter-naas/abi/commit/b03bb102d9e82e38f0e45723edeafa7a773fc983))
+
+- **nexus**: Vectors search results mark the query's words; the text opens in the title's cell;
+  Platform Settings drops the model filters
+  ([`1e7319b`](https://github.com/jupyter-naas/abi/commit/1e7319b1a8e7ad51207694db306159d7cf0c938b))
+
+- **nexus**: Vectors search results: one header style, and the text's first lines with More
+  ([`42b7101`](https://github.com/jupyter-naas/abi/commit/42b71012efade0ef35384b5df87b91261a7764f2))
+
+- **nexus**: Vectors search: the text, Top k, Min score and Search on one row
+  ([`91d10b7`](https://github.com/jupyter-naas/abi/commit/91d10b729e14ebb9ce2ba6c6f9a11a0e9dec5b0c))
+
+- **nexus**: Vectors: changing the search mode searches again; no Platform badge on cards
+  ([`7ecadaa`](https://github.com/jupyter-naas/abi/commit/7ecadaa869124391d2f5c1cb0fe8e651109768c0))
+
+### Documentation
+
+- **nexus**: Chat index check: an unrecorded index gets its model from the engine's backfill
+  ([`471c5a2`](https://github.com/jupyter-naas/abi/commit/471c5a213b7ff25e7d9365594eccfc90ac40e839))
+
+### Features
+
+- **nexus**: A collection's embedding model setting, its store port and migration 0078
+  ([#1748](https://github.com/jupyter-naas/abi/pull/1748),
+  [`5a7af88`](https://github.com/jupyter-naas/abi/commit/5a7af889a5c6aafda3eae29216c69b67d1cd9a67))
+
+- **nexus**: A conversation's file index records its embedding model
+  ([`780889e`](https://github.com/jupyter-naas/abi/commit/780889e86cca68a3c4eabfe7ae10169e890e2aa2))
+
+- **nexus**: A Vectors search lives in the URL (tab=search&query=…&mode=keyword)
+  ([`dabb432`](https://github.com/jupyter-naas/abi/commit/dabb432a4df54b3a2d6e69aa7021d7cede537149))
+
+- **nexus**: A Vectors semantic search gives a Qwen3-Embedding model its query instruction
+  ([`fdd6974`](https://github.com/jupyter-naas/abi/commit/fdd6974c45b51be01447e6bd5c11d10a56b23afa))
+
+- **nexus**: The Vectors API and pages show metadata only
+  ([#1749](https://github.com/jupyter-naas/abi/pull/1749),
+  [`a02ac5a`](https://github.com/jupyter-naas/abi/commit/a02ac5a94a269398f52345db1fb801d4fe91302d))
+
+- **nexus**: The Vectors Info tab sets the collection's model on the vector store's terms
+  ([`fdfb48e`](https://github.com/jupyter-naas/abi/commit/fdfb48ec1b5a30a372b0a65c2d7a243b619303c0))
+
+- **nexus**: The Vectors pane binds VectorsAgent and names the open collection
+  ([#1726](https://github.com/jupyter-naas/abi/pull/1726),
+  [`32e4e54`](https://github.com/jupyter-naas/abi/commit/32e4e54f500ae95ff405fb3018aa02d56ae05f66))
+
+- **nexus**: Vectors API resolves a collection's model, sets it, searches by keyword
+  ([#1748](https://github.com/jupyter-naas/abi/pull/1748),
+  [`35e9cf7`](https://github.com/jupyter-naas/abi/commit/35e9cf7b631c998116cd0cceeadc54c6851c2431))
+
+- **nexus**: Vectors pages by embedding model, a text Search tab, Info first
+  ([#1748](https://github.com/jupyter-naas/abi/pull/1748),
+  [`b739d0e`](https://github.com/jupyter-naas/abi/commit/b739d0e4f18a7f34c6971103d9e23e8e6d40ec86))
+
+- **nexus**: Vectors reads and sets a collection's embedding model through the vector store
+  ([`0d11eaf`](https://github.com/jupyter-naas/abi/commit/0d11eaf9dc7888a13eebfc5374acdf88f972aa94))
+
+- **nexus**: Vectors' semantic search takes the query template the model registry declares
+  ([`b02cf14`](https://github.com/jupyter-naas/abi/commit/b02cf14f2c6d333dd7006f39dd8272e5d369c8b7))
+
+- **nexus**: VectorsAgent, the Vectors office agent, gated by the vectors feature
+  ([#1726](https://github.com/jupyter-naas/abi/pull/1726),
+  [`cb9db19`](https://github.com/jupyter-naas/abi/commit/cb9db191c3ca3e6b94d5c13c04b8183137d8e725))
+
+### Refactoring
+
+- Callers write and read the vector's metadata, no nested payload
+  ([#1749](https://github.com/jupyter-naas/abi/pull/1749),
+  [`dd16631`](https://github.com/jupyter-naas/abi/commit/dd166314af21947869462279c09cb61ab57c943d))
+
+
+## v7.14.0 (2026-12-02)
+
+### Bug Fixes
+
+- **nexus**: Activity panel polish: readable labels, one-line headers, active button, full-width
+  toggle ([#1727](https://github.com/jupyter-naas/abi/pull/1727),
+  [`de146a6`](https://github.com/jupyter-naas/abi/commit/de146a6bf01e8af68be2bc7250a8fbd64cef704c))
+
+### Features
+
+- **nexus**: Workspace activity keeps each resource's label
+  ([#1727](https://github.com/jupyter-naas/abi/pull/1727),
+  [`fa95000`](https://github.com/jupyter-naas/abi/commit/fa95000db39d16ac96cf6bfb6a2079a2ef65e956))
+
+
+## v7.13.0 (2026-12-02)
+
+### Features
+
+- **nexus**: Activity panel beside the Abi pane, This page / This workspace
+  ([#1727](https://github.com/jupyter-naas/abi/pull/1727),
+  [`89638c3`](https://github.com/jupyter-naas/abi/commit/89638c34d22eb03cba8eb3a75a6d9d2c90b738b3))
+
+- **nexus**: Graph, ontology and dataset writes are the workspace's activity
+  ([#1727](https://github.com/jupyter-naas/abi/pull/1727),
+  [`32adfbf`](https://github.com/jupyter-naas/abi/commit/32adfbf78a8c96606047fd783231c9be12dc33e9))
+
+- **nexus**: Office, tasks, files, apps and orchestration changes are the workspace's activity
+  ([#1727](https://github.com/jupyter-naas/abi/pull/1727),
+  [`9f27c9d`](https://github.com/jupyter-naas/abi/commit/9f27c9d25c2b9095241faed3cfdb9e4ca2d3969d))
+
+- **nexus**: Workspace activity table, recorder and read API
+  ([#1727](https://github.com/jupyter-naas/abi/pull/1727),
+  [`d844fce`](https://github.com/jupyter-naas/abi/commit/d844fceb9c97688b03b553a2de4c6f370e29aad4))
+
+
+## v7.12.0 (2026-12-02)
+
+### Features
+
+- **nexus**: CodingAgent follows the Code feature
+  ([#1726](https://github.com/jupyter-naas/abi/pull/1726),
+  [`b41d407`](https://github.com/jupyter-naas/abi/commit/b41d407a951a0abadf9e5eb58c9aa95bf2b896db))
+
+- **nexus**: OrchestrationsAgent, gated by the orchestrations feature
+  ([#1726](https://github.com/jupyter-naas/abi/pull/1726),
+  [`4e1676e`](https://github.com/jupyter-naas/abi/commit/4e1676ea5c5bd4e8449889fb2f81ab130823b2d4))
+
+### Testing
+
+- **nexus**: Every feature maps to an agent in the registry and the web map
+  ([#1726](https://github.com/jupyter-naas/abi/pull/1726),
+  [`b3e50d5`](https://github.com/jupyter-naas/abi/commit/b3e50d50c22d08a32d122338ba54233bfd4c271c))
+
+
+## v7.11.2 (2026-12-02)
+
+### Bug Fixes
+
+- **agents**: Gate, hand off and sync Documents and Sheets like every office agent
+  ([#1725](https://github.com/jupyter-naas/abi/pull/1725),
+  [`26febb9`](https://github.com/jupyter-naas/abi/commit/26febb9e18a98654b61f89d971ca4aebd107ee16))
+
+### Refactoring
+
+- **nexus**: Documents and Sheets panes pick through pickFeaturePaneAgent
+  ([#1725](https://github.com/jupyter-naas/abi/pull/1725),
+  [`50c340f`](https://github.com/jupyter-naas/abi/commit/50c340f204dd44ccd034f32bc0b74e7c29d13d34))
+
+
+## v7.11.1 (2026-12-02)
+
+### Bug Fixes
+
+- **nexus**: Apps page header shows a badge with the count of apps listed
+  ([#1724](https://github.com/jupyter-naas/abi/pull/1724),
+  [`edf890e`](https://github.com/jupyter-naas/abi/commit/edf890ec419ab03d72b56fb4af8a184774397090))
+
+
 ## v7.11.0 (2026-12-02)
 
 ### Bug Fixes

@@ -461,6 +461,8 @@ class ModelRegistryNATS(SessionHost):
             for key in (
                 "context_window",
                 "dimensions",
+                "query_template",
+                "query_task",
                 "pricing",
                 "supported_parameters",
             )

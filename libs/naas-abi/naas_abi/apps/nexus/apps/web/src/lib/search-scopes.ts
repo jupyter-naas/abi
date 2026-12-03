@@ -73,6 +73,7 @@ export const FEATURE_SCOPES: readonly SearchScope[] = [
   { id: 'slides', kind: 'feature', feature: 'slides', label: 'Slides', icon: 'Presentation', description: 'Presentation titles' },
   { id: 'sheets', kind: 'feature', feature: 'sheets', label: 'Sheets', icon: 'Sheet', description: 'Workbook titles' },
   { id: 'datasets', kind: 'feature', feature: 'datasets', label: 'Datasets', icon: 'Database', description: 'Dataset names and columns' },
+  { id: 'vectors', kind: 'feature', feature: 'vectors', label: 'Vectors', icon: 'Boxes', description: 'Vector collection names' },
   { id: 'ontology', kind: 'feature', feature: 'ontology', label: 'Ontology', icon: 'BookOpen', description: 'Classes, properties and individuals of the workspace ontologies' },
   { id: 'graph', kind: 'feature', feature: 'graph', label: 'Knowledge graph', icon: 'Network', description: 'Labels and definitions in the graphs this workspace can read' },
   { id: 'maps', kind: 'feature', feature: 'maps', label: 'Maps', icon: 'MapPin', description: 'Map layers' },

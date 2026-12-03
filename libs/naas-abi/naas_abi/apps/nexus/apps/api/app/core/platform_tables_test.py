@@ -82,6 +82,7 @@ def test_registry_lists_every_nexus_table_by_section() -> None:
         ("People & access", "workspace_members"),
         ("People & access", "workspace_resource_policies"),
         ("People & access", "invitations"),
+        ("People & access", "workspace_activity"),
         ("Sign-in & security", "auth_sessions"),
         ("Sign-in & security", "secrets"),
         ("Sign-in & security", "rate_limit_events"),

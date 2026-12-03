@@ -23,6 +23,7 @@ import {
 import { opensSection, type AccessSection } from '@/components/access/access-sections';
 import type { AccessView } from '@/lib/iam-admin/types';
 import type { ResourceKind, WorkspaceResources } from '@/lib/workspace-resources';
+import { VectorsIcon } from '@/components/vectors/vectors-icon';
 
 export type SettingsNavItem = {
   href: string;
@@ -103,6 +104,8 @@ export const SETTINGS_GROUPS: SettingsNavGroup[] = [
       { href: '/settings/ontologies', label: 'Ontologies', icon: BrainCircuit, feature: 'ontology' },
       { href: '/settings/search', label: 'Search', icon: Search, feature: 'search' },
       { href: '/settings/skills', label: 'Skills', icon: Zap, feature: 'skills' },
+      // The vector collections of no workspace it uses (its offer closes the others; its own stay).
+      { href: '/settings/vectors', label: 'Vectors', icon: VectorsIcon, feature: 'vectors' },
     ],
   },
 ];

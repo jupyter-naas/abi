@@ -203,6 +203,7 @@ export const FEATURE_DESCRIPTIONS: Record<string, string> = {
   skills: 'Saved prompts run as commands.',
   slides: 'Slide decks.',
   tasks: 'Tasks and their runs.',
+  vectors: 'The vector collections inspected and searched here.',
 };
 
 export function featureDescription(key: string): string {
@@ -223,6 +224,7 @@ export const FEATURE_PAGES: Record<string, string> = {
   orchestrations: '/settings/orchestrations',
   search: '/settings/search',
   skills: '/settings/skills',
+  vectors: '/settings/vectors',
 };
 
 export function featurePage(workspaceId: string, key: string): string | null {
