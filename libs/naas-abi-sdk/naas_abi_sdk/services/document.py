@@ -68,6 +68,9 @@ class DocumentService(ServiceProxy):
                         pb.UniqueGroup(fields=g) for g in spec.unique_together
                     ],
                     partition_key=spec.partition_key,
+                    indexes=[
+                        pb.IndexSpec(equal=i.equal, sort=i.sort) for i in spec.indexes
+                    ],
                 )
             ),
         )

@@ -13,12 +13,13 @@ from naas_abi_core.services.agent.IntentAgent import (
 )
 
 _WEB = "naas_abi/apps/nexus/apps/web/src"
+_API = "naas_abi/apps/nexus/apps/api/app"
 _MAPS = f"{_WEB}/app/workspace/[workspaceId]/maps"
 
 MAPS_CODE_MAP = f"""Web only (Maps has no FastAPI domain):
-- {_MAPS}/page.tsx and {_MAPS}/[datasetId]/page.tsx: Maps library and one layer's canvas (/maps/<datasetId>).
+- {_MAPS}/page.tsx and {_MAPS}/lib/maps-route.ts: the map; the active layers are `layer` query params (/maps?layer=earthquakes&layer=temperature).
 - {_MAPS}/lib/datasets.ts: the layer catalog (MAPS_BUILTIN_DATASETS, categories Public / Private / Custom).
-- {_WEB}/lib/maps-custom-datasets.ts: deployment layers from NEXT_PUBLIC_MAPS_CUSTOM_DATASETS.
+- {_API}/services/maps/AGENTS.md: the server catalog (feeds and their layers, basemaps, module manifests and seeds, per-workspace access); {_WEB}/app/api/maps/custom/[datasetId]/route.ts proxies a `geojson_url` feed.
 - {_MAPS}/lib/leaflet-map.ts, leaflet-tiles.ts, maps-feed.ts, maps-route.ts, firms.ts: Leaflet setup, tiles, feed polling, routes, FIRMS wildfire WMS.
 - {_MAPS}/components/maps-*.tsx: one component per layer (earthquakes, wildfires, flights, ais, iss, news, presence, ...), maps-library.tsx, maps-section.tsx.
 - {_WEB}/app/api/maps/<feed>/route.ts and {_WEB}/app/api/maps/_lib.ts: Next.js route handlers that proxy public feeds (CORS, User-Agent, caching).
@@ -27,7 +28,7 @@ Agent: naas_abi/agents/MapsAgent.py and naas_abi/tools/maps_tools.py."""
 
 MAPS_CAPABILITIES = """- Open a map layer from the library: public situation-awareness feeds (earthquakes, wildfires, temperature, GDACS hazards, air quality, weather alerts, tropical storms, volcanoes, flights, ships, ISS, news, conflict), basemaps, and Private "presence" (the workspace's devices and infrastructure).
 - Layers refresh from public feeds; some are proxied by Next.js routes under /api/maps/ for CORS and User-Agent rules.
-- Custom layers are added per deployment with NEXT_PUBLIC_MAPS_CUSTOM_DATASETS (no code change upstream).
+- Feeds and layers beyond the built-in ones come from the server catalog: module manifests and seeds, or feeds a workspace admin creates in Settings > Maps.
 - Optional keys: FIRMS_MAP_KEY adds the NASA FIRMS 24h wildfire overlay.
 - Feature flag `maps` (on for every role by default)."""
 

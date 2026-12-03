@@ -1,0 +1,478 @@
+"""A fake ACP agent, for tests and QA: no model, behaviours chosen by words.
+
+Run it as a process (ACP over stdin and stdout)::
+
+    python -m naas_abi_core.services.agent_session.testing.fake_acp_agent \
+        [--state-dir DIR]
+
+It keeps each session's history in ``DIR`` (default: ``$FAKE_ACP_STATE_DIR``,
+else ``.fake_acp_agent`` in its working folder), so ``session/load`` works
+after a restart (``loadSession: true``): it sends the stored updates again.
+
+Words in the prompt choose what it does, in their order:
+
+==============  ===========================================================
+``text``        a thought, then an answer in three chunks
+``tool``        a tool call (``pending``), then two updates, ``completed``
+``diff``        a tool call whose content is a diff (an edit of a file)
+``plan``        a plan of two entries
+``permission``  asks for permission (``allow`` / ``reject``); the tool runs,
+                or not, from the answer; a cancelled request cancels the turn
+``question``    a form question (``elicitation/create``), only when the
+                client declares form elicitation; else it says it cannot ask
+``usage``       a ``usage_update``, and usage in the prompt's answer
+``mode``        tells its current mode
+``wait``        waits until the client cancels the turn
+``hold``        waits until the file ``release`` is in its state folder, or
+                a cancel
+``error``       answers the prompt with a JSON-RPC error
+``env``         says the names of its environment variables, and its folder
+``stderr``      writes a line to stderr
+``spawn``       starts a child ``sleep 300``, its pid in ``child.pid``
+``exit``        stops with exit status 3
+==============  ===========================================================
+
+With no known word, it answers ``echo: <the prompt>``.
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import json
+import os
+import sys
+import uuid
+from pathlib import Path
+from typing import Any, cast
+
+from acp import PROTOCOL_VERSION, RequestError, run_agent
+from acp.agent.connection import AgentSideConnection
+from acp.schema import (
+    AgentCapabilities,
+    AgentMessageChunk,
+    AgentPlanUpdate,
+    AgentThoughtChunk,
+    ClientCapabilities,
+    ContentToolCallContent,
+    Cost,
+    CurrentModeUpdate,
+    ElicitationFormSessionMode,
+    ElicitationSchema,
+    ElicitationStringPropertySchema,
+    FileEditToolCallContent,
+    Implementation,
+    InitializeResponse,
+    LoadSessionResponse,
+    NewSessionResponse,
+    PermissionOption,
+    PlanEntry,
+    PromptResponse,
+    SessionMode,
+    SessionModeState,
+    SessionNotification,
+    SetSessionModeResponse,
+    TextContentBlock,
+    ToolCallLocation,
+    ToolCallProgress,
+    ToolCallStart,
+    ToolCallUpdate,
+    Usage,
+    UsageUpdate,
+    UserMessageChunk,
+)
+
+NAME = "fake-acp-agent"
+VERSION = "1.0.0"
+MODES = ("default", "auto")
+
+
+def _text(value: str) -> TextContentBlock:
+    return TextContentBlock(type="text", text=value)
+
+
+class FakeAcpAgent:
+    def __init__(
+        self,
+        state_dir: str,
+        *,
+        in_process: bool = False,
+        stderr: Any = None,
+        exit_hook: Any = None,
+    ):
+        self.state = Path(state_dir)
+        self._exit_hook = exit_hook
+        (self.state / "sessions").mkdir(parents=True, exist_ok=True)
+        self.in_process = in_process
+        self._stderr = stderr
+        self.client: AgentSideConnection | None = None
+        self.capabilities: ClientCapabilities | None = None
+        self._cancelled: dict[str, asyncio.Event] = {}
+        self._modes: dict[str, str] = {}
+        self._tools = 0
+
+    def on_connect(self, conn: AgentSideConnection) -> None:
+        self.client = conn
+
+    # -- history ------------------------------------------------------------------
+
+    def _history(self, session_id: str) -> Path:
+        if not session_id or "/" in session_id or session_id.startswith("."):
+            raise RequestError.invalid_params({"sessionId": session_id})
+        return self.state / "sessions" / f"{session_id}.jsonl"
+
+    async def _send(self, session_id: str, update: Any, *, keep: bool = True) -> None:
+        if keep:
+            with self._history(session_id).open("a") as history:
+                history.write(
+                    json.dumps(
+                        update.model_dump(mode="json", by_alias=True, exclude_none=True)
+                    )
+                    + "\n"
+                )
+        assert self.client is not None
+        await self.client.session_update(session_id=session_id, update=update)
+
+    # -- ACP agent methods ----------------------------------------------------------
+
+    async def initialize(
+        self,
+        protocol_version: int,
+        client_capabilities: ClientCapabilities | None = None,
+        client_info: Implementation | None = None,
+        **kwargs: Any,
+    ) -> InitializeResponse:
+        self.capabilities = client_capabilities
+        return InitializeResponse(
+            protocol_version=PROTOCOL_VERSION,
+            agent_capabilities=AgentCapabilities(load_session=True),
+            agent_info=Implementation(name=NAME, version=VERSION),
+        )
+
+    def _mode_state(self, session_id: str) -> SessionModeState:
+        return SessionModeState(
+            current_mode_id=self._modes.get(session_id, "auto"),
+            available_modes=[SessionMode(id=mode, name=mode) for mode in MODES],
+        )
+
+    async def new_session(self, cwd: str, **kwargs: Any) -> NewSessionResponse:
+        session_id = uuid.uuid4().hex
+        self._history(session_id).touch()
+        return NewSessionResponse(
+            session_id=session_id, modes=self._mode_state(session_id)
+        )
+
+    async def load_session(
+        self, cwd: str, session_id: str, **kwargs: Any
+    ) -> LoadSessionResponse:
+        history = self._history(session_id)
+        if not history.exists():
+            raise RequestError.invalid_params(
+                {"sessionId": session_id, "reason": "unknown"}
+            )
+        for line in history.read_text().splitlines():
+            if not line.strip():
+                continue
+            update = SessionNotification.model_validate(
+                {"sessionId": session_id, "update": json.loads(line)}
+            ).update
+            if isinstance(update, CurrentModeUpdate):
+                self._modes[session_id] = update.current_mode_id
+            await self._send(session_id, update, keep=False)
+        return LoadSessionResponse(modes=self._mode_state(session_id))
+
+    async def set_session_mode(
+        self, session_id: str, mode_id: str, **kwargs: Any
+    ) -> SetSessionModeResponse:
+        if mode_id not in MODES:
+            raise RequestError.invalid_params({"modeId": mode_id})
+        self._modes[session_id] = mode_id
+        await self._send(session_id, CurrentModeUpdate(current_mode_id=mode_id))
+        return SetSessionModeResponse()
+
+    async def cancel(self, session_id: str, **kwargs: Any) -> None:
+        self._cancelled.setdefault(session_id, asyncio.Event()).set()
+
+    async def authenticate(self, method_id: str, **kwargs: Any) -> None:
+        return None
+
+    async def prompt(
+        self, session_id: str, prompt: list[Any], **kwargs: Any
+    ) -> PromptResponse:
+        self._history(session_id)  # validates the id
+        cancelled = self._cancelled[session_id] = asyncio.Event()
+        text = " ".join(getattr(block, "text", "") for block in prompt).strip()
+        await self._send(session_id, UserMessageChunk(content=_text(text)))
+        words = [w.strip(".,!?").lower() for w in text.split()]
+        usage: Usage | None = None
+        known = False
+        for word in words:
+            handler = getattr(self, f"_do_{word}", None)
+            if handler is None:
+                continue
+            known = True
+            outcome = await handler(session_id, cancelled)
+            if outcome == "cancelled":
+                return PromptResponse(stop_reason="cancelled")
+            if isinstance(outcome, Usage):
+                usage = outcome
+        if not known:
+            await self._say(session_id, f"echo: {text}")
+        return PromptResponse(stop_reason="end_turn", usage=usage)
+
+    # -- behaviours -----------------------------------------------------------------
+
+    async def _say(self, session_id: str, text: str) -> None:
+        await self._send(session_id, AgentMessageChunk(content=_text(text)))
+
+    def _tool_id(self) -> str:
+        self._tools += 1
+        return f"tool-{uuid.uuid4().hex[:8]}"
+
+    async def _do_text(self, session_id: str, cancelled: asyncio.Event) -> None:
+        await self._send(session_id, AgentThoughtChunk(content=_text("Thinking.")))
+        for chunk in ("Hello ", "from the ", "fake agent."):
+            await self._say(session_id, chunk)
+
+    async def _do_tool(self, session_id: str, cancelled: asyncio.Event) -> None:
+        tool = self._tool_id()
+        await self._send(
+            session_id,
+            ToolCallStart(
+                tool_call_id=tool,
+                title="Run ls",
+                kind="execute",
+                status="pending",
+                raw_input={"command": "ls"},
+                locations=[ToolCallLocation(path="/sandbox")],
+            ),
+        )
+        await self._send(
+            session_id, ToolCallProgress(tool_call_id=tool, status="in_progress")
+        )
+        await self._send(
+            session_id,
+            ToolCallProgress(
+                tool_call_id=tool,
+                status="completed",
+                content=[
+                    ContentToolCallContent(type="content", content=_text("README.md"))
+                ],
+                raw_output={"exit": 0},
+            ),
+        )
+
+    async def _do_diff(self, session_id: str, cancelled: asyncio.Event) -> None:
+        tool = self._tool_id()
+        await self._send(
+            session_id,
+            ToolCallStart(
+                tool_call_id=tool,
+                title="Edit README.md",
+                kind="edit",
+                status="completed",
+                content=[
+                    FileEditToolCallContent(
+                        type="diff",
+                        path="/sandbox/README.md",
+                        old_text="old line\n",
+                        new_text="new line\n",
+                    ),
+                    FileEditToolCallContent(
+                        type="diff",
+                        path="/sandbox/NEW.md",
+                        old_text=None,
+                        new_text="hi\n",
+                    ),
+                ],
+                locations=[ToolCallLocation(path="/sandbox/README.md", line=1)],
+            ),
+        )
+
+    async def _do_plan(self, session_id: str, cancelled: asyncio.Event) -> None:
+        await self._send(
+            session_id,
+            AgentPlanUpdate(
+                entries=[
+                    PlanEntry(
+                        content="Read the code", priority="high", status="completed"
+                    ),
+                    PlanEntry(
+                        content="Write the fix", priority="medium", status="pending"
+                    ),
+                ]
+            ),
+        )
+
+    async def _do_permission(
+        self, session_id: str, cancelled: asyncio.Event
+    ) -> str | None:
+        tool = self._tool_id()
+        await self._send(
+            session_id,
+            ToolCallStart(
+                tool_call_id=tool,
+                title="Run rm -rf build",
+                kind="execute",
+                status="pending",
+            ),
+        )
+        assert self.client is not None
+        answer = await self.client.request_permission(
+            session_id=session_id,
+            tool_call=ToolCallUpdate(tool_call_id=tool, title="Run rm -rf build"),
+            options=[
+                PermissionOption(
+                    option_id="allow", name="Allow once", kind="allow_once"
+                ),
+                PermissionOption(option_id="reject", name="Reject", kind="reject_once"),
+            ],
+        )
+        outcome = answer.outcome
+        if outcome.outcome == "cancelled":
+            return "cancelled"
+        allowed = getattr(outcome, "option_id", None) == "allow"
+        await self._send(
+            session_id,
+            ToolCallProgress(
+                tool_call_id=tool,
+                status="completed" if allowed else "failed",
+                content=[
+                    ContentToolCallContent(
+                        type="content", content=_text("ran" if allowed else "rejected")
+                    )
+                ],
+            ),
+        )
+        return None
+
+    async def _do_question(
+        self, session_id: str, cancelled: asyncio.Event
+    ) -> str | None:
+        elicitation = self.capabilities.elicitation if self.capabilities else None
+        if elicitation is None or elicitation.form is None:
+            await self._say(session_id, "I cannot ask: no form elicitation.")
+            return None
+        assert self.client is not None
+        answer = await self.client.create_elicitation(
+            message="Which colour?",
+            mode=ElicitationFormSessionMode(
+                session_id=session_id,
+                requested_schema=ElicitationSchema(
+                    properties={
+                        "colour": ElicitationStringPropertySchema(title="Colour")
+                    },
+                    required=["colour"],
+                ),
+            ),
+        )
+        if answer.action == "cancel":
+            return "cancelled"
+        if answer.action == "decline":
+            await self._say(session_id, "No answer.")
+            return None
+        content = getattr(answer, "content", None) or {}
+        await self._say(session_id, f"You chose {json.dumps(content, sort_keys=True)}.")
+        return None
+
+    async def _do_usage(self, session_id: str, cancelled: asyncio.Event) -> Usage:
+        await self._send(
+            session_id,
+            UsageUpdate(used=1200, size=200000, cost=Cost(amount=0.01, currency="USD")),
+        )
+        return Usage(
+            total_tokens=30, input_tokens=20, output_tokens=10, cached_read_tokens=5
+        )
+
+    async def _do_mode(self, session_id: str, cancelled: asyncio.Event) -> None:
+        await self._say(session_id, f"mode: {self._modes.get(session_id, 'auto')}")
+
+    async def _do_wait(self, session_id: str, cancelled: asyncio.Event) -> str:
+        await cancelled.wait()
+        return "cancelled"
+
+    async def _do_hold(self, session_id: str, cancelled: asyncio.Event) -> str | None:
+        release = self.state / "release"
+        while not release.exists():
+            if cancelled.is_set():
+                return "cancelled"
+            await asyncio.sleep(0.02)
+        release.unlink(missing_ok=True)
+        await self._say(session_id, "released")
+        return None
+
+    async def _do_error(self, session_id: str, cancelled: asyncio.Event) -> None:
+        raise RequestError.internal_error({"details": "fake failure"})
+
+    async def _do_env(self, session_id: str, cancelled: asyncio.Event) -> None:
+        names = sorted(os.environ) if not self.in_process else []
+        await self._say(session_id, json.dumps({"env": names, "cwd": os.getcwd()}))
+
+    async def _do_stderr(self, session_id: str, cancelled: asyncio.Event) -> None:
+        line = "fake-acp-agent: a line on stderr\n"
+        if self._stderr is not None:
+            self._stderr(line)
+        else:
+            sys.stderr.write(line)
+            sys.stderr.flush()
+
+    async def _do_spawn(self, session_id: str, cancelled: asyncio.Event) -> None:
+        if self.in_process:
+            return
+        child = await asyncio.create_subprocess_exec("sleep", "300")  # a test child
+        (self.state / "child.pid").write_text(str(child.pid))
+
+    async def _do_exit(self, session_id: str, cancelled: asyncio.Event) -> None:
+        if self._exit_hook is not None:
+            self._exit_hook(3)
+            await asyncio.Event().wait()  # stopped from outside
+        sys.stderr.flush()
+        os._exit(3)
+
+
+async def serve(end: Any, *, state_dir: str, in_process: bool = False) -> None:
+    """Serve ACP on an ``AgentConnection`` (the in-memory transport's agent end)."""
+    from naas_abi_core.services.agent_session.acp_transport import ByteStreamTransport
+    from naas_abi_core.services.agent_session.adapters.secondary.AgentTransportInMemoryAdapter import (
+        AgentExit,
+    )
+
+    exits: list[int] = []
+
+    def exit_hook(status: int) -> None:
+        exits.append(status)
+        end.close_all()  # as a process that stops: both streams end
+
+    agent = FakeAcpAgent(
+        state_dir,
+        in_process=in_process,
+        stderr=getattr(end, "write_stderr", None),
+        exit_hook=exit_hook if in_process else None,
+    )
+    conn = AgentSideConnection(
+        cast(Any, agent),
+        ByteStreamTransport(end),
+        listening=False,
+        use_unstable_protocol=True,
+    )
+    try:
+        await conn.listen()
+    finally:
+        await conn.close()
+    if exits:
+        raise AgentExit(exits[0])
+
+
+def main(argv: list[str] | None = None) -> None:
+    parser = argparse.ArgumentParser(prog="fake_acp_agent", description=__doc__)
+    parser.add_argument(
+        "--state-dir",
+        default=os.environ.get("FAKE_ACP_STATE_DIR", ".fake_acp_agent"),
+    )
+    args = parser.parse_args(argv)
+    agent = cast(Any, FakeAcpAgent(args.state_dir))
+    asyncio.run(run_agent(agent, use_unstable_protocol=True))
+
+
+if __name__ == "__main__":
+    main()

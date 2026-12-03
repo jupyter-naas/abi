@@ -1,0 +1,229 @@
+"""Sessions, events and prompts on the wire (``agent_session.v1``), both ways.
+
+Shared by the NATS primary and its client. An event's data, and a question's
+answer, travel as one JSON object (UTF-8): JSON keeps integers exact, which
+``google.protobuf.Struct`` does not.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterable
+from datetime import UTC
+from typing import Any
+
+from naas_abi_proto.agent_session.v1 import agent_session_pb2 as pb
+from naas_abi_proto.vector_store.values import decode_object, encode_object
+
+from naas_abi_core.services.agent_session.AgentSessionPorts import (
+    AgentInfo,
+    Answer,
+    EventKind,
+    Session,
+    SessionEvent,
+    SessionState,
+)
+from naas_abi_core.services.agent_session.MachinePorts import Machine, MachineState
+
+# A follow frame closes once its events reach this size, or this count.
+FRAME_BYTES = 512 * 1024
+FRAME_EVENTS = 200
+
+
+# -- sessions ---------------------------------------------------------------------------
+
+
+def session_to_pb(session: Session) -> pb.AgentSession:
+    message = pb.AgentSession(
+        id=session.id,
+        owner=session.owner,
+        workspace_id=session.workspace_id,
+        profile_id=session.profile_id,
+        state=session.state.value,
+        title=session.title,
+        open_requests=[
+            pb.RequestRef(request_id=request_id, kind=kind)
+            for request_id, kind in session.open_requests
+        ],
+        last_seq=session.last_seq,
+        version=session.version,
+    )
+    message.created_at.FromDatetime(session.created_at)
+    message.updated_at.FromDatetime(session.updated_at)
+    message.last_activity_at.FromDatetime(session.last_activity_at)
+    for name in ("container", "acp_session_id", "mode", "current_turn_id", "runner"):
+        value = getattr(session, name)
+        if value is not None:
+            setattr(message, name, value)
+    if session.agent is not None:
+        message.agent.CopyFrom(
+            pb.AgentInfo(
+                name=session.agent.name,
+                version=session.agent.version,
+                protocol_version=session.agent.protocol_version,
+                load_session=session.agent.load_session,
+            )
+        )
+    return message
+
+
+def _optional(message: Any, name: str) -> Any:
+    return getattr(message, name) if message.HasField(name) else None
+
+
+def pb_to_session(message: pb.AgentSession) -> Session:
+    agent = None
+    if message.HasField("agent"):
+        agent = AgentInfo(
+            name=message.agent.name,
+            version=message.agent.version,
+            protocol_version=message.agent.protocol_version,
+            load_session=message.agent.load_session,
+        )
+    return Session(
+        id=message.id,
+        owner=message.owner,
+        workspace_id=message.workspace_id,
+        profile_id=message.profile_id,
+        state=SessionState(message.state),
+        created_at=message.created_at.ToDatetime(tzinfo=UTC),
+        updated_at=message.updated_at.ToDatetime(tzinfo=UTC),
+        last_activity_at=message.last_activity_at.ToDatetime(tzinfo=UTC),
+        container=_optional(message, "container"),
+        title=message.title,
+        acp_session_id=_optional(message, "acp_session_id"),
+        agent=agent,
+        mode=_optional(message, "mode"),
+        current_turn_id=_optional(message, "current_turn_id"),
+        open_requests=tuple((r.request_id, r.kind) for r in message.open_requests),
+        last_seq=message.last_seq,
+        runner=_optional(message, "runner"),
+        version=message.version,
+    )
+
+
+# -- events -----------------------------------------------------------------------------
+
+
+def event_to_pb(event: SessionEvent) -> pb.AgentSessionEvent:
+    message = pb.AgentSessionEvent(
+        session_id=event.session_id,
+        seq=event.seq,
+        kind=event.kind.value,
+        data=encode_object(event.data),
+    )
+    message.at.FromDatetime(event.at)
+    if event.turn_id is not None:
+        message.turn_id = event.turn_id
+    return message
+
+
+def pb_to_event(message: pb.AgentSessionEvent) -> SessionEvent:
+    return SessionEvent(
+        session_id=message.session_id,
+        seq=message.seq,
+        at=message.at.ToDatetime(tzinfo=UTC),
+        kind=EventKind(message.kind),
+        data=decode_object(message.data),
+        turn_id=_optional(message, "turn_id"),
+    )
+
+
+def decode_frame(frame: bytes) -> tuple[list[SessionEvent], bool]:
+    message = pb.FollowFrame.FromString(frame)
+    return [pb_to_event(event) for event in message.events], message.end
+
+
+# -- prompts and answers ---------------------------------------------------------------
+
+
+def content_to_pb(content: str | list[dict[str, Any]]) -> list[pb.ContentBlock]:
+    """A prompt's blocks. The service checks them: only text blocks pass."""
+    if isinstance(content, str):
+        return [pb.ContentBlock(type="text", text=content)]
+    blocks = []
+    for block in content:
+        message = pb.ContentBlock(type=str(block.get("type", "text")))
+        text = block.get("text")
+        if isinstance(text, str):
+            message.text = text
+        blocks.append(message)
+    return blocks
+
+
+def pb_to_content(blocks: Iterable[pb.ContentBlock]) -> list[dict[str, Any]]:
+    content: list[dict[str, Any]] = []
+    for block in blocks:
+        value: dict[str, Any] = {"type": block.type}
+        if block.HasField("text"):
+            value["text"] = block.text
+        content.append(value)
+    return content
+
+
+def answer_to_pb(answer: Answer, request: pb.AnswerRequest) -> pb.AnswerRequest:
+    if answer.option_id is not None:
+        request.option_id = answer.option_id
+    if answer.action is not None:
+        request.action = answer.action
+    if answer.content is not None:
+        request.content = encode_object(answer.content)
+    return request
+
+
+def pb_to_answer(request: pb.AnswerRequest) -> Answer:
+    return Answer(
+        option_id=_optional(request, "option_id"),
+        action=_optional(request, "action"),  # type: ignore[arg-type]
+        content=decode_object(request.content) if request.HasField("content") else None,
+    )
+
+
+# -- machines ---------------------------------------------------------------------------
+
+
+def machine_to_pb(machine: Machine) -> pb.Machine:
+    message = pb.Machine(
+        id=machine.id,
+        owner=machine.owner,
+        name=machine.name,
+        account_id=machine.account_id,
+        account_name=machine.account_name,
+        os=machine.os,
+        arch=machine.arch,
+        node_version=machine.node_version,
+        direct_allowed=machine.direct_allowed,
+        state=machine.state.value,
+        online=machine.online,
+        subject_prefix=machine.subject_prefix,
+    )
+    message.created_at.FromDatetime(machine.created_at)
+    if machine.last_seen_at is not None:
+        message.last_seen_at.FromDatetime(machine.last_seen_at)
+    if machine.removed_at is not None:
+        message.removed_at.FromDatetime(machine.removed_at)
+    return message
+
+
+def pb_to_machine(message: pb.Machine) -> Machine:
+    def at(name: str) -> Any:
+        if not message.HasField(name):
+            return None
+        return getattr(message, name).ToDatetime(tzinfo=UTC)
+
+    return Machine(
+        id=message.id,
+        owner=message.owner,
+        name=message.name,
+        account_id=message.account_id,
+        account_name=message.account_name,
+        subject_token=message.subject_prefix.rsplit(".", 1)[-1],
+        os=message.os,
+        arch=message.arch,
+        node_version=message.node_version,
+        direct_allowed=message.direct_allowed,
+        state=MachineState(message.state),
+        online=message.online,
+        created_at=message.created_at.ToDatetime(tzinfo=UTC),
+        last_seen_at=at("last_seen_at"),
+        removed_at=at("removed_at"),
+    )

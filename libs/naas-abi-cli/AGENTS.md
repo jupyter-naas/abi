@@ -283,6 +283,44 @@ Consequences:
 - Tests: `deploy/stack_access_test.py` renders every Compose file and runs the Fuseki,
   Redis and Qdrant start scripts.
 
+## Decision: enrolled machines on Dokploy (the `nats-ws` relay)
+
+Context: enrolled machines connect to the broker's WebSocket listener at
+`wss://<PUBLIC_API_HOST>/nats` (`nats.conf`, port 8080, `no_tls`; the auth callout
+admits `machine/` accounts only there). Dokploy's Traefik reaches only containers on
+the external `dokploy-network`, which every stack on the server shares. A container on
+two networks looks up a bare name on the network whose name sorts first, so `nats` on
+`dokploy-network` would let the other stacks reach its client port (4222), and their
+engines, which call `nats:4222` by its bare name, could pick this broker.
+
+Decision:
+
+- `nats` never joins `dokploy-network`. In NATS mode, `abi deploy dokploy` renders the
+  listener in `nats.conf` (internal, no host port) and a relay service, `nats-ws`: one
+  `caddy reverse-proxy --from :8080 --to ${ABI_STACK_NAME}-nats:8080` line (the Caddy
+  image tag of `abi deploy local`, no config file, plain HTTP: TLS ends at Traefik).
+- The relay joins `dokploy-network` and the internal network `nats-ws`, which only it
+  and `nats` join. It calls the broker by the stack-unique alias
+  `${ABI_STACK_NAME}-nats` on that network, never by `nats`, a name another stack's
+  service can hold on `dokploy-network`. It forwards to the WebSocket port only.
+- It is off by default: `profiles: ["machines"]`, as `mcp-server` has `["mcp"]`. The
+  operator adds `machines` to `COMPOSE_PROFILES` in Dokploy's Environment tab. Without
+  it there is no `/nats` router.
+- Traefik: router `${ABI_STACK_NAME}-nats`, ``Host(`${PUBLIC_API_HOST}`) &&
+  Path(`/nats`)`` on `websecure`, priority 1000, above the API router (whose priority
+  is the length of its rule).
+- The relay has no `env_file`, no environment, no secret, no volume (the image's
+  `/data` and `/config` are `tmpfs`) and no published port.
+- Classic mode (RabbitMQ) has no listener and no relay.
+
+Consequences:
+
+- Other stacks on the server can reach the relay on `dokploy-network`, as Traefik
+  does. That is the public way in: the callout admits machine keys only.
+- NATS does not read `X-Forwarded-For`: the broker and the callout see the relay's
+  address, not the machine's.
+- Tests: `deploy/dokploy_test.py`, `deploy/stack_access_test.py`.
+
 ## Decision: the coding stack's networks and Coder's owner
 
 Decision:

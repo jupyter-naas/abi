@@ -6,7 +6,8 @@ import { useSheetsStore } from '@/stores/sheets';
 import { useWorkspaceStore } from '@/stores/workspace';
 
 import {
-  pickSheetsOfficeAgent,
+  pickFeaturePaneAgent,
+  pickPaneOfficeAgent,
   pickWorkspaceDefaultAgent,
 } from './pick-workspace-default-agent';
 import {
@@ -52,7 +53,7 @@ describe('pickWorkspaceDefaultAgent', () => {
 
 });
 
-describe('pickSheetsOfficeAgent', () => {
+describe("pickFeaturePaneAgent on 'sheets'", () => {
   it('prefers listed Nexus Sheets over the workspace default', () => {
     const orchestrator = { id: 'default', isDefault: true, name: 'Orchestrator' };
     const sheets = {
@@ -61,13 +62,13 @@ describe('pickSheetsOfficeAgent', () => {
       name: 'Sheets',
       class_name: 'naas_abi.agents.SheetsAgent/SheetsAgent',
     };
-    expect(pickSheetsOfficeAgent([orchestrator, sheets])?.id).toBe('sheets');
+    expect(pickFeaturePaneAgent([orchestrator, sheets], 'sheets')?.id).toBe('sheets');
   });
 
   it('falls back to the workspace default when Sheets is not on the roster', () => {
     const orchestrator = { id: 'default', isDefault: true, name: 'Orchestrator' };
     const abi = { id: 'abi', isDefault: false, name: 'Abi' };
-    expect(pickSheetsOfficeAgent([abi, orchestrator])?.id).toBe('default');
+    expect(pickFeaturePaneAgent([abi, orchestrator], 'sheets')?.id).toBe('default');
   });
 
   it('ignores an office agent that is not Nexus Sheets', () => {
@@ -78,7 +79,42 @@ describe('pickSheetsOfficeAgent', () => {
       name: 'Office Sheets',
       class_name: 'acme.office.agents.SheetSheetsAgent/SheetSheetsAgent',
     };
-    expect(pickSheetsOfficeAgent([orchestrator, other])?.id).toBe('default');
+    expect(pickFeaturePaneAgent([orchestrator, other], 'sheets')?.id).toBe('default');
+  });
+});
+
+describe('pickPaneOfficeAgent on Sheets', () => {
+  const orchestrator = { id: 'default', isDefault: true, name: 'Bob' };
+  const documents = {
+    id: 'documents',
+    isDefault: false,
+    name: 'Documents',
+    class_name: 'naas_abi.agents.DocumentsAgent/DocumentsAgent',
+  };
+  const sheets = {
+    id: 'sheets',
+    isDefault: false,
+    name: 'Sheets',
+    class_name: 'naas_abi.agents.SheetsAgent/SheetsAgent',
+  };
+
+  it('pins Sheets on an open workbook, not the workspace default', () => {
+    expect(pickPaneOfficeAgent([orchestrator, documents, sheets], { onSheets: true })?.id).toBe(
+      'sheets',
+    );
+  });
+
+  it('falls back to the workspace default when Sheets is not listed', () => {
+    expect(pickPaneOfficeAgent([orchestrator, documents], { onSheets: true })?.id).toBe('default');
+  });
+
+  it('prefers Sheets when another office surface claims the route too', () => {
+    expect(
+      pickPaneOfficeAgent([orchestrator, documents, sheets], {
+        onSheets: true,
+        onDocuments: true,
+      })?.id,
+    ).toBe('sheets');
   });
 });
 

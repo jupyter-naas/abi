@@ -989,6 +989,7 @@ operations map):
 | `discovery` | `module`, `agent`, `model`, `app`, `job`, `job_run` (path, platform), `run` (path, personal, platform) |
 | `source_control` | `repo` (id prefix), `branch`, `proposal` (path), `forge_user` (personal, platform) |
 | `coding_environment` | `environment` (path, personal, placed), `template` (platform), `coder_user` (personal, platform) |
+| `agent_session` | `session` (path, personal, placed), `machine` (path, personal, platform), `service` (singleton, platform) |
 | `identity` | `provider` (opaque, platform) |
 | `iam` | `attachment` (path, at its scope's container), `policy` and `group` (opaque, at their owner); `principal`, `key` (personal for personal keys), `manifest`, `placement`, `container`, `catalog`, `audience` (platform); `scope` (deprecated, authorizes nothing) |
 | `module` | `agent`, `app`, `workflow`, `pipeline` (path, module scopes): see "Module scopes" |
@@ -1189,6 +1190,7 @@ attachment per scope.
 | `builtin.owner` | admin (`iam:ViewAs` included), plus every action on every `attachment/…` (owner included) and every `owner_only` action | every `policy_only` type; every module scope type; `iam:MapIdpGroup`, `iam:UnmapIdpGroup` |
 | `builtin.platform_admin` | `*` on `*` (attached without scope) | sealed resources |
 | `builtin.self` | held implicitly by every user (no attachment row, unknown users included; `explain` shows it with no attachment id): the catalogs' `self_` rows, plus the deployment's **self grants** (`set_self_grants`, `roles.SelfGrant`, stored as `GrantSelf…` statements and read back by every regeneration, as the platform grants are: Nexus's personal workspaces when its configuration allows them) | none |
+| `builtin.machine` | attached by `create_service_account` to each `machine/<name>` account: `iam:ListKeys`, `iam:CreateKey`, `iam:RevokeKey` on `abi:iam:key/${principal.id}/*` (its own keys, for rotation) | everything else |
 
 - **IAM administration is the admins' and owners'.** Viewers and members hold nothing
   of the `iam` catalog at their scope (no list, no read): every IAM administration
@@ -2167,7 +2169,7 @@ iam.broker_permissions(principal, key)  # records from authenticate_key; never c
   (base64url, no padding). Only `sha256(secret)` is stored (a fast hash suffices for 256
   bits of entropy), compared in constant time; the key is shown once. The value reaches
   a module as `ABI_SERVICE_KEY`. At most five active per account; `ci/*` and `machine/*` keys
-  expire in 90 days by default (`_KeySpec.expiry`), module keys never, personal keys within a year. Revocation takes effect at the next
+  expire in 90 days by default (`_KeySpec.expiry`), `machine/*` keys never later, module keys never, personal keys within a year. Revocation takes effect at the next
   exchange and at the broker within seconds: the engine's connection warden ends
   the key's connections, and the callout refuses them when they reconnect. `rotate_key` gives the new key a fresh default life and, at the
   limit of five, revokes the old key first. `last_used_at` is written at most
@@ -2240,7 +2242,8 @@ iam.broker_permissions(principal, key)  # records from authenticate_key; never c
   checked at submission, registered at approval.
   `modules.auto_approve` approves on submission (the `abi dev` overlay only; fresh
   configs and the Docker templates keep `false`). A manifest whose bus topics sit under a
-  reserved root or nested in another approved topic is refused at submission and approval.
+  reserved root (`abi`, `evt`, `_INBOX`, `triple_store`, `agent_session`, `$`, `_`) or
+  nested in another approved topic is refused at submission and approval.
 - **First-party modules.** `provision_first_party_module(project, module_id, key=,
   manifest=)` readies a module that ships with the engine, at boot, in process only
   (unchecked like `bootstrap`; no NATS endpoint). The engine calls it for the built-in
@@ -2254,9 +2257,14 @@ iam.broker_permissions(principal, key)  # records from authenticate_key; never c
     installed package and never received from the module, is approved (`decided_by`
     `engine (first-party module)`). Whatever else the module submits waits for
     review, and a version an operator rejected stays rejected.
-- **Machine accounts** are `machine/<name>` (`machines.py`; an owner is optional). They hold
-  no policy at creation, so the broker gives them only the "Always" subjects until a policy
-  grants more, and never hosting subjects: a machine is not a module. Their keys expire in 90 days by default. The
+- **Machine accounts** are `machine/<name>` (`machines.py`; an owner is optional). At
+  creation they hold `builtin.machine` only (their own keys, for rotation). The broker gives
+  them the "Always" subjects, IAM's key calls and their node's subtree
+  `abi.node.<subject token>.>` (`broker.node_subjects`, publish and subscribe: the engine
+  requests there and the node answers on reply inboxes), and never hosting subjects: a
+  machine is not a module. An enrolled machine (`agent_session`'s `enrol`) is one of
+  these, made by the engine with the code's owner as `owner_id`. Their keys expire in 90 days by default,
+  and never later: a longer `expires_at` is refused, since a machine makes its own keys. The
   broker's WebSocket listener, the only way in from outside the host, admits machine keys
   only; the client port admits every service key (the listener rule, engine `AGENTS.md`).
   Operators run `abi iam machine create|list|revoke`: `create` shows the key once,
@@ -2298,7 +2306,7 @@ short:
 | Source | Publish | Subscribe |
 |---|---|---|
 | Always | IAM's read-only and self-service operations (`broker.IAM_ALWAYS`: `token`, `exchange_token`, `jwks`, `submit_manifest`, `get_manifest`, `find_service_account`, `authorize`, `authorize_declared`, `filter`, `grantable`, and `register_container`, `delete_container`, `get_container`, which IAM decides with the container type's own actions: create, delete, and any action of the type for a read; never `abi.iam.v1.changed`), the engine's broker control `abi.broker.v1.*`, reply and stream inboxes (`broker.REPLY_INBOXES`, `STREAM_INBOXES`), `abi.rpc.overflow.>` | its own inboxes `_INBOX.<key id>.m.>` |
-| Machine (`machine/<name>`) | the Always row only, until a policy is attached | its own inboxes only |
+| Machine (`machine/<name>`) | its node's subtree `abi.node.<subject token>.>` (`broker.node_subjects`), and `builtin.machine`'s key calls | its own inboxes, and its node's subtree |
 | Hosting | the completion notices of its own jobs' runs (`abi.jobdone.<project>.<module hash>.<job hash>`) | `abi.agent.<project>.<sa>.>`, `abi.mod.<project>.<sa>.>`; its jobs' consumers |
 | `discovery:GetJobRun` on `job_run/<project>/<module>/...` | none | that module's (or job's) completion notices: a notice only wakes a waiter, which reads the run record again |
 | Each action with an Allow (any resource) and no Deny on every resource | that action's catalog `subjects` (a stream action adds the service's transfer subjects); a service without a registered catalog grants its whole `abi.svc.<service>.v1.>` | none |
@@ -2516,8 +2524,10 @@ The engine's broker control (`engine/nats_broker_control.py`,
 `abi.broker.v1.<operation>`) creates the streams and consumers modules use
 and writes the jobs stream for them, checked against `broker_grants`:
 modules never create or change a stream or a consumer. `broker.py` documents what each grant
-reaches; a bus topic under `abi`, `evt`, `_INBOX`, `triple_store`, `$` or `_` is
-refused at submission and approval. A module's connection is offered `broker.IAM_ALWAYS`
+reaches; a bus topic under `abi`, `evt`, `_INBOX`, `triple_store`, `agent_session`,
+`$` or `_` is refused at submission and approval (the platform's topics: the bus
+checks no subscriber, so a granted platform topic would skip the owning service's
+checks). A module's connection is offered `broker.IAM_ALWAYS`
 only; the other IAM operations (every mutation, every list) need
 the matching `iam:` action. Bus and event grants follow the action
 (`bus:Publish` vs `bus:Consume`; `event:Append` publishes, the read actions

@@ -406,9 +406,14 @@ export const useAgentsStore = create<AgentsState>()(
             // from the other one must not pin Documents on /slides or Slides
             // on /documents, and a slug like board-documents must not flip
             // the surface.
-            const { appAgentRefForPane, featureOpenResource, getPaneSurfaceForPath, routeWithSearch } =
-              await import('@/lib/feature-office-agents');
-            const { isNexusDocumentsAgent, officeSurfaceFromPath, pickPaneOfficeAgent } =
+            const {
+              appAgentRefForPane,
+              featureOpenResource,
+              getPaneSurfaceForPath,
+              isFeatureOfficeAgent,
+              routeWithSearch,
+            } = await import('@/lib/feature-office-agents');
+            const { officeSurfaceFromPath, pickPaneOfficeAgent } =
               await import('@/lib/pick-workspace-default-agent');
             const { pickPaneAgentForSurface } = await import('@/lib/feature-agent-pane');
             const { useFeaturePaneStore } = await import('./feature-pane');
@@ -420,7 +425,7 @@ export const useAgentsStore = create<AgentsState>()(
             if (
               onDocuments &&
               !force &&
-              !formattedAgents.some((agent) => isNexusDocumentsAgent(agent))
+              !formattedAgents.some((agent) => isFeatureOfficeAgent(agent, 'documents'))
             ) {
               await get().fetchAgents(workspaceId, true);
               return;

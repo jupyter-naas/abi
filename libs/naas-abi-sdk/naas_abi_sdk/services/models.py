@@ -286,7 +286,6 @@ class VectorDocument:
     id: str = ""
     vector: list[float] | None = None
     metadata: dict[str, Any] = field(default_factory=dict)
-    payload: dict[str, Any] | None = None
 
 
 @dataclass
@@ -295,7 +294,6 @@ class SearchResult:
     score: float = 0.0
     vector: list[float] | None = None
     metadata: dict[str, Any] | None = None
-    payload: dict[str, Any] | None = None
 
 
 @dataclass
@@ -310,6 +308,9 @@ class CollectionInfo:
     dimension: int | None = None
     distance_metric: str | None = None
     size: int = 0
+    # The model its vectors come from; None when nothing is recorded (or an
+    # engine older than the field answers).
+    embedding_model: str | None = None
 
 
 @dataclass
@@ -319,6 +320,52 @@ class StoredEvent:
     seq: int = 0
     timestamp: str = ""
     payload: bytes = b""
+
+
+@dataclass
+class AgentInfo:
+    name: str = ""
+    version: str = ""
+    protocol_version: int = 0
+    load_session: bool = False
+
+
+@dataclass
+class RequestRef:
+    request_id: str = ""
+    kind: str = ""
+
+
+@dataclass
+class AgentSession:
+    id: str = ""
+    owner: str = ""
+    workspace_id: str = ""
+    profile_id: str = ""
+    state: str = ""
+    created_at: datetime | None = None
+    updated_at: datetime | None = None
+    last_activity_at: datetime | None = None
+    container: str | None = None
+    title: str = ""
+    acp_session_id: str | None = None
+    agent: AgentInfo | None = None
+    mode: str | None = None
+    current_turn_id: str | None = None
+    open_requests: list[RequestRef] = field(default_factory=list)
+    last_seq: int = 0
+    runner: str | None = None
+    version: int = 0
+
+
+@dataclass
+class AgentSessionEvent:
+    session_id: str = ""
+    seq: int = 0
+    at: datetime | None = None
+    kind: str = ""
+    data: dict[str, Any] = field(default_factory=dict)
+    turn_id: str | None = None
 
 
 @dataclass
@@ -336,6 +383,14 @@ class FieldSpec:
 
 
 @dataclass
+class IndexSpec:
+    # A compound index: 1 to 6 equality fields, then one sort field. It serves
+    # a find with an eq on each equality field, ordered by the sort field.
+    equal: tuple[str, ...]
+    sort: str
+
+
+@dataclass
 class CollectionSpec:
     name: str
     fields: tuple[FieldSpec, ...] = ()
@@ -343,6 +398,8 @@ class CollectionSpec:
     # The data field holding each document's partition: set when the
     # collection is created, never changed. Unique constraints apply per partition.
     partition_key: str | None = None
+    # Compound indexes: declarations add up, none is removed.
+    indexes: tuple[IndexSpec, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -386,6 +443,12 @@ class Page:
     cursor: str | None
 
 
+@dataclass
+class AgentSessionPage:
+    items: list[AgentSession]
+    cursor: str | None = None
+
+
 DTO_TYPES = {
     "abi.object_storage.v1.ObjectMetaData": ObjectMetaData,
     "abi.activity_log.v1.ActivityEvent": ActivityEvent,
@@ -422,4 +485,8 @@ DTO_TYPES = {
     "abi.vector_store.v1.VectorPage": VectorPage,
     "abi.vector_store.v1.CollectionInfo": CollectionInfo,
     "abi.event.v1.StoredEvent": StoredEvent,
+    "abi.agent_session.v1.AgentInfo": AgentInfo,
+    "abi.agent_session.v1.RequestRef": RequestRef,
+    "abi.agent_session.v1.AgentSession": AgentSession,
+    "abi.agent_session.v1.AgentSessionEvent": AgentSessionEvent,
 }

@@ -155,7 +155,10 @@ class DocumentTaskNoteRepository:
         for note in await self._store.all(NOTES, [("task", "eq", task_id)]):
             apart = await self._apart(note) if note.data["comments_apart"] else []
             await self._store.write(
-                [Delete(NOTES, note.id), *(Delete(COMMENTS, c.id) for c in apart)]
+                [
+                    Delete(NOTES, note.id, note.partition),
+                    *(Delete(COMMENTS, c.id, c.partition) for c in apart),
+                ]
             )
 
     async def _notes(self, found: Sequence[Stored]) -> list[TaskNote]:

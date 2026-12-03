@@ -1,0 +1,59 @@
+@prefix abi: <http://ontology.naas.ai/abi/> .
+@prefix as: <http://ontology.naas.ai/abi/agent_session/> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+#################################################################
+#    Agent session audit events (subclasses of abi:LogProcess)
+#################################################################
+
+as:AgentSessionStarted a owl:Class ;
+    rdfs:subClassOf abi:LogProcess ;
+    rdfs:label "Agent Session Started"@en ;
+    rdfs:comment "A person started an agent session."@en .
+
+as:AgentSessionPrompted a owl:Class ;
+    rdfs:subClassOf abi:LogProcess ;
+    rdfs:label "Agent Session Prompted"@en ;
+    rdfs:comment "A person sent a prompt to an agent session: a turn started."@en .
+
+as:AgentSessionAnswered a owl:Class ;
+    rdfs:subClassOf abi:LogProcess ;
+    rdfs:label "Agent Session Answered"@en ;
+    rdfs:comment "A person answered a permission request or a question of an agent."@en .
+
+as:AgentSessionCancelled a owl:Class ;
+    rdfs:subClassOf abi:LogProcess ;
+    rdfs:label "Agent Session Cancelled"@en ;
+    rdfs:comment "A person cancelled the running turn of an agent session."@en .
+
+as:AgentSessionClosed a owl:Class ;
+    rdfs:subClassOf abi:LogProcess ;
+    rdfs:label "Agent Session Closed"@en ;
+    rdfs:comment "A person closed an agent session."@en .
+
+as:MachineEnrolled a owl:Class ;
+    rdfs:subClassOf abi:LogProcess ;
+    rdfs:label "Machine Enrolled"@en ;
+    rdfs:comment "A person enrolled a machine with a one-time code."@en .
+
+as:MachineRemoved a owl:Class ;
+    rdfs:subClassOf abi:LogProcess ;
+    rdfs:label "Machine Removed"@en ;
+    rdfs:comment "A machine was removed: its keys revoked, its node cut off."@en .
+
+#################################################################
+#    Data properties
+#################################################################
+
+as:user a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "user"@en .
+as:sessionId a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "session id"@en .
+as:workspaceId a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "workspace id"@en .
+as:profileId a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "profile id"@en .
+as:turnId a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "turn id"@en .
+as:requestId a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "request id"@en .
+as:requestKind a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "request kind"@en .
+as:machineId a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "machine id"@en .
+as:owner a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "owner"@en .
+as:accountName a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "account name"@en .

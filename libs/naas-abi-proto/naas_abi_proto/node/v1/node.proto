@@ -1,0 +1,160 @@
+// node/v1: the engine and the node of an enrolled machine (abi-node).
+//
+// The node answers on its own subtree, `abi.node.<subject token>`
+// (naas_abi_proto.node.contract), the only subjects its service key reaches
+// besides the broker's "Always" set and reply inboxes. The engine starts every
+// exchange; the node publishes nothing else but its heartbeat.
+//
+// Subjects (request and response, under the node's prefix):
+//   <prefix>.ping            PingRequest -> PingResponse
+//   <prefix>.open            OpenRequest -> OpenResponse
+//   <prefix>.input           InputRequest -> InputResponse
+//   <prefix>.kill            KillRequest -> KillResponse
+//   <prefix>.resize          ResizeRequest -> ResizeResponse
+//   <prefix>.status          StatusRequest -> StatusResponse
+//   <prefix>.close_session   CloseSessionRequest -> CloseSessionResponse
+// Published by the node:
+//   <prefix>.heartbeat       Heartbeat, every 10 s
+//
+// Output: the node holds a process's stdout as app.v1 frames (binary
+// WebSocketFrame, the SDK's app_frames.FrameSource) on the stream inbox that
+// OpenResponse names; the engine pulls them (FrameReader). A process the engine
+// does not pull for 60 s is killed. Input: each InputRequest is answered once
+// its bytes are written; the answer is the flow control.
+//
+// No message carries a secret: no key, no token, no credential value. A
+// credential is named only, and the node holds its value.
+syntax = "proto3";
+
+package abi.node.v1;
+
+import "naas_abi_proto/common/v1/common.proto";
+import "google/protobuf/timestamp.proto";
+
+// What a node says about itself: in a ping's answer and in each heartbeat.
+message NodeFacts {
+  string os = 1;
+  string arch = 2;
+  string node_version = 3;
+  // Started with --allow-direct.
+  bool direct_allowed = 4;
+  // Its local sandbox gateway answers.
+  bool gateway_ready = 5;
+  // The sessions that have a sandbox (or a direct working folder) on it.
+  repeated string open_sessions = 6;
+}
+
+message Heartbeat {
+  NodeFacts facts = 1;
+  google.protobuf.Timestamp at = 2;
+}
+
+message PingRequest {
+  // Who asks (the engine, for the session's owner) and the trace.
+  abi.common.v1.CallContext context = 1;
+}
+
+message PingResponse {
+  abi.common.v1.CallError error = 1;
+  NodeFacts facts = 2;
+}
+
+// Start one agent process for a session. The session's sandbox is made at its
+// first open and stays until close_session, so that a later open finds the
+// agent's files.
+message OpenRequest {
+  // Who asks (the engine, for the session's owner) and the trace.
+  abi.common.v1.CallContext context = 1;
+  string session_id = 2;
+  // The owner's principal id.
+  string owner = 3;
+  string command = 4;
+  repeated string args = 5;
+  // Non-secret values only.
+  map<string, string> env = 6;
+  // Relative to the session's working folder.
+  optional string cwd = 7;
+  // The sandbox image, by digest (<repository>@sha256:<hex>).
+  string image = 8;
+  // The sandbox's network policy (JSON). Empty: no egress.
+  bytes network_policy = 9;
+  // Names of machine-local credentials the sandbox may use.
+  repeated string credentials = 10;
+  // Run as the user, with no sandbox: only when the node allows it.
+  bool direct = 11;
+  bool tty = 12;
+  uint32 cols = 13;
+  uint32 rows = 14;
+}
+
+message OpenResponse {
+  abi.common.v1.CallError error = 1;
+  string process_id = 2;
+  // Where the engine pulls the process's stdout (app.v1 frames).
+  string output_inbox = 3;
+  // The mode the process really runs in.
+  bool direct = 4;
+  // The working folder as the agent sees it.
+  string cwd = 5;
+}
+
+message InputRequest {
+  // Who asks (the engine, for the session's owner) and the trace.
+  abi.common.v1.CallContext context = 1;
+  string process_id = 2;
+  bytes data = 3;
+  // Close the process's stdin after `data`.
+  bool eof = 4;
+}
+
+message InputResponse {
+  abi.common.v1.CallError error = 1;
+}
+
+// Stop the process and every process it started.
+message KillRequest {
+  // Who asks (the engine, for the session's owner) and the trace.
+  abi.common.v1.CallContext context = 1;
+  string process_id = 2;
+}
+
+message KillResponse {
+  abi.common.v1.CallError error = 1;
+}
+
+message ResizeRequest {
+  // Who asks (the engine, for the session's owner) and the trace.
+  abi.common.v1.CallContext context = 1;
+  string process_id = 2;
+  uint32 cols = 3;
+  uint32 rows = 4;
+}
+
+message ResizeResponse {
+  abi.common.v1.CallError error = 1;
+}
+
+message StatusRequest {
+  // Who asks (the engine, for the session's owner) and the trace.
+  abi.common.v1.CallContext context = 1;
+  string process_id = 2;
+}
+
+message StatusResponse {
+  abi.common.v1.CallError error = 1;
+  bool running = 2;
+  optional int32 exit_status = 3;
+  // A short tail of stderr, for errors.
+  string stderr_tail = 4;
+}
+
+// Stop the session's processes and remove its sandbox and its files.
+message CloseSessionRequest {
+  // Who asks (the engine, for the session's owner) and the trace.
+  abi.common.v1.CallContext context = 1;
+  string session_id = 2;
+}
+
+message CloseSessionResponse {
+  abi.common.v1.CallError error = 1;
+}

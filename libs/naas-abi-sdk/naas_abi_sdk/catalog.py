@@ -2,6 +2,24 @@
 
 OPERATIONS = {
     "activity_log": ["record", "query", "list_actors", "shutdown"],
+    "agent_session": [
+        "start",
+        "prompt",
+        "answer",
+        "cancel",
+        "resume",
+        "close",
+        "list",
+        "list_all",
+        "get",
+        "events",
+        "create_enrol_code",
+        "enrol_machine",
+        "list_machines",
+        "list_all_machines",
+        "get_machine",
+        "remove_machine",
+    ],
     "cache": [
         "get",
         "set",
@@ -241,10 +259,13 @@ OPERATIONS = {
     "vector_store": [
         "initialize",
         "create_collection",
+        "set_collection_embedding_model",
         "delete_collection",
         "list_collections",
         "store_vectors",
         "search",
+        "search_text",
+        "supports_text_search",
         "get_vector",
         "update_vector",
         "delete_vectors",

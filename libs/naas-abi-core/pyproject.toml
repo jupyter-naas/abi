@@ -1,6 +1,6 @@
 [project]
 name = "naas-abi-core"
-version = "6.7.0"
+version = "6.8.0"
 description = "Abi framework allowing you to build your AI system."
 authors = [{ name = "Grace Lambert", email = "maxime@naas.ai" },{ name = "Alice Dupont", email = "florent@naas.ai" }, { name = "Emma Petit", email = "jeremy@naas.ai" }]
 requires-python = ">=3.11,<4"
@@ -39,6 +39,8 @@ dependencies = [
     # Identity: OIDC providers' ID tokens and their HTTP endpoints.
     "pyjwt[crypto]>=2.11.0",
     "httpx>=0.28.1",
+    # Agent sessions: the Agent Client Protocol client and test agent.
+    "agent-client-protocol==1.1.0",
 ]
 license = { text = "MIT License" }
 

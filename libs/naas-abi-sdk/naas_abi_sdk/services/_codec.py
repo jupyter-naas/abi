@@ -11,9 +11,11 @@ from google.protobuf import json_format
 from google.protobuf.message import Message
 from naas_abi_proto.dataset.rows import decode_row, encode_row
 from naas_abi_proto.vector_store.values import (
+    DEPRECATED_FIELDS,
     JSON_OBJECT_FIELDS,
     decode_object,
     encode_object,
+    merge_into_metadata,
 )
 
 from naas_abi_sdk.services.errors import domain_error
@@ -117,6 +119,9 @@ def decode(value):
             data[field.name] = raw.lower()
         else:
             data[field.name] = decode(raw)
+    for deprecated in DEPRECATED_FIELDS.get(name, ()):
+        # An older engine's nested payload: its keys join the metadata (which wins).
+        data["metadata"] = merge_into_metadata(data["metadata"], data.pop(deprecated))
     if name in DTO_TYPES:
         return DTO_TYPES[name](**data)
     if len(data) == 1:

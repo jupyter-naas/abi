@@ -7,10 +7,12 @@
   ``_`` and ``.``, starting with a letter or a digit, at most 63 characters, so
   it never holds a ``/`` and reads the same in a log, a subject or a URL.
   ``create_service_account`` refuses a ``machine/`` name that does not match.
-* Its keys expire in 90 days unless told otherwise, like ``ci/`` keys.
-* It holds no policy at creation: the broker gives it only the "Always"
-  subjects (``broker.py``) until a policy grants more, and never hosting
-  subjects, since it is not a module.
+* Its keys expire in 90 days unless told otherwise, like ``ci/`` keys, and
+  never later: a longer expiry is refused (the machine makes its own keys).
+* At creation it holds ``builtin.machine`` only (``roles.machine_policy``): its
+  own keys, to rotate them. The broker gives it the "Always" subjects and its
+  node's subtree, ``abi.node.<subject token>.>`` (``broker.node_subjects``),
+  to publish and subscribe; never hosting subjects, since it is not a module.
 * The broker's WebSocket listener, the only way in from outside the host,
   admits machine accounts only (``engine/nats_auth_callout.py``); the client
   port admits every service key, a machine's too.

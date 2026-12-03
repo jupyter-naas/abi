@@ -46,6 +46,12 @@ KNOWN_FEATURE_KEYS: tuple[str, ...] = (
     # platform offers it (Platform settings › Access › Features); it is a person's own, so
     # it is read at the platform only (``services/notifications``), never per workspace.
     "notifications",
+    # Agent sessions (the core agent_session service, /api/agent-sessions). Ships off:
+    # not in the default enabled_features; the platform admin offers it in Platform
+    # settings › Access › Features.
+    "agent_session",
+    # The workspace's vector collections: list, inspect, search; owners and admins write.
+    "vectors",
 )
 
 # Settings always stayed reachable: the workspace feature sets an override made

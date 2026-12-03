@@ -123,6 +123,56 @@ def test_embeddings_are_added_once_then_searched(store) -> None:
     assert call(company, company_name="AXA", k=1)[0]["uri"] == AXA
 
 
+def _embed(store, vectors, embedding_model: str | None) -> list[dict]:
+    """One run of the workflow embedding with ``embedding_model``."""
+    workflow = CreateClassEmbeddingsWorkflow(
+        CreateClassEmbeddingsWorkflowConfiguration(
+            triple_store=store,
+            vector_store=vectors,
+            embeddings=LetterEmbeddings(),
+            embedding_model=embedding_model,
+        )
+    )
+    return asyncio.run(workflow.run(CreateClassEmbeddingsWorkflowParameters()))
+
+
+def test_the_collections_record_the_model_they_embed_with(store) -> None:
+    vectors = FakeVectorStore()
+
+    _embed(store, vectors, "letters-v1")
+
+    assert vectors.models == {
+        "linkedin_persons": "letters-v1",
+        "linkedin_companies": "letters-v1",
+    }
+
+
+def test_a_collection_of_another_model_is_embedded_again(store) -> None:
+    """Names embedded with another model cannot be compared with a question embedded
+    with this one: the collection is re-created and every name embedded again."""
+    vectors = FakeVectorStore()
+    _embed(store, vectors, "letters-v1")
+
+    again = _embed(store, vectors, "letters-v2")
+    same = _embed(store, vectors, "letters-v2")
+
+    assert [r["embedded"] for r in again] == [3, 2]
+    assert [r["embedded"] for r in same] == [0, 0]
+    assert set(vectors.models.values()) == {"letters-v2"}
+    assert len(vectors.collections["linkedin_persons"]) == 3
+
+
+def test_an_unrecorded_collection_is_embedded_again_with_its_model(store) -> None:
+    """A collection from before the recorded model holds names of an unknown model."""
+    vectors = FakeVectorStore()
+    _embed(store, vectors, None)
+
+    again = _embed(store, vectors, "letters-v1")
+
+    assert [r["embedded"] for r in again] == [3, 2]
+    assert set(vectors.models.values()) == {"letters-v1"}
+
+
 def test_an_unknown_collection_is_refused(store) -> None:
     workflow = CreateClassEmbeddingsWorkflow(
         CreateClassEmbeddingsWorkflowConfiguration(

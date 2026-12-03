@@ -228,6 +228,7 @@ class DocumentRequestLog:
                 versions[-1] or 0,
                 stored.created_at,
                 stored.updated_at,
+                stored.partition,
             ),
             request.outcome.output if request.outcome is not None else None,
             False,

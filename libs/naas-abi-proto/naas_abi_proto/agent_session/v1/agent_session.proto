@@ -1,0 +1,347 @@
+// NATS-RPC contract for the agent_session kernel service.
+// Mirrors naas_abi_core/services/agent_session/AgentSessionPorts.py::AgentSessions.
+//
+// Subjects (request and reply):
+//   abi.svc.agent_session.v1.start
+//   abi.svc.agent_session.v1.prompt
+//   abi.svc.agent_session.v1.answer
+//   abi.svc.agent_session.v1.cancel
+//   abi.svc.agent_session.v1.resume
+//   abi.svc.agent_session.v1.close
+//   abi.svc.agent_session.v1.list
+//   abi.svc.agent_session.v1.list_all
+//   abi.svc.agent_session.v1.get
+//   abi.svc.agent_session.v1.events
+//   abi.svc.agent_session.v1.create_enrol_code
+//   abi.svc.agent_session.v1.enrol_machine
+//   abi.svc.agent_session.v1.list_machines
+//   abi.svc.agent_session.v1.list_all_machines
+//   abi.svc.agent_session.v1.get_machine
+//   abi.svc.agent_session.v1.remove_machine
+//
+// Follow (stored events after a seq, then live ones): a transfer/v1 stream on
+// abi.svc.agent_session.v1.transfer, operation "follow". Its metadata is a
+// Follow message; each frame is a FollowFrame. A stream that ends without a
+// frame with `end` set was drained by its engine: open it again from the last
+// seq received.
+//
+// The caller is never a field: the server reads it from the Nats-Auth-Token
+// header. A session is placed in the container of the start call
+// (context.container), which must be the workspace `workspace_id` names.
+syntax = "proto3";
+
+package abi.agent_session.v1;
+
+import "naas_abi_proto/common/v1/common.proto";
+import "google/protobuf/timestamp.proto";
+
+// What the agent said in its ACP initialize answer.
+message AgentInfo {
+  string name = 1;
+  string version = 2;
+  int32 protocol_version = 3;
+  bool load_session = 4;
+}
+
+// An open permission or question of the running turn.
+message RequestRef {
+  string request_id = 1;
+  // "permission" or "question".
+  string kind = 2;
+}
+
+message AgentSession {
+  string id = 1;
+  // The owner's principal id: the caller of the start call.
+  string owner = 2;
+  string workspace_id = 3;
+  string profile_id = 4;
+  // starting, idle, running, waiting, stopped, closed, failed.
+  string state = 5;
+  google.protobuf.Timestamp created_at = 6;
+  google.protobuf.Timestamp updated_at = 7;
+  google.protobuf.Timestamp last_activity_at = 8;
+  // The IAM container of the start call.
+  optional string container = 9;
+  string title = 10;
+  optional string acp_session_id = 11;
+  optional AgentInfo agent = 12;
+  optional string mode = 13;
+  optional string current_turn_id = 14;
+  repeated RequestRef open_requests = 15;
+  int64 last_seq = 16;
+  // The engine instance that runs its agent, if any.
+  optional string runner = 17;
+  // The store's compare-and-set version.
+  int64 version = 18;
+}
+
+message AgentSessionEvent {
+  string session_id = 1;
+  // From 1, no gap, for each session.
+  int64 seq = 2;
+  google.protobuf.Timestamp at = 3;
+  // status, user_message, text, tool_call, diff, plan, permission,
+  // permission_answer, question, question_answer, usage, mode, turn_start,
+  // turn_end, error.
+  string kind = 4;
+  // One JSON object (UTF-8): the event's data. JSON keeps integers exact.
+  bytes data = 5;
+  optional string turn_id = 6;
+}
+
+// One block of a prompt. Text only in this version.
+message ContentBlock {
+  string type = 1;
+  optional string text = 2;
+}
+
+message StartRequest {
+  abi.common.v1.CallContext context = 1;
+  // The workspace of context.container (empty: read from it).
+  string workspace_id = 2;
+  string profile_id = 3;
+  optional string title = 4;
+  // The first prompt; empty: none.
+  repeated ContentBlock prompt = 5;
+}
+
+message StartResponse {
+  abi.common.v1.CallError error = 1;
+  AgentSession session = 2;
+}
+
+message PromptRequest {
+  abi.common.v1.CallContext context = 1;
+  string session_id = 2;
+  repeated ContentBlock content = 3;
+}
+
+message PromptResponse {
+  abi.common.v1.CallError error = 1;
+  string turn_id = 2;
+}
+
+message AnswerRequest {
+  abi.common.v1.CallContext context = 1;
+  string session_id = 2;
+  string request_id = 3;
+  // A permission: one of the options offered.
+  optional string option_id = 4;
+  // A question: accept, decline or cancel.
+  optional string action = 5;
+  // A question accepted: the form's values, one JSON object (UTF-8).
+  optional bytes content = 6;
+}
+
+message AnswerResponse {
+  abi.common.v1.CallError error = 1;
+}
+
+message CancelRequest {
+  abi.common.v1.CallContext context = 1;
+  string session_id = 2;
+}
+
+message CancelResponse {
+  abi.common.v1.CallError error = 1;
+  // False when no turn runs.
+  bool cancelled = 2;
+}
+
+message ResumeRequest {
+  abi.common.v1.CallContext context = 1;
+  string session_id = 2;
+}
+
+message ResumeResponse {
+  abi.common.v1.CallError error = 1;
+  string state = 2;
+}
+
+message CloseRequest {
+  abi.common.v1.CallContext context = 1;
+  string session_id = 2;
+}
+
+message CloseResponse {
+  abi.common.v1.CallError error = 1;
+  AgentSession session = 2;
+}
+
+message SessionFilter {
+  optional string workspace_id = 1;
+  optional string state = 2;
+  optional string cursor = 3;
+  // 0: the service's default.
+  int32 limit = 4;
+}
+
+// The caller's own sessions, newest first.
+message ListRequest {
+  abi.common.v1.CallContext context = 1;
+  SessionFilter filter = 2;
+}
+
+message ListResponse {
+  abi.common.v1.CallError error = 1;
+  repeated AgentSession items = 2;
+  optional string cursor = 3;
+}
+
+// Every user's sessions (a platform admin), newest first.
+message ListAllRequest {
+  abi.common.v1.CallContext context = 1;
+  SessionFilter filter = 2;
+}
+
+message ListAllResponse {
+  abi.common.v1.CallError error = 1;
+  repeated AgentSession items = 2;
+  optional string cursor = 3;
+}
+
+message GetRequest {
+  abi.common.v1.CallContext context = 1;
+  string session_id = 2;
+}
+
+message GetResponse {
+  abi.common.v1.CallError error = 1;
+  AgentSession session = 2;
+}
+
+// A page of stored events, in seq order.
+message EventsRequest {
+  abi.common.v1.CallContext context = 1;
+  string session_id = 2;
+  int64 after_seq = 3;
+  // 0: the service's default.
+  int32 limit = 4;
+}
+
+message EventsResponse {
+  abi.common.v1.CallError error = 1;
+  repeated AgentSessionEvent events = 2;
+}
+
+// The metadata of a "follow" transfer stream.
+message Follow {
+  string session_id = 1;
+  int64 after_seq = 2;
+}
+
+// One frame of a "follow" stream: events in seq order, with no gap.
+message FollowFrame {
+  repeated AgentSessionEvent events = 1;
+  // The session is closed or failed: no event follows.
+  bool end = 2;
+}
+
+// -- Enrolled machines ----------------------------------------------------------
+//
+// A machine is a user's own laptop or devbox, enrolled with a one-time code.
+// It runs as the service account `account_name` (`machine/<name>-<suffix>`),
+// and its node answers the node/v1 contract under `subject_prefix`
+// (`abi.node.<subject token>`).
+
+message Machine {
+  string id = 1;
+  // The owner's principal id: the caller who made the enrol code.
+  string owner = 2;
+  // The name the user gave the machine.
+  string name = 3;
+  string account_name = 4;
+  string os = 5;
+  string arch = 6;
+  string node_version = 7;
+  // The node was started with --allow-direct (from its heartbeat).
+  bool direct_allowed = 8;
+  google.protobuf.Timestamp created_at = 9;
+  optional google.protobuf.Timestamp last_seen_at = 10;
+  // active, removed.
+  string state = 11;
+  // A heartbeat came in the last 30 seconds.
+  bool online = 12;
+  optional google.protobuf.Timestamp removed_at = 13;
+  string subject_prefix = 14;
+  // The principal id of its service account.
+  string account_id = 15;
+}
+
+// A one-time enrol code for the caller's next machine.
+message CreateEnrolCodeRequest {
+  abi.common.v1.CallContext context = 1;
+}
+
+message CreateEnrolCodeResponse {
+  abi.common.v1.CallError error = 1;
+  // XXXX-XXXX, in this answer only: the engine keeps its SHA-256.
+  string code = 2;
+  google.protobuf.Timestamp expires_at = 3;
+}
+
+// Uses the code up and makes the machine, its account and its key. First-party
+// callers only (Nexus's enrol route); every refused code gets the same answer.
+message EnrolMachineRequest {
+  abi.common.v1.CallContext context = 1;
+  string code = 2;
+  string name = 3;
+  string os = 4;
+  string arch = 5;
+  string node_version = 6;
+}
+
+message EnrolMachineResponse {
+  abi.common.v1.CallError error = 1;
+  // The machine's service key (abi_sk_...), in this answer only.
+  string key = 2;
+  string key_id = 3;
+  Machine machine = 4;
+}
+
+message ListMachinesRequest {
+  abi.common.v1.CallContext context = 1;
+  optional string cursor = 2;
+  int32 limit = 3;
+  bool include_removed = 4;
+}
+
+message ListMachinesResponse {
+  abi.common.v1.CallError error = 1;
+  repeated Machine items = 2;
+  optional string cursor = 3;
+}
+
+message ListAllMachinesRequest {
+  abi.common.v1.CallContext context = 1;
+  optional string cursor = 2;
+  int32 limit = 3;
+  bool include_removed = 4;
+}
+
+message ListAllMachinesResponse {
+  abi.common.v1.CallError error = 1;
+  repeated Machine items = 2;
+  optional string cursor = 3;
+}
+
+message GetMachineRequest {
+  abi.common.v1.CallContext context = 1;
+  string machine_id = 2;
+}
+
+message GetMachineResponse {
+  abi.common.v1.CallError error = 1;
+  Machine machine = 2;
+}
+
+message RemoveMachineRequest {
+  abi.common.v1.CallContext context = 1;
+  string machine_id = 2;
+}
+
+message RemoveMachineResponse {
+  abi.common.v1.CallError error = 1;
+  Machine machine = 2;
+}

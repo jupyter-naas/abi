@@ -6,6 +6,8 @@ import pytest
 from naas_abi_core.services.document.DocumentPort import (
     MAX_BATCH_BYTES,
     MAX_BATCH_ENTRIES,
+    MAX_DOCUMENT_BYTES,
+    MAX_INDEXED_STRING_UNITS,
     CollectionNotFound,
     CollectionSpec,
     Delete,
@@ -14,10 +16,12 @@ from naas_abi_core.services.document.DocumentPort import (
     FieldSpec,
     IDocumentAdapter,
     IDocumentOutbox,
+    IndexSpec,
     PartitionMismatch,
     Put,
     UniqueViolation,
     VersionConflict,
+    document_size,
 )
 
 ROUND_TRIP_VALUES = [
@@ -466,6 +470,259 @@ class PartitionContract:
         assert sorted(a.payload["i"] for a, _ in pairs) == list(range(12))
 
 
+PORTABLE_FIELDS = (
+    FieldSpec(name="project", type="string"),
+    FieldSpec(name="title", type="string"),
+    FieldSpec(name="label", type="string", indexed=True),
+    FieldSpec(name="code", type="string", unique=True),
+    FieldSpec(name="n", type="int", indexed=True),
+    FieldSpec(name="score", type="float"),
+    FieldSpec(name="done", type="bool"),
+    FieldSpec(name="at", type="datetime"),
+    FieldSpec(name="blob", type="bytes"),
+    FieldSpec(name="meta", type="json"),
+)
+PORTABLE = CollectionSpec(
+    name="portable",
+    partition_key="project",
+    fields=PORTABLE_FIELDS,
+    unique_together=(("left", "right"),),
+)
+# The same declarations without a partition key: the rules do not apply.
+UNPARTITIONED = CollectionSpec(
+    name="unpartitioned",
+    fields=PORTABLE_FIELDS,
+    unique_together=(("left", "right"),),
+)
+LONG = "x" * (MAX_INDEXED_STRING_UNITS + 1)
+# Each value that a collection with a partition key refuses: (id, data).
+UNPORTABLE_DOCUMENTS = {
+    "integer above 2**53 - 1": ("d1", {"n": 2**53}),
+    "integer below -(2**53 - 1)": ("d1", {"other": -(2**53)}),
+    "nested integer": ("d1", {"meta": {"deep": [1, 2**60]}}),
+    "id with a slash": ("a/b", {}),
+    "id with a percent sign": ("a%2Fb", {}),
+    "id with a space": ("a b", {}),
+    "id of 256 characters": ("i" * 256, {}),
+    "id outside ASCII": ("café", {}),
+    "indexed string of 801 code units": ("d1", {"label": LONG}),
+    "unique string of 801 code units": ("d1", {"code": LONG}),
+    "unique_together string of 801 code units": ("d1", {"left": LONG}),
+    "supplementary characters count 2": (
+        "d1",
+        {"label": "\U0001f600" * 400 + "x"},
+    ),
+    "document above 2,000,000 bytes": (
+        "d1",
+        {"body": "b" * MAX_DOCUMENT_BYTES},
+    ),
+}
+
+
+class PortableValueContract:
+    """The rules of portable values: they apply in each collection with a
+    partition key and in each batch, and nowhere else."""
+
+    @pytest.fixture
+    def portable(self, docs):
+        docs.ensure_collection("module", PORTABLE)
+        docs.ensure_collection("module", UNPARTITIONED)
+        return docs
+
+    @pytest.mark.parametrize("case", sorted(UNPORTABLE_DOCUMENTS))
+    def test_each_rule_refuses_its_value_before_any_write(self, portable, outbox, case):
+        id_, data = UNPORTABLE_DOCUMENTS[case]
+        with pytest.raises(ValueError):
+            portable.put("module", "portable", id_, {"project": "a", **data}, None)
+        with pytest.raises(ValueError):
+            portable.batch(
+                "module",
+                "a",
+                [Put("portable", id_, {"project": "a", **data})],
+                [Event("portable.created", {"id": "x"})],
+            )
+        assert portable.count("module", "portable", ()) == 0
+        assert outbox.outbox_events("module", "a", 100) == []
+        # A collection without a partition key takes the same value.
+        written = portable.put("module", "unpartitioned", id_, data, None)
+        assert portable.get("module", "unpartitioned", id_).data == written.data
+
+    def test_values_at_the_limits_are_accepted(self, portable):
+        data = {
+            "project": "a",
+            "n": 2**53 - 1,
+            "other": -(2**53 - 1),
+            "flag": True,
+            "label": "x" * MAX_INDEXED_STRING_UNITS,
+            "code": "\U0001f600" * (MAX_INDEXED_STRING_UNITS // 2),
+            "left": "y" * MAX_INDEXED_STRING_UNITS,
+            "title": "z" * (MAX_INDEXED_STRING_UNITS + 1),
+        }
+        id_ = "".join(chr(c) for c in range(0x21, 0x7F) if chr(c) not in "/\\?#%")
+        portable.put("module", "portable", id_, data, 0)
+        assert portable.get("module", "portable", id_).data == data
+        other = {**data, "code": "other"}
+        assert (
+            portable.batch("module", "a", [Put("portable", "i" * 255, other)], [])[
+                0
+            ].data
+            == other
+        )
+        # A get or a delete of an id that no put takes finds no document.
+        with pytest.raises(DocumentNotFound):
+            portable.get("module", "portable", "a/b")
+        portable.delete("module", "portable", "a/b", None)
+        portable.batch("module", "a", [Delete("portable", "a b")], [])
+
+    def test_a_document_at_the_size_limit_is_accepted(self, portable):
+        id_ = "big"
+        empty = document_size(id_, {"project": "a", "body": ""})
+        data = {"project": "a", "body": "b" * (MAX_DOCUMENT_BYTES - empty)}
+        assert document_size(id_, data) == MAX_DOCUMENT_BYTES
+        portable.put("module", "portable", id_, data, None)
+        data["body"] += "b"
+        with pytest.raises(ValueError):
+            portable.put("module", "portable", id_, data, None)
+        assert len(portable.get("module", "portable", id_).data["body"]) == (
+            MAX_DOCUMENT_BYTES - empty
+        )
+
+    def test_a_batch_event_with_a_large_integer_is_refused(self, portable, outbox):
+        for payload in ({"n": 2**53}, {"deep": [{"n": -(2**60)}]}):
+            with pytest.raises(ValueError):
+                portable.batch(
+                    "module",
+                    "a",
+                    [Put("portable", "t1", {"project": "a"})],
+                    [Event("portable.created", payload)],
+                )
+        assert portable.count("module", "portable", ()) == 0
+        assert outbox.outbox_events("module", "a", 100) == []
+        portable.batch(
+            "module",
+            "a",
+            [Put("portable", "t1", {"project": "a"})],
+            [Event("portable.created", {"n": 2**53 - 1})],
+        )
+        assert [e.payload for e in outbox.outbox_events("module", "a", 100)] == [
+            {"n": 2**53 - 1}
+        ]
+
+    @pytest.mark.parametrize(
+        ("where", "order_by"),
+        [
+            ((), ("rank", "asc")),
+            ((), ("meta", "desc")),
+            ((), ("blob", "asc")),
+            ((("rank", "gt", 1),), None),
+            ((("meta", "lt", 1),), None),
+            ((("blob", "gte", b"\x00"),), None),
+            ((("title", "gte", b"\x00"),), None),
+            ((("n", "gt", "1"),), None),
+            ((("n", "gt", True),), None),
+            ((("done", "gt", 0),), None),
+            ((("at", "lt", "2026-01-01"),), None),
+            ((("title", "lt", 1),), None),
+            ((("n", "eq", 2**53),), None),
+            ((("n", "in", [1, -(2**53)]),), None),
+            ((("meta", "nin", [[2**60]]),), None),
+            ((("meta", "contains", 2**53),), None),
+            ((("n", "lte", 2**53),), None),
+        ],
+    )
+    def test_a_query_that_is_not_portable_is_refused(self, portable, where, order_by):
+        portable.put("module", "portable", "t1", {"project": "a", "n": 1}, None)
+        with pytest.raises(ValueError):
+            portable.find("module", "portable", where, order_by, 10, None)
+        if order_by is None:
+            with pytest.raises(ValueError):
+                portable.count("module", "portable", where)
+        # A collection without a partition key takes the same query.
+        portable.find("module", "unpartitioned", where, order_by, 10, None)
+        portable.count("module", "unpartitioned", where)
+
+    def test_sort_and_range_on_declared_fields_still_work(self, portable):
+        for index in range(4):
+            portable.put(
+                "module",
+                "portable",
+                f"t{index}",
+                {
+                    "project": f"p{index % 2}",
+                    "title": f"title {3 - index}",
+                    "n": index,
+                    "score": index / 2,
+                    "done": index % 2 == 1,
+                    "at": datetime(2026, 1, 1 + index, tzinfo=UTC),
+                },
+                None,
+            )
+
+        def ids(where, order_by=None):
+            page = portable.find("module", "portable", where, order_by, 10, None)
+            return [document.id for document in page.items]
+
+        assert ids((), ("title", "asc")) == ["t3", "t2", "t1", "t0"]
+        assert ids((("n", "gte", 1.5),), ("n", "desc")) == ["t3", "t2"]
+        assert ids((("score", "lt", 1),), ("score", "asc")) == ["t0", "t1"]
+        assert ids((("done", "gt", False),), ("done", "asc")) == ["t1", "t3"]
+        assert ids(
+            (("at", "lte", datetime(2026, 1, 2, tzinfo=UTC)),), ("at", "desc")
+        ) == ["t1", "t0"]
+        assert ids((("project", "gt", "p0"),), ("project", "asc")) == ["t1", "t3"]
+        assert ids((("n", "in", [0, 2**53 - 1]),)) == ["t0"]
+        assert portable.count("module", "portable", (("n", "lt", 2),)) == 2
+        # The default order (by id) needs no declaration.
+        assert ids((("meta", "exists", False),)) == ["t0", "t1", "t2", "t3"]
+
+    @pytest.mark.parametrize(
+        "declaration",
+        [
+            CollectionSpec(
+                name="portable",
+                fields=(FieldSpec(name="title", type="string", indexed=True),),
+            ),
+            CollectionSpec(
+                name="portable",
+                fields=(FieldSpec(name="title", type="string", unique=True),),
+            ),
+            CollectionSpec(name="portable", unique_together=(("title", "n"),)),
+            CollectionSpec(
+                name="portable",
+                fields=(FieldSpec(name="untyped", type="json", indexed=True),),
+            ),
+        ],
+    )
+    def test_ensure_collection_that_indexes_long_strings_is_refused(
+        self, portable, declaration
+    ):
+        long_title = {"project": "a", "title": LONG, "untyped": LONG}
+        portable.put("module", "portable", "long", long_title, None)
+        before = portable.collection_spec("module", "portable")
+        with pytest.raises(ValueError, match="'long'"):
+            portable.ensure_collection("module", declaration)
+        assert portable.collection_spec("module", "portable") == before
+        # Without a partition key, the same declaration is accepted.
+        portable.put("module", "unpartitioned", "long", long_title, None)
+        portable.ensure_collection(
+            "module", declaration.model_copy(update={"name": "unpartitioned"})
+        )
+
+    def test_a_large_float_survives_put_get_put(self, portable):
+        data = {"project": "a", "x": 1e18, "nested": [1e18, {"y": -1e300}]}
+        written = portable.put("module", "portable", "f", data, None)
+        for read in (
+            written,
+            portable.get("module", "portable", "f"),
+            portable.find("module", "portable", (), None, 10, None).items[0],
+            portable.batch("module", "a", [Put("portable", "f", data)], [])[0],
+        ):
+            assert read is not None
+            assert type(read.data["x"]) is float and read.data == data
+            portable.put("module", "portable", "f", read.data, None)
+        assert portable.count("module", "portable", (("x", "eq", 1e18),)) == 1
+
+
 class SQLPartitionIdentity:
     """SQL adapters keep (namespace, collection, id) as a document's identity,
     so an id is held by one partition at a time and a write with the same id
@@ -527,7 +784,267 @@ class SQLPartitionIdentity:
         assert held.count("module", "tasks", ()) == 0
 
 
-class DocumentSecondaryAdapterContract(PartitionContract, ABC):
+# --- Compound indexes ------------------------------------------------------
+
+COLUMN = IndexSpec(equal=("project", "stage"), sort="rank")
+LANE = IndexSpec(equal=("lane",), sort="rank")
+# The sort field's type, its values (ties included) and a range on it.
+ODD_STAGE = "s\\1'%\u00e9:"
+SORT_KINDS = {
+    "string": (["a", "b", "b", "c", "a\u00e9", "B\\'%", ""], ("rank", "gte", "b")),
+    "float": ([2, 1.5, 1, 1.0, -3, 1e18, 0.0], ("rank", "lt", 2)),
+    "int": ([5, -2, 5, 0, 7, 2**53, -(2**40)], ("rank", "gt", 0)),
+    "bool": ([True, False, True, False, True, True, False], ("rank", "eq", True)),
+    "datetime": (
+        [
+            datetime(2026, 1, 1, tzinfo=UTC),
+            datetime(2025, 6, 1, 12, tzinfo=timezone(timedelta(hours=2))),
+            datetime(2026, 1, 1, tzinfo=UTC),
+            datetime(2027, 3, 4, 5, 6, 7, 891011, tzinfo=UTC),
+            datetime(2024, 1, 1, tzinfo=UTC),
+            datetime(2026, 1, 1, 0, 0, 1, tzinfo=UTC),
+            datetime(2025, 6, 1, 10, tzinfo=UTC),
+        ],
+        ("rank", "lte", datetime(2026, 1, 1, tzinfo=UTC)),
+    ),
+}
+
+
+def card_spec(name, kind, indexes=(), partition_key=None):
+    return CollectionSpec(
+        name=name,
+        partition_key=partition_key,
+        fields=(
+            FieldSpec(name="project", type="string"),
+            FieldSpec(name="stage", type="string", indexed=True),
+            FieldSpec(name="lane", type="float"),
+            FieldSpec(name="rank", type=kind),
+        ),
+        indexes=indexes,
+    )
+
+
+def card_documents(kind):
+    """Three projects, two stages and documents without a stage (missing or
+    null), ranks with ties, missing and null ranks; lanes 1 and 1.0."""
+    values = SORT_KINDS[kind][0]
+    documents = {}
+    for index in range(60):
+        data = {"project": f"p{index % 3}", "lane": 1 if index % 4 else 1.0}
+        if index % 7 == 0:
+            pass  # no stage
+        elif index % 11 == 0:
+            data["stage"] = None
+        elif index % 17 == 0:
+            data["stage"] = ODD_STAGE  # a backslash, a quote, % and ':'
+        else:
+            data["stage"] = f"s{index % 2}"
+        if index % 9 == 0:
+            pass  # no rank
+        elif index % 13 == 0:
+            data["rank"] = None
+        else:
+            data["rank"] = values[index % len(values)]
+        if index % 5 == 0:
+            data["flag"] = True
+        data["body"] = "x" * (index * 37 % 400)
+        documents[f"c{index:02}"] = data
+    return documents
+
+
+CARDS = CollectionSpec(
+    name="cards",
+    fields=(
+        FieldSpec(name="project", type="string", indexed=True),
+        FieldSpec(name="stage", type="string", indexed=True),
+        FieldSpec(name="rank", type="string"),
+    ),
+    indexes=(COLUMN,),
+)
+
+
+def board_reads(adapter, spec=CARDS):
+    """The SQL and parameters of a board column's reads on a SQL adapter:
+    the first page (asc and desc), the next page by cursor, and the count of
+    the column (project p3, stage s1, 100 cards a page)."""
+    from contextlib import contextmanager
+
+    reads: list[tuple[str, list]] = []
+    transaction = adapter.transaction
+
+    @contextmanager
+    def recording(*, write=False):
+        with transaction(write=write) as connection:
+
+            class Recorder:
+                def execute(self, query, params=()):
+                    if query.startswith(("SELECT id, data", "SELECT COUNT")):
+                        reads.append((query, list(params)))
+                    return connection.execute(query, params)
+
+            yield Recorder()
+
+    column = [("project", "eq", "p3"), ("stage", "eq", "s1")]
+    adapter.transaction = recording
+    try:
+        first = adapter.find("module", spec.name, column, ("rank", "asc"), 100, None)
+        adapter.find("module", spec.name, column, ("rank", "desc"), 100, None)
+        assert first.cursor is not None
+        adapter.find("module", spec.name, column, ("rank", "asc"), 100, first.cursor)
+        adapter.count("module", spec.name, column)
+    finally:
+        del adapter.transaction
+    assert len(reads) == 4
+    return reads
+
+
+class CompoundIndexContract:
+    """Compound indexes: declaration, rules, merge, and the same results,
+    order and pages with and without the index."""
+
+    def test_a_collection_spec_gives_back_its_indexes(self, docs):
+        docs.ensure_collection("module", card_spec("cards", "float", (COLUMN,)))
+        assert docs.collection_spec("module", "cards").indexes == (COLUMN,)
+        docs.ensure_collection("module", card_spec("cards", "float", (LANE, COLUMN)))
+        docs.ensure_collection("module", CollectionSpec(name="cards"))
+        assert docs.collection_spec("module", "cards").indexes == (COLUMN, LANE)
+
+    @pytest.mark.parametrize(
+        "spec",
+        [
+            CollectionSpec(name="cards", indexes=(COLUMN,)),  # undeclared
+            card_spec("cards", "bytes", (COLUMN,)),
+            card_spec("cards", "json", (COLUMN,)),
+            card_spec("cards", "float", (IndexSpec(equal=("lane",), sort="title"),)),
+        ],
+    )
+    def test_an_index_on_fields_without_a_scalar_type_changes_nothing(self, docs, spec):
+        with pytest.raises(ValueError):
+            docs.ensure_collection("module", spec)
+        assert "cards" not in docs.collections("module")
+        docs.ensure_collection("module", card_spec("cards", "float"))
+        docs.put("module", "cards", "c1", {"project": "p", "rank": 1.5}, None)
+        before = docs.collection_spec("module", "cards")
+        # Invalid once merged: the new field is json. Its declaration fails
+        # with the index, and the collection keeps its spec.
+        with pytest.raises(ValueError):
+            docs.ensure_collection(
+                "module",
+                CollectionSpec(
+                    name="cards",
+                    fields=(FieldSpec(name="note", type="json"),),
+                    indexes=(COLUMN, IndexSpec(equal=("note",), sort="rank")),
+                ),
+            )
+        assert docs.collection_spec("module", "cards") == before
+        assert docs.get("module", "cards", "c1").version == 1
+
+    def test_the_partition_key_cannot_be_the_sort_field_of_an_index(self, docs):
+        docs.ensure_collection(
+            "module", card_spec("cards", "string", partition_key="rank")
+        )
+        with pytest.raises(ValueError, match="partition key"):
+            docs.ensure_collection(
+                "module",
+                card_spec(
+                    "cards", "string", (IndexSpec(equal=("lane",), sort="rank"),)
+                ),
+            )
+        assert docs.collection_spec("module", "cards").indexes == ()
+
+    @pytest.mark.parametrize(
+        "kind, partitioned",
+        [(kind, False) for kind in sorted(SORT_KINDS)]
+        + [("string", True), ("float", True)],
+    )
+    def test_the_same_results_order_and_pages_with_and_without_the_index(
+        self, docs, kind, partitioned
+    ):
+        partition_key = "project" if partitioned else None
+        docs.ensure_collection(
+            "module", card_spec("plain", kind, partition_key=partition_key)
+        )
+        docs.ensure_collection(
+            "module",
+            card_spec("indexed", kind, (COLUMN, LANE), partition_key=partition_key),
+        )
+        for id, data in card_documents(kind).items():
+            for collection in ("plain", "indexed"):
+                docs.put("module", collection, id, data, None)
+        range_ = SORT_KINDS[kind][1]
+        column = [("project", "eq", "p1"), ("stage", "eq", "s1")]
+        queries = [
+            column,
+            [("stage", "eq", "s0"), ("project", "eq", "p2")],
+            [*column, range_],
+            [*column, ("flag", "eq", True)],
+            [*column, ("rank", "exists", False)],
+            [("project", "eq", "p1"), ("stage", "eq", 1)],  # another type
+            [("project", "eq", "p1"), ("stage", "eq", "none")],
+            [("project", "eq", "p1"), ("stage", "eq", ODD_STAGE)],
+            [("lane", "eq", 1.0)],  # 1 equals 1.0
+            [("lane", "eq", 1)],
+            [("lane", "eq", True)],  # a boolean is no number
+            [("lane", "eq", "1")],
+            [("project", "eq", "p0"), ("stage", "eq", "s1"), ("lane", "eq", 1)],
+        ]
+        for where in queries:
+            assert docs.count("module", "plain", where) == docs.count(
+                "module", "indexed", where
+            ), where
+            for order_by in (None, ("rank", "asc"), ("rank", "desc")):
+                for limit, max_bytes in ((1000, None), (4, None), (5, 900)):
+                    pages = {}
+                    for collection in ("plain", "indexed"):
+                        pages[collection] = []
+                        cursor = None
+                        while True:
+                            page = docs.find(
+                                "module",
+                                collection,
+                                where,
+                                order_by,
+                                limit,
+                                cursor,
+                                max_bytes=max_bytes,
+                            )
+                            pages[collection].append([d.id for d in page.items])
+                            cursor = page.cursor
+                            if cursor is None:
+                                break
+                    assert pages["plain"] == pages["indexed"], (where, order_by)
+        everything = docs.find(
+            "module", "indexed", column, ("rank", "asc"), 1000, None
+        ).items
+        assert everything and len(everything) == docs.count("module", "indexed", column)
+
+    def test_a_cursor_made_before_the_index_continues_after_it(self, docs):
+        docs.ensure_collection("module", card_spec("cards", "int"))
+        for id, data in card_documents("int").items():
+            docs.put("module", "cards", id, data, None)
+        column = [("project", "eq", "p1"), ("stage", "eq", "s1")]
+        for order_by in (("rank", "asc"), ("rank", "desc")):
+            expected = [
+                d.id
+                for d in docs.find(
+                    "module", "cards", column, order_by, 1000, None
+                ).items
+            ]
+            assert len(expected) > 4
+            first = docs.find("module", "cards", column, order_by, 3, None)
+            docs.ensure_collection("module", card_spec("cards", "int", (COLUMN,)))
+            found = [d.id for d in first.items]
+            cursor = first.cursor
+            while cursor is not None:
+                page = docs.find("module", "cards", column, order_by, 3, cursor)
+                found.extend(d.id for d in page.items)
+                cursor = page.cursor
+            assert found == expected
+
+
+class DocumentSecondaryAdapterContract(
+    PartitionContract, CompoundIndexContract, PortableValueContract, ABC
+):
     @pytest.mark.parametrize("sign", [1, -1])
     def test_decimal_numeric_equality_ranges_uniqueness_and_paging(self, docs, sign):
         from naas_abi_core.services.document.DocumentService import DocumentService

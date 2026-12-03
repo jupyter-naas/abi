@@ -38,9 +38,15 @@ class _MemoryAdapter(IVectorStorePort):
         collection_name: str,
         dimension: int,
         distance_metric: str = "cosine",
+        embedding_model: str | None = None,
         **kwargs,
     ) -> None:
         self.collections.setdefault(collection_name, {})
+
+    def set_collection_embedding_model(
+        self, collection_name: str, embedding_model: str | None
+    ) -> None:
+        pass
 
     def delete_collection(self, collection_name: str) -> None:
         self.collections.pop(collection_name, None)
@@ -66,6 +72,17 @@ class _MemoryAdapter(IVectorStorePort):
     ) -> list[SearchResult]:
         return []
 
+    def search_text(
+        self,
+        collection_name: str,
+        query: str,
+        fields: list[str] | None = None,
+        k: int = 10,
+        filter: dict[str, Any] | None = None,
+        include_vectors: bool = False,
+    ) -> list[SearchResult]:
+        raise NotImplementedError
+
     def get_vector(
         self,
         collection_name: str,
@@ -80,21 +97,18 @@ class _MemoryAdapter(IVectorStorePort):
         vector_id: str,
         vector: np.ndarray | None = None,
         metadata: dict[str, Any] | None = None,
-        payload: dict[str, Any] | None = None,
     ) -> None:
         coll = self.collections.setdefault(collection_name, {})
         existing = coll.get(vector_id)
         if existing is None:
             existing = VectorDocument(
                 id=vector_id, vector=vector if vector is not None else np.array([]),
-                metadata=metadata or {}, payload=payload,
+                metadata=metadata or {},
             )
         if vector is not None:
             existing.vector = vector
         if metadata is not None:
             existing.metadata = metadata
-        if payload is not None:
-            existing.payload = payload
         coll[vector_id] = existing
 
     def delete_vectors(

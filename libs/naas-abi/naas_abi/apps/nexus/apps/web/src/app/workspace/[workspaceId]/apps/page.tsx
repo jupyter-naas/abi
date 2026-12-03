@@ -23,11 +23,12 @@ import { appEditorPath, appProjectsApi, type AppProject } from '@/lib/app-projec
 import { AppsMenuBar } from '@/components/apps-builder/apps-menu-bar';
 import type { MenuEntry } from '@/components/ui/menu';
 import { ViewBar } from './components/view-bar';
-import { filterByFacets, parseAppsFacets, withAppsFacets } from './lib/apps-facets';
+import { parseAppsFacets, withAppsFacets } from './lib/apps-facets';
+import { appsBadge, visibleAppCount, visibleAppGroups } from './lib/apps-count';
 import { DatabaseBody } from './components/views';
 import { useAppViews } from './components/use-app-views';
 import {
-  applyFilters, applySearch, applySort, groupRecords, recordToOpenModule, toRecord, toTenantRecord,
+  recordToOpenModule, toRecord, toTenantRecord,
   type AppRecord, type AppsResponse,
 } from './components/types';
 
@@ -602,20 +603,12 @@ export default function AppsPage() {
   };
 
   const view = views.activeView;
-  const groups = useMemo(() => {
-    const filtered = applySort(
-      applySearch(applyFilters(filterByFacets(records, facets), view.filters), search),
-      view.sort,
-    );
-    // A board always needs an axis; fall back to module when none is set.
-    const groupBy = view.type === 'board' ? view.groupBy ?? 'module' : view.groupBy;
-    return groupRecords(filtered, groupBy);
-  }, [records, facets, view, search]);
-
-  const visibleCount = useMemo(
-    () => new Set(groups.flatMap((g) => g.records.map((r) => r.id))).size,
-    [groups],
+  const groups = useMemo(
+    () => visibleAppGroups(records, facets, view, search),
+    [records, facets, view, search],
   );
+
+  const visibleCount = useMemo(() => visibleAppCount(groups), [groups]);
 
   // Embed view: replaces the entire page body
   if (activeApp) {
@@ -657,7 +650,12 @@ export default function AppsPage() {
 
       <div className="flex-1 overflow-auto">
         <div className="space-y-4 px-6 pb-6 pt-4">
-          <PageHeader title="Apps" description="Your installed and configured apps" />
+          <PageHeader
+            title="Apps"
+            description="Your installed and configured apps"
+            // What the database below holds, after the facets, the view's filters and the search.
+            badge={appsBadge(visibleCount, !(loading && records.length === 0))}
+          />
           <ViewBar
             api={views}
             records={records}

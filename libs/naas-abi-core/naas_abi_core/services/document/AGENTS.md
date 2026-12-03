@@ -51,12 +51,14 @@ error names the missing methods (`missing: batch`). Add `batch` (see "Adding a
 new adapter") before upgrading. Custom adapters must also pass static signature checks and the full
 shared adapter contract. Boot does not issue probe writes to certify an adapter.
 
-`CollectionSpec` declares optional typed fields and `unique_together`. Undeclared
+`CollectionSpec` declares optional typed fields, `unique_together` and compound
+`indexes` (see "Compound indexes"). Undeclared
 fields remain storable and queryable. Declared fields can be absent/null; other
 values must match their declared type (float fields also accept integers).
 Adding or changing a field's declared type validates existing documents
 against it; declaring only `indexed`/`unique` for an already-typed field
-does not rescan. Type changes are rejected.
+does not rescan, except in a collection with a partition key (rule 6 of
+"Portable values"). Type changes are rejected.
 Declarations merge additively: omitting an existing field, index, or uniqueness
 constraint does not remove it. Adding a violated unique constraint rolls back
 and raises `UniqueViolation`. Index removal requires explicit maintenance.
@@ -67,7 +69,8 @@ and data. Migrate/backfill incompatible values before enabling the declaration;
 boot deliberately fails rather than silently accepting an unenforced constraint.
 
 Values are strings, signed 64-bit integers, finite floats, booleans, null, aware
-datetimes, bytes, lists, and string-keyed dictionaries, recursively. Naive dates,
+datetimes, bytes, lists, and string-keyed dictionaries, recursively. A collection
+with a partition key, and a batch, take less: see "Portable values". Naive dates,
 Decimal, non-finite floats, NUL in strings/keys, and invalid UTF-8 are rejected.
 Use bytes for arbitrary binary content. Datetimes normalize to UTC with
 microsecond precision. Datetimes/bytes use tagged JSON; user keys beginning with
@@ -130,7 +133,7 @@ missing document does nothing).
 - At most 100 entries (operations and events together) and 2 MB of UTF-8 JSON
   (ids, documents, event types and payloads); each document at most once; at
   least one document operation. These are refused with `ValueError` before any
-  I/O. (A Cosmos DB transactional batch takes at most 100 operations and 2 MB,
+  I/O, and so are the ids, integers and sizes that "Portable values" refuses. (A Cosmos DB transactional batch takes at most 100 operations and 2 MB,
   and must finish in 5 seconds: keep batches small.)
 - A failed operation rolls back the whole batch. The exception has the single
   call's type (`VersionConflict`, `UniqueViolation`, `PartitionMismatch`,
@@ -208,6 +211,236 @@ the SQLite and PostgreSQL adapters implement it, the NATS client does not.
 - A relay that pauses longer than its lease (GC, a stopped VM) can overlap with
   its successor for one send; order and at-least-once still hold per relay.
 
+## Compound indexes
+
+`CollectionSpec(indexes=(IndexSpec(equal=("project", "stage"), sort="rank"),))`
+declares a compound index: one or more equality fields, then one sort field. It
+serves one board column: `find(project = P AND stage = S, order_by rank)`, and
+the `count` of the column. The index is not unique (`unique_together` is), and
+the order of its fields is part of it.
+
+**Port rule.** A module that filters with `eq` and sorts by another field
+declares a compound index for that query. A Cosmos DB adapter needs it (an
+`ORDER BY` with filters needs a composite index there). The SQL adapters only
+run faster with it. Each limit below is a port rule, so a declaration that one
+backend refuses fails on every adapter with `ValueError`:
+
+- `equal` holds 1 to 6 distinct field names, and `sort` is one other field. So
+  an index has at most 7 fields: with the id as the last key, the 8 paths of a
+  Cosmos DB composite index (a sort with the id as tie-breaker needs the id in
+  the index too).
+- At `ensure_collection`, on the merged declarations and before any DDL, each
+  field of an index has a `FieldSpec` of type `string`, `int`, `float`, `bool`
+  or `datetime` (the partition key counts as a declared string). A sorted key
+  has one type on SQL Server (an index on computed columns) and on Cosmos DB,
+  and bytes in base64 do not sort by byte value.
+- The partition key can be an equality field (its key is then the `partition`
+  column). It cannot be the sort field.
+- A failed declaration changes nothing: the catalog, the data and the indexes
+  stay as they were.
+
+Declarations merge additively: a declaration that omits an index keeps it, the
+same index declared again does nothing, and there is no removal. The catalog
+JSON names `indexes` only when there are some, so the catalog of a collection
+without them does not change and an older ABI can still read it.
+
+**Covered queries.** An index covers a `find` or `count` that has an `eq` with a
+non-null scalar value on each of its equality fields (a string on the partition
+key) and, when the query is ordered, is ordered by its sort field (`asc` or
+`desc`). Other predicates stay filters. Of several indexes that cover a query,
+the one with the most equality fields is used, then the first declared. `find`
+takes no index hint. Only a covered query gets the SQL form below; every other
+query keeps its SQL. Results, order and pages are the same with and without the
+index: `eq` keeps its meaning (`1` equals `1.0`, a boolean differs from a
+number, a value of another type matches nothing), missing and null values sort
+first, and the cursor keeps its format and its query fingerprint, so a cursor
+made before the index existed continues after it.
+
+**In the SQL adapters.** Each index is one partial B-tree index
+(`WHERE namespace = ... AND collection = ...`), named from the namespace, the
+collection, its fields and a kind that no field or unique index has. Its keys
+are each equality key, then the sort field's sort parts (type rank, number,
+text), then `id` with the id collation. The existing indexes keep their SQL, so
+no index is rebuilt; `drop_collection` drops the new ones too.
+
+- SQLite: the equality key is `document_json_key_v2(<field>)`, the form that
+  `eq` already compiles to, and the sort parts are those of `find`'s
+  `ORDER BY`: a covered query keeps its SQL, and the planner takes the compound
+  index with its statistics (the `ANALYZE` queue takes new indexes as any
+  other). SQLite uses a row-value range of an index only on plain columns, so a
+  cursor page reads the column through the index from its start and filters
+  the cursor condition; it still has no sort.
+- PostgreSQL: the planner ignores the statistics of partial indexes, so every
+  JSON-expression clause gets a default estimate, and a choice among indexes
+  that each match a clause is a near tie. The equality key of a field is
+  therefore one expression that no other index has: the SHA-256 of
+  `<type rank>:<number>:<text>`, with `trim_scale` so that 1 and 1.0 have the
+  same key. A covered `eq` compares that digest with the value's digest:
+  without `COALESCE` and without the GIN hint, so only the B-tree serves it,
+  and the key stays 32 bytes for a value of any length. For scalars, equal
+  digests are JSON equality (the trust the unique index puts in SHA-256). The
+  sort text key is its first 256 characters, as for `indexed=True`: a covered
+  `ORDER BY` puts that bounded text before the full text, which gives the same
+  order (a C-collated prefix orders as the full text, and the full text breaks
+  its ties), and the planner adds an Incremental Sort on ties only. The cursor
+  condition uses the same keys, and the planner makes an index condition of it.
+  Keys stay bounded (SQL Server allows at most 1,700 bytes for an index key):
+  6 digests, a sort text of at most 256 characters and the id. Keep ids short.
+  `trim_scale` needs PostgreSQL 13 or later.
+
+**Measured** (the column read of a board: 20,000 documents, one project of
+1,000, a column of 500, `find(project = P AND stage = S, order_by rank asc,
+limit 100)`, 30 rounds after 3 warm-up rounds; single-field indexes on
+`project`, `stage` and `rank` before, the same plus the compound index after;
+SQLite after `ANALYZE`, PostgreSQL 17 `postgres:17-alpine` with server
+defaults in a local container; one shared 8-vCPU development VM, Intel Xeon
+Platinum 8259CL, so the numbers vary with its load):
+
+| Store | Document | Before p50 / p95 | After p50 / p95 | Server time (`EXPLAIN ANALYZE`), before / after |
+| --- | --- | --- | --- | --- |
+| SQLite | 1 KB | 42.9 / 49.6 ms | 2.1 / 2.4 ms | |
+| SQLite | 5 KB | 84.0 / 98.3 ms | 3.8 / 5.1 ms | |
+| PostgreSQL 17 | 1 KB | 13.9 / 14.8 ms | 9.6 / 11.5 ms | 7.7 / 1.0 ms |
+| PostgreSQL 17 | 5 KB | 554.2 / 602.9 ms | 42.9 / 50.9 ms | 535.6 / 26.4 ms |
+
+Before, SQLite reads the column through the `project` equality index and sorts
+it in a temporary B-tree. PostgreSQL scans the GIN index (1 KB) or the table
+(5 KB, its estimate for the two containment clauses), then sorts the column.
+After, both read the first 100 entries of the compound index in order;
+PostgreSQL adds an Incremental Sort on ties of the bounded text. On
+PostgreSQL most of the time that is left is outside the index: the client
+decodes 100 documents, and the server time grows with the document size. So
+keep the documents of a hot list small (a card, not the whole record). An
+earlier run of the same script, at a higher load of the machine, gave the same
+plans and up to about 3 times the p95.
+
+## Portable values
+
+A collection with a partition key, and every batch, takes only values that
+SQL Server (or Azure SQL) and Cosmos DB for NoSQL can also store and sort in
+the same way. So SQLite and PostgreSQL do not accept data that a later adapter
+cannot read. A collection gets its partition key only when `ensure_collection`
+creates it, so no data written before these rules is in such a collection.
+
+Collections without a partition key do not change: none of the checks below,
+the same results, the same index SQL and the same catalog JSON.
+
+Each rule fails with `ValueError` before any write, also over NATS. The message
+names the field, the id or the value, and the rule. The checks are port
+functions in `DocumentPort.py`, which an adapter calls after it reads the
+collection's spec: `validate_data(data, spec)`, `validate_document(id, data,
+spec)` (put), `validate_portable_query(where, order_by, spec)` (find, count)
+and `validate_batch` (the checks that need no spec, before any I/O).
+
+1. **Integers** are within ±(2^53 − 1) (`MAX_SAFE_INTEGER`): in the data at
+   every depth, in predicate values (`eq`, `ne`, `in`, `nin`, `contains` and the
+   ranges) and in the payloads of batch events. `bool` is not an integer here.
+   Keep a larger number as a string. (Cosmos DB numbers are IEEE 754 doubles.)
+   On a read (`get`, `find`, `batch`, over NATS too, and outbox events), a JSON
+   integer outside that range comes back as a float, because only a float can
+   put it there: PostgreSQL JSONB writes the float `1e18` as
+   `1000000000000000000`. So `put(get(...))` works.
+2. **Sort and range** (`order_by`, `lt`, `lte`, `gt`, `gte`) need a field
+   declared `string`, `int`, `float`, `bool` or `datetime`; `indexed=True` is
+   not necessary. The partition field counts as a declared string. A range value
+   has the declared kind: `int` and `float` mix, a `bool` field takes only a
+   `bool`, a `datetime` field only a `datetime`. An undeclared field, a `json`
+   field and a `bytes` field are refused. The default order (by id) does not
+   change. (Cosmos DB gives `undefined` when it compares two types, so a range
+   or a sort over mixed types drops documents.)
+3. **Bytes** have no sort and no range: rule 2 refuses a `bytes` field, and a
+   range value of bytes is refused too. (The stored base64 does not sort by byte
+   value.)
+4. **Document size:** the id plus the data is at most 2,000,000 bytes
+   (`MAX_DOCUMENT_BYTES`) of UTF-8 JSON, tagged values included
+   (`document_size`), for `put` and each put of a batch. (A Cosmos DB item is at
+   most 2 MiB; the margin of about 97 KB is for the adapter's own fields:
+   version, dates, partition and system properties.)
+5. **Ids** are 1 to 255 characters of printable ASCII (U+0021 to U+007E: no
+   space), without `/`, `\`, `?`, `#` or `%` (`validate_portable_id`), for `put`
+   and each put of a batch. A `get` or a `delete` of another id finds no
+   document. Use `:` or `.` to join parts of an id. (Cosmos DB refuses `/`, `\`,
+   `?` and `#`, and cannot read some ids back by id: see below. ASCII ids sort
+   the same on every vendor.)
+6. **Indexed and unique strings** hold at most 800 UTF-16 code units
+   (`MAX_INDEXED_STRING_UNITS`; a character above U+FFFF counts 2): a string
+   value of a field declared `indexed=True` or `unique=True`, or named in
+   `unique_together`. (Then it fits in 1,600 bytes of `nvarchar`, below SQL
+   Server's limit of 1,700 bytes for a nonclustered index key.) When
+   `ensure_collection` makes a field of an existing collection indexed or
+   unique, it reads the collection's documents first, as a type change does,
+   and refuses with the id of a document that breaks the rule.
+
+**What the vendors give.** Tests of 2026-12-02 on the Cosmos DB Linux emulator
+(the classic emulator, image version 2.14.28, and the vNext preview, build
+20261123.2) and on SQL Server 2022 (16.0.4325.4, CU28) and 2025 (17.0.5065.9,
+CU11) in Docker. The two SQL Server versions gave the same results, and so did
+the two emulators where a line does not say otherwise. An emulator is not the
+service: an adapter runs the shared contract against its real backend.
+
+- **String order.** Cosmos DB sorts and compares strings by code point
+  (`ORDER BY`, `<` and `>`). SQL Server gives code point order only with
+  `varchar` and a `_BIN2_UTF8` collation. `nvarchar`, with
+  `Latin1_General_100_BIN2` or `Latin1_General_100_BIN2_UTF8`, compares UTF-16
+  code units, so it puts the characters above U+FFFF before those of U+E000 to
+  U+FFFF. The SQL adapters keep code point order (PostgreSQL `"C"`, SQLite
+  `BINARY`). The port promises the same string order on every adapter only for
+  strings that do not mix characters of U+E000 to U+FFFF with characters above
+  U+FFFF: a SQL Server adapter keeps indexed strings in `nvarchar` (rule 6).
+- **Missing and null.** In an `ORDER BY` on a field, Cosmos DB includes the
+  documents where the field is missing or null, with the default index policy
+  and with a policy that indexes only that path. Ascending: missing, then null,
+  then the values; descending: the reverse. The port promises that missing and
+  null sort before every value in ascending order and after every value in
+  descending order. It does not promise an order between a missing field and
+  null (the SQL adapters give them one rank, in id order).
+- **`ne` and `nin`.** `c.f != @v`, `NOT (c.f = @v)` and
+  `IS_DEFINED(c.f) AND NOT ((c.f = @v) ?? false)` give the port's result:
+  missing excluded; null, other types, arrays and objects included. For `nin`,
+  `NOT (c.f IN (...))`, `c.f NOT IN (...)` and
+  `IS_DEFINED(c.f) AND NOT ((c.f IN (...)) ?? false)` do too. A Cosmos DB
+  adapter uses the `IS_DEFINED(...) AND NOT ((...) ?? false)` forms, which do
+  not depend on how a comparison of two types evaluates. `NOT IS_DEFINED(c.f)
+  OR ...` is wrong: it includes missing fields.
+- **Item size.** The vNext preview accepts an item of 2,097,152 bytes and
+  refuses one more byte (HTTP 413). The classic emulator accepts a request body
+  of 2,097,052 bytes and refuses 2,097,053; it also drops connections at random
+  on large requests. Both count the bytes sent, and the Python SDK sends a
+  character outside ASCII as a `\uXXXX` escape (6 bytes). A Cosmos DB adapter
+  sends UTF-8 JSON without escapes, or rule 4 does not hold for such text.
+- **Ids.** The Python SDK refuses ids with `/`, `\`, `?`, `#`, a tab, or a
+  space or new line at the end. The classic emulator accepts ids with U+0001 or
+  U+007F, with `%` and two hex digits (`%2F`, `%20`, `%41`), and of 1,023 bytes,
+  but cannot read, replace or delete them by id (a query finds them); it
+  refuses 1,024 bytes. The vNext preview reads them all. Ids of 255 characters,
+  and every other printable ASCII character, work on both.
+- **SQL Server columns.** Ids: `varchar(255)` with
+  `Latin1_General_100_BIN2_UTF8` (ASCII: one byte a character, and the same
+  order in every binary collation). Partitions: `varchar(1024)` with
+  `Latin1_General_100_BIN2_UTF8` (at most 1,024 UTF-8 bytes, code point order).
+  Indexed and unique strings: `nvarchar(800)` with `Latin1_General_100_BIN2`,
+  which fits an index key (850 characters fit, 851 are refused), but sorts in
+  UTF-16 order. In `varchar` UTF-8, 800 code units can take 2,400 bytes.
+- **Key budget.** SQL Server refuses an index entry above 900 bytes in a
+  clustered index and above 1,700 bytes in a nonclustered one. Partition (at
+  most 1,024 bytes) and id (at most 255) take 1,279 bytes, refused in a
+  clustered key. With namespace and collection, one nonclustered key holds them
+  when the two names take at most 421 bytes together. So a SQL Server adapter
+  clusters on a shorter key, for example `(namespace, collection, id)` with
+  names of at most 645 bytes, and keeps `(namespace, collection, partition, id)`
+  nonclustered.
+- **TTL.** SQL Server 2022 and 2025 have no native expiry for the rows of an
+  ordinary table: `DATA_DELETION`, `DATA_RETENTION` and `TTL` are syntax errors
+  (`sys.tables` has `data_retention_period` columns, for Azure SQL Edge).
+  `HISTORY_RETENTION_PERIOD` of a temporal table works, but removes only history
+  rows. So the port has no TTL. An expiry design declares an `expires_at`
+  datetime field, and a job finds the expired documents and deletes them with
+  `if_version`.
+- **Datetimes.** A datetime is stored as
+  `{"$t": "datetime", "$v": "<UTC ISO 8601 with microseconds>"}`. `$v` has a
+  fixed width, so it sorts in time order: a Cosmos DB adapter sorts and ranges a
+  declared `datetime` field on its `$v` string.
+
 ## Service API
 
 Modules declare `DocumentService` in `ModuleDependencies.services`. The engine
@@ -273,8 +506,14 @@ documents.ensure_collection(
   default ID, or by `(field, asc|desc)` with ID as a tie-breaker in the same
   direction. Scalar ordering is null/missing, boolean, number, string, datetime,
   bytes. Numbers sort numerically, dates by UTC instant, and bytes by byte value.
-  Strings/IDs use binary collation. Arrays then objects follow scalars; containers
+  The SQL adapters sort strings and IDs by code point (binary collation:
+  PostgreSQL `"C"`, SQLite `BINARY`); every adapter gives that order only for
+  strings that do not mix characters of U+E000 to U+FFFF with characters above
+  U+FFFF, and does not promise an order between missing and null (see
+  "Portable values"). Arrays then objects follow scalars; containers
   of the same kind tie by ID. No recursive container ordering is promised.
+  In a collection with a partition key, a sort or a range needs a declared
+  scalar field ("Portable values", rule 2).
 - Cursors include the last sort values and ID, survive deletion of the anchor,
   and are bound to the namespace, collection, filter, and ordering. Reordering
   AND predicates does not invalidate a cursor. Cursors are
@@ -525,6 +764,14 @@ none after a failure, `seq` in commit order with concurrent writers); its
 `outbox` fixture reads the storage adapter's outbox (the one behind the NATS
 primary for the client). `SQLPartitionIdentity` (SQLite, PostgreSQL) covers ids
 held by another partition, which a portable adapter need not see.
+`PortableValueContract` covers "Portable values": each rule refuses its value in
+a collection with a partition key, by `put` and by `batch`, and nothing is
+written; a collection without a partition key takes the same value and the same
+query; values at the limits pass; a sort and a range on declared fields still
+work; a batch event with a large integer is refused; `ensure_collection` that
+indexes strings above 800 code units is refused; and a float `1e18` survives
+`put(get(...))` (PostgreSQL). `DocumentPort_test.py` checks each limit and the
+value above it.
 `DocumentOutboxRelay_test.py` runs the relay on SQLite and PostgreSQL storage
 over the PythonQueue bus and, with `nats-server` on PATH, the NATS bus:
 publish and enqueue, order per partition, delivery within 2 seconds of the
@@ -532,6 +779,24 @@ commit, a send repeated after a crash, one active relay, and a failed send
 retried in order. The adapter tests also boot a store made before partitions
 and check that no index is rebuilt, and that SQLite uses a field's equality
 index after `ensure_collection`.
+
+`CompoundIndexContract` (SQLite, PostgreSQL and the NATS client) covers
+compound indexes: the declared indexes read back, each rule raises `ValueError`
+and changes nothing, the merge is additive, and two collections with the same
+data, one with the index and one without, give the same results, order and
+pages (`asc`, `desc` and unordered; every sort type; ties, missing and null
+values; documents without an equality field; an `eq` of another type; `1` and
+`1.0`; a range on the sort field; an extra predicate; `max_bytes` pages; a
+partitioned collection), and a cursor made before the index continues after
+it. `document_sql_test.py` pins the SHA-256 of the existing index SQL and
+checks that a query no index covers keeps its SQL. The adapter tests check the
+plans of a covered column read, `desc`, its next page and its count (20,000
+documents on SQLite after `ANALYZE`, 4,000 on PostgreSQL after `ANALYZE`): the
+compound index, no temporary B-tree on SQLite, no Sort node over the column on
+PostgreSQL, and the `partition` column as the first key in a partitioned
+collection. Each adapter also boots a store made before compound indexes: same
+catalog, documents and indexes (same SQL; same `rootpage` or `oid`), and a new
+declaration adds its own index only.
 
 The PostgreSQL fixture creates a random test schema and removes it afterward. It
 requires an existing test database and schema-creation permission; without the

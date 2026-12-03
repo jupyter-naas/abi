@@ -19,6 +19,9 @@ from naas_abi.apps.nexus.apps.api.app.api.endpoints import (
     websocket,
 )
 from naas_abi.apps.nexus.apps.api.app.services.accounts.handlers import router as accounts_router
+from naas_abi.apps.nexus.apps.api.app.services.agent_sessions.handlers import (
+    router as agent_sessions_router,
+)
 from naas_abi.apps.nexus.apps.api.app.services.agents.handlers import router as agents_router
 from naas_abi.apps.nexus.apps.api.app.services.api_keys.handlers import router as api_keys_router
 from naas_abi.apps.nexus.apps.api.app.services.apps.handlers import router as apps_router
@@ -57,6 +60,9 @@ from naas_abi.apps.nexus.apps.api.app.services.invites.adapters.primary.invites_
     idp_groups_router,
     invitations_router,
 )
+from naas_abi.apps.nexus.apps.api.app.services.machines.handlers import (
+    router as machines_router,
+)
 from naas_abi.apps.nexus.apps.api.app.services.maps.basemaps.handlers import (
     router as maps_basemaps_router,
 )
@@ -94,6 +100,9 @@ from naas_abi.apps.nexus.apps.api.app.services.skills.handlers import router as 
 from naas_abi.apps.nexus.apps.api.app.services.slides.handlers import router as slides_router
 from naas_abi.apps.nexus.apps.api.app.services.sysadmin.handlers import router as sysadmin_router
 from naas_abi.apps.nexus.apps.api.app.services.tasks.handlers import router as tasks_router
+from naas_abi.apps.nexus.apps.api.app.services.vectors.handlers import (
+    router as vectors_router,
+)
 from naas_abi.apps.nexus.apps.api.app.services.view_as.adapters.primary.view_as__primary_adapter__FastAPI import (  # noqa: E501
     router as view_as_router,
 )
@@ -102,6 +111,9 @@ from naas_abi.apps.nexus.apps.api.app.services.workflows.handlers import (
 )
 from naas_abi.apps.nexus.apps.api.app.services.workflows.handlers import (
     workspace_router as workspace_workflows_router,
+)
+from naas_abi.apps.nexus.apps.api.app.services.workspace_activity.handlers import (
+    router as workspace_activity_router,
 )
 from naas_abi.apps.nexus.apps.api.app.services.workspaces.handlers import (
     router as workspaces_router,
@@ -124,6 +136,8 @@ api_router.include_router(
     organizations.public_router, prefix="/organizations", tags=["organizations-public"]
 )
 api_router.include_router(workspaces_router, prefix="/workspaces", tags=["workspaces"])
+# The workspace's recent changes (the Activity panel), each shown to who may read it.
+api_router.include_router(workspace_activity_router, prefix="/workspaces", tags=["workspaces"])
 # Workspace settings › Features and › Files, and the offer ("<W> access") of the policy page.
 api_router.include_router(feature_access_router, prefix="/workspaces", tags=["workspaces"])
 api_router.include_router(platform_feature_access_router, prefix="/platform", tags=["platform"])
@@ -138,6 +152,9 @@ api_router.include_router(chat_router, prefix="/chat", tags=["chat"])
 api_router.include_router(
     coding_environment_router, prefix="/coding-environments", tags=["coding-environments"]
 )
+# Agent sessions (the core agent_session service): behind the feature agent_session.
+api_router.include_router(agent_sessions_router, prefix="/agent-sessions", tags=["agent-sessions"])
+api_router.include_router(machines_router, prefix="/machines", tags=["machines"])
 api_router.include_router(slides_router, prefix="/slides", tags=["slides"])
 api_router.include_router(documents_router, prefix="/documents", tags=["documents"])
 api_router.include_router(sheets_router, prefix="/sheets", tags=["sheets"])
@@ -165,6 +182,7 @@ api_router.include_router(maps_basemaps_router, prefix="/maps/basemaps", tags=["
 api_router.include_router(maps_catalog_router, prefix="/maps/catalog", tags=["maps"])
 api_router.include_router(maps_permissions_router, prefix="/maps/permissions", tags=["maps"])
 api_router.include_router(datasets_router, prefix="/datasets", tags=["datasets"])
+api_router.include_router(vectors_router, prefix="/vectors", tags=["vectors"])
 api_router.include_router(secrets.router, prefix="/secrets", tags=["secrets"])
 api_router.include_router(providers_router, prefix="/providers", tags=["providers"])
 api_router.include_router(websocket.router, prefix="/websocket", tags=["websocket"])

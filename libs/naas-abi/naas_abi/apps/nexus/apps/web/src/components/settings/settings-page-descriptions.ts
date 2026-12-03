@@ -26,6 +26,7 @@ export const WORKSPACE_PAGE_DESCRIPTIONS: Record<string, string> = {
   '/settings/ontologies': 'The ontologies available in this workspace',
   '/settings/search': 'What Search looks into: its sources and topics',
   '/settings/skills': 'Reusable prompts, run in the chat with /<slug>',
+  '/settings/vectors': 'The vector collections this workspace uses',
   '/settings/workflows': 'The module workflows and pipelines of this workspace',
   '/settings/orchestrations':
     'Jobs, workflows and pipelines of the modules this workspace offers',
@@ -103,6 +104,7 @@ export const ACCOUNT_PAGE_DESCRIPTIONS: Record<string, string> = {
   '/account/api-keys': 'Your keys to call the API',
   '/account/security': 'Password and sign-in',
   '/account/notifications': 'What you are told, and how',
+  '/account/machines': 'Your computers that run agent sessions',
 };
 
 /** The pickers atop the column: what each picks and what it drives (shown after a pause). */

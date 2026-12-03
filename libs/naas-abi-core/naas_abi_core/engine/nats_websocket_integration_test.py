@@ -38,7 +38,7 @@ from naas_abi_core.services.iam.adapters.secondary.IAMStoreMemory import (
 )
 from naas_abi_core.services.iam.IAMService import IAMService
 from naas_abi_proto.iam.v1 import iam_pb2 as pb
-from naas_abi_sdk.transport import Transport
+from naas_abi_sdk.transport import RPCError, Transport
 
 pytestmark = pytest.mark.skipif(
     nats_server_binary() is None, reason="nats-server is not installed"
@@ -439,3 +439,210 @@ def test_the_static_users_log_in_on_the_client_port_only(stack, user):
         await nc.close()
 
     asyncio.run(scenario())
+
+
+# -- the node of an enrolled machine (node/v1) ------------------------------------------
+
+
+def _node_token(account_id: str) -> str:
+    from naas_abi_core.services.iam.modules import subject_token
+
+    return subject_token(account_id)
+
+
+def test_a_node_reaches_its_own_subtree_only_and_answers_the_engines_requests(stack):
+    from naas_abi_proto.node import contract
+
+    iam = stack["iam"]
+    ours_id, ours_key = account(iam, "machine/ada-laptop-a1b2c3")
+    theirs_id, _ = account(iam, "machine/bob-devbox-d4e5f6")
+    ours, theirs = _node_token(ours_id), _node_token(theirs_id)
+
+    async def scenario(engine, served):
+        errors: list[str] = []
+        heartbeats: list[str] = []
+        stolen: list[str] = []
+
+        async def heard(msg):
+            heartbeats.append(msg.subject)
+
+        async def leaked(msg):
+            stolen.append(msg.subject)
+
+        await engine.subscribe(contract.HEARTBEATS, cb=heard)
+        await engine.subscribe(f"{contract.prefix(theirs)}.>", cb=leaked)
+        await engine.flush()
+        transport = machine_transport(stack, ours_key, errors, [])
+        try:
+            nc = await transport.connect()
+
+            async def ping(msg):
+                await msg.respond(b"pong")
+
+            await nc.subscribe(contract.subject(ours, "ping"), cb=ping)
+            await nc.flush()
+            # The engine asks; the node answers on the reply inbox.
+            reply = await engine.request(contract.subject(ours, "ping"), b"", timeout=2)
+            assert reply.data == b"pong"
+            # Its heartbeat reaches the engine.
+            await nc.publish(contract.subject(ours, contract.HEARTBEAT), b"")
+            await nc.flush()
+            await asyncio.sleep(0.2)
+            assert heartbeats == [contract.subject(ours, contract.HEARTBEAT)]
+            assert not violated(errors)
+            # Another node's subtree, every node's, and any other subject: refused.
+            for pattern in (
+                f"{contract.prefix(theirs)}.>",
+                "abi.node.>",
+                "abi.node.*.ping",
+                "abi.svc.agent_session.v1.>",
+            ):
+                errors.clear()
+                await nc.subscribe(pattern)
+                await nc.flush()
+                await asyncio.sleep(0.2)
+                assert violated(errors), pattern
+            for subject in (
+                contract.subject(theirs, "ping"),
+                contract.subject(theirs, contract.HEARTBEAT),
+                "abi.svc.agent_session.v1.list_machines",
+            ):
+                errors.clear()
+                await nc.publish(subject, b"")
+                await nc.flush()
+                await asyncio.sleep(0.2)
+                assert violated(errors), subject
+            assert stolen == []
+            assert heartbeats == [contract.subject(ours, contract.HEARTBEAT)]
+        finally:
+            await transport.close()
+
+    run(stack, scenario)
+
+
+def test_a_node_rotates_its_own_key_and_cannot_touch_another_accounts_keys(stack):
+    iam = stack["iam"]
+    ours_id, ours_key = account(iam, "machine/ada-laptop-a1b2c3")
+    theirs_id, theirs_key = account(iam, "machine/bob-devbox-d4e5f6")
+    ours_key_id, theirs_key_id = ours_key.split("_")[2], theirs_key.split("_")[2]
+
+    async def scenario(engine, served):
+        errors: list[str] = []
+        transport = machine_transport(stack, ours_key, errors, [])
+        try:
+            await transport.connect()
+
+            async def call(operation, request, response_cls):
+                return await transport.call(
+                    f"abi.iam.v1.{operation}", request, response_cls
+                )
+
+            # Another account's keys: not listed, not made, not revoked.
+            listed = await call(
+                "list_keys",
+                pb.ListKeysRequest(principal_id=theirs_id),
+                pb.ListKeysResponse,
+            )
+            assert list(listed.keys) == []
+            with pytest.raises(RPCError, match="NOT_FOUND|PERMISSION_DENIED"):
+                await call(
+                    "create_key",
+                    pb.CreateKeyRequest(principal_id=theirs_id),
+                    pb.CreateKeyResponse,
+                )
+            with pytest.raises(RPCError, match="NOT_FOUND|PERMISSION_DENIED"):
+                await call(
+                    "revoke_key",
+                    pb.RevokeKeyRequest(principal_id=theirs_id, key_id=theirs_key_id),
+                    pb.RevokeKeyResponse,
+                )
+            # Its own: a new key, then the old one revoked.
+            made = await call(
+                "create_key",
+                pb.CreateKeyRequest(principal_id=ours_id, description="rotated"),
+                pb.CreateKeyResponse,
+            )
+            assert made.value.startswith("abi_sk_")
+            revoked = await call(
+                "revoke_key",
+                pb.RevokeKeyRequest(principal_id=ours_id, key_id=ours_key_id),
+                pb.RevokeKeyResponse,
+            )
+            assert revoked.key.revoked_at.seconds > 0
+            assert not violated(errors)
+        finally:
+            await transport.close()
+
+        # The new key logs in; the old one is refused; the other account's
+        # key still works.
+        renewed = Transport(stack["wss"], made.value, timeout=2, tls=stack["tls"])
+        try:
+            assert await renewed.access_token()
+        finally:
+            await renewed.close()
+        old = Transport(
+            stack["wss"],
+            ours_key,
+            timeout=2,
+            tls=stack["tls"],
+            allow_reconnect=False,
+            max_reconnect_attempts=0,
+        )
+        with pytest.raises(Exception, match="(?i)authorization"):
+            await old.connect()
+        await old.close()
+        other = Transport(stack["wss"], theirs_key, timeout=2, tls=stack["tls"])
+        try:
+            assert await other.access_token()
+        finally:
+            await other.close()
+
+    run(stack, scenario)
+
+
+def test_removing_a_machine_cuts_its_node_off_within_seconds(stack, tmp_path):
+    from naas_abi_core.engine.IEngine import IEngine
+    from naas_abi_core.services.agent_session.MachinePorts import MachineState
+    from naas_abi_core.services.agent_session.tests.machine_support import (
+        FACTS,
+        as_user,
+    )
+    from naas_abi_core.services.agent_session.tests.support import build
+    from naas_abi_core.services.iam.kernel_catalogs import kernel_catalogs
+    from naas_abi_core.services.iam.tests.iam_harness import IAMHarness
+
+    iam = stack["iam"]
+    for catalog in kernel_catalogs():
+        iam._register_catalog(catalog)
+    service = build(tmp_path)
+    service.set_services(IEngine.Services(iam=iam))
+    alice = IAMHarness(iam).user("alice")
+    with as_user(alice):
+        code = service.machines.create_enrol_code().code
+    with as_service_account("api"):
+        enrolment = service.machines.enrol(code, **FACTS)
+
+    async def scenario(engine, served):
+        errors: list[str] = []
+        events: list[str] = []
+        transport = machine_transport(stack, enrolment.key, errors, events)
+        try:
+            await transport.connect()
+            assert await transport.access_token()
+            with as_user(alice):
+                removed = await asyncio.to_thread(
+                    service.machines.remove, enrolment.machine.id
+                )
+            assert removed.state == MachineState.REMOVED
+            removed_at = time.monotonic()
+            while "disconnected" not in events:
+                assert time.monotonic() - removed_at < CUT_OFF_SECONDS, (
+                    "the removed machine kept its connection"
+                )
+                await asyncio.sleep(0.05)
+            await asyncio.sleep(1.0)
+            assert "reconnected" not in events
+        finally:
+            await transport.close()
+
+    run(stack, scenario)

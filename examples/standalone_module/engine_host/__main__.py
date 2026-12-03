@@ -9,6 +9,11 @@ from pathlib import Path
 from naas_abi_core import logger
 from naas_abi_core.engine.call_context import as_service_account
 from naas_abi_core.engine.Engine import Engine
+from naas_abi_core.services.iam.catalog import (
+    ActionCatalog,
+    ActionSpec,
+    ResourceType,
+)
 
 # The modules of the demo, each with its own service account in project
 # "default" (module/default/<id>) and its own key.
@@ -66,6 +71,18 @@ engine = Engine(
                         "adapter": "filesystem",
                         "config": {"directory": str(root / "email")},
                     }
+                },
+                # Agent sessions with the fake ACP agent, in this process.
+                "agent_session": {
+                    "store": "in_memory",
+                    "live": "in_memory",
+                    "transport": {
+                        "adapter": "in_memory",
+                        "config": {"state_root": str(root / "agents")},
+                    },
+                    "profiles": [
+                        {"id": "fake", "command": "fake-acp-agent", "mode": "default"}
+                    ],
                 },
                 "cache": {
                     "adapters": [
@@ -187,6 +204,31 @@ try:
         for module_id in MODULES:
             account = iam.create_service_account(f"module/default/{module_id}")
             keys[module_id] = iam.create_key(account.id, description="demo").value
+    # A Nexus workspace, registered as Nexus does: agent sessions start in one.
+    with as_service_account("engine"):
+        iam.register_catalog(
+            ActionCatalog(
+                service="nexus",
+                version=1,
+                resource_types=(
+                    ResourceType("organization", container=True),
+                    ResourceType("workspace", container=True),
+                ),
+                actions=(
+                    ActionSpec(
+                        "CreateOrganization", "write", ("organization",), creates=True
+                    ),
+                    ActionSpec(
+                        "CreateWorkspace", "write", ("workspace",), creates=True
+                    ),
+                ),
+            )
+        )
+    with as_service_account("api"):
+        iam.register_container("nexus", "organization", "org-demo")
+        iam.register_container(
+            "nexus", "workspace", "ws-demo", parent="abi:nexus:organization/org-demo"
+        )
     key_file = root / "keys.json"
     key_file.touch(mode=0o600)
     key_file.write_text(json.dumps(keys))

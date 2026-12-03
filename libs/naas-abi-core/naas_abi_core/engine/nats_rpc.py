@@ -246,12 +246,16 @@ def _stream_frames(
     exchange: Callable[[Any, Any], Any],
     transfer_id: str,
     deadline: float | None = None,
+    stop: Callable[[], bool] | None = None,
 ) -> Iterator[bytes]:
     """The stream's frames; ``deadline`` (``time.monotonic()``) bounds the
-    wait for them."""
+    wait for them. ``stop``: asked before each read; true ends the frames
+    there (the reader left), as if the stream were done."""
     sequence, frame = 0, bytearray()
     while True:
         _check_deadline(deadline)
+        if stop is not None and stop():
+            return
         reply = exchange(
             transfer_pb.ReadRequest(id=transfer_id, sequence=sequence),
             transfer_pb.ReadResponse,
@@ -491,12 +495,15 @@ class NatsRPCClient:
         timeout_seconds: float | None = None,
         user: Principal | None | _CurrentUser = CURRENT_USER,
         scope: Sequence[Mapping[str, Any]] | None | _CurrentUser = CURRENT_USER,
+        retry_no_responders: bool = True,
     ) -> _ResponseT:
         """One request/reply. ``timeout_seconds`` replaces the client's default
         deadline for this call only (a long operation); overflow chunks keep
         the default, each being small. ``user``: the user the call acts for,
         captured once for a whole stream; by default the current call's. So is
-        ``scope``, the limit that travels with it."""
+        ``scope``, the limit that travels with it. ``retry_no_responders``
+        False raises ``NoRespondersError`` at once instead of waiting out an
+        engine handover: for a probe whose subject an older engine lacks."""
         payload = request.SerializeToString()
         if isinstance(user, _CurrentUser):
             user = self._served_user()
@@ -528,7 +535,11 @@ class NatsRPCClient:
             try:
                 try:
                     msg = self._rpc_request(
-                        subject, payload, headers, timeout_seconds=timeout_seconds
+                        subject,
+                        payload,
+                        headers,
+                        retry_no_responders=retry_no_responders,
+                        timeout_seconds=timeout_seconds,
                     )
                 except NatsRPCPayloadTooLargeError as exc:
                     if not exc.unsent:
@@ -704,6 +715,7 @@ class NatsRPCClient:
         raise_error: Callable[[Any], None],
         upload: Iterable[bytes] | None = None,
         timeout_seconds: float | None = None,
+        stop: Callable[[], bool] | None = None,
     ) -> Iterator[Iterator[bytes] | None]:
         """Yield the frames of one stream, or ``None`` when no host answers the
         open (an engine without it: use the unary call). ``upload`` is sent
@@ -711,6 +723,9 @@ class NatsRPCClient:
         ``raise_error`` raises the domain's exception for an error reply.
         ``timeout_seconds`` bounds the whole stream with ``TimeoutError``
         (``None``: each exchange has the client's deadline, the stream none).
+        ``stop``: asked between reads (each at most about half a second); true
+        ends the frames, so a reader in another thread can leave a stream that
+        sends nothing for a long time.
         Leaving closes the session, which discards an unfinished upload."""
         deadline = (
             None if timeout_seconds is None else time.monotonic() + timeout_seconds
@@ -765,7 +780,7 @@ class NatsRPCClient:
                 exchange(
                     transfer_pb.StartRequest(id=opened.id), transfer_pb.StartResponse
                 )
-                yield _stream_frames(exchange, opened.id, deadline)
+                yield _stream_frames(exchange, opened.id, deadline, stop)
             finally:
                 try:
                     exchange(

@@ -11,7 +11,14 @@ from naas_abi_proto.document.values import decode_data, encode_data
 
 from naas_abi_sdk.services import DocumentService
 from naas_abi_sdk.services.errors import PartitionMismatch, VersionConflict
-from naas_abi_sdk.services.models import CollectionSpec, Delete, Event, Put
+from naas_abi_sdk.services.models import (
+    CollectionSpec,
+    Delete,
+    Event,
+    FieldSpec,
+    IndexSpec,
+    Put,
+)
 from naas_abi_sdk.transport import RPCError
 
 NOW = datetime(2026, 12, 1, tzinfo=timezone.utc).isoformat()
@@ -84,3 +91,29 @@ def test_ensure_collection_sends_the_partition_key():
     first, second = (call.args[0] for call in client.ensure_collection.call_args_list)
     assert first.spec.partition_key == "project"
     assert not second.spec.HasField("partition_key")
+
+
+def test_ensure_collection_sends_compound_indexes():
+    client = AsyncMock()
+    service = DocumentService(client)
+
+    asyncio.run(
+        service.ensure_collection(
+            CollectionSpec(
+                "cards",
+                fields=(
+                    FieldSpec("project", "string"),
+                    FieldSpec("stage", "string"),
+                    FieldSpec("rank", "float"),
+                ),
+                partition_key="project",
+                indexes=(IndexSpec(("project", "stage"), "rank"),),
+            )
+        )
+    )
+    asyncio.run(service.ensure_collection(CollectionSpec("notes")))
+
+    first, second = (call.args[0] for call in client.ensure_collection.call_args_list)
+    [index] = first.spec.indexes
+    assert (list(index.equal), index.sort) == (["project", "stage"], "rank")
+    assert not second.spec.indexes

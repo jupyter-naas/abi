@@ -69,6 +69,9 @@ from naas_abi.apps.nexus.apps.api.app.services.sysadmin.jobs import (
 )
 from naas_abi.apps.nexus.apps.api.app.services.sysadmin.port import SourceUnavailable
 from naas_abi.apps.nexus.apps.api.app.services.sysadmin.resources import AuditUnavailable
+from naas_abi.apps.nexus.apps.api.app.services.workspace_activity.recorder import (
+    record_activity,
+)
 from naas_abi_core.services.iam import module_scopes
 
 T = TypeVar("T")
@@ -172,6 +175,12 @@ async def _seen(
     if shared:
         service.remember(user.id, workspace_id, seen)
     return seen
+
+
+async def visible_orchestrations(user: User, workspace_id: str) -> set[str]:
+    """The orchestrations (``module/name``) the user sees in the workspace, as its
+    pages list them (the workspace activity reads its rows by it)."""
+    return set(await _seen(get_orchestrations_service(), user, workspace_id))
 
 
 async def _visible(service: Any, user: User, workspace_id: str) -> tuple[Any, dict[str, Access]]:
@@ -407,6 +416,13 @@ async def pause(
     if f"{module_id}/{job}" not in visible:
         raise _error(404, "orchestrations", f"No orchestration {module_id}/{job}")
     await _call(service.set_paused(user.id, module_id, job, body.paused, via=_via(request)))
+    await record_activity(
+        workspace_id,
+        "paused" if body.paused else "resumed",
+        "orchestration",
+        f"{module_id}/{job}",
+        "Paused its schedules" if body.paused else "Resumed its schedules",
+    )
     return {"paused": body.paused}
 
 
@@ -434,5 +450,8 @@ async def trigger(
     await authz.require_scope(_scope(definition), user=user, workspace=workspace_id)
     run_id = await _call(
         service.trigger(user.id, workspace_id, module_id, job, body.payload, via=_via(request))
+    )
+    await record_activity(
+        workspace_id, "run", "orchestration", f"{module_id}/{job}", "Started a run"
     )
     return {"run_id": run_id, "key": f"{module_id}/{run_id}"}

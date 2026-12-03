@@ -50,6 +50,7 @@ if TYPE_CHECKING:
     from naas_abi_sdk.bus import BusClient
     from naas_abi_sdk.services import (
         ActivityLogService,
+        AgentSessionService,
         CacheService,
         CodingEnvironmentService,
         DatasetService,
@@ -103,6 +104,7 @@ class _ServicesAccess:
 
 class ServicesProxy(_ServicesAccess):
     activity_log: ActivityLogService
+    agent_session: AgentSessionService
     cache: CacheService
     coding_environment: CodingEnvironmentService
     dataset: DatasetService

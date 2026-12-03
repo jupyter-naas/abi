@@ -2003,7 +2003,8 @@ nexus:isOrganizationProfileOf a owl:ObjectProperty ;
     owl:inverseOf nexus:hasOrganizationProfile ;
     rdfs:label "is organization profile of"@en ;
     rdfs:domain nexus:OrganizationProfile ;
-    rdfs:range nexus:Organization .
+    rdfs:range nexus:Organization ;
+    skos:definition "Relates a Nexus organization profile (name, slug, branding) to the organization it depends on. Inverse of has organization profile."@en .
 
 nexus:isMembershipOfAccount a owl:ObjectProperty ;
     rdfs:subPropertyOf nexus:isAbout ;
@@ -2016,13 +2017,15 @@ nexus:isMembershipOfWorkspace a owl:ObjectProperty ;
     rdfs:subPropertyOf nexus:isAbout ;
     rdfs:label "is membership of workspace"@en ;
     rdfs:domain nexus:WorkspaceMembership ;
-    rdfs:range nexus:Workspace .
+    rdfs:range nexus:Workspace ;
+    skos:definition "Relates a workspace membership to the workspace the user account has access to."@en .
 
 nexus:isMembershipOfOrganization a owl:ObjectProperty ;
     rdfs:subPropertyOf nexus:isAbout ;
     rdfs:label "is membership of organization"@en ;
     rdfs:domain nexus:OrganizationMembership ;
-    rdfs:range nexus:Organization .
+    rdfs:range nexus:Organization ;
+    skos:definition "Relates an organization membership to the organization the user account belongs to."@en .
 
 nexus:enablesFeature a owl:ObjectProperty ;
     rdfs:subPropertyOf nexus:isAbout ;
@@ -2049,13 +2052,15 @@ nexus:overridesFeature a owl:ObjectProperty ;
     rdfs:subPropertyOf nexus:isAbout ;
     rdfs:label "overrides feature"@en ;
     rdfs:domain nexus:WorkspaceFeatureOverride ;
-    rdfs:range nexus:Feature .
+    rdfs:range nexus:Feature ;
+    skos:definition "Relates a workspace feature override to the feature it turns on or off."@en .
 
 nexus:overridesWorkspace a owl:ObjectProperty ;
     rdfs:subPropertyOf nexus:isAbout ;
     rdfs:label "overrides workspace"@en ;
     rdfs:domain nexus:WorkspaceFeatureOverride ;
-    rdfs:range nexus:Workspace .
+    rdfs:range nexus:Workspace ;
+    skos:definition "Relates a workspace feature override to the workspace in which it turns the feature on or off."@en .
 
 # --- WHO -------------------------------------------------------------------
 
@@ -2369,7 +2374,8 @@ nexus:DeleteUser a owl:Class ;
         [ a owl:Restriction ;
           owl:onProperty nexus:deletes ;
           owl:someValuesFrom nexus:User
-        ] .
+        ] ;
+    skos:definition "An identity and access process that deletes a user account from the Nexus platform."@en .
 
 nexus:CreateOrganization a owl:Class ;
     rdfs:label "Create Organization"@en ;
@@ -2377,7 +2383,8 @@ nexus:CreateOrganization a owl:Class ;
         [ a owl:Restriction ;
           owl:onProperty nexus:creates ;
           owl:someValuesFrom nexus:OrganizationProfile
-        ] .
+        ] ;
+    skos:definition "An identity and access process that creates an organization in the Nexus platform, with its organization profile."@en .
 
 nexus:UpdateOrganization a owl:Class ;
     rdfs:label "Update Organization"@en ;
@@ -2385,7 +2392,8 @@ nexus:UpdateOrganization a owl:Class ;
         [ a owl:Restriction ;
           owl:onProperty nexus:updates ;
           owl:someValuesFrom nexus:OrganizationProfile
-        ] .
+        ] ;
+    skos:definition "An identity and access process that changes an organization's profile: its name, slug or branding."@en .
 
 nexus:DeleteOrganization a owl:Class ;
     rdfs:label "Delete Organization"@en ;
@@ -2393,7 +2401,8 @@ nexus:DeleteOrganization a owl:Class ;
         [ a owl:Restriction ;
           owl:onProperty nexus:deletes ;
           owl:someValuesFrom nexus:OrganizationProfile
-        ] .
+        ] ;
+    skos:definition "An identity and access process that deletes an organization from the Nexus platform."@en .
 
 nexus:AddUserToOrganization a owl:Class ;
     rdfs:label "Add User to Organization"@en ;
@@ -2401,7 +2410,8 @@ nexus:AddUserToOrganization a owl:Class ;
         [ a owl:Restriction ;
           owl:onProperty nexus:creates ;
           owl:someValuesFrom nexus:OrganizationMembership
-        ] .
+        ] ;
+    skos:definition "An identity and access process that adds a user to an organization, creating their organization membership."@en .
 
 nexus:ChangeOrganizationMemberRole a owl:Class ;
     rdfs:label "Change Organization Member Role"@en ;
@@ -2409,7 +2419,8 @@ nexus:ChangeOrganizationMemberRole a owl:Class ;
         [ a owl:Restriction ;
           owl:onProperty nexus:updates ;
           owl:someValuesFrom nexus:OrganizationMembership
-        ] .
+        ] ;
+    skos:definition "An identity and access process that changes the access role of a user's organization membership."@en .
 
 nexus:RemoveUserFromOrganization a owl:Class ;
     rdfs:label "Remove User from Organization"@en ;
@@ -2417,7 +2428,8 @@ nexus:RemoveUserFromOrganization a owl:Class ;
         [ a owl:Restriction ;
           owl:onProperty nexus:deletes ;
           owl:someValuesFrom nexus:OrganizationMembership
-        ] .
+        ] ;
+    skos:definition "An identity and access process that removes a user from an organization, deleting their organization membership."@en .
 
 nexus:UpdateWorkspace a owl:Class ;
     rdfs:label "Update Workspace"@en ;
@@ -2434,7 +2446,8 @@ nexus:DeleteWorkspace a owl:Class ;
         [ a owl:Restriction ;
           owl:onProperty nexus:deletes ;
           owl:someValuesFrom nexus:Workspace
-        ] .
+        ] ;
+    skos:definition "An identity and access process that deletes a workspace from the Nexus platform."@en .
 
 nexus:ChangeWorkspaceMemberRole a owl:Class ;
     rdfs:label "Change Workspace Member Role"@en ;
@@ -2442,7 +2455,8 @@ nexus:ChangeWorkspaceMemberRole a owl:Class ;
         [ a owl:Restriction ;
           owl:onProperty nexus:updates ;
           owl:someValuesFrom nexus:WorkspaceMembership
-        ] .
+        ] ;
+    skos:definition "An identity and access process that changes the access role of a user's workspace membership."@en .
 
 nexus:RemoveUserFromWorkspace a owl:Class ;
     rdfs:label "Remove User from Workspace"@en ;
@@ -2450,7 +2464,8 @@ nexus:RemoveUserFromWorkspace a owl:Class ;
         [ a owl:Restriction ;
           owl:onProperty nexus:deletes ;
           owl:someValuesFrom nexus:WorkspaceMembership
-        ] .
+        ] ;
+    skos:definition "An identity and access process that removes a user from a workspace, deleting their workspace membership."@en .
 
 nexus:ConfigureWorkspaceApp a owl:Class ;
     rdfs:label "Configure Workspace App"@en ;
@@ -2482,49 +2497,81 @@ nexus:ConfigureOrganizationRoleFeatures a owl:Class ;
 # --- Data properties -------------------------------------------------------
 
 # Account profile (users table, users seed config)
-nexus:avatar_url a owl:DatatypeProperty ; rdfs:label "avatar url"@en ; rdfs:domain nexus:User ; rdfs:range xsd:string .
-nexus:company a owl:DatatypeProperty ; rdfs:label "company"@en ; rdfs:domain nexus:User ; rdfs:range xsd:string .
+nexus:avatar_url a owl:DatatypeProperty ; rdfs:label "avatar url"@en ; rdfs:domain nexus:User ; rdfs:range xsd:string ;
+    skos:definition "URL of the avatar image of a user account."@en .
+nexus:company a owl:DatatypeProperty ; rdfs:label "company"@en ; rdfs:domain nexus:User ; rdfs:range xsd:string ;
+    skos:definition "Organization name the user entered in their profile."@en .
 nexus:job_title a owl:DatatypeProperty ; rdfs:label "job title"@en ; rdfs:domain nexus:User ; rdfs:range xsd:string ;
     skos:definition "The job title the user entered in their profile (users.role). Not an access role."@en .
-nexus:bio a owl:DatatypeProperty ; rdfs:label "bio"@en ; rdfs:domain nexus:User ; rdfs:range xsd:string .
+nexus:bio a owl:DatatypeProperty ; rdfs:label "bio"@en ; rdfs:domain nexus:User ; rdfs:range xsd:string ;
+    skos:definition "Short biography the user entered in their profile."@en .
 nexus:user_email_sha256 a owl:DatatypeProperty ; rdfs:label "user email sha256"@en ; rdfs:domain nexus:User ; rdfs:range xsd:string ;
     skos:definition "SHA-256 of the lower-cased account email. Events started from a terminal name their actor as email-sha256:<this>, from the git author, so they resolve to the account without the log holding an email."@en .
 nexus:store_credentials_in_secrets a owl:DatatypeProperty ; rdfs:label "store credentials in secrets"@en ; rdfs:domain nexus:User ; rdfs:range xsd:boolean .
 
 # Organization profile, workspace and tenant branding
-nexus:organization_id a owl:DatatypeProperty ; rdfs:label "organization id"@en ; rdfs:domain nexus:OrganizationProfile ; rdfs:range xsd:string .
-nexus:organization_name a owl:DatatypeProperty ; rdfs:label "organization name"@en ; rdfs:domain nexus:OrganizationProfile ; rdfs:range xsd:string .
-nexus:slug a owl:DatatypeProperty ; rdfs:label "slug"@en ; rdfs:domain nexus:OrganizationProfile, nexus:Workspace ; rdfs:range xsd:string .
+nexus:organization_id a owl:DatatypeProperty ; rdfs:label "organization id"@en ; rdfs:domain nexus:OrganizationProfile ; rdfs:range xsd:string ;
+    skos:definition "Identifier of the organization an organization profile records."@en .
+nexus:organization_name a owl:DatatypeProperty ; rdfs:label "organization name"@en ; rdfs:domain nexus:OrganizationProfile ; rdfs:range xsd:string ;
+    skos:definition "Name of the organization an organization profile records."@en .
+nexus:slug a owl:DatatypeProperty ; rdfs:label "slug"@en ; rdfs:domain nexus:OrganizationProfile, nexus:Workspace ; rdfs:range xsd:string ;
+    skos:definition "URL-safe short name that identifies an organization or a workspace."@en .
 nexus:logo_url rdfs:domain nexus:OrganizationProfile, nexus:TenantBranding .
-nexus:logo_rectangle_url a owl:DatatypeProperty ; rdfs:label "logo rectangle url"@en ; rdfs:domain nexus:OrganizationProfile, nexus:TenantBranding ; rdfs:range xsd:string .
-nexus:secondary_logo_url a owl:DatatypeProperty ; rdfs:label "secondary logo url"@en ; rdfs:domain nexus:OrganizationProfile ; rdfs:range xsd:string .
-nexus:logo_emoji a owl:DatatypeProperty ; rdfs:label "logo emoji"@en ; rdfs:domain nexus:OrganizationProfile, nexus:Workspace ; rdfs:range xsd:string .
-nexus:favicon_url a owl:DatatypeProperty ; rdfs:label "favicon url"@en ; rdfs:domain nexus:TenantBranding ; rdfs:range xsd:string .
-nexus:tab_title a owl:DatatypeProperty ; rdfs:label "tab title"@en ; rdfs:domain nexus:TenantBranding ; rdfs:range xsd:string .
-nexus:primary_color a owl:DatatypeProperty ; rdfs:label "primary color"@en ; rdfs:domain nexus:OrganizationProfile, nexus:Workspace, nexus:TenantBranding ; rdfs:range xsd:string .
-nexus:accent_color a owl:DatatypeProperty ; rdfs:label "accent color"@en ; rdfs:domain nexus:OrganizationProfile, nexus:Workspace, nexus:TenantBranding ; rdfs:range xsd:string .
-nexus:background_color a owl:DatatypeProperty ; rdfs:label "background color"@en ; rdfs:domain nexus:OrganizationProfile, nexus:Workspace, nexus:TenantBranding ; rdfs:range xsd:string .
-nexus:background_image_url a owl:DatatypeProperty ; rdfs:label "background image url"@en ; rdfs:domain nexus:Workspace ; rdfs:range xsd:string .
-nexus:sidebar_color a owl:DatatypeProperty ; rdfs:label "sidebar color"@en ; rdfs:domain nexus:Workspace ; rdfs:range xsd:string .
-nexus:font_family a owl:DatatypeProperty ; rdfs:label "font family"@en ; rdfs:domain nexus:OrganizationProfile, nexus:Workspace ; rdfs:range xsd:string .
-nexus:font_url a owl:DatatypeProperty ; rdfs:label "font url"@en ; rdfs:domain nexus:OrganizationProfile ; rdfs:range xsd:string .
-nexus:default_theme a owl:DatatypeProperty ; rdfs:label "default theme"@en ; rdfs:domain nexus:OrganizationProfile ; rdfs:range xsd:string .
-nexus:login_card_max_width a owl:DatatypeProperty ; rdfs:label "login card max width"@en ; rdfs:domain nexus:OrganizationProfile ; rdfs:range xsd:string .
-nexus:login_card_padding a owl:DatatypeProperty ; rdfs:label "login card padding"@en ; rdfs:domain nexus:OrganizationProfile ; rdfs:range xsd:string .
-nexus:login_card_color a owl:DatatypeProperty ; rdfs:label "login card color"@en ; rdfs:domain nexus:OrganizationProfile, nexus:TenantBranding ; rdfs:range xsd:string .
-nexus:login_text_color a owl:DatatypeProperty ; rdfs:label "login text color"@en ; rdfs:domain nexus:OrganizationProfile ; rdfs:range xsd:string .
-nexus:login_input_color a owl:DatatypeProperty ; rdfs:label "login input color"@en ; rdfs:domain nexus:OrganizationProfile, nexus:TenantBranding ; rdfs:range xsd:string .
-nexus:login_border_radius a owl:DatatypeProperty ; rdfs:label "login border radius"@en ; rdfs:domain nexus:OrganizationProfile, nexus:TenantBranding ; rdfs:range xsd:string .
-nexus:login_bg_image_url a owl:DatatypeProperty ; rdfs:label "login background image url"@en ; rdfs:domain nexus:OrganizationProfile ; rdfs:range xsd:string .
-nexus:login_footer_text a owl:DatatypeProperty ; rdfs:label "login footer text"@en ; rdfs:domain nexus:OrganizationProfile, nexus:TenantBranding ; rdfs:range xsd:string .
-nexus:show_terms_footer a owl:DatatypeProperty ; rdfs:label "show terms footer"@en ; rdfs:domain nexus:OrganizationProfile, nexus:TenantBranding ; rdfs:range xsd:boolean .
-nexus:show_powered_by a owl:DatatypeProperty ; rdfs:label "show powered by"@en ; rdfs:domain nexus:OrganizationProfile, nexus:TenantBranding ; rdfs:range xsd:boolean .
-nexus:show_logo_separator a owl:DatatypeProperty ; rdfs:label "show logo separator"@en ; rdfs:domain nexus:OrganizationProfile ; rdfs:range xsd:boolean .
+nexus:logo_rectangle_url a owl:DatatypeProperty ; rdfs:label "logo rectangle url"@en ; rdfs:domain nexus:OrganizationProfile, nexus:TenantBranding ; rdfs:range xsd:string ;
+    skos:definition "URL of the wide (horizontal) logo, used on the login page and in headers."@en .
+nexus:secondary_logo_url a owl:DatatypeProperty ; rdfs:label "secondary logo url"@en ; rdfs:domain nexus:OrganizationProfile ; rdfs:range xsd:string ;
+    skos:definition "URL of a second logo (for example a partner's) shown next to the organization's logo in a dual-logo layout."@en .
+nexus:logo_emoji a owl:DatatypeProperty ; rdfs:label "logo emoji"@en ; rdfs:domain nexus:OrganizationProfile, nexus:Workspace ; rdfs:range xsd:string ;
+    skos:definition "Emoji used as the icon of an organization or a workspace when no logo image is set."@en .
+nexus:favicon_url a owl:DatatypeProperty ; rdfs:label "favicon url"@en ; rdfs:domain nexus:TenantBranding ; rdfs:range xsd:string ;
+    skos:definition "URL of the favicon shown in the browser tab for the deployment."@en .
+nexus:tab_title a owl:DatatypeProperty ; rdfs:label "tab title"@en ; rdfs:domain nexus:TenantBranding ; rdfs:range xsd:string ;
+    skos:definition "Title shown in the browser tab for the deployment."@en .
+nexus:primary_color a owl:DatatypeProperty ; rdfs:label "primary color"@en ; rdfs:domain nexus:OrganizationProfile, nexus:Workspace, nexus:TenantBranding ; rdfs:range xsd:string ;
+    skos:definition "Primary brand color of an organization's, a workspace's or the deployment's branding, as a CSS color value."@en .
+nexus:accent_color a owl:DatatypeProperty ; rdfs:label "accent color"@en ; rdfs:domain nexus:OrganizationProfile, nexus:Workspace, nexus:TenantBranding ; rdfs:range xsd:string ;
+    skos:definition "Accent (secondary) color of an organization's, a workspace's or the deployment's branding, as a CSS color value."@en .
+nexus:background_color a owl:DatatypeProperty ; rdfs:label "background color"@en ; rdfs:domain nexus:OrganizationProfile, nexus:Workspace, nexus:TenantBranding ; rdfs:range xsd:string ;
+    skos:definition "Custom background color of an organization's, a workspace's or the deployment's branding, as a CSS color value."@en .
+nexus:background_image_url a owl:DatatypeProperty ; rdfs:label "background image url"@en ; rdfs:domain nexus:Workspace ; rdfs:range xsd:string ;
+    skos:definition "URL of the background (desktop wallpaper) image of a workspace."@en .
+nexus:sidebar_color a owl:DatatypeProperty ; rdfs:label "sidebar color"@en ; rdfs:domain nexus:Workspace ; rdfs:range xsd:string ;
+    skos:definition "Custom sidebar background color of a workspace, as a CSS color value."@en .
+nexus:font_family a owl:DatatypeProperty ; rdfs:label "font family"@en ; rdfs:domain nexus:OrganizationProfile, nexus:Workspace ; rdfs:range xsd:string ;
+    skos:definition "Custom font family name used by an organization's or a workspace's interface."@en .
+nexus:font_url a owl:DatatypeProperty ; rdfs:label "font url"@en ; rdfs:domain nexus:OrganizationProfile ; rdfs:range xsd:string ;
+    skos:definition "URL of the stylesheet that loads an organization's custom font."@en .
+nexus:default_theme a owl:DatatypeProperty ; rdfs:label "default theme"@en ; rdfs:domain nexus:OrganizationProfile ; rdfs:range xsd:string ;
+    skos:definition "Default color theme of an organization's interface: light, dark, or unset to follow the system."@en .
+nexus:login_card_max_width a owl:DatatypeProperty ; rdfs:label "login card max width"@en ; rdfs:domain nexus:OrganizationProfile ; rdfs:range xsd:string ;
+    skos:definition "Maximum width of an organization's login card, as a CSS length (for example \"440px\")."@en .
+nexus:login_card_padding a owl:DatatypeProperty ; rdfs:label "login card padding"@en ; rdfs:domain nexus:OrganizationProfile ; rdfs:range xsd:string ;
+    skos:definition "Padding of an organization's login card, as a CSS padding value (for example \"2.5rem 3rem 3rem\")."@en .
+nexus:login_card_color a owl:DatatypeProperty ; rdfs:label "login card color"@en ; rdfs:domain nexus:OrganizationProfile, nexus:TenantBranding ; rdfs:range xsd:string ;
+    skos:definition "Background color of the login card, as a CSS color value."@en .
+nexus:login_text_color a owl:DatatypeProperty ; rdfs:label "login text color"@en ; rdfs:domain nexus:OrganizationProfile ; rdfs:range xsd:string ;
+    skos:definition "Text color on an organization's login card, as a CSS color value."@en .
+nexus:login_input_color a owl:DatatypeProperty ; rdfs:label "login input color"@en ; rdfs:domain nexus:OrganizationProfile, nexus:TenantBranding ; rdfs:range xsd:string ;
+    skos:definition "Background color of the input fields of the login card, as a CSS color value."@en .
+nexus:login_border_radius a owl:DatatypeProperty ; rdfs:label "login border radius"@en ; rdfs:domain nexus:OrganizationProfile, nexus:TenantBranding ; rdfs:range xsd:string ;
+    skos:definition "Border radius of the login card, in pixels (for example \"0\" for sharp corners, \"16\" for rounded ones)."@en .
+nexus:login_bg_image_url a owl:DatatypeProperty ; rdfs:label "login background image url"@en ; rdfs:domain nexus:OrganizationProfile ; rdfs:range xsd:string ;
+    skos:definition "URL of the background image of an organization's login page."@en .
+nexus:login_footer_text a owl:DatatypeProperty ; rdfs:label "login footer text"@en ; rdfs:domain nexus:OrganizationProfile, nexus:TenantBranding ; rdfs:range xsd:string ;
+    skos:definition "Custom footer line shown on the login page."@en .
+nexus:show_terms_footer a owl:DatatypeProperty ; rdfs:label "show terms footer"@en ; rdfs:domain nexus:OrganizationProfile, nexus:TenantBranding ; rdfs:range xsd:boolean ;
+    skos:definition "Whether the login page shows the terms footer (\"By signing in, you agree to...\")."@en .
+nexus:show_powered_by a owl:DatatypeProperty ; rdfs:label "show powered by"@en ; rdfs:domain nexus:OrganizationProfile, nexus:TenantBranding ; rdfs:range xsd:boolean ;
+    skos:definition "Whether the login page shows the \"Powered by\" line."@en .
+nexus:show_logo_separator a owl:DatatypeProperty ; rdfs:label "show logo separator"@en ; rdfs:domain nexus:OrganizationProfile ; rdfs:range xsd:boolean ;
+    skos:definition "Whether a vertical bar is shown between an organization's primary and secondary logos."@en .
 
 # Workspace settings (workspaces table, workspace seed config)
-nexus:coding_default_repo_id a owl:DatatypeProperty ; rdfs:label "coding default repo id"@en ; rdfs:domain nexus:Workspace ; rdfs:range xsd:string .
+nexus:coding_default_repo_id a owl:DatatypeProperty ; rdfs:label "coding default repo id"@en ; rdfs:domain nexus:Workspace ; rdfs:range xsd:string ;
+    skos:definition "Default git repository (owner/name) cloned for new coding workspaces created from this workspace."@en .
 nexus:default_agent a owl:DatatypeProperty ; rdfs:label "default agent"@en ; rdfs:domain nexus:Workspace ; rdfs:range xsd:string ;
-    skos:example "bob BobAgent" .
+    skos:example "bob BobAgent" ;
+    skos:definition "Reference to the agent selected by default in a workspace."@en .
 nexus:seeded_agent a owl:DatatypeProperty ; rdfs:label "seeded agent"@en ; rdfs:domain nexus:Workspace ; rdfs:range xsd:string ;
     skos:definition "An agent reference the platform configuration makes available in this workspace."@en .
 nexus:seeded_app a owl:DatatypeProperty ; rdfs:label "seeded app"@en ; rdfs:domain nexus:Workspace ; rdfs:range xsd:string ;
@@ -2535,29 +2582,45 @@ nexus:seeded_ontology a owl:DatatypeProperty ; rdfs:label "seeded ontology"@en ;
 # Memberships, features and policies
 nexus:membership_role a owl:DatatypeProperty ; rdfs:label "membership role"@en ;
     rdfs:domain nexus:WorkspaceMembership, nexus:OrganizationMembership, nexus:IdentityAndAccessProcess ; rdfs:range xsd:string ;
-    skos:example "owner", "admin", "member", "viewer" .
-nexus:previous_membership_role a owl:DatatypeProperty ; rdfs:label "previous membership role"@en ; rdfs:domain nexus:IdentityAndAccessProcess ; rdfs:range xsd:string .
-nexus:feature_key a owl:DatatypeProperty ; rdfs:label "feature key"@en ; rdfs:domain nexus:Feature ; rdfs:range xsd:string .
-nexus:feature_enabled a owl:DatatypeProperty ; rdfs:label "feature enabled"@en ; rdfs:domain nexus:WorkspaceFeatureOverride ; rdfs:range xsd:boolean .
-nexus:policy_role a owl:DatatypeProperty ; rdfs:label "policy role"@en ; rdfs:domain nexus:FeatureAccessPolicy ; rdfs:range xsd:string .
-nexus:app_id a owl:DatatypeProperty ; rdfs:label "app id"@en ; rdfs:domain nexus:WorkspaceAppConfiguration ; rdfs:range xsd:string .
-nexus:app_enabled a owl:DatatypeProperty ; rdfs:label "app enabled"@en ; rdfs:domain nexus:WorkspaceAppConfiguration ; rdfs:range xsd:boolean .
-nexus:agent_name a owl:DatatypeProperty ; rdfs:label "agent name"@en ; rdfs:domain nexus:WorkspaceAgentConfiguration ; rdfs:range xsd:string .
+    skos:example "owner", "admin", "member", "viewer" ;
+    skos:definition "Access role granted by a workspace or organization membership, or set by an identity and access process: owner, admin, member or viewer."@en .
+nexus:previous_membership_role a owl:DatatypeProperty ; rdfs:label "previous membership role"@en ; rdfs:domain nexus:IdentityAndAccessProcess ; rdfs:range xsd:string ;
+    skos:definition "Access role a membership had before an identity and access process changed it."@en .
+nexus:feature_key a owl:DatatypeProperty ; rdfs:label "feature key"@en ; rdfs:domain nexus:Feature ; rdfs:range xsd:string ;
+    skos:definition "Key that identifies a Nexus product feature."@en .
+nexus:feature_enabled a owl:DatatypeProperty ; rdfs:label "feature enabled"@en ; rdfs:domain nexus:WorkspaceFeatureOverride ; rdfs:range xsd:boolean ;
+    skos:definition "Whether a workspace feature override turns its feature on (true) or off (false) for the workspace."@en .
+nexus:policy_role a owl:DatatypeProperty ; rdfs:label "policy role"@en ; rdfs:domain nexus:FeatureAccessPolicy ; rdfs:range xsd:string ;
+    skos:definition "Access role whose features a feature access policy lists."@en .
+nexus:app_id a owl:DatatypeProperty ; rdfs:label "app id"@en ; rdfs:domain nexus:WorkspaceAppConfiguration ; rdfs:range xsd:string ;
+    skos:definition "Identifier of the catalog app a workspace app configuration is about."@en .
+nexus:app_enabled a owl:DatatypeProperty ; rdfs:label "app enabled"@en ; rdfs:domain nexus:WorkspaceAppConfiguration ; rdfs:range xsd:boolean ;
+    skos:definition "Whether the catalog app of a workspace app configuration is enabled in the workspace."@en .
+nexus:agent_name a owl:DatatypeProperty ; rdfs:label "agent name"@en ; rdfs:domain nexus:WorkspaceAgentConfiguration ; rdfs:range xsd:string ;
+    skos:definition "Display name of the agent a workspace agent configuration makes available."@en .
 nexus:class_name rdfs:domain nexus:WorkspaceAgentConfiguration .
 nexus:module_path rdfs:domain nexus:WorkspaceAgentConfiguration .
 nexus:model_id rdfs:domain nexus:WorkspaceAgentConfiguration .
-nexus:provider a owl:DatatypeProperty ; rdfs:label "provider"@en ; rdfs:domain nexus:WorkspaceAgentConfiguration ; rdfs:range xsd:string .
-nexus:agent_enabled a owl:DatatypeProperty ; rdfs:label "agent enabled"@en ; rdfs:domain nexus:WorkspaceAgentConfiguration ; rdfs:range xsd:boolean .
-nexus:is_default_agent a owl:DatatypeProperty ; rdfs:label "is default agent"@en ; rdfs:domain nexus:WorkspaceAgentConfiguration ; rdfs:range xsd:boolean .
+nexus:provider a owl:DatatypeProperty ; rdfs:label "provider"@en ; rdfs:domain nexus:WorkspaceAgentConfiguration ; rdfs:range xsd:string ;
+    skos:definition "Name of the provider of the model a workspace agent configuration uses (for example xai or openai)."@en .
+nexus:agent_enabled a owl:DatatypeProperty ; rdfs:label "agent enabled"@en ; rdfs:domain nexus:WorkspaceAgentConfiguration ; rdfs:range xsd:boolean ;
+    skos:definition "Whether the agent of a workspace agent configuration is enabled in the workspace."@en .
+nexus:is_default_agent a owl:DatatypeProperty ; rdfs:label "is default agent"@en ; rdfs:domain nexus:WorkspaceAgentConfiguration ; rdfs:range xsd:boolean ;
+    skos:definition "Whether the agent of a workspace agent configuration is the workspace's default agent."@en .
 nexus:setting_key a owl:DatatypeProperty ; rdfs:label "setting key"@en ; rdfs:domain nexus:ConfigurationSetting ; rdfs:range xsd:string ;
-    skos:example "abi_agent_model", "nexus_config.magic_link_allow_signup" .
-nexus:setting_value a owl:DatatypeProperty ; rdfs:label "setting value"@en ; rdfs:domain nexus:ConfigurationSetting ; rdfs:range xsd:string .
+    skos:example "abi_agent_model", "nexus_config.magic_link_allow_signup" ;
+    skos:definition "Key of a platform configuration setting."@en .
+nexus:setting_value a owl:DatatypeProperty ; rdfs:label "setting value"@en ; rdfs:domain nexus:ConfigurationSetting ; rdfs:range xsd:string ;
+    skos:definition "Value of a platform configuration setting, as a string."@en .
 
 # What an identity and access process was about, as identifiers (the event
 # log keeps ids, never names or emails).
-nexus:target_user_id a owl:DatatypeProperty ; rdfs:label "target user id"@en ; rdfs:domain nexus:IdentityAndAccessProcess ; rdfs:range xsd:string .
-nexus:target_workspace_id a owl:DatatypeProperty ; rdfs:label "target workspace id"@en ; rdfs:domain nexus:IdentityAndAccessProcess ; rdfs:range xsd:string .
-nexus:target_organization_id a owl:DatatypeProperty ; rdfs:label "target organization id"@en ; rdfs:domain nexus:IdentityAndAccessProcess ; rdfs:range xsd:string .
+nexus:target_user_id a owl:DatatypeProperty ; rdfs:label "target user id"@en ; rdfs:domain nexus:IdentityAndAccessProcess ; rdfs:range xsd:string ;
+    skos:definition "Identifier of the user account an identity and access process acted on."@en .
+nexus:target_workspace_id a owl:DatatypeProperty ; rdfs:label "target workspace id"@en ; rdfs:domain nexus:IdentityAndAccessProcess ; rdfs:range xsd:string ;
+    skos:definition "Identifier of the workspace an identity and access process acted on."@en .
+nexus:target_organization_id a owl:DatatypeProperty ; rdfs:label "target organization id"@en ; rdfs:domain nexus:IdentityAndAccessProcess ; rdfs:range xsd:string ;
+    skos:definition "Identifier of the organization an identity and access process acted on."@en .
 nexus:changed_fields a owl:DatatypeProperty ; rdfs:label "changed fields"@en ; rdfs:domain nexus:IdentityAndAccessProcess ; rdfs:range xsd:string ;
     skos:definition "Names of the fields a process changed."@en .
 nexus:changes_json a owl:DatatypeProperty ; rdfs:label "changes (JSON)"@en ; rdfs:domain nexus:IdentityAndAccessProcess ; rdfs:range xsd:string ;

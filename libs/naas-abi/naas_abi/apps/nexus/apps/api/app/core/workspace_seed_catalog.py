@@ -158,7 +158,7 @@ def _collect_from_config(organizations: Sequence[OrganizationSeedConfig]) -> dic
 
 def build_workspace_seed_catalog() -> dict[str, list[CatalogOption]]:
     """Deployment-wide options for the create-workspace instance picker."""
-    from naas_abi.agents.feature.registry import feature_office_agent_specs
+    from naas_abi.agents.feature.registry import FEATURE_AGENTS
 
     collected = _collect_from_config(getattr(live_settings(), "organizations", None) or [])
     options: dict[str, list[CatalogOption]] = {
@@ -174,7 +174,7 @@ def build_workspace_seed_catalog() -> dict[str, list[CatalogOption]]:
             CatalogOption(id=ref, label=ref, kind="basemap") for ref in collected["basemaps"]
         ],
     }
-    office_refs = {spec.roster_ref for spec in feature_office_agent_specs()}
+    office_refs = {spec.roster_ref for spec in FEATURE_AGENTS}
     options["agents"] = [
         CatalogOption(id=ref, label=ref, kind="agent")
         for ref in _unique_sorted([o.id for o in options["agents"]] + list(office_refs))

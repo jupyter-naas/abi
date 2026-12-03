@@ -80,6 +80,7 @@ Covers registration, provider pinning, fallback, off-catalog routing, defaults, 
 - **Catalog** model (preferred for stable IDs): call `register(canonical_id, model)` at module load.
 - **Off-catalog** model (provider knows how to build it on demand): call `register_chat_provider(provider, factory)` (or `register_embedding_provider`). The factory receives the canonical/model ID string and returns the live instance.
 - Always call `validate_defaults()` at startup if you set defaults via `InMemory(default_chat_model=..., default_embedding_model=...)`.
+- **An embedding model's query instruction.** A model that expects an instruction before each search query declares it on its `EmbeddingModel`: `query_template` (names `{text}`, may name `{task}`; anything else raises `ValueError`) and `query_task` (None: `DEFAULT_QUERY_TASK`). A caller that embeds a query formats it with `model.query_text(text)`; documents are embedded as they are. Both fields cross NATS in the descriptor's metadata (`query_template`, `query_task`). ADR `docs/adr/20261202_vector_collection_embedding_model.md`, decision 6.
 
 ## Authorization (`iam_catalog.py`)
 

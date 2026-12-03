@@ -12,6 +12,9 @@ from naas_abi_core.engine.engine_configuration.EngineConfiguration_ActivityLogSe
     ActivityLogAdapterSqliteConfiguration,
     ActivityLogServiceConfiguration,
 )
+from naas_abi_core.engine.engine_configuration.EngineConfiguration_AgentSessionService import (
+    AgentSessionServiceConfiguration,
+)
 from naas_abi_core.engine.engine_configuration.EngineConfiguration_BusService import (
     BusAdapterConfiguration,
     BusAdapterPythonQueueConfiguration,
@@ -201,6 +204,8 @@ class ServicesConfiguration(BaseModel):
     activity_log: ActivityLogServiceConfiguration = ActivityLogServiceConfiguration(
         activity_log_adapter=ActivityLogAdapterConfiguration(adapter="document")
     )
+    # Agent sessions (ACP agents): off unless configured.
+    agent_session: AgentSessionServiceConfiguration | None = None
     # In-app notifications, web push and delayed email; off until the
     # platform offers the feature (the gate Nexus sets).
     notification: NotificationServiceConfiguration = Field(
@@ -258,6 +263,12 @@ class ServicesConfiguration(BaseModel):
             return "; ".join(r for r in reasons if r) or None
         if name == "activity_log":
             return self.activity_log.activity_log_adapter.local_storage(
+                document=self.document.document_adapter.local_storage()
+            )
+        if name == "agent_session":
+            if self.agent_session is None:
+                return None
+            return self.agent_session.local_storage(
                 document=self.document.document_adapter.local_storage()
             )
         if name == "notification":

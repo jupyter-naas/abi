@@ -1,3 +1,5 @@
+from typing import get_args
+
 from naas_abi.apps.nexus.apps.api.app.core.config import FeatureFlagsConfig
 from naas_abi.apps.nexus.apps.api.app.core.feature_flags import (
     KNOWN_FEATURE_KEYS,
@@ -52,3 +54,33 @@ class TestOfferedFeatures:
         assert parse_feature_overrides('{"nope": true, "chat": "yes"}') == {}
         assert parse_feature_overrides(None) is None
         assert parse_feature_overrides("not json") is None
+
+
+class TestEngineConfiguration:
+    """The module's ``feature_flags`` (``naas_abi.FeatureFlagsConfig``) is what a
+    deployment writes; Nexus reads it into its own model. Both take every key."""
+
+    def test_the_two_feature_key_lists_agree(self) -> None:
+        import naas_abi
+        from naas_abi.apps.nexus.apps.api.app.core import config
+
+        assert set(get_args(naas_abi.FeatureKey)) == set(get_args(config.FeatureKey))
+        assert set(get_args(config.FeatureKey)) == set(KNOWN_FEATURE_KEYS)
+
+    def test_the_engine_configuration_takes_every_known_key(self) -> None:
+        from naas_abi import FeatureFlagsConfig as EngineFeatureFlags
+
+        every = list(KNOWN_FEATURE_KEYS)
+        config = EngineFeatureFlags(
+            enabled_features=every,
+            level_features={"member": every, "viewer": every},
+            workspace_overrides={"ws-1": dict.fromkeys(every, True)},
+        )
+
+        assert config.enabled_features == every
+
+    def test_agent_session_is_off_by_default(self) -> None:
+        from naas_abi import FeatureFlagsConfig as EngineFeatureFlags
+
+        assert "agent_session" not in EngineFeatureFlags().enabled_features
+        assert not feature_enabled(FeatureFlagsConfig(), "agent_session")

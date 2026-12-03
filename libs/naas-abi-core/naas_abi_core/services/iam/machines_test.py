@@ -7,7 +7,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from naas_abi_core.engine.call_context import as_service_account
-from naas_abi_core.services.iam import broker, machines
+from naas_abi_core.services.iam import broker, machines, modules, roles
 
 
 @pytest.mark.parametrize(
@@ -64,20 +64,42 @@ def test_a_machine_key_expires_in_90_days_unless_told_otherwise(h):
     assert key.expires_at == asked
 
 
-def test_a_machine_holds_no_policy_and_gets_the_always_subjects_only(h, iam):
+def test_a_machine_holds_its_own_keys_and_gets_its_nodes_subtree_only(h, iam):
     owner = h.user("ada")
     with as_service_account("engine"):
         account = iam.create_service_account("machine/laptop", owner_id=owner.id)
-    assert iam.store.list_attachments(principal_id=account.id) == []
+    attached = iam.store.list_attachments(principal_id=account.id)
+    assert [a.policy_id for a in attached] == [roles.MACHINE]
     key = h.admin("create_key", account.id).record
 
     granted = iam.broker_permissions(account, key)
 
-    assert granted.publish == broker.ALWAYS_PUBLISH
-    assert granted.subscribe == (f"_INBOX.{key.key_id}.{broker.MODULE_INBOX_TOKEN}.>",)
-    assert granted.services == ()
+    (node,) = broker.node_subjects(account.id)
+    assert node == f"abi.node.{modules.subject_token(account.id)}.>"
+    # The "Always" set, its subtree, and IAM's key calls (its own keys: rotation).
+    assert granted.publish == (
+        *broker.ALWAYS_PUBLISH,
+        node,
+        "abi.iam.v1.list_keys",
+        "abi.iam.v1.create_key",
+        "abi.iam.v1.revoke_key",
+    )
+    assert granted.subscribe == (
+        f"_INBOX.{key.key_id}.{broker.MODULE_INBOX_TOKEN}.>",
+        node,
+    )
+    assert granted.services == ("iam",)
     assert granted.bus_topics == () and not granted.claim_checks
     assert granted.hosted_jobs == () and granted.job_triggers == ()
     # No hosting subjects: it is not a module.
     assert not any(s.startswith(("abi.agent.", "abi.mod.")) for s in granted.subscribe)
     assert not any(s.startswith("abi.svc.") for s in granted.publish)
+
+
+def test_another_service_account_gets_no_node_subtree(h, iam):
+    account = h.service_account("ci/build")
+    key = h.admin("create_key", account.id).record
+    granted = iam.broker_permissions(account, key)
+    assert not any(
+        s.startswith("abi.node.") for s in (*granted.publish, *granted.subscribe)
+    )
