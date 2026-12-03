@@ -26,7 +26,7 @@ import { Loading } from '@/components/ui/spinner';
 import { Tabs, type TabItem } from '@/components/ui/tabs';
 import type { VectorsApi } from './vectors-api';
 import { VectorsTable } from './vectors-table';
-import { VectorSearchPanel } from './vector-search';
+import { VectorSearchPanel, type SearchRun } from './vector-search';
 import {
   EMPTY_SEARCH,
   formatCount,
@@ -240,6 +240,10 @@ export interface VectorCollectionPageProps {
   metadataHint?: string | null;
   /** Top-right of the header. */
   actions?: ReactNode;
+  /** The search the page's URL holds: run when the Search tab opens. */
+  search?: SearchRun | null;
+  /** Each search run on the Search tab, for the page to keep (its URL). */
+  onSearched?: (run: SearchRun) => void;
 }
 
 export function VectorCollectionPage({
@@ -257,6 +261,8 @@ export function VectorCollectionPage({
   onModelChanged,
   metadataHint = null,
   actions,
+  search = null,
+  onSearched,
 }: VectorCollectionPageProps) {
   const [ownTab, setOwnTab] = useState<CollectionTab>(DEFAULT_COLLECTION_TAB);
   const tab = shownTab ?? ownTab;
@@ -408,6 +414,8 @@ export function VectorCollectionPage({
         draft={draft}
         onDraftChange={setDraft}
         metadataHint={metadataHint}
+        initialSearch={search}
+        onSearched={onSearched}
       />
     );
   } else {

@@ -28,7 +28,7 @@ import { Sidebar } from '@/components/shell/sidebar';
 import { MobileMoreSheet } from '@/components/shell/mobile/mobile-more-sheet';
 import VectorsCatalog from './vectors';
 import { VectorsCollectionList } from './components/vectors-section';
-import { parseVectorsRoute, vectorsCollectionPath } from './lib/vectors-route';
+import { parseVectorsRoute, searchInUrl, vectorsCollectionPath } from './lib/vectors-route';
 import { canWriteVectors } from './lib/vectors-access';
 
 const COLLECTIONS: VectorCollection[] = [
@@ -88,6 +88,15 @@ describe('the Vectors routes', () => {
     expect(parseVectorsRoute('/workspace/ws-1/datasets')).toEqual({ isVectorsRoute: false, collection: null });
     expect(vectorsCollectionPath('ws-1', 'acme~notes')).toBe('/workspace/ws-1/vectors?collection=acme%7Enotes');
     expect(vectorsCollectionPath('ws-1', 'people', 'table')).toBe('/workspace/ws-1/vectors?collection=people&tab=table');
+    // A search: its text, and its mode when Keyword.
+    expect(vectorsCollectionPath('ws-1', 'people', 'search', { text: 'Edouard Fossat', mode: 'semantic' })).toBe(
+      '/workspace/ws-1/vectors?collection=people&tab=search&query=Edouard+Fossat',
+    );
+    expect(vectorsCollectionPath('ws-1', 'people', 'search', { text: 'IFRS', mode: 'keyword' })).toBe(
+      '/workspace/ws-1/vectors?collection=people&tab=search&query=IFRS&mode=keyword',
+    );
+    expect(searchInUrl(new URLSearchParams('collection=people&query=IFRS&mode=keyword'))).toEqual({ text: 'IFRS', mode: 'keyword' });
+    expect(searchInUrl(new URLSearchParams('collection=people&query=%20'))).toBeNull();
     expect(canWriteVectors('admin')).toBe(true);
     expect(canWriteVectors('member')).toBe(false);
   });

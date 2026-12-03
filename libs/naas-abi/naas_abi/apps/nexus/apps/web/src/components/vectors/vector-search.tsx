@@ -11,6 +11,9 @@
  * JSON, without the `embedding_*` keys and the long `text`: its first two lines show under the
  * title, and "More" opens it whole under the row. The headers are written as labels ("Score",
  * "Metadata"), centred.
+ *
+ * A search can come from the page's URL (`initialSearch`: run once on opening, and again when it
+ * changes), and each one run is told to the page (`onSearched`), which writes it there.
  */
 import { Fragment, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Search } from 'lucide-react';
@@ -52,6 +55,14 @@ interface HitRow {
   metadata: string;
   text: string;
 }
+
+/** A search as the page keeps it (its URL): the text and the mode. */
+export interface SearchRun {
+  text: string;
+  mode: TextSearchMode;
+}
+
+const runKey = (run: SearchRun) => `${run.mode}\u0000${run.text}`;
 
 /** What "More" says it opens. */
 export const FULL_TEXT_HINT = 'The full text of the indexed document';
@@ -182,6 +193,8 @@ export function VectorSearchPanel({
   draft,
   onDraftChange,
   metadataHint,
+  initialSearch = null,
+  onSearched,
 }: {
   api: VectorsApi;
   /** `text_search`: Semantic possible; `keyword_search`: Keyword offered. */
@@ -191,6 +204,10 @@ export function VectorSearchPanel({
   onDraftChange: (draft: SearchDraft) => void;
   /** Next to the Metadata label (Platform Settings, the store's own word). */
   metadataHint?: string | null;
+  /** A search to run on opening (the page's URL). */
+  initialSearch?: SearchRun | null;
+  /** Each search run, for the page to keep (its URL). */
+  onSearched?: (run: SearchRun) => void;
 }) {
   const inputId = useId();
   const kId = useId();
@@ -205,13 +222,19 @@ export function VectorSearchPanel({
   const [problem, setProblem] = useState<string | null>(null);
   const [running, setRunning] = useState(false);
   const controller = useRef<AbortController | null>(null);
+  // The last search run (or taken from the URL): the URL echoing it back runs nothing.
+  const lastRun = useRef<string | null>(null);
 
-  const run = async () => {
-    const built = searchQuery({ ...draft, mode }, { textSearch, keywordSearch });
+  const run = async (over: Partial<SearchDraft> = {}) => {
+    const form = { ...draft, mode, ...over };
+    const built = searchQuery(form, { textSearch, keywordSearch });
     if ('error' in built) {
       setProblem(built.error);
       return;
     }
+    const searched: SearchRun = { text: form.text.trim(), mode: form.mode };
+    lastRun.current = runKey(searched);
+    onSearched?.(searched);
     controller.current?.abort();
     const mine = new AbortController();
     controller.current = mine;
@@ -231,6 +254,20 @@ export function VectorSearchPanel({
   };
 
   useEffect(() => () => controller.current?.abort(), []);
+
+  // The URL's search: into the form, then run, once per search it names.
+  const initialText = initialSearch?.text ?? '';
+  const initialMode = initialSearch?.mode ?? 'semantic';
+  useEffect(() => {
+    if (!initialText) return;
+    const wanted: SearchRun = { text: initialText, mode: initialMode === 'keyword' && keywordSearch ? 'keyword' : 'semantic' };
+    if (lastRun.current === runKey(wanted)) return;
+    lastRun.current = runKey(wanted);
+    onDraftChange({ ...draft, text: wanted.text, mode: wanted.mode });
+    void run({ text: wanted.text, mode: wanted.mode });
+    // Only a new search of the URL runs: not the form's edits.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialText, initialMode, keywordSearch, collection.name]);
 
   const modes: TabItem<TextSearchMode>[] = [
     { id: 'semantic', label: 'Semantic' },

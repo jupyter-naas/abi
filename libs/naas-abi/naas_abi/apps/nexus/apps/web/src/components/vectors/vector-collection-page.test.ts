@@ -337,6 +337,30 @@ describe('the Search tab', () => {
     );
   });
 
+  it('runs the search the page\'s URL holds, and tells the page each search run', async () => {
+    const api = fakeApi({}, WITH_MODEL);
+    const onSearched = vi.fn();
+    const m = await render({ api, tab: 'search', search: { text: 'north', mode: 'keyword' }, onSearched });
+    await m.flush();
+    // Run once, in its mode, the form showing it.
+    expect(api.search).toHaveBeenCalledTimes(1);
+    expect(api.search).toHaveBeenCalledWith(
+      'notes',
+      expect.objectContaining({ mode: 'keyword', keyword: 'north', k: 10 }),
+      expect.any(AbortSignal),
+    );
+    expect(input(m, 'text').value).toBe('north');
+    expect(mode(m, 'Keyword')?.getAttribute('aria-selected')).toBe('true');
+    expect(onSearched).toHaveBeenLastCalledWith({ text: 'north', mode: 'keyword' });
+    // A search of the form: told to the page (it writes the URL).
+    await m.click(mode(m, 'Semantic')!);
+    await m.type(input(m, 'text'), 'south');
+    await m.click(m.host.querySelector('[data-action="search"]'));
+    await m.flush();
+    expect(api.search).toHaveBeenCalledTimes(2);
+    expect(onSearched).toHaveBeenLastCalledWith({ text: 'south', mode: 'semantic' });
+  });
+
   it('hides Keyword when the store cannot search by keyword', async () => {
     const m = await render({ api: fakeApi({}, { ...WITH_MODEL, keyword_search: false }), tab: 'search' });
     expect(mode(m, 'Keyword')).toBeUndefined();

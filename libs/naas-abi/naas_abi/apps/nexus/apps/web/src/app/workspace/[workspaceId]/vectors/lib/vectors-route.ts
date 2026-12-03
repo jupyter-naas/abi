@@ -3,6 +3,8 @@
  *
  *   /workspace/{id}/vectors                                → its collections
  *   /workspace/{id}/vectors?collection={name}&tab={tab}     → one collection (`tab`: search by default)
+ *   …&tab=search&query={text}&mode=keyword                  → its search, run on opening (`mode`:
+ *                                                            semantic by default)
  *
  * The collection is a query parameter. A path of the first version, `/vectors/{name}`, still
  * reads as that collection: its page redirects to the parameter.
@@ -15,6 +17,21 @@ export interface VectorsRoute {
 
 export const COLLECTION_PARAM = 'collection';
 export const TAB_PARAM = 'tab';
+export const QUERY_PARAM = 'query';
+export const MODE_PARAM = 'mode';
+
+/** A search a collection's URL holds: its text and, Keyword, its mode. */
+export interface SearchInUrl {
+  text: string;
+  mode: 'semantic' | 'keyword';
+}
+
+/** The search of a collection's URL, none without a `query`. */
+export function searchInUrl(search: Pick<URLSearchParams, 'get'> | null | undefined): SearchInUrl | null {
+  const text = search?.get(QUERY_PARAM)?.trim();
+  if (!text) return null;
+  return { text, mode: search?.get(MODE_PARAM) === 'keyword' ? 'keyword' : 'semantic' };
+}
 
 const VECTORS_SEGMENT = /(?:^|\/)vectors(?:\/([^/?#]+))?(?=[/?#]|$)/;
 
@@ -48,9 +65,18 @@ export function vectorsCatalogPath(workspaceId: string | null): string {
   return workspaceId ? `/workspace/${workspaceId}/vectors` : '/vectors';
 }
 
-/** A collection's page, on a tab when one is given (none: the default tab). */
-export function vectorsCollectionPath(workspaceId: string | null, collection: string, tab?: string | null): string {
+/** A collection's page, on a tab when one is given (none: the default tab), with a search. */
+export function vectorsCollectionPath(
+  workspaceId: string | null,
+  collection: string,
+  tab?: string | null,
+  search?: SearchInUrl | null,
+): string {
   const query = new URLSearchParams({ [COLLECTION_PARAM]: collection });
   if (tab) query.set(TAB_PARAM, tab);
+  if (search?.text.trim()) {
+    query.set(QUERY_PARAM, search.text.trim());
+    if (search.mode === 'keyword') query.set(MODE_PARAM, 'keyword');
+  }
   return `${vectorsCatalogPath(workspaceId)}?${query.toString()}`;
 }
