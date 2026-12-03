@@ -52,8 +52,12 @@ class TestVectorStoreAuthorization(DataServiceContract):
     def seed(self, owner):
         for collection in ("shared", "private", "frozen"):
             owner.ensure_collection(collection, 3)
-            owner.add_documents(collection, [f"{collection}-1"], [VECTOR])
-        owner.add_documents("shared", ["shared-2"], [VECTOR])
+            owner.add_documents(
+                collection, [f"{collection}-1"], [VECTOR], metadata=[{"text": "alpha"}]
+            )
+        owner.add_documents(
+            "shared", ["shared-2"], [VECTOR], metadata=[{"text": "alpha"}]
+        )
 
     def build_primary(self, owner):
         return VectorStorePrimaryAdapterNATS(owner, SECRET)
@@ -111,6 +115,28 @@ class TestVectorStoreAuthorization(DataServiceContract):
                 granted=ok(["shared-1", "shared-2"]),
                 denied=ok(["shared-1", "shared-2"]),
                 view=lambda hits: sorted(hit.id for hit in hits),
+            ),
+            Case(
+                "keyword-search a granted collection",
+                lambda v: v.search_text("shared", "alpha", k=5),
+                nobody=HIDDEN,
+                granted=ok(["shared-1", "shared-2"]),
+                denied=ok(["shared-1", "shared-2"]),
+                view=lambda hits: sorted(hit.id for hit in hits),
+            ),
+            Case(
+                "keyword-search a denied collection",
+                lambda v: v.search_text("private", "alpha", k=5),
+                nobody=HIDDEN,
+                granted=HIDDEN,
+                denied=HIDDEN,
+            ),
+            Case(
+                "ask whether keyword search exists",
+                lambda v: v.supports_text_search(),
+                nobody=ok(True),
+                granted=ok(True),
+                denied=ok(True),
             ),
             Case(
                 "list a granted collection's vectors",
@@ -184,6 +210,18 @@ class TestVectorStoreAuthorization(DataServiceContract):
                 denied=ANY_OK,
             ),
         ]
+
+
+def test_keyword_search_travels_on_the_search_actions_subjects():
+    # A principal granted Search may publish where keyword search is asked and served.
+    # A newer catalog: an engine from before them does not replace it.
+    assert CATALOG.version >= 2
+    search = next(action for action in CATALOG.actions if action.name == "Search")
+    assert set(search.subjects) == {
+        "abi.svc.vector_store.v1.search",
+        "abi.svc.vector_store.v1.search_text",
+        "abi.svc.vector_store.v1.supports_text_search",
+    }
 
 
 def test_recreating_a_collection_needs_delete_only_when_it_exists(tmp_path):

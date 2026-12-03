@@ -52,6 +52,20 @@ class VectorStoreClient:
             "abi.svc.vector_store.v1.search", request, pb.SearchResponse
         )
 
+    async def search_text(self, request: pb.SearchTextRequest) -> pb.SearchTextResponse:
+        return await self._transport.call(
+            "abi.svc.vector_store.v1.search_text", request, pb.SearchTextResponse
+        )
+
+    async def supports_text_search(
+        self, request: pb.SupportsTextSearchRequest
+    ) -> pb.SupportsTextSearchResponse:
+        return await self._transport.call(
+            "abi.svc.vector_store.v1.supports_text_search",
+            request,
+            pb.SupportsTextSearchResponse,
+        )
+
     async def get_vector(self, request: pb.GetVectorRequest) -> pb.GetVectorResponse:
         return await self._transport.call(
             "abi.svc.vector_store.v1.get_vector", request, pb.GetVectorResponse

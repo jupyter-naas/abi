@@ -30,7 +30,7 @@ import subprocess
 import time
 from threading import Event as ThreadingEvent
 from threading import Thread
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
 
 import nats
 import numpy as np
@@ -39,6 +39,7 @@ from naas_abi_core import logger
 from naas_abi_core.engine.nats_auth import StaticTokenSource
 from naas_abi_core.engine.nats_test_tokens import OTHER_TOKENS, TEST_TOKENS
 from naas_abi_core.proto.common.v1 import common_pb2
+from naas_abi_core.proto.vector_store.v1 import vector_store_pb2
 from naas_abi_core.services.vector_store.adapters.primary.vector_store__primary_adapter__NATS import (
     VectorStorePrimaryAdapterNATS,
 )
@@ -56,6 +57,8 @@ from naas_abi_core.services.vector_store.IVectorStorePort import VectorDocument
 from naas_abi_core.services.vector_store.IVectorStorePort_test import (
     GenericVectorStoreAdapterTest,
 )
+from naas_abi_proto.vector_store.values import decode_object, encode_object
+from nats.errors import NoRespondersError
 
 JWT_SECRET = TEST_TOKENS.verifier
 
@@ -141,6 +144,13 @@ def test_raise_for_error_maps_internal_to_runtime_error():
         _raise_for_error(common_pb2.CallError(code="INTERNAL", message="boom"))
 
 
+def test_raise_for_error_maps_unimplemented_to_not_implemented():
+    with pytest.raises(NotImplementedError, match="no keyword search"):
+        _raise_for_error(
+            common_pb2.CallError(code="UNIMPLEMENTED", message="no keyword search")
+        )
+
+
 def test_raise_for_error_maps_unauthenticated_to_runtime_error():
     with pytest.raises(RuntimeError, match="UNAUTHENTICATED"):
         _raise_for_error(
@@ -166,10 +176,19 @@ class _PrimaryAdapterServer:
     own background loop, since nats-py has no synchronous API on either
     side."""
 
-    def __init__(self, nats_url: str, verifier, wrapped_adapter) -> None:
+    def __init__(
+        self,
+        nats_url: str,
+        verifier,
+        wrapped_adapter,
+        primary_cls: type[
+            VectorStorePrimaryAdapterNATS
+        ] = VectorStorePrimaryAdapterNATS,
+    ) -> None:
         self._nats_url = nats_url
         self._verifier = verifier
         self._wrapped_adapter = wrapped_adapter
+        self._primary_cls = primary_cls
         self._loop: asyncio.AbstractEventLoop | None = None
         self._thread: Thread | None = None
         self._nc: nats.NATS | None = None
@@ -204,9 +223,7 @@ class _PrimaryAdapterServer:
 
     async def _start_async(self) -> None:
         self._nc = await nats.connect(self._nats_url)
-        self._primary = VectorStorePrimaryAdapterNATS(
-            self._wrapped_adapter, self._verifier
-        )
+        self._primary = self._primary_cls(self._wrapped_adapter, self._verifier)
         await self._primary.start(self._nc)
 
     def stop(self) -> None:
@@ -332,28 +349,8 @@ class TestVectorStoreSecondaryAdapterNATSClient(GenericVectorStoreAdapterTest):
         client.close()
         server.stop()
 
-    # Keyword search is not on the wire contract: the client says so, and refuses.
-    def test_supports_text_search(self, adapter):
-        assert adapter.supports_text_search() is False
-
-    def test_search_text_is_not_implemented(self, adapter):
-        with pytest.raises(NotImplementedError):
-            adapter.search_text("docs", "python")
-
-    def test_search_text_matches_the_text_field_case_ignored(self, adapter):
-        pytest.skip("keyword search is not on the NATS wire contract")
-
-    def test_search_text_needs_every_word(self, adapter):
-        pytest.skip("keyword search is not on the NATS wire contract")
-
-    def test_search_text_over_named_fields(self, adapter):
-        pytest.skip("keyword search is not on the NATS wire contract")
-
-    def test_search_text_narrowed_by_exact_filters(self, adapter):
-        pytest.skip("keyword search is not on the NATS wire contract")
-
-    def test_search_text_returns_at_most_k(self, adapter):
-        pytest.skip("keyword search is not on the NATS wire contract")
+    # Keyword search runs on the engine's store: the shared search_text tests
+    # (and supports_text_search True) come from the base class, over the wire.
 
 
 @pytest.mark.integration
@@ -439,3 +436,201 @@ def test_the_client_presents_its_credentials_token():
         "nats://127.0.0.1:4222", StaticTokenSource("token-1", "api")
     )
     assert client._current_token() == "token-1"
+
+
+# ---------------------------------------------------------------------------
+# Keyword search over the wire: the engine's store answers both whether it
+# can and the search itself; an engine without the subjects means "cannot".
+# ---------------------------------------------------------------------------
+
+
+def _client(url: str = "nats://127.0.0.1:4222", timeout: float = 10.0):
+    return VectorStoreSecondaryAdapterNATSClient(
+        url, TEST_TOKENS.source("api"), timeout_seconds=timeout
+    )
+
+
+def test_supports_text_search_is_the_engines_answer_asked_once_without_retry():
+    client = _client()
+    calls = []
+
+    def answer(subject, request, response_cls, **kwargs):
+        calls.append((subject, type(request).__name__, kwargs))
+        return response_cls(supported=True)
+
+    client._call = answer  # type: ignore[method-assign]
+
+    assert client.supports_text_search() is True
+    # Nobody serving the subject is an engine without it, not a handover to wait out.
+    assert calls == [
+        (
+            "abi.svc.vector_store.v1.supports_text_search",
+            "SupportsTextSearchRequest",
+            {"retry_no_responders": False},
+        )
+    ]
+
+
+def test_supports_text_search_is_false_when_the_engine_says_so():
+    client = _client()
+    client._call = lambda subject, request, response_cls, **kw: response_cls(  # type: ignore[method-assign]
+        supported=False
+    )
+    assert client.supports_text_search() is False
+
+
+@pytest.mark.parametrize("failure", [NoRespondersError(), TimeoutError()])
+def test_supports_text_search_is_false_when_no_engine_answers(failure):
+    client = _client()
+
+    def unanswered(*args, **kwargs):
+        raise failure
+
+    client._call = unanswered  # type: ignore[method-assign]
+    assert client.supports_text_search() is False
+
+
+def test_supports_text_search_raises_a_refusal():
+    client = _client()
+    client._call = lambda subject, request, response_cls, **kw: response_cls(  # type: ignore[method-assign]
+        error=common_pb2.CallError(code="INTERNAL", message="boom")
+    )
+    with pytest.raises(RuntimeError, match="INTERNAL"):
+        client.supports_text_search()
+
+
+def test_search_text_sends_the_ports_arguments():
+    client = _client()
+    sent = []
+
+    def answer(subject, request, response_cls, **kwargs):
+        sent.append((subject, request))
+        return response_cls(
+            results=vector_store_pb2.SearchResultList(
+                results=[
+                    vector_store_pb2.SearchResult(
+                        id="doc-1", score=1.0, metadata=encode_object({"n": 7})
+                    )
+                ]
+            )
+        )
+
+    client._call = answer  # type: ignore[method-assign]
+
+    [hit] = client.search_text(
+        "docs", "python", fields=["title"], k=3, filter={"n": 7}, include_vectors=True
+    )
+    bare = client.search_text("docs", "python")
+
+    assert (hit.id, hit.score, hit.metadata, hit.vector) == (
+        "doc-1",
+        1.0,
+        {"n": 7},
+        None,
+    )
+    assert len(bare) == 1
+    (subject, request), (_, default) = sent
+    assert subject == "abi.svc.vector_store.v1.search_text"
+    assert (request.collection_name, request.query, list(request.fields)) == (
+        "docs",
+        "python",
+        ["title"],
+    )
+    assert (request.k, request.include_vectors) == (3, True)
+    assert decode_object(request.filter) == {"n": 7}
+    assert (list(default.fields), default.k, default.HasField("filter")) == (
+        [],
+        10,
+        False,
+    )
+
+
+def test_search_text_without_an_engine_serving_it_is_not_implemented():
+    client = _client()
+
+    def unanswered(*args, **kwargs):
+        raise NoRespondersError()
+
+    client._call = unanswered  # type: ignore[method-assign]
+    with pytest.raises(NotImplementedError):
+        client.search_text("docs", "python")
+
+
+def test_search_text_the_engines_store_cannot_do_is_not_implemented():
+    client = _client()
+    client._call = lambda subject, request, response_cls, **kw: response_cls(  # type: ignore[method-assign]
+        error=common_pb2.CallError(code="UNIMPLEMENTED", message="no keywords")
+    )
+    with pytest.raises(NotImplementedError):
+        client.search_text("docs", "python")
+
+
+class _NoKeywordStore(QdrantInMemoryAdapter):
+    """An engine store that cannot search by keyword."""
+
+    def search_text(self, *args, **kwargs):
+        raise NotImplementedError("this store has no keyword search")
+
+    def supports_text_search(self) -> bool:
+        return False
+
+
+class _OlderPrimary(VectorStorePrimaryAdapterNATS):
+    """An engine from before keyword search was on the wire: it serves every
+    other subject, and nobody answers search_text / supports_text_search."""
+
+    async def start(self, nc) -> None:
+        from naas_abi_core.services.vector_store.adapters.primary import (
+            vector_store__primary_adapter__NATS as module,
+        )
+
+        real = module.add_traced_service
+
+        async def without_keyword_search(*args, **kwargs):
+            service = await real(*args, **kwargs)
+            add = service.add_endpoint
+
+            async def add_endpoint(*, name, **rest):
+                if name not in ("search_text", "supports_text_search"):
+                    await add(name=name, **rest)
+
+            service.add_endpoint = add_endpoint  # type: ignore[method-assign]
+            return service
+
+        with patch.object(module, "add_traced_service", without_keyword_search):
+            await super().start(nc)
+
+
+@pytest.mark.integration
+def test_an_engine_store_without_keyword_search_says_so_over_the_wire(nats_url):
+    server = _PrimaryAdapterServer(
+        nats_url, JWT_SECRET, _NoKeywordStore(storage_path=":memory:")
+    )
+    server.start()
+    client = _client(nats_url)
+    try:
+        client.create_collection("docs", 3)
+        assert client.supports_text_search() is False
+        with pytest.raises(NotImplementedError):
+            client.search_text("docs", "python")
+    finally:
+        client.close()
+        server.stop()
+
+
+@pytest.mark.integration
+def test_an_older_engine_has_no_keyword_search_and_answers_at_once(nats_url):
+    wrapped = QdrantInMemoryAdapter(storage_path=":memory:")
+    server = _PrimaryAdapterServer(nats_url, JWT_SECRET, wrapped, _OlderPrimary)
+    server.start()
+    client = _client(nats_url, timeout=3.0)
+    try:
+        client.create_collection("docs", 3)  # the older engine serves the rest
+        started = time.monotonic()
+        assert client.supports_text_search() is False
+        assert time.monotonic() - started < 1.0  # no wait for a handover
+        with pytest.raises(NotImplementedError):
+            client.search_text("docs", "python")
+    finally:
+        client.close()
+        server.stop()

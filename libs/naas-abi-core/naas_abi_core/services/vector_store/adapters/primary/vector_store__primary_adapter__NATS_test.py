@@ -1048,3 +1048,193 @@ def test_the_owner_prepares_its_adapter_before_serving_a_call():
     response.ParseFromString(request.responses[0])
     assert not response.HasField("error")
     assert store.list_collections() == ["docs"]
+
+
+# ---------------------------------------------------------------------------
+# Keyword search: search_text, and supports_text_search answered by the
+# engine's own store.
+# ---------------------------------------------------------------------------
+
+
+class _KeywordStub(_StubAdapter):
+    """A store that searches by keyword, recording the arguments it got."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.text_calls: list[dict[str, Any]] = []
+
+    def search_text(
+        self,
+        collection_name: str,
+        query: str,
+        fields: list[str] | None = None,
+        k: int = 10,
+        filter: dict[str, Any] | None = None,
+        include_vectors: bool = False,
+    ) -> list[SearchResult]:
+        self.text_calls.append(
+            {
+                "collection_name": collection_name,
+                "query": query,
+                "fields": fields,
+                "k": k,
+                "filter": filter,
+                "include_vectors": include_vectors,
+            }
+        )
+        return [
+            SearchResult(
+                id=doc.id,
+                score=1.0,
+                vector=doc.vector if include_vectors else None,
+                metadata=doc.metadata,
+            )
+            for doc in self.vectors.get(collection_name, {}).values()
+            if query.lower() in str((doc.metadata or {}).get("text", "")).lower()
+        ][:k]
+
+    def supports_text_search(self) -> bool:
+        return True
+
+
+def _keyword_stub() -> _KeywordStub:
+    stub = _KeywordStub()
+    stub.create_collection("docs", 2)
+    stub.store_vectors(
+        "docs",
+        [
+            VectorDocument(
+                id="doc-1",
+                vector=np.array([1.0, 0.0], dtype=np.float32),
+                metadata={"text": "Python engineer", "n": 7},
+            ),
+            VectorDocument(
+                id="doc-2",
+                vector=np.array([0.0, 1.0], dtype=np.float32),
+                metadata={"text": "Rust"},
+            ),
+        ],
+    )
+    return stub
+
+
+def _search_text(adapter, token: str | None = None, **fields):
+    request = _FakeRequest(
+        data=vector_store_pb2.SearchTextRequest(**fields).SerializeToString(),
+        headers={AUTH_HEADER: token if token is not None else _valid_token()},
+        subject="abi.svc.vector_store.v1.search_text",
+    )
+    asyncio.run(adapter._handle_search_text(request))
+    return vector_store_pb2.SearchTextResponse.FromString(request.responses[0])
+
+
+def _supports_text_search(adapter, token: str | None = None):
+    request = _FakeRequest(
+        data=vector_store_pb2.SupportsTextSearchRequest().SerializeToString(),
+        headers={AUTH_HEADER: token if token is not None else _valid_token()},
+        subject="abi.svc.vector_store.v1.supports_text_search",
+    )
+    asyncio.run(adapter._handle_supports_text_search(request))
+    return vector_store_pb2.SupportsTextSearchResponse.FromString(request.responses[0])
+
+
+def test_search_text_round_trips_results_and_forwards_every_argument():
+    stub = _keyword_stub()
+    adapter = VectorStorePrimaryAdapterNATS(stub, SECRET)
+
+    response = _search_text(
+        adapter,
+        collection_name="docs",
+        query="python",
+        fields=["text", "title"],
+        k=3,
+        filter=encode_object({"n": 7}),
+        include_vectors=True,
+    )
+
+    assert not response.HasField("error")
+    [result] = response.results.results
+    assert (result.id, result.score) == ("doc-1", 1.0)
+    np.testing.assert_array_almost_equal(result.vector.values, [1.0, 0.0], decimal=5)
+    assert decode_object(result.metadata) == {"text": "Python engineer", "n": 7}
+    assert stub.text_calls == [
+        {
+            "collection_name": "docs",
+            "query": "python",
+            "fields": ["text", "title"],
+            "k": 3,
+            "filter": {"n": 7},  # an int, not 7.0
+            "include_vectors": True,
+        }
+    ]
+
+
+def test_search_text_without_fields_or_filter_reaches_the_store_as_none():
+    stub = _keyword_stub()
+    adapter = VectorStorePrimaryAdapterNATS(stub, SECRET)
+
+    response = _search_text(adapter, collection_name="docs", query="rust", k=10)
+
+    assert [r.id for r in response.results.results] == ["doc-2"]
+    assert not response.results.results[0].HasField("vector")
+    call = stub.text_calls[0]
+    assert (call["fields"], call["filter"], call["include_vectors"]) == (
+        None,
+        None,
+        False,
+    )
+
+
+def test_search_text_on_a_store_that_cannot_is_unimplemented():
+    adapter = VectorStorePrimaryAdapterNATS(_seeded_stub(), SECRET)
+
+    response = _search_text(adapter, collection_name="docs", query="t1", k=10)
+
+    assert response.error.code == "UNIMPLEMENTED"
+    assert response.error.retryable is False
+
+
+def test_search_text_checks_the_collection_name():
+    adapter = VectorStorePrimaryAdapterNATS(_keyword_stub(), SECRET)
+
+    response = _search_text(adapter, collection_name="no such/name", query="x", k=1)
+
+    assert response.error.code == "INVALID_ARGUMENT"
+
+
+def test_supports_text_search_is_the_engine_stores_answer():
+    yes = _supports_text_search(VectorStorePrimaryAdapterNATS(_keyword_stub(), SECRET))
+    no = _supports_text_search(VectorStorePrimaryAdapterNATS(_seeded_stub(), SECRET))
+
+    assert (yes.HasField("supported"), yes.supported) == (True, True)
+    assert (no.HasField("supported"), no.supported) == (True, False)
+
+
+def test_keyword_endpoints_require_a_token():
+    adapter = VectorStorePrimaryAdapterNATS(_keyword_stub(), SECRET)
+
+    searched = _search_text(adapter, token="", collection_name="docs", query="x", k=1)
+    asked = _supports_text_search(adapter, token="")
+
+    assert searched.error.code == "UNAUTHENTICATED"
+    assert asked.error.code == "UNAUTHENTICATED"
+
+
+def test_keyword_endpoints_are_served():
+    from unittest.mock import AsyncMock, patch
+
+    from naas_abi_core.services.vector_store.adapters.primary import (
+        vector_store__primary_adapter__NATS as module,
+    )
+
+    service = AsyncMock()
+    adapter = VectorStorePrimaryAdapterNATS(_keyword_stub(), SECRET)
+    adapter._transfer = AsyncMock()
+    with patch.object(module, "add_traced_service", AsyncMock(return_value=service)):
+        asyncio.run(adapter.start(AsyncMock()))
+
+    subjects = {c.kwargs["subject"] for c in service.add_endpoint.call_args_list}
+    assert {
+        "abi.svc.vector_store.v1.search_text",
+        "abi.svc.vector_store.v1.supports_text_search",
+    } <= subjects

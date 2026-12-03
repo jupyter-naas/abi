@@ -17,8 +17,8 @@ The wire contract is the port's (``IVectorStorePort``): a remote
 composes its richer methods (``ensure_collection``, ``add_documents``, ...)
 from these calls. Every endpoint goes through this engine's
 ``VectorStoreService`` through its port-shaped methods (``create_collection``,
-``store_documents``, ``search``, ``update_vector``, ``delete_vectors``,
-``list_vectors``, ...), which take the port's arguments as given, so the wire
+``store_documents``, ``search``, ``search_text``, ``update_vector``,
+``delete_vectors``, ``list_vectors``, ...), which take the port's arguments as given, so the wire
 contract is the port's while a check in the domain service covers remote
 callers too. The service emits the mutation audit events, once: a
 remote facade stays unwired for events.
@@ -109,9 +109,10 @@ class VectorStorePrimaryAdapterNATS(ServiceWithTransfers):
     reported as a normal response carrying a populated ``CallError``, never
     as a crashed handler or a raw NATS-level error.
 
-    ``IVectorStorePort`` declares no typed exceptions of its own, so unlike
-    ``ObjectStoragePrimaryAdapterNATS`` there is no known-exception branch to
-    map here: every failure maps to ``INTERNAL``.
+    Besides authorization, a missing collection and an invalid name, a store
+    that cannot do what is asked (``NotImplementedError``, e.g. ``search_text``
+    on a backend without keyword search) maps to ``UNIMPLEMENTED``; every
+    other failure maps to ``INTERNAL``.
     """
 
     def __init__(
@@ -188,6 +189,16 @@ class VectorStorePrimaryAdapterNATS(ServiceWithTransfers):
             name="search",
             subject=f"{SUBJECT_PREFIX}.search",
             handler=self._handle_search,
+        )
+        await service.add_endpoint(
+            name="search_text",
+            subject=f"{SUBJECT_PREFIX}.search_text",
+            handler=self._handle_search_text,
+        )
+        await service.add_endpoint(
+            name="supports_text_search",
+            subject=f"{SUBJECT_PREFIX}.supports_text_search",
+            handler=self._handle_supports_text_search,
         )
         await service.add_endpoint(
             name="get_vector",
@@ -314,6 +325,16 @@ class VectorStorePrimaryAdapterNATS(ServiceWithTransfers):
         except InvalidCollectionNameError as exc:
             await self._respond_error(
                 request, response_cls, "INVALID_ARGUMENT", str(exc), retryable=False
+            )
+            return
+        except NotImplementedError as exc:
+            # The engine's store cannot do it (e.g. keyword search): say so.
+            await self._respond_error(
+                request,
+                response_cls,
+                "UNIMPLEMENTED",
+                str(exc) or "not supported by this vector store",
+                retryable=False,
             )
             return
         except Exception:  # noqa: BLE001 - a handler must never crash the service
@@ -444,6 +465,48 @@ class VectorStorePrimaryAdapterNATS(ServiceWithTransfers):
             results=vector_store_pb2.SearchResultList(
                 results=[search_result_to_pb(result) for result in results]
             )
+        )
+
+    async def _handle_search_text(self, request: Request) -> None:
+        await self._handle(
+            request,
+            vector_store_pb2.SearchTextRequest,
+            vector_store_pb2.SearchTextResponse,
+            self._call_search_text,
+        )
+
+    def _call_search_text(
+        self, req: vector_store_pb2.SearchTextRequest
+    ) -> vector_store_pb2.SearchTextResponse:
+        # Checked as ``search`` (``Search`` on the collection) by the service.
+        results = self._adapter.search_text(
+            req.collection_name,
+            req.query,
+            fields=list(req.fields) or None,
+            k=req.k,
+            filter=pb_to_object(req, "filter"),
+            include_vectors=req.include_vectors,
+        )
+        return vector_store_pb2.SearchTextResponse(
+            results=vector_store_pb2.SearchResultList(
+                results=[search_result_to_pb(result) for result in results]
+            )
+        )
+
+    async def _handle_supports_text_search(self, request: Request) -> None:
+        await self._handle(
+            request,
+            vector_store_pb2.SupportsTextSearchRequest,
+            vector_store_pb2.SupportsTextSearchResponse,
+            self._call_supports_text_search,
+        )
+
+    def _call_supports_text_search(
+        self, req: vector_store_pb2.SupportsTextSearchRequest
+    ) -> vector_store_pb2.SupportsTextSearchResponse:
+        # The engine's own store answers: a capability, no resource to check.
+        return vector_store_pb2.SupportsTextSearchResponse(
+            supported=bool(self._adapter.supports_text_search())
         )
 
     async def _handle_get_vector(self, request: Request) -> None:

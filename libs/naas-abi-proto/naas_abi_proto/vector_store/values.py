@@ -20,6 +20,7 @@ JSON_OBJECT_FIELDS: dict[str, tuple[str, ...]] = {
     "abi.vector_store.v1.VectorDocument": ("metadata", "payload"),
     "abi.vector_store.v1.SearchResult": ("metadata", "payload"),
     "abi.vector_store.v1.SearchRequest": ("filter",),
+    "abi.vector_store.v1.SearchTextRequest": ("filter",),
     "abi.vector_store.v1.UpdateVectorRequest": ("metadata", "payload"),
 }
 

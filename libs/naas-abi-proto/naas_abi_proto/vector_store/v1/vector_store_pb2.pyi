@@ -151,6 +151,46 @@ class SearchResponse(_message.Message):
     error: _common_pb2.CallError
     def __init__(self, results: _Optional[_Union[SearchResultList, _Mapping]] = ..., error: _Optional[_Union[_common_pb2.CallError, _Mapping]] = ...) -> None: ...
 
+class SearchTextRequest(_message.Message):
+    __slots__ = ("context", "collection_name", "query", "fields", "k", "filter", "include_vectors")
+    CONTEXT_FIELD_NUMBER: _ClassVar[int]
+    COLLECTION_NAME_FIELD_NUMBER: _ClassVar[int]
+    QUERY_FIELD_NUMBER: _ClassVar[int]
+    FIELDS_FIELD_NUMBER: _ClassVar[int]
+    K_FIELD_NUMBER: _ClassVar[int]
+    FILTER_FIELD_NUMBER: _ClassVar[int]
+    INCLUDE_VECTORS_FIELD_NUMBER: _ClassVar[int]
+    context: _common_pb2.CallContext
+    collection_name: str
+    query: str
+    fields: _containers.RepeatedScalarFieldContainer[str]
+    k: int
+    filter: bytes
+    include_vectors: bool
+    def __init__(self, context: _Optional[_Union[_common_pb2.CallContext, _Mapping]] = ..., collection_name: _Optional[str] = ..., query: _Optional[str] = ..., fields: _Optional[_Iterable[str]] = ..., k: _Optional[int] = ..., filter: _Optional[bytes] = ..., include_vectors: bool = ...) -> None: ...
+
+class SearchTextResponse(_message.Message):
+    __slots__ = ("results", "error")
+    RESULTS_FIELD_NUMBER: _ClassVar[int]
+    ERROR_FIELD_NUMBER: _ClassVar[int]
+    results: SearchResultList
+    error: _common_pb2.CallError
+    def __init__(self, results: _Optional[_Union[SearchResultList, _Mapping]] = ..., error: _Optional[_Union[_common_pb2.CallError, _Mapping]] = ...) -> None: ...
+
+class SupportsTextSearchRequest(_message.Message):
+    __slots__ = ("context",)
+    CONTEXT_FIELD_NUMBER: _ClassVar[int]
+    context: _common_pb2.CallContext
+    def __init__(self, context: _Optional[_Union[_common_pb2.CallContext, _Mapping]] = ...) -> None: ...
+
+class SupportsTextSearchResponse(_message.Message):
+    __slots__ = ("supported", "error")
+    SUPPORTED_FIELD_NUMBER: _ClassVar[int]
+    ERROR_FIELD_NUMBER: _ClassVar[int]
+    supported: bool
+    error: _common_pb2.CallError
+    def __init__(self, supported: bool = ..., error: _Optional[_Union[_common_pb2.CallError, _Mapping]] = ...) -> None: ...
+
 class GetVectorRequest(_message.Message):
     __slots__ = ("context", "collection_name", "vector_id", "include_vector")
     CONTEXT_FIELD_NUMBER: _ClassVar[int]

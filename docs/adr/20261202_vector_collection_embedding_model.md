@@ -40,8 +40,10 @@ Users also look for exact words (a name, a skill) that a semantic search ranks p
    every word of the query in one of the text fields (`text` by default; a bare name is looked up in the
    metadata, then in the payload), narrowed by exact filters, unranked. Qdrant uses `MatchText` and makes a
    full-text payload index (word tokenizer, lowercase) on first use; the in-memory Qdrant and sqlite-vec scan
-   the collection; the NATS client is not on the wire contract and raises `NotImplementedError`, and
-   `supports_text_search()` lets the API (`keyword_search`) and the UI hide the mode.
+   the collection. Over NATS, keyword search runs on the engine's store (subjects `search_text`, checked as
+   `Search`, and `supports_text_search`, which the engine answers from its own adapter); a store that cannot
+   answers `UNIMPLEMENTED`, which the client raises as `NotImplementedError`. `supports_text_search()` lets
+   the API (`keyword_search`) and the UI hide the mode.
 6. **Semantic search** embeds the query with the resolved model, searches with the collection's distance, and
    keeps the hits at or above an optional minimum score.
    The query is embedded as its model expects a query (`services/vectors/query_instructions.py`): a
@@ -70,7 +72,10 @@ Users also look for exact words (a name, a skill) that a semantic search ranks p
   checked).
 - A first keyword search on a remote Qdrant collection writes a payload index on each searched key (`text`
   and `payload.text` by default). It is idempotent and cheap, but it changes the collection's schema.
-- Keyword search does not exist over NATS; an engine that reaches its vector store remotely does not offer it.
+- Keyword search exists over NATS where the engine's store has it. An engine older than the `search_text`
+  and `supports_text_search` subjects serves neither: the client asks `supports_text_search` once, without
+  waiting out a handover, and takes "no responders" (or a timeout) as False, so Nexus hides Keyword; a
+  `search_text` that finds no engine raises `NotImplementedError`.
 - A model that expects a query prefix and is not in `QUERY_TEMPLATES` searches as a document would, with
   poorer results; adding it is one line. A per-collection task is left for when one collection needs it.
 - Re-embedding a collection with another model, and hybrid ranking, stay out of scope.

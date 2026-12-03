@@ -491,12 +491,15 @@ class NatsRPCClient:
         timeout_seconds: float | None = None,
         user: Principal | None | _CurrentUser = CURRENT_USER,
         scope: Sequence[Mapping[str, Any]] | None | _CurrentUser = CURRENT_USER,
+        retry_no_responders: bool = True,
     ) -> _ResponseT:
         """One request/reply. ``timeout_seconds`` replaces the client's default
         deadline for this call only (a long operation); overflow chunks keep
         the default, each being small. ``user``: the user the call acts for,
         captured once for a whole stream; by default the current call's. So is
-        ``scope``, the limit that travels with it."""
+        ``scope``, the limit that travels with it. ``retry_no_responders``
+        False raises ``NoRespondersError`` at once instead of waiting out an
+        engine handover: for a probe whose subject an older engine lacks."""
         payload = request.SerializeToString()
         if isinstance(user, _CurrentUser):
             user = self._served_user()
@@ -528,7 +531,11 @@ class NatsRPCClient:
             try:
                 try:
                     msg = self._rpc_request(
-                        subject, payload, headers, timeout_seconds=timeout_seconds
+                        subject,
+                        payload,
+                        headers,
+                        retry_no_responders=retry_no_responders,
+                        timeout_seconds=timeout_seconds,
                     )
                 except NatsRPCPayloadTooLargeError as exc:
                     if not exc.unsent:

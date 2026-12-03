@@ -50,6 +50,8 @@
 //   abi.svc.vector_store.v1.list_collections
 //   abi.svc.vector_store.v1.store_vectors
 //   abi.svc.vector_store.v1.search
+//   abi.svc.vector_store.v1.search_text
+//   abi.svc.vector_store.v1.supports_text_search
 //   abi.svc.vector_store.v1.get_vector
 //   abi.svc.vector_store.v1.update_vector
 //   abi.svc.vector_store.v1.delete_vectors
@@ -178,6 +180,49 @@ message SearchResultList {
 message SearchResponse {
   oneof result {
     SearchResultList results = 1;
+    abi.common.v1.CallError error = 2;
+  }
+}
+
+// -----------------------------------------------------------------------
+// search_text
+// -----------------------------------------------------------------------
+// Keyword search on the serving engine's store (IVectorStorePort.search_text),
+// checked as `search`. Empty `fields` is the port's None (the default text
+// fields): every adapter treats an empty list the same. A store that cannot
+// search by keyword answers UNIMPLEMENTED; a client that finds nobody serving
+// the subject (an engine older than it) treats it the same.
+
+message SearchTextRequest {
+  abi.common.v1.CallContext context = 1;
+  string collection_name = 2;
+  string query = 3;
+  repeated string fields = 4;
+  int32 k = 5;
+  optional bytes filter = 6;  // a JSON object; unset is no filter
+  bool include_vectors = 7;
+}
+message SearchTextResponse {
+  oneof result {
+    SearchResultList results = 1;
+    abi.common.v1.CallError error = 2;
+  }
+}
+
+// -----------------------------------------------------------------------
+// supports_text_search
+// -----------------------------------------------------------------------
+// Whether the serving engine's store answers `search_text`
+// (IVectorStorePort.supports_text_search), so a remote caller can hide keyword
+// search where it cannot run. A client that finds nobody serving the subject
+// (an engine older than it) takes it as false, without waiting out a handover.
+
+message SupportsTextSearchRequest {
+  abi.common.v1.CallContext context = 1;
+}
+message SupportsTextSearchResponse {
+  oneof result {
+    bool supported = 1;
     abi.common.v1.CallError error = 2;
   }
 }

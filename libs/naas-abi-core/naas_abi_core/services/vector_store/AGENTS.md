@@ -83,9 +83,9 @@ narrowed by exact `filter` values, at most `k`, unranked (score 1.0). A field is
 metadata key, a legacy nested payload's included (`field_paths`); a list value matches
 by any of its strings. Qdrant uses `MatchText`
 and makes a full-text payload index (word tokenizer, lowercase) on each key the
-first time it is searched; QdrantInMemory and SqliteVec scan (`scan_text`); the NATS
-client is not on the wire contract and raises `NotImplementedError`, with
-`supports_text_search()` False. The service checks it as `Search`.
+first time it is searched; QdrantInMemory and SqliteVec scan (`scan_text`); over NATS
+it runs on the engine's store (see "NATS RPC adapters"). The service checks it as
+`Search`.
 
 `list_vectors` pages through every document (metadata, vectors only
 on request) in a stable, adapter-defined order: SqliteVec by id, Qdrant by point
@@ -180,7 +180,7 @@ Resource types: `collection/<name>` (`path`, placed container),
 | `DeleteCollection` | admin | `collection/<name>` | `delete_collection` |
 | `ListVectors` | list | each `vector/<c>/<id>`; the collection is checked first | `list_vectors` |
 | `ListVectorsStream` | list | as `ListVectors` | transfer subjects, operation `list_vectors` |
-| `Search` | read | `collection/<name>` (hits are not item-filtered) | `search`; `search_text` in process only |
+| `Search` | read | `collection/<name>` (hits are not item-filtered) | `search`, `search_text`, `supports_text_search` (no resource checked) |
 | `CountVectors` | read | `collection/<name>` | `count_vectors` |
 | `GetVector` | read | `vector/<c>/<id>` | `get_vector` |
 | `StoreVectors` | write | `vector/<c>/<id>` for each document | `store_vectors` |
@@ -275,6 +275,17 @@ about 256 KiB (`adapters/vector_store_stream_codec.py`), produced on one thread.
 The core client and the SDK facade (`list_documents_stream`, async) read frames
 as they iterate; without a streaming engine they raise `UNAVAILABLE` (no unary
 fallback). `search` is not streamed: backends return the top `k` whole.
+
+Keyword search over NATS: `search_text` (a `SearchTextRequest`, empty `fields`
+for the port's None, the filter one JSON object) runs on the engine's store
+through `VectorStoreService.search_text`; a store that cannot answers
+`UNIMPLEMENTED`, raised as `NotImplementedError` by the client (the primary maps
+any `NotImplementedError` so). `supports_text_search` is its own subject,
+answered by the engine's adapter, so a remote Nexus shows Keyword only where it
+runs. An engine older than these subjects has nobody serving them: the client
+asks `supports_text_search` once with `retry_no_responders=False` (no wait for a
+handover) and answers False on "no responders" or a timeout; a `search_text`
+that finds nobody raises `NotImplementedError`.
 
 Metadata and search filters cross the wire as one JSON object each
 (UTF-8 bytes, `naas_abi_proto/vector_store/values.py`, which also lists the fields in

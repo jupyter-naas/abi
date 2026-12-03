@@ -27,7 +27,9 @@ def _subject(name: str) -> str:
 
 CATALOG = ActionCatalog(
     service=SERVICE,
-    version=1,
+    # 2: Search travels on search_text and supports_text_search too; an older
+    # engine's v1 does not replace it.
+    version=2,
     resource_types=(
         ResourceType(
             COLLECTION, id="path", id_prefix=True, description="A collection."
@@ -59,7 +61,16 @@ CATALOG = ActionCatalog(
         ),
         service_action("ListVectors", "list", (VECTOR,), _subject("list_vectors")),
         service_action("ListVectorsStream", "list", (VECTOR,), *STREAM),
-        service_action("Search", "read", (COLLECTION,), _subject("search")),
+        # Keyword search is checked as Search; asking whether the store has it
+        # travels with it.
+        service_action(
+            "Search",
+            "read",
+            (COLLECTION,),
+            _subject("search"),
+            _subject("search_text"),
+            _subject("supports_text_search"),
+        ),
         service_action(
             "CountVectors", "read", (COLLECTION,), _subject("count_vectors")
         ),

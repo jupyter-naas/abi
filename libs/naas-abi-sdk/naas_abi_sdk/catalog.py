@@ -223,6 +223,8 @@ OPERATIONS = {
         "list_collections",
         "store_vectors",
         "search",
+        "search_text",
+        "supports_text_search",
         "get_vector",
         "update_vector",
         "delete_vectors",

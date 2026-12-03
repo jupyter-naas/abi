@@ -76,3 +76,34 @@ def test_a_deprecated_payload_merges_into_the_metadata_whose_keys_win():
     assert merge_into_metadata(None, None) is None
     for message, fields in DEPRECATED_FIELDS.items():
         assert set(fields) <= set(JSON_OBJECT_FIELDS[message])
+
+
+def test_keyword_search_is_on_the_contract():
+    # search_text: the port's arguments, the filter one JSON object like search's.
+    request = vector_store_pb2.SearchTextRequest(
+        collection_name="docs",
+        query="python engineer",
+        fields=["text", "title"],
+        k=3,
+        filter=encode_object({"n": BIG}),
+        include_vectors=True,
+    )
+    decoded = vector_store_pb2.SearchTextRequest.FromString(request.SerializeToString())
+    assert list(decoded.fields) == ["text", "title"]
+    assert decode_object(decoded.filter) == {"n": BIG}
+    assert not vector_store_pb2.SearchTextRequest().HasField("filter")  # no filter
+    results = vector_store_pb2.SearchTextResponse(
+        results=vector_store_pb2.SearchResultList(
+            results=[vector_store_pb2.SearchResult(id="a", score=1.0)]
+        )
+    )
+    assert results.WhichOneof("result") == "results"
+
+    # supports_text_search: the engine's store answers; unset means it did not.
+    answered = vector_store_pb2.SupportsTextSearchResponse(supported=False)
+    decoded_answer = vector_store_pb2.SupportsTextSearchResponse.FromString(
+        answered.SerializeToString()
+    )
+    assert decoded_answer.WhichOneof("result") == "supported"
+    assert decoded_answer.supported is False
+    assert vector_store_pb2.SupportsTextSearchResponse().WhichOneof("result") is None
