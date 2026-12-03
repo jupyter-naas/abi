@@ -143,7 +143,11 @@ _ALSO = {
 
 # What a default grant of a service is limited to, where "every action" is
 # too much to approve unread.
-_ACTIONS = {"email": ("email:Send",)}
+_ACTIONS = {
+    "email": ("email:Send",),
+    # A module produces notifications; a user's own inbox is the user's.
+    "notification": ("notification:Notify", "notification:Close"),
+}
 # Actions a default grant of ``<service>:*`` never includes: a Deny.
 _NEVER = {
     "source_control": ("source_control:AddCollaborator",),

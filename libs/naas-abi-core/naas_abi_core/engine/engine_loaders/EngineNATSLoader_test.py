@@ -69,6 +69,12 @@ from naas_abi_core.services.keyvalue.adapters.primary.keyvalue__primary_adapter_
 from naas_abi_core.services.keyvalue.adapters.secondary.KeyValueSecondaryAdapterNATSClient import (
     KeyValueSecondaryAdapterNATSClient,
 )
+from naas_abi_core.services.notification.adapters.primary.notification__primary_adapter__NATS import (
+    NotificationPrimaryAdapterNATS,
+)
+from naas_abi_core.services.notification.adapters.secondary.NotificationSecondaryAdapterNATSClient import (
+    NotificationSecondaryAdapterNATSClient,
+)
 from naas_abi_core.services.object_storage.adapters.primary.object_storage__primary_adapter__NATS import (
     ObjectStoragePrimaryAdapterNATS,
 )
@@ -150,7 +156,7 @@ _WIRED_SERVICES = [
     ),
 ]
 
-_ALL_FLAGS = [name for name, *_ in _WIRED_SERVICES] + ["secret"]
+_ALL_FLAGS = [name for name, *_ in _WIRED_SERVICES] + ["secret", "notification"]
 
 
 def _services(available: dict[str, object] | None = None) -> MagicMock:
@@ -175,6 +181,10 @@ def _services(available: dict[str, object] | None = None) -> MagicMock:
     for flag in _ALL_FLAGS:
         getattr(services, f"{flag}_available").return_value = flag in available
         value = available.get(flag)
+        if flag == "notification":
+            if value is not None and value is not True:
+                services.notification = value
+            continue
         if flag == "secret":
             if value is True:
                 services.secret.adapters = [MagicMock()]
@@ -307,12 +317,32 @@ def test_expose_services_starts_one_primary_per_available_service(monkeypatch):
     services = _services({flag: True for flag in _ALL_FLAGS})
     started = loader.expose_services(services)
 
-    # +1 for secret, which isn't in _WIRED_SERVICES (different guard shape).
-    assert len(started) == len(_WIRED_SERVICES) + 1
+    # +2 for secret and notification, which aren't in _WIRED_SERVICES
+    # (different guard shapes).
+    assert len(started) == len(_WIRED_SERVICES) + 2
     started_types = {type(p) for p in started}
     assert started_types == {
         primary_cls for _, primary_cls, _, _ in _WIRED_SERVICES
-    } | {SecretPrimaryAdapterNATS}
+    } | {SecretPrimaryAdapterNATS, NotificationPrimaryAdapterNATS}
+
+
+def test_expose_services_starts_the_notification_owner_only(monkeypatch):
+    """The owner is served; a NATS facade (a client engine's) is not."""
+    config = SimpleNamespace(nats=NATSConfiguration(nats_url="nats://example:4222"))
+    loader = EngineNATSLoader(config)
+    monkeypatch.setattr("naas_abi_core.engine.nats_runtime.get_connection", MagicMock())
+    run_coro = MagicMock(side_effect=lambda coro, *a, **k: coro.close())
+    monkeypatch.setattr("naas_abi_core.engine.nats_runtime.run_coro", run_coro)
+
+    services = _services({"notification": True})
+    [primary] = loader.expose_services(services)
+    assert isinstance(primary, NotificationPrimaryAdapterNATS)
+    assert primary._domain is services.notification
+
+    facade = NotificationSecondaryAdapterNATSClient(
+        "nats://example:4222", MagicMock(identity="engine")
+    )
+    assert loader.expose_services(_services({"notification": facade})) == []
 
 
 # ---------------------------------------------------------------------------

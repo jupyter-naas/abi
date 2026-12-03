@@ -103,6 +103,25 @@ def test_the_offer_reads_as_configuration_and_saves_as_the_caller(client):
     assert client.put(path, json={"changes": []}, headers={"x-user": "olivia"}).status_code == 422
 
 
+def test_every_module_offered_at_once_is_one_save_past_a_hundred_changes(client):
+    """Select all, Offer whole: one change per module and kind, often more than 100 (#1702)."""
+    path = "/api/workspaces/alpha/offer"
+    whole = {"kind": "agents", "module": "acme.sales", "name": "*", "offered": True}
+    # Taking back what is not offered changes nothing: a long list IAM accepts as is.
+    many = [whole] + [
+        {"kind": "agents", "module": "acme.sales", "name": f"Agent{i}", "offered": False}
+        for i in range(149)
+    ]
+    saved = client.put(path, json={"changes": many}, headers={"x-user": "olivia"})
+    assert saved.status_code == 200, saved.text
+    assert {"module": "acme.sales", "name": "*"} in saved.json()["offered"]["agents"]
+    too_many = [whole] * 1001
+    assert (
+        client.put(path, json={"changes": too_many}, headers={"x-user": "olivia"}).status_code
+        == 422
+    )
+
+
 def test_the_files_given_are_read_with_the_offer_and_saved_as_the_caller(client):
     """Olivia, Acme's owner, gives Acme's Organization Files; Platform Files is the
     platform admin's (403); a mode a section does not have or no change at all is 422."""

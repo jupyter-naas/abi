@@ -1,12 +1,12 @@
 'use client';
 
 import { useState, type ReactNode } from 'react';
-import { FileText, Folder, Inbox, MoreHorizontal, Plus, RefreshCw, Trash2, Users } from 'lucide-react';
-import { Badge } from '@/components/ui/badge';
+import { Bell, FileText, Folder, Inbox, MoreHorizontal, Plus, RefreshCw, Trash2, Users } from 'lucide-react';
+import { Badge, CountBadge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { Checkbox } from '@/components/ui/checkbox';
-import { Dialog, type DialogSize } from '@/components/ui/dialog';
+import { Dialog, type DialogSide, type DialogSize } from '@/components/ui/dialog';
 import { useConfirm, usePrompt } from '@/components/ui/dialogs';
 import { EmptyState } from '@/components/ui/empty-state';
 import { Field } from '@/components/ui/field';
@@ -110,6 +110,7 @@ export default function ThemePage() {
   const [tab, setTab] = useState<'all' | 'mine' | 'shared'>('all');
   const [segment, setSegment] = useState<'grid' | 'list'>('grid');
   const [dialog, setDialog] = useState<DialogSize | null>(null);
+  const [dialogSide, setDialogSide] = useState<DialogSide>('center');
   const [saving, setSaving] = useState(false);
   const [expanded, setExpanded] = useState(true);
   const { confirm, dialog: confirmDialog } = useConfirm();
@@ -164,6 +165,16 @@ export default function ThemePage() {
           <Badge variant="destructive">Failed</Badge>
           <Badge variant="outline">Outline</Badge>
           <Badge mono>usr_8f2c</Badge>
+        </Row>
+        <Row label="on an icon">
+          <span className="relative inline-flex h-8 w-8 items-center justify-center text-muted-foreground">
+            <Bell size={16} />
+            <CountBadge count="3" />
+          </span>
+          <span className="relative inline-flex h-8 w-8 items-center justify-center text-muted-foreground">
+            <Bell size={16} />
+            <CountBadge />
+          </span>
         </Row>
       </Specimen>
 
@@ -353,10 +364,15 @@ export default function ThemePage() {
       <Specimen id="dialogs" entries={sections.dialogs}>
         <Row label="sizes">
           {(['sm', 'md', 'lg', 'xl', 'full'] as DialogSize[]).map((size) => (
-            <Button key={size} size="sm" variant="secondary" onClick={() => setDialog(size)}>
+            <Button key={size} size="sm" variant="secondary" onClick={() => { setDialogSide('center'); setDialog(size); }}>
               {size}
             </Button>
           ))}
+        </Row>
+        <Row label="side">
+          <Button size="sm" variant="secondary" onClick={() => { setDialogSide('right'); setDialog('md'); }}>
+            right
+          </Button>
         </Row>
         <Row label="confirm">
           <Button size="sm" variant="secondary" onClick={() => void confirm({ title: 'Archive this page?', description: 'You can restore it from the archive.', confirmLabel: 'Archive', destructive: false })}>
@@ -374,7 +390,8 @@ export default function ThemePage() {
         <Dialog
           open={dialog !== null}
           size={dialog ?? 'md'}
-          title={`Dialog · ${dialog}`}
+          side={dialogSide}
+          title={dialogSide === 'right' ? 'Dialog · right' : `Dialog · ${dialog}`}
           description="Header, scrolling body, footer."
           dismissible={!saving}
           onClose={() => setDialog(null)}

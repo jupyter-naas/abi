@@ -1,10 +1,12 @@
 .ontology-dashboard { display:flex; flex:1; min-height:0; min-width:0; background:var(--background-hex); color:var(--foreground-hex); font-size:13px; line-height:1.5; }
-.ontology-dashboard-main { flex:1; min-width:0; overflow:auto; padding:24px; }
+/* The top as Datasets' (`.datasets-body`): the title sits as high on every feature page. */
+.ontology-dashboard-main { flex:1; min-width:0; overflow:auto; padding:16px 24px 24px; }
 .ontology-dashboard-header { margin-bottom:24px; }
 .ontology-dashboard-heading { display:flex; flex-wrap:wrap; align-items:baseline; justify-content:space-between; gap:8px 20px; }
 .ontology-dashboard-heading h1 { margin:0; font-size:22px; font-weight:600; letter-spacing:-0.4px; overflow-wrap:anywhere; }
 .ontology-dashboard-heading > span { color:var(--muted-foreground-hex); font-size:12px; }
-.ontology-dashboard-header p { margin-top:6px; color:var(--muted-foreground-hex); max-width:760px; }
+/* Title to subtitle as Datasets' header (`PageHeader`: mt-0.5). */
+.ontology-dashboard-header p { margin-top:2px; color:var(--muted-foreground-hex); max-width:760px; }
 .ontology-dashboard-back { display:inline-flex; align-items:center; gap:6px; margin-bottom:12px; color:var(--workspace-accent,var(--color-primary)); font-size:12px; }
 .ontology-dashboard-metrics { display:grid; grid-template-columns:repeat(var(--ontology-kpi-columns,7),minmax(0,1fr)); gap:8px; margin-bottom:28px; }
 .ontology-dashboard-metric { position:relative; display:flex; flex-direction:column; align-items:flex-start; gap:8px; padding:12px; border:1px solid var(--border-hex); background:var(--background-hex); text-align:left; border-radius:0; }

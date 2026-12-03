@@ -360,9 +360,11 @@ def test_lifespan_runs_startup_and_shutdown(tmp_path):
             connect=AsyncMock(return_value=nc)
         )
         await host.start()
-        assert (
-            nc.subscribe.await_args.args[0] == "abi.mod.acme.sa1.i-1.app.console.http"
-        )
+        # Requests, and WebSockets (an ASGI app may have WebSocket routes).
+        assert [call.args[0] for call in nc.subscribe.await_args_list] == [
+            "abi.mod.acme.sa1.i-1.app.console.http",
+            "abi.mod.acme.sa1.i-1.app.console.ws",
+        ]
         await host.close()
 
     asyncio.run(scenario())

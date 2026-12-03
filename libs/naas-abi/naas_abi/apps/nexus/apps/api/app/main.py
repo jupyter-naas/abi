@@ -623,6 +623,30 @@ async def _migrate_pending_invitations() -> None:
     await migrate_when_ready(AsyncSessionLocal, async_engine)
 
 
+def _start_notifications() -> None:
+    """Configure the engine's notification service and relay its live changes. With no
+    engine (a test, standalone Nexus) or no service, nothing to do: the routes answer 503."""
+    from naas_abi.apps.nexus.apps.api.app.services.notifications import runtime as notifications
+
+    log = logging.getLogger(__name__)
+    try:
+        from naas_abi import ABIModule
+
+        engine = ABIModule.get_instance().engine
+        if not engine.services.notification_available():
+            log.info("No notification service: notifications stay off")
+            return
+        if not notifications.configure(engine, settings.frontend_url):
+            log.info("The notification service is another engine's: not configured here")
+    except Exception:  # noqa: BLE001 - the rest of Nexus starts
+        log.exception("Unable to configure the notification service")
+        return
+    try:
+        notifications.start_live_relay()
+    except Exception:  # noqa: BLE001 - the inbox then updates on reload only
+        log.exception("Unable to start the notification live relay")
+
+
 def _install_workspace_models() -> None:
     """The engine asks Nexus which chat model a remote module's turn uses in the
     workspace it runs in (its offer's Models section, ``iam/workspace_models``). Read on
@@ -816,6 +840,11 @@ async def _startup(app: FastAPI) -> None:
         start_admin_event_relay()
     except Exception:
         logging.getLogger(__name__).exception("Unable to start admin event relay")
+
+    # The notification service: its gate (the platform's offer of "notifications"), the
+    # web app's base URL for its email links, and the relay of its live changes to each
+    # person's Socket.IO room (services/notifications).
+    _start_notifications()
 
     # Pre-populate the agent class registry in the background so the first
     # GET /agents/ request returns instantly from cache instead of waiting
@@ -1218,6 +1247,7 @@ def _register_routes(app: FastAPI) -> None:
         open_remote_app,
         redirect_remote_app_root,
         serve_remote_app,
+        serve_remote_app_socket,
     )
 
     # Every method: a user's request is redirected with a 307, which keeps it,
@@ -1247,6 +1277,12 @@ def _register_routes(app: FastAPI) -> None:
         redirect_remote_app_root,
         methods=["GET", "HEAD"],
         include_in_schema=False,
+    )
+    # A page's WebSockets, at relative URLs below its grant root. The catalog URL
+    # takes none: a browser does not follow a redirect on a handshake.
+    app.add_api_websocket_route(
+        "/app-remote/{grant}/{module_id}/{app}/{path:path}",
+        serve_remote_app_socket,
     )
     # The built-in identity provider, at its issuer URL: public (a login page
     # has nobody to authenticate yet), forwarded over NATS to the one module

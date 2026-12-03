@@ -100,7 +100,8 @@ button.jobs-strip-cell:hover {
   min-width: 0;
   min-height: 0;
   overflow: auto;
-  padding: var(--space-6);
+  /* The top as Datasets' (`.datasets-body`): the title sits as high on every feature page. */
+  padding: var(--space-4) var(--space-6) var(--space-6);
 }
 
 .orch-main > :first-child {

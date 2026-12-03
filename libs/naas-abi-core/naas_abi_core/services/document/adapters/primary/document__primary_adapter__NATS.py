@@ -25,6 +25,8 @@ from naas_abi_core.engine.nats_sessions import ServicePrimary
 from naas_abi_core.engine.nats_tracing import TracedService, add_traced_service
 from naas_abi_core.services.document.adapters.document_nats_codec import (
     ERRORS,
+    decode_event,
+    decode_operation,
     decode_order,
     decode_spec,
     decode_where,
@@ -49,6 +51,7 @@ OPERATIONS = {
     "find": "Find",
     "count": "Count",
     "namespaces": "Namespaces",
+    "batch": "Batch",
 }
 SUBJECT_PREFIX = "abi.svc.document.v1"
 # A find page's size estimate (stored JSON) stays under this share of the
@@ -122,6 +125,9 @@ class DocumentPrimaryAdapterNATS(ServicePrimary):
                     retryable=False,
                 )
             )
+            index = getattr(exc, "index", None)
+            if operation == "batch" and type(index) is int:
+                result.failed_index = index
         await respond_protobuf(request, result, response_type)
 
     def _call(self, operation: str, request, page_bytes: int | None = None):
@@ -175,6 +181,20 @@ class DocumentPrimaryAdapterNATS(ServicePrimary):
             )
             return response(
                 items=[encode_document(d) for d in page.items], cursor=page.cursor
+            )
+        elif operation == "batch":
+            results = service.batch(
+                request.partition,
+                [decode_operation(o) for o in request.operations],
+                events=[decode_event(e) for e in request.events],
+            )
+            return response(
+                results=[
+                    pb.BatchResult(document=encode_document(d))
+                    if d is not None
+                    else pb.BatchResult()
+                    for d in results
+                ]
             )
         elif operation == "count":
             return response(

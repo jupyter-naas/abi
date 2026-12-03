@@ -801,6 +801,9 @@ def setup_local_deploy(
         "INCLUDE_HEADSCALE": include_headscale,
         "INCLUDE_CODING": include_coding,
         "NATS": nats,
+        # The broker's WebSocket listener for enrolled machines (nats.conf),
+        # served by Caddy at wss://<PUBLIC_API_HOST>/nats.
+        "NATS_WEBSOCKET": True,
         # The discovery project the stack's modules register in (the built-in
         # identity provider's service account is module/<project>/idp).
         "DISCOVERY_PROJECT": _discovery_project(project_path),

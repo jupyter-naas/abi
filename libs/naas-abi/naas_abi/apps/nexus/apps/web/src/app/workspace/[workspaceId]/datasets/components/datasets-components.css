@@ -61,9 +61,10 @@
   cursor: pointer;
 }
 
-.datasets-namespace__label:hover,
-.datasets-namespace__label--active {
-  color: var(--workspace-accent, hsl(var(--primary)));
+/* The open namespace: its row highlighted in the workspace's colour, as an open table's. */
+.datasets-namespace__header--active {
+  border-radius: var(--org-border-radius, 0px);
+  background: color-mix(in srgb, var(--workspace-accent, hsl(var(--primary))) 12%, transparent);
 }
 
 .datasets-namespace__count {
@@ -95,12 +96,11 @@
 }
 
 .datasets-section-row:hover {
-  background: hsl(var(--primary) / 0.1);
+  background: color-mix(in srgb, var(--workspace-accent, hsl(var(--primary))) 8%, transparent);
 }
 
 .datasets-section-row--active {
-  background: hsl(var(--primary) / 0.1);
-  color: hsl(var(--primary));
+  background: color-mix(in srgb, var(--workspace-accent, hsl(var(--primary))) 12%, transparent);
 }
 
 .datasets-section-row--dense {

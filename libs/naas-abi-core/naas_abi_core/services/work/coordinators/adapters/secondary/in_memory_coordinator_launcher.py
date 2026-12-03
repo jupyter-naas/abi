@@ -1,0 +1,78 @@
+import itertools
+
+from naas_abi_core.services.work.coordinators.domain.models import (
+    CoordinatorLaunch,
+    Launched,
+    NotDelivered,
+    SeenAgent,
+    StartRefused,
+)
+from naas_abi_core.services.work.runs.domain.models import SessionState
+
+
+class InMemoryCoordinatorLauncher:
+    """Starts coordinators' agent sessions `session-<n>`, from `first`, each RUNNING its brief once started (IDLE once
+    resumed). A test moves a session's state on as the agent session service would report it (`report`)."""
+
+    def __init__(self, first: int = 5, waiting: bool = False, clock=None) -> None:
+        self.waiting = waiting  # a start stops at a request before it takes its brief
+        self.answers = True  # False: the service doesn't answer
+        self.failure: str | None = None  # what the service answers to the next start
+        self.sends = True  # False: prompts wait at a request and take nothing
+        self.launches: list[CoordinatorLaunch] = []
+        self.stops: list[str] = []
+        self.briefs: list[tuple[str, str]] = []
+        self.states: dict[str, SeenAgent] = {}
+        self._ids = itertools.count(first)
+        self._by_run: dict[str, str] = {}
+        self._clock = clock or (lambda: 0.0)
+
+    def report(
+        self, session_id: str, state: SessionState, since: float | None = None
+    ) -> None:
+        """What the agent session service reports next: a turn ended (`IDLE`), a request opened (`WAITING`)..."""
+        self.states[session_id] = SeenAgent(
+            state, self._clock() if since is None else since
+        )
+
+    async def launch(self, launch: CoordinatorLaunch) -> Launched:
+        self._answer(StartRefused)
+        self.launches.append(launch)
+        if self.failure is not None:
+            failure, self.failure = self.failure, None
+            raise StartRefused(failure)
+        if launch.resume is not None:
+            self.report(
+                launch.resume,
+                SessionState.WAITING if self.waiting else SessionState.IDLE,
+            )
+            return Launched(launch.resume, self.waiting)
+        if (known := self._by_run.get(launch.run_id)) is not None:
+            return Launched(known, self.states[known].blocked)
+        session_id = f"session-{next(self._ids)}"
+        self._by_run[launch.run_id] = session_id
+        self.report(
+            session_id, SessionState.WAITING if self.waiting else SessionState.RUNNING
+        )
+        return Launched(session_id, self.waiting)
+
+    async def stop(self, session_id: str) -> None:
+        self._answer(StartRefused)
+        self.stops.append(session_id)
+        if session_id in self.states:
+            self.report(session_id, SessionState.CLOSED)
+
+    async def brief(self, session_id: str, text: str) -> bool:
+        self._answer(NotDelivered)
+        if not self.sends:
+            return False
+        self.briefs.append((session_id, text))
+        self.report(session_id, SessionState.RUNNING)
+        return True
+
+    async def seen(self, session_id: str) -> SeenAgent | None:
+        return self.states.get(session_id)
+
+    def _answer(self, error: type[Exception]) -> None:
+        if not self.answers:
+            raise error("The agent session service did not answer.")

@@ -58,6 +58,8 @@ def _builtin_idp_manifest() -> dict[str, Any] | None:
 
 class Engine(IEngine):
     __nats_dependencies: EngineNATSDependencies | None
+    # The document outbox relay, where this engine owns the storage adapter.
+    __outbox_relay: Any = None
     __configuration: EngineConfiguration
     __engine_module_loader: EngineModuleLoader
     __engine_service_loader: EngineServiceLoader
@@ -125,6 +127,7 @@ class Engine(IEngine):
         self.__nats_primary_adapters = []
         self.__nats_runtime_started = False
         self.__job_loader = None
+        self.__outbox_relay = None
         self.__ownership = None
         self.__serving_lock = threading.RLock()
         self.__job_loader_lock = threading.Lock()
@@ -266,6 +269,7 @@ class Engine(IEngine):
         # Module jobs start last: their handlers may use anything initialized above.
         # A standby or client engine hosts none: the serving engine does.
         if self.__configuration.nats is None or claim is Claim.SERVING:
+            self.__start_outbox_relay()
             self.__start_jobs()
         # Agents run in one process only: under the lease in NATS mode; without
         # NATS, in the process that serves (``serve_agent_sessions``).
@@ -676,6 +680,36 @@ class Engine(IEngine):
             self.job_owners(), document_available=self.__services.document_available()
         )
 
+    def __start_outbox_relay(self) -> None:
+        """Send the document outbox's change events on the bus, where the
+        storage adapter is (not on a client engine, whose adapter is remote),
+        as the engine. One relay per database is active (a lease)."""
+        if (
+            self.__outbox_relay is not None
+            or not self.__services.document_available()
+            or not self.__services.bus_available()
+        ):
+            return
+        from naas_abi_core.services.document.DocumentOutboxRelay import (
+            DocumentOutboxRelay,
+            lease_seconds_for,
+        )
+        from naas_abi_core.services.document.DocumentPort import IDocumentOutbox
+
+        adapter = self.__services.document.adapter
+        if not isinstance(adapter, IDocumentOutbox):
+            return
+        poll_interval = self.__configuration.services.document.outbox_poll_interval
+        relay = DocumentOutboxRelay(
+            adapter,
+            adapter,
+            self.__services.bus,
+            poll_interval=poll_interval,
+            lease_seconds=lease_seconds_for(poll_interval),
+        )
+        relay.start()
+        self.__outbox_relay = relay
+
     def __ensure_job_loader(self) -> EngineJobLoader:
         """The one loader, made on first use: jobs start on the engine's own (or a
         take-over) thread while request threads may already ask for workflows."""
@@ -695,6 +729,8 @@ class Engine(IEngine):
     def __serve_after_handover(self) -> None:
         """A standby took the lease: serve, then host the jobs."""
         self.__serve()
+        with as_service_account("engine"):
+            self.__start_outbox_relay()
         self.__start_jobs()
         self.__start_agent_sessions()
 
@@ -820,6 +856,19 @@ class Engine(IEngine):
                 self.__agent_checkpointer,  # type: ignore[arg-type]
                 self.__services,
             )
+        from naas_abi_core.services.notification.NotificationService import (
+            NotificationService,
+        )
+
+        for service in self.__services.all:
+            if isinstance(service, NotificationService):
+                from naas_abi_core.services.notification.NotificationJobs import (
+                    NOTIFICATION_JOBS_OWNER,
+                    NotificationJobs,
+                )
+
+                # The owner's email and cleanup jobs (a facade has none).
+                owners[NOTIFICATION_JOBS_OWNER] = NotificationJobs(service)
         # A service's adapter may host its own maintenance jobs (the PostgreSQL
         # event log archives itself into the Dataset Service).
         for service in self.__services.all:
@@ -828,6 +877,26 @@ class Engine(IEngine):
             if offer is not None:
                 owners.update(offer(adapter, self.services))
         return owners
+
+    def configure_notifications(
+        self,
+        *,
+        gate: Any = None,
+        base_url: str | None = None,
+        vapid_subject: str | None = None,
+    ) -> bool:
+        """Set the notification service's gate (an object with ``enabled()``:
+        whether the platform offers notifications) and the web app's base URL
+        for the links in its email. Nexus calls this at start.
+
+        Only this engine's own service is configured: a client engine has
+        none (False), and the serving engine's Nexus configures its own.
+        """
+        owner = self.__services.notification_owner()
+        if owner is None:
+            return False
+        owner.configure(gate=gate, base_url=base_url, vapid_subject=vapid_subject)
+        return True
 
     def on_initialized(self):
         for module in self.__modules.values():
@@ -875,6 +944,10 @@ class Engine(IEngine):
             job_loader, self.__job_loader = self.__job_loader, None
         if job_loader is not None:
             job_loader.stop()
+        # Before the bus and the storage close.
+        relay, self.__outbox_relay = self.__outbox_relay, None
+        if relay is not None:
+            relay.stop()
         # Agents built from now on must not reach storage this engine releases.
         memory, self.__agent_checkpointer = self.__agent_checkpointer, None
         if memory is not None and get_default_agent_checkpointer() is memory:

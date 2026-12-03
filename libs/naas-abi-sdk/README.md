@@ -128,6 +128,32 @@ Alternatively call `await run_module(ABIModule, url=..., token=service_key, conf
 The configuration file contains fields for your dataclass, not engine configuration
 or credentials. `global_config` is a plain mapping.
 
+### Enrolled machines: the broker over a TLS WebSocket
+
+A machine outside the host (an enrolled laptop or devbox) connects to the
+broker's WebSocket listener through the deployment's TLS edge, with the key of
+its own service account `machine/<name>`:
+
+```bash
+pip install 'naas-abi-sdk[websocket]'   # nats-py's aiohttp transport
+abi iam machine create ada-laptop       # an operator: shows the key once
+export ABI_SERVICE_KEY=abi_sk_...       # the machine's key
+export ABI_NATS_URL=wss://<api host>/nats
+```
+
+`Transport` refuses a `ws://` or `wss://` URL at once without the extra, and
+names it. The server certificate is checked against the system's CAs;
+`SSL_CERT_FILE` names another CA file, or pass `tls=<ssl.SSLContext>` to
+`Transport` (and `run_module`). The stacks of `abi deploy local` and ABI's
+own `.deploy` serve the listener; `abi dev up` and `abi deploy dokploy` do
+not. The listener admits `machine/` keys only; a module key is refused there.
+A machine holds no policy at creation, so it gets only the broker's "Always"
+subjects (IAM's self-service requests, its own inboxes) until a policy grants
+more. Machine keys expire
+in 90 days by default. When a key is revoked (`abi iam machine revoke`), the
+engine ends the machine's connections within seconds and refuses its
+reconnects.
+
 ### Service key and permissions
 
 A module runs as its own service account, `module/<project>/<module_id>`, and
@@ -850,8 +876,65 @@ An app that neither reads nor answers for 60 s gets 504; there is no total
 limit. An exception the app raises, an `RPCError` of a service it called
 included, is a 502 for the browser. Multipart forms
 work, but FastAPI's `UploadFile` spools each file (to disk above 1 MB): send a
-very large file as the raw body instead. No WebSockets yet. Declare `apps = (AppDescriptor(...),)` on the class instead
+very large file as the raw body instead. Declare `apps = (AppDescriptor(...),)` on the class instead
 of the folder for an app without files.
+
+### WebSockets
+
+An app's ASGI application can have WebSocket routes. The page opens the socket
+at a URL relative to the page, so that it keeps the grant, and with the `ws`
+scheme of the page's own address:
+
+```javascript
+// In the page, at .../console/index.html: the socket opens at .../console/ws/terminal.
+const url = new URL("ws/terminal", location.href);
+url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
+const socket = new WebSocket(url, ["terminal.v1"]);
+socket.binaryType = "arraybuffer";
+```
+
+The route is a usual FastAPI (or Starlette) WebSocket route:
+
+```python
+from fastapi import WebSocket, WebSocketDisconnect
+
+@api.websocket("/ws/terminal")
+async def terminal(websocket: WebSocket):
+    user = websocket.scope["abi"]["user_id"]  # as for HTTP
+    await websocket.accept(subprotocol="terminal.v1")
+    try:
+        while True:
+            message = await websocket.receive()
+            if message["type"] == "websocket.disconnect":
+                return
+            if message.get("text") is not None:
+                await websocket.send_text(message["text"])
+            else:
+                await websocket.send_bytes(message["bytes"])
+    except WebSocketDisconnect:
+        return
+```
+
+Nexus checks the grant at the handshake, and again every 60 seconds while the
+socket is open: a grant that is revoked or expired, or whose user is
+suspended, closes the socket with 1008. A link made in "view as" opens no
+WebSocket (403): a socket lets the page write as the person. The scope has the
+same `abi` block, `root_path`, `state` and allowed headers as an HTTP request,
+and `subprotocols` (what the browser asks for). An app that closes the socket
+before it accepts it refuses it: the browser's handshake fails (403).
+
+The frames go over NATS in the two directions, text and binary, as pulled
+batches. A slow side stops the other: the app's `send` waits while Nexus has
+not taken its frames, and Nexus stops reading the browser while the app has
+not taken its frames. A message is 1 MiB at most (`AppHost(max_message_bytes=)`):
+a larger one closes the socket with 1009. A module process opens 256 sockets
+at most (`AppHost(max_sockets=)`); Nexus then opens the next one on another
+instance. When the module drains, its sockets close with 1012 (service
+restart): open the socket again, and it opens on another instance. When it
+stops, they close with 1001. When the browser leaves, the app gets
+`websocket.disconnect` with the browser's code. A `send` after the socket
+closed raises `WebSocketDisconnect`. A socket stays open while the engine
+reconnects the module's NATS connection (an IAM change).
 
 ## Ontologies
 

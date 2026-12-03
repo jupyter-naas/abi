@@ -6,6 +6,7 @@ import Link from 'next/link';
 import { useParams, useSearchParams } from 'next/navigation';
 import { Workflow } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
+import { ceilingFor } from '@/components/access/offer/offer-model';
 import { ModuleLink } from '@/components/settings/module-link';
 import { SettingsPageHeader, SettingsTableToolbar } from '@/components/settings/settings-ui';
 import { EmptyState } from '@/components/ui/empty-state';
@@ -36,6 +37,7 @@ import {
   workflowKey,
   workflowSearchTexts,
   offeredModules,
+  rowsWithinCeiling,
   rowsOfModules,
   type WorkflowSetting,
 } from './workflows-model';
@@ -83,7 +85,11 @@ export default function WorkflowsSettingsPage() {
   // The modules the workspace offers (Settings › Modules): only their orchestrations are listed.
   const modules = useMemo(() => offeredModules(catalog.offer?.offered), [catalog.offer]);
   const every = useMemo(() => workflowRows(items ?? [], catalog.items), [items, catalog.items]);
-  const all = useMemo(() => rowsOfModules(every, modules), [every, modules]);
+  // Within what the organization offers (#1690): what it does not offer is not shown here.
+  const all = useMemo(
+    () => rowsWithinCeiling(rowsOfModules(every, modules), ceilingFor(catalog.offer, false), catalog.offer?.offered),
+    [every, modules, catalog.offer],
+  );
   const hidden = every.length - all.length;
   const table = useSettingsTable({
     rows: all,

@@ -42,7 +42,7 @@ reaches it only through its owner, as `environment/${principal.id}/*`.
 |---|---|
 | list | `ListTemplates`: each `template`; `ListEnvironments`: each `environment` of the user |
 | read | `GetStatus`, `GetLogs`: `environment` |
-| write | `GetAccess` (returns a credential), `Start`, `Stop`, `Delete`: `environment`; `Provision`: `environment/<the call's user>/-` (creates) |
+| write | `GetAccess` (returns a credential), `Start`, `Stop`, `Delete`: `environment`; `Provision`: `environment/<the call's user>/-` (creates); `Exec` (`open_process`), `GrantSecret` (`grant_secret`, with `secret:Use` on the key): `environment`, in process only (no NATS subject) |
 | admin | `ListAllEnvironments`: each `environment`; `EnsureUser`: `coder_user/<principal id>` |
 
 - **Resources.** `environment/<owner principal id>/<environment id>` is personal,
@@ -73,11 +73,13 @@ reaches it only through its owner, as `environment/${principal.id}/*`.
   `WORKSPACE_NOT_FOUND`.
 - Audit events go through `EventService.emit`.
 - Tests: `tests/coding_environment_authorization_test.py` (the
-  `AuthorizationContract` for `GetStatus` and `Provision`, ownership, placement).
+  `AuthorizationContract` for `GetStatus` and `Provision`, ownership, placement)
+  and `tests/coding_environment_sandbox_test.py` (`Exec`, `GrantSecret` with
+  `secret:Use`, the git token of a clone).
 
 ## Adapters
 
-CoderAdapter, CodeServerComposeAdapter, LocalDirectoryAdapter, InMemoryAdapter, plus `CodingEnvironmentSecondaryAdapterNATSClient`.
+OpenShellAdapter (sandboxes, below), CoderAdapter, CodeServerComposeAdapter, LocalDirectoryAdapter, InMemoryAdapter, plus `CodingEnvironmentSecondaryAdapterNATSClient`.
 
 - **Names.** `provision` takes an environment name of lowercase letters, digits
   and `-` (`environment_name_ok`), whoever calls; anything else is
@@ -110,6 +112,159 @@ CoderAdapter, CodeServerComposeAdapter, LocalDirectoryAdapter, InMemoryAdapter, 
   Proxy URLs pass without their `user:password@`: a proxy that needs
   credentials is configured for the runtime itself, never with the engine's.
 Unsupported methods must explicitly raise `NotImplementedError`.
+
+## OpenShell sandboxes
+
+`adapters/secondary/OpenShellAdapter.py`, engine adapter key `openshell`, needs
+the `openshell` extra (`naas-abi-core[openshell]`, the `openshell` package at
+one exact version: the adapter uses its gRPC stubs, a private module of the
+package). Each environment is one OpenShell sandbox. The adapter implements
+`ISandboxAdapter`: the base port plus a typed process stream, credentials and
+a clone.
+
+```yaml
+coding_environment_adapter:
+  adapter: openshell
+  config:
+    gateway: "openshell-gateway:17670"
+    ca_cert_secret: OPENSHELL_CA_CERT          # secret keys, never the PEM
+    client_cert_secret: OPENSHELL_CLIENT_CERT
+    client_key_secret: OPENSHELL_CLIENT_KEY
+    templates:
+      - id: agents
+        image: "ghcr.io/jupyter-naas/abi/agent-sandbox@sha256:<digest>"
+    git_url: "https://forge.example.com"       # the forge, as the sandbox reaches it
+    egress:                                    # the allow-list
+      - host: pypi.org
+        binaries: [/usr/bin/python3]
+```
+
+- **Identity.** One mTLS client certificate. The CA, the certificate and the
+  key are read by name from the secret service, as the engine
+  (`CodingEnvironmentService.set_services` hands the adapter a reader), once
+  per adapter and off the event loop: a new certificate needs a restart. A
+  value is PEM, or base64 of PEM for a one-line `.env`. No value is in the
+  configuration, a log or an error (an error text is scrubbed before it is cut).
+- **Tenancy.** One OpenShell workspace per ABI workspace (from the container
+  of the call), named by a hash (OpenShell names are DNS labels of at most 19
+  characters), with labels `abi.managed`, `abi.org`, `abi.workspace`. ABI's
+  members are not synced: the engine is the only actor in the gateway's
+  workspaces. On a gateway with OIDC (Kubernetes), the engine is an mTLS
+  operator (`OU=operator`, `GetCurrentUser` gives the role `operator`), an
+  admin of every workspace: the adapter adds no member (a membership names only
+  a subject, which an OIDC token with the same `sub` would hold). Another mTLS
+  client (a gateway with the Docker driver and no OIDC) is added as each
+  workspace's admin.
+- **Names and ownership.** A sandbox is named by a hash of its organization,
+  workspace, owner and name; its environment id is
+  `<OpenShell workspace>.<sandbox>`. Labels (`abi.owner`, `abi.environment`,
+  ...; a value that is not label-safe becomes a hash) select, annotations keep
+  the ABI values. Ownership and lists are read from the gateway: a restart or
+  another process finds them; the service reads the owner of a sandbox from
+  the gateway too (`get_status`), not only from its cache. `ensure_user` and
+  `find_user` return the principal id (no accounts in the gateway);
+  `get_access` raises `NotImplementedError` (no editor URL).
+- **A second provision** of the same name, by the same owner, in the same ABI
+  workspace, gives the existing sandbox (`find_sandbox`), started if it was
+  stopped. A sandbox of another workspace is never adopted. The existing
+  sandbox keeps its clone: a `repository` asked again is not cloned, and no
+  token is minted.
+- **Images.** A template is an image pinned by digest
+  (`<name>@sha256:<digest>`); a reference without a digest is refused, in the
+  configuration and in the constructor. ABI's agent image is
+  `docker/images/agent-sandbox`, published by
+  `.github/workflows/build_agent_sandbox_image.yml`, which prints its digest.
+- **Policy.** The adapter writes the whole policy at create: files read-write
+  on `/sandbox` and `/tmp` only (not `/var/tmp`), the network denied except the
+  `egress` hosts (by host, port and binary), the forge for `/usr/bin/git`, and
+  the endpoints of the attached providers (for their binaries). There are no
+  access requests yet: a denied host stays denied.
+- **Provider profiles.** `adapters/secondary/openshell_profiles/*.yaml`, imported
+  into each workspace (updated when they exist): `abi-claude-code`, `abi-codex`
+  (an API key; with a `websocket` endpoint for `/v1/responses`, else Codex falls
+  back to HTTPS), `abi-opencode` (OpenRouter, Anthropic or OpenAI key) and
+  `abi-forgejo-git`. A profile names binaries by their real path: OpenShell
+  checks the kernel path of the process, not a link, so the image puts the real
+  `claude`, `codex` and `opencode` binaries at `/usr/local/bin`.
+- **Grants (`grant_secret`).** The service checks `GrantSecret` on the
+  environment and `secret:Use` on the key, reads the value
+  (`Secret.use`, never `Get`) and hands it to the adapter, which sends it only
+  in `CreateProvider` and attaches that provider to the one sandbox, then
+  waits until the sandbox has applied it (about ten seconds). The sandbox sees
+  `openshell:resolve:env:...`; the proxy puts the value in at the profile's
+  endpoints only. A second grant of the same variable replaces the first. The
+  value is never returned, logged or in an error (gRPC error texts are scrubbed).
+- **Git.** `git_url` is the forge's root (`http(s)://host[:port]`; a sub-path
+  is refused). `provision(repository="<owner>/<name>")` needs the caller's forge
+  user (Nexus calls `source_control.ensure_user` first; else
+  `InvalidRequestError`, and nothing is made). It mints a revocable token for
+  the call's principal (`source_control.mint_revocable_git_token`), puts it in
+  an `abi-forgejo-git` provider of the sandbox (`ABI_GIT_TOKEN`), and clones into
+  `/sandbox/<name>`. A credential helper in `~/.gitconfig` gives git the
+  placeholder as the BASIC password; the proxy replaces it. No file holds the
+  token or its placeholder. `delete` revokes the sandbox's tokens first, as the
+  call's principal, when it is the owner (read from the gateway, so a restart
+  changes nothing). A failed provision leaves no sandbox and no provider, and
+  the service revokes its token.
+- **Limit: a delete by another principal** (an administrator) cannot revoke the
+  owner's tokens: `revoke_git_token` reaches the caller's own tokens only. The
+  sandbox and its git provider are deleted, and the token names are only in a
+  warning of the engine log (`... its git tokens <names> stay until their
+  owner revokes them`). The owner (or a forge administrator) revokes them in
+  the forge.
+- **Processes (`open_process`).** The service checks `Exec`, then the adapter
+  starts the process over the gateway's interactive exec stream and returns a
+  `SandboxProcess`: `write`, `close_stdin`, `read` (stdout, stderr, then one
+  `exit` item, then `None`), `resize` (with `tty`), `kill`. One task reads the
+  gRPC stream into a queue: a `read` that is cancelled (`asyncio.wait_for`)
+  loses nothing and does not stop the process, and `kill` may come from another
+  task while a reader waits; the reader then gets the `exit` item (143). The environment is
+  `DEFAULT_PROCESS_ENVIRONMENT` (`TMPDIR=/tmp`, `DISABLE_AUTOUPDATER=1`), then
+  the caller's values, then the sandbox's placeholders. **The image's `ENV`
+  does not reach these processes**: give each setting in `env` (for Claude
+  Code's ACP adapter, `CLAUDE_CODE_EXECUTABLE=/usr/local/bin/claude`). `HOME`
+  is `/sandbox`. A process of one exec cannot read the environment of another
+  exec's processes (it can signal them), so each process runs under a small
+  `sh` wrapper in its own exec: the wrapper marks the command and its children
+  with `ABI_PROCESS_ID=<random>` and kills every marked process when the command
+  ends, and on `TERM`. `kill` sends `TERM` to the wrapper from another exec
+  (a pid file in `/tmp`). A lost stream makes the gateway kill the wrapper's
+  process group at once; a guardian that the wrapper starts in a session of its
+  own then kills what is left. So a child that left the process group (`setsid`)
+  goes too, in all three cases. A command that clears its environment escapes
+  the mark. `resize` needs stdin open. A background child that keeps stdout open
+  makes the gateway end the exec with code 74.
+- **In process only.** `open_process` and `grant_secret` have no NATS subject:
+  the NATS client and a service on another adapter raise
+  `NotImplementedError`. An agent session service runs in the engine that owns
+  the adapter and speaks ACP over the `SandboxProcess` stream.
+- **Tests.** `adapters/secondary/OpenShellAdapter_test.py` runs against
+  `openshell_fake_gateway.py`, a gRPC servicer in the test process (local
+  processes stand for the sandbox's): no Docker. The generic contract is
+  `GenericSandboxAdapterTest`. `OpenShellAdapter_live_test.py` runs the whole
+  path against a real gateway and a real Forgejo when `OPENSHELL_LIVE_TEST=1`
+  (its docstring lists the settings): a private clone, the leak checks (from
+  the host, so no value enters the sandbox), egress, a granted key, processes
+  and delete with the token revoked. The Kubernetes variant is described
+  under "Kubernetes".
+- **Networks.** With the Docker driver, the supervisor (the sandbox's proxy)
+  uses the host network: `host.openshell.internal` is the host's loopback there.
+- **Kubernetes.** The gateway runs from OpenShell's Helm chart with ABI's
+  values: `.deploy/kubernetes/openshell/` (`values.yaml`, `README.md`). Images
+  by digest, telemetry off, a Kata runtime class (`kata-qemu` by default; the
+  RuntimeClass needs the label `openshell.ai/sandbox-attachable: "true"`),
+  `workspaceMode: managed` (one namespace per OpenShell workspace), OIDC with
+  ABI's IdP for people (one break-glass group) and the engine as an mTLS
+  operator. `gateway-pki.sh` makes the gateway's PKI and the operator
+  certificate (the chart's own Job keeps no CA key); the engine reads it by
+  the same three secret names. Reach the gateway over direct TLS only (an
+  ingress that ends TLS removes the client certificate); use `server_name`
+  when the address is not in the certificate. No adapter setting names a
+  runtime class: the chart's default applies. `render_check.sh` is the CI
+  check of the rendered chart (job `openshell-chart`).
+  `OpenShellAdapter_kubernetes_live_test.py` runs against such a gateway when
+  `OPENSHELL_K8S_LIVE_TEST=1`; `.deploy/kubernetes/openshell/live/k3d_live_test.sh`
+  makes a k3d cluster for it (Kata is a stand-in there: no KVM).
 
 ## Factory
 

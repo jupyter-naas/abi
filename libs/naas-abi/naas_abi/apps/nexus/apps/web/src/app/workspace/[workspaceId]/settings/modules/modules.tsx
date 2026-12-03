@@ -4,7 +4,15 @@ import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'rea
 import type { ReactNode } from 'react';
 import { AlertCircle, ChevronDown, ChevronRight } from 'lucide-react';
 import { Checkbox } from '@/components/ui/checkbox';
-import { draftKey, isOffered, itemName, itemsWithOffered, offerChanges } from '@/components/access/offer/offer-model';
+import {
+  ceilingAllows,
+  ceilingFor,
+  draftKey,
+  isOffered,
+  itemName,
+  itemsWithOffered,
+  offerChanges,
+} from '@/components/access/offer/offer-model';
 import '@/components/access/offer/offer.css';
 import { SettingsPageHeader, SettingsTableToolbar } from '@/components/settings/settings-ui';
 import { EmptyState } from '@/components/ui/empty-state';
@@ -147,7 +155,9 @@ export function WorkspaceModules({
     void load();
   }, [load]);
 
-  const rows = useMemo(() => (offer ? moduleGroups(publishers, offer.offered) : []), [offer, publishers]);
+  // A workspace shows what its organization offers alone (#1690); an organization, every module.
+  const ceiling = useMemo(() => ceilingFor(offer, isOrgTarget(workspaceId)), [offer, workspaceId]);
+  const rows = useMemo(() => (offer ? moduleGroups(publishers, offer.offered, ceiling) : []), [offer, publishers, ceiling]);
   const table = useSettingsTable({
     rows,
     columns: MODULE_COLUMNS,
@@ -220,7 +230,11 @@ export function WorkspaceModules({
   const selection = useRowSelection(useMemo(() => table.shown.map((group) => group.key), [table.shown]));
   /** The selected modules a batch action fits: offering needs the right to give it here. */
   const bulkGroups = (id: string) =>
-    rows.filter((group) => selection.selected.has(group.key) && (id === 'take-back' || group.grantable || group.offer === 'whole'));
+    rows.filter(
+      (group) =>
+        selection.selected.has(group.key) &&
+        (id === 'take-back' || (group.grantable && group.wholeAllowed) || group.offer === 'whole'),
+    );
   /** Offer every selected module whole, or take all of each back, in one write. */
   const applyBulk = async (id: string) => {
     const on = id === 'offer';
@@ -380,7 +394,7 @@ export function WorkspaceModules({
                                   <OfferBox
                                     label={`Offer every ${single} of ${row.module}`}
                                     on={whole}
-                                    disabled={!editable || saving || (!row.grantable && !whole)}
+                                    disabled={!editable || saving || (!(row.grantable && row.wholeAllowed) && !whole)}
                                     onChange={(next) =>
                                       void toggle(row.kind, row.module, WHOLE_MODULE, `Every ${single} of ${row.module}`, next)
                                     }
@@ -405,7 +419,13 @@ export function WorkspaceModules({
                               ) : (
                                 <>
                                   {/* One row per item: its name two steps in, its switch in Offered. */}
-                                  {itemsWithOffered(shown.items, offer.offered[row.kind], row.module).map((item) => (
+                                  {itemsWithOffered(shown.items, offer.offered[row.kind], row.module)
+                                    .filter(
+                                      (item) =>
+                                        isOffered(offer.offered, row.kind, row.module, item.name) ||
+                                        ceilingAllows(ceiling, row.kind, row.module, item.name),
+                                    )
+                                    .map((item) => (
                                     <tr
                                       key={item.name}
                                       data-module-items={row.key}
@@ -489,7 +509,7 @@ function ModuleLine({
           <OfferBox
             label={`Offer all of ${group.module}`}
             on={whole}
-            disabled={disabled || (!group.grantable && !whole)}
+            disabled={disabled || (!(group.grantable && group.wholeAllowed) && !whole)}
             onChange={onSwitch}
           />
           <span className="text-xs text-muted-foreground">{groupSummary(group)}</span>

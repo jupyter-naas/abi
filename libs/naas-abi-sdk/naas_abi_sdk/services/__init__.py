@@ -13,6 +13,7 @@ from naas_abi_sdk.services.iam import IAMService
 from naas_abi_sdk.services.identity import IdentityService
 from naas_abi_sdk.services.keyvalue import KeyValueService
 from naas_abi_sdk.services.model_registry import ModelRegistryService
+from naas_abi_sdk.services.notification import NotificationService
 from naas_abi_sdk.services.object_storage import ObjectStorageService
 from naas_abi_sdk.services.secret import SecretService
 from naas_abi_sdk.services.triple_store import TripleStoreService
@@ -35,6 +36,7 @@ FACTORIES = {
     "vector_store": VectorStoreService,
     "iam": IAMService,
     "identity": IdentityService,
+    "notification": NotificationService,
 }
 
 

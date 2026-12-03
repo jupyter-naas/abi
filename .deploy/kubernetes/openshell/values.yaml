@@ -1,0 +1,167 @@
+# ABI's values for the OpenShell sandbox gateway on Kubernetes.
+#
+# For OpenShell's own Helm chart, version 0.1.10 only:
+#
+#   helm install openshell oci://quay.io/ai-openshell/charts/openshell \
+#     --version 0.1.10 -n openshell -f values.yaml -f <your-install>.yaml
+#
+# ABI ships no chart of its own: these are values for OpenShell's chart. Read
+# README.md (next to this file) before an install: it gives the prerequisites,
+# the reason for each setting, and the gateway PKI that ABI's engine needs.
+# The CI check (check_rendered.py) renders the chart with this file and fails
+# when a setting that ABI depends on is missing.
+#
+# Put your own values (issuer, storage, Service type) in a second file. Do not
+# change the pins here without a test: each bump of OpenShell is a change that
+# you test (README.md, "Upgrade").
+
+# -- Images, pinned by digest (OpenShell 0.1.10) ------------------------------
+# For an offline install, mirror the four images below and set
+# global.image.registry to the mirror (the digests stay the same). The default
+# sandbox image is used only when a request names no image: ABI's engine always
+# names its template image, also pinned by digest.
+global:
+  image:
+    registry: quay.io
+gateway:
+  image:
+    repository: ai-openshell/gateway
+    digest: sha256:9ee945079d1f9b784d59232ba38e133b9b2797b821dc5cadb4abfccb51902f1d
+supervisor:
+  image:
+    repository: ai-openshell/supervisor
+    digest: sha256:3bfb2f5a145a9e93495870682bf5fda242df76e0f3017a9279355e7606fbf3f2
+sandboxRuntime:
+  image:
+    repository: ai-openshell/sandbox
+    digest: sha256:32464032861d3efa30259099a6a9c5541f6b3a5b6bef4eb273d70a7e5d7e994d
+sandbox:
+  image:
+    repository: nvcr.io/nvidia/base/ubuntu
+    digest: sha256:8b39ffabffe34dbd03644f0d92e82587681bca5ced1cf762a9c9d6523e177b17
+
+# -- One gateway on SQLite ---------------------------------------------------
+# A StatefulSet with one replica. SQLite runs in WAL mode: give it block
+# storage (a ReadWriteOnce volume), never NFS or another network filesystem.
+# The database holds the provider credentials, encrypted with the
+# key-encryption key in the Secret <release>-credential-storage-key-encryption-key
+# (or server.credentialStorage.existingSecret). Back up the database and that
+# Secret together: one without the other cannot restore a credential.
+replicaCount: 1
+workload:
+  kind: statefulset
+
+server:
+  # R8: no anonymous telemetry, from the gateway or from the supervisors that
+  # it starts (the gateway gives the same value to each supervisor).
+  telemetryEnabled: false
+
+  # Every sandbox pod runs with this RuntimeClass unless a request names
+  # another (ABI's engine names none). kata-qemu is the name that kata-deploy
+  # makes. Other usual names: kata-clh and kata-fc (also kata-deploy), and
+  # kata-vm-isolation (AKS Pod Sandboxing). Kata needs KVM or nested
+  # virtualization on the nodes. The RuntimeClass must exist before the first
+  # sandbox: a pod with a RuntimeClass that does not exist is refused.
+  defaultRuntimeClassName: kata-qemu
+
+  drivers:
+    kubernetes:
+      # One Kubernetes namespace for each OpenShell workspace, made by the
+      # driver, with its NetworkPolicy. ABI's engine makes one OpenShell
+      # workspace for each ABI workspace, so each ABI workspace gets its own
+      # namespace.
+      workspaceMode: managed
+
+  # Data volume of the gateway (SQLite). Empty uses the default StorageClass.
+  # Set a block-backed class when the cluster has no default, or when the
+  # default is a network filesystem. Immutable after the install.
+  dataStorageClass: ""
+  dataStorageSize: 10Gi
+
+  # The workspace volume of each sandbox. Empty uses the default StorageClass.
+  workspaceStorageClass: ""
+  # Pull secrets for sandbox images in a private registry. In managed mode,
+  # each workspace namespace must hold them.
+  sandboxImagePullSecrets: []
+
+  # The key-encryption key of the provider credentials. Empty: the chart makes
+  # it once and keeps it. Name a Secret here for a GitOps install that renders
+  # with `helm template` (no lookup).
+  credentialStorage:
+    existingSecret: ""
+
+  # OpenTelemetry export: empty. ABI's receiver for the gateway's records
+  # (OCSF) comes in a later change.
+  otlp:
+    endpoint: ""
+
+  auth:
+    allowUnauthenticatedUsers: false
+
+  # The gateway ends TLS itself and asks for a client certificate: ABI's
+  # engine connects with an mTLS operator certificate (README.md, "Engine
+  # identity"). Reach it over direct TLS only (a LoadBalancer, a NodePort, or
+  # TLS passthrough): an ingress or proxy that ends TLS removes the client
+  # certificate, and the operator identity with it.
+  disableTls: false
+  enableWebsocketTunnel: false
+  tls:
+    enableMtls: true
+    certSecretName: openshell-server-tls
+    clientTlsSecretName: openshell-client-tls
+
+  # People log in with OIDC, through ABI's identity provider (README.md,
+  # "Single sign-on"). The issuer is ABI's: https://<nexus host>/idp. ABI's
+  # access tokens carry the issuer as their audience, for every client.
+  # rolesClaim reads the ABI IdP group names. adminRole is the break-glass
+  # group: keep it empty, and add a person only for an incident. userRole is a
+  # second group that nobody is in: OpenShell needs both roles or neither.
+  # ABI syncs no members: its engine is the only actor in the gateway's
+  # workspaces.
+  oidc:
+    issuer: "https://nexus.example.com/idp"
+    audience: "https://nexus.example.com/idp"
+    rolesClaim: groups
+    adminRole: sandbox-gateway-admins
+    userRole: sandbox-gateway-users
+    # When the IdP's certificate comes from a private CA: a ConfigMap in the
+    # release namespace with the CA in the key ca.crt.
+    caConfigMapName: ""
+    dangerouslyAllowInsecureHttp: false
+
+# The engine's operator identity: a client certificate with OU=operator,
+# issued by the gateway's client CA. Only an operator or the OIDC admin role
+# can make workspaces when OIDC is on. Ordinary mTLS users stay off: the
+# sandboxes and the gateway's own peers present client certificates too.
+gatewayConfig:
+  openshell:
+    version: 2
+  openshell.gateway:
+    enable_gateway_service_routing: false
+  openshell.gateway.mtls_auth:
+    enabled: false
+    operator_enabled: true
+
+# Sandbox pods accept SSH from the gateway only. In managed mode, the driver
+# puts the same policy in each workspace namespace. The cluster's CNI must
+# enforce NetworkPolicy: if it does not, a sandbox can get around the
+# supervisor's network policy.
+networkPolicy:
+  enabled: true
+
+# The pre-install Job makes the sandbox JWT keys. It makes TLS Secrets only
+# when none exist, and keeps no CA key: run gateway-pki.sh first (README.md),
+# so that the operator certificate and the gateway share one client CA.
+pkiInitJob:
+  enabled: true
+
+# The chart fails the install when the Agent Sandbox API is missing. Leave it
+# on; only an offline `helm template` turns it off.
+agentSandbox:
+  preflight:
+    enabled: true
+
+# The gateway's Service. ClusterIP by default: give the engine direct TLS to
+# it, for example with a LoadBalancer or NodePort in your own values.
+service:
+  type: ClusterIP

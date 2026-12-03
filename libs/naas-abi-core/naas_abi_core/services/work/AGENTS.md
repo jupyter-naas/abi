@@ -1,0 +1,415 @@
+# Work Service - AGENTS.md
+
+## Purpose
+
+ABI's one task system: projects, workflows and their stages, the board (tasks, events, notes, files, links), runs as a
+stage engine, landing, schedules, coordinators, waits and the Masters. A run starts an agent session of the
+`agent_session` service; the work service keeps what the board shows and moves tasks from stage to stage.
+
+Concepts:
+
+| Concept | In the work service |
+|---|---|
+| Organisation | The top scope: its instructions reach every project, its coordinator spans its workspaces |
+| Workspace | A group of projects: its workflows, its settings, its coordinator |
+| Project | A `work:project` in a workspace, and the partition of its documents |
+| Actor | Who did something by hand: an ABI principal id and the name it had then (`actor.py`) |
+| Run | One agent session of a stage on a task |
+| Sandbox | One per task, holding its checkout |
+
+Nothing is wired yet: no engine service, configuration key, feature key, IAM catalog, route, NATS subject or SDK
+client uses this folder.
+
+## Layout
+
+Each domain is hexagonal:
+
+```
+<domain>/
+  domain/                  rules and services; no ABI service import
+  ports.py                 the domain's ports (Protocol classes)
+  adapters/secondary/      in_memory_*, document_* and adapters that join two domains
+  adapters/contracts/      generic contract tests of each port
+```
+
+| Path | What |
+|---|---|
+| `actor.py`, `branches.py`, `sizes.py` | Shared kernel: the actor, task branch names (`work/<number>-<slug>`), file sizes |
+| `store/documents.py` | `WorkStore`: the work service's documents on the document service |
+| `store/ops.py` | Op ids of the stage-change protocol |
+| `workflows/` | Workflows of a workspace, the seeded Standard workflows, validation |
+| `projects/` | Projects of a workspace, their instructions, branches and forge |
+| `runs/` | The stage engine (`domain/service.py`): what starts an agent session at a stage, what it is told (`briefs.py`, `moves.py`, the operation table `operations.py`), and what moves a task on; recipes, the join briefing, and the run, brief, recipe, landing and pull request repositories. Landing: `landing.py` (the landing of each task in the column that lands), `lander.py` (git steps, over the `Landing` and `BaseUpdates` ports), `pull_requests.py` (the pull request opened at QA), `pull_landing.py` (Done merges it on the forge), `retarget.py` and `retargeter.py` (a started task's work moves onto another branch) |
+| `board/` | The board of a workspace: tasks, their history, notes, files and uploads, links across projects, subtasks, the agents' operations, the board's settings |
+| `schedules/` | Schedules of a workspace: a task template, a cron expression in a time zone (read by the standard library), files for each run's task, and the run of each due time |
+| `coordinators/` | The coordinators of an organisation: their agent sessions, chats and threads, what wakes them, waits routed and escalated to them, requests to you, proposals, quiet tasks, secrets by name, and the ops their briefs name |
+| `waits/` | What waits on someone now (the inbox rules), its history and the KPI stats |
+| `master/` | The Masters: the owner's one per organisation and one per coordinator, their agent sessions (`MasterAgent`), `master.*` (`Master`), write requests that an admin approves, git through `MasterGit` |
+| `conftest.py` | Test fixtures: document roots on SQLite and PostgreSQL, object storage on the file system |
+
+## Storage rules
+
+- **Only ABI services.** Documents in the document service, file bytes in object storage. No SQL, no `sqlite3` or
+  `psycopg` import, no Nexus migration, no new dependency.
+- **Domain code imports no ABI service.** Only `store/` and the `document_*` secondary adapters import the document
+  service.
+- **One namespace,** `naas_abi_core.services.work`, used as the service itself (`WorkStore.on(root)`). The service
+  checks its own `work:*` actions before it reads or writes.
+- **Async.** The document service is sync: `WorkStore` calls it with `asyncio.to_thread`, which keeps the
+  `CallContext`.
+- **The partition.** Each document holds its partition, set at create and never changed (`Partition`): its project,
+  else its workspace, else its organisation, else the platform. A project's own document lives in its workspace's
+  partition. It holds the named field (`project`, `workspace`, `organisation`) that finds filter on, and
+  `_partition`, the partition key of each collection (`CollectionSpec.partition_key`). A move to another partition is
+  a create, then a delete. A read gives the partition (`Stored.partition`), and a `Delete` names it.
+- **Ids are unique across partitions by construction:** a platform counter, or the partition (or its organisation) in
+  the id. The SQL adapters refuse a write of an id that another partition holds: `PartitionMismatch`, or
+  `VersionConflict` for a create-only put. A partition key goes into ids, so it is printable ASCII without a space,
+  `/`, `\`, `?`, `#` or `%`.
+- **Unique fields apply per partition** (the document port's rule for a collection with a partition key).
+- **Schemas.** Each document holds `_schema`. A collection names its current shape and the upcasts from older shapes
+  (`Collection.upcasts`); reads upcast at the adapter boundary. A new field needs no migration.
+- **CAS replaces locks.** Writes use `if_version` (0: create-only). A model read from a store carries the version it
+  was read at (`version`, ignored by equality); a save of something changed since is refused. This holds for workflows,
+  projects, workspace settings and organisation settings (`WorkflowChanged`, `ProjectChanged`, `SettingsChanged`). A
+  domain that writes for no one (a forge detection) reads again and writes again on a conflict.
+- **Counters.** One document per partition and name, moved by CAS (`WorkStore.next_number`). Workflow ids count per
+  workspace; project, task and file ids count on the platform; note ids count per project.
+- **Idempotency keys.** A task made by a schedule fire, a proposal or a coordinator carries a key with a sparse
+  `unique` (`idempotency_key`, or `schedule_id` with `scheduled_for`): a repeat finds the task. The board finds it in
+  any project first; the `unique` holds per project only (the task's partition), so two creates with one key at the
+  same time in two projects can both go through. For a schedule fire, that is two fires of one due time at the same
+  time, one before a move of the schedule to another project and one after it: the due time then runs two times.
+- **Unique names.** A copied `name_lower` field, unique together with its scope (`workspace`), in the scope's
+  partition: projects and workflows live in their workspace's.
+- **Files.** Bytes go to object storage first, then the metadata document. A sweep removes orphan bytes.
+- **Large fields** that a list view does not need are documents of their own (a task's body, a coordinator's output).
+
+## The board's documents
+
+The board of a workspace reads its projects one by one (`ProjectDirectory.ids`): no read takes every task of the
+platform. Task ids, file ids and project ids are unique on the platform (counters `tasks`, `files`, `projects`); note
+ids count per project.
+
+| Collection | Id | What |
+|---|---|---|
+| `task_cards` | `<task>` | What the board shows, about 1 KB: stage, rank, title, agents, `stage_ops`, `family_ops`, the body it names. Its version is the task's version. Unique: `idempotency_key`, and `schedule_id` with `scheduled_for` |
+| `task_bodies` | `<task>:<nonce>` | Description, summary, choices, `after`, stays, edge counts, votes. Never changed: a save writes a new body, then the card naming it, then deletes the old one |
+| `task_agents` | `<agent session>` | The task an agent works on. Written before the card that names the agent; counts while that card names it, and for `LEASE` (60 s) after it was written, since its card may be on the way. Only the writer that made it undoes it (its nonce) |
+| `task_events` | `<task>:<seq>`, or `<task>:<version>:<op>:e<n>` | A task's history. An event of a change is written create-only and marked real after the card |
+| `task_notes`, `task_note_comments` | `<project>:<note>`, then `:<n>` | A note with its comments; above 1.5 MB, the comments are documents of their own, written first |
+| `task_files`, `task_uploads` | `<file>`, `<upload>` | File metadata; an agent's upload. Bytes in object storage: `work/files/<project>/<file>`, parts `work/uploads/<project>/<upload>/…` |
+| `task_links` | `<task>` | A task's own links to the tasks it comes after (at most 10), with `comes_after_ids` and `after_projects` for reads the other way |
+| `board_settings` | `<workspace>`, `platform` | A workspace's board settings, over the platform's defaults |
+
+- **A family change** (a split, a family archived or unarchived, a retarget) stages each subtask's change in its card,
+  then commits by CAS on the parent's card (`family_ops`), then settles each subtask. A reader shows a staged change
+  only once its op is in the parent's `family_ops`: never half a family.
+- **History** follows the stage-change protocol below for every change written with events: moves, edits, archives.
+  The board keeps the real events (`TaskEvent`), and its sweep rule (`TaskBoard.sweep_history`) marks real or deletes
+  the others. An edit of a title or description carries the version of the field it started from (`Task.edits`).
+- **Access.** A task, a file or an upload is read by its id, in any project: links reach tasks of other workspaces, and
+  the board reads them to name them. The board checks that a file belongs to the task asked for; the API checks the
+  caller's `work:*` action on each task it reads or changes, and takes a workspace from the call, never from a request.
+- **A family change is done once committed.** After the parent's CAS, each subtask is settled and each old body and
+  reservation cleaned on its own; a conflict there (a subtask saved from its committed state) is left to the sweep.
+  A subtask whose earlier family change is committed but not settled is staged from that change's state.
+- **A commit of an upload** records its plan first (file ids, names, the files it replaces, time, signer): a repeat
+  commits the same files and never forgets one the first attempt attached. The bytes of a planned commit are not
+  orphans for the sweep.
+- **Reads of file bytes.** The object storage port has no ranged read: a read of a chunk opens the object's stream
+  and seeks to its offset; on a store whose stream doesn't seek (S3), it reads and skips the bytes before it. An agent
+  that reads a 25 MB file in 512 KiB chunks then downloads about 625 MB from such a store. A ranged read in the port
+  (or a read of the whole file per agent request) fixes this.
+- **Sweep rules** of the document adapters: `DocumentTaskRepository.sweep` (staged family changes, orphan bodies and
+  reservations) and `DocumentTaskFileRepository.sweep` (idle uploads, bytes and parts no document names). A loop that
+  runs them comes with the API.
+
+## The schedules' documents
+
+| Collection | Id | What |
+|---|---|---|
+| `schedules` | `<project>:<schedule>` | A schedule with its template, times, last run and file metadata (`files`, `file_ids`). Its `revision` is the schedule's version. Bytes in object storage: `work/schedules/<schedule>/<file>` |
+
+- **Ids** count on the platform (counters `schedules`, `schedule_files`). The schedules of a workspace are read
+  project by project (`ProjectDirectory.ids`); a schedule or a file is read by its id in any project. A find by file
+  id uses `contains` on `file_ids`, which can scan the collection.
+- **Bytes first, then the schedule**; a delete removes the schedule, then its bytes.
+- **A change of project** writes the schedule in the new project's partition with the same schedule id, then deletes
+  the old document by CAS (`must_exist`). While both exist, the older document counts. A move whose old document
+  changed meanwhile deletes its copy and is refused (`ScheduleChanged`); one whose schedule was deleted meanwhile
+  deletes its copy too (`LookupError`), so a deleted schedule never comes back.
+- **A fire** (`Schedules.fire`, what a schedule's job calls, at least once for each due time) skips while the latest
+  task it made is open, looks for the task of its due time, else makes it: the board holds `schedule_id` and
+  `scheduled_for` unique together in a project, and finds them in any project first, so a repeat finds that task.
+  Only two fires of one due time at the same time, on the two sides of a move of the schedule to another project,
+  can both make a task (see "Idempotency keys"). Then it records the run on the schedule by CAS, on top
+  of what another process saved meanwhile (the newer latest task stays). A refusal of the board (`RunFailed`) is
+  recorded; when the board or the store does not answer, or the schedule changes while its owner's access is checked,
+  `fire` raises, records nothing and leaves the due time, and the job fires again. `fire(at=…)` takes the time the job
+  was due: a job that fires early by this process's clock still runs.
+- **Jobs.** A schedule's job is registered after the schedule is saved, and removed when it is paused or deleted,
+  from the schedule as stored then, while changes are held. `Schedules.sync_jobs` puts right what a stop between the
+  two left, and drops the reason of a schedule paused for its owner once the owner is back (a paused schedule has no
+  job to fire it): run it at start and when sharing changes.
+- **Sweep rule** of the document adapter: `DocumentScheduleRepository.sweep` (the copy a stopped move left, and bytes
+  no schedule names).
+
+## The runs' documents
+
+Runs are read by task or by project: no read takes every run of the platform.
+
+| Collection | Id | What |
+|---|---|---|
+| `runs` | `<run>`, or `<task>:<version>:<op>:run` | One agent session of one agent on a task, for one column. A run that starts with a move of its task holds the move's `op` and the card's `task_version`, and is `real` once the card is saved |
+| `run_briefs` | `<task>:<session>` | The join brief of an agent session you linked by hand, saved by CAS |
+| `project_recipes` | `<project>` | What a project's tasks run for each agent of its workflow, instead of its recipe: one document per project, saved by CAS |
+| `task_landings` | `<task>` | The task's latest landing, or what became of its work with landing off: one document per task, saved by CAS |
+| `pull_requests` | `<task>` | The task's pull request as the forge last answered, or why it has none: one document per task, saved by CAS; `open` is indexed for the refresh |
+
+- **The stage engine** (`RunService`) starts, prompts, resumes, cancels and stops agent sessions through the `Runs`
+  port, and follows the board (its listeners) and the agent sessions (`session_changed`, the `RunEvents` port). A
+  run's agent session id is its only link to the agent: the sandbox, its checkout and the agent's events are the
+  `agent_session` service's.
+- **A start from Ready.** You start an agent of the next column while the task waits for you: the board moves the task
+  and calls back between the move's events and its card (`TaskBoard.begin`'s `in_flight`), where the engine writes the
+  run create-only with the move's op. Each attempt of the move writes its own run; the engine marks real the one the
+  card names and deletes the others, also when the move fails after its card is saved. Readers take a run as real
+  only when it is marked real or its `<op>@<task_version>` is in its card's `stage_ops` (`is_real_run`):
+  the engine, `RunsColumnSessions`, and `RunsTargetRules` (which reads the cards from the board's task repository).
+- **Entries that leave `stage_ops`.** Before a card drops its oldest entry, the board marks real its events and, through
+  `TaskBoard.on_stage_ops_leaving` (bound to `RunService.mark_real`), its runs.
+- **Adoption at start** (`RunService.adopt`), project by project: a STARTING run becomes FAILED (a start) or STOPPED (a
+  resume); a run of a move its card names is marked real; every other run of a move is deleted, whatever the card's
+  version: at start nothing is in flight, as one engine writes the runs of a board.
+- **One engine per board.** A task's starts and resumes are decided one at a time within one process (`_task_lock`);
+  runs are saved by CAS. Two processes that run the engine for the same board could both start the same agent: the
+  API's composition runs one.
+- **Landing.** `LandingService` lands a task that enters the column that lands (Done, on Standard): with git through
+  `Lander`, or through its pull request (`PullLanding`) when its project has a forge and pull requests on. Entering
+  QA opens or updates the pull request (`PullRequestService`); a refresh reads the open ones project by project. Each
+  service keeps one lock per task within a process, and reads a record under that lock before it saves it. A landing
+  or a record saved by another process since it was read is not overwritten (`LandingChanged`, `PullRequestChanged`):
+  the service logs it, and a caller that would go on with the saved record stops there. A Retry or a discard is
+  refused ("saved elsewhere meanwhile"), a failure whose end is lost is not heard, and the next event reads the record
+  again. An error that no step names (the store, a forge or git adapter failing in a way it doesn't say) ends a
+  landing failed (`LAND_BROKE`) and a discard not landed (`DISCARD_BROKE`), never left running until a restart.
+  "Where each task's work stands" (`RunsLandingStatus`) reads the runs, the landings and the pull requests of the
+  tasks' projects, one read of each per project, and applies the rule for readers to the runs.
+- **Git and the forge stay behind ports.** `Landing`, `BaseUpdates` and `RetargetGit` are git in the task's checkout
+  and in the project's (`Checkout(project, task)`, `Checkout(project)`); `Forges` is the forge's pull requests. The
+  services call `Lander` and `Retargeter` through the `Lands` and `Retargeting` seams. A forge token is a secret of
+  the project (`GH_TOKEN`, `GITLAB_TOKEN`, `GITEA_TOKEN`), read through `ForgeTokens` and never stored by the work
+  service; `ProjectSecrets` gives the values the landing scan looks for. Opening a pull request, merging it and
+  reading its checks is `Forges`; the git steps around them are `Landing`. The git ports raise only
+  `SandboxUnreachable`, `GitRefused` and `LandingFailed` (with git's reason); `Forges` raises the `Pull*` errors. A
+  change of branch gives the board each git error as `RetargetRefused` (InvalidTask on the board). A task that has a
+  pull request lands through the one on its record, on its forge, whatever became of the project's forge.
+- **Briefs name operations, not commands.** Each operation an agent is told to run is a name of `runs/domain/
+  operations.py` (`task.move`, `coordinator.escalate`…), a placeholder until the agent tools over MCP exist. A brief
+  names a secret by its name only: the grant of a secret to one sandbox is the `agent_session` service's.
+
+## The coordinators' documents
+
+A coordinator is an agent session that keeps watch on a scope: a project, a workspace, or an organisation (every
+workspace of it). No coordinator spans organisations: one `Coordinators` service serves one organisation, and each
+document holds an indexed `organisation`. Numbered ids count per organisation and hold it (`<org>:<n>`).
+
+| Collection | Id | Partition | What |
+|---|---|---|---|
+| `coordinator_settings` | `<org>` | The organisation | Settings → Coordinators: recipes, wait timeout, idle stop, quiet time, open threads |
+| `coordinator_configs` | `<key>` (`project:3`, `workspace:w1`, `organisation:o1`) | The coordinator's | Its switch and recipe |
+| `coordinator_sessions` | `<key>`, or `<key>:thread:<n>` | The coordinator's | Its agent session (or a thread's): saved with its `run_id` before the start, so a restart asks again with the same id |
+| `coordinator_reasons` | `<org>:<n>` | The coordinator's | What woke it, waiting to go in |
+| `coordinator_log` | `<org>:<n>` | The coordinator's | Its chat and its threads' logs, with copied `by_you` and `addressed` fields |
+| `coordinator_log_reads` | `<key>`, or `<key>:thread:<n>` | The coordinator's | The read mark: unread is a count of the entries above it |
+| `coordinator_threads` | `<org>:<n>` | The coordinator's | A thread: its projects, tasks and state |
+| `coordinator_task_marks` | `<org>:<thread>:<task>` | The task's project | What a thread last read of a task: a fixed id, so a repeat writes the same document |
+| `coordinator_routed_waits` | `<org>:<wait>` | The wait's project (`project`), else the platform | Which coordinator or thread a wait went to |
+| `coordinator_requests` | `<org>:<n>` | The coordinator's | A request to you (steps, a Master, a secret), its answer and the follow-ups it still owes |
+| `coordinator_proposals` | `<org>:<n>` | The project | A task an agent filed for its coordinator to settle |
+
+- **Settings save by CAS.** `configure_settings` and `configure` save over the version they read
+  (`SettingsChanged`).
+- **Ask for steps** settles the open request by CAS (replaced, naming the new one), then creates the new one
+  create-only: a stop between them leaves no open request on the task.
+- **Approve steps** saves the answer with the follow-ups it owes (a task note, a chat entry, a wake) in the same
+  write; each follow-up is marked done as it runs. A sweep (`Requests.sweep`, on the tick) runs what a stop left,
+  after a delay. A follow-up runs at least once.
+- **Proposals and coordinator-made tasks carry an idempotency key** (`proposal:<organisation>:<id>`, and
+  `coordinator:<coordinator>:<key>` for the coordinator's create, whose coordinator key names its project, workspace or
+  organisation): settling the same proposal twice makes one task (or one subtask). The key is looked up first: a
+  repeat gets the task where it is now, takes no slot of the cap, logs nothing and wakes no one, and a key that made a
+  task of another project (or a subtask of another task) is refused. A repeat never deletes a task. A repeat of a
+  subtask from a proposal gets its subtask also once the parent is archived. Known limit: two `new --key k` at the
+  same time both miss the key, and both take a slot of the cap. The board makes one task and gives it to both, but
+  the second also logs "Created" and wakes the project coordinator again. The slot comes back when the cap's window
+  goes by.
+- **Escalation** (project → workspace → organisation) is ordered writes, safe to repeat: the log entry, then each
+  moved wait, then the wake.
+- **Threads** are read in two reads (the open ones, then the ended ones it lists).
+- **Agent sessions.** A coordinator, a thread's agent and a Master start through the `Runs` port (`Phase.COORDINATOR`,
+  `Phase.MASTER`, no task). Their briefs name operations of `runs/domain/operations.py`.
+
+## The waits' documents
+
+What waits on someone now (the inbox rules, `waits/domain/rules.py`, cases in `waits/domain/wait_cases.json`), its
+history and the KPI stats. An agent's wait is `agent:<session_id>`; a task's is `task:<id>:<kind>`. A coordinator's
+own wait is placed by `coordinator_of`: its project, its workspace, or none for the organisation.
+
+| Collection | Partition | What |
+|---|---|---|
+| `wait_spans` | The project, else the workspace, else the platform | One wait, open then closed. `open_id` is a sparse unique field, so a wait opens once; a close or a hand-over is a CAS on the span |
+| `wait_work_spans` | The project | Work time of a task, with `open_task` as a sparse unique field |
+| `wait_uptimes` | The platform | The time the service ran; `n` counts each run |
+
+- Ids come from platform counters named after the collections. Range reads use the `opened`, `closed`, `start`, `end`
+  and `alive` fields, never a full scan.
+- `BoardWaitFacts` reads the board, the runs, landings, workflows, projects and the live agent sessions
+  (`agent_fact`): an agent session that ended is no live agent.
+
+## The Master's documents
+
+| Collection | Id | What |
+|---|---|---|
+| `master_sessions` | `owner:<org>`, `project:<id>`, `workspace:<id>`, `organisation:<id>` | One Master per key, in the key's partition (the owner's: its organisation's), with an indexed `organisation`; saved before its start with its `run_id`, so a restart asks again with the same id. From shape 2, `by`: the admin it runs for; a conversation is picked up again only for that admin, and a restart asks again for them |
+| `master_settings` | `<org>` | The Masters' project and recipe, per organisation (organisation partition) |
+| `master_requests` | `<org>:<n>` | A Master's write request and its decision, with a copied `has_output`; `n` counts per organisation (counter `master_requests`). From shape 2, `running_until`: the hold of the process that runs an approved request |
+| `master_request_outputs` | `<org>:<n>` | What an approved request printed: read only when asked for |
+
+- A Master's write is a `work` API call through the `ApiDispatcher` port; it never writes a document itself.
+- Approve, deny and expire are a CAS on the request's version: a request is answered once across processes. A save
+  with an output writes the output, then the request, through `WorkStore.write`.
+- One `MasterAgent` per organisation writes its `master_sessions` (no CAS on them).
+- The process that approves a request runs it and holds it (`running_until`, `RUN_LEASE`, renewed every quarter of
+  it). A start (`Master.adopt`) and the expiry loop stop only an approved request whose hold went past: one that
+  another process still runs goes on there. When the process that ran it lost its hold meanwhile (another process
+  stopped it, or a renewal was written without an answer), it reads the request again and saves what the request did
+  over the STOPPED: the action ran once, and its outcome is kept.
+- **Clocks.** A hold (`running_until`) is written by one process and compared with the clock of another. The clocks
+  of the processes must be synchronized (NTP), with a skew much smaller than `RUN_LEASE` (2 minutes): with a skew
+  larger than that, another process stops a request that still runs. The other leases (the sweep of stage changes
+  that are not real, the sweeps of requests and files) have the same rule.
+- A Master's git read runs with `--no-ext-diff --no-textconv`, `--no-show-signature` (log, show, reflog) and
+  `--ignore-submodules=all` (status, diff, log, show), and with `-c log.diffMerges=separate -c core.fsmonitor=false`
+  (`READ_CONFIG`): the repository's config chooses no program, no signature check and no submodule walk.
+- A read names no path outside the work tree: an absolute path (`/dev/null` too), a `~` path or a `..` part makes
+  `status`, `diff`, `log`, `show` or `reflog` a request (`git_policy._outside`). Without this rule, `git diff /dev/null
+  <path>` would compare any file that git can read, in no-index mode, which git turns on by itself. The `MasterGit`
+  adapter runs a read only in a git work tree, with no filter and no file system monitor (`MasterGit.run`).
+
+## The multi-document write
+
+`WorkStore.write(writes)` is the one function through which every write of more than one document goes. Every write
+is safe to repeat:
+
+- a put without a version replaces what is there;
+- a put with a version whose check fails counts as done when the document holds exactly that data;
+- a delete of a document that is gone counts as done, except a `Delete` with `must_exist` (the old document of a
+  move): it is refused, so a move does not bring back a document that another process deleted.
+
+**All or none.** When the writes are more than one, in one partition, fit one batch (at most 100 documents and 2 MB
+of JSON, each document once) and have no `must_exist` delete, `write` sends them as one batch of the document port
+(`WorkStore.batch`): all of them or none, and a refusal writes nothing. When the batch is refused because a write
+holds its result already (a repeat, or a reply that was lost), the writes that hold their result are dropped and the
+others are sent again as one batch; a refusal of another write raises, and writes nothing.
+
+**Not all or none.** Else `write` writes one document at a time, in the order given, and stops at the first refusal:
+the documents before it stay written. That is a write across partitions (a schedule moved to another project: the
+port has no transaction across partitions), a write past the limits (a split that replaces many subtasks, large
+bodies), and a move's `must_exist` delete. Two calls of `write` are never one batch: an operation of several calls,
+or of several ports (the stage change: events, run, card; the family change: staging and commit, then each subtask
+settled), can stop between them. So the caller still orders the writes so that each prefix is a state that readers
+accept, and a repeat of the same writes after a stop completes them.
+
+A refusal raises the port's exception (`VersionConflict`, `UniqueViolation`, `PartitionMismatch`) with `index`, the
+position of the refused write in `writes`.
+
+**`WorkStore.batch(partition, writes, events=())`** is the batch itself, for writes that must be all or none, and the
+change events that go with them (`Event`, in the document outbox in the same transaction). A write of another
+partition, more than 100 entries (writes and events), more than 2 MB, or a `must_exist` delete without `if_version` is
+a `ValueError` before any I/O. It repeats as `write` does. When every write holds its result already, it returns the
+versions and does not send the events again (the port takes no batch without a write). So a caller gives events that
+its writes make sure of: data that only this change writes (its op id in it), so that writes that hold their result
+mean that this change's batch, events included, committed. When another writer can write the same data with other
+events or none, this call's events can be lost. A consumer accepts a repeat of an event (delivery is at least once).
+Do not use a gap in an event's `seq` to find a lost event: one partition's `publish` and `enqueue` events share one
+`seq`.
+
+**The stage-change protocol** (until the stage change is one batch): a change gets an op id (`store/ops.py`) and
+keeps its chosen target. It writes the event, then the run (create-only, ids from the task, the card version and the
+op), then the card with CAS and `<op>@<version>` added to `stage_ops` (the last 16), then marks the event and the run
+real. Readers take an event or a run as real only when it is marked real or its entry is in the card's `stage_ops`; a
+sweep removes the others after a lease.
+
+**Seeding** writes fixed ids, then a marker last, and checks the marker only. The workflows catalog refuses a seed whose ids hold other
+workflows before it moves any project.
+
+**A write that is undone.** When the second write of an operation can't be repeated to the end (a workflow added as
+the default, whose workspace document fails after its CAS retries), the first write is deleted, so that a repeat of
+the operation starts afresh.
+
+## Tests
+
+```bash
+make test-work-core
+DOCUMENT_TEST_POSTGRES_DSN='postgresql://localhost/test' make test-work-core
+```
+
+- Async tests run on asyncio through anyio's pytest plugin: each test module sets `pytestmark = pytest.mark.anyio`.
+- Each contract runs against the in-memory adapter and against the document adapter. A test that asks for
+  `work_store` (or `document_root`) runs once on SQLite (a temporary file) and once on PostgreSQL
+  (`DOCUMENT_TEST_POSTGRES_DSN`: a throwaway schema, removed after; skipped when the variable is not set; failed when
+  it is set but the database does not answer).
+- To bind a contract: subclass it, and give its fixture from an in-memory adapter in one test class and from
+  `work_store` in another.
+- Domain tests use the in-memory adapters.
+- PR CI runs `make test-work-core` on Python 3.11 and 3.12 with a PostgreSQL 17 service.
+
+## In-memory only
+
+These ports have an in-memory adapter and no ABI binding yet:
+
+| Port | Bound by |
+|---|---|
+| `workflows.RecipeCheck` | The offered models of the workspace (the offer readers) |
+| `workflows.ProjectWorkflows` | `CatalogProjectWorkflows` joins it to the projects catalog; the composition comes with the API |
+| `workflows.TaskPlaces` | `BoardTaskPlaces` joins it to the board; its `still()` holds one process only |
+| `board.WorkflowSource` cache | `CatalogWorkflowSource` keeps the workflows it read until its own process's catalog changes them: another process's change is not seen until then, the same limit as `still()`. The API's composition shares or clears it across processes |
+| `workflows.SchedulePlaces` | `SchedulesSchedulePlaces` joins it to the schedules; its `still()` holds one process only; the composition comes with the API |
+| `schedules.ScheduleJobs` | ABI's jobs, which fire each active schedule at its due times (at least once) |
+| `schedules.OwnerAccess` | The work service's access port, bound to IAM (`InMemoryOwnerAccess(allow_all=True)` until then) |
+| `schedules.TaskMaker` | Already joined (`BoardTaskMaker`); composed with the API |
+| `workflows.SeedSource` | Workspace settings, with the API |
+| `projects.BranchLister`, `projects.ForgeDetector` | `source_control` adapters |
+| `projects.WorkflowDefaults` | `CatalogWorkflowDefaults` joins it to the workflows catalog; the composition comes with the API |
+| `runs.Landing`, `runs.BaseUpdates`, `runs.RetargetGit` | `source_control` git adapters (`InMemoryLanding`, `InMemoryBaseUpdates`, `InMemoryRetargetGit` for tests); `Lander` and `Retargeter` bind `runs.Lands` and `runs.Retargeting` over them |
+| `runs.Forges` | `source_control` GitHub and GitLab adapters (`InMemoryForges` for tests) |
+| `runs.ForgeTokens`, `runs.ProjectSecrets` | The secret service: a project's forge token and the values of its secrets |
+| `runs.TaskIssues` | The issue sources |
+| `runs.LandingWait` | The landing service's own wait (`InMemoryLandingWait` for tests) |
+| `runs.Runs` | The `agent_session` service's client (`InMemoryRuns` for tests) |
+| `runs.RunEvents` (primary: `RunService.session_changed`) | The `agent_session` bus topic, with the API |
+| `runs.OfferedModels` | The offered models of the workspace (the offer readers) |
+| `runs.SecretSource` | The secret service: the names of a project's secrets |
+| `runs.TaskSource`, `runs.ProjectSource`, `runs.WorkflowSource` | Already joined (`BoardTasks`, `CatalogProjects`, `CatalogRunWorkflows`); composed with the API |
+| `board.ColumnSessions`, `board.TargetRules` | Already joined to the runs (`RunsColumnSessions`, `RunsTargetRules`); composed with the API |
+| `board.ArchiveRules`, `board.LandingStatus`, `board.Landings`, `board.Retargets` | Already joined to landing (`LandingArchiveRules`, `RunsLandingStatus`, `RunsLandings`, `RunsRetargets`); composed with the API |
+| `board.ProjectSecrets`, `board.TaskSecrets` | The secret service and the grants of secrets to sandboxes |
+| `board.TaskProposals` | The coordinators |
+| `board.AgentTaskServer`, `board.AgentTaskClient` | The agent sessions' tools, with the API |
+| `coordinators.CoordinatorPlaces` | `CatalogCoordinatorPlaces` joins it to the projects catalog; the composition comes with the API |
+| `coordinators.CoordinatorModels`, `master.MasterModels` | The offered models of the workspace (the offer readers) |
+| `coordinators.CoordinatorLauncher` | Already joined to the runs (`RunsCoordinatorLauncher`); composed with the API |
+| `coordinators.TaskAgents`, `RequestTasks`, `ProposalTasks`, `QuietTasks`, `TaskProgress`, `CoordinatorBoard` | Already joined to the board (`BoardTaskAgents`, `BoardRequestTasks`, `BoardProposalTasks`, `BoardQuietTasks`, `BoardTaskProgress`, `RouteCoordinatorBoard`); composed with the API |
+| `coordinators.CoordinatorMasters` | Already joined to the Masters (`AgentCoordinatorMasters`); composed with the API |
+| `coordinators.OpenItems` | `LogOpenItems` on the conversation log and the proposals; composed with the API |
+| `coordinators.CoordinatorSecrets` | The secret service: names, levels and descriptions, never a value |
+| `coordinators.CoordinatorSecretRights` | The work service's access port, bound to IAM (`AllowEverySecretRight` until then) |
+| `waits.WaitFacts` | Already joined (`BoardWaitFacts`) to the board, the runs and the live agent sessions; composed with the API |
+| `waits.ProjectPlaces` | The projects catalog with the workspace names, with the API |
+| `master.ApiDispatcher` | The work API's in-process dispatcher, when its routes land: a Master's write is a `work` API call |
+| `master.MasterGit` | The `agent_session` service's sandboxes |
+| `master.MasterCoordinators`, `master.MasterEvents` | Already joined to the coordinators (`ConversationsMasterCoordinators`, `CoordinatorMasterEvents`); composed with the API |
+| `master.AgentLauncher`, `master.MasterProjects`, `master.MasterBoard` | Already joined (`RunsAgentLauncher`, `RunsMasterProjects`, `RouteMasterBoard`); composed with the API |
+| `board.ProjectLabels`, `board.ProjectDirectory`, `board.WorkflowSource` | Already joined (`CatalogProjectLabels`, `CatalogProjectDirectory`, `CatalogWorkflowSource`); composed with the API |

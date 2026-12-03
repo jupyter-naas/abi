@@ -61,6 +61,7 @@ if TYPE_CHECKING:
         IdentityService,
         KeyValueService,
         ModelRegistryService,
+        NotificationService,
         ObjectStorageService,
         SecretService,
         SourceControlService,
@@ -121,6 +122,7 @@ class ServicesProxy(_ServicesAccess):
     triple_store: TripleStoreService
     vector_store: VectorStoreService
     model_registry: ModelRegistryService
+    notification: NotificationService
     bus: BusClient
 
     def __getattr__(self, name: str):

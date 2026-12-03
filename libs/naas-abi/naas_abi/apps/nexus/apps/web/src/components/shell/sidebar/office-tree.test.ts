@@ -7,6 +7,7 @@
 import { describe, expect, it } from 'vitest';
 import { OFFICE_KINDS, officeItemHref } from '@/components/office/office-kinds';
 import {
+  filterOfficeItems,
   buildOfficeTree,
   initialExpandedItems,
   isOfficeGalleryPath,
@@ -238,5 +239,19 @@ describe('initialExpandedItems', () => {
 
   it('leaves the tree folded when no item is open', () => {
     expect(initialExpandedItems(null)).toEqual([]);
+  });
+});
+
+describe('filterOfficeItems', () => {
+  const item = (slug: string, label: string) =>
+    ({ slug, label, href: `/x/${slug}`, active: false, files: [], filesLoaded: false }) as unknown as Parameters<typeof filterOfficeItems>[0][number];
+  const items = [item('q3-review', 'Q3 Review'), item('board-deck', 'Board deck'), item('hiring', 'Hiring plan')];
+  it('keeps the items whose title or slug holds the search, case ignored', () => {
+    expect(filterOfficeItems(items, 'review').map((i) => i.slug)).toEqual(['q3-review']);
+    expect(filterOfficeItems(items, 'BOARD').map((i) => i.slug)).toEqual(['board-deck']);
+    expect(filterOfficeItems(items, 'q3-').map((i) => i.slug)).toEqual(['q3-review']);
+  });
+  it('keeps them all for a blank search', () => {
+    expect(filterOfficeItems(items, '  ')).toBe(items);
   });
 });

@@ -62,6 +62,7 @@ from naas_abi_core.services.dataset.DatasetPort import (
     DatasetSnapshotInfo,
     DatasetSnapshotNotFoundError,
     DatasetSpec,
+    DatasetStats,
     IDatasetPort,
     PartitionSpec,
     PartitionTransform,
@@ -157,6 +158,17 @@ def _pb_to_dataset_snapshot_info(
 ) -> DatasetSnapshotInfo:
     return DatasetSnapshotInfo(
         snapshot_id=pb.snapshot_id, created_at=pb.created_at.ToDatetime(tzinfo=UTC)
+    )
+
+
+def _pb_to_dataset_stats(pb: dataset_pb2.DatasetStats) -> DatasetStats:
+    return DatasetStats(
+        name=pb.name,
+        namespace=pb.namespace,
+        updated_at=(
+            pb.updated_at.ToDatetime(tzinfo=UTC) if pb.HasField("updated_at") else None
+        ),
+        size_bytes=pb.size_bytes,
     )
 
 
@@ -471,6 +483,33 @@ class DatasetSecondaryAdapterNATSClient(NatsRPCClient, IDatasetPort):
         if response.HasField("error"):
             _raise_for_error(response.error)
         return response.version if response.HasField("version") else None
+
+    def history(
+        self, name: str, *, namespace: str = "default"
+    ) -> builtins.list[DatasetSnapshotInfo]:
+        request = dataset_pb2.HistoryRequest(
+            context=self._context(), name=name, namespace=namespace
+        )
+        response = self._call(
+            f"{SUBJECT_PREFIX}.history", request, dataset_pb2.HistoryResponse
+        )
+        if response.HasField("error"):
+            _raise_for_error(response.error)
+        return [
+            _pb_to_dataset_snapshot_info(snapshot)
+            for snapshot in response.snapshots.items
+        ]
+
+    def stats(self, *, namespace: str | None = None) -> builtins.list[DatasetStats]:
+        request = dataset_pb2.StatsRequest(context=self._context())
+        if namespace is not None:
+            request.namespace = namespace
+        response = self._call(
+            f"{SUBJECT_PREFIX}.stats", request, dataset_pb2.StatsResponse
+        )
+        if response.HasField("error"):
+            _raise_for_error(response.error)
+        return [_pb_to_dataset_stats(item) for item in response.stats.items]
 
     def drop(self, name: str, *, namespace: str = "default") -> None:
         request = dataset_pb2.DropRequest(

@@ -59,6 +59,9 @@ export type OfferState = {
   maps?: MapsSummary;
   /** The ontology files it offers; null where the deployment has no ontology. */
   ontologies?: OfferOntologies | null;
+  /** What the policies above allow of the modules (the organization's offer for "<W> access"):
+   *  a workspace's settings show and offer that alone. Null (or absent): nothing bounds it. */
+  ceiling?: Record<OfferKind, OfferItem[]> | null;
 };
 
 /** The model naming every model (the people's model sets decide which). */

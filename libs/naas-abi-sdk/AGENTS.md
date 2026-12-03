@@ -71,8 +71,29 @@ for the host. `SIGTERM` and `SIGINT` drain the
 process: new agent submits, job fetches, model chats and app requests stop,
 accepted runs, jobs and app requests finish, then the process unregisters. A
 streamed app response may finish too, unless it is server-sent events or idle
-for a second: those end with an error, and their readers reconnect elsewhere. A live run keeps its claim until it
+for a second: those end with an error, and their readers reconnect elsewhere. An open app
+WebSocket closes with 1012, and the browser opens it again elsewhere. A live run keeps its claim until it
 finishes. Discovery's side of rollouts: core's `services/discovery/AGENTS.md`, "Generations".
+
+App WebSockets (`app_host.py`, `_Socket`; `app_frames.py`): the app host subscribes to
+`abi.mod.<project>.<sa>.<instance>.app.<name>.ws` (`socket_subject`) for each app with an
+ASGI application, authorizes the caller through discovery (`AuthorizeApp`) as for HTTP, and
+calls the app with a `websocket` scope (the same `abi` block, `root_path`, `state` and headers,
+plus `subprotocols`). It answers `WebSocketOpen` once the app accepts or refuses (it closed
+before it accepted). Then the frames move as pulled batches both ways (`FrameSource`,
+`FrameReader`), with the rules of `app_streams.py`: sequence numbers, the same batch again for a
+lost reply, a keepalive, "peer gone" (no pull for `IDLE_SECONDS`, or pulls unanswered), cancel,
+and stream inboxes only the two parties know. Flow control: the holder's queue is bounded, a
+sender waits while it is full; a reader with a full queue sends `hold` pulls, which keep it
+alive. After its own connection reconnects, a reader sends its pull again at once, and the holder
+answers it in place of the waiting one: a socket outlives an IAM kick. Limits: `max_sockets`
+(256, one more is `MODULE_UNAVAILABLE`, which Nexus retries elsewhere), `max_message_bytes`
+(1 MiB, 1009 past it). A close or an abort releases a sender that waits for room (it gets `PeerGone`); a close goes after the frames already queued. A `send` cut off after a part of its message (cancelled) closes the direction with 1011: the reader drops the part. A pull whose batch is taken is no longer waiting: the next pull is served while its answer is still sent. A reader with a full queue takes the frames, and the close, at a hold once the holder's direction ended, and then holds again at once until the close comes. Every answer of the pull being served (a lost reply, a hold, an error) lets the next pull in. Nexus's source of the browser's frames starts its idle clock at the accept (`start(watch=False)`, `watch()`). A drain closes sockets with 1012, a close with 1001; a socket whose app
+returned frees its slot while Nexus takes its close. `send` on a closed socket raises
+`SocketClosed`, an `OSError`, as servers do. No discovery flag: a module whose SDK has no
+WebSocket support has no `.ws` subscriber, and Nexus refuses the handshake. Nexus's side:
+`libs/naas-abi/.../services/apps/AGENTS.md`. Tests: `tests/test_app_frames.py`,
+`tests/test_app_sockets.py` (`nats-server`).
 
 `ABI_HEALTH_PORT` (or `run_module(..., health_port=)`) opens a standard-library
 HTTP probe on `ABI_HEALTH_HOST` (default `0.0.0.0`). Unset means no port.
@@ -277,6 +298,15 @@ seal is checked by asking the engine, `broker_control.py`).
   token of the audience `abi:nats` (ten minutes at most, exchanged again at half its
   life; an expired token is kept while the engine cannot be reached). Every call
   carries it in `Nats-Auth-Token`.
+- **Over a WebSocket (enrolled machines).** A machine outside the host logs in with the
+  key of its `machine/<name>` account at `ABI_NATS_URL=wss://<api host>/nats`: the
+  deployment's TLS edge sends `/nats` to the broker's WebSocket listener, which admits
+  machine keys only. `ws://` and `wss://` need the extra `naas-abi-sdk[websocket]`
+  (nats-py's aiohttp transport); `Transport` checks it when it is made
+  (`check_websocket_support`) and names the extra. `tls=<ssl.SSLContext>` in the
+  connection options verifies the server with a private CA; else the system's CAs
+  (`SSL_CERT_FILE`). After a refused login a caller closes its nats-py client
+  (`Transport.connect` does), or aiohttp warns "Unclosed client session".
 - **Host tokens.** A call to a module host (subjects `abi.agent.<project>.<sa>...`
   and `abi.mod.<project>.<sa>...`, `transport.host_recipient`) never carries the
   module's `abi:nats` token: the host reads every token it serves and `api`'s would

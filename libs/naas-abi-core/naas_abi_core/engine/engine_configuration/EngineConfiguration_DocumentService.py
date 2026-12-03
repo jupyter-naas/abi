@@ -106,7 +106,15 @@ class DocumentAdapterConfiguration(GenericLoader):
             )
         adapter = super().load()
         if not isinstance(adapter, IDocumentAdapter):
-            raise TypeError("Custom document adapter must implement IDocumentAdapter")
+            from naas_abi_core.services.document.DocumentPort import (
+                missing_adapter_methods,
+            )
+
+            missing = ", ".join(missing_adapter_methods(adapter)) or "unknown"
+            raise TypeError(
+                "Custom document adapter must implement IDocumentAdapter; "
+                f"missing: {missing}"
+            )
         return adapter
 
     def local_storage(self) -> str | None:
@@ -123,6 +131,9 @@ class DocumentServiceConfiguration(BaseModel):
     document_adapter: DocumentAdapterConfiguration = Field(
         default_factory=lambda: DocumentAdapterConfiguration(adapter="sqlite")
     )
+    # Seconds between two reads of the outbox by the relay, for batches that
+    # other processes commit (a local batch wakes it at once).
+    outbox_poll_interval: float = Field(default=1.0, gt=0, le=60, allow_inf_nan=False)
 
     def load(self) -> DocumentService:
         # Module proxies bind the module's full dotted name at the composition root.

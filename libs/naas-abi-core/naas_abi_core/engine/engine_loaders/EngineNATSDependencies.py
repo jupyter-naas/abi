@@ -60,6 +60,9 @@ from naas_abi_core.services.keyvalue.adapters.secondary.KeyValueSecondaryAdapter
     KeyValueSecondaryAdapterNATSClient,
 )
 from naas_abi_core.services.keyvalue.KeyValueService import KeyValueService
+from naas_abi_core.services.notification.adapters.secondary.NotificationSecondaryAdapterNATSClient import (
+    NotificationSecondaryAdapterNATSClient,
+)
 from naas_abi_core.services.object_storage.adapters.secondary.ObjectStorageSecondaryAdapterNATSClient import (
     ObjectStorageSecondaryAdapterNATSClient,
 )
@@ -136,6 +139,16 @@ class EngineNATSDependencies:
             **kwargs,
         )
         self.clients.append(client)
+        return client
+
+    def _notification_client(self) -> NotificationSecondaryAdapterNATSClient:
+        """A notification facade; its transport is closed with the others."""
+        client = NotificationSecondaryAdapterNATSClient(
+            self.config.nats_url,
+            self.credentials,
+            timeout_seconds=self.config.client_timeout_seconds,
+        )
+        self.clients.append(client.transport)
         return client
 
     def _adapter(self, owner, cls):
@@ -257,6 +270,10 @@ class EngineNATSDependencies:
                     for index, (tier, adapter) in enumerate(owners.cache.adapters)
                 ]
             )
+        if owners.notification_available():
+            # A facade: modules notify as their own identity (a manifest
+            # grants notification:Notify), never as the engine.
+            values["notification"] = self._notification_client()
         if owners.model_registry_available():
             from naas_abi_core.services.model_registry.adapters.secondary.model_registry_client import (
                 ModelRegistryNATSClient,
@@ -361,6 +378,7 @@ class EngineNATSDependencies:
                 self._client(TripleStoreSecondaryAdapterNATSClient)
             ),
             "model_registry": models,
+            "notification": self._notification_client(),
         }
         if agent_session:
             values["agent_session"] = self._client(

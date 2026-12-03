@@ -169,3 +169,10 @@ export function buildOfficeTree(
 export function initialExpandedItems(openSlug: string | null | undefined): string[] {
   return openSlug ? [openSlug] : [];
 }
+
+/** The items whose title (or slug) holds `query`, case ignored; all of them when it is blank. */
+export function filterOfficeItems(items: OfficeTreeItemNode[], query: string): OfficeTreeItemNode[] {
+  const needle = query.trim().toLowerCase();
+  if (!needle) return items;
+  return items.filter((item) => item.label.toLowerCase().includes(needle) || item.slug.toLowerCase().includes(needle));
+}

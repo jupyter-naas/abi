@@ -99,6 +99,9 @@ from naas_abi_core.services.keyvalue.adapters.primary.keyvalue__primary_adapter_
 from naas_abi_core.services.keyvalue.adapters.secondary.KeyValueSecondaryAdapterNATSClient import (
     KeyValueSecondaryAdapterNATSClient,
 )
+from naas_abi_core.services.notification.adapters.secondary.NotificationSecondaryAdapterNATSClient import (
+    NotificationSecondaryAdapterNATSClient,
+)
 from naas_abi_core.services.object_storage.adapters.primary.object_storage__primary_adapter__NATS import (
     ObjectStoragePrimaryAdapterNATS,
 )
@@ -386,6 +389,19 @@ class EngineNATSLoader:
             nats_runtime.run_coro(primary_agent_session.start(nc))
             started.append(primary_agent_session)
             logger.debug("EngineNATSLoader: exposed agent_session over NATS")
+        if services.notification_available() and not isinstance(
+            services.notification, NotificationSecondaryAdapterNATSClient
+        ):
+            from naas_abi_core.services.notification.adapters.primary.notification__primary_adapter__NATS import (
+                NotificationPrimaryAdapterNATS,
+            )
+
+            primary_notification = NotificationPrimaryAdapterNATS(
+                services.notification, verifier
+            )
+            nats_runtime.run_coro(primary_notification.start(nc))
+            started.append(primary_notification)
+            logger.debug("EngineNATSLoader: exposed notification over NATS")
 
         if services.coding_environment_available() and not isinstance(
             services.coding_environment.adapter,

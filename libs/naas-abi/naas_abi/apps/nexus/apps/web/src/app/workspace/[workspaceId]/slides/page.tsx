@@ -1,10 +1,19 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { useParams, useRouter } from 'next/navigation';
-import { Loader2 } from 'lucide-react';
+import { useParams, useRouter, useSearchParams } from 'next/navigation';
+import { Loader2, Plus } from 'lucide-react';
+import { Button } from '@/components/ui/button';
+import { PageHeader } from '@/components/ui/page-header';
 import { Header } from '@/components/shell/header';
-import { OfficeIndexGallery, OfficeTemplateStrip } from '@/components/office/office-index-gallery';
+import { OfficeNewDialog } from '@/components/office/office-index-gallery';
+import { OfficeProjectsDatabase } from '@/components/office/office-projects-database';
+import {
+  OfficePreview,
+  officeOpenValue,
+  parseOfficeOpen,
+  type OfficeOpenTarget,
+} from '@/components/office/office-preview';
 import { invalidateOfficeCover } from '@/components/office/office-cover-thumb';
 import { SLIDES_KIND } from '@/components/office/office-kinds';
 import { SLIDES_COVER_FIT } from '@/components/slides/slides-preview-fit';
@@ -35,13 +44,34 @@ export default function SlidesIndexPage() {
   const [projects, setProjects] = useState<SlidesProject[]>([]);
   const [templates, setTemplates] = useState<SlidesSeedTemplate[]>([]);
   const [loading, setLoading] = useState(true);
+  // "+ New …": where to start from, in a dialog.
+  const [chooserOpen, setChooserOpen] = useState(false);
   const creating = useOfficeCreateStore((s) => s.kind === 'deck');
   const [error, setError] = useState<string | null>(null);
-  const [showArchived, setShowArchived] = useState(false);
   const setSelectedSlug = useSlidesStore((s) => s.setSelectedSlug);
   const setSelectedTitle = useSlidesStore((s) => s.setSelectedTitle);
+  // `?open=`: the preview of an item or a template, in the page (as Apps).
+  const searchParams = useSearchParams();
+  const open = parseOfficeOpen(searchParams?.get('open'));
+  const setOpen = useCallback(
+    (target: OfficeOpenTarget | null) =>
+      router.replace(target ? `${base}?open=${encodeURIComponent(officeOpenValue(target))}` : base),
+    [router, base],
+  );
+  const openInEditor = useCallback(
+    (slug: string, title: string) => {
+      setSelectedSlug(slug);
+      setSelectedTitle(title);
+      openSlidesAgentPane({ slug, title });
+      router.push(`${base}/${slug}`);
+    },
+    [router, base, setSelectedSlug, setSelectedTitle],
+  );
   const { active, archived } = partitionSlidesProjects(projects);
-  const visibleProjects = showArchived ? archived : active;
+  // The title's badge: what the database below holds.
+  const badge = `${active.length} ${active.length === 1 ? 'deck' : 'decks'}${
+    archived.length > 0 ? ` · ${archived.length} archived` : ''
+  }`;
   const loadGen = useRef(0);
 
   const onCreateFromTemplate = useCallback(
@@ -113,10 +143,6 @@ export default function SlidesIndexPage() {
   }, [workspaceId]);
 
   useEffect(() => {
-    if (archived.length === 0 && showArchived) setShowArchived(false);
-  }, [archived.length, showArchived]);
-
-  useEffect(() => {
     const onUpdated = (event: Event) => {
       const slug = (event as CustomEvent<{ slug?: string }>).detail?.slug;
       invalidateOfficeCover('slides', workspaceId, slug);
@@ -165,7 +191,7 @@ export default function SlidesIndexPage() {
         title="Slides"
         nav={
           <SlidesMenuBar
-            onNewPresentation={() => onCreateFromTemplate()}
+            onNewPresentation={() => setChooserOpen(true)}
             newDisabled={creating}
           />
         }
@@ -180,71 +206,70 @@ export default function SlidesIndexPage() {
       {creating ? (
         <OfficeCreateLoader kind="deck" phase="creating" />
       ) : (
-        <div className="flex-1 overflow-auto">
-        {loading ? (
-          <div className="flex items-center justify-center py-20 text-sm text-muted-foreground">
-            <Loader2 size={16} className="mr-2 animate-spin" />
-            Loading decks…
-          </div>
-        ) : (
-          <>
-            <OfficeTemplateStrip
+        // As Datasets: title, subtitle and badge, then the templates and the database.
+        <div className="flex-1 space-y-4 overflow-auto px-6 pb-8 pt-4">
+          {open && !loading ? (
+            <OfficePreview
               kind={SLIDES_KIND}
+              fit={SLIDES_COVER_FIT}
+              workspaceId={workspaceId}
+              target={open}
+              projects={projects}
               templates={templates}
+              backLabel="Slides"
               creating={creating}
-              onSelect={(templateId) => onCreateFromTemplate(templateId)}
+              onBack={() => setOpen(null)}
+              onOpenItem={openInEditor}
+              onUseTemplate={(templateId) => void onCreateFromTemplate(templateId)}
             />
-            <div className="p-6">
-              <div className="mb-4 flex items-center justify-between gap-4">
-                <h2 className="text-sm font-medium text-foreground">
-                  {showArchived ? 'Archived' : 'Your decks'}
-                </h2>
-                {archived.length > 0 ? (
-                  <div className="flex items-center gap-4">
-                    <button
-                      type="button"
-                      className={`chat-section-label${!showArchived ? '' : ' is-link'}`}
-                      onClick={() => setShowArchived(false)}
-                    >
-                      Slides
-                    </button>
-                    <button
-                      type="button"
-                      data-testid="slides-archived-filter"
-                      className={`chat-section-label${showArchived ? '' : ' is-link'}`}
-                      onClick={() => setShowArchived(true)}
-                    >
-                      Archived
-                    </button>
-                  </div>
-                ) : null}
-              </div>
-              {visibleProjects.length === 0 ? (
-                <p className="py-12 text-center text-sm text-muted-foreground">
-                  {showArchived ? 'No archived presentations.' : 'No presentations yet.'}
-                </p>
+          ) : (
+            <>
+              <PageHeader
+                title="Slides"
+                description="The presentations of this workspace"
+                badge={loading ? undefined : badge}
+                actions={
+                  <Button size="sm" disabled={creating} onClick={() => setChooserOpen(true)}>
+                    <Plus size={14} aria-hidden="true" />
+                    New deck
+                  </Button>
+                }
+              />
+              {loading ? (
+                <div className="flex items-center justify-center py-20 text-sm text-muted-foreground">
+                  <Loader2 size={16} className="mr-2 animate-spin" />
+                  Loading decks…
+                </div>
               ) : (
-                <OfficeIndexGallery
+                <OfficeProjectsDatabase
                   kind={SLIDES_KIND}
                   fit={SLIDES_COVER_FIT}
-                  projects={visibleProjects}
                   workspaceId={workspaceId}
+                  projects={projects}
                   templates={templates}
-                  onOpen={(project) => {
-                    setSelectedSlug(project.slug);
-                    setSelectedTitle(project.title);
-                    openSlidesAgentPane({ slug: project.slug, title: project.title });
-                    router.push(`${base}/${project.slug}`);
-                  }}
+                  onOpen={(project) => setOpen({ type: 'item', slug: project.slug })}
+                  onPreviewTemplate={(id) => setOpen({ type: 'template', id })}
                   onRename={(project, title) => void renameProject(project, title)}
                   onArchive={(project) => void archiveProject(project)}
+                  onCreate={(templateId) => void onCreateFromTemplate(templateId)}
+                  creating={creating}
                 />
               )}
-            </div>
-          </>
-        )}
+            </>
+          )}
         </div>
       )}
+      <OfficeNewDialog
+        kind={SLIDES_KIND}
+        open={chooserOpen}
+        templates={templates}
+        creating={creating}
+        onClose={() => setChooserOpen(false)}
+        onSelect={(templateId) => {
+          setChooserOpen(false);
+          void onCreateFromTemplate(templateId);
+        }}
+      />
       <SlidesStatusBar />
     </div>
   );

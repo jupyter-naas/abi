@@ -3,7 +3,7 @@ package abi.app.v1;
 import "naas_abi_proto/common/v1/common.proto";
 
 // An HTTP request Nexus forwards to a remote module's app, on
-// abi.mod.<project>.<instance_id>.app.<name>.http
+// abi.mod.<project>.<sa>.<instance_id>.app.<name>.http
 // A small body travels inline. A larger one follows: the module pulls it from
 // body_inbox with BodyPull, one chunk at a time, so it is never read faster than
 // the app consumes it.
@@ -63,4 +63,102 @@ message BodyChunk {
   uint64 sequence = 2;
   bytes data = 3;
   bool last = 4;
+}
+
+// -- WebSockets ----------------------------------------------------------------
+//
+// A WebSocket a page opens to a remote module's app. Nexus sends WebSocketOpen on
+// abi.mod.<project>.<sa>.<instance_id>.app.<name>.ws and the module answers
+// WebSocketAccepted (request and reply). A module whose SDK has no WebSocket
+// support has no subscriber on that subject: Nexus refuses the handshake.
+//
+// After the accept, the frames move as pulled batches in the two directions,
+// with the rules of the bodies above: each side holds the frames it sends on a
+// stream inbox of its own, and the other side pulls them (FramePull), one batch
+// at a time (FrameBatch). Nexus holds the browser's frames at
+// WebSocketOpen.frames_inbox; the module holds the app's frames at
+// WebSocketAccepted.frames_inbox. Only the two parties know these inboxes.
+//
+// * A pull asks for batch `sequence` (0, 1, 2, ...). The holder answers with
+//   all the frames in its queue, up to a byte limit that fits one message.
+//   When the queue is empty, it answers an empty batch after a keepalive time:
+//   the reader asks again. A pull of the last answered sequence gets the same
+//   batch again (a lost reply).
+// * The holder's queue is bounded. A sender waits while it is full: a slow
+//   reader slows the sender down, end to end.
+// * A reader that cannot take frames now (its own queue is full) sends `hold`
+//   pulls: the holder answers an empty batch at once. It tells the holder that
+//   the reader is still there.
+// * The holder ends the socket when no pull comes for its idle time (the reader
+//   is gone). `cancel`: the reader left; the holder answers nothing more.
+// * A close frame is the last frame of its direction. An error batch ends the
+//   socket too (an abnormal close).
+//
+// The app host replaces the identity fields of WebSocketOpen (`user_id`,
+// `principal_*`) from the caller's verified credentials, as for HttpRequest.
+message WebSocketOpen {
+  abi.common.v1.CallContext context = 1;
+  string app = 2;
+  // Below the app's root, starting with "/".
+  string path = 3;
+  // Without the leading "?".
+  string query = 4;
+  repeated Header headers = 5;
+  // Where Nexus mounts the app, as for HttpRequest.root_path.
+  string root_path = 6;
+  // Request data, never identity: replaced by the app host (HttpRequest.user_id).
+  string user_id = 7;
+  string principal_id = 8;
+  string principal_kind = 9;
+  string principal_name = 10;
+  // The Nexus workspace the user opened the app from; empty without a user_id.
+  string workspace_id = 11;
+  // The subprotocols the browser asks for (Sec-WebSocket-Protocol), in its order.
+  repeated string subprotocols = 12;
+  // Where the module pulls the browser's frames: a stream inbox of Nexus.
+  string frames_inbox = 13;
+}
+// The module's answer to WebSocketOpen: an error (the app did not run, or
+// failed), an accept, or a refusal (the app closed the socket before it
+// accepted it).
+message WebSocketAccepted {
+  abi.common.v1.CallError error = 1;
+  bool accepted = 2;
+  // Accept: the subprotocol the app chose (one the browser asked for), or "".
+  string subprotocol = 3;
+  // Accept: the headers of the handshake's response.
+  repeated Header headers = 4;
+  // Accept: where Nexus pulls the app's frames, a stream inbox of the module.
+  string frames_inbox = 5;
+  // Refusal (not accepted, no error): the code and the reason the app closed with.
+  uint32 close_code = 6;
+  string close_reason = 7;
+}
+// One WebSocket message, a part of one, or the close of one direction.
+message WebSocketFrame {
+  // A text message holds UTF-8 text; else it is binary.
+  bool text = 1;
+  bytes data = 2;
+  // More parts of this message follow: a message larger than one NATS message
+  // goes in parts, each with `more` but the last.
+  bool more = 3;
+  // This direction closes: no data. Codes as RFC 6455 (1000 normal, 1001 going
+  // away, 1008 policy, 1009 too large, 1011 error, 1012 restart).
+  bool close = 4;
+  uint32 close_code = 5;
+  string close_reason = 6;
+}
+// Asks the holder of a direction's frames for batch `sequence`. `cancel`: the
+// reader left. `hold`: the reader is still there but takes no frames now; the
+// holder answers an empty batch of `sequence` at once.
+message FramePull {
+  uint64 sequence = 1;
+  bool cancel = 2;
+  bool hold = 3;
+}
+// `frames` may be empty: nothing new yet (keepalive) or an answer to a hold.
+message FrameBatch {
+  abi.common.v1.CallError error = 1;
+  uint64 sequence = 2;
+  repeated WebSocketFrame frames = 3;
 }

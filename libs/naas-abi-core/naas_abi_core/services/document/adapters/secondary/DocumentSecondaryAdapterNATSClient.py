@@ -7,17 +7,22 @@ from naas_abi_core.services.document.adapters.document_nats_codec import (
     ERRORS,
     decode_document,
     decode_spec,
+    encode_event,
+    encode_operation,
     encode_spec,
     encode_where,
 )
 from naas_abi_core.services.document.DocumentPort import (
+    BatchOperation,
     CollectionSpec,
     Document,
     DocumentStorageError,
+    Event,
     OrderBy,
     Page,
     Predicate,
     Value,
+    validate_batch,
     validate_version,
 )
 from naas_abi_core.services.iam.enforcement import raise_authorization_error
@@ -39,7 +44,18 @@ class DocumentSecondaryAdapterNATSClient(NatsRPCClient):
         )
         if response.HasField("error"):
             raise_authorization_error(response.error.code, response.error.message)
-            raise ERRORS.get(response.error.code, RuntimeError)(response.error.message)
+            error = ERRORS.get(response.error.code, RuntimeError)(
+                response.error.message
+            )
+            if "failed_index" in response.DESCRIPTOR.fields_by_name and (
+                response.HasField("failed_index")
+            ):
+                error.index = response.failed_index  # type: ignore[attr-defined]
+                prefix = f"Batch operation {response.failed_index}: "
+                if not response.error.message.startswith(prefix):
+                    # Codes whose message is the code alone (VERSION_CONFLICT...).
+                    error.args = (prefix + response.error.message,)
+            raise error
         return response
 
     def ensure_collection(self, namespace: str, spec: CollectionSpec) -> None:
@@ -165,3 +181,27 @@ class DocumentSecondaryAdapterNATSClient(NatsRPCClient):
             ),
             pb.CountResponse,
         ).count
+
+    def batch(
+        self,
+        namespace: str,
+        partition: str,
+        operations: Sequence[BatchOperation],
+        events: Sequence[Event],
+    ) -> list[Document | None]:
+        # The limits hold before any I/O; the server checks them again.
+        operations, events = validate_batch(partition, operations, events)
+        response = self._request(
+            "batch",
+            pb.BatchRequest(
+                namespace=namespace,
+                partition=partition,
+                operations=[encode_operation(o) for o in operations],
+                events=[encode_event(e) for e in events],
+            ),
+            pb.BatchResponse,
+        )
+        return [
+            decode_document(r.document) if r.HasField("document") else None
+            for r in response.results
+        ]

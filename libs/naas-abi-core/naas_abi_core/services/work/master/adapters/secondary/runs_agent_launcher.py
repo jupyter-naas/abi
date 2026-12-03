@@ -1,0 +1,139 @@
+"""The Masters started, stopped and prompted through the stage engine's `Runs` port: an agent session of its own kind
+(phase `master`), on no task, in its project's sandbox."""
+
+import time
+from collections.abc import Callable
+
+from naas_abi_core.services.work.master.domain.models import (
+    IDLE_STOP_MINUTES,
+    MAX_OUTCOME,
+    AgentState,
+    Launched,
+    MasterLaunch,
+    SeenAgent,
+    StartRefused,
+)
+from naas_abi_core.services.work.runs.domain.briefs import (
+    StartedFor,
+    instructions_text,
+    master_brief,
+)
+from naas_abi_core.services.work.runs.domain.models import (
+    Phase,
+    SessionBlocked,
+    SessionFailed,
+    SessionStart,
+    SessionState,
+)
+from naas_abi_core.services.work.runs.domain.providers import AgentPreset
+from naas_abi_core.services.work.runs.ports import ProjectSource, Runs
+
+AGENT = "master"
+LABEL = "Master"
+
+
+class RunsAgentLauncher:
+    """The `Runs` port tells a session's state, not since when: this adapter keeps when it first saw each state, and a
+    prompt starts a turn (RUNNING, now). `reported` takes a state the agent session service pushed, with the time it
+    came."""
+
+    def __init__(
+        self,
+        runs: Runs,
+        projects: ProjectSource,
+        clock: Callable[[], float] = time.time,
+    ) -> None:
+        self._runs = runs
+        self._projects = projects
+        self._clock = clock
+        self._seen: dict[str, SeenAgent] = {}
+
+    def reported(self, session_id: str, state: SessionState) -> SeenAgent:
+        """The state the service reports for a session: its time is now when it changed, else when it was first seen."""
+        agent_state = AgentState(state.value)
+        last = self._seen.get(session_id)
+        if last is None or last.state is not agent_state:
+            last = self._seen[session_id] = SeenAgent(agent_state, self._clock())
+        return last
+
+    async def launch(self, launch: MasterLaunch) -> Launched:
+        """A fresh Master gets its brief as its first prompt, a coordinator's with who it is for and why, and the
+        instructions of its project's organisation, workspace and project; a resumed one, nothing: its conversation has
+        them. `Runs.resume` takes no actor: the agent asks for a resume only for the admin the conversation runs for
+        (`MasterSession.by`), and starts afresh for any other."""
+        try:
+            if launch.resume is not None:
+                started = await self._runs.resume(launch.resume, "")
+            else:
+                started = await self._runs.start(await self._start(launch))
+        except SessionFailed as failed:
+            raise StartRefused(f"It couldn't start: {failed}") from None
+        self.reported(
+            started.session_id,
+            SessionState.WAITING if started.waiting else SessionState.RUNNING,
+        )
+        return Launched(started.session_id, started.waiting)
+
+    async def _start(self, launch: MasterLaunch) -> SessionStart:
+        try:
+            project = await self._projects.project(launch.project_id)
+        except LookupError:
+            raise StartRefused(
+                "The Master's project is gone: choose another in Settings."
+            ) from None
+        started_for = None
+        if (coordinator := launch.coordinator) is not None:
+            started_for = StartedFor(
+                coordinator.label,
+                coordinator.sender,
+                coordinator.target,
+                launch.request_id,
+                launch.reason or "",
+                MAX_OUTCOME,
+                IDLE_STOP_MINUTES,
+            )
+        return SessionStart(
+            run_id=launch.run_id,
+            workspace_id=project.workspace_id,
+            project_id=project.id,
+            task_id=None,
+            agent=AGENT,
+            phase=Phase.MASTER,
+            on_behalf_of=launch.by.id if launch.by is not None else None,
+            preset=AgentPreset(launch.provider, launch.model, launch.effort),
+            # A coordinator's Master's session names its coordinator.
+            label=LABEL if coordinator is None else f"{LABEL} for {coordinator.label}",
+            brief=master_brief(
+                project.id,
+                project.name,
+                project.workspace,
+                project.instructions,
+                started_for,
+            ),
+            instructions=instructions_text(project.instructions),
+        )
+
+    async def stop(self, session_id: str) -> None:
+        try:
+            await self._runs.stop(session_id)
+        except SessionFailed as failed:
+            raise StartRefused(f"It couldn't be stopped: {failed}") from None
+        self._seen.pop(session_id, None)
+
+    async def brief(self, session_id: str, text: str) -> bool:
+        try:
+            await self._runs.prompt(session_id, text)
+        except SessionBlocked:
+            self.reported(session_id, SessionState.WAITING)
+            return False
+        except SessionFailed as failed:
+            raise StartRefused(f"It didn't take the prompt: {failed}") from None
+        self._seen[session_id] = SeenAgent(AgentState.RUNNING, self._clock())
+        return True
+
+    async def seen(self, session_id: str) -> SeenAgent | None:
+        state = await self._runs.state(session_id)
+        if state is None:
+            self._seen.pop(session_id, None)
+            return None
+        return self.reported(session_id, state)

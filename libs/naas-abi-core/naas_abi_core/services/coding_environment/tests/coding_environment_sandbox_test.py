@@ -1,0 +1,349 @@
+"""Sandboxes through the service, with IAM: ``Exec``, ``GrantSecret`` with
+``secret:Use``, and the git token of a clone, minted and revoked."""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import Iterator
+from dataclasses import dataclass, replace
+
+import pytest
+from naas_abi_core import logger
+from naas_abi_core.engine.call_context import use_call_context
+from naas_abi_core.services.coding_environment.adapters.secondary.InMemoryAdapter import (
+    InMemoryAdapter,
+)
+from naas_abi_core.services.coding_environment.adapters.secondary.openshell_fake_gateway import (
+    FakeState,
+    fake_gateway,
+)
+from naas_abi_core.services.coding_environment.adapters.secondary.OpenShellAdapter_test import (
+    _adapter,
+)
+from naas_abi_core.services.coding_environment.CodingEnvironmentPorts import (
+    AccessDeniedError,
+    InvalidRequestError,
+    ProvisionFailedError,
+    WorkspaceNotFoundError,
+)
+from naas_abi_core.services.coding_environment.CodingEnvironmentService import (
+    CodingEnvironmentService,
+)
+from naas_abi_core.services.iam.IAMPorts import PermissionDeniedError
+from naas_abi_core.services.iam.names import anywhere
+from naas_abi_core.services.iam.tests.authorization_contract import contract_iam, wire
+from naas_abi_core.services.iam.tests.iam_harness import NEXUS, IAMHarness, statement
+from naas_abi_core.services.secret.Secret import Secret
+from naas_abi_core.services.secret.Secret_authorization_test import MemorySecrets
+from naas_abi_core.services.source_control.adapters.secondary.InMemoryAdapter import (
+    InMemoryAdapter as ForgeInMemory,
+)
+from naas_abi_core.services.source_control.SourceControlService import (
+    SourceControlService,
+)
+
+KEY = "MODEL_API_KEY"
+VALUE = "sk-model-key-that-must-stay-hidden"
+
+
+@dataclass
+class World:
+    ce: CodingEnvironmentService
+    secret: Secret
+    forge: ForgeInMemory
+    h: IAMHarness
+    state: FakeState
+
+
+@pytest.fixture
+def world() -> Iterator[World]:
+    with fake_gateway() as (address, state):
+        iam = contract_iam()
+        iam._register_catalog(NEXUS)
+        memory = MemorySecrets()
+        memory.values[KEY] = VALUE
+        secret = wire(Secret([memory]), iam)
+        forge = ForgeInMemory()
+        source_control = wire(SourceControlService(forge), iam)
+        ce = wire(
+            CodingEnvironmentService(_adapter(address)),
+            iam,
+            secret=secret,
+            source_control=source_control,
+        )
+        yield World(ce, secret, forge, IAMHarness(iam), state)
+
+
+def _owner(world: World, name: str, *secret_actions: str):
+    """A user who holds their own environments, and ``secret_actions`` on KEY."""
+    user = world.h.user(name)
+    world.h.grant(
+        user.id,
+        statement(
+            "Allow",
+            ["coding_environment:*"],
+            anywhere(f"coding_environment:environment/{user.id}/*"),
+        ),
+    )
+    if secret_actions:
+        world.h.grant(
+            user.id,
+            statement(
+                "Allow",
+                [f"secret:{a}" for a in secret_actions],
+                [f"abi:secret:secret/{KEY}"],
+            ),
+        )
+    return user
+
+
+def _for(world: World, user):
+    return world.h.as_(actor="api", on_behalf_of=user)
+
+
+def _provision(world: World, user, **kw) -> str:
+    with _for(world, user):
+        world.ce.ensure_user(email=f"{user.id}@example.com", username="u")
+        return world.ce.provision(template_id="agents", name="dev", **kw).id
+
+
+async def _output(process) -> bytes:
+    out = b""
+    while (item := await process.read()) is not None:
+        out += item.data
+    return out
+
+
+# -- Exec ------------------------------------------------------------------------------
+
+
+def test_exec_needs_write_on_the_environment(world):
+    alice, bob = _owner(world, "alice"), _owner(world, "bob")
+    reader = world.h.user("reader")
+    env = _provision(world, alice)
+    world.h.grant(
+        reader.id,
+        statement(
+            "Allow",
+            ["coding_environment:GetStatus"],
+            anywhere(f"coding_environment:environment/{alice.id}/*"),
+        ),
+    )
+
+    async def run(user) -> bytes:
+        with _for(world, user):
+            process = await world.ce.open_process(workspace_id=env, argv=["echo", "hi"])
+        return await _output(process)
+
+    assert asyncio.run(run(alice)) == b"hi\n"
+    with pytest.raises(WorkspaceNotFoundError):
+        asyncio.run(run(bob))  # another owner's environment is not even seen
+    with _for(world, reader):
+        assert world.ce.get_status(workspace_id=env).id == env
+    with pytest.raises(PermissionDeniedError):
+        asyncio.run(run(reader))  # read is not exec
+
+
+def test_a_service_with_no_sandbox_adapter_runs_no_process():
+    ce = CodingEnvironmentService(InMemoryAdapter())
+    with pytest.raises(NotImplementedError):
+        asyncio.run(ce.open_process(workspace_id="x", argv=["true"]))
+    with pytest.raises(NotImplementedError):
+        ce.grant_secret(workspace_id="x", key=KEY, profile="abi-claude-code")
+
+
+# -- GrantSecret and secret:Use ---------------------------------------------------------
+
+
+@pytest.fixture
+def log_lines() -> Iterator[list[str]]:
+    lines: list[str] = []
+    sink = logger.add(lambda message: lines.append(str(message)), level="DEBUG")
+    yield lines
+    logger.remove(sink)
+
+
+def test_a_user_with_use_and_without_get_grants_the_secret_but_cannot_read_it(
+    world, log_lines
+):
+    alice = _owner(world, "alice", "Use")
+    env = _provision(world, alice)
+    with _for(world, alice):
+        grant = world.ce.grant_secret(
+            workspace_id=env, key=KEY, profile="abi-claude-code"
+        )
+        with pytest.raises(PermissionDeniedError):
+            world.secret.get(KEY)
+    assert VALUE not in repr(grant)
+    workspace = env.split(".")[0]
+    provider = world.state.providers[(workspace, grant.provider)]
+    assert dict(provider.credentials) == {"ANTHROPIC_API_KEY": VALUE}
+
+    async def placeholder() -> bytes:
+        with _for(world, alice):
+            process = await world.ce.open_process(
+                workspace_id=env, argv=["sh", "-c", 'printf %s "$ANTHROPIC_API_KEY"']
+            )
+        return await _output(process)
+
+    seen = asyncio.run(placeholder()).decode()
+    assert seen.startswith("openshell:resolve:env:") and VALUE not in seen
+    assert not any(VALUE in line for line in log_lines)
+
+
+def test_a_user_without_use_is_refused(world):
+    alice = _owner(world, "alice", "Get")
+    bob = _owner(world, "bob")
+    env_a, env_b = _provision(world, alice), _provision(world, bob)
+    with _for(world, alice), pytest.raises(PermissionDeniedError) as refused:
+        world.ce.grant_secret(workspace_id=env_a, key=KEY, profile="abi-claude-code")
+    assert VALUE not in str(refused.value)
+    with _for(world, bob), pytest.raises(AccessDeniedError):
+        world.ce.grant_secret(workspace_id=env_b, key=KEY, profile="abi-claude-code")
+    assert world.state.providers == {}
+
+
+def test_an_actor_that_is_not_a_first_party_service_gets_nothing(world):
+    alice = _owner(world, "alice", "Use", "Get")
+    env = _provision(world, alice)
+    account = world.h.service_account("ci-nightly")
+    world.h.grant(
+        account.id,
+        statement("Allow", ["coding_environment:*", "secret:*"], ["*"]),
+    )
+    # The user calling directly, and an account acting for the user.
+    for context in (
+        world.h.as_(alice),
+        world.h.as_(actor="ci-nightly", on_behalf_of=alice),
+    ):
+        with context, pytest.raises(AccessDeniedError) as refused:
+            world.ce.grant_secret(workspace_id=env, key=KEY, profile="abi-claude-code")
+        assert VALUE not in str(refused.value)
+    assert world.state.providers == {}
+
+
+def test_grant_needs_write_on_the_environment(world):
+    alice = _owner(world, "alice", "Use")
+    reader = world.h.user("reader")
+    world.h.grant(
+        reader.id,
+        statement(
+            "Allow",
+            ["coding_environment:GetStatus", "secret:Use"],
+            [*anywhere(f"coding_environment:environment/{alice.id}/*"), "*"],
+        ),
+    )
+    env = _provision(world, alice)
+    with _for(world, reader), pytest.raises(PermissionDeniedError):
+        world.ce.grant_secret(workspace_id=env, key=KEY, profile="abi-claude-code")
+
+
+# -- the git token of a clone ----------------------------------------------------------
+
+
+def _forge_user(world: World, user) -> None:
+    with _for(world, user):
+        world.ce.services.source_control.ensure_user(
+            email=f"{user.id}@example.com", username="alice"
+        )
+
+
+def test_a_clone_uses_a_minted_token_that_delete_revokes(world):
+    alice = _owner(world, "alice")
+    _forge_user(world, alice)
+    env = _provision(world, alice, repository="acme/proj")
+    (token,) = world.forge.git_token_names("alice")
+    assert world.ce.adapter.git_token_names(workspace_id=env) == [token]  # type: ignore[attr-defined]
+    (clone,) = world.state.clones
+    assert clone[-1] == "/sandbox/proj"
+    with _for(world, alice):
+        world.ce.delete(workspace_id=env)
+    assert world.forge.git_token_names("alice") == []
+    assert world.state.sandboxes == {} and world.state.providers == {}
+    with _for(world, alice), pytest.raises(WorkspaceNotFoundError):
+        world.ce.delete(workspace_id=env)  # gone: nothing to delete twice
+
+
+def test_a_failed_provision_revokes_its_token(world):
+    alice = _owner(world, "alice")
+    _forge_user(world, alice)
+    world.state.clone_exit_code = 128
+    with pytest.raises(ProvisionFailedError):
+        _provision(world, alice, repository="acme/proj")
+    assert world.forge.git_token_names("alice") == []
+    assert world.state.sandboxes == {} and world.state.providers == {}
+
+
+def test_a_sandbox_is_made_in_the_workspace_of_the_call(world):
+    alice = _owner(world, "alice")
+    container = world.h.register("ws-1")
+    with (
+        _for(world, alice) as context,
+        use_call_context(replace(context, container=container)),
+    ):
+        world.ce.ensure_user(email="alice@example.com", username="alice")
+        env = world.ce.provision(template_id="agents", name="dev").id
+    workspace = world.state.workspaces[env.split(".")[0]]
+    assert dict(workspace.metadata.labels)["abi.workspace"] == "ws-1"
+    assert dict(workspace.metadata.labels)["abi.org"] == "org-1"
+
+
+def test_without_a_forge_user_a_clone_is_refused_clearly_and_nothing_is_made(world):
+    alice = _owner(world, "alice")
+    with pytest.raises(InvalidRequestError, match="forge user"):
+        _provision(world, alice, repository="acme/proj")
+    assert world.state.sandboxes == {} and world.state.providers == {}
+
+
+def test_a_restart_finds_the_owner_and_revokes_its_token(world):
+    alice = _owner(world, "alice")
+    _forge_user(world, alice)
+    env = _provision(world, alice, repository="acme/proj")
+    # Another process: no cache of the owner.
+    again = wire(
+        CodingEnvironmentService(world.ce.adapter),
+        world.h.iam,
+        secret=world.secret,
+        source_control=world.ce.services.source_control,
+    )
+    with _for(world, alice):
+        again.delete(workspace_id=env)
+    assert world.forge.git_token_names("alice") == []
+    assert world.state.sandboxes == {}
+
+
+def test_an_administrator_delete_keeps_the_owners_token_and_names_it(world, log_lines):
+    alice = _owner(world, "alice")
+    _forge_user(world, alice)
+    env = _provision(world, alice, repository="acme/proj")
+    (token,) = world.forge.git_token_names("alice")
+    admin = world.h.user("admin")
+    world.h.grant(admin.id, statement("Allow", ["coding_environment:*"], ["*"]))
+    with _for(world, admin):
+        world.ce.delete(workspace_id=env)
+    assert world.state.sandboxes == {}
+    assert world.forge.git_token_names("alice") == [token]
+    assert any(token in line and "stay" in line for line in log_lines)
+
+
+def test_a_second_provision_adopts_only_in_its_own_workspace(world):
+    alice = _owner(world, "alice")
+    _forge_user(world, alice)
+    ws_1, ws_2 = world.h.register("ws-1"), world.h.register("ws-2")
+
+    def provision_in(container, **kw):
+        with (
+            _for(world, alice) as context,
+            use_call_context(replace(context, container=container)),
+        ):
+            world.ce.ensure_user(email="alice@example.com", username="alice")
+            return world.ce.provision(template_id="agents", name="dev", **kw).id
+
+    first = provision_in(ws_1, repository="acme/proj")
+    other = provision_in(ws_2)
+    assert other != first
+    tokens = world.forge.git_token_names("alice")
+    # The same place and name: the same sandbox, no new clone, no new token.
+    assert provision_in(ws_1, repository="acme/other") == first
+    assert len(world.state.clones) == 1
+    assert world.forge.git_token_names("alice") == tokens

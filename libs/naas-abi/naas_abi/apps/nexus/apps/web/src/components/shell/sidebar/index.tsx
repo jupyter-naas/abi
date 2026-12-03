@@ -31,6 +31,7 @@ import { dockShowsLabels } from '@/lib/shell-columns';
 import { ColumnResizeHandle, useColumnResize } from '@/components/ui/split-pane';
 import { DockProfile } from './dock-profile';
 import { prefetchSectionPanel } from './section-panel';
+import { awayFromDashboard, dashboardHref } from '@/lib/orchestrations-sidebar';
 import { RailBadgeMark, railLabel, useRailBadges } from './rail-badge';
 import { WorkspaceSwitcher } from '../workspace-switcher';
 import { useSettingsHref } from '@/hooks/use-avatar-settings-links';
@@ -365,9 +366,18 @@ export function Sidebar() {
       return;
     }
     if (shown === section.id) {
-      if (section.id === 'slides' || section.id === 'documents') {
+      // Orchestrations away from its dashboard (a tab, a job, a run): back to the dashboard
+      // (Overview), the panel kept open on it, not closed.
+      if (section.id === 'orchestrations' && path && awayFromDashboard(pathname, window.location.search, path)) {
+        router.push(dashboardHref(path, window.location.search));
+        return;
+      }
+      // In an item of Slides, Documents or Sheets: back to its "All …" gallery, the panel kept.
+      if (section.id === 'slides' || section.id === 'documents' || section.id === 'sheets') {
         const gallery = getDefaultPath(section.id);
-        if (gallery && isOfficeNestedPath(pathname, gallery)) {
+        // An item, or its preview on the gallery (`?open=`): back to "All …".
+        const previewing = new URLSearchParams(window.location.search).has('open');
+        if (gallery && (isOfficeNestedPath(pathname, gallery) || (previewing && pathname === gallery))) {
           router.push(gallery);
           return;
         }

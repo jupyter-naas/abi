@@ -186,6 +186,12 @@ describe.each(OFFICE_KINDS)('OfficeTreeView ($id)', (kind) => {
     expect(html).toContain(`data-testid="${id}-project-menu"`);
   });
 
+  it('leaves the All row to the section when asked (it sits above the view buttons)', () => {
+    const html = markup({ hideAllRow: true });
+    expect(html).not.toContain(`data-testid="${id}-tree-all"`);
+    expect(html).toContain(`data-testid="${id}-tree-root"`);
+  });
+
   it('lists archived items without a second root', () => {
     const html = markup({ hideRoot: true, emptyLabel: kind.archivedEmptyLabel });
     expect(html).toContain(`data-testid="${id}-tree-archived"`);

@@ -97,6 +97,9 @@ This file covers `services/oidc/` (the sign-in and the session) and `services/au
 - **Logout** (`POST /api/auth/oidc/logout`, CSRF-checked) ends the session, revokes its
   refresh token at the provider, ends the user's remote-app grants, ends the session's view
   (below, recorded "sign-out"), and returns the provider's `end_session_url` when it has one.
+  An optional JSON body `{"push_endpoint"}` names the browser's push subscription: before the
+  session ends, the notification service forgets that device of the person signing out (best
+  effort, never fails the sign-out; see Nexus `AGENTS.md`, Notifications).
 - **A view on the session** ([`view_as/AGENTS.md`](../view_as/AGENTS.md)): an administrator's cookie
   session can carry a read-only view of another person in one workspace, 15 minutes at most
   (`view_as_views`, one row per session). While it runs, `RequestIdentityMiddleware` makes the request's

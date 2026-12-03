@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import AsyncIterator, Iterable, Mapping
+from collections.abc import AsyncIterator, Iterable, Mapping, Sequence
 from datetime import datetime
 from typing import Any
 
@@ -9,7 +9,14 @@ from naas_abi_proto.document.values import decode_data, encode_data, encode_valu
 
 from naas_abi_sdk.services._codec import ServiceProxy, message
 from naas_abi_sdk.services.errors import DocumentNotFound, domain_error
-from naas_abi_sdk.services.models import CollectionSpec, Document, Page
+from naas_abi_sdk.services.models import (
+    CollectionSpec,
+    Delete,
+    Document,
+    Event,
+    Page,
+    Put,
+)
 from naas_abi_sdk.transport import RPCError
 
 Predicate = tuple[str, str, Any]
@@ -59,6 +66,10 @@ class DocumentService(ServiceProxy):
                     fields=[message(pb.FieldSpec, f) for f in spec.fields],
                     unique_together=[
                         pb.UniqueGroup(fields=g) for g in spec.unique_together
+                    ],
+                    partition_key=spec.partition_key,
+                    indexes=[
+                        pb.IndexSpec(equal=i.equal, sort=i.sort) for i in spec.indexes
                     ],
                 )
             ),
@@ -189,6 +200,62 @@ class DocumentService(ServiceProxy):
                 "count", pb.CountRequest(collection=collection, where=_where(where))
             )
         ).count
+
+    async def batch(
+        self,
+        partition: str,
+        operations: Sequence[Put | Delete],
+        *,
+        events: Sequence[Event] = (),
+    ) -> list[Document | None]:
+        """``Put`` and ``Delete`` operations and outbox ``events``, all or none,
+        in one partition of the module's namespace (collections that declare a
+        partition key). At most 100 entries and 2 MB of JSON. A failure raises
+        the single call's error with ``index``, the failed operation. The
+        result is in the order of the operations: a ``Document`` for a put,
+        None for a delete."""
+        request = pb.BatchRequest(
+            partition=partition,
+            operations=[
+                pb.BatchOperation(
+                    put=pb.BatchPut(
+                        collection=o.collection,
+                        id=o.id,
+                        data=encode_data(o.data),
+                        if_version=o.if_version,
+                    )
+                )
+                if isinstance(o, Put)
+                else pb.BatchOperation(
+                    delete=pb.BatchDelete(
+                        collection=o.collection, id=o.id, if_version=o.if_version
+                    )
+                )
+                for o in operations
+            ],
+            events=[
+                pb.BatchEvent(
+                    type=e.type, payload=encode_data(e.payload), delivery=e.delivery
+                )
+                for e in events
+            ],
+        )
+        try:
+            result = await self._client.batch(request)
+        except RPCError as exc:
+            error = domain_error(exc)
+            response = exc.response
+            index = (
+                response.failed_index
+                if response is not None and response.HasField("failed_index")
+                else None
+            )
+            error.index = index  # type: ignore[attr-defined]
+            raise error from exc
+        return [
+            _document(r.document) if r.HasField("document") else None
+            for r in result.results
+        ]
 
     async def put_many(
         self, collection: str, items: Mapping[str, dict[str, Any]]

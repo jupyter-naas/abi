@@ -1,0 +1,190 @@
+import pytest
+
+from naas_abi_core.services.work.actor import Actor
+from naas_abi_core.services.work.master.adapters.contracts.agent_launcher_contract import (
+    FRESH,
+    AgentLauncherContract,
+)
+from naas_abi_core.services.work.master.adapters.secondary.runs_agent_launcher import (
+    RunsAgentLauncher,
+)
+from naas_abi_core.services.work.master.domain.models import (
+    AgentState,
+    MasterFor,
+    MasterKind,
+    MasterLaunch,
+    SeenAgent,
+    StartRefused,
+)
+from naas_abi_core.services.work.runs.adapters.secondary.in_memory_runs import (
+    InMemoryRuns,
+)
+from naas_abi_core.services.work.runs.domain.models import (
+    InstructionLayer,
+    InstructionLevel,
+    Phase,
+    ProjectInfo,
+    SessionState,
+)
+
+pytestmark = pytest.mark.anyio
+
+LAYERS = (
+    InstructionLayer(InstructionLevel.ORGANISATION, "", "Write in plain English."),
+    InstructionLayer(InstructionLevel.PROJECT, "web", "Run the tests before you push."),
+)
+WEB = ProjectInfo(4, "web", "acme", LAYERS, workspace_id="w1")
+FOR_ACME = MasterFor(
+    MasterKind.WORKSPACE, "w1", "Coordinator · acme", "the acme coordinator"
+)
+
+
+class Clock:
+    def __init__(self) -> None:
+        self.now = 100.0
+
+    def __call__(self) -> float:
+        return self.now
+
+
+class Projects:
+    async def project(self, project_id: int) -> ProjectInfo:
+        if project_id != WEB.id:
+            raise LookupError(f"No project {project_id}")
+        return WEB
+
+
+class Unanswered(InMemoryRuns):
+    def __init__(self) -> None:
+        super().__init__()
+        for operation in ("start", "resume", "prompt", "stop"):
+            self.fail(operation, "the agent session service did not answer")
+
+
+class TestRunsAgentLauncher(AgentLauncherContract):
+    @pytest.fixture
+    def make(self):
+        return lambda answers=True: RunsAgentLauncher(
+            InMemoryRuns() if answers else Unanswered(), Projects()
+        )
+
+
+async def test_a_fresh_master_is_an_agent_session_on_no_task_in_its_project_with_its_brief():
+    runs = InMemoryRuns()
+
+    await RunsAgentLauncher(runs, Projects()).launch(FRESH)
+
+    [spec] = runs.started
+    assert (
+        spec.run_id,
+        spec.task_id,
+        spec.project_id,
+        spec.workspace_id,
+        spec.phase,
+        spec.agent,
+        spec.label,
+    ) == (
+        "r1",
+        None,
+        4,
+        "w1",
+        Phase.MASTER,
+        "master",
+        "Master",
+    )
+    assert (spec.preset.provider, spec.preset.model, spec.preset.effort) == (
+        "claude",
+        "opus",
+        "high",
+    )
+    assert (
+        "You're the work service's Master" in spec.brief and "acme / web" in spec.brief
+    )
+    assert (
+        "Write in plain English." in spec.instructions
+        and "Run the tests before you push." in spec.instructions
+    )
+
+
+async def test_a_resumed_master_picks_its_conversation_up_without_a_brief():
+    runs = InMemoryRuns()
+    launcher = RunsAgentLauncher(runs, Projects())
+    first = await launcher.launch(FRESH)
+    await launcher.stop(first.session_id)
+
+    await launcher.launch(MasterLaunch("r2", 4, "claude", resume=first.session_id))
+
+    assert runs.resumed == [(first.session_id, "")] and len(runs.started) == 1
+
+
+async def test_a_coordinator_s_master_is_told_whom_it_works_for_and_why():
+    runs = InMemoryRuns()
+    launch = MasterLaunch(
+        "r3",
+        4,
+        "claude",
+        coordinator=FOR_ACME,
+        request_id=12,
+        reason="Task 44's landing fails: I need git.",
+    )
+
+    await RunsAgentLauncher(runs, Projects()).launch(launch)
+
+    [spec] = runs.started
+    assert spec.label == "Master for Coordinator · acme"
+    assert (
+        "Task 44's landing fails: I need git." in spec.brief
+        and "workspace:w1" in spec.brief
+    )
+
+
+async def test_a_master_s_session_names_the_admin_it_runs_for():
+    runs = InMemoryRuns()
+    launcher = RunsAgentLauncher(runs, Projects())
+
+    await launcher.launch(MasterLaunch("r4", 4, "claude", by=Actor("user:ada", "Ada")))
+    await launcher.launch(MasterLaunch("r5", 4, "claude"))
+
+    assert [spec.on_behalf_of for spec in runs.started] == ["user:ada", None]
+
+
+async def test_a_project_gone_is_refused():
+    with pytest.raises(StartRefused, match="gone"):
+        await RunsAgentLauncher(InMemoryRuns(), Projects()).launch(
+            MasterLaunch("r1", 9, "claude")
+        )
+
+
+async def test_a_failed_start_says_why():
+    runs = InMemoryRuns()
+    runs.fail("start", "No room for another agent.")
+
+    with pytest.raises(StartRefused, match="No room for another agent."):
+        await RunsAgentLauncher(runs, Projects()).launch(FRESH)
+
+
+async def test_the_state_is_kept_since_it_was_first_seen_and_a_prompt_starts_a_turn():
+    runs, clock = InMemoryRuns(), Clock()
+    launcher = RunsAgentLauncher(runs, Projects(), clock)
+    launched = await launcher.launch(FRESH)
+    runs.set_state(launched.session_id, SessionState.IDLE)
+    clock.now = 130.0
+    assert await launcher.seen(launched.session_id) == SeenAgent(AgentState.IDLE, 130.0)
+    clock.now = 160.0
+    assert await launcher.seen(launched.session_id) == SeenAgent(AgentState.IDLE, 130.0)
+
+    assert await launcher.brief(launched.session_id, "Hello") is True
+
+    assert await launcher.seen(launched.session_id) == SeenAgent(
+        AgentState.RUNNING, 160.0
+    )
+
+
+async def test_a_session_waiting_at_a_request_takes_no_prompt():
+    runs = InMemoryRuns()
+    launcher = RunsAgentLauncher(runs, Projects())
+    launched = await launcher.launch(FRESH)
+    runs.set_state(launched.session_id, SessionState.WAITING)
+
+    assert await launcher.brief(launched.session_id, "Hello") is False
+    assert runs.prompted == []
