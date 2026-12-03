@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+import warnings
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Any
 
 from naas_abi_proto.vector_store.v1 import vector_store_pb2 as pb
+from naas_abi_proto.vector_store.values import merge_into_metadata
 
 from naas_abi_sdk.services._codec import ServiceProxy, decode
 from naas_abi_sdk.services._streams import open_stream
@@ -18,6 +20,15 @@ from naas_abi_sdk.transport import RPCError
 
 TRANSFER_PREFIX = "abi.svc.vector_store.v1.transfer"
 MAX_PAGE_SIZE = 10_000  # as the engine's VectorStoreService.list_documents
+
+
+def _warn_payload_deprecated(argument: str) -> None:
+    warnings.warn(
+        f"{argument} is deprecated: pass the keys in metadata instead (they are "
+        "merged into it, metadata keys win). It will be removed.",
+        DeprecationWarning,
+        stacklevel=3,
+    )
 
 
 class VectorStoreService(ServiceProxy):
@@ -58,12 +69,18 @@ class VectorStoreService(ServiceProxy):
         metadata: list[dict[str, Any]] | None = None,
         payloads: list[dict[str, Any]] | None = None,
     ) -> None:
+        """Store ``vectors`` under ``ids``, each with its ``metadata``.
+
+        ``payloads`` is deprecated: it warns, and each one is merged into its metadata
+        (metadata keys win)."""
         if not ids or len(ids) != len(vectors):
             raise ValueError("IDs and vectors must have matching nonzero lengths")
         if metadata is not None and len(metadata) != len(ids):
             raise ValueError("Metadata must match IDs")
-        if payloads is not None and len(payloads) != len(ids):
-            raise ValueError("Payloads must match IDs")
+        if payloads is not None:
+            _warn_payload_deprecated("add_documents(payloads=...)")
+            if len(payloads) != len(ids):
+                raise ValueError("Payloads must match IDs")
         await self.initialize()
         await self._request(
             "store_vectors",
@@ -72,8 +89,10 @@ class VectorStoreService(ServiceProxy):
                 {
                     "id": id,
                     "vector": v,
-                    "metadata": metadata[i] if metadata else {},
-                    "payload": payloads[i] if payloads else None,
+                    "metadata": merge_into_metadata(
+                        metadata[i] if metadata else {},
+                        payloads[i] if payloads else None,
+                    ),
                 }
                 for i, (id, v) in enumerate(zip(ids, vectors))
             ],
@@ -120,13 +139,16 @@ class VectorStoreService(ServiceProxy):
         metadata: dict[str, Any] | None = None,
         payload: dict[str, Any] | None = None,
     ) -> None:
+        """``payload`` is deprecated: it warns and is merged into ``metadata``."""
+        if payload is not None:
+            _warn_payload_deprecated("update_document(payload=...)")
+            metadata = merge_into_metadata(metadata, payload)
         await self._request(
             "update_vector",
             collection_name=collection_name,
             vector_id=document_id,
             vector=vector,
             metadata=metadata,
-            payload=payload,
         )
 
     async def delete_documents(

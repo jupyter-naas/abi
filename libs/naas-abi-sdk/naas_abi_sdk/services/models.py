@@ -277,7 +277,6 @@ class VectorDocument:
     id: str = ""
     vector: list[float] | None = None
     metadata: dict[str, Any] = field(default_factory=dict)
-    payload: dict[str, Any] | None = None
 
 
 @dataclass
@@ -286,7 +285,6 @@ class SearchResult:
     score: float = 0.0
     vector: list[float] | None = None
     metadata: dict[str, Any] | None = None
-    payload: dict[str, Any] | None = None
 
 
 @dataclass

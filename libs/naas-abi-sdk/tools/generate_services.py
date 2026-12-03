@@ -5,7 +5,7 @@ import importlib
 import re
 from pathlib import Path
 
-from naas_abi_proto.vector_store.values import JSON_OBJECT_FIELDS
+from naas_abi_proto.vector_store.values import DEPRECATED_FIELDS, JSON_OBJECT_FIELDS
 
 ROOT = Path(__file__).resolve().parents[3]
 OUT = ROOT / "libs/naas-abi-sdk/naas_abi_sdk/services"
@@ -68,6 +68,8 @@ for domain, (_, names) in DOMAINS.items():
         public = "ActivityLogQuery" if name == "ActivityLogQueryFilter" else name
         models += f"\n\n@dataclass\nclass {public}:\n"
         for f in desc.fields:
+            if f.name in DEPRECATED_FIELDS.get(desc.full_name, ()):
+                continue  # read merged into another field by the codec
             if f.message_type:
                 full = f.message_type.full_name
                 typ = {
