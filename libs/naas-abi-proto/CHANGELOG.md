@@ -2,6 +2,29 @@
 
 <!-- version list -->
 
+## v0.8.0 (2026-12-03)
+
+### Code Style
+
+- **vector-store**: Format the collection model tests
+  ([`9d034c9`](https://github.com/jupyter-naas/abi/commit/9d034c9a3c82e37388f137e245faf88176984738))
+
+### Features
+
+- **vector-store**: A collection's embedding model is an attribute of the collection
+  ([`1c5c076`](https://github.com/jupyter-naas/abi/commit/1c5c0764178633a3e1a3f32cb70f7e10f582927a))
+
+- **vector-store**: A first embedding model is declared on a filled collection
+  ([`5071783`](https://github.com/jupyter-naas/abi/commit/5071783fcddce7ab06d192cfac5c90570472bb9d))
+
+- **vector-store**: Keyword search travels over NATS
+  ([`a6811b7`](https://github.com/jupyter-naas/abi/commit/a6811b70b5223ed2ff1eb684a6d86b40d3f0b344))
+
+- **vector_store**: One metadata, no nested payload; older points read back whole
+  ([#1749](https://github.com/jupyter-naas/abi/pull/1749),
+  [`cf4c8f7`](https://github.com/jupyter-naas/abi/commit/cf4c8f7db05ac89ce2b767e24650ce71e87a6608))
+
+
 ## v0.7.0 (2026-12-02)
 
 ### Features
