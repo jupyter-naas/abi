@@ -18,6 +18,19 @@ resolution-markers = [
 ]
 
 [[package]]
+name = "agent-client-protocol"
+version = "1.1.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "pydantic" },
+    { name = "pydantic-core" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/1b/36/d3b373c96fbfe5dd76ad70b25826b2017cf5ffe61df2a19d85e5947c0d0c/agent_client_protocol-1.1.0.tar.gz", hash = "sha256:1ef6932a0d95aed6bed4fc9680ce78f3d552780b7fe4704722a177a1ea445040", size = 204148, upload-time = "2026-11-26T00:49:55.969Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/a9/d1/2566083a7bd351a19a68c767974167271c4cdb754443c3137fe14653deb2/agent_client_protocol-1.1.0-py3-none-any.whl", hash = "sha256:41c0860f28eee5dcc32c1e22d451008eb8280872dad5f938360a252021e52fd1", size = 134977, upload-time = "2026-11-26T00:49:54.504Z" },
+]
+
+[[package]]
 name = "aiofile"
 version = "3.9.0"
 source = { registry = "https://pypi.org/simple" }
@@ -2216,7 +2229,7 @@ wheels = [
 
 [[package]]
 name = "naas-abi"
-version = "7.6.0"
+version = "7.11.0"
 source = { editable = "../naas-abi" }
 dependencies = [
     { name = "aiosqlite" },
@@ -2337,9 +2350,10 @@ dev = [
 
 [[package]]
 name = "naas-abi-core"
-version = "6.4.3"
+version = "6.7.0"
 source = { editable = "../naas-abi-core" }
 dependencies = [
+    { name = "agent-client-protocol" },
     { name = "click" },
     { name = "docker" },
     { name = "dotenv" },
@@ -2386,6 +2400,7 @@ qdrant = [
 
 [package.metadata]
 requires-dist = [
+    { name = "agent-client-protocol", specifier = "==1.1.0" },
     { name = "boto3", marker = "extra == 'aws'", specifier = ">=1.38.19,<2" },
     { name = "boto3-stubs", marker = "extra == 'aws'", specifier = ">=1.42.19" },
     { name = "click", specifier = ">=8.1.1,<8.2" },
@@ -2418,6 +2433,7 @@ requires-dist = [
     { name = "naas-abi-sdk", extras = ["models"], marker = "extra == 'nats'", editable = "../naas-abi-sdk" },
     { name = "naas-abi-sdk", extras = ["otel"], marker = "extra == 'otel'", editable = "../naas-abi-sdk" },
     { name = "nats-py", marker = "extra == 'nats'", specifier = ">=2.16.0" },
+    { name = "openshell", marker = "extra == 'openshell'", specifier = "==0.1.10" },
     { name = "pandas", specifier = ">=2.3.3" },
     { name = "pandas-stubs", specifier = ">=2.3.2.250926" },
     { name = "paramiko", marker = "extra == 'ssh'", specifier = ">=3.5.1,<4.0.0" },
@@ -2447,12 +2463,13 @@ requires-dist = [
     { name = "types-pyyaml", specifier = ">=6.0.12.20250915" },
     { name = "types-tqdm", specifier = ">=4.67.0.20250809" },
 ]
-provides-extras = ["ssh", "aws", "qdrant", "sqlite-vec", "all", "openrouter", "dagster", "redis", "rabbitmq", "nats", "microsoft", "otel"]
+provides-extras = ["ssh", "aws", "qdrant", "sqlite-vec", "all", "openrouter", "dagster", "redis", "rabbitmq", "nats", "microsoft", "otel", "openshell"]
 
 [package.metadata.requires-dev]
 dev = [
     { name = "moto", extras = ["s3"], specifier = ">=5.0.0" },
     { name = "mypy", specifier = ">=1.19.0" },
+    { name = "naas-abi-sdk", extras = ["websocket"], editable = "../naas-abi-sdk" },
     { name = "pytest", specifier = ">=9.0.1" },
     { name = "python-semantic-release", specifier = ">=9.21.0" },
     { name = "testcontainers", specifier = ">=4.13.2" },
@@ -2514,7 +2531,7 @@ dev = [
 
 [[package]]
 name = "naas-abi-proto"
-version = "0.6.0"
+version = "0.7.0"
 source = { editable = "../naas-abi-proto" }
 dependencies = [
     { name = "protobuf" },
@@ -2531,7 +2548,7 @@ dev = [
 
 [[package]]
 name = "naas-abi-sdk"
-version = "0.8.1"
+version = "0.10.0"
 source = { editable = "../naas-abi-sdk" }
 dependencies = [
     { name = "naas-abi-proto" },
@@ -2553,13 +2570,14 @@ requires-dist = [
     { name = "langgraph-checkpoint", marker = "extra == 'langgraph'", specifier = ">=3.0.1,<4" },
     { name = "naas-abi-proto", editable = "../naas-abi-proto" },
     { name = "nats-py", specifier = ">=2.16.0,<3" },
+    { name = "nats-py", extras = ["aiohttp"], marker = "extra == 'websocket'", specifier = ">=2.16.0,<3" },
     { name = "opentelemetry-api", marker = "extra == 'otel'", specifier = ">=1.27,<2" },
     { name = "opentelemetry-exporter-otlp-proto-http", marker = "extra == 'otel'", specifier = ">=1.27,<2" },
     { name = "opentelemetry-sdk", marker = "extra == 'otel'", specifier = ">=1.27,<2" },
     { name = "pydantic", marker = "extra == 'workflows'", specifier = ">=2,<3" },
     { name = "rdflib", marker = "extra == 'rdf'", specifier = ">=7,<8" },
 ]
-provides-extras = ["models", "agents", "rdf", "workflows", "langgraph", "agent", "otel"]
+provides-extras = ["models", "agents", "rdf", "workflows", "langgraph", "agent", "websocket", "otel"]
 
 [package.metadata.requires-dev]
 dev = [
