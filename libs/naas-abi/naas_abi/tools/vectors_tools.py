@@ -9,7 +9,8 @@ a copy of them (ADR ``20261202_vector_collections_in_workspaces``):
   ... ``DeleteVectorCollection``, with the ``vectors`` feature and the caller's
   membership), with the route's own refusal message;
 - the route then applies ``access.py``: a workspace shows its own collections, never
-  another workspace's, and the platform's unless its offer closes them;
+  another workspace's, and the platform's unless its offer closes them; a conversation's
+  file index (``chat_<conversation>``) only to the conversation's owner;
 - creating a collection, setting the model of one placed in the workspace and deleting
   vectors are the workspace's owners' and admins'; deleting a collection is the
   platform admin's. The platform's ``/admin/collections`` routes are not offered here.
@@ -255,7 +256,7 @@ def vectors_tools() -> list[BaseTool]:
             name = _collection(collection)
             await _guard("GetVectorCollection", user, workspace_id, collection=name)
             found = await _routes().describe_collection(
-                name, workspace_id, vectors=service
+                name, workspace_id, current_user=user, vectors=service
             )
             return _collection_row(found, workspace_id)
 
@@ -290,6 +291,7 @@ def vectors_tools() -> list[BaseTool]:
                 limit=size,
                 cursor=cursor.strip() or None,
                 include_vectors=False,
+                current_user=user,
                 vectors=service,
             )
             return {
@@ -346,7 +348,7 @@ def vectors_tools() -> list[BaseTool]:
                 body = {"id": text}
             request = _schemas().VectorSearchRequest(k=size, **body)
             found = await _routes().search_collection(
-                name, request, workspace_id, vectors=service
+                name, request, workspace_id, current_user=user, vectors=service
             )
             return {
                 "collection": name,
@@ -451,6 +453,7 @@ def vectors_tools() -> list[BaseTool]:
                 name,
                 _schemas().DeleteVectorsRequest(ids=wanted),
                 workspace_id,
+                current_user=user,
                 vectors=service,
             )
             return {
@@ -477,7 +480,9 @@ def vectors_tools() -> list[BaseTool]:
                 collection=name,
                 denied=access.DELETE_REFUSED,
             )
-            await _routes().delete_collection(name, workspace_id, vectors=service)
+            await _routes().delete_collection(
+                name, workspace_id, current_user=user, vectors=service
+            )
             return {"deleted": name}
 
         return _call(op)
