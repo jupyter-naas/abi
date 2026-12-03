@@ -1,10 +1,12 @@
 import os
 import uuid
 
+import numpy as np
 import pytest
 from qdrant_client import QdrantClient
 from qdrant_client.models import PointStruct
 
+from ..IVectorStorePort import VectorDocument
 from ..IVectorStorePort_test import (
     CollectionModelContract,
     GenericVectorStoreAdapterTest,
@@ -180,3 +182,26 @@ class TestQdrantAdapterCollectionModel(CollectionModelContract):
         assert adapter.client is not None
         assert adapter.client.get_collection("docs").config.metadata is None
         assert adapter.get_collection_info("docs").embedding_model is None
+
+
+def test_count_vectors_is_the_exact_point_count():
+    """Not ``indexed_vectors_count``: Qdrant indexes a collection only past its
+    indexing threshold, so a small one counts 0 there (local mode too)."""
+    adapter = QdrantAdapter()
+    adapter.client = QdrantClient(location=":memory:")
+    adapter.create_collection("docs", 4)
+    adapter.store_vectors(
+        "docs",
+        [
+            VectorDocument(
+                id=str(uuid.uuid5(uuid.NAMESPACE_URL, f"d{i}")),
+                vector=np.array([1.0, 0.0, 0.0, float(i)]),
+                metadata={},
+            )
+            for i in range(3)
+        ],
+    )
+    assert adapter.client.get_collection("docs").indexed_vectors_count == 0
+
+    assert adapter.count_vectors("docs") == 3
+    adapter.close()

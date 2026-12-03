@@ -332,8 +332,7 @@ class QdrantInMemoryAdapter(IVectorStorePort):
         check_collection_name(collection_name)
         with self._lock:
             client = self._require_initialized()
-            collection_info = client.get_collection(collection_name=collection_name)
-            return collection_info.points_count or 0
+            return client.count(collection_name=collection_name, exact=True).count
 
     def list_vectors(
         self,
