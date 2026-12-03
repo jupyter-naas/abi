@@ -32,6 +32,8 @@ from .IVectorStorePort import (
     VectorDocument,
     VectorPage,
     check_collection_name,
+    merge_legacy_payload,
+    warn_payload_deprecated,
 )
 
 # Bound one call: a page travels as one NATS reply in NATS mode.
@@ -195,6 +197,10 @@ class VectorStoreService(ServiceBase):
         metadata: list[dict[str, Any]] | None = None,
         payloads: list[dict[str, Any]] | None = None,
     ) -> None:
+        """Store ``vectors`` under ``ids``, each with its ``metadata``.
+
+        ``payloads`` is deprecated: it warns, and each one is merged into its metadata
+        (metadata keys win)."""
         check_collection_name(collection_name)
         self._ensure_initialized()
 
@@ -207,16 +213,20 @@ class VectorStoreService(ServiceBase):
         if metadata and len(metadata) != len(ids):
             raise ValueError("Number of metadata entries must match number of IDs")
 
-        if payloads and len(payloads) != len(ids):
-            raise ValueError("Number of payloads must match number of IDs")
+        if payloads is not None:
+            warn_payload_deprecated("add_documents(payloads=...)")
+            if payloads and len(payloads) != len(ids):
+                raise ValueError("Number of payloads must match number of IDs")
 
         documents = []
         for i, (doc_id, vector) in enumerate(zip(ids, vectors)):
             doc = VectorDocument(
                 id=doc_id,
                 vector=vector,
-                metadata=metadata[i] if metadata else {},
-                payload=payloads[i] if payloads else None,
+                metadata=merge_legacy_payload(
+                    metadata[i] if metadata else {},
+                    payloads[i] if payloads else None,
+                ),
             )
             documents.append(doc)
         self.store_documents(collection_name, documents)
@@ -361,12 +371,14 @@ class VectorStoreService(ServiceBase):
         metadata: dict[str, Any] | None = None,
         payload: dict[str, Any] | None = None,
     ) -> None:
+        """``payload`` is deprecated: it warns and is merged into ``metadata``."""
         check_collection_name(collection_name)
-        if vector is None and metadata is None and payload is None:
-            raise ValueError(
-                "At least one of vector, metadata, or payload must be provided"
-            )
-        self.update_vector(collection_name, document_id, vector, metadata, payload)
+        if payload is not None:
+            warn_payload_deprecated("update_document(payload=...)")
+            metadata = merge_legacy_payload(metadata, payload)
+        if vector is None and metadata is None:
+            raise ValueError("At least one of vector or metadata must be provided")
+        self.update_vector(collection_name, document_id, vector, metadata)
 
     def update_vector(
         self,
@@ -376,14 +388,17 @@ class VectorStoreService(ServiceBase):
         metadata: dict[str, Any] | None = None,
         payload: dict[str, Any] | None = None,
     ) -> None:
-        """The port's ``update_vector``, as given; ``update_document`` validates first."""
+        """The port's ``update_vector``, as given; ``update_document`` validates first.
+
+        ``payload`` is deprecated: it warns and is merged into ``metadata``."""
         check_collection_name(collection_name)
+        if payload is not None:
+            warn_payload_deprecated("update_vector(payload=...)")
+            metadata = merge_legacy_payload(metadata, payload)
         self._ensure_initialized()
         self.__vectors("UpdateVector", collection_name, [document_id])
         try:
-            self.adapter.update_vector(
-                collection_name, document_id, vector, metadata, payload
-            )
+            self.adapter.update_vector(collection_name, document_id, vector, metadata)
         except Exception as exc:
             self.__publish_event(
                 VectorStoreError(

@@ -9,9 +9,6 @@ import numpy as np
 from qdrant_client import QdrantClient
 from qdrant_client.models import (
     Distance,
-    FieldCondition,
-    Filter,
-    MatchValue,
     PointIdsList,
     PointStruct,
     PointVectors,
@@ -27,8 +24,10 @@ from ..IVectorStorePort import (
     VectorDocument,
     VectorPage,
     check_collection_name,
+    metadata_from_stored,
     scan_text,
 )
+from .QdrantAdapter import qdrant_filter
 
 logger = logging.getLogger(__name__)
 
@@ -39,6 +38,10 @@ _METRIC_NAMES = {
     Distance.DOT: "dot",
     Distance.MANHATTAN: "l1",
 }
+
+
+# Keys the adapter keeps in a point beside the metadata: the caller's id and exact vector.
+_INTERNAL = frozenset({"_abi_id", "_abi_vector"})
 
 
 def _describe(collection_name: str, info: Any) -> CollectionInfo:
@@ -141,11 +144,7 @@ class QdrantInMemoryAdapter(IVectorStorePort):
             client = self._require_initialized()
             points = []
             for doc in documents:
-                payload = {}
-                if doc.metadata:
-                    payload.update(doc.metadata)
-                if doc.payload:
-                    payload["payload"] = doc.payload
+                payload = dict(doc.metadata or {})
                 payload["_abi_id"] = doc.id
                 payload["_abi_vector"] = doc.vector.tolist()
 
@@ -176,20 +175,11 @@ class QdrantInMemoryAdapter(IVectorStorePort):
         with self._lock:
             client = self._require_initialized()
 
-            search_filter = None
-            if filter:
-                conditions = [
-                    FieldCondition(key=key, match=MatchValue(value=value))
-                    for key, value in filter.items()
-                ]
-                if conditions:
-                    search_filter = Filter(must=cast(Any, conditions))
-
             search_result = client.query_points(
                 collection_name=collection_name,
                 query=query_vector.tolist(),
                 limit=k,
-                query_filter=search_filter,
+                query_filter=qdrant_filter(filter),
                 with_vectors=include_vectors,
                 with_payload=include_metadata,
             )
@@ -211,15 +201,8 @@ class QdrantInMemoryAdapter(IVectorStorePort):
                             else None
                         )
                     ),
-                    metadata={
-                        k: v
-                        for k, v in dict(hit.payload).items()
-                        if k not in {"payload", "_abi_id", "_abi_vector"}
-                    }
+                    metadata=metadata_from_stored(hit.payload, _INTERNAL)
                     if hit.payload and include_metadata
-                    else None,
-                    payload=hit.payload.get("payload")
-                    if hit.payload and "payload" in hit.payload
                     else None,
                 )
                 for hit in search_result.points
@@ -281,12 +264,7 @@ class QdrantInMemoryAdapter(IVectorStorePort):
             return VectorDocument(
                 id=str(payload.get("_abi_id", vector_id)),
                 vector=vector_array,
-                metadata={
-                    k: v
-                    for k, v in payload.items()
-                    if k not in {"payload", "_abi_id", "_abi_vector"}
-                },
-                payload=payload.get("payload"),
+                metadata=metadata_from_stored(payload, _INTERNAL),
             )
 
     def update_vector(
@@ -295,7 +273,6 @@ class QdrantInMemoryAdapter(IVectorStorePort):
         vector_id: str,
         vector: np.ndarray | None = None,
         metadata: dict[str, Any] | None = None,
-        payload: dict[str, Any] | None = None,
     ) -> None:
         check_collection_name(collection_name)
         with self._lock:
@@ -312,12 +289,9 @@ class QdrantInMemoryAdapter(IVectorStorePort):
                     ],
                 )
 
-            if metadata is not None or payload is not None or vector is not None:
-                new_payload = {}
-                if metadata:
-                    new_payload.update(metadata)
-                if payload:
-                    new_payload["payload"] = payload
+            if metadata is not None or vector is not None:
+                # Sets the given keys, keeps the others (Qdrant ``set_payload``).
+                new_payload = dict(metadata or {})
                 new_payload["_abi_id"] = vector_id
                 if vector is not None:
                     new_payload["_abi_vector"] = vector.tolist()
@@ -377,12 +351,7 @@ class QdrantInMemoryAdapter(IVectorStorePort):
                         vector=np.array(payload["_abi_vector"])
                         if include_vectors and "_abi_vector" in payload
                         else np.array([]),
-                        metadata={
-                            k: v
-                            for k, v in payload.items()
-                            if k not in {"payload", "_abi_id", "_abi_vector"}
-                        },
-                        payload=payload.get("payload"),
+                        metadata=metadata_from_stored(payload, _INTERNAL),
                     )
                 )
             return VectorPage(

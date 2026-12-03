@@ -8,7 +8,34 @@ from naas_abi_core.services.vector_store.adapters.QdrantInMemoryAdapter import (
 from naas_abi_core.services.vector_store.IVectorStorePort import VectorDocument
 from naas_abi_core.services.vector_store.IVectorStorePort_test import (
     GenericVectorStoreAdapterTest,
+    LegacyStore,
 )
+from qdrant_client.models import PointStruct
+
+
+def legacy_store_for(adapter: QdrantInMemoryAdapter) -> LegacyStore:
+    """Writes a point as the adapter did before #1749: the metadata at the point's
+    top level, the nested payload under its ``payload`` key."""
+
+    def store(collection_name, vector_id, vector, metadata, payload):
+        values = vector.tolist()
+        adapter._require_initialized().upsert(
+            collection_name=collection_name,
+            points=[
+                PointStruct(
+                    id=adapter._point_id(vector_id),
+                    vector=values,
+                    payload={
+                        **metadata,
+                        "payload": payload,
+                        "_abi_id": vector_id,
+                        "_abi_vector": values,
+                    },
+                )
+            ],
+        )
+
+    return store
 
 
 class TestQdrantInMemoryAdapter(GenericVectorStoreAdapterTest):
@@ -18,6 +45,10 @@ class TestQdrantInMemoryAdapter(GenericVectorStoreAdapterTest):
         adapter.initialize()
         yield adapter
         adapter.close()
+
+    @pytest.fixture
+    def legacy_store(self, adapter):
+        return legacy_store_for(adapter)
 
     def test_persistence_across_restart(self, tmp_path):
         storage_path = str(tmp_path / "qdrant-local")
@@ -31,8 +62,7 @@ class TestQdrantInMemoryAdapter(GenericVectorStoreAdapterTest):
                 VectorDocument(
                     id="doc-1",
                     vector=np.array([0.1, 0.2, 0.3, 0.4], dtype=np.float32),
-                    metadata={"kind": "test"},
-                    payload={"v": 1},
+                    metadata={"kind": "test", "v": 1},
                 )
             ],
         )
@@ -62,7 +92,6 @@ class TestQdrantInMemoryAdapter(GenericVectorStoreAdapterTest):
                         id=f"doc-{i}",
                         vector=vector,
                         metadata={"i": i},
-                        payload={"i": i},
                     )
                 ],
             )

@@ -1,8 +1,10 @@
+import dataclasses
 import re
+import warnings
 from abc import ABC, abstractmethod
 from collections.abc import Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import InitVar, dataclass
 from typing import Any
 
 import numpy as np
@@ -41,12 +43,72 @@ class CollectionNotFoundError(LookupError):
         super().__init__(message or f"Collection {collection_name!r} not found")
 
 
+# The data attached to a vector is its ``metadata``: the term of Pinecone, Chroma,
+# LangChain, LlamaIndex and sqlite-vec. Each adapter maps it to its backend's own term
+# (Qdrant: the point's payload). Older code also kept a nested dict, ``payload``, which
+# the Qdrant adapters stored under this key of the point (sqlite-vec: a column); it is
+# read back merged into the metadata, and never written any more
+# (docs/adr/20261203_vector_store_metadata.md). A metadata key named ``payload`` holding
+# a dict is therefore read back flattened: don't use that key.
+LEGACY_PAYLOAD_KEY = "payload"
+
+
+def merge_legacy_payload(
+    metadata: dict[str, Any] | None, payload: Any
+) -> dict[str, Any]:
+    """``metadata`` with the keys of a legacy nested ``payload`` added: metadata keys win
+    on a clash. A ``payload`` that is not a dict is no legacy payload: it is kept as the
+    ``payload`` metadata key it is."""
+    merged = dict(metadata or {})
+    if isinstance(payload, dict):
+        return {**payload, **merged}
+    if payload is not None:
+        merged.setdefault(LEGACY_PAYLOAD_KEY, payload)
+    return merged
+
+
+def metadata_from_stored(
+    stored: dict[str, Any] | None, hidden: frozenset[str] = frozenset()
+) -> dict[str, Any]:
+    """The metadata of a stored object holding it at its root (a Qdrant point's
+    payload): its keys but the ``hidden`` ones, with a legacy nested ``payload`` merged
+    in (root keys win)."""
+    stored = stored or {}
+    root = {
+        key: value
+        for key, value in stored.items()
+        if key != LEGACY_PAYLOAD_KEY and key not in hidden
+    }
+    return merge_legacy_payload(root, stored.get(LEGACY_PAYLOAD_KEY))
+
+
+def warn_payload_deprecated(argument: str, stacklevel: int = 3) -> None:
+    """The ``DeprecationWarning`` of a caller still passing a nested payload."""
+    warnings.warn(
+        f"{argument} is deprecated: pass the keys in metadata instead (they are "
+        "merged into it, metadata keys win). It will be removed.",
+        DeprecationWarning,
+        stacklevel=stacklevel,
+    )
+
+
 @dataclass
 class VectorDocument:
+    """A vector and its metadata.
+
+    ``payload=`` is deprecated: it warns and is merged into ``metadata`` (metadata keys
+    win); the document keeps no ``payload``.
+    """
+
     id: str
     vector: np.ndarray
-    metadata: dict[str, Any]
-    payload: dict[str, Any] | None = None
+    metadata: dict[str, Any] = dataclasses.field(default_factory=dict)
+    payload: InitVar[dict[str, Any] | None] = None
+
+    def __post_init__(self, payload: dict[str, Any] | None) -> None:
+        if payload is not None:
+            warn_payload_deprecated("VectorDocument(payload=...)", stacklevel=4)
+            self.metadata = merge_legacy_payload(self.metadata, payload)
 
 
 @dataclass
@@ -71,31 +133,39 @@ class CollectionInfo:
 
 @dataclass
 class SearchResult:
+    """A hit: ``metadata`` is None when it was not asked for.
+
+    ``payload=`` is deprecated, as on ``VectorDocument``."""
+
     id: str
     score: float
     vector: np.ndarray | None = None
     metadata: dict[str, Any] | None = None
-    payload: dict[str, Any] | None = None
+    payload: InitVar[dict[str, Any] | None] = None
+
+    def __post_init__(self, payload: dict[str, Any] | None) -> None:
+        if payload is not None:
+            warn_payload_deprecated("SearchResult(payload=...)", stacklevel=4)
+            self.metadata = merge_legacy_payload(self.metadata, payload)
 
 
-# Keyword search (``search_text``): the payload fields searched when none are named.
+# Keyword search (``search_text``): the metadata fields searched when none are named.
 DEFAULT_TEXT_FIELDS = ("text",)
-# The key under which the Qdrant adapters keep a document's ``payload`` in a point; a
-# bare field name is looked up in the metadata (the point's top level), then there.
-PAYLOAD_KEY = "payload"
 
 
 def field_paths(field: str) -> list[str]:
-    """Where a field of a keyword search or of its filter is looked up: a bare name in
-    the metadata, then in the payload (``text`` and ``payload.text``); a dotted path as
-    written."""
+    """Where a field of a keyword search or of a filter is looked up in a stored point:
+    a bare name at the metadata's top level, then in a legacy nested payload (``text``
+    and ``payload.text``, for points written before metadata was the one field); a
+    dotted path as written. Adapters that read the metadata merged
+    (``metadata_from_stored``) only need the first."""
     if "." in field:
         return [field]
-    return [field, f"{PAYLOAD_KEY}.{field}"]
+    return [field, f"{LEGACY_PAYLOAD_KEY}.{field}"]
 
 
 def _resolve(document: VectorDocument, path: str) -> Any:
-    value: Any = {**(document.metadata or {}), PAYLOAD_KEY: document.payload or {}}
+    value: Any = document.metadata or {}
     for part in path.split("."):
         if not isinstance(value, dict) or part not in value:
             return None
@@ -166,7 +236,6 @@ def scan_text(
                 and document.vector.size
                 else None,
                 metadata=document.metadata,
-                payload=document.payload,
             )
         )
         if len(found) >= k:
@@ -227,8 +296,8 @@ class IVectorStorePort(ABC):
     ) -> list[SearchResult]:
         """Keyword search: the documents whose text ``fields`` (``DEFAULT_TEXT_FIELDS``
         when None; see ``field_paths``) hold every word of ``query``, narrowed by exact
-        ``filter`` values, at most ``k``. Unranked (every score is 1.0), metadata and
-        payload included.
+        ``filter`` values, at most ``k``. Unranked (every score is 1.0), metadata
+        included.
 
         A backend that cannot do it raises ``NotImplementedError`` and says so in
         ``supports_text_search``.
@@ -251,7 +320,6 @@ class IVectorStorePort(ABC):
         vector_id: str,
         vector: np.ndarray | None = None,
         metadata: dict[str, Any] | None = None,
-        payload: dict[str, Any] | None = None,
     ) -> None:
         pass
 
@@ -271,7 +339,7 @@ class IVectorStorePort(ABC):
         cursor: str | None = None,
         include_vectors: bool = False,
     ) -> VectorPage:
-        """Page through every document, metadata and payload included.
+        """Page through every document, metadata included.
 
         Without ``include_vectors`` each document's vector is an empty array.
         """

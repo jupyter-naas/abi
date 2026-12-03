@@ -45,6 +45,9 @@ from naas_abi_core.services.vector_store.adapters.primary.vector_store__primary_
 from naas_abi_core.services.vector_store.adapters.QdrantInMemoryAdapter import (
     QdrantInMemoryAdapter,
 )
+from naas_abi_core.services.vector_store.adapters.QdrantInMemoryAdapter_test import (
+    legacy_store_for,
+)
 from naas_abi_core.services.vector_store.adapters.secondary.VectorStoreSecondaryAdapterNATSClient import (
     VectorStoreSecondaryAdapterNATSClient,
     _raise_for_error,
@@ -271,7 +274,9 @@ def nats_url(tmp_path_factory):
         # pattern in ObjectStorageSecondaryAdapterNATSClient_test.py.
         from testcontainers.core.container import DockerContainer
 
-        with DockerContainer("nats:2.14.7-alpine").with_exposed_ports(4222) as container:
+        with DockerContainer("nats:2.14.7-alpine").with_exposed_ports(
+            4222
+        ) as container:
             host = container.get_container_host_ip()
             port = container.get_exposed_port(4222)
             url = f"nats://{host}:{port}"
@@ -305,8 +310,16 @@ class TestVectorStoreSecondaryAdapterNATSClient(GenericVectorStoreAdapterTest):
     client, over a live NATS server."""
 
     @pytest.fixture
-    def adapter(self, nats_url):
-        wrapped = QdrantInMemoryAdapter(storage_path=":memory:")
+    def wrapped(self):
+        return QdrantInMemoryAdapter(storage_path=":memory:")
+
+    @pytest.fixture
+    def legacy_store(self, wrapped):
+        # Older code wrote the point on the serving side: the client reads it back.
+        return legacy_store_for(wrapped)
+
+    @pytest.fixture
+    def adapter(self, nats_url, wrapped):
         server = _PrimaryAdapterServer(nats_url, JWT_SECRET, wrapped)
         server.start()
 
@@ -380,8 +393,7 @@ def test_search_round_trips_real_similarity_scores(nats_url):
                 VectorDocument(
                     id="doc-1",
                     vector=np.array([1.0, 0.0, 0.0], dtype=np.float32),
-                    metadata={"category": "a"},
-                    payload={"raw": "x"},
+                    metadata={"category": "a", "raw": "x"},
                 )
             ],
         )
@@ -397,7 +409,7 @@ def test_search_round_trips_real_similarity_scores(nats_url):
         assert len(results) == 1
         assert results[0].id == "doc-1"
         assert results[0].score >= 0.99
-        assert results[0].metadata == {"category": "a"}
+        assert results[0].metadata == {"category": "a", "raw": "x"}
     finally:
         client.close()
         server.stop()

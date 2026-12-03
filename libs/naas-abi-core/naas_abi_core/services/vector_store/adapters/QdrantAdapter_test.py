@@ -2,14 +2,39 @@ import os
 import uuid
 
 import pytest
+from qdrant_client.models import PointStruct
 
-from ..IVectorStorePort_test import GenericVectorStoreAdapterTest, TextSearchContract
+from ..IVectorStorePort_test import (
+    GenericVectorStoreAdapterTest,
+    LegacyStore,
+    TextSearchContract,
+)
 from .QdrantAdapter import QdrantAdapter
+
+
+def legacy_store_for(adapter: QdrantAdapter) -> LegacyStore:
+    """Writes a point as the adapter did before #1749: the metadata at the point's
+    top level, the nested payload under its ``payload`` key."""
+
+    def store(collection_name, vector_id, vector, metadata, payload):
+        assert adapter.client is not None
+        adapter.client.upsert(
+            collection_name=collection_name,
+            points=[
+                PointStruct(
+                    id=vector_id,
+                    vector=vector.tolist(),
+                    payload={**metadata, "payload": payload},
+                )
+            ],
+        )
+
+    return store
 
 
 @pytest.mark.skipif(
     os.getenv("QDRANT_HOST") is None,
-    reason="Qdrant integration tests require QDRANT_HOST to be set"
+    reason="Qdrant integration tests require QDRANT_HOST to be set",
 )
 class TestQdrantAdapter(GenericVectorStoreAdapterTest):
     @pytest.fixture
@@ -18,30 +43,34 @@ class TestQdrantAdapter(GenericVectorStoreAdapterTest):
             host=os.getenv("QDRANT_HOST", "localhost"),
             port=int(os.getenv("QDRANT_PORT", "6333")),
             api_key=os.getenv("QDRANT_API_KEY"),
-            https=os.getenv("QDRANT_HTTPS", "false").lower() == "true"
+            https=os.getenv("QDRANT_HTTPS", "false").lower() == "true",
         )
-        
+
         adapter.initialize()
-        
+
         try:
             adapter.delete_collection("test_collection")
         except Exception:  # noqa: BLE001,S110
             pass
-        
+
         yield adapter
-        
+
         try:
             adapter.delete_collection("test_collection")
         except Exception:  # noqa: BLE001,S110
             pass
-        
+
         adapter.close()
+
+    @pytest.fixture
+    def legacy_store(self, adapter):
+        return legacy_store_for(adapter)
 
     def test_distance_metric_mapping(self):
         adapter = QdrantAdapter()
-        
+
         from qdrant_client.models import Distance
-        
+
         assert adapter._get_distance_metric("cosine") == Distance.COSINE
         assert adapter._get_distance_metric("euclidean") == Distance.EUCLID
         assert adapter._get_distance_metric("dot") == Distance.DOT
@@ -49,15 +78,16 @@ class TestQdrantAdapter(GenericVectorStoreAdapterTest):
 
     def test_adapter_not_initialized_error(self):
         adapter = QdrantAdapter()
-        
+
         with pytest.raises(RuntimeError, match="Adapter not initialized"):
             adapter.create_collection("test", 128)
-        
+
         with pytest.raises(RuntimeError, match="Adapter not initialized"):
             adapter.list_collections()
-        
+
         with pytest.raises(RuntimeError, match="Adapter not initialized"):
             adapter.store_vectors("test", [])
+
 
 @pytest.mark.skipif(
     os.getenv("QDRANT_HOST") is None,
@@ -94,6 +124,10 @@ class TestQdrantAdapterSearchText(TextSearchContract):
         except Exception:  # noqa: BLE001,S110
             pass
         adapter.close()
+
+    @pytest.fixture
+    def legacy_store(self, adapter):
+        return legacy_store_for(adapter)
 
     def test_a_full_text_index_is_made_once(self, adapter, text_collection):
         adapter.search_text(text_collection, "python")

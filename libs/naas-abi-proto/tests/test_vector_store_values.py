@@ -5,9 +5,11 @@ import pytest
 
 from naas_abi_proto.vector_store.v1 import vector_store_pb2
 from naas_abi_proto.vector_store.values import (
+    DEPRECATED_FIELDS,
     JSON_OBJECT_FIELDS,
     decode_object,
     encode_object,
+    merge_into_metadata,
 )
 
 BIG = 2**60 + 1
@@ -65,3 +67,12 @@ def test_the_registry_names_every_json_object_field_of_the_contract():
     assert named == {
         (message, field) for message, fields in JSON_OBJECT_FIELDS.items() for field in fields
     }
+
+
+def test_a_deprecated_payload_merges_into_the_metadata_whose_keys_win():
+    assert merge_into_metadata({"a": 1}, {"a": 2, "b": 3}) == {"a": 1, "b": 3}
+    assert merge_into_metadata(None, {"b": 3}) == {"b": 3}
+    assert merge_into_metadata({"a": 1}, None) == {"a": 1}
+    assert merge_into_metadata(None, None) is None
+    for message, fields in DEPRECATED_FIELDS.items():
+        assert set(fields) <= set(JSON_OBJECT_FIELDS[message])

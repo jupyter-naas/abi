@@ -213,20 +213,21 @@ from naas_abi_core.services.vector_store.VectorStoreService import VectorStoreSe
 
 vector_store = engine.services.vector_store
 
-# Store embeddings
-vector_store.upsert(
+# Store embeddings, each with its metadata
+vector_store.add_documents(
     collection_name="intents",
-    vectors=[embedding],
     ids=["intent_1"],
-    payloads=[{"text": "user query"}]
+    vectors=[embedding],
+    metadata=[{"text": "user query"}],
 )
 
 # Search similar vectors
-results = vector_store.search(
+results = vector_store.search_similar(
     collection_name="intents",
     query_vector=query_embedding,
-    limit=5
+    k=5,
 )
+results[0].metadata["text"]
 ```
 
 #### Object Storage Service
