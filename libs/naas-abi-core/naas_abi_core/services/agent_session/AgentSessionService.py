@@ -11,25 +11,26 @@ import builtins
 import queue
 import time
 from collections import deque
-from collections.abc import Iterator
-from typing import TYPE_CHECKING, Any, Self
+from typing import TYPE_CHECKING, Any
 
 from naas_abi_core.engine.call_context import ANONYMOUS_PRINCIPAL, call_subject
 from naas_abi_core.services.agent_session.AgentSessionPorts import (
     FINAL_STATES,
-    AgentSessionError,
+    AgentSessions,
     AgentTransport,
     Answer,
     CapacityError,
     Clock,
     EventKind,
     Ids,
+    InvalidContentError,
     LivePublisher,
     ProfileResolver,
     RandomIds,
     Session,
     SessionClosedError,
     SessionEvent,
+    SessionEventStream,
     SessionNotFoundError,
     SessionPage,
     SessionState,
@@ -58,11 +59,6 @@ if TYPE_CHECKING:
     from naas_abi_core.engine.IEngine import IEngine
 
 
-class InvalidContentError(AgentSessionError):
-    code = "INVALID_REQUEST"
-    status = 422
-
-
 def text_content(content: str | list[dict[str, Any]]) -> list[dict[str, Any]]:
     """A prompt's content blocks: text only in this version."""
     if isinstance(content, str):
@@ -80,7 +76,7 @@ def text_content(content: str | list[dict[str, Any]]) -> list[dict[str, Any]]:
     return blocks
 
 
-class EventStream:
+class EventStream(SessionEventStream):
     """A session's events after ``after_seq``: stored, then live, with no gap
     and no duplicate.
 
@@ -112,6 +108,7 @@ class EventStream:
         self._next = max(0, after_seq) + 1
         self._backlog: deque[SessionEvent] = deque()
         self._read_store = True
+        self._polled = time.monotonic()  # the last store read or live event
         self._final = False
         self.ended = False
 
@@ -126,6 +123,8 @@ class EventStream:
                 self._session_id, after_seq=self._next - 1, limit=self.PAGE
             )
         )
+        # After the read: a slow store never makes the next poll due at once.
+        self._polled = time.monotonic()
         if len(self._backlog) >= self.PAGE:
             self._read_store = True  # more after this page
 
@@ -159,41 +158,37 @@ class EventStream:
                         continue
                     self.close()
                     return None
-            wait = self._poll
+            # The caller's deadline first: a slow store never keeps a read past it.
+            now = time.monotonic()
+            if deadline is not None and now >= deadline:
+                return None
+            # The store is read again once ``poll_seconds`` pass with no store
+            # read and no live event, however short the caller's timeouts are.
+            quiet = now - self._polled
+            if quiet >= self._poll:
+                self._read_store = True  # the store is the truth
+                continue
+            wait = self._poll - quiet
             if deadline is not None:
-                wait = min(wait, deadline - time.monotonic())
-                if wait <= 0:
-                    return None
+                wait = min(wait, deadline - now)
             try:
                 live = self._live.get(timeout=wait)
             except queue.Empty:
-                self._read_store = True  # the store is the truth
                 continue
             if live.seq == self._next:
+                self._polled = time.monotonic()  # not quiet
                 self._backlog.append(live)
             elif live.seq > self._next:
                 self._read_store = True  # a gap: the store has it
         return None
-
-    def __iter__(self) -> Iterator[SessionEvent]:
-        while not self.ended:
-            event = self.read()
-            if event is not None:
-                yield event
 
     def close(self) -> None:
         if not self.ended:
             self.ended = True
             self._subscription.close()
 
-    def __enter__(self) -> Self:
-        return self
 
-    def __exit__(self, *exc: object) -> None:
-        self.close()
-
-
-class AgentSessionService(ServiceBase):
+class AgentSessionService(ServiceBase, AgentSessions):
     """Start, prompt, answer, cancel, resume, close, list, get, events, stream.
 
     A session is personal: ``session/<owner>/<id>``, placed in the container of

@@ -1,0 +1,57 @@
+"""The NATS contract of ``agent_session`` that its primary and its client share:
+subjects, the auth header, the follow stream and how a refusal goes on the wire.
+
+Its own module, as ``activity_log_nats_contract`` is: neither adapter imports
+the other. The messages are ``naas_abi_proto/agent_session/v1/agent_session.proto``.
+"""
+
+from __future__ import annotations
+
+from naas_abi_core.services.agent_session.AgentSessionPorts import (
+    ERRORS_BY_CODE,
+    SessionNotFoundError,
+)
+from naas_abi_core.services.iam.guard import raise_authorization_error
+
+SERVICE_NAME = "agent_session"
+SERVICE_VERSION = "1.0.0"
+SUBJECT_PREFIX = "abi.svc.agent_session.v1"
+# Follow: a transfer/v1 stream, operation ``follow`` (``FOLLOW``).
+TRANSFER_PREFIX = f"{SUBJECT_PREFIX}.transfer"
+FOLLOW = "follow"
+
+# The request and reply operations, each on ``<SUBJECT_PREFIX>.<operation>``.
+OPERATIONS = (
+    "start",
+    "prompt",
+    "answer",
+    "cancel",
+    "resume",
+    "close",
+    "list",
+    "list_all",
+    "get",
+    "events",
+)
+
+# The header that carries the caller's engine token (``engine.nats_auth``).
+AUTH_HEADER = "Nats-Auth-Token"
+
+# Refusals a caller can try again later: no runner here, or no room for an agent.
+RETRYABLE = frozenset({"CAPACITY", "UNAVAILABLE"})
+
+
+def raise_for_error(code: str, message: str, session_id: str | None) -> None:
+    """Raise what the primary encoded: the service's own refusal by its code,
+    ``SessionNotFoundError`` for ``NOT_FOUND`` on a session (IAM's
+    ``ResourceNotFoundError`` for a call that names none: a start, a list),
+    IAM's ``PermissionDeniedError``, else ``RuntimeError``."""
+    if code == "NOT_FOUND" and session_id:
+        error = SessionNotFoundError(session_id)
+        error.args = (message,)
+        raise error
+    raise_authorization_error(code, message)
+    cls = ERRORS_BY_CODE.get(code)
+    if cls is not None:
+        raise cls(message)
+    raise RuntimeError(f"agent_session NATS RPC failed ({code}): {message}")

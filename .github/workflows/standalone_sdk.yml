@@ -119,6 +119,7 @@ jobs:
             libs/naas-abi-core/naas_abi_core/services/document/adapters \
             libs/naas-abi-core/naas_abi_core/services/event \
             libs/naas-abi-core/naas_abi_core/services/activity_log \
+            libs/naas-abi-core/naas_abi_core/services/agent_session \
             libs/naas-abi-core/naas_abi_core/services/vector_store \
             libs/naas-abi-core/naas_abi_core/services/triple_store/adapters \
             libs/naas-abi-core/naas_abi_core/engine/engine_loaders/EngineJobLoader_integration_test.py \

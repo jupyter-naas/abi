@@ -1,0 +1,81 @@
+"""Sessions, events, prompts and answers round-trip on the wire."""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime
+
+from naas_abi_proto.agent_session.v1 import agent_session_pb2 as pb
+
+from naas_abi_core.services.agent_session.adapters.agent_session_codec import (
+    answer_to_pb,
+    content_to_pb,
+    decode_frame,
+    event_to_pb,
+    pb_to_answer,
+    pb_to_content,
+    pb_to_event,
+    pb_to_session,
+    session_to_pb,
+)
+from naas_abi_core.services.agent_session.AgentSessionPorts import (
+    AgentInfo,
+    Answer,
+    EventKind,
+    Session,
+    SessionEvent,
+    SessionState,
+)
+
+T0 = datetime(2026, 12, 1, 12, 30, tzinfo=UTC)
+
+
+def test_a_session_round_trips():
+    session = Session(
+        id="s-1",
+        owner="usr_1",
+        workspace_id="ws-1",
+        profile_id="fake",
+        state=SessionState.WAITING,
+        created_at=T0,
+        updated_at=T0,
+        last_activity_at=T0,
+        container="abi:nexus:organization/org-1/nexus:workspace/ws-1",
+        title="First",
+        acp_session_id="acp-1",
+        agent=AgentInfo("fake", "1.0", 1, True),
+        mode="default",
+        current_turn_id="t-1",
+        open_requests=(("r-1", "permission"),),
+        last_seq=7,
+        runner="engine-1",
+        version=3,
+    )
+    assert pb_to_session(session_to_pb(session)) == session
+    bare = session.but(container=None, acp_session_id=None, agent=None, runner=None)
+    assert pb_to_session(session_to_pb(bare)) == bare
+
+
+def test_an_event_keeps_its_integers_and_nested_values():
+    event = SessionEvent(
+        session_id="s-1",
+        seq=2**40,
+        at=T0,
+        kind=EventKind.USAGE,
+        data={"tokens": {"input": 2**60, "output": 3}, "cost": {"amount": 0.5}},
+        turn_id="t-1",
+    )
+    assert pb_to_event(event_to_pb(event)) == event
+    frame = pb.FollowFrame(events=[event_to_pb(event)], end=True)
+    assert decode_frame(frame.SerializeToString()) == ([event], True)
+
+
+def test_prompts_and_answers():
+    assert pb_to_content(content_to_pb("hi")) == [{"type": "text", "text": "hi"}]
+    # A block with no text stays without text: the service refuses it.
+    assert pb_to_content(content_to_pb([{"type": "image"}])) == [{"type": "image"}]
+    for answer in (
+        Answer(option_id="allow"),
+        Answer(action="accept", content={"question_1": "yes", "n": 2}),
+        Answer(action="decline"),
+    ):
+        assert pb_to_answer(answer_to_pb(answer, pb.AnswerRequest())) == answer
