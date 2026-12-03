@@ -4,6 +4,7 @@ import io
 import zipfile
 from dataclasses import dataclass
 
+import numpy as np
 import pytest
 from naas_abi.apps.nexus.apps.api.app.services.chat.chat_file_ingestion import (
     ChatFileIngestionError,
@@ -11,6 +12,10 @@ from naas_abi.apps.nexus.apps.api.app.services.chat.chat_file_ingestion import (
 )
 from naas_abi_core.services.cache.CachePort import CachedData, CacheNotFoundError
 from naas_abi_core.services.cache.CacheService import TIER_COLD, CacheService
+from naas_abi_core.services.vector_store.adapters.QdrantInMemoryAdapter import (
+    QdrantInMemoryAdapter,
+)
+from naas_abi_core.services.vector_store.VectorStoreService import VectorStoreService
 
 # ---------------------------------------------------------------------------
 # In-memory test doubles
@@ -67,23 +72,18 @@ class _VectorStoreCall:
     ids_count: int
 
 
-class _MemoryVectorStore:
+class _MemoryVectorStore(VectorStoreService):
+    """The engine's vector store over Qdrant in memory, recording the writes."""
+
     def __init__(self):
-        self.collections: dict[str, int] = {}
+        super().__init__(QdrantInMemoryAdapter(storage_path=":memory:"))
         self.calls: list[_VectorStoreCall] = []
         self.metadata: list[dict] = []
 
-    def ensure_collection(
-        self,
-        collection_name: str,
-        dimension: int,
-        distance_metric: str = "cosine",
-    ) -> None:
-        self.collections[collection_name] = dimension
-
-    def add_documents(self, collection_name, ids, vectors, metadata=None) -> None:
+    def add_documents(self, collection_name, ids, vectors, metadata=None, **kwargs) -> None:
         self.calls.append(_VectorStoreCall(collection_name=collection_name, ids_count=len(ids)))
         self.metadata.extend(metadata or [])
+        super().add_documents(collection_name, ids, vectors, metadata=metadata, **kwargs)
 
 
 def _make_service() -> ChatFileIngestionService:
@@ -301,6 +301,121 @@ def test_idempotent_ingest_same_file_twice() -> None:
     written_keys = [k for k, cnt in adapter.write_count.items() if k.startswith("embeddings:")]
     assert len(written_keys) == 1
     assert adapter.write_count[written_keys[0]] == 1
+
+
+# ---------------------------------------------------------------------------
+# Tests: the index's embedding model (docs/adr/20261203_vector_collection_model_in_core.md)
+# ---------------------------------------------------------------------------
+
+
+def _ingest(service: ChatFileIngestionService, name: str, model: str, dimension: int = 32):
+    return service.upload_and_ingest(
+        workspace_id="ws-1",
+        user_id="u",
+        conversation_id="conv-model",
+        filename=name,
+        content=f"Notes of {name}\n".encode() * 100,
+        embedding_model=model,
+        embedding_dimension=dimension,
+    )
+
+
+@pytest.fixture
+def offline_models(monkeypatch):
+    """Any model name embeds offline (hash-based), so two models can be told apart."""
+    from naas_abi.apps.nexus.apps.api.app.services.chat import chat_file_ingestion
+    from naas_abi.apps.nexus.apps.api.app.services.chat.chat_file_embeddings import (
+        embed_many_hash,
+    )
+
+    embedded: list[str] = []
+
+    def embed_texts(texts, model, dimension, on_progress=None):
+        embedded.append(model)
+        return embed_many_hash(texts, model, dimension)
+
+    monkeypatch.setattr(chat_file_ingestion, "embed_texts", embed_texts)
+    return embedded
+
+
+def _service_on(vs: _MemoryVectorStore) -> ChatFileIngestionService:
+    return ChatFileIngestionService(
+        object_storage=_MemoryObjectStorage(),
+        vector_store=vs,
+        cache_service=CacheService(adapters=[(TIER_COLD, _MemoryCacheAdapter())]),
+    )
+
+
+def test_a_new_conversation_index_records_its_embedding_model() -> None:
+    vs = _MemoryVectorStore()
+
+    result = _ingest(_service_on(vs), "a.txt", "hash-v1")
+
+    info = vs.get_collection_info(result.collection_name)
+    assert info.embedding_model == "hash-v1"
+    assert info.dimension == 32
+
+
+def test_files_of_the_same_model_share_the_index() -> None:
+    vs = _MemoryVectorStore()
+    service = _service_on(vs)
+
+    first = _ingest(service, "a.txt", "hash-v1")
+    second = _ingest(service, "b.txt", "hash-v1")
+
+    info = vs.get_collection_info(first.collection_name)
+    assert info.embedding_model == "hash-v1"
+    assert info.size == first.chunks_count + second.chunks_count
+
+
+def test_another_model_is_refused_on_a_filled_index(offline_models) -> None:
+    """Vectors of two models are not comparable, even at the same dimension: the
+    index keeps the model it holds and the file is refused before it is embedded,
+    nothing written."""
+    vs = _MemoryVectorStore()
+    service = _service_on(vs)
+    first = _ingest(service, "a.txt", "hash-v1")
+
+    with pytest.raises(ChatFileIngestionError, match="hash-v1") as refused:
+        _ingest(service, "b.txt", "hash-v2")
+
+    assert "hash-v2" in str(refused.value)
+    assert offline_models == ["hash-v1"]
+    info = vs.get_collection_info(first.collection_name)
+    assert info.embedding_model == "hash-v1"
+    assert info.size == first.chunks_count
+
+
+@pytest.mark.usefixtures("offline_models")
+def test_an_empty_index_takes_the_model_of_its_next_file() -> None:
+    """An index emptied of its vectors (or created with no model) holds nothing to
+    mix with: it records the model of the file now written."""
+    vs = _MemoryVectorStore()
+    vs.ensure_collection("chat_conv-model", dimension=32, embedding_model="hash-v1")
+
+    _ingest(_service_on(vs), "a.txt", "hash-v2")
+
+    assert vs.get_collection_info("chat_conv-model").embedding_model == "hash-v2"
+
+
+@pytest.mark.usefixtures("offline_models")
+def test_an_unrecorded_index_whose_vectors_name_another_model_is_refused() -> None:
+    """An index older than the recorded model: its vectors' own
+    ``embedding_model`` tells what it holds."""
+    vs = _MemoryVectorStore()
+    vs.ensure_collection("chat_conv-model", dimension=32)
+    vs.add_documents(
+        "chat_conv-model",
+        ["00000000-0000-0000-0000-000000000001"],
+        [np.ones(32)],
+        metadata=[{"embedding_model": "hash-v1", "text": "older"}],
+    )
+
+    with pytest.raises(ChatFileIngestionError, match="hash-v1"):
+        _ingest(_service_on(vs), "a.txt", "hash-v2")
+    same = _ingest(_service_on(vs), "b.txt", "hash-v1")
+
+    assert vs.get_collection_info("chat_conv-model").size == 1 + same.chunks_count
 
 
 # ---------------------------------------------------------------------------

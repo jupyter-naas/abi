@@ -125,6 +125,8 @@ def test_the_start_embeds_the_graph_names() -> None:
     collections = engine.services.vector_store.collections
     assert len(collections["linkedin_persons"]) == 3
     assert len(collections["linkedin_companies"]) == 2
+    # Recorded with the model the names are embedded with: the default one.
+    assert set(engine.services.vector_store.models.values()) == {"fake-embeddings"}
 
 
 def test_the_module_never_imports_abi_core() -> None:
