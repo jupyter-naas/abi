@@ -13,7 +13,6 @@ import {
   type WorkspaceGroup,
 } from '@/lib/workspace-picker';
 import { getWorkspaceHomePath } from '@/lib/feature-access';
-import { markAppsSkipRestore } from '@/app/workspace/[workspaceId]/apps/lib/apps-route';
 import { useWorkspaceStore, type Workspace } from '@/stores/workspace';
 import { WorkspaceMark, WorkspaceMarkFrame } from '../workspace-mark';
 import { shellTokens } from '../tokens';
@@ -45,7 +44,6 @@ export function WorkspacesSection({ onPicked }: { onPicked?: () => void }) {
       return;
     }
     setActiveConversation(null);
-    markAppsSkipRestore();
     setCurrentWorkspace(workspace.id);
     router.push(getWorkspaceHomePath(workspace.id));
     onPicked?.();

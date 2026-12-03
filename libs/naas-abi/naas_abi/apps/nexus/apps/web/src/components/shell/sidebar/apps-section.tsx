@@ -19,7 +19,6 @@ import {
   recordToOpenModule, toRecord, toTenantRecord,
   type AppRecord, type AppsResponse,
 } from '@/app/workspace/[workspaceId]/apps/components/types';
-import { forgetAppsLastOpen } from '@/app/workspace/[workspaceId]/apps/lib/apps-route';
 import {
   APPS_FACET_KEYS, APPS_SIDEBAR_LAYOUTS, APPS_SIDEBAR_LAYOUT_KEY, appsFacetLabel, appsFacetOptions,
   filterByFacets, groupAppsByModule, matchesAppsSearch, parseAppsFacets, parseAppsSidebarLayout,
@@ -338,7 +337,6 @@ export function AppsSection({ collapsed, detailOnly }: { collapsed: boolean; det
       <div className="space-y-0.5">
         <Link
           href={withAppsFacets(basePath, facets)}
-          onClick={() => forgetAppsLastOpen(currentWorkspaceId)}
           aria-current={isOnApps && !openAppModule ? 'page' : undefined}
           className="shell-sidebar-home"
         >

@@ -5,9 +5,9 @@ import { createPortal } from 'react-dom';
 import { useRouter } from 'next/navigation';
 import { Search } from 'lucide-react';
 import { cn } from '@/lib/utils';
-import { markAppsSkipRestore } from '@/app/workspace/[workspaceId]/apps/lib/apps-route';
 import { getWorkspacePath } from '@/components/shell/sidebar/utils';
 import { useFeature } from '@/hooks/use-feature';
+import { useFeatureEntryPath } from '@/hooks/use-feature-entry-path';
 import { getWorkspaceHomePath } from '@/lib/feature-access';
 import { TOPNAV_HEIGHT } from '@/lib/shell-columns';
 import {
@@ -29,6 +29,7 @@ import { useOpensWorkspaceSettings } from '@/hooks/use-workspace-settings-access
 
 export function QuickOpen() {
   const router = useRouter();
+  const featureEntryPath = useFeatureEntryPath();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [activeIndex, setActiveIndex] = useState(0);
@@ -244,7 +245,6 @@ export function QuickOpen() {
       if (action.kind === 'workspace') {
         if (action.workspaceId !== currentWorkspaceId) {
           setActiveConversation(null);
-          markAppsSkipRestore();
           setCurrentWorkspace(action.workspaceId);
           router.push(getWorkspaceHomePath(action.workspaceId));
         }
@@ -279,11 +279,13 @@ export function QuickOpen() {
         close();
         return;
       }
-      router.push(action.href);
+      // A feature opens where it was left in this tab, else its top.
+      router.push(item.group === 'navigate' ? featureEntryPath(action.href) : action.href);
       close();
     },
     [
       currentWorkspaceId,
+      featureEntryPath,
       router,
       setActiveConversation,
       setCurrentWorkspace,
