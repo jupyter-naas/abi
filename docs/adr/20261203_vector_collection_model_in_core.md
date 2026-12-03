@@ -4,7 +4,7 @@
 - **Date:** 2026-12-03
 - **Relates to:** supersedes the "the setting is Nexus's" part of `20261202_vector_collection_embedding_model.md`
   (decisions 1 to 3); `20261203_vector_store_metadata.md`. Epic #1768, S1 #1769, S2 #1770 (decision 3
-  relaxed, decision 7).
+  relaxed, decision 8).
 
 ## Context
 
@@ -59,9 +59,18 @@ Another module reading the store saw neither, and nothing stopped a collection f
    a collection lets them set its model, and nothing else does.
 6. **Per-point `embedding_model` metadata is no longer required.** Existing points keep it as provenance; new
    writers may omit it. Existing collections are backfilled from their vectors' `metadata.embedding_model`
-   (decision 7); Nexus reads and sets the model through the core and drops its own setting (S3, #1771);
-   writers record the model of the collections they create (S4, #1772).
-7. **Backfill of existing collections, at the boot of the engine that owns the store** (S2, #1770;
+   (S2, #1770, decision 8); Nexus reads and sets the model through the core and drops its own setting (S3,
+   #1771, decision 7); writers record the model of the collections they create (S4, #1772).
+7. **Nexus** (S3, #1771). `VectorsService` reads a collection's model from `get_collection_info`, passes the
+   model of a new collection to `ensure_collection`, and sets or clears it with
+   `set_collection_embedding_model`, as the caller (the kernel's IAM decides, beside Nexus's own
+   `SetVectorCollectionModel` and placement checks, unchanged). `EmbeddingModelLockedError` is answered 409
+   with the store's reason; the Info tab shows it, and on a collection holding vectors made with a recorded
+   model it shows why the model cannot change instead of a picker. Nexus's `vector_collection_models` table,
+   its store and the resolution order (`model_source`) are gone (migration 0079 drops the table). Semantic
+   search still embeds the query in Nexus, with the collection's model and the query instruction the model
+   registry declares (#1773): the store never embeds.
+8. **Backfill of existing collections, at the boot of the engine that owns the store** (S2, #1770;
    `services/vector_store/CollectionModelBackfill.py`).
    - **What.** For each collection that records no model, it reads the first page of vectors (100) and
      records the first one's `metadata.embedding_model` through `set_collection_embedding_model` (decision
@@ -77,13 +86,15 @@ Another module reading the store saw neither, and nothing stopped a collection f
      without NATS, or the serving engine (also after a standby takes over). A client or standby engine does
      not: its store is the serving engine's, which backfills it. Nor does an engine whose vector store is
      itself a NATS client. Boot does not wait on it and cannot fail with it.
-   - **Why at boot, not a CLI command or a job.** The repo's data migrations of this kind run where the data
-     is owned, as part of the service coming up: the SqliteVec `collection_models` table, the IAM store's
-     schema, the agent memory checkpointer. An `abi` command would open the backend from the operator's
-     host (the store's hostnames are the stack's, and a NATS-client config would run it as the operator, not
-     the engine), and a kernel job exists in NATS mode only. At boot it runs once per deploy on every
-     install, needs no operator step, and costs one `get_collection_info` per collection plus one page per
-     collection still without a model. To run it again, restart the engine.
+   - **Why at boot, not a CLI command or a job.** Small in-place upgrades of a store's own data run where
+     the data is owned, as the service comes up (the SqliteVec `collection_models` table, the IAM store's
+     schema); the agent memory copy is a job and an `abi` command because it moves a large history between
+     stores, with a dry run first. This backfill is small, in place and needs no review: an `abi` command
+     would open the backend from the operator's host (the store's hostnames are the stack's, and a
+     NATS-client config would run it as the operator, not the engine), and a kernel job exists in NATS mode
+     only. At boot it runs once per deploy on every install, needs no operator step, and costs one
+     `get_collection_info` per collection plus one page per collection still without a model. To run it
+     again, restart the engine.
 
 ## Consequences
 

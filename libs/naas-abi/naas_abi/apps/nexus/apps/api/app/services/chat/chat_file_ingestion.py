@@ -23,6 +23,7 @@ from naas_abi_core.services.cache.CachePort import CacheNotFoundError, DataType
 from naas_abi_core.services.cache.CacheService import CacheService
 from naas_abi_core.services.object_storage.ObjectStoragePort import Exceptions
 from naas_abi_core.services.object_storage.ObjectStorageService import ObjectStorageService
+from naas_abi_core.services.vector_store.IVectorStorePort import EmbeddingModelLockedError
 from naas_abi_core.services.vector_store.VectorStoreService import VectorStoreService
 
 # Callback type: (stage_name, overall_progress_pct 0-100) -> None
@@ -144,6 +145,10 @@ class ChatFileIngestionService:
             workspace_id, file_sha, embedding_model, embedding_dimension
         )
         collection_name = build_chat_collection_name(conversation_id)
+        # An index of another model refuses the file before it is converted and
+        # embedded; the write checks again (another file may have come meanwhile).
+        if collection_name in self.vector_store.list_collections():
+            self._check_index_model(collection_name, embedding_model)
 
         cache_hit = False
         markdown = ""
@@ -273,7 +278,9 @@ class ChatFileIngestionService:
             collection_name=collection_name,
             dimension=embedding_dimension,
             distance_metric="cosine",
+            embedding_model=embedding_model,
         )
+        self._check_index_model(collection_name, embedding_model)
 
         # Qdrant has a default payload size limit of 32 MB per upsert request.
         # For large documents (hundreds of pages) a single batch of all chunks
@@ -333,6 +340,36 @@ class ChatFileIngestionService:
                 # Map batch completion (0-100) to 92-99 % overall.
                 batch_pct = int(end / total * 100)
                 on_progress("upserting", 92 + int(batch_pct * 0.07))
+
+    def _check_index_model(self, collection_name: str, embedding_model: str) -> None:
+        """One model per conversation index (docs/adr/20261203_vector_collection_model_in_core.md).
+
+        A new index was created with ``embedding_model``; an empty one records it;
+        one holding vectors of another model refuses the file: vectors of two models
+        are not comparable, and the index's other files would stop matching. An
+        index older than the recorded model is judged by its vectors' own
+        ``embedding_model``, and stays unrecorded (the store records a model on an
+        empty collection only)."""
+        info = self.vector_store.get_collection_info(collection_name)
+        recorded = info.embedding_model
+        if recorded == embedding_model:
+            return
+        if recorded is None and info.size > 0:
+            recorded = self._model_of_first_vector(collection_name)
+            if recorded in (None, embedding_model):
+                return
+            raise _mixed_models(recorded, embedding_model)
+        try:
+            self.vector_store.set_collection_embedding_model(collection_name, embedding_model)
+        except EmbeddingModelLockedError as exc:
+            raise _mixed_models(exc.current or recorded, embedding_model) from exc
+
+    def _model_of_first_vector(self, collection_name: str) -> str | None:
+        page = self.vector_store.list_documents(collection_name, limit=1)
+        for document in page.documents:
+            model = (document.metadata or {}).get("embedding_model")
+            return model if isinstance(model, str) and model else None
+        return None
 
     def _to_markdown(
         self,
@@ -566,6 +603,14 @@ class ChatFileIngestionService:
         if not parts:
             raise ChatFileIngestionError("Empty content extracted from XLSX")
         return "\n\n".join(parts).strip()
+
+
+def _mixed_models(index_model: str | None, embedding_model: str) -> ChatFileIngestionError:
+    return ChatFileIngestionError(
+        f"This conversation's file index holds vectors of {index_model!r}; a file "
+        f"embedded with {embedding_model!r} cannot join it (vectors of two models are "
+        f"not comparable). Ingest it with {index_model!r}."
+    )
 
 
 def _within_text_limit(text_or_length: str | int, limit: int):

@@ -17,17 +17,16 @@ export interface VectorCollection {
   workspace_id: string | null;
   /** Platform Settings only: that workspace's name (null: the platform's, or a name unknown). */
   workspace_name?: string | null;
-  /** The model a semantic search embeds the query with (a model registry id); null: none. */
+  /**
+   * The collection's embedding model, as the vector store records it (a model registry id): its
+   * vectors come from it, and a semantic search embeds the query with it. Null: none.
+   */
   embedding_model?: string | null;
-  /** Where that model comes from: the setting Nexus stores, the first vector's metadata, none. */
-  model_source?: ModelSource;
   /** Whether a semantic search is possible (the collection has a model). */
   text_search?: boolean;
   /** Whether the store searches it by keyword. */
   keyword_search?: boolean;
 }
-
-export type ModelSource = 'setting' | 'vectors' | 'none';
 
 /** An embedding model of the model registry; `dimension` is null when it does not say it. */
 export interface EmbeddingModelOption {

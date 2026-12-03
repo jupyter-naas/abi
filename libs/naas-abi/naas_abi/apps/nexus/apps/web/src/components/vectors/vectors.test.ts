@@ -30,6 +30,7 @@ import {
   matchesModelDimension,
   metadataKeys,
   modelDimensionOptions,
+  modelLock,
   modelOptionLabel,
   modelsForDimension,
   newCollectionProblems,
@@ -54,9 +55,9 @@ const collection = (name: string, extra: Partial<VectorCollection> = {}): Vector
 });
 
 const COLLECTIONS = [
-  collection('chat_c1', { vectors: 120, workspace_id: 'ws-1', embedding_model: 'acme-embed', model_source: 'vectors' }),
+  collection('chat_c1', { vectors: 120, workspace_id: 'ws-1', embedding_model: 'acme-embed' }),
   collection('docs', { vectors: 9, dimension: 1536, distance: 'dot' }),
-  collection('notes', { vectors: 1500, workspace_id: 'ws-1', embedding_model: 'acme-embed', model_source: 'setting' }),
+  collection('notes', { vectors: 1500, workspace_id: 'ws-1', embedding_model: 'acme-embed' }),
 ];
 
 const MODELS: EmbeddingModelOption[] = [
@@ -261,6 +262,17 @@ describe('the vectors model', () => {
       ['No model', ['docs']],
     ]);
     expect(groupByModel([])).toEqual([]);
+  });
+
+  it('says why a collection\'s model cannot change: it holds vectors and records one', () => {
+    expect(modelLock(collection('a', { vectors: 1200, embedding_model: 'acme-embed' }))).toBe(
+      'It holds 1,200 vectors embedded with acme-embed: its model cannot change. Re-embed into a new collection.',
+    );
+    expect(modelLock(collection('a', { vectors: 1, embedding_model: 'acme-embed' }))).toContain('It holds 1 vector embedded');
+    // Empty: changed or cleared. No model yet: a first one is declared, even over vectors.
+    expect(modelLock(collection('a', { vectors: 0, embedding_model: 'acme-embed' }))).toBeNull();
+    expect(modelLock(collection('a', { vectors: 9, embedding_model: null }))).toBeNull();
+    expect(modelLock(collection('a', { vectors: 9 }))).toBeNull();
   });
 
   it('offers the models of a collection\'s dimension, and those that say none', () => {

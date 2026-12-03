@@ -5,7 +5,6 @@
  */
 import type {
   EmbeddingModelOption,
-  ModelSource,
   VectorCollection,
   VectorDocument,
   VectorHit,
@@ -76,11 +75,20 @@ export function modelOf(collection: Pick<VectorCollection, 'embedding_model'>): 
   return collection.embedding_model?.trim() ?? '';
 }
 
-/** Where the model comes from, as the Info tab says it. */
-export function modelSourceLabel(source: ModelSource | undefined): string {
-  if (source === 'setting') return 'Set in Nexus';
-  if (source === 'vectors') return 'Recorded by its vectors';
-  return 'No model: semantic search is off';
+/** What the model does for the collection, as the Info tab says it. */
+export function modelStatusLabel(collection: Pick<VectorCollection, 'embedding_model'>): string {
+  return modelOf(collection) ? 'Semantic search embeds the query with it' : 'No model: semantic search is off';
+}
+
+/**
+ * Why the collection's model cannot change, null when it can. The vector store keeps a recorded
+ * model while the collection holds vectors (they would no longer compare with new ones); an empty
+ * collection's changes or clears, and a collection without one takes a first one.
+ */
+export function modelLock(collection: Pick<VectorCollection, 'embedding_model' | 'vectors'>): string | null {
+  const model = modelOf(collection);
+  if (!model || !(collection.vectors > 0)) return null;
+  return `It holds ${plural(collection.vectors, 'vector')} embedded with ${model}: its model cannot change. Re-embed into a new collection.`;
 }
 
 export interface ModelGroup<T> {

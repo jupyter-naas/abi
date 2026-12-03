@@ -129,7 +129,6 @@ def test_registry_lists_every_nexus_table_by_section() -> None:
         ("Analytics", "analytics_legacy_replayed"),
         ("Search", "search_settings"),
         ("Search", "search_topics"),
-        ("Vectors", "vector_collection_models"),
     ]
     # One section is one run of tables: the page groups them in this order.
     sections = [entry.section for entry in PLATFORM_TABLES.values()]

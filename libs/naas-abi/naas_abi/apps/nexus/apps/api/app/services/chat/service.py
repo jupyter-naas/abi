@@ -778,6 +778,16 @@ class ChatService:
         except Exception:
             return _empty
 
+        # The index records the model its vectors come from: the question is
+        # embedded with it. An index older than that record keeps the defaults.
+        try:
+            info = vector_store.get_collection_info(collection_name)
+        except Exception:
+            info = None
+        if info is not None and info.embedding_model:
+            embedding_model = info.embedding_model
+            embedding_dimension = info.dimension or embedding_dimension
+
         try:
             query_vector = embed_text(
                 latest_user_content,

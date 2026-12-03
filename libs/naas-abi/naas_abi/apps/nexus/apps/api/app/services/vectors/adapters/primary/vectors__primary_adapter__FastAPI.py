@@ -8,10 +8,15 @@ Creating a collection and deleting vectors are the workspace's owners' and admin
 goes through the engine's ``VectorStoreService`` as the caller, so the kernel decides it
 too.
 
-A collection's embedding model (#1748) is set by an owner or admin of the workspace it
-is placed in (``PUT /{collection}/model``, ``SetVectorCollectionModel``), or by the
-platform admin (``PUT /admin/collections/{collection}/model``); the models offered are the
-model registry's (``/registry/embedding-models``, ``/admin/embedding-models``).
+A collection's embedding model is the collection's, held by the engine's vector store
+(#1768): read with the collection, recorded when it is created, and set through the store
+by an owner or admin of the workspace it is placed in (``PUT /{collection}/model``,
+``SetVectorCollectionModel``), or by the platform admin
+(``PUT /admin/collections/{collection}/model``). The store records a first model on a
+collection that has none; it changes or clears a recorded one only while the collection
+holds no vector (409 otherwise, ``EmbeddingModelLockedError``, with its reason). The models
+offered are the model registry's (``/registry/embedding-models``,
+``/admin/embedding-models``).
 
 Platform Settings › Data › Vector store reads the same service through
 ``/admin/collections``, the platform admin's alone (``require_superadmin``): every
@@ -76,6 +81,7 @@ from naas_abi_core.engine.call_context import current_call_context, use_call_con
 from naas_abi_core.services.iam.IAMPorts import PermissionDeniedError
 from naas_abi_core.services.vector_store.IVectorStorePort import (
     CollectionNotFoundError,
+    EmbeddingModelLockedError,
     InvalidCollectionNameError,
     check_collection_name,
 )
@@ -89,6 +95,11 @@ WORKSPACE = Query(..., min_length=1, max_length=100)
 MODEL_REFUSED = "Only workspace owners and admins can set a collection's embedding model"
 MODEL_NOT_HERE = (
     "Only the workspace this collection is placed in, or a platform admin, sets its model"
+)
+# The store's reason, when it gives none (it always does today).
+MODEL_LOCKED = (
+    "The collection holds vectors: its embedding model cannot change. "
+    "Re-embed into a new collection."
 )
 
 
@@ -105,7 +116,6 @@ def _to_collection(value: VectorCollectionData) -> VectorCollection:
         vectors=value.vectors,
         workspace_id=value.workspace_id,
         embedding_model=value.embedding_model,
-        model_source=value.model_source,
         text_search=value.embedding_model is not None,
         keyword_search=value.keyword_search,
     )
@@ -139,6 +149,10 @@ def _http_error(exc: Exception, *, refused: str = access.READ_ONLY) -> HTTPExcep
         return HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc))
     if isinstance(exc, (VectorCollectionExistsError, ModelDimensionMismatchError)):
         return HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc))
+    if isinstance(exc, EmbeddingModelLockedError):
+        return HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail=str(exc).strip() or MODEL_LOCKED
+        )
     if isinstance(exc, PermissionDeniedError):
         return HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=refused)
     if isinstance(exc, (InvalidCollectionNameError, VectorRequestError, ValueError)):
@@ -260,21 +274,18 @@ async def create_collection(
     container = await AUTHZ.container_of(workspace_id)
     in_workspace = replace(current_call_context(), container=container)
     with use_call_context(in_workspace):
-        created = await _awaited(
-            _create(vectors, payload, current_user), refused=access.WRITE_REFUSED
-        )
+        created = await _awaited(_create(vectors, payload), refused=access.WRITE_REFUSED)
     return _to_collection(replace(created, workspace_id=workspace_id))
 
 
 def _create(
-    vectors: VectorsService, payload: CreateVectorCollectionRequest, user: Any
+    vectors: VectorsService, payload: CreateVectorCollectionRequest
 ) -> Awaitable[VectorCollectionData]:
     return vectors.create(
         payload.name,
         dimension=payload.dimension,
         distance=payload.distance,
         embedding_model=payload.embedding_model,
-        updated_by=getattr(user, "id", None),
     )
 
 
@@ -288,8 +299,8 @@ async def describe_collection(
     workspace_id: str = WORKSPACE,
     vectors: VectorsService = Depends(get_vectors_service),
 ):
-    """The collection: dimension, distance, vectors, placement, its embedding model and
-    where it comes from (``text_search``: whether a semantic search is possible;
+    """The collection: dimension, distance, vectors, placement and the embedding model the
+    store records for it (``text_search``: whether a semantic search is possible;
     ``keyword_search``: a keyword one)."""
     placed = await access.require_shown(collection, workspace_id=workspace_id)
     return _to_collection(await _awaited(vectors.describe(collection, workspace_id=placed)))
@@ -304,18 +315,18 @@ async def set_collection_model(
     collection: str,
     payload: SetCollectionModelRequest,
     workspace_id: str = WORKSPACE,
-    current_user: User = Depends(get_current_user_required),
     vectors: VectorsService = Depends(get_vectors_service),
 ):
-    """Set (or, with null, forget) the collection's embedding model: an owner or admin of
-    the workspace it is placed in (403 for another's, or the platform's). Only a model of
-    the collection's dimension (409 otherwise)."""
+    """Set (or, with null, clear) the collection's embedding model, through the vector
+    store: an owner or admin of the workspace it is placed in (403 for another's, or the
+    platform's). Only a model of the collection's dimension; a recorded model changes or
+    clears only while the collection holds no vector (409 otherwise, with the store's
+    reason)."""
     placed = await access.require_shown(collection, workspace_id=workspace_id)
     if placed != workspace_id:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=MODEL_NOT_HERE)
     after = await _awaited(
-        vectors.set_model(collection, payload.embedding_model, updated_by=current_user.id),
-        refused=MODEL_REFUSED,
+        vectors.set_model(collection, payload.embedding_model), refused=MODEL_REFUSED
     )
     return _to_collection(replace(after, workspace_id=placed))
 
@@ -465,14 +476,13 @@ async def platform_list_collections(
 )
 async def platform_create_collection(
     payload: CreateVectorCollectionRequest,
-    current_user: User = Depends(get_current_user_required),
     vectors: VectorsService = Depends(get_vectors_service),
     names: WorkspaceNames = Depends(get_workspace_names),
 ):
     """A new, empty collection placed in no workspace: the platform's."""
     at_platform = replace(current_call_context(), container=None)
     with use_call_context(at_platform):
-        created = await _awaited(_create(vectors, payload, current_user))
+        created = await _awaited(_create(vectors, payload))
     placed = await _placed(vectors, created.name)
     return (await _platform_collections([replace(created, workspace_id=placed)], names))[0]
 
@@ -487,7 +497,7 @@ async def platform_describe_collection(
     vectors: VectorsService = Depends(get_vectors_service),
     names: WorkspaceNames = Depends(get_workspace_names),
 ):
-    """The collection, its placement and the embedding model its vectors record."""
+    """The collection, its placement and the embedding model the store records for it."""
     placed = await _placed(vectors, collection)
     described = await _awaited(vectors.describe(collection, workspace_id=placed))
     return (await _platform_collections([described], names))[0]
@@ -501,15 +511,13 @@ async def platform_describe_collection(
 async def platform_set_collection_model(
     collection: str,
     payload: SetCollectionModelRequest,
-    current_user: User = Depends(get_current_user_required),
     vectors: VectorsService = Depends(get_vectors_service),
     names: WorkspaceNames = Depends(get_workspace_names),
 ):
-    """Set (or forget) any collection's embedding model, wherever it is placed."""
+    """Set (or clear) any collection's embedding model, wherever it is placed, on the
+    store's terms as in a workspace (409 when it refuses)."""
     placed = await _placed(vectors, collection)
-    after = await _awaited(
-        vectors.set_model(collection, payload.embedding_model, updated_by=current_user.id)
-    )
+    after = await _awaited(vectors.set_model(collection, payload.embedding_model))
     return (await _platform_collections([replace(after, workspace_id=placed)], names))[0]
 
 
