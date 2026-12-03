@@ -22,4 +22,8 @@ describe('FEATURE_OFFICE_AGENTS coverage', () => {
       className: 'OrchestrationsAgent',
     });
   });
+
+  it('binds Vectors to its agent', () => {
+    expect(FEATURE_OFFICE_AGENTS.vectors).toEqual({ name: 'Vectors', className: 'VectorsAgent' });
+  });
 });
