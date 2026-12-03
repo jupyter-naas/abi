@@ -765,9 +765,7 @@ class _EngineBeforeTheModel(VectorStorePrimaryAdapterNATS):
 @pytest.mark.integration
 def test_an_older_engine_records_no_model_and_cannot_set_one(nats_url):
     wrapped = QdrantInMemoryAdapter(storage_path=":memory:")
-    server = _PrimaryAdapterServer(
-        nats_url, JWT_SECRET, wrapped, _EngineBeforeTheModel
-    )
+    server = _PrimaryAdapterServer(nats_url, JWT_SECRET, wrapped, _EngineBeforeTheModel)
     server.start()
     client = _client(nats_url, timeout=3.0)
     try:

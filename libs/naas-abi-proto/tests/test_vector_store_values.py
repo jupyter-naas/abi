@@ -138,12 +138,19 @@ def test_a_collections_embedding_model_is_on_the_contract():
         "docs",
         "acme/embed-b",
     )
-    cleared = vector_store_pb2.SetCollectionEmbeddingModelRequest(collection_name="docs")
+    cleared = vector_store_pb2.SetCollectionEmbeddingModelRequest(
+        collection_name="docs"
+    )
     assert not cleared.HasField("embedding_model")
-    assert vector_store_pb2.SetCollectionEmbeddingModelResponse().HasField("error") is False
+    assert (
+        vector_store_pb2.SetCollectionEmbeddingModelResponse().HasField("error")
+        is False
+    )
 
     # The field numbers an older peer will never reuse.
-    numbers = {f.name: f.number for f in vector_store_pb2.CollectionInfo.DESCRIPTOR.fields}
+    numbers = {
+        f.name: f.number for f in vector_store_pb2.CollectionInfo.DESCRIPTOR.fields
+    }
     assert numbers["embedding_model"] == 5
     numbers = {
         f.name: f.number

@@ -293,7 +293,9 @@ def test_setting_a_model_needs_create_collection_not_a_read(tmp_path):
             ),
         ):
             iam.create_service_account(name)
-            policy = iam.create_policy(name, document(statement("Allow", actions, ["*"])))
+            policy = iam.create_policy(
+                name, document(statement("Allow", actions, ["*"]))
+            )
             iam.attach_policy(policy.id, contract._id(iam, name))
 
     with use_call_context(caller("reader")):
