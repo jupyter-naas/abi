@@ -79,14 +79,15 @@ def recorded_model(info: Any) -> str | None:
 
 def creation_metadata(
     kwargs: dict[str, Any], embedding_model: str | None
-) -> dict[str, Any] | None:
-    """The collection metadata to create with: the caller's ``metadata`` keyword (taken
-    out of ``kwargs``), with the model's key when there is one. None when empty, so a
-    collection without a model is created as before."""
+) -> dict[str, Any]:
+    """The ``metadata`` argument to create with: the caller's ``metadata`` keyword
+    (taken out of ``kwargs``), with the model's key when there is one. Empty when there
+    is neither, so a collection without a model is created as before (and with a
+    qdrant-client older than collection metadata)."""
     metadata = dict(kwargs.pop("metadata", None) or {})
     if embedding_model is not None:
         metadata[EMBEDDING_MODEL_KEY] = embedding_model
-    return metadata or None
+    return {"metadata": metadata} if metadata else {}
 
 
 def set_model(
@@ -165,12 +166,14 @@ class QdrantAdapter(IVectorStorePort):
         if not self.client:
             raise RuntimeError("Adapter not initialized")
 
+        # Takes the caller's metadata keyword out of kwargs.
+        metadata = creation_metadata(kwargs, embedding_model)
         self.client.create_collection(
             collection_name=collection_name,
             vectors_config=VectorParams(
                 size=dimension, distance=self._get_distance_metric(distance_metric)
             ),
-            metadata=creation_metadata(kwargs, embedding_model),
+            **metadata,
             **kwargs,
         )
         logger.info(f"Created collection: {collection_name}")

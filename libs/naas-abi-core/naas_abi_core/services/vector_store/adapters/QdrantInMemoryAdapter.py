@@ -119,12 +119,14 @@ class QdrantInMemoryAdapter(IVectorStorePort):
         check_collection_name(collection_name)
         with self._lock:
             client = self._require_initialized()
+            # Takes the caller's metadata keyword out of kwargs.
+            metadata = creation_metadata(kwargs, embedding_model)
             client.create_collection(
                 collection_name=collection_name,
                 vectors_config=VectorParams(
                     size=dimension, distance=self._get_distance_metric(distance_metric)
                 ),
-                metadata=creation_metadata(kwargs, embedding_model),
+                **metadata,
                 **kwargs,
             )
 
