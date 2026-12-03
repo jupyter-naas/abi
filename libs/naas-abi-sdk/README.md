@@ -145,8 +145,8 @@ export ABI_NATS_URL=wss://<api host>/nats
 names it. The server certificate is checked against the system's CAs;
 `SSL_CERT_FILE` names another CA file, or pass `tls=<ssl.SSLContext>` to
 `Transport` (and `run_module`). The stacks of `abi deploy local` and ABI's
-own `.deploy` serve the listener; `abi dev up` and `abi deploy dokploy` do
-not. The listener admits `machine/` keys only; a module key is refused there.
+own `.deploy` serve the listener, and `abi deploy dokploy` with the Compose
+profile `machines`; `abi dev up` does not. The listener admits `machine/` keys only; a module key is refused there.
 A machine holds no policy at creation, so it gets only the broker's "Always"
 subjects (IAM's self-service requests, its own inboxes) until a policy grants
 more. Machine keys expire

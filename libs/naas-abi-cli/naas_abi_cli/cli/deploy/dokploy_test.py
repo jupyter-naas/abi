@@ -186,26 +186,95 @@ def test_the_stack_has_no_edge_of_its_own_and_publishes_no_port(
         assert (name in services) is coding
 
 
+def _websocket_listener(conf: str) -> dict[str, str]:
+    """The ``websocket { ... }`` block of nats.conf, as {key: value}."""
+    body = conf.split("\nwebsocket {\n", 1)[1].split("\n}", 1)[0]
+    listener: dict[str, str] = {}
+    for line in body.splitlines():
+        key, _, value = line.partition(":")
+        listener[key.strip()] = value.strip()
+    return listener
+
+
+# The relay's port, and the broker's WebSocket port it forwards to.
+_RELAY_PORT = "8080"
+
+
 @pytest.mark.parametrize("nats, coding", MODES)
-def test_the_broker_has_no_websocket_listener_on_dokploy(
+def test_the_broker_websocket_listener_is_on_the_stacks_networks_only(
     tmp_path: Path, nats: bool, coding: bool
 ) -> None:
-    """Traefik reaches only containers on dokploy-network: nats there would
-    open its client port to the server's other stacks. Enrolled machines reach
-    a Dokploy stack once it has a listener of its own."""
+    """In NATS mode the Dokploy nats.conf has the listener, which no host port
+    publishes; nats stays off dokploy-network, where the server's other stacks
+    would reach its client port. Classic mode has no listener and no relay."""
     project = _project(tmp_path, nats=nats)
-    services = _deploy(project, include_coding=coding)["services"]
+    compose = _deploy(project, include_coding=coding)
+    services = compose["services"]
 
     conf = (project / ".deploy/docker/nats/nats.conf").read_text(encoding="utf-8")
-    assert "websocket" not in conf
-    assert "8080" not in conf
     assert "max_payload: 8MB" in conf
-    if nats:
-        assert "dokploy-network" not in services["nats"].get("networks", {})
-        labels = " ".join(services["nats"].get("labels", []))
-        assert "traefik" not in labels
-    for service in services.values():
-        assert "/nats" not in " ".join(service.get("labels", []))
+    if not nats:
+        assert "websocket" not in conf
+        assert "nats-ws" not in services
+        assert "nats-ws" not in compose["networks"]
+        for service in services.values():
+            assert "/nats" not in " ".join(service.get("labels", []))
+        return
+
+    assert _websocket_listener(conf) == {
+        "port": _RELAY_PORT,
+        "no_tls": "true",
+        "same_origin": "true",
+        "handshake_timeout": '"5s"',
+    }
+    broker = services["nats"]
+    assert "ports" not in broker
+    assert "dokploy-network" not in broker["networks"]
+    assert not [label for label in broker.get("labels", []) if "traefik" in label]
+    assert broker["networks"]["nats-ws"] == {"aliases": ["${ABI_STACK_NAME}-nats"]}
+
+
+def _local_caddy_image() -> str:
+    local = (
+        Path(__file__).parent / "templates" / "local" / "docker-compose.yml"
+    ).read_text(encoding="utf-8")
+    match = re.search(r"^  caddy:\n    image: (\S+)$", local, re.MULTILINE)
+    assert match, "no caddy service in the local template"
+    return match.group(1)
+
+
+@pytest.mark.parametrize("coding", [False, True])
+def test_the_nats_ws_relay_is_off_by_default_and_holds_nothing(
+    tmp_path: Path, coding: bool
+) -> None:
+    compose = _deploy(_project(tmp_path, nats=True), include_coding=coding)
+    services = compose["services"]
+    relay = services["nats-ws"]
+
+    assert relay["profiles"] == ["machines"]
+    assert relay["image"] == _local_caddy_image()
+    assert relay["command"] == [
+        "caddy",
+        "reverse-proxy",
+        "--from",
+        f":{_RELAY_PORT}",
+        "--to",
+        f"${{ABI_STACK_NAME}}-nats:{_RELAY_PORT}",
+    ]
+    assert relay["networks"] == {"dokploy-network": {}, "nats-ws": {}}
+    assert relay["depends_on"] == {"nats": {"condition": "service_healthy"}}
+    for key in ("ports", "env_file", "environment", "volumes", "secrets", "configs"):
+        assert key not in relay, key
+    # The image declares /data and /config as volumes: memory here.
+    assert relay["tmpfs"] == ["/data", "/config"]
+
+    assert compose["networks"]["nats-ws"] == {"driver": "bridge", "internal": True}
+    members = sorted(
+        name
+        for name, service in services.items()
+        if "nats-ws" in (service.get("networks") or [])
+    )
+    assert members == ["nats", "nats-ws"]
 
 
 @pytest.mark.parametrize("nats, coding", MODES)
@@ -230,6 +299,29 @@ def test_traefik_routes_each_host_to_its_service(
     for name in ("abi", "nexus-web"):
         assert "dokploy-network" in services[name]["networks"]
         assert _labels(services[name])["traefik.docker.network"] == "dokploy-network"
+
+    nats_route = f"{api} && Path(`/nats`)"
+    assert (nats_route in targets) is nats
+    if nats:
+        assert targets[nats_route] == "nats-ws"
+        relay = _labels(services["nats-ws"])
+        router = next(r for r, (_, rule) in rules.items() if rule == nats_route)
+        assert relay["traefik.docker.network"] == "dokploy-network"
+        assert relay[f"traefik.http.routers.{router}.tls.certresolver"] == (
+            "${TRAEFIK_CERT_RESOLVER:-letsencrypt}"
+        )
+        service = relay[f"traefik.http.routers.{router}.service"]
+        assert relay[f"traefik.http.services.{service}.loadbalancer.server.port"] == (
+            _RELAY_PORT
+        )
+        # The API router has no priority of its own: Traefik gives it the
+        # length of its rule, at most that of a 253-character host name.
+        api_router = next(r for r, (_, rule) in rules.items() if rule == api)
+        assert f"traefik.http.routers.{api_router}.priority" not in abi
+        longest_api_rule = len(api.replace("${PUBLIC_API_HOST}", "a" * 253))
+        assert int(relay[f"traefik.http.routers.{router}.priority"]) > (
+            longest_api_rule
+        )
 
     if coding:
         assert targets["Host(`coder.${PUBLIC_WEB_HOST}`)"] == "coder"
@@ -726,8 +818,10 @@ def test_two_stacks_on_one_server_never_call_each_other(tmp_path: Path) -> None:
 
     shared: set[str] = set()  # every name any stack has on dokploy-network
     own: dict[str, set[str]] = {}
+    broker: dict[str, set[str]] = {}  # the aliases on the nats-ws network
     for name, (compose, _) in stacks.items():
         own[name] = set()
+        broker[name] = set()
         for service_name, service in compose["services"].items():
             networks = service.get("networks", [])
             if "dokploy-network" in networks:
@@ -735,8 +829,12 @@ def test_two_stacks_on_one_server_never_call_each_other(tmp_path: Path) -> None:
                 shared.update((networks["dokploy-network"] or {}).get("aliases", []))
             if isinstance(networks, dict):
                 own[name].update((networks.get("abi-network") or {}).get("aliases", []))
+                broker[name].update((networks.get("nats-ws") or {}).get("aliases", []))
     assert own["one"].isdisjoint(own["two"])
     assert own["one"].isdisjoint(shared)
+    assert broker == {"one": {"one-nats"}, "two": {"two-nats"}}
+    assert broker["one"].isdisjoint(shared)
+    assert "nats" not in shared
 
     for name, (compose, config) in stacks.items():
         for service_name, service in compose["services"].items():
@@ -749,14 +847,19 @@ def test_two_stacks_on_one_server_never_call_each_other(tmp_path: Path) -> None:
                 values = list(service["environment"].values())
             if service_name == "abi":
                 values.append(re.sub(r"\{\{.*?\}\}", "x", config))
+            if service_name == "nats-ws":
+                # The relay's upstream, as a URL.
+                command = service["command"]
+                values.append("http://" + command[command.index("--to") + 1])
             for value in values:
                 for host in _internal_hosts(str(value)):
                     if "." in host or "$" in host:
                         continue  # public hosts
                     assert host not in shared, (name, service_name, host)
-    # nexus-web reaches this stack's abi.
+    # nexus-web reaches this stack's abi, and the relay this stack's broker.
     nexus = stacks["one"][0]["services"]["nexus-web"]["environment"]
     assert "NEXUS_INTERNAL_API_URL=http://one-abi:9879" in nexus
+    assert stacks["one"][0]["services"]["nats-ws"]["command"][-1] == "one-nats:8080"
 
 
 def test_workspaces_and_ci_jobs_join_their_fixed_name_networks(tmp_path: Path) -> None:
@@ -808,33 +911,40 @@ def test_the_command_renders_the_stack(tmp_path: Path, monkeypatch) -> None:
 
 
 @pytest.mark.skipif(shutil.which("docker") is None, reason="docker not installed")
+@pytest.mark.parametrize("profiles", ["", "machines", "mcp,machines"])
 @pytest.mark.parametrize("nats, coding", MODES)
 def test_docker_compose_accepts_the_rendered_file(
-    tmp_path: Path, nats: bool, coding: bool
+    tmp_path: Path, nats: bool, coding: bool, profiles: str
 ) -> None:
     project = _project(tmp_path, nats=nats)
     _deploy(project, include_coding=coding)
+    environment = {
+        key: value
+        for key, value in os.environ.items()
+        if not key.startswith("COMPOSE_")
+    }
+    environment["COMPOSE_PROFILES"] = profiles
 
-    result = subprocess.run(
-        [
-            "docker",
-            "compose",
-            "-f",
-            COMPOSE_FILE,
-            "--env-file",
-            ENV_FILE,
-            "config",
-            "--quiet",
-        ],
-        cwd=project,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+    def compose(*args: str) -> subprocess.CompletedProcess:
+        return subprocess.run(
+            ["docker", "compose", "-f", COMPOSE_FILE, "--env-file", ENV_FILE, *args],
+            cwd=project,
+            env=environment,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+    result = compose("config", "--quiet")
     if "is not a docker command" in result.stderr:
         pytest.skip("docker compose plugin not installed")
 
     assert result.returncode == 0, result.stderr
+    listed = compose("config", "--services")
+    assert listed.returncode == 0, listed.stderr
+    started = set(listed.stdout.split())
+    assert ("nats-ws" in started) is (nats and "machines" in profiles.split(","))
+    assert ("mcp-server" in started) is ("mcp" in profiles.split(","))
 
 
 def test_the_engine_reads_minted_tokens_and_writes_to_its_volume(
