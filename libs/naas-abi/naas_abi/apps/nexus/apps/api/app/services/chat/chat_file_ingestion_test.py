@@ -71,6 +71,7 @@ class _MemoryVectorStore:
     def __init__(self):
         self.collections: dict[str, int] = {}
         self.calls: list[_VectorStoreCall] = []
+        self.metadata: list[dict] = []
 
     def ensure_collection(
         self,
@@ -80,8 +81,9 @@ class _MemoryVectorStore:
     ) -> None:
         self.collections[collection_name] = dimension
 
-    def add_documents(self, collection_name, ids, vectors, metadata=None, payloads=None) -> None:
+    def add_documents(self, collection_name, ids, vectors, metadata=None) -> None:
         self.calls.append(_VectorStoreCall(collection_name=collection_name, ids_count=len(ids)))
+        self.metadata.extend(metadata or [])
 
 
 def _make_service() -> ChatFileIngestionService:
@@ -239,6 +241,31 @@ def test_multiple_files_share_same_collection() -> None:
 
     collection_names = {c.collection_name for c in vs.calls}
     assert collection_names == {"chat_conv-shared"}
+
+
+def test_each_chunk_keeps_its_text_in_its_metadata() -> None:
+    vs = _MemoryVectorStore()
+    service = ChatFileIngestionService(
+        object_storage=_MemoryObjectStorage(),
+        vector_store=vs,
+        cache_service=CacheService(adapters=[(TIER_COLD, _MemoryCacheAdapter())]),
+    )
+
+    service.upload_and_ingest(
+        workspace_id="ws-1",
+        user_id="u",
+        conversation_id="conv-text",
+        filename="notes.txt",
+        content=b"A line about the demo project.\n" * 50,
+        embedding_model="hash-v1",
+        embedding_dimension=32,
+    )
+
+    assert vs.metadata
+    for metadata in vs.metadata:
+        assert "demo project" in metadata["text"]
+        assert metadata["filename"] == "notes.txt"
+        assert "payload" not in metadata
 
 
 def test_idempotent_ingest_same_file_twice() -> None:

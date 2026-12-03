@@ -801,10 +801,11 @@ class ChatService:
             if metadata.get("user_id") != user_id:
                 continue
 
+            # ``text`` holds the chunk (an older point's nested payload text is read
+            # back there too); the oldest points kept it as ``chunk_text``.
             chunk_text = ""
-            payload = match.payload
-            if isinstance(payload, dict) and isinstance(payload.get("text"), str):
-                chunk_text = payload["text"]
+            if isinstance(metadata.get("text"), str):
+                chunk_text = metadata["text"]
             elif isinstance(metadata.get("chunk_text"), str):
                 chunk_text = metadata["chunk_text"]
 

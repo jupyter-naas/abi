@@ -285,10 +285,9 @@ class ChatFileIngestionService:
         now_iso = datetime.now(UTC).isoformat()
         filename = PurePosixPath(source_path).name
 
-        # Pre-build all IDs, metadata, and payloads.
+        # Pre-build all IDs and metadata.
         ids: list[str] = []
         metadata: list[dict] = []
-        payloads: list[dict] = []
 
         for index, chunk in enumerate(chunks):
             # Qdrant requires point IDs to be unsigned integers or UUIDs.
@@ -298,10 +297,10 @@ class ChatFileIngestionService:
             ).hexdigest()
             doc_id = str(uuid.UUID(hex=raw[:32]))
             ids.append(doc_id)
-            # NOTE: do NOT store chunk_text in metadata — it would duplicate the
-            # text that is already stored in the payload ({"text": chunk}) and
-            # double the request size.  The search service reads payload["text"]
-            # first and only falls back to metadata["chunk_text"] for legacy points.
+            # The chunk's text is its ``text`` key, once: the search service reads
+            # metadata["text"] (where older points' nested payload text is read
+            # back too), and only falls back to metadata["chunk_text"] for older
+            # points still.
             metadata.append(
                 {
                     "thread_id": conversation_id,
@@ -314,9 +313,9 @@ class ChatFileIngestionService:
                     "cache_hit": cache_hit,
                     "chunk_index": index,
                     "ingested_at": now_iso,
+                    "text": chunk,
                 }
             )
-            payloads.append({"text": chunk})
 
         # Upsert in batches to stay under Qdrant's payload size limit.
         # Report progress from 92 % → 99 % so the UI shows movement while
@@ -329,7 +328,6 @@ class ChatFileIngestionService:
                 ids=ids[start:end],
                 vectors=vectors[start:end],
                 metadata=metadata[start:end],
-                payloads=payloads[start:end],
             )
             if on_progress:
                 # Map batch completion (0-100) to 92-99 % overall.

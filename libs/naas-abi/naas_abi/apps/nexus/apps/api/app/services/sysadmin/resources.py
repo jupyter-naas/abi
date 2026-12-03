@@ -137,7 +137,7 @@ class ResourceDetail:
     - ``triples``: ``{"triples": [[s, p, o]], "prefixes": {prefix: iri}, "total": int | None}``,
       each term in N-Triples syntax (``<iri>``, ``"text"@en``, ``"1"^^<datatype>``, ``_:b0``)
     - ``vector``: ``{"dimension": int, "components": [float], "norm": float | None}`` plus
-      ``metadata`` / ``payload``
+      ``metadata``
     - ``email``: ``{"from", "to", "cc", "subject", "text", "html", "sent_at"}``
     - ``message``: ``{"subject", "headers": {..}, "sequence", "published_at"}``
     - ``status``: ``{"phase", "fields": {label: value}}``
