@@ -113,11 +113,12 @@ microsoft = [
 otel = [
     "naas-abi-sdk[otel]>=0.1.0",
 ]
-# The OpenShell sandbox adapter of coding_environment. Pinned exactly: the
-# adapter uses the package's gRPC stubs, which are in a private module
+# The OpenShell sandbox adapter of coding_environment. Its gateway client is the
+# SDK's (naas_abi_sdk.openshell), whose extra pins openshell exactly: the client
+# uses the package's gRPC stubs, which are in a private module
 # (``openshell._proto``). Not in ``all``: a deployment that runs sandboxes adds it.
 openshell = [
-    "openshell==0.1.10",
+    "naas-abi-sdk[openshell]>=0.10.0",
 ]
 [project.scripts]
 onto2py = "naas_abi_core.utils.onto2py.__main__:main"

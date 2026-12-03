@@ -1,4 +1,6 @@
-"""An OpenShell gateway in the test process, for the adapter's tests (no Docker).
+"""An OpenShell gateway in the test process, for the tests of the OpenShell
+client and of what uses it: the engine's sandbox adapter and the node of an
+enrolled machine (no Docker; it needs the ``openshell`` extra).
 
 It keeps workspaces, provider profiles, providers and sandboxes in memory,
 with the answers a v0.1.10 gateway gives (``ALREADY_EXISTS``, a diagnostic for
