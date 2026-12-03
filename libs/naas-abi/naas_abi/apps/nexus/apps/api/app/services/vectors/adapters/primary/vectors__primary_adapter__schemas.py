@@ -5,7 +5,6 @@ from typing import Annotated, Any, Literal
 from pydantic import BaseModel, Field, model_validator
 
 Distance = Literal["cosine", "euclidean", "l2", "dot", "l1"]
-ModelSource = Literal["setting", "vectors", "none"]
 SearchMode = Literal["vector", "id", "text", "keyword"]
 
 MAX_DIMENSION = 65_536
@@ -23,11 +22,10 @@ class VectorCollection(BaseModel):
     vectors: int
     # The workspace it is placed in; None for the platform's (or an organization's).
     workspace_id: str | None = None
-    # The model a semantic search embeds the query with (a model registry id), and where
-    # it comes from: the setting Nexus stores, the first vector's metadata, or none
-    # (``text_search`` false).
+    # The collection's embedding model, as the vector store records it (a model registry
+    # id): what a semantic search embeds the query with. None: no model (``text_search``
+    # false).
     embedding_model: str | None = None
-    model_source: ModelSource = "none"
     text_search: bool = False
     # Whether the store searches it by keyword (``keyword`` in a search).
     keyword_search: bool = False
@@ -116,8 +114,9 @@ class VectorSearchResponse(BaseModel):
 
 
 class CreateVectorCollectionRequest(BaseModel):
-    """``dimension``, or an ``embedding_model`` (a registry id) that says it: the
-    collection then records the model, and a text query is embedded with it."""
+    """``dimension``, or an ``embedding_model`` (a registry id) that says it: the vector
+    store then records the model with the collection, and a text query is embedded with
+    it."""
 
     name: str = Field(..., min_length=1, max_length=255)
     dimension: int | None = Field(default=None, ge=1, le=MAX_DIMENSION)
@@ -126,7 +125,9 @@ class CreateVectorCollectionRequest(BaseModel):
 
 
 class SetCollectionModelRequest(BaseModel):
-    """The collection's embedding model, a registry id; null forgets the setting."""
+    """The collection's embedding model, a registry id; null clears it. The vector store
+    records a first model on a collection that has none, and changes or clears a recorded
+    one only while the collection holds no vector (409 otherwise)."""
 
     embedding_model: str | None = Field(default=None, min_length=1, max_length=255)
 
