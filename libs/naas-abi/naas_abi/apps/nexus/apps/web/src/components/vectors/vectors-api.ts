@@ -33,7 +33,7 @@ export interface VectorsApi {
   list(signal?: AbortSignal): Promise<VectorCollection[]>;
   /** One collection, with the embedding model its vectors record (`text_search`). */
   describe(name: string, signal?: AbortSignal): Promise<VectorCollection>;
-  /** One page of its vectors, with their payload and metadata. */
+  /** One page of its vectors, with their metadata. */
   vectors(name: string, options?: VectorPageOptions, signal?: AbortSignal): Promise<VectorPage>;
   /** The `k` nearest vectors to a vector, a stored vector (by id) or a text. */
   search(name: string, query: VectorSearchQuery, signal?: AbortSignal): Promise<VectorSearchResult>;

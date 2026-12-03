@@ -125,7 +125,6 @@ class _StubAdapter(IVectorStorePort):
                     score=1.0,
                     vector=doc.vector if include_vectors else None,
                     metadata=doc.metadata if include_metadata else None,
-                    payload=doc.payload,
                 )
             )
             if len(results) >= k:
@@ -151,9 +150,7 @@ class _StubAdapter(IVectorStorePort):
             return None
         if include_vector:
             return doc
-        return VectorDocument(
-            id=doc.id, vector=np.array([]), metadata=doc.metadata, payload=doc.payload
-        )
+        return VectorDocument(id=doc.id, vector=np.array([]), metadata=doc.metadata)
 
     def update_vector(
         self,
@@ -161,14 +158,12 @@ class _StubAdapter(IVectorStorePort):
         vector_id: str,
         vector: np.ndarray | None = None,
         metadata: dict[str, Any] | None = None,
-        payload: dict[str, Any] | None = None,
     ) -> None:
         existing = self.vectors[collection_name][vector_id]
         self.vectors[collection_name][vector_id] = VectorDocument(
             id=vector_id,
             vector=vector if vector is not None else existing.vector,
             metadata=metadata if metadata is not None else existing.metadata,
-            payload=payload if payload is not None else existing.payload,
         )
 
     def delete_vectors(self, collection_name: str, vector_ids: list[str]) -> None:
@@ -196,7 +191,6 @@ class _StubAdapter(IVectorStorePort):
                 id=d.id,
                 vector=d.vector if include_vectors else np.array([]),
                 metadata=d.metadata,
-                payload=d.payload,
             )
             for d in documents[:limit]
         ]
@@ -367,8 +361,7 @@ def test_store_vectors_round_trips_documents():
     document = vector_store_pb2.VectorDocument(
         id="doc-1",
         vector=vector_store_pb2.VectorData(values=[0.1, 0.2, 0.3]),
-        metadata=encode_object({"category": "a"}),
-        payload=encode_object({"raw": "x"}),
+        metadata=encode_object({"category": "a", "raw": "x"}),
     )
     request = _FakeRequest(
         data=vector_store_pb2.StoreVectorsRequest(
@@ -386,8 +379,33 @@ def test_store_vectors_round_trips_documents():
     stored = stub.vectors["docs"]["doc-1"]
     assert stored.id == "doc-1"
     np.testing.assert_array_almost_equal(stored.vector, [0.1, 0.2, 0.3], decimal=5)
-    assert stored.metadata == {"category": "a"}
-    assert stored.payload == {"raw": "x"}
+    assert stored.metadata == {"category": "a", "raw": "x"}
+
+
+def test_store_vectors_from_an_older_client_merges_its_payload_into_metadata():
+    # An older client still sends the nested payload: the adapter gets one metadata,
+    # whose own keys win a clash.
+    stub = _StubAdapter()
+    stub.create_collection("docs", 3)
+    adapter = VectorStorePrimaryAdapterNATS(stub, SECRET)
+    document = vector_store_pb2.VectorDocument(
+        id="doc-1",
+        vector=vector_store_pb2.VectorData(values=[0.1, 0.2, 0.3]),
+        metadata=encode_object({"category": "a", "raw": "root"}),
+        payload=encode_object({"raw": "nested", "body": "x"}),
+    )
+    request = _FakeRequest(
+        data=vector_store_pb2.StoreVectorsRequest(
+            collection_name="docs", documents=[document]
+        ).SerializeToString(),
+        headers={AUTH_HEADER: _valid_token()},
+        subject="abi.svc.vector_store.v1.store_vectors",
+    )
+
+    asyncio.run(adapter._handle_store_vectors(request))
+
+    stored = stub.vectors["docs"]["doc-1"]
+    assert stored.metadata == {"category": "a", "raw": "root", "body": "x"}
 
 
 def test_search_round_trips_results():
@@ -399,8 +417,7 @@ def test_search_round_trips_results():
             VectorDocument(
                 id="doc-1",
                 vector=np.array([1.0, 0.0], dtype=np.float32),
-                metadata={"category": "a"},
-                payload={"raw": "x"},
+                metadata={"category": "a", "raw": "x"},
             )
         ],
     )
@@ -427,7 +444,8 @@ def test_search_round_trips_results():
     assert result.id == "doc-1"
     assert result.HasField("vector")
     np.testing.assert_array_almost_equal(result.vector.values, [1.0, 0.0], decimal=5)
-    assert decode_object(result.metadata) == {"category": "a"}
+    assert decode_object(result.metadata) == {"category": "a", "raw": "x"}
+    assert not result.HasField("payload")
 
 
 def test_search_with_filter_is_forwarded_to_adapter():
@@ -476,8 +494,7 @@ def test_get_vector_found_round_trips_document():
             VectorDocument(
                 id="doc-1",
                 vector=np.array([1.0, 2.0], dtype=np.float32),
-                metadata={"category": "a"},
-                payload={"raw": "x"},
+                metadata={"category": "a", "raw": "x"},
             )
         ],
     )
@@ -499,7 +516,8 @@ def test_get_vector_found_round_trips_document():
     document = response.found.document
     assert document.id == "doc-1"
     np.testing.assert_array_almost_equal(document.vector.values, [1.0, 2.0], decimal=5)
-    assert decode_object(document.payload) == {"raw": "x"}
+    assert decode_object(document.metadata) == {"category": "a", "raw": "x"}
+    assert not document.HasField("payload")
 
 
 def test_get_vector_missing_returns_found_with_no_document():
@@ -555,6 +573,31 @@ def test_successful_update_vector_returns_no_error():
     updated = stub.vectors["docs"]["doc-1"]
     assert updated.metadata == {"category": "updated"}
     np.testing.assert_array_almost_equal(updated.vector, [1.0, 2.0], decimal=5)
+
+
+def test_update_vector_from_an_older_client_merges_its_payload_into_metadata():
+    stub = _StubAdapter()
+    stub.create_collection("docs", 2)
+    stub.store_vectors(
+        "docs",
+        [VectorDocument(id="doc-1", vector=np.array([1.0, 2.0]), metadata={})],
+    )
+    adapter = VectorStorePrimaryAdapterNATS(stub, SECRET)
+    request = _FakeRequest(
+        data=vector_store_pb2.UpdateVectorRequest(
+            collection_name="docs",
+            vector_id="doc-1",
+            metadata=encode_object({"category": "updated"}),
+            payload=encode_object({"category": "nested", "body": "x"}),
+        ).SerializeToString(),
+        headers={AUTH_HEADER: _valid_token()},
+        subject="abi.svc.vector_store.v1.update_vector",
+    )
+
+    asyncio.run(adapter._handle_update_vector(request))
+
+    updated = stub.vectors["docs"]["doc-1"]
+    assert updated.metadata == {"category": "updated", "body": "x"}
 
 
 def test_successful_delete_vectors_returns_no_error():
@@ -795,8 +838,7 @@ def _seeded_stub() -> _StubAdapter:
             VectorDocument(
                 id=f"doc-{i}",
                 vector=np.array([float(i), 1.0], dtype=np.float32),
-                metadata={"i": i},
-                payload={"text": f"t{i}"} if i else None,
+                metadata={"i": i, "text": f"t{i}"} if i else {"i": i},
             )
             for i in range(3)
         ],
@@ -829,9 +871,9 @@ def test_list_vectors_round_trips_pages_and_cursor():
     assert [d.id for d in second.page.documents] == ["doc-2"]
     assert not second.page.HasField("next_cursor")
     doc = first.page.documents[1]
-    assert decode_object(doc.metadata) == {"i": 1}  # an int, not 1.0
-    assert decode_object(doc.payload) == {"text": "t1"}
-    assert not first.page.documents[0].HasField("payload")
+    assert decode_object(doc.metadata) == {"i": 1, "text": "t1"}  # an int, not 1.0
+    assert decode_object(first.page.documents[0].metadata) == {"i": 0}
+    assert not doc.HasField("payload")
 
 
 def test_list_vectors_sends_vectors_only_on_request():

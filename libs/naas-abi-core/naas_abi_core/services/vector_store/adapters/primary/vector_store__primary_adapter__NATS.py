@@ -62,6 +62,8 @@ from naas_abi_core.services.iam.IAMPorts import (
 )
 from naas_abi_core.services.vector_store.adapters.vector_store_nats_codec import (
     document_to_pb,
+    pb_to_document,
+    pb_to_metadata,
     pb_to_object,
     pb_to_vector,
     search_result_to_pb,
@@ -80,10 +82,8 @@ from naas_abi_core.services.vector_store.IVectorStorePort import (
     CollectionNotFoundError,
     InvalidCollectionNameError,
     IVectorStorePort,
-    VectorDocument,
 )
 from naas_abi_core.services.vector_store.VectorStoreService import VectorStoreService
-from naas_abi_proto.vector_store.values import decode_object
 from nats.micro.request import Request
 
 __all__ = [
@@ -416,17 +416,7 @@ class VectorStorePrimaryAdapterNATS(ServiceWithTransfers):
     def _call_store_vectors(
         self, req: vector_store_pb2.StoreVectorsRequest
     ) -> vector_store_pb2.StoreVectorsResponse:
-        documents = [
-            VectorDocument(
-                id=doc.id,
-                vector=pb_to_vector(doc.vector)
-                if doc.HasField("vector")
-                else np.array([]),
-                metadata=decode_object(doc.metadata),
-                payload=pb_to_object(doc, "payload"),
-            )
-            for doc in req.documents
-        ]
+        documents = [pb_to_document(doc) for doc in req.documents]
         self._adapter.store_documents(req.collection_name, documents)
         return vector_store_pb2.StoreVectorsResponse()
 
@@ -491,8 +481,7 @@ class VectorStorePrimaryAdapterNATS(ServiceWithTransfers):
             req.collection_name,
             req.vector_id,
             vector=pb_to_vector(req.vector) if req.HasField("vector") else None,
-            metadata=pb_to_object(req, "metadata"),
-            payload=pb_to_object(req, "payload"),
+            metadata=pb_to_metadata(req),
         )
         return vector_store_pb2.UpdateVectorResponse()
 

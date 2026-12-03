@@ -35,7 +35,7 @@ def _document(id: str, **values) -> vectors.VectorDocument:
     )
 
 
-def test_metadata_payloads_and_filters_are_sent_as_exact_json():
+def test_metadata_and_filters_are_sent_as_exact_json():
     client = AsyncMock()
     client.list_collections.return_value = vectors.ListCollectionsResponse(
         collections=vectors.CollectionNames(names=["docs"])
@@ -47,7 +47,7 @@ def test_metadata_payloads_and_filters_are_sent_as_exact_json():
 
     asyncio.run(
         service.add_documents(
-            "docs", ["a", "b"], [[0.1], [0.2]], metadata=[METADATA, {}], payloads=None
+            "docs", ["a", "b"], [[0.1], [0.2]], metadata=[METADATA, {}]
         )
     )
     asyncio.run(service.search_similar("docs", [0.1], filter={"index": 3}))
@@ -62,11 +62,43 @@ def test_metadata_payloads_and_filters_are_sent_as_exact_json():
     assert not update.HasField("payload")
 
 
+def test_deprecated_payloads_warn_and_are_sent_as_metadata():
+    client = AsyncMock()
+    client.list_collections.return_value = vectors.ListCollectionsResponse(
+        collections=vectors.CollectionNames(names=["docs"])
+    )
+    service = VectorStoreService(client)
+
+    with pytest.warns(DeprecationWarning, match=r"add_documents\(payloads=\.\.\.\)"):
+        asyncio.run(
+            service.add_documents(
+                "docs",
+                ["a"],
+                [[0.1]],
+                metadata=[{"text": "root"}],
+                payloads=[{"text": "nested", "n": 1}],
+            )
+        )
+    with pytest.warns(DeprecationWarning, match="update_document"):
+        asyncio.run(
+            service.update_document("docs", "a", metadata={"a": 1}, payload={"b": 2})
+        )
+
+    (stored,) = client.store_vectors.call_args.args[0].documents
+    assert decode_object(stored.metadata) == {"text": "root", "n": 1}
+    assert not stored.HasField("payload")
+    update = client.update_vector.call_args.args[0]
+    assert decode_object(update.metadata) == {"a": 1, "b": 2}
+    assert not update.HasField("payload")
+
+
 def test_documents_and_results_come_back_with_exact_types():
     client = AsyncMock()
     client.get_vector.return_value = vectors.GetVectorResponse(
         found=vectors.VectorDocumentOrNone(
-            document=_document("a", metadata=METADATA, payload={"count": 7})
+            document=_document(
+                "a", metadata=METADATA, payload={"count": 7, "index": "nested"}
+            )
         )
     )
     client.search.return_value = vectors.SearchResponse(
@@ -84,10 +116,12 @@ def test_documents_and_results_come_back_with_exact_types():
     (result,) = asyncio.run(service.search_similar("docs", [0.1]))
 
     assert isinstance(document, VectorDocument)
-    assert document.metadata == METADATA and document.payload == {"count": 7}
+    # An older engine's nested payload joins the metadata; the metadata's keys win.
+    assert document.metadata == {**METADATA, "count": 7}
     assert type(document.metadata["nested"]["n"]) is int
+    assert not hasattr(document, "payload")
     assert isinstance(result, SearchResult)
-    assert result.metadata == METADATA and result.payload is None
+    assert result.metadata == METADATA and not hasattr(result, "payload")
 
 
 def test_list_documents_pages_and_collection_info():

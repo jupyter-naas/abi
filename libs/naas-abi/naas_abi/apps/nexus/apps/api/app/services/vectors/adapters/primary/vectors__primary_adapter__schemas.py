@@ -53,7 +53,6 @@ class PlatformVectorCollectionListResponse(BaseModel):
 class VectorDocument(BaseModel):
     id: str
     metadata: dict[str, Any] = Field(default_factory=dict)
-    payload: dict[str, Any] | None = None
     # Only with ``include_vectors=true``.
     vector: list[float] | None = None
 
@@ -69,9 +68,9 @@ class VectorSearchRequest(BaseModel):
     """Exactly one of ``vector`` (the query itself), ``id`` (a stored vector's: "more like
     this", itself left out), ``text`` (semantic: embedded with the collection's model) or
     ``keyword`` (every word in the text ``fields``, metadata keys, ``text`` by default,
-    narrowed by exact ``filters``, ``metadata key = value``; unranked). A key missing from
-    the metadata is looked up in the legacy nested ``payload`` (``payload.<key>`` names it
-    there; S5 drops it). ``min_score`` keeps the nearer hits of a vector search."""
+    narrowed by exact ``filters``, ``metadata key = value``; unranked); a point written
+    with an older nested payload has its keys in the metadata too. ``min_score`` keeps the
+    nearer hits of a vector search."""
 
     vector: list[float] | None = Field(default=None, min_length=1, max_length=MAX_DIMENSION)
     id: str | None = Field(default=None, min_length=1, max_length=512)
@@ -108,7 +107,6 @@ class VectorHit(BaseModel):
     id: str
     score: float
     metadata: dict[str, Any] | None = None
-    payload: dict[str, Any] | None = None
     vector: list[float] | None = None
 
 

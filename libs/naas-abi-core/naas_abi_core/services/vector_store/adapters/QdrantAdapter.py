@@ -29,6 +29,7 @@ from ..IVectorStorePort import (
     VectorPage,
     check_collection_name,
     field_paths,
+    metadata_from_stored,
 )
 
 logger = logging.getLogger(__name__)
@@ -40,6 +41,30 @@ _METRIC_NAMES = {
     Distance.DOT: "dot",
     Distance.MANHATTAN: "l1",
 }
+
+
+def qdrant_filter(filter: dict[str, Any] | None) -> Filter | None:
+    """Exact values, each looked up at the point's top level or in a legacy nested
+    payload (``field_paths``)."""
+    if not filter:
+        return None
+    return Filter(
+        must=cast(
+            Any,
+            [
+                Filter(
+                    should=cast(
+                        Any,
+                        [
+                            FieldCondition(key=path, match=MatchValue(value=value))
+                            for path in field_paths(key)
+                        ],
+                    )
+                )
+                for key, value in filter.items()
+            ],
+        )
+    )
 
 
 def _describe(collection_name: str, info: Any) -> CollectionInfo:
@@ -132,20 +157,15 @@ class QdrantAdapter(IVectorStorePort):
         if not self.client:
             raise RuntimeError("Adapter not initialized")
 
-        points = []
-        for doc in documents:
-            payload = {}
-            if doc.metadata:
-                payload.update(doc.metadata)
-            if doc.payload:
-                payload["payload"] = doc.payload
-
-            point = PointStruct(
+        # The metadata is the point's payload, as it is.
+        points = [
+            PointStruct(
                 id=doc.id,
                 vector=doc.vector.tolist(),
-                payload=payload if payload else None,
+                payload=dict(doc.metadata) if doc.metadata else None,
             )
-            points.append(point)
+            for doc in documents
+        ]
 
         operation_info = self.client.upsert(
             collection_name=collection_name, points=points
@@ -169,23 +189,11 @@ class QdrantAdapter(IVectorStorePort):
         if not self.client:
             raise RuntimeError("Adapter not initialized")
 
-        search_filter = None
-        if filter:
-            conditions = []
-            for key, value in filter.items():
-                conditions.append(
-                    FieldCondition(key=key, match=MatchValue(value=value))
-                )
-            if conditions:
-                from typing import cast
-
-                search_filter = Filter(must=cast(Any, conditions))
-
         search_result = self.client.query_points(
             collection_name=collection_name,
             query=query_vector.tolist(),
             limit=k,
-            query_filter=search_filter,
+            query_filter=qdrant_filter(filter),
             with_vectors=include_vectors,
             with_payload=include_metadata,
         )
@@ -196,11 +204,8 @@ class QdrantAdapter(IVectorStorePort):
                 id=str(hit.id),
                 score=hit.score,
                 vector=np.array(hit.vector) if hit.vector else None,
-                metadata=dict(hit.payload)
+                metadata=metadata_from_stored(hit.payload)
                 if hit.payload and include_metadata
-                else None,
-                payload=hit.payload.get("payload")
-                if hit.payload and "payload" in hit.payload
                 else None,
             )
             results.append(result)
@@ -252,41 +257,28 @@ class QdrantAdapter(IVectorStorePort):
             for path in field_paths(field)
         ]
         self._ensure_text_indexes(collection_name, text_keys)
-        must: list[Any] = [
-            Filter(
-                should=cast(
-                    Any,
-                    [
-                        FieldCondition(key=path, match=MatchValue(value=value))
-                        for path in field_paths(key)
-                    ],
-                )
-            )
-            for key, value in (filter or {}).items()
-        ]
+        exact = qdrant_filter(filter)
         should = [
             FieldCondition(key=path, match=MatchText(text=query)) for path in text_keys
         ]
         points, _ = self.client.scroll(
             collection_name=collection_name,
-            scroll_filter=Filter(must=must or None, should=cast(Any, should)),
+            scroll_filter=Filter(
+                must=exact.must if exact else None, should=cast(Any, should)
+            ),
             limit=k,
             with_payload=True,
             with_vectors=include_vectors,
         )
         results = []
         for point in points:
-            payload = dict(point.payload) if point.payload else {}
             vector = point.vector if include_vectors else None
             results.append(
                 SearchResult(
                     id=str(point.id),
                     score=1.0,
                     vector=np.array(vector) if isinstance(vector, list) else None,
-                    metadata={
-                        key: value for key, value in payload.items() if key != "payload"
-                    },
-                    payload=payload.get("payload"),
+                    metadata=metadata_from_stored(point.payload),
                 )
             )
         return results
@@ -312,14 +304,11 @@ class QdrantAdapter(IVectorStorePort):
             return None
 
         point = points[0]
-        payload = dict(point.payload) if point.payload else {}
-
         vector_array = np.array(point.vector) if point.vector else np.array([])
         return VectorDocument(
             id=str(point.id),
             vector=vector_array,
-            metadata={k: v for k, v in payload.items() if k != "payload"},
-            payload=payload.get("payload"),
+            metadata=metadata_from_stored(point.payload),
         )
 
     def update_vector(
@@ -328,7 +317,6 @@ class QdrantAdapter(IVectorStorePort):
         vector_id: str,
         vector: np.ndarray | None = None,
         metadata: dict[str, Any] | None = None,
-        payload: dict[str, Any] | None = None,
     ) -> None:
         check_collection_name(collection_name)  # also a URL path segment
         if not self.client:
@@ -340,15 +328,12 @@ class QdrantAdapter(IVectorStorePort):
                 points=[PointVectors(id=vector_id, vector=vector.tolist())],
             )
 
-        if metadata is not None or payload is not None:
-            new_payload = {}
-            if metadata:
-                new_payload.update(metadata)
-            if payload:
-                new_payload["payload"] = payload
-
+        if metadata is not None:
+            # Sets the given keys, keeps the others (Qdrant ``set_payload``).
             self.client.set_payload(
-                collection_name=collection_name, payload=new_payload, points=[vector_id]
+                collection_name=collection_name,
+                payload=dict(metadata),
+                points=[vector_id],
             )
 
     def delete_vectors(self, collection_name: str, vector_ids: list) -> None:
@@ -400,7 +385,6 @@ class QdrantAdapter(IVectorStorePort):
         )
         documents = []
         for point in points:
-            payload = dict(point.payload) if point.payload else {}
             vector = point.vector if include_vectors else None
             documents.append(
                 VectorDocument(
@@ -408,8 +392,7 @@ class QdrantAdapter(IVectorStorePort):
                     vector=np.array(vector)
                     if isinstance(vector, list)
                     else np.array([]),
-                    metadata={k: v for k, v in payload.items() if k != "payload"},
-                    payload=payload.get("payload"),
+                    metadata=metadata_from_stored(point.payload),
                 )
             )
         return VectorPage(

@@ -44,8 +44,8 @@ class ChunkInfo:
     """A single chunk produced by a subclass.
 
     ``text`` is what gets embedded and stored as the chunk content.
-    ``extra_metadata`` is attached to the vector store payload alongside the
-    standard metadata (file_iri, file_path, chunk_index, collection_name) and
+    ``extra_metadata`` is attached to the vector's metadata alongside the
+    standard keys (content, file_iri, file_path, chunk_index, collection_name) and
     can carry any subclass-specific fields (e.g. ``page_number`` for HTML).
     """
 
@@ -284,13 +284,13 @@ class ToVectorBasePipeline(Pipeline):
 
             ids: list[str] = []
             metadata_list: list[dict] = []
-            payload_list: list[dict] = []
 
             for idx, (chunk_info, vector) in enumerate(zip(chunk_infos, vectors)):
                 chunk_id = str(uuid.uuid4())
                 ids.append(chunk_id)
 
                 metadata: dict[str, Any] = {
+                    "content": chunk_info.text,
                     "file_iri": file_iri,
                     "file_path": file_path_val,
                     "chunk_index": idx,
@@ -298,8 +298,6 @@ class ToVectorBasePipeline(Pipeline):
                 }
                 metadata.update(chunk_info.extra_metadata)
                 metadata_list.append(metadata)
-
-                payload_list.append({"content": chunk_info.text})
 
                 # Build RDF for this chunk
                 chunk_entity = Chunk(
@@ -323,7 +321,6 @@ class ToVectorBasePipeline(Pipeline):
                 ids=ids,
                 vectors=vectors,
                 metadata=metadata_list,
-                payloads=payload_list,
             )
 
             logger.info(

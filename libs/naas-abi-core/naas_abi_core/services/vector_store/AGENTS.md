@@ -4,7 +4,7 @@
 
 ## Purpose
 
-Vector database facade with pluggable backends. Provides collection management, bulk vector storage, configurable similarity search (cosine / euclidean / l2 / dot / l1), and metadata-/payload-filtered retrieval.
+Vector database facade with pluggable backends. Provides collection management, bulk vector storage, configurable similarity search (cosine / euclidean / l2 / dot / l1), and metadata-filtered retrieval.
 
 Emits `DocumentsAdded`, `DocumentsDeleted`, `DocumentUpdated`, `CollectionEnsured`, `CollectionDeleted`, `VectorStoreError`.
 
@@ -39,8 +39,7 @@ class IVectorStorePort:
                     include_vectors=False) -> List[SearchResult]
     def supports_text_search() -> bool           # not abstract: False by default
     def get_vector(collection_name, vector_id, include_vector=True) -> VectorDocument | None
-    def update_vector(collection_name, vector_id,
-                      vector=None, metadata=None, payload=None)
+    def update_vector(collection_name, vector_id, vector=None, metadata=None)
     def delete_vectors(collection_name, vector_ids)
     def count_vectors(collection_name) -> int
     def list_vectors(collection_name, limit=100, cursor=None,
@@ -49,17 +48,46 @@ class IVectorStorePort:
     def close()
 ```
 
+## Metadata: the one notion (#1749)
+
+The data attached to a vector is its **metadata**, one dict: `VectorDocument.metadata`
+and `SearchResult.metadata` (`None` on a hit searched without it). It is the term of
+Pinecone, Chroma, LangChain, LlamaIndex and sqlite-vec; each adapter maps it to its
+backend's own term (Qdrant: the point's payload, as it is). See
+`docs/adr/20261203_vector_store_metadata.md`.
+
+* **No nested payload.** Older code also carried a separate `payload` dict, which the
+  Qdrant adapters stored under a `"payload"` key of the point and sqlite-vec in a
+  `payload` column. Nothing writes it any more.
+* **Old points read back whole.** Every adapter returns the root keys with the legacy
+  nested payload's keys merged in, the root keys winning a clash, and no `"payload"` key
+  (`metadata_from_stored`, `merge_legacy_payload`). Filters and keyword search find a
+  legacy key too (`field_paths`: `key`, then `payload.key` on Qdrant; `COALESCE` over the
+  column on sqlite-vec). Updating a legacy point's metadata wins over its nested payload
+  (sqlite-vec replaces the metadata whole, the column included). A metadata key named
+  `payload` holding a dict is read back flattened: don't use that key.
+* **Deprecated, still accepted:** `VectorDocument(payload=...)`, `SearchResult(payload=...)`,
+  `add_documents(payloads=...)`, `update_document(payload=...)` and
+  `update_vector(payload=...)` on the service, and the SDK's `add_documents(payloads=...)`
+  / `update_document(payload=...)`. Each emits a `DeprecationWarning` and merges the dict
+  into the metadata (metadata keys win). They will be removed. The repository's own code
+  never passes one: `no_payload_callers_test.py` finds a call statically.
+* **Over NATS** the protobuf messages keep their `payload` field for older peers
+  (`DEPRECATED_FIELDS` in `naas_abi_proto/vector_store/values.py`): never written, and
+  read merged into the metadata by the core codec (`pb_to_document`, `pb_to_metadata`)
+  and the SDK codec. The SDK DTOs have no `payload`.
+
 `search_text` is keyword search: the documents whose text `fields`
 (`DEFAULT_TEXT_FIELDS`, `("text",)`) hold every word of `query`, case ignored,
-narrowed by exact `filter` values, at most `k`, unranked (score 1.0). A bare field
-name is looked up in the metadata, then in the payload (`field_paths`: `text`,
-`payload.text`); a list value matches by any of its strings. Qdrant uses `MatchText`
+narrowed by exact `filter` values, at most `k`, unranked (score 1.0). A field is a
+metadata key, a legacy nested payload's included (`field_paths`); a list value matches
+by any of its strings. Qdrant uses `MatchText`
 and makes a full-text payload index (word tokenizer, lowercase) on each key the
 first time it is searched; QdrantInMemory and SqliteVec scan (`scan_text`); the NATS
 client is not on the wire contract and raises `NotImplementedError`, with
 `supports_text_search()` False. The service checks it as `Search`.
 
-`list_vectors` pages through every document (metadata and payload, vectors only
+`list_vectors` pages through every document (metadata, vectors only
 on request) in a stable, adapter-defined order: SqliteVec by id, Qdrant by point
 id (scroll). `VectorPage.next_cursor` is opaque; pass it back as `cursor` to
 start the next page (`None`: last page). `CollectionInfo` gives `dimension` and
@@ -76,7 +104,7 @@ ensure_collection(collection_name, dimension,
                   recreate=False, **kwargs)            # create or skip if exists
 
 add_documents(collection_name, ids, vectors,
-              metadata=None, payloads=None)
+              metadata=None)                           # payloads=: deprecated
 
 search_similar(collection_name, query_vector, k=10,
                filter=None, score_threshold=None,
@@ -87,7 +115,7 @@ supports_text_search() -> bool
 
 get_document(collection_name, document_id, include_vector=True)
 update_document(collection_name, document_id,
-                vector=None, metadata=None, payload=None)
+                vector=None, metadata=None)            # payload=: deprecated
 delete_documents(collection_name, document_ids)
 
 get_collection_size(collection_name) -> int
@@ -186,19 +214,22 @@ uv run pytest libs/naas-abi-core/naas_abi_core/services/vector_store/adapters/Qd
 uv run pytest libs/naas-abi-core/naas_abi_core/services/vector_store/adapters/QdrantInMemoryAdapter_test.py
 uv run pytest libs/naas-abi-core/naas_abi_core/services/vector_store/adapters/SqliteVecAdapter_test.py
 uv run pytest --import-mode=importlib libs/naas-abi-core/naas_abi_core/services/vector_store/adapters/secondary
+uv run pytest --import-mode=importlib libs/naas-abi-core/naas_abi_core/services/vector_store/no_payload_callers_test.py
 ```
 
 `GenericVectorStoreAdapterTest` (`IVectorStorePort_test.py`) runs against every
 adapter: QdrantInMemory, SqliteVec, the NATS client (through a real primary on
 a local `nats-server`, else a Docker container) and remote Qdrant when
-`QDRANT_HOST` is set. SqliteVec reports the distance as `score` (lower is
+`QDRANT_HOST` is set. Each adapter's test gives a `legacy_store` fixture writing a
+point as the code before #1749 did (a nested payload), for the metadata contract:
+round trip, legacy read back as metadata, the deprecation path. SqliteVec reports the distance as `score` (lower is
 closer), so its `test_search_vectors` is a strict xfail.
 
 ## Adding a new adapter
 
 1. Implement every method of `IVectorStorePort` in `adapters/<Name>Adapter.py`.
 2. Support all five distance metrics (or raise a clear error for unsupported ones).
-3. Honour metadata / payload filtering semantics — `filter` is a backend-agnostic dict; translate it.
+3. Honour metadata filtering semantics — `filter` is a backend-agnostic dict of metadata keys; translate it. Store the metadata under the backend's own term and read back any legacy nested payload merged into it (`metadata_from_stored`).
 4. Add an `<Name>Adapter_test.py`.
 5. Register it under a recognisable name in `VectorStoreFactory.create_adapter()` so `VECTOR_STORE_ADAPTER` env can select it.
 
@@ -245,7 +276,7 @@ The core client and the SDK facade (`list_documents_stream`, async) read frames
 as they iterate; without a streaming engine they raise `UNAVAILABLE` (no unary
 fallback). `search` is not streamed: backends return the top `k` whole.
 
-Metadata, payloads and search filters cross the wire as one JSON object each
+Metadata and search filters cross the wire as one JSON object each
 (UTF-8 bytes, `naas_abi_proto/vector_store/values.py`, which also lists the fields in
 `JSON_OBJECT_FIELDS`), converted by `adapters/vector_store_nats_codec.py` on both sides and
 by the SDK codec: integers stay exact (2^60+1 included) and nested values stay plain. Do not

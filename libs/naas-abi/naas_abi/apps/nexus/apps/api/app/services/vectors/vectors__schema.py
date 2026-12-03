@@ -35,7 +35,6 @@ class VectorCollectionData:
 class VectorDocumentData:
     id: str
     metadata: dict[str, Any] = field(default_factory=dict)
-    payload: dict[str, Any] | None = None
     vector: list[float] | None = None
 
 
@@ -50,7 +49,6 @@ class VectorHitData:
     id: str
     score: float
     metadata: dict[str, Any] | None = None
-    payload: dict[str, Any] | None = None
     vector: list[float] | None = None
 
 

@@ -63,7 +63,7 @@ function fakeApi(over: Partial<VectorsApi> = {}): VectorsApi {
       embedding_model: 'hash-v1',
       text_search: true,
     })),
-    vectors: vi.fn(async () => ({ vectors: [{ id: 'c0', payload: { text: 'chunk 0' }, metadata: {}, vector: null }], next_cursor: null, limit: 50 })),
+    vectors: vi.fn(async () => ({ vectors: [{ id: 'c0', metadata: { text: 'chunk 0' }, vector: null }], next_cursor: null, limit: 50 })),
     search: vi.fn(async () => ({ mode: 'text' as const, hits: [] })),
     create: vi.fn(async (c) => collection(c.name, { dimension: c.dimension, distance: c.distance, vectors: 0 })),
     deleteVectors: vi.fn(),

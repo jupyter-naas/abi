@@ -38,11 +38,10 @@ export interface EmbeddingModelOption {
   default: boolean;
 }
 
-/** A stored vector: its id, payload and metadata (the vector itself only when asked). */
+/** A stored vector: its id and metadata (the vector itself only when asked). */
 export interface VectorDocument {
   id: string;
   metadata: Record<string, unknown>;
-  payload: Record<string, unknown> | null;
   vector: number[] | null;
 }
 
@@ -71,7 +70,6 @@ export interface VectorHit {
   id: string;
   score: number;
   metadata: Record<string, unknown> | null;
-  payload: Record<string, unknown> | null;
   vector: number[] | null;
 }
 

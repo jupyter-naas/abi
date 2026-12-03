@@ -134,18 +134,18 @@ export const METADATA_LABEL = 'Metadata';
 /** Next to that label in Platform Settings when the vector store is Qdrant. */
 export const QDRANT_METADATA_HINT = 'Qdrant: payload';
 
-type PointParts = Pick<VectorHit, 'metadata' | 'payload'>;
+type PointParts = Pick<VectorHit, 'metadata'>;
 
 /**
- * A point's metadata: its metadata keys, merged with those of a legacy nested `payload` (the
- * core's separate field, dropped by S5); the metadata's own keys win a clash.
+ * A point's metadata, `{}` when it has none. The API sends one metadata: a point written with
+ * an older nested payload has that payload's keys in it already.
  */
 export function pointMetadata(point: PointParts): Record<string, unknown> {
-  return { ...(point.payload ?? {}), ...(point.metadata ?? {}) };
+  return point.metadata ?? {};
 }
 
 /** A hit's readable title: the first of `full_name`, `name`, `title`, `label` it holds, else its id. */
-export function hitTitle(hit: Pick<VectorHit, 'id' | 'metadata' | 'payload'>): string {
+export function hitTitle(hit: Pick<VectorHit, 'id' | 'metadata'>): string {
   const metadata = pointMetadata(hit);
   for (const key of TITLE_FIELDS) {
     const value = metadata[key];
@@ -175,7 +175,7 @@ export function shownMetadataJson(hit: PointParts): string {
   return Object.keys(shown).length === 0 ? '' : JSON.stringify(shown, null, 2);
 }
 
-/** The metadata keys of the points (a legacy nested payload's merged in), A to Z. */
+/** The metadata keys of the points, A to Z. */
 export function metadataKeys(documents: PointParts[]): string[] {
   const keys = new Set<string>();
   for (const document of documents) for (const key of Object.keys(pointMetadata(document))) keys.add(key);

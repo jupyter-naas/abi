@@ -49,7 +49,8 @@ Users also look for exact words (a name, a skill) that a semantic search ranks p
    name metadata keys. The Nexus API keeps S1's `metadata` and `payload` fields; the UI says "Metadata" only and
    merges a legacy nested `payload` (the core's separate field) into the metadata it shows, the metadata's own
    keys winning a clash. Platform Settings adds "Qdrant: payload" next to the label when the configured vector
-   store is Qdrant. A follow-up (S5) drops the nested `payload` from the core and from the Nexus API.
+   store is Qdrant. A follow-up (S5) drops the nested `payload` from the core and from the Nexus API: done in
+   #1749 (`20261203_vector_store_metadata.md`), the API sends `metadata` only and the UI no longer merges.
 
 ## Consequences
 

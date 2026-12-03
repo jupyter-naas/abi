@@ -81,7 +81,7 @@ function level(depth: number): Level {
       },
     ],
     emptyTitle: 'This collection holds no vectors',
-    emptyText: 'Add one with its vector, metadata and payload, or let the indexing module write here.',
+    emptyText: 'Add one with its vector and metadata, or let the indexing module write here.',
   };
 }
 
@@ -92,9 +92,8 @@ function VectorPreview({ detail }: { detail: ResourceDetail }) {
     components: number[];
     norm?: number | null;
     metadata?: unknown;
-    payload?: unknown;
   };
-  const excerpt = textExcerpt(view.payload, view.metadata);
+  const excerpt = textExcerpt(view.metadata);
   const clipped = excerpt && excerpt.text.length > EXCERPT_LIMIT;
   return (
     <div className="data-vector-preview">
@@ -116,7 +115,6 @@ function VectorPreview({ detail }: { detail: ResourceDetail }) {
         components={view.components}
         norm={view.norm}
         metadata={view.metadata}
-        payload={view.payload}
       />
     </div>
   );
@@ -125,7 +123,7 @@ function VectorPreview({ detail }: { detail: ResourceDetail }) {
 export const vectorStoreView: ServiceView = {
   name: 'vector_store',
   label: 'Vector store',
-  description: 'Embeddings and their payloads, by collection.',
+  description: 'Embeddings and their metadata, by collection.',
   icon: VectorsIcon,
   noun: { one: 'vector', many: 'vectors' },
   entryIcon: (e) => (e.kind === 'container' ? VectorsIcon : ScatterChart),
@@ -153,8 +151,8 @@ export const vectorStoreView: ServiceView = {
     if (e.kind === 'container') {
       const n = Number(e.attributes.documents);
       const what = Number.isFinite(n) ? `its ${formatCount(n)} ${n === 1 ? 'vector' : 'vectors'}` : 'every vector';
-      return `Removes the ${e.name} collection with ${what} and their payloads. Searches against it fail until a module recreates and refills it.`;
+      return `Removes the ${e.name} collection with ${what} and their metadata. Searches against it fail until a module recreates and refills it.`;
     }
-    return `Removes ${e.name} and its payload. It stops matching similarity searches at once.`;
+    return `Removes ${e.name} and its metadata. It stops matching similarity searches at once.`;
   },
 };

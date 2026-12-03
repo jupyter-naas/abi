@@ -259,7 +259,6 @@ class VectorStoreSecondaryAdapterNATSClient(NatsRPCClient, IVectorStorePort):
         vector_id: str,
         vector: np.ndarray | None = None,
         metadata: dict[str, Any] | None = None,
-        payload: dict[str, Any] | None = None,
     ) -> None:
         request = vector_store_pb2.UpdateVectorRequest(
             context=self._context(),
@@ -267,7 +266,6 @@ class VectorStoreSecondaryAdapterNATSClient(NatsRPCClient, IVectorStorePort):
             vector_id=vector_id,
             vector=vector_to_pb(vector),
             metadata=object_to_pb(metadata),
-            payload=object_to_pb(payload),
         )
         response = self._call(
             f"{SUBJECT_PREFIX}.update_vector",
