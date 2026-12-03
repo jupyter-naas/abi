@@ -154,6 +154,116 @@ in 90 days by default. When a key is revoked (`abi iam machine revoke`), the
 engine ends the machine's connections within seconds and refuses its
 reconnects.
 
+### abi-node: agent sessions on your own machine
+
+`abi-node` runs the agent sessions that ABI sends to an enrolled machine, in
+local sandboxes. It needs Python 3.11 or later and Docker (Docker Desktop on
+macOS).
+
+```bash
+uv tool install --python 3.12 'naas-abi-sdk[node]'
+abi-node enrol https://<api host> --code XXXX-XXXX     # the code Nexus shows
+abi-node credential add ANTHROPIC_API_KEY              # paste the value: not shown
+abi-node up                                            # foreground; Ctrl-C stops it
+```
+
+- `enrol <api url> --code XXXX-XXXX [--name NAME]` stores the machine's key
+  in a file of mode 600 and never prints it. The API URL is `https://`
+  (`http://` only to this machine: `localhost`, `127.0.0.1`, `::1`).
+- `up [--allow-direct]` starts a local OpenShell gateway in Docker (loopback
+  only, mTLS, telemetry off, image pinned by digest), connects to ABI over
+  `wss://` and serves the sessions: one sandbox per session, with no network
+  but the session's policy and the endpoints of its credentials' providers.
+  A session's sandbox stays until ABI closes the session, across restarts.
+  With `--allow-direct`, a session that ABI opens in direct mode runs as you,
+  with your files and logins and no sandbox; without the flag the node
+  refuses it.
+- `credential add NAME [--profile ID] [--env-var NAME]` reads the value from
+  stdin only; `credential list` shows names only; `credential remove NAME`.
+  The sandbox sees a placeholder; the gateway puts the value in the requests
+  to the provider's endpoints only.
+- `status` shows the enrolment, the node, the gateway and the sessions.
+- `down` stops the node and the gateway; the sandboxes stay.
+- `remove` revokes the machine's key and deletes the sandboxes, the gateway,
+  its volume and the node's files.
+
+The node rotates its own key when it has less than 15 days left, with no
+break in a running session; a rotation that fails changes nothing and is
+tried again later. When ABI revokes the key (or someone removes the machine),
+the node stops its processes and exits with status 3, also when the key is
+refused at `up`.
+
+Files: `~/.config/abi-node` and `~/.local/state/abi-node` (or
+`$XDG_CONFIG_HOME`, `$XDG_STATE_HOME`); on macOS
+`~/Library/Application Support/abi-node`. The node refuses to start when
+another user may read them; the message gives the `chmod` to run.
+
+Run it as a service. systemd (Linux), `~/.config/systemd/user/abi-node.service`:
+
+```ini
+[Unit]
+Description=ABI node
+After=network-online.target docker.service
+
+[Service]
+ExecStart=%h/.local/bin/abi-node up
+Restart=on-failure
+RestartPreventExitStatus=3
+TimeoutStopSec=30
+
+[Install]
+WantedBy=default.target
+```
+
+```bash
+systemctl --user daemon-reload && systemctl --user enable --now abi-node
+loginctl enable-linger "$USER"     # keep it running after you log out
+journalctl --user -u abi-node -f
+```
+
+launchd (macOS), `~/Library/LaunchAgents/ai.naas.abi-node.plist`:
+
+```xml
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>ai.naas.abi-node</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/Users/YOU/.local/bin/abi-node</string>
+    <string>up</string>
+  </array>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key><string>/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin</string>
+  </dict>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key>
+  <dict><key>SuccessfulExit</key><false/></dict>
+  <key>StandardErrorPath</key><string>/Users/YOU/Library/Logs/abi-node.log</string>
+</dict>
+</plist>
+```
+
+```bash
+launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/ai.naas.abi-node.plist
+```
+
+macOS notes:
+
+- Docker Desktop 4.34 or later, with Settings > Resources > Network >
+  "Enable host networking" on: the sandboxes use the host network. `up`
+  reads Docker Desktop's settings and stops with these steps when it is off.
+- launchd starts the node with a short `PATH`: keep the folder of `docker`
+  in it (above). Docker Desktop must run before the node starts; launchd
+  starts the node again when it stops with an error.
+- After a revocation (exit status 3) launchd starts the node again and it
+  stops again at once: run `abi-node remove`, then enrol again.
+
+Exit statuses: 0 stopped, 1 refused or failed, 2 usage, 3 key revoked,
+4 connection lost, 5 Python too old. See `naas_abi_sdk/node/AGENTS.md`.
+
 ### Service key and permissions
 
 A module runs as its own service account, `module/<project>/<module_id>`, and

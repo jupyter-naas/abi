@@ -139,8 +139,6 @@ def test_live_sandbox_clone_grant_egress_processes_and_delete() -> None:
     from naas_abi_core.engine.call_context import use_call_context
     from naas_abi_core.services.coding_environment.adapters.secondary.OpenShellAdapter import (
         OpenShellAdapter,
-        _openshell,
-        profile_message,
     )
     from naas_abi_core.services.coding_environment.CodingEnvironmentPorts import (
         WorkspaceNotFoundError,
@@ -165,6 +163,8 @@ def test_live_sandbox_clone_grant_egress_processes_and_delete() -> None:
     from naas_abi_core.services.source_control.SourceControlService import (
         SourceControlService,
     )
+    from naas_abi_sdk.openshell import profile_message
+    from naas_abi_sdk.openshell import stubs as _openshell
 
     env = os.environ
     model_key = env["OPENSHELL_LIVE_MODEL_KEY"]
@@ -438,7 +438,7 @@ def test_live_sandbox_clone_grant_egress_processes_and_delete() -> None:
             first = await lost.read()
             assert first is not None
             pid = first.data.decode().split()[0]
-            lost._call.cancel()  # the stream is lost, as when a client goes away
+            lost._process.lose_stream()  # the stream is lost, as when a client goes away
             assert await lost.read() is None
             await asyncio.sleep(1)
             probe = f"kill -0 {pid} 2>/dev/null && echo alive || echo gone"

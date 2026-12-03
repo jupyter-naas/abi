@@ -134,6 +134,13 @@ REVIEWED = {
         1,
         "reply(): refuses a message over the limit, headers counted",
     ),
+    "naas-abi-sdk/naas_abi_sdk/node/server.py": (
+        1,
+        (
+            "the node's heartbeat: NodeFacts, a few short strings and at most 256 "
+            "session ids of 128 characters (MAX_HEARTBEAT_SESSIONS)"
+        ),
+    ),
     "naas-abi-sdk/naas_abi_sdk/no_responders.py": (
         2,
         (

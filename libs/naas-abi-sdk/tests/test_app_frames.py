@@ -129,6 +129,51 @@ def test_a_lost_reply_gets_the_same_batch_again(broker):
     asyncio.run(scenario())
 
 
+def test_a_source_moves_to_another_connection_in_two_phases(broker):
+    async def scenario():
+        holder, reader, source = await _pair(
+            broker, inbox="test.frames.move", queue="holders"
+        )
+        other = Transport(broker, "other")
+        nc = await reader.connect()
+
+        async def pulled(sequence):
+            batch = await _pull(nc, source.inbox, sequence)
+            return [f.data for f in batch.frames]
+
+        try:
+            old_connection = source.nc
+            await source.send(b"a")
+            assert await pulled(0) == [b"a"]
+            # A move that fails after its first phase: the source stays.
+            new_connection = await other.connect()
+            subscription = await source.subscribe_on(new_connection)
+            await new_connection.flush()
+            await subscription.unsubscribe()
+            assert source.nc is old_connection
+            await source.send(b"b")
+            assert await pulled(1) == [b"b"]
+            # A move that completes: the old connection may go.
+            subscription = await source.subscribe_on(new_connection)
+            await new_connection.flush()
+            left = source.switch(new_connection, subscription)
+            assert source.nc is new_connection and left is not subscription
+            await left.unsubscribe()
+            await holder.close()
+            await source.send(b"c")
+            assert await pulled(2) == [b"c"]
+            # A released source takes no subscription.
+            await source.stop()
+            assert await source.subscribe_on(new_connection) is None
+        finally:
+            await source.stop()
+            await holder.close()
+            await other.close()
+            await reader.close()
+
+    asyncio.run(scenario())
+
+
 def test_an_idle_pull_is_answered_empty_after_the_keepalive(broker):
     async def scenario():
         holder, reader, source = await _pair(broker)
@@ -470,7 +515,7 @@ def test_the_next_pull_is_served_while_the_last_answer_is_still_sent(monkeypatch
     answers: list[pb.FrameBatch] = []
     flushed = asyncio.Event()
 
-    async def slow_reply(msg, data):
+    async def slow_reply(msg, data, client=None):
         answers.append(pb.FrameBatch.FromString(data))
         if len(answers) == 1:
             await flushed.wait()  # the first publish waits for a flush
@@ -570,7 +615,7 @@ def test_a_lost_reply_sent_again_does_not_block_the_next_pull(monkeypatch):
     answers: list[pb.FrameBatch] = []
     flushed = asyncio.Event()
 
-    async def slow_reply(msg, data):
+    async def slow_reply(msg, data, client=None):
         answers.append(pb.FrameBatch.FromString(data))
         if len(answers) == 2:
             await flushed.wait()  # the second answer (batch 0 again) waits

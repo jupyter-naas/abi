@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import contextlib
 import inspect
 import json
 import logging
@@ -189,6 +190,7 @@ class Transport:
                 except BaseException:
                     watched.closing = True
                     await connection.close()
+                    await _close_left_transport(connection)
                     self.connection = Client()
                     raise
                 self._lifeline = watched
@@ -442,6 +444,21 @@ class Transport:
             record_error(error.code, error.message)
             raise RPCError(error.code, error.message, response=response)
         return response
+
+
+async def _close_left_transport(connection: Client) -> None:
+    """Close what nats-py left of a first connect that failed after a retry.
+
+    A failed attempt of a first connect that may retry (``allow_reconnect``)
+    leaves the client marked closed with its transport open, so
+    ``Client.close()`` returns early: over a WebSocket its aiohttp session
+    stays open ("Unclosed client session"). ``_transport`` is nats-py's own."""
+    transport = getattr(connection, "_transport", None)
+    if not transport:
+        return
+    with contextlib.suppress(Exception):
+        transport.close()
+        await transport.wait_closed()
 
 
 def _expiry(token: str) -> float:

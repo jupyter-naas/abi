@@ -170,8 +170,6 @@ def test_live_kubernetes_sandbox() -> None:
     from naas_abi_core.engine.call_context import use_call_context
     from naas_abi_core.services.coding_environment.adapters.secondary.OpenShellAdapter import (
         OpenShellAdapter,
-        _openshell,
-        profile_message,
     )
     from naas_abi_core.services.coding_environment.CodingEnvironmentPorts import (
         WorkspaceNotFoundError,
@@ -189,6 +187,8 @@ def test_live_kubernetes_sandbox() -> None:
         DotenvSecretSecondaryAdaptor,
     )
     from naas_abi_core.services.secret.Secret import Secret
+    from naas_abi_sdk.openshell import profile_message
+    from naas_abi_sdk.openshell import stubs as _openshell
 
     env = os.environ
     image = env["OPENSHELL_LIVE_IMAGE"]

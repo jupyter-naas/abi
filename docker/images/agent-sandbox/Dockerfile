@@ -8,8 +8,8 @@
 # process (/proc/<pid>/exe) is a binary that the provider profile names. So
 # the real binaries are files (not links) at /usr/local/bin/claude,
 # /usr/local/bin/codex and /usr/local/bin/opencode, the paths of ABI's
-# provider profiles (naas_abi_core/services/coding_environment/adapters/
-# secondary/openshell_profiles/). The npm packages keep links to them.
+# provider profiles (libs/naas-abi-sdk/naas_abi_sdk/openshell/profiles/). The
+# npm packages keep links to them.
 #
 # The image's ENV does not reach the processes that ABI starts in a sandbox:
 # the adapter sets their environment (TMPDIR, DISABLE_AUTOUPDATER, the

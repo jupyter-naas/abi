@@ -116,11 +116,16 @@ Unsupported methods must explicitly raise `NotImplementedError`.
 ## OpenShell sandboxes
 
 `adapters/secondary/OpenShellAdapter.py`, engine adapter key `openshell`, needs
-the `openshell` extra (`naas-abi-core[openshell]`, the `openshell` package at
-one exact version: the adapter uses its gRPC stubs, a private module of the
-package). Each environment is one OpenShell sandbox. The adapter implements
-`ISandboxAdapter`: the base port plus a typed process stream, credentials and
-a clone.
+the `openshell` extra (`naas-abi-core[openshell]`, which installs
+`naas-abi-sdk[openshell]`: the `openshell` package at one exact version, whose
+gRPC stubs are a private module of the package). The gateway client is the
+SDK's `naas_abi_sdk.openshell` (mTLS, workspaces, sandboxes, the policy,
+providers and profiles, commands, process streams with the run wrapper and its
+guardian), shared with the node of an enrolled machine (`naas_abi_sdk.node`);
+the adapter keeps tenancy, names and labels, templates, the clone, grants and
+the port's errors (`_port_error`). Each environment is one OpenShell sandbox.
+The adapter implements `ISandboxAdapter`: the base port plus a typed process
+stream, credentials and a clone.
 
 ```yaml
 coding_environment_adapter:
@@ -179,7 +184,7 @@ coding_environment_adapter:
   `egress` hosts (by host, port and binary), the forge for `/usr/bin/git`, and
   the endpoints of the attached providers (for their binaries). There are no
   access requests yet: a denied host stays denied.
-- **Provider profiles.** `adapters/secondary/openshell_profiles/*.yaml`, imported
+- **Provider profiles.** `naas_abi_sdk/openshell/profiles/*.yaml`, imported
   into each workspace (updated when they exist): `abi-claude-code`, `abi-codex`
   (an API key; with a `websocket` endpoint for `/v1/responses`, else Codex falls
   back to HTTPS), `abi-opencode` (OpenRouter, Anthropic or OpenAI key) and
@@ -239,7 +244,7 @@ coding_environment_adapter:
   `NotImplementedError`. An agent session service runs in the engine that owns
   the adapter and speaks ACP over the `SandboxProcess` stream.
 - **Tests.** `adapters/secondary/OpenShellAdapter_test.py` runs against
-  `openshell_fake_gateway.py`, a gRPC servicer in the test process (local
+  `naas_abi_sdk/openshell/fake_gateway.py`, a gRPC servicer in the test process (local
   processes stand for the sandbox's): no Docker. The generic contract is
   `GenericSandboxAdapterTest`. `OpenShellAdapter_live_test.py` runs the whole
   path against a real gateway and a real Forgejo when `OPENSHELL_LIVE_TEST=1`
