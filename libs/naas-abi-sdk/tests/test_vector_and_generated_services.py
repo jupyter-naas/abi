@@ -179,3 +179,46 @@ def test_regenerated_proxies_expose_the_newer_calls():
     assert callable(CodingEnvironmentService.list_all_environments)
     assert callable(SourceControlService.delete_repo)
     assert callable(EmailService.delete_sent)
+
+
+def test_a_collections_embedding_model_is_recorded_read_and_set():
+    from naas_abi_sdk.services.errors import EmbeddingModelLocked
+    from naas_abi_sdk.transport import RPCError
+
+    client = AsyncMock()
+    client.list_collections.return_value = vectors.ListCollectionsResponse(
+        collections=vectors.CollectionNames(names=[])
+    )
+    client.create_collection.return_value = vectors.CreateCollectionResponse()
+    client.get_collection_info.side_effect = [
+        vectors.GetCollectionInfoResponse(
+            info=vectors.CollectionInfo(
+                name="docs", dimension=3, size=0, embedding_model="acme/embed-a"
+            )
+        ),
+        # An older engine: no model field, read as None.
+        vectors.GetCollectionInfoResponse(
+            info=vectors.CollectionInfo(name="docs", dimension=3, size=0)
+        ),
+    ]
+    client.set_collection_embedding_model.side_effect = [
+        vectors.SetCollectionEmbeddingModelResponse(),
+        # The transport raises an error reply; the code names the domain error.
+        RPCError("EMBEDDING_MODEL_LOCKED", "docs holds 2 vectors"),
+    ]
+    service = VectorStoreService(client)
+
+    asyncio.run(service.ensure_collection("docs", 3, embedding_model="acme/embed-a"))
+    recorded = asyncio.run(service.get_collection_info("docs"))
+    older = asyncio.run(service.get_collection_info("docs"))
+    asyncio.run(service.set_collection_embedding_model("docs", None))
+    with pytest.raises(EmbeddingModelLocked, match="docs holds 2 vectors"):
+        asyncio.run(service.set_collection_embedding_model("docs", "acme/embed-b"))
+
+    created = client.create_collection.call_args.args[0]
+    assert created.embedding_model == "acme/embed-a"
+    assert recorded.embedding_model == "acme/embed-a"
+    assert older.embedding_model is None
+    cleared = client.set_collection_embedding_model.call_args_list[0].args[0]
+    assert cleared.collection_name == "docs"
+    assert not cleared.HasField("embedding_model")
