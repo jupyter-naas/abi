@@ -40,6 +40,7 @@ from naas_abi.apps.nexus.apps.api.app.services.vectors.query_instructions import
 from naas_abi.apps.nexus.apps.api.app.services.vectors.service import VectorsService
 from naas_abi.apps.nexus.apps.api.app.services.vectors.vectors__schema import (
     EmbeddingModel,
+    QueryInstruction,
     RegistryEmbeddingModel,
 )
 from naas_abi_core.engine.call_context import as_service_account, use_call_context
@@ -66,6 +67,8 @@ REGISTRY = [
     RegistryEmbeddingModel("acme-embed-large", "Acme large", "acme", 1024),
     RegistryEmbeddingModel("acme-embed-any", "Acme any", "acme", None),
 ]
+# How the registry says a model expects a query (``query_template``); none declared here.
+INSTRUCTIONS: dict[str, QueryInstruction] = {}
 
 
 def _embed(text: str, model: EmbeddingModel) -> np.ndarray:
@@ -182,7 +185,11 @@ def _http(world, user: str) -> TestClient:
     app.include_router(vectors_api.router, prefix="/vectors")
     app.dependency_overrides[get_current_user_required] = lambda: SimpleNamespace(id=user)
     app.dependency_overrides[get_vectors_service] = lambda: VectorsService(
-        world.store, _embed, models=world.models, catalog=lambda: list(REGISTRY)
+        world.store,
+        _embed,
+        models=world.models,
+        catalog=lambda: list(REGISTRY),
+        instructions=INSTRUCTIONS.get,
     )
     return TestClient(app)
 
@@ -343,6 +350,27 @@ def test_search_by_text_gives_a_qwen3_model_its_query_instruction(world, monkeyp
     assert [hit["id"] for hit in body["hits"]] == ["c2"]
     assert EMBEDDED == [
         (f"Instruct: {RETRIEVAL_TASK}\nQuery:east", EmbeddingModel("qwen3-embedding-0.6b", 3))
+    ]
+
+
+def test_search_by_text_takes_the_query_template_the_registry_declares(world, monkeypatch) -> None:
+    """The registry's template wins over the name rule, for a Qwen3 model too."""
+    monkeypatch.setattr(
+        sys.modules[__name__],
+        "REGISTRY",
+        [*REGISTRY, RegistryEmbeddingModel("qwen3-embedding-0.6b", "Qwen3", "local", 3)],
+    )
+    monkeypatch.setitem(
+        INSTRUCTIONS,
+        "qwen3-embedding-0.6b",
+        QueryInstruction("Instruct: {task}\nQuery:{text}", task="Find the chunk"),
+    )
+    monkeypatch.setitem(TEXTS, "Instruct: Find the chunk\nQuery:east", TEXTS["east"])
+    assert _set_model(_http(world, "admin"), "chat_one", "qwen3-embedding-0.6b").status_code == 200
+    body = _search(_http(world, "viewer"), "chat_one", {"text": "east", "k": 1}).json()
+    assert [hit["id"] for hit in body["hits"]] == ["c2"]
+    assert EMBEDDED == [
+        ("Instruct: Find the chunk\nQuery:east", EmbeddingModel("qwen3-embedding-0.6b", 3))
     ]
 
 

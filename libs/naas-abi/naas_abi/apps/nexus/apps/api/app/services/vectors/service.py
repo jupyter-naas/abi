@@ -15,8 +15,10 @@ A collection's embedding model is resolved in order (ADR
 (``metadata.embedding_model`` and ``embedding_dimension``, as a conversation's file
 index writes them), else none; ``model_source`` says which. The text is embedded by the
 ``Embedder`` given (a port: the chat domain's embeddings in production), as the model
-expects a query (``query_instructions``: Qwen3-Embedding takes an instruction); the models a
-collection may take are the registry's (``EmbeddingModelCatalog``, a port too).
+expects a query (``query_instructions``): the template the model registry declares for the
+model (``QueryInstructionLookup``, a port, next to the ``Embedder``), else the rule by name
+(Qwen3-Embedding takes an instruction). The models a collection may take are the registry's
+(``EmbeddingModelCatalog``, a port too).
 """
 
 from __future__ import annotations
@@ -39,6 +41,7 @@ from naas_abi.apps.nexus.apps.api.app.services.vectors.vectors__schema import (
     EmbeddingModel,
     ModelDimensionMismatchError,
     ModelSource,
+    QueryInstruction,
     RegistryEmbeddingModel,
     UnknownEmbeddingModelError,
     VectorCollectionData,
@@ -62,6 +65,9 @@ from naas_abi_core.services.vector_store.VectorStoreService import VectorStoreSe
 Embedder = Callable[[str, EmbeddingModel], np.ndarray]
 # The embedding models of the model registry.
 EmbeddingModelCatalog = Callable[[], list[RegistryEmbeddingModel]]
+# How the model registry says a model (by its registry id) expects a search query; None
+# when it declares no template.
+QueryInstructionLookup = Callable[[str], QueryInstruction | None]
 
 NO_EMBEDDING_MODEL = (
     "Collection {name} records no embedding model: search it by vector or by a vector's id"
@@ -81,9 +87,12 @@ class VectorsService:
         *,
         models: CollectionModelStorePort | None = None,
         catalog: EmbeddingModelCatalog | None = None,
+        instructions: QueryInstructionLookup | None = None,
     ):
         self._store = vector_store
         self._embed = embed
+        # Without it, a query takes the instruction its model's name says (if any).
+        self._instructions = instructions
         # Without a store of settings, a collection's model is what its vectors record.
         self._models = models
         self._catalog = catalog
@@ -307,9 +316,12 @@ class VectorsService:
         if model is None or self._embed is None:
             raise VectorRequestError(NO_EMBEDDING_MODEL.format(name=name))
         embed = self._embed
+        declared = (
+            await asyncio.to_thread(self._instructions, model.name) if self._instructions else None
+        )
         try:
             query = np.asarray(
-                await asyncio.to_thread(embed, query_text(text, model.name), model),
+                await asyncio.to_thread(embed, query_text(text, model.name, declared), model),
                 dtype=np.float32,
             )
         except Exception as exc:  # noqa: BLE001 - a provider's failure, said as such
@@ -477,5 +489,6 @@ __all__ = [
     "NO_EMBEDDING_MODEL",
     "Embedder",
     "EmbeddingModelCatalog",
+    "QueryInstructionLookup",
     "VectorsService",
 ]

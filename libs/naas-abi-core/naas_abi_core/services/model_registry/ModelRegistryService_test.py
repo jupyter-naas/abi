@@ -44,7 +44,9 @@ class _FakeEmbeddings(Embeddings):
         return [0.0]
 
 
-def _chat_model(canonical_id: str, provider: str, provider_model_id: str | None = None) -> ChatModel:
+def _chat_model(
+    canonical_id: str, provider: str, provider_model_id: str | None = None
+) -> ChatModel:
     return ChatModel(
         model_id=provider_model_id or canonical_id,
         provider=provider,
@@ -76,6 +78,25 @@ def test_register_then_get_returns_same_instance() -> None:
     assert got.model_id == "claude-sonnet-4-5-20250929"
 
 
+def test_a_registered_embedding_model_declares_its_query_template() -> None:
+    reg = ModelRegistryService()
+    reg.register(
+        "qwen3-embedding-0.6b",
+        EmbeddingModel(
+            model_id="qwen3-embedding-0.6b",
+            provider="local",
+            model=_FakeEmbeddings(),
+            query_template="Instruct: {task}\nQuery:{text}",
+        ),
+    )
+    reg.register("acme-embed", _embedding_model("acme", "acme-embed"))
+
+    qwen3 = reg.get_embedding_model("qwen3-embedding-0.6b")
+    assert qwen3.query_template == "Instruct: {task}\nQuery:{text}"
+    assert qwen3.query_text("Ada").endswith("\nQuery:Ada")
+    assert reg.get_embedding_model("acme-embed").query_text("Ada") == "Ada"
+
+
 def test_register_accepts_canonical_id_enum_or_string() -> None:
     reg = ModelRegistryService()
     m = _chat_model("claude-sonnet-4.5", "anthropic")
@@ -88,9 +109,7 @@ def test_register_accepts_canonical_id_enum_or_string() -> None:
 
 def test_register_accepts_provider_enum_or_string() -> None:
     reg = ModelRegistryService()
-    m = ChatModel(
-        model_id="x", provider=str(ModelProvider.OPENAI), model=_fake_chat()
-    )
+    m = ChatModel(model_id="x", provider=str(ModelProvider.OPENAI), model=_fake_chat())
     reg.register("my-model", m)
     assert reg.get("my-model", provider=ModelProvider.OPENAI) is m
     assert reg.get("my-model", provider="openai") is m
@@ -147,7 +166,9 @@ def test_provider_pinned_lookup_falls_back_when_provider_missing() -> None:
         reg.get("foo", provider="openai")
 
 
-def test_provider_pinned_lookup_falls_back_when_provider_configured_but_lacks_model() -> None:
+def test_provider_pinned_lookup_falls_back_when_provider_configured_but_lacks_model() -> (
+    None
+):
     """openai is 'configured' (some other model registered under it), but the
     requested canonical id is only present under openrouter — fall back."""
     reg = ModelRegistryService()
@@ -312,7 +333,9 @@ def test_list_models_and_canonical_ids() -> None:
 
 def test_without_a_substitute_a_chat_model_is_itself() -> None:
     registry = ModelRegistryService()
-    assert registry.substitute_chat_model("gpt-x", "abi:nexus:organization/o") == "gpt-x"
+    assert (
+        registry.substitute_chat_model("gpt-x", "abi:nexus:organization/o") == "gpt-x"
+    )
 
 
 def test_a_registered_substitute_names_the_model_used_in_a_container() -> None:

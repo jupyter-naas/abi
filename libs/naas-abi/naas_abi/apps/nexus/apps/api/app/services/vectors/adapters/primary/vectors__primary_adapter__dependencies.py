@@ -9,6 +9,7 @@ from naas_abi.apps.nexus.apps.api.app.services.vectors.adapters.secondary.collec
 )
 from naas_abi.apps.nexus.apps.api.app.services.vectors.adapters.secondary.model_registry_catalog import (  # noqa: E501
     embedding_models_from_registry,
+    query_instruction_from_registry,
 )
 from naas_abi.apps.nexus.apps.api.app.services.vectors.adapters.secondary.workspace_names import (
     WorkspaceNames,
@@ -47,6 +48,7 @@ def get_vectors_service(
         embed_with_chat_models,
         models=collection_model_store(),
         catalog=embedding_models_from_registry,
+        instructions=query_instruction_from_registry,
     )
 
 

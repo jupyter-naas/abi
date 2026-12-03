@@ -532,3 +532,26 @@ def test_an_embedding_is_never_substituted():
     )
     ref = asyncio.run(primary._substituted(request.ref))
     assert ref.canonical_id == "embed-x"
+
+
+def test_a_described_embedding_model_carries_its_query_template():
+    import json
+
+    from langchain_core.embeddings import DeterministicFakeEmbedding
+    from naas_abi_core.models.Model import EmbeddingModel
+
+    model = EmbeddingModel(
+        model_id="qwen3-embedding-0.6b",
+        provider="local",
+        model=DeterministicFakeEmbedding(size=4),
+        dimensions=4,
+        query_template="Instruct: {task}\nQuery:{text}",
+        query_task="Find the person",
+    )
+    descriptor = ModelRegistryNATS(Mock(), "test")._descriptor(
+        "qwen3-embedding-0.6b", model
+    )
+    metadata = json.loads(descriptor.metadata_json)
+    assert metadata["dimensions"] == 4
+    assert metadata["query_template"] == "Instruct: {task}\nQuery:{text}"
+    assert metadata["query_task"] == "Find the person"

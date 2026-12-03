@@ -55,6 +55,23 @@ Users also look for exact words (a name, a skill) that a semantic search ranks p
    finding an experience from one of its sentences, MRR 0.53 → 0.62; topic queries, the expected person from
    absent or 40th to 2nd, a French query included over English text. Scores come out about 0.05–0.1 lower, so a
    minimum score tuned without the instruction cuts more.
+
+   **The model declares it** (#1773, epic #1768). The model registry's `EmbeddingModel` takes an optional
+   `query_template` (it names `{text}` and may name `{task}`; anything else is refused when the model is built)
+   and `query_task` (None: `DEFAULT_QUERY_TASK`, the generic retrieval task above); `EmbeddingModel.query_text()`
+   formats a query with them, for any caller. Both cross NATS in the model descriptor's metadata, so a remote
+   registry's models keep them; an older engine sends neither, and the model declares nothing. A module
+   declares its model's template where it registers it, in the model's definition.
+   Nexus reads it through a port injected next to the `Embedder`, `QueryInstructionLookup` (a model's registry
+   id → `QueryInstruction(template, task)` or None). Its adapter (`model_registry_catalog.
+   query_instruction_from_registry`) lists the registry's models as the engine and takes the first variant of
+   that canonical id that declares a template; it answers None when none does or the registry cannot be read.
+   `VectorsService` never imports the registry. The registry's template wins; the rule by name
+   (`QUERY_TEMPLATES`) stays only as the fallback for a model the registry declares no template for, whether
+   unregistered or registered without one, so a Qwen3-Embedding model registered before its module declares
+   its template keeps its instruction. A registered model that wants its queries as they are while its name
+   matches the rule declares `query_template="{text}"`. Embedding stays with the caller (epic #1768): the
+   template only says how the model wants its queries.
 7. **Vocabulary: "metadata".** A point's key/values are its *metadata*, the industry's and LangChain's word.
    The port stays neutral, and the Qdrant adapter maps metadata to Qdrant's payload. Keyword fields and filters
    name metadata keys. The Nexus API keeps S1's `metadata` and `payload` fields; the UI says "Metadata" only and
@@ -76,6 +93,9 @@ Users also look for exact words (a name, a skill) that a semantic search ranks p
   and `supports_text_search` subjects serves neither: the client asks `supports_text_search` once, without
   waiting out a handover, and takes "no responders" (or a timeout) as False, so Nexus hides Keyword; a
   `search_text` that finds no engine raises `NotImplementedError`.
-- A model that expects a query prefix and is not in `QUERY_TEMPLATES` searches as a document would, with
-  poorer results; adding it is one line. A per-collection task is left for when one collection needs it.
+- A model that expects a query prefix and declares no `query_template` in the registry, nor matches
+  `QUERY_TEMPLATES`, searches as a document would, with poorer results; declaring it is one line in the module
+  that registers the model. A per-collection task is left for when one collection needs it.
+- Each semantic search reads the registry's model list once more (one NATS call when the registry is remote),
+  beside the embedding call itself.
 - Re-embedding a collection with another model, and hybrid ranking, stay out of scope.
