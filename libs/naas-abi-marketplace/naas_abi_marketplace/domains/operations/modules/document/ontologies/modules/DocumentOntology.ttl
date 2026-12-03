@@ -25,7 +25,7 @@
 
 doc:File a owl:Class ;
     rdfs:label "File"@en ;
-    skos:definition "A File is a physical or digital file that contains information."@en ;
+    skos:definition "A generically dependent continuant: a stored, digitally encoded file (a PDF, a Word document, a spreadsheet) that embodies a document. A file can be derived from another file, processed by a processor and split into chunks."@en ;
     skos:example "A PDF file, a Word document, or a spreadsheet."@en ;
     rdfs:subClassOf bfo:BFO_0000031,
     [ a owl:Restriction ;
