@@ -269,15 +269,6 @@ _ENTRIES: list[PlatformTableEntry] = [
         ("search_settings", "Search settings", "Search settings per workspace."),
         ("search_topics", "Search topics", "Search topics per workspace."),
     ),
-    *_section(
-        "Vectors",
-        (
-            "vector_collection_models",
-            "Collection embedding models",
-            "The embedding model of each vector collection: what a text query is embedded "
-            "with, who set it and when.",
-        ),
-    ),
 ]
 
 # Registry order is section order: Platform Settings lists the tables this way.

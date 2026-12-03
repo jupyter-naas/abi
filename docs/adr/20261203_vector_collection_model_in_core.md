@@ -50,7 +50,16 @@ Another module reading the store saw neither, and nothing stopped a collection f
 6. **Per-point `embedding_model` metadata is no longer required.** Existing points keep it as provenance; new
    writers may omit it. Existing collections are backfilled once from their first vector's
    `metadata.embedding_model` (S2, #1770); Nexus reads and sets the model through the core and drops its own
-   setting (S3, #1771); writers record the model of the collections they create (S4, #1772).
+   setting (S3, #1771, below); writers record the model of the collections they create (S4, #1772).
+7. **Nexus** (S3, #1771). `VectorsService` reads a collection's model from `get_collection_info`, passes the
+   model of a new collection to `ensure_collection`, and sets or clears it with
+   `set_collection_embedding_model`, as the caller (the kernel's IAM decides, beside Nexus's own
+   `SetVectorCollectionModel` and placement checks, unchanged). `EmbeddingModelLockedError` is answered 409
+   with the store's reason; the Info tab shows it, and on a collection holding vectors made with a recorded
+   model it shows why the model cannot change instead of a picker. Nexus's `vector_collection_models` table,
+   its store and the resolution order (`model_source`) are gone (migration 0079 drops the table). Semantic
+   search still embeds the query in Nexus, with the collection's model and the query instruction the model
+   registry declares (#1773): the store never embeds.
 
 ## Consequences
 

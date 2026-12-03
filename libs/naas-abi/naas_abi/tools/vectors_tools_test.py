@@ -13,7 +13,7 @@ from dataclasses import replace
 from typing import Any
 
 import pytest
-from naas_abi_core.engine.call_context import use_call_context
+from naas_abi_core.engine.call_context import as_service_account, use_call_context
 
 from naas_abi.agents.feature.context import nexus_feature_context
 from naas_abi.apps.nexus.apps.api.app.services.iam.names import workspace_container
@@ -33,10 +33,8 @@ from naas_abi.tools import vectors_tools as tools
 
 @pytest.fixture
 def agent_world(world, monkeypatch) -> Iterator[Any]:  # noqa: F811
-    def service(db: Any) -> VectorsService:
-        return VectorsService(
-            world.store, _embed, models=world.models, catalog=lambda: list(REGISTRY)
-        )
+    def service() -> VectorsService:
+        return VectorsService(world.store, _embed, catalog=lambda: list(REGISTRY))
 
     monkeypatch.setattr(tools, "_service", service)
     monkeypatch.setattr(tools, "run_db", lambda fn: asyncio.run(fn(object())))
@@ -56,6 +54,12 @@ def _run(_user: str, _tool: str, _workspace: str = WS, **args: Any) -> Any:
     found = {t.name: t for t in tools.vectors_tools()}
     with _as(_user, _workspace):
         return found[_tool].invoke(args)
+
+
+def _core_model(state: Any, name: str) -> str | None:
+    """The collection's embedding model, as the vector store records it."""
+    with as_service_account("engine"):
+        return state.store.get_collection_info(name).embedding_model
 
 
 def _names(user: str, workspace: str = WS) -> set[str]:
@@ -79,7 +83,6 @@ def test_every_role_lists_what_the_workspace_shows(agent_world) -> None:
         "distance": rows["chat_one"]["distance"],
         "placed_in": "this workspace",
         "embedding_model": "hash-v1",
-        "model_source": "vectors",
         "semantic_search": True,
         "keyword_search": True,
     }
@@ -214,7 +217,7 @@ def test_members_and_viewers_change_nothing(agent_world, user) -> None:
     )
     assert model["status"] == 403
     assert "notes" not in agent_world.store.list_collections()
-    assert agent_world.models.settings == {}
+    assert _core_model(agent_world, "chat_one") == "hash-v1"
 
 
 @pytest.mark.parametrize("user", ["owner", "admin"])
@@ -228,28 +231,44 @@ def test_owners_and_admins_change_the_workspace_s_own(agent_world, user) -> None
         "this workspace",
     )
     assert "people" in _names(user)
+    # Recorded by the vector store, with the collection.
+    assert _core_model(agent_world, "people") == "hash-v1"
     taken = _run(user, "create_vector_collection", name="people", dimension=3)
     assert taken["status"] == 409
 
+    # An empty collection's model is set, changed and cleared through the store.
     model = _run(
+        user,
+        "set_vector_collection_model",
+        collection="people",
+        embedding_model="acme-embed-small",
+    )["collection"]
+    assert (model["embedding_model"], model["semantic_search"]) == (
+        "acme-embed-small",
+        True,
+    )
+    assert "model_source" not in model
+    assert _core_model(agent_world, "people") == "acme-embed-small"
+    cleared = _run(user, "set_vector_collection_model", collection="people")
+    assert cleared["collection"]["embedding_model"] is None
+    assert _core_model(agent_world, "people") is None
+    # A filled collection's model does not change: the store's reason comes back.
+    locked = _run(
         user,
         "set_vector_collection_model",
         collection="chat_one",
         embedding_model="acme-embed-small",
-    )["collection"]
-    assert (model["embedding_model"], model["model_source"]) == (
-        "acme-embed-small",
-        "setting",
     )
+    assert locked["status"] == 409
+    assert "Re-embed into a new collection" in locked["error"]
+    assert _core_model(agent_world, "chat_one") == "hash-v1"
     wrong = _run(
         user,
         "set_vector_collection_model",
-        collection="chat_one",
+        collection="people",
         embedding_model="acme-embed-large",
     )
     assert wrong["status"] == 409
-    forgotten = _run(user, "set_vector_collection_model", collection="chat_one")
-    assert forgotten["collection"]["model_source"] == "vectors"
     # The platform's collection is read-only in the workspace.
     platform = _run(
         user,

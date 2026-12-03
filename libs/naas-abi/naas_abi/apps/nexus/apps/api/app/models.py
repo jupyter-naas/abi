@@ -1320,24 +1320,3 @@ class WorkspaceActivityModel(Base):
     # id is a uuid, its title is what a reader recognises.
     resource_label = Column(String(255), nullable=False, default="", server_default="")
     created_at = Column(DateTime(timezone=False), nullable=False, default=_utcnow)
-
-
-# ============================================
-# Vectors
-# ============================================
-
-
-class VectorCollectionModelModel(Base):
-    """The embedding model of a vector collection (migration 0078): what a text query is
-    embedded with, set by the collection's workspace admins or the platform admin."""
-
-    __tablename__ = "vector_collection_models"
-
-    # The collection's platform-wide name (the vector store's).
-    collection = Column(String(255), primary_key=True)
-    # A model registry id.
-    embedding_model = Column(String(255), nullable=False)
-    dimension = Column(Integer, nullable=True)
-    # No foreign key: a removed account's settings stay.
-    updated_by = Column(String(255), nullable=True)
-    updated_at = Column(DateTime(timezone=False), nullable=False, default=_utcnow)
