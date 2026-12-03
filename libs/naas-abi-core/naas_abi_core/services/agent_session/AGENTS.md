@@ -93,7 +93,7 @@ its agent, or none), created, updated and last-activity times.
 | `start(workspace_id, profile_id, title?, prompt?)` | Checks the profile and the live-agent limit, writes the session (`starting`) and returns at once. In the background: open the transport, `initialize`, `session/new`, `session/set_mode` if the profile names a mode, then the first prompt if given. |
 | `prompt(session, content)` | Returns the turn id at once; the turn runs in the background. On `stopped`, it resumes first. A turn running: `TURN_RUNNING`. |
 | `answer(session, request_id, Answer)` | A permission takes an offered `option_id`; a question takes `action` (`accept` with `content`, `decline`, `cancel`). Not open: `REQUEST_NOT_OPEN`; an option not offered: `INVALID_ANSWER`. |
-| `cancel(session)` | Sends `session/cancel` and answers each open request with `cancelled`, as ACP requires. The turn ends with the agent's `cancelled`. A turn not sent to the agent yet ends at once with `cancelled`. No turn: nothing (returns False). |
+| `cancel(session)` | Sends `session/cancel` and answers each open request with `cancelled`, as ACP requires. The turn ends with the agent's `cancelled`. A turn not sent to the agent yet ends at once with `cancelled`. No turn: nothing (returns False, no audit event). A process that does not run the runner: `UNAVAILABLE`. |
 | `resume(session)` | On `stopped`: open the transport, `initialize`, `session/load`. The updates that `session/load` sends again are dropped (they are stored). No `loadSession`: `RESUME_UNSUPPORTED`, the session stays `stopped` and readable. A live agent: nothing. |
 | `close(session)` | Ends a running turn (`cancelled`), closes the waits, stops the agent, state `closed`. Can be done again. |
 | `list(workspace_id?, state?, cursor, limit)`, `list_all(...)`, `get(session)` | The caller's own sessions, newest first; `list_all` is every user's (admin). |
@@ -349,6 +349,7 @@ IAM; the guard is described in [`services/iam/AGENTS.md`](../iam/AGENTS.md).
 - Audit events go through `EventService.emit`: `AgentSessionStarted`,
   `AgentSessionPrompted`, `AgentSessionAnswered`, `AgentSessionCancelled`,
   `AgentSessionClosed`, `MachineEnrolled`, `MachineRemoved`.
+  `AgentSessionCancelled` is emitted only when a turn was cancelled.
 - Nexus's `api` and the `engine` hold the service's actions for the users they
   act for (`roles.py`); the group `service:agent_session` shows on Access ›
   Services.

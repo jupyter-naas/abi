@@ -404,12 +404,14 @@ class AgentSessionService(ServiceBase, AgentSessions):
 
     def cancel(self, session_id: str) -> bool:
         """Cancel the running turn (its open permissions answer ``cancelled``);
-        False when no turn runs."""
+        False when no turn runs. A process that does not run the runner gives
+        ``UNAVAILABLE``, as ``prompt`` does. The audit event is emitted only
+        when a turn was cancelled."""
         session, principal = self._act("Cancel", session_id)
-        cancelled = (
-            self.runner.cancel(session.id, principal) if self.runner.running else False
-        )
-        self._emit(AgentSessionCancelled(user=principal, session_id=session_id))
+        self.runner._require_loop()  # UNAVAILABLE
+        cancelled = self.runner.cancel(session.id, principal)
+        if cancelled:
+            self._emit(AgentSessionCancelled(user=principal, session_id=session_id))
         return cancelled
 
     def resume(self, session_id: str) -> SessionState:
