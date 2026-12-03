@@ -106,10 +106,10 @@
   color: var(--muted-foreground-hex);
 }
 
+/* The form takes the page's width, as the results' table below it. */
 .vector-search-form {
   display: grid;
   gap: var(--space-3);
-  max-width: 960px;
 }
 
 /* The text, Top k, Min score and Search on one row; the text takes the room left. */
