@@ -3,22 +3,17 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import datetime
-from typing import Any, Literal
+from typing import Any
 
 # The distance metrics every vector store adapter supports.
 DISTANCES = ("cosine", "euclidean", "l2", "dot", "l1")
-
-# Where a collection's embedding model comes from: the setting Nexus stores, the model
-# its first vector records (``metadata.embedding_model``), or nowhere.
-ModelSource = Literal["setting", "vectors", "none"]
 
 
 @dataclass(frozen=True)
 class VectorCollectionData:
     """A collection as a workspace sees it. ``workspace_id``: the workspace it is
-    placed in, None for the platform's. ``embedding_model``: the model a text query is
-    embedded with (``model_source`` says where it comes from), None when it has none.
+    placed in, None for the platform's. ``embedding_model``: the model the store records
+    for the collection, which a text query is embedded with; None when it has none.
     ``keyword_search``: whether the store searches it by keyword."""
 
     name: str
@@ -27,7 +22,6 @@ class VectorCollectionData:
     vectors: int
     workspace_id: str | None = None
     embedding_model: str | None = None
-    model_source: ModelSource = "none"
     keyword_search: bool = False
 
 
@@ -61,18 +55,6 @@ class EmbeddingModel:
 
 
 @dataclass(frozen=True)
-class CollectionModelSetting:
-    """The embedding model Nexus records for a collection (table
-    ``vector_collection_models``): a model registry id and its dimension."""
-
-    collection: str
-    embedding_model: str
-    dimension: int | None
-    updated_by: str | None = None
-    updated_at: datetime | None = None
-
-
-@dataclass(frozen=True)
 class RegistryEmbeddingModel:
     """An embedding model of the engine's model registry. ``dimension`` is None when
     the registry does not say it."""
@@ -82,6 +64,16 @@ class RegistryEmbeddingModel:
     provider: str
     dimension: int | None
     default: bool = False
+
+
+@dataclass(frozen=True)
+class QueryInstruction:
+    """How the model registry says a model expects a search query: ``template`` names
+    ``{text}`` and optionally ``{task}``; ``task`` None takes the generic retrieval
+    task (``query_instructions.RETRIEVAL_TASK``)."""
+
+    template: str
+    task: str | None = None
 
 
 class VectorServiceUnavailableError(RuntimeError):
@@ -136,11 +128,10 @@ class ModelDimensionMismatchError(ValueError):
 
 __all__ = [
     "DISTANCES",
-    "CollectionModelSetting",
     "EmbeddingFailedError",
     "EmbeddingModel",
     "ModelDimensionMismatchError",
-    "ModelSource",
+    "QueryInstruction",
     "RegistryEmbeddingModel",
     "UnknownEmbeddingModelError",
     "VectorCollectionData",

@@ -80,7 +80,9 @@ from naas_abi_core.services.vector_store.adapters.vector_store_stream_codec impo
 )
 from naas_abi_core.services.vector_store.IVectorStorePort import (
     CollectionNotFoundError,
+    EmbeddingModelLockedError,
     InvalidCollectionNameError,
+    InvalidEmbeddingModelError,
     IVectorStorePort,
 )
 from naas_abi_core.services.vector_store.VectorStoreService import VectorStoreService
@@ -109,9 +111,11 @@ class VectorStorePrimaryAdapterNATS(ServiceWithTransfers):
     reported as a normal response carrying a populated ``CallError``, never
     as a crashed handler or a raw NATS-level error.
 
-    Besides authorization, a missing collection and an invalid name, a store
+    Besides authorization, a missing collection and an invalid name or
+    embedding model (``INVALID_ARGUMENT``), a refused change of a filled
+    collection's embedding model maps to ``EMBEDDING_MODEL_LOCKED``, a store
     that cannot do what is asked (``NotImplementedError``, e.g. ``search_text``
-    on a backend without keyword search) maps to ``UNIMPLEMENTED``; every
+    on a backend without keyword search) to ``UNIMPLEMENTED``; every
     other failure maps to ``INTERNAL``.
     """
 
@@ -169,6 +173,11 @@ class VectorStorePrimaryAdapterNATS(ServiceWithTransfers):
             name="create_collection",
             subject=f"{SUBJECT_PREFIX}.create_collection",
             handler=self._handle_create_collection,
+        )
+        await service.add_endpoint(
+            name="set_collection_embedding_model",
+            subject=f"{SUBJECT_PREFIX}.set_collection_embedding_model",
+            handler=self._handle_set_collection_embedding_model,
         )
         await service.add_endpoint(
             name="delete_collection",
@@ -322,9 +331,18 @@ class VectorStorePrimaryAdapterNATS(ServiceWithTransfers):
                 retryable=False,
             )
             return
-        except InvalidCollectionNameError as exc:
+        except (InvalidCollectionNameError, InvalidEmbeddingModelError) as exc:
             await self._respond_error(
                 request, response_cls, "INVALID_ARGUMENT", str(exc), retryable=False
+            )
+            return
+        except EmbeddingModelLockedError as exc:
+            await self._respond_error(
+                request,
+                response_cls,
+                "EMBEDDING_MODEL_LOCKED",
+                str(exc),
+                retryable=False,
             )
             return
         except NotImplementedError as exc:
@@ -392,9 +410,32 @@ class VectorStorePrimaryAdapterNATS(ServiceWithTransfers):
         self, req: vector_store_pb2.CreateCollectionRequest
     ) -> vector_store_pb2.CreateCollectionResponse:
         self._adapter.create_collection(
-            req.collection_name, req.dimension, req.distance_metric
+            req.collection_name,
+            req.dimension,
+            req.distance_metric,
+            embedding_model=req.embedding_model
+            if req.HasField("embedding_model")
+            else None,
         )
         return vector_store_pb2.CreateCollectionResponse()
+
+    async def _handle_set_collection_embedding_model(self, request: Request) -> None:
+        await self._handle(
+            request,
+            vector_store_pb2.SetCollectionEmbeddingModelRequest,
+            vector_store_pb2.SetCollectionEmbeddingModelResponse,
+            self._call_set_collection_embedding_model,
+        )
+
+    def _call_set_collection_embedding_model(
+        self, req: vector_store_pb2.SetCollectionEmbeddingModelRequest
+    ) -> vector_store_pb2.SetCollectionEmbeddingModelResponse:
+        # Checked as ``CreateCollection`` on the collection by the service.
+        self._adapter.set_collection_embedding_model(
+            req.collection_name,
+            req.embedding_model if req.HasField("embedding_model") else None,
+        )
+        return vector_store_pb2.SetCollectionEmbeddingModelResponse()
 
     async def _handle_delete_collection(self, request: Request) -> None:
         await self._handle(
@@ -618,6 +659,7 @@ class VectorStorePrimaryAdapterNATS(ServiceWithTransfers):
                 dimension=info.dimension,
                 distance_metric=info.distance_metric,
                 size=info.size,
+                embedding_model=info.embedding_model,
             )
         )
 

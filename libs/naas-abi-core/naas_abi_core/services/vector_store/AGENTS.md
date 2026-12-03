@@ -29,7 +29,9 @@ vector_store/
 ```python
 class IVectorStorePort:
     def initialize() -> None
-    def create_collection(collection_name, dimension, distance_metric="cosine", **kwargs)
+    def create_collection(collection_name, dimension, distance_metric="cosine",
+                          embedding_model=None, **kwargs)
+    def set_collection_embedding_model(collection_name, embedding_model)  # None clears
     def delete_collection(collection_name)
     def list_collections() -> List[str]
     def store_vectors(collection_name, documents: List[VectorDocument])
@@ -47,6 +49,30 @@ class IVectorStorePort:
     def get_collection_info(collection_name) -> CollectionInfo
     def close()
 ```
+
+## The collection's embedding model (#1768)
+
+A collection has **one embedding model**, an attribute of the collection: the name of
+the model its vectors come from (`docs/adr/20261203_vector_collection_model_in_core.md`).
+
+* **The store never embeds.** No text in, no model call: it records the name and returns
+  it. Writers and searchers read it and embed with it themselves (model registry). The
+  store keeps checking vector dimensions, as before.
+* `create_collection(..., embedding_model=None)` records it; `CollectionInfo.embedding_model`
+  returns it, `None` when nothing is recorded.
+* `set_collection_embedding_model(name, model | None)`: the model already recorded is a
+  no-op; a first model on a collection that records none is written even when it holds
+  vectors (it says what they already are); replacing or clearing a recorded one only
+  while the collection holds no vector, else `EmbeddingModelLockedError` (re-embed into a
+  new collection). Every
+  adapter applies `must_write_embedding_model`; names go through `check_embedding_model`
+  (`InvalidEmbeddingModelError`: non-empty, no surrounding spaces, at most 255 characters).
+* Storage: Qdrant and QdrantInMemory in the collection's `metadata` (`embedding_model`
+  key, `EMBEDDING_MODEL_KEY`; `update_collection` merges, other keys stay; cleared is
+  `null`); SqliteVec in its own `collection_models` table; NATS in
+  `CreateCollectionRequest.embedding_model`, `CollectionInfo.embedding_model` and the
+  `set_collection_embedding_model` subject (see "NATS RPC adapters").
+* Per-point `metadata.embedding_model` is provenance only, no longer required.
 
 ## Metadata: the one notion (#1749)
 
@@ -92,7 +118,8 @@ on request) in a stable, adapter-defined order: SqliteVec by id, Qdrant by point
 id (scroll). `VectorPage.next_cursor` is opaque; pass it back as `cursor` to
 start the next page (`None`: last page). `CollectionInfo` gives `dimension` and
 `distance_metric` (`None` when the backend cannot say, e.g. Qdrant named
-vectors) and `size` (point count).
+vectors), `size` (point count) and `embedding_model` (`None` when nothing is
+recorded).
 
 ## Service API (`VectorStoreService.py`)
 
@@ -101,7 +128,14 @@ initialize()                                           # lazy adapter init
 
 ensure_collection(collection_name, dimension,
                   distance_metric="cosine",
-                  recreate=False, **kwargs)            # create or skip if exists
+                  recreate=False, embedding_model=None,
+                  **kwargs)                            # create or skip if exists;
+                                                       # the model only on creation
+create_collection(collection_name, dimension,
+                  distance_metric="cosine", embedding_model=None)
+set_collection_embedding_model(collection_name,
+                               embedding_model)        # a first one any time; a
+                                                       # change: empty only
 
 add_documents(collection_name, ids, vectors,
               metadata=None)                           # payloads=: deprecated
@@ -175,8 +209,8 @@ Resource types: `collection/<name>` (`path`, placed container),
 | Action | Level | Resource | Subject (`abi.svc.vector_store.v1.`) |
 |---|---|---|---|
 | `ListCollections` | list | each `collection/<name>` | `list_collections` |
-| `GetCollectionInfo` | read | `collection/<name>` | `get_collection_info` |
-| `CreateCollection` | write | `collection/<name>` (creates) | `create_collection` |
+| `GetCollectionInfo` | read | `collection/<name>` (its embedding model included) | `get_collection_info` |
+| `CreateCollection` | write | `collection/<name>` (creates; setting its embedding model is an update with the same rights) | `create_collection`, `set_collection_embedding_model` |
 | `DeleteCollection` | admin | `collection/<name>` | `delete_collection` |
 | `ListVectors` | list | each `vector/<c>/<id>`; the collection is checked first | `list_vectors` |
 | `ListVectorsStream` | list | as `ListVectors` | transfer subjects, operation `list_vectors` |
@@ -286,6 +320,15 @@ runs. An engine older than these subjects has nobody serving them: the client
 asks `supports_text_search` once with `retry_no_responders=False` (no wait for a
 handover) and answers False on "no responders" or a timeout; a `search_text`
 that finds nobody raises `NotImplementedError`.
+
+The collection's embedding model over NATS: `CreateCollectionRequest.embedding_model`
+and `CollectionInfo.embedding_model` are `optional string` (unset is `None`), and
+`set_collection_embedding_model` (`SetCollectionEmbeddingModelRequest`, unset clears) is
+checked as `CreateCollection`. A refused change answers `EMBEDDING_MODEL_LOCKED`, raised
+again as `EmbeddingModelLockedError` by the client (SDK: `EmbeddingModelLocked`); an
+invalid name `INVALID_ARGUMENT`. An engine older than these ignores the model on create
+and sends none with the info (the client reads `None`), and serves no
+`set_collection_embedding_model`: the client raises `NotImplementedError`.
 
 Metadata and search filters cross the wire as one JSON object each
 (UTF-8 bytes, `naas_abi_proto/vector_store/values.py`, which also lists the fields in

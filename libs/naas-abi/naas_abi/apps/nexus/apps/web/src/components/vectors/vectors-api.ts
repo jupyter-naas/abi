@@ -31,7 +31,7 @@ export interface VectorsApi {
   readonly scope: VectorsScope;
   /** Every collection the scope shows: name, dimension, distance, vectors, placement. */
   list(signal?: AbortSignal): Promise<VectorCollection[]>;
-  /** One collection, with the embedding model its vectors record (`text_search`). */
+  /** One collection, with the embedding model the vector store records for it (`text_search`). */
   describe(name: string, signal?: AbortSignal): Promise<VectorCollection>;
   /** One page of its vectors, with their metadata. */
   vectors(name: string, options?: VectorPageOptions, signal?: AbortSignal): Promise<VectorPage>;
@@ -45,7 +45,11 @@ export interface VectorsApi {
   drop(name: string): Promise<void>;
   /** The model registry's embedding models, the default one first. */
   embeddingModels(signal?: AbortSignal): Promise<EmbeddingModelOption[]>;
-  /** Sets the collection's embedding model, or forgets it (null); answers the collection. */
+  /**
+   * Sets the collection's embedding model, or clears it (null), through the vector store; answers
+   * the collection. 409: a model of another dimension, or the store keeps the model of a collection
+   * holding vectors (its reason in the error).
+   */
   setModel(name: string, model: string | null): Promise<VectorCollection>;
 }
 

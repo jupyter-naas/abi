@@ -15,7 +15,6 @@ const NOTES: VectorCollection = {
   vectors: 3,
   workspace_id: 'ws-1',
   embedding_model: null,
-  model_source: 'none',
   text_search: false,
   keyword_search: true,
 };
@@ -74,7 +73,6 @@ function fakeApi(over: Partial<VectorsApi> = {}, collection: VectorCollection = 
     setModel: vi.fn(async (_name: string, model: string | null) => ({
       ...collection,
       embedding_model: model,
-      model_source: model ? ('setting' as const) : ('none' as const),
       text_search: !!model,
     })),
     ...over,
@@ -138,7 +136,7 @@ describe('VectorCollectionPage', () => {
     const info = m.host.querySelector('[data-info]')!;
     expect(info.textContent).toContain('This workspace');
     expect(info.querySelector('[data-embedding-model]')?.textContent).toContain('None');
-    expect(info.querySelector('[data-model-source]')?.getAttribute('data-model-source')).toBe('none');
+    expect(info.querySelector('[data-model-status]')?.textContent).toBe('No model: semantic search is off');
   });
 
   it('lists one column per metadata key of the vectors loaded, with no search box', async () => {
@@ -150,20 +148,15 @@ describe('VectorCollectionPage', () => {
     expect(m.host.querySelector('[data-action="more-like-this"]')).toBeNull();
   });
 
-  it('says where the model comes from on Info', async () => {
-    for (const [source, words] of [
-      ['setting', 'Set in Nexus'],
-      ['vectors', 'Recorded by its vectors'],
-    ] as const) {
-      const m = await render({ api: fakeApi({}, { ...NOTES, embedding_model: 'acme-embed', model_source: source }), tab: 'info' });
-      expect(m.host.querySelector('[data-embedding-model]')?.textContent).toContain('acme-embed');
-      expect(m.host.querySelector('[data-model-source]')?.textContent).toBe(words);
-      await m.unmount();
-      mounted = null;
-    }
+  it('shows the collection\'s model on Info, as the vector store records it', async () => {
+    const m = await render({ api: fakeApi({}, { ...NOTES, embedding_model: 'acme-embed', text_search: true }), tab: 'info' });
+    expect(m.host.querySelector('[data-embedding-model]')?.textContent).toContain('acme-embed');
+    expect(m.host.querySelector('[data-model-status]')?.textContent).toBe('Semantic search embeds the query with it');
+    // No source any more: the model is the collection's.
+    expect(m.host.querySelector('[data-model-source]')).toBeNull();
   });
 
-  it('sets the model on Info, offering the models of its dimension only', async () => {
+  it('sets a first model on Info, offering the models of its dimension only, even when it holds vectors', async () => {
     const api = fakeApi();
     const onModelChanged = vi.fn();
     const m = await render({ api, canWrite: true, onModelChanged, tab: 'info' });
@@ -177,7 +170,52 @@ describe('VectorCollectionPage', () => {
     await m.flush();
     expect(api.setModel).toHaveBeenCalledWith('notes', 'acme-embed');
     expect(onModelChanged).toHaveBeenCalledWith(expect.objectContaining({ embedding_model: 'acme-embed' }));
-    expect(m.host.querySelector('[data-model-source]')?.getAttribute('data-model-source')).toBe('setting');
+    expect(m.host.querySelector('[data-embedding-model]')?.textContent).toContain('acme-embed');
+  });
+
+  it('changes or clears the model of an empty collection', async () => {
+    const api = fakeApi({}, { ...NOTES, vectors: 0, embedding_model: 'acme-embed', text_search: true });
+    const m = await render({ api, canWrite: true, tab: 'info' });
+    await m.flush();
+    const select = m.host.querySelector('[data-field="embedding-model"]') as HTMLSelectElement;
+    expect(select.value).toBe('acme-embed');
+    expect(m.host.querySelector('[data-model-locked]')).toBeNull();
+    await m.select(select, '');
+    await m.click(m.host.querySelector('[data-action="set-model"]'));
+    await m.flush();
+    expect(api.setModel).toHaveBeenCalledWith('notes', null);
+    expect(m.host.querySelector('[data-model-status]')?.textContent).toBe('No model: semantic search is off');
+  });
+
+  it('says why the model of a filled collection cannot change, with no picker', async () => {
+    const api = fakeApi({}, { ...NOTES, embedding_model: 'acme-embed', text_search: true });
+    const m = await render({ api, canWrite: true, tab: 'info' });
+    await m.flush();
+    expect(m.host.querySelector('[data-model-form]')).not.toBeNull();
+    expect(m.host.querySelector('[data-field="embedding-model"]')).toBeNull();
+    const locked = m.host.querySelector('[data-model-locked]')?.textContent ?? '';
+    expect(locked).toContain('3 vectors');
+    expect(locked).toContain('acme-embed');
+    expect(locked).toContain('Re-embed into a new collection');
+    expect(api.setModel).not.toHaveBeenCalled();
+  });
+
+  it('shows the vector store\'s refusal when it keeps the model', async () => {
+    const reason = "Collection 'notes' holds 3 vectors: its embedding model cannot change. Re-embed into a new collection.";
+    const api = fakeApi({
+      setModel: vi.fn(async () => {
+        throw new VectorsApiError(reason, 409);
+      }),
+    });
+    const onModelChanged = vi.fn();
+    const m = await render({ api, canWrite: true, onModelChanged, tab: 'info' });
+    await m.flush();
+    await m.select(m.host.querySelector('[data-field="embedding-model"]') as HTMLSelectElement, 'acme-embed');
+    await m.click(m.host.querySelector('[data-action="set-model"]'));
+    await m.flush();
+    expect(m.host.querySelector('[data-model-form]')?.textContent).toContain(reason);
+    expect(onModelChanged).not.toHaveBeenCalled();
+    expect(m.host.querySelector('[data-embedding-model]')?.textContent).toContain('None');
   });
 
   it('hides the model picker from a member, and from another workspace\'s collection', async () => {
@@ -258,7 +296,7 @@ describe('the Search tab', () => {
   const mode = (m: Mounted, label: string) =>
     [...m.host.querySelectorAll<HTMLButtonElement>('[aria-label="Search mode"] [role="tab"]')].find((t) => t.textContent === label);
   const input = (m: Mounted, name: string) => m.host.querySelector(`[data-field="${name}"]`) as HTMLInputElement;
-  const WITH_MODEL: VectorCollection = { ...NOTES, embedding_model: 'acme-embed', model_source: 'setting', text_search: true };
+  const WITH_MODEL: VectorCollection = { ...NOTES, embedding_model: 'acme-embed', text_search: true };
 
   it('searches one text, Semantic by default, with k and a minimum score; no vector or id mode', async () => {
     const api = fakeApi({}, WITH_MODEL);
@@ -430,7 +468,6 @@ describe('the same page in both scopes', () => {
     const described: VectorCollection = {
       ...NOTES,
       embedding_model: 'acme-embed',
-      model_source: 'setting',
       text_search: true,
       ...(scope === 'platform' ? { workspace_name: 'Acme' } : {}),
     };

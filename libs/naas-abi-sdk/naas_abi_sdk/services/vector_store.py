@@ -43,8 +43,12 @@ class VectorStoreService(ServiceProxy):
         dimension: int,
         distance_metric: str = "cosine",
         recreate: bool = False,
+        embedding_model: str | None = None,
         **kwargs,
     ) -> None:
+        """Create the collection unless it exists (``recreate``: drop it first),
+        recording ``embedding_model``; an existing collection keeps its own. The
+        engine never embeds: embed with the collection's model yourself."""
         if kwargs:
             raise NotImplementedError(
                 "Backend-specific collection options have no remote contract"
@@ -59,6 +63,19 @@ class VectorStoreService(ServiceProxy):
             collection_name=collection_name,
             dimension=dimension,
             distance_metric=distance_metric,
+            embedding_model=embedding_model,
+        )
+
+    async def set_collection_embedding_model(
+        self, collection_name: str, embedding_model: str | None
+    ) -> None:
+        """Record the collection's embedding model (None clears it): the same model is
+        a no-op, a first one is declared at any time, replacing or clearing a recorded
+        one only while the collection is empty, else ``EmbeddingModelLocked``."""
+        await self._request(
+            "set_collection_embedding_model",
+            collection_name=collection_name,
+            embedding_model=embedding_model,
         )
 
     async def add_documents(
@@ -179,7 +196,8 @@ class VectorStoreService(ServiceProxy):
         )
 
     async def get_collection_info(self, collection_name: str) -> CollectionInfo:
-        """Dimension and distance metric (None when unknown) and size."""
+        """Dimension and distance metric (None when unknown), size and embedding
+        model (None when nothing is recorded)."""
         return await self._request(
             "get_collection_info", collection_name=collection_name
         )

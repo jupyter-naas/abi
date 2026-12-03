@@ -26,6 +26,7 @@ from naas_abi_core.services.vector_store.IVectorStorePort import (
     SearchResult,
     VectorDocument,
     VectorPage,
+    must_write_embedding_model,
 )
 from naas_abi_core.services.vector_store.VectorStoreService import VectorStoreService
 from naas_abi_proto.vector_store.values import decode_object, encode_object
@@ -73,6 +74,7 @@ class _StubAdapter(IVectorStorePort):
         self.closed = False
         self.collections: dict[str, dict[str, Any]] = {}
         self.vectors: dict[str, dict[str, VectorDocument]] = {}
+        self.models: dict[str, str | None] = {}
 
     def initialize(self) -> None:
         self.initialized = True
@@ -82,17 +84,31 @@ class _StubAdapter(IVectorStorePort):
         collection_name: str,
         dimension: int,
         distance_metric: str = "cosine",
+        embedding_model: str | None = None,
         **kwargs,
     ) -> None:
         self.collections[collection_name] = {
             "dimension": dimension,
             "distance_metric": distance_metric,
         }
+        self.models[collection_name] = embedding_model
         self.vectors.setdefault(collection_name, {})
+
+    def set_collection_embedding_model(
+        self, collection_name: str, embedding_model: str | None
+    ) -> None:
+        if must_write_embedding_model(
+            collection_name,
+            self.models.get(collection_name),
+            embedding_model,
+            self.count_vectors(collection_name),
+        ):
+            self.models[collection_name] = embedding_model
 
     def delete_collection(self, collection_name: str) -> None:
         self.collections.pop(collection_name, None)
         self.vectors.pop(collection_name, None)
+        self.models.pop(collection_name, None)
 
     def list_collections(self) -> list[str]:
         return list(self.collections.keys())
@@ -205,6 +221,7 @@ class _StubAdapter(IVectorStorePort):
                 "distance_metric"
             ),
             size=len(self.vectors.get(collection_name, {})),
+            embedding_model=self.models.get(collection_name),
         )
 
     def close(self) -> None:
@@ -1238,3 +1255,135 @@ def test_keyword_endpoints_are_served():
         "abi.svc.vector_store.v1.search_text",
         "abi.svc.vector_store.v1.supports_text_search",
     } <= subjects
+
+
+# ---------------------------------------------------------------------------
+# The collection's embedding model: recorded at creation, read with the info,
+# set while the collection is empty. The engine never embeds.
+# ---------------------------------------------------------------------------
+
+
+def _create(adapter, **fields):
+    request = _FakeRequest(
+        data=vector_store_pb2.CreateCollectionRequest(**fields).SerializeToString(),
+        headers={AUTH_HEADER: _valid_token()},
+        subject="abi.svc.vector_store.v1.create_collection",
+    )
+    asyncio.run(adapter._handle_create_collection(request))
+    return vector_store_pb2.CreateCollectionResponse.FromString(request.responses[0])
+
+
+def _info(adapter, name: str = "docs"):
+    request = _FakeRequest(
+        data=vector_store_pb2.GetCollectionInfoRequest(
+            collection_name=name
+        ).SerializeToString(),
+        headers={AUTH_HEADER: _valid_token()},
+        subject="abi.svc.vector_store.v1.get_collection_info",
+    )
+    asyncio.run(adapter._handle_get_collection_info(request))
+    return vector_store_pb2.GetCollectionInfoResponse.FromString(request.responses[0])
+
+
+def _set_model(adapter, token: str | None = None, **fields):
+    request = _FakeRequest(
+        data=vector_store_pb2.SetCollectionEmbeddingModelRequest(
+            **fields
+        ).SerializeToString(),
+        headers={AUTH_HEADER: token if token is not None else _valid_token()},
+        subject="abi.svc.vector_store.v1.set_collection_embedding_model",
+    )
+    asyncio.run(adapter._handle_set_collection_embedding_model(request))
+    return vector_store_pb2.SetCollectionEmbeddingModelResponse.FromString(
+        request.responses[0]
+    )
+
+
+def test_create_collection_records_the_model_sent():
+    stub = _StubAdapter()
+    adapter = VectorStorePrimaryAdapterNATS(stub, SECRET)
+
+    with_model = _create(
+        adapter, collection_name="docs", dimension=4, embedding_model="acme/embed-a"
+    )
+    # An older client sends no model: nothing is recorded.
+    without = _create(adapter, collection_name="bare", dimension=4)
+
+    assert not with_model.HasField("error") and not without.HasField("error")
+    assert stub.models == {"docs": "acme/embed-a", "bare": None}
+
+
+def test_get_collection_info_carries_the_model_and_leaves_none_unset():
+    stub = _StubAdapter()
+    stub.create_collection("docs", 4, embedding_model="acme/embed-a")
+    stub.create_collection("bare", 4)
+    adapter = VectorStorePrimaryAdapterNATS(stub, SECRET)
+
+    recorded = _info(adapter, "docs").info
+    nothing = _info(adapter, "bare").info
+
+    assert (recorded.HasField("embedding_model"), recorded.embedding_model) == (
+        True,
+        "acme/embed-a",
+    )
+    assert not nothing.HasField("embedding_model")
+
+
+def test_set_collection_embedding_model_sets_and_clears_on_an_empty_collection():
+    stub = _StubAdapter()
+    stub.create_collection("docs", 2)
+    adapter = VectorStorePrimaryAdapterNATS(stub, SECRET)
+
+    set_ = _set_model(adapter, collection_name="docs", embedding_model="acme/embed-a")
+    assert not set_.HasField("error")
+    assert stub.models["docs"] == "acme/embed-a"
+
+    cleared = _set_model(adapter, collection_name="docs")  # unset: None
+    assert not cleared.HasField("error")
+    assert stub.models["docs"] is None
+
+
+def test_changing_the_model_of_a_filled_collection_is_refused_on_the_wire():
+    stub = _seeded_stub()
+    stub.models["docs"] = "acme/embed-a"
+    adapter = VectorStorePrimaryAdapterNATS(stub, SECRET)
+
+    same = _set_model(adapter, collection_name="docs", embedding_model="acme/embed-a")
+    refused = _set_model(
+        adapter, collection_name="docs", embedding_model="acme/embed-b"
+    )
+
+    assert not same.HasField("error")
+    assert refused.error.code == "EMBEDDING_MODEL_LOCKED"
+    assert refused.error.retryable is False
+    assert "docs" in refused.error.message
+    assert stub.models["docs"] == "acme/embed-a"
+
+
+def test_set_collection_embedding_model_checks_its_arguments():
+    adapter = VectorStorePrimaryAdapterNATS(_seeded_stub(), SECRET)
+
+    bad_name = _set_model(adapter, collection_name="no such/name", embedding_model="m")
+    bad_model = _set_model(adapter, collection_name="docs", embedding_model=" ")
+    no_token = _set_model(adapter, token="", collection_name="docs")
+
+    assert bad_name.error.code == "INVALID_ARGUMENT"
+    assert bad_model.error.code == "INVALID_ARGUMENT"
+    assert no_token.error.code == "UNAUTHENTICATED"
+
+
+def test_set_collection_embedding_model_is_served():
+    from unittest.mock import AsyncMock, patch
+
+    from naas_abi_core.services.vector_store.adapters.primary import (
+        vector_store__primary_adapter__NATS as module,
+    )
+
+    service = AsyncMock()
+    adapter = VectorStorePrimaryAdapterNATS(_StubAdapter(), SECRET)
+    adapter._transfer = AsyncMock()
+    with patch.object(module, "add_traced_service", AsyncMock(return_value=service)):
+        asyncio.run(adapter.start(AsyncMock()))
+
+    subjects = {c.kwargs["subject"] for c in service.add_endpoint.call_args_list}
+    assert "abi.svc.vector_store.v1.set_collection_embedding_model" in subjects

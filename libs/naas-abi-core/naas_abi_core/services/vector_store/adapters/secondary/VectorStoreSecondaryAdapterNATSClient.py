@@ -39,6 +39,13 @@ from its adapter. An engine older than these subjects has nobody serving them:
 a timeout is False too), and ``search_text`` raises ``NotImplementedError``,
 as it does when the engine's store answers ``UNIMPLEMENTED``.
 
+A collection's embedding model travels with it: ``create_collection`` sends it,
+``get_collection_info`` reads it (None when unset: nothing recorded, or an engine
+older than the field, which also ignores it on create), and
+``set_collection_embedding_model`` has its own subject; a refusal comes back as
+``EmbeddingModelLockedError``, and an engine that does not serve the subject
+raises ``NotImplementedError``. The engine never embeds.
+
 ``close()`` is a special case worth flagging up front: it does NOT invoke
 the ``close`` RPC. See its docstring below -- in short, the adapter behind
 ``VectorStorePrimaryAdapterNATS`` is shared across every concurrent caller,
@@ -76,6 +83,7 @@ from naas_abi_core.services.vector_store.adapters.vector_store_stream_codec impo
 from naas_abi_core.services.vector_store.IVectorStorePort import (
     CollectionInfo,
     CollectionNotFoundError,
+    EmbeddingModelLockedError,
     IVectorStorePort,
     SearchResult,
     VectorDocument,
@@ -103,6 +111,8 @@ def _raise_for_error(error: common_pb2.CallError) -> None:
         raise CollectionNotFoundError("", message=error.message)
     if error.code == "INVALID_ARGUMENT":
         raise ValueError(error.message)
+    if error.code == "EMBEDDING_MODEL_LOCKED":
+        raise EmbeddingModelLockedError("", message=error.message)
     if error.code == "UNIMPLEMENTED":
         raise NotImplementedError(error.message)
     raise RuntimeError(f"vector_store NATS RPC failed ({error.code}): {error.message}")
@@ -145,6 +155,7 @@ class VectorStoreSecondaryAdapterNATSClient(NatsRPCClient, IVectorStorePort):
         collection_name: str,
         dimension: int,
         distance_metric: str = "cosine",
+        embedding_model: str | None = None,
         **kwargs: Any,
     ) -> None:
         if kwargs:
@@ -158,12 +169,36 @@ class VectorStoreSecondaryAdapterNATSClient(NatsRPCClient, IVectorStorePort):
             collection_name=collection_name,
             dimension=dimension,
             distance_metric=distance_metric,
+            embedding_model=embedding_model,
         )
         response = self._call(
             f"{SUBJECT_PREFIX}.create_collection",
             request,
             vector_store_pb2.CreateCollectionResponse,
         )
+        if response.HasField("error"):
+            _raise_for_error(response.error)
+
+    def set_collection_embedding_model(
+        self, collection_name: str, embedding_model: str | None
+    ) -> None:
+        """Set on the engine's store; ``NotImplementedError`` when no engine serves
+        the subject (an older one)."""
+        request = vector_store_pb2.SetCollectionEmbeddingModelRequest(
+            context=self._context(),
+            collection_name=collection_name,
+            embedding_model=embedding_model,
+        )
+        try:
+            response = self._call(
+                f"{SUBJECT_PREFIX}.set_collection_embedding_model",
+                request,
+                vector_store_pb2.SetCollectionEmbeddingModelResponse,
+            )
+        except NoRespondersError as exc:
+            raise NotImplementedError(
+                "The vector_store engine does not serve set_collection_embedding_model"
+            ) from exc
         if response.HasField("error"):
             _raise_for_error(response.error)
 
@@ -421,6 +456,9 @@ class VectorStoreSecondaryAdapterNATSClient(NatsRPCClient, IVectorStorePort):
             if info.HasField("distance_metric")
             else None,
             size=info.size,
+            embedding_model=info.embedding_model
+            if info.HasField("embedding_model")
+            else None,
         )
 
     # Note: `close()` (IVectorStorePort's close, not a network call) is

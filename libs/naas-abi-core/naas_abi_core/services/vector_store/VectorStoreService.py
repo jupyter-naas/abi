@@ -32,6 +32,7 @@ from .IVectorStorePort import (
     VectorDocument,
     VectorPage,
     check_collection_name,
+    check_embedding_model,
     merge_legacy_payload,
     warn_payload_deprecated,
 )
@@ -129,9 +130,19 @@ class VectorStoreService(ServiceBase):
         dimension: int,
         distance_metric: str = "cosine",
         recreate: bool = False,
+        embedding_model: str | None = None,
         **kwargs,
     ) -> None:
+        """Create the collection unless it exists (``recreate``: drop it first).
+
+        ``embedding_model`` is recorded when the collection is created; an existing
+        collection keeps its own (``get_collection_info``, and
+        ``set_collection_embedding_model`` to declare one or to change it while it is
+        empty)."""
         check_collection_name(collection_name)
+        check_embedding_model(embedding_model)
+        if embedding_model is not None:
+            kwargs["embedding_model"] = embedding_model
         self._ensure_initialized()
         commit = self.__create(collection_name)
         existing_collections = self.adapter.list_collections()
@@ -168,15 +179,28 @@ class VectorStoreService(ServiceBase):
         self.__publish_event(CollectionEnsured(collection_name=collection_name))
 
     def create_collection(
-        self, collection_name: str, dimension: int, distance_metric: str = "cosine"
+        self,
+        collection_name: str,
+        dimension: int,
+        distance_metric: str = "cosine",
+        embedding_model: str | None = None,
     ) -> None:
         """Create a collection without checking for it first (the port's
-        ``create_collection``); ``ensure_collection`` is the idempotent one."""
+        ``create_collection``); ``ensure_collection`` is the idempotent one.
+
+        ``embedding_model``: the model its vectors will come from, recorded with it.
+        The store never embeds: writers and searchers embed with it themselves."""
         check_collection_name(collection_name)
+        check_embedding_model(embedding_model)
         self._ensure_initialized()
         commit = self.__create(collection_name)
+        extra = (
+            {"embedding_model": embedding_model} if embedding_model is not None else {}
+        )
         try:
-            self.adapter.create_collection(collection_name, dimension, distance_metric)
+            self.adapter.create_collection(
+                collection_name, dimension, distance_metric, **extra
+            )
         except Exception as exc:
             self.__publish_event(
                 VectorStoreError(
@@ -188,6 +212,26 @@ class VectorStoreService(ServiceBase):
             raise
         commit()
         self.__publish_event(CollectionEnsured(collection_name=collection_name))
+
+    def set_collection_embedding_model(
+        self, collection_name: str, embedding_model: str | None
+    ) -> None:
+        """Record the model the collection's vectors come from (None clears it): a
+        collection update, checked as ``CreateCollection`` on it.
+
+        The model already recorded is a no-op. A first model on a collection that
+        records none is written even when it holds vectors: it says what they already
+        are. Replacing or clearing a recorded model only while the collection holds no
+        vector, else ``EmbeddingModelLockedError`` (re-embed into a new collection).
+        The store never embeds: it records the name."""
+        check_collection_name(collection_name)
+        check_embedding_model(embedding_model)
+        self._ensure_initialized()
+        self.__collection("CreateCollection", collection_name)
+        self.adapter.set_collection_embedding_model(collection_name, embedding_model)
+        logger.info(
+            f"Embedding model of collection {collection_name}: {embedding_model!r}"
+        )
 
     def add_documents(
         self,
@@ -569,6 +613,7 @@ class VectorStoreService(ServiceBase):
         yield from self.__listable("ListVectorsStream", collection_name, batch)
 
     def get_collection_info(self, collection_name: str) -> CollectionInfo:
+        """Dimension, distance metric, size and embedding model (None: unrecorded)."""
         check_collection_name(collection_name)
         self._ensure_initialized()
         self.__collection("GetCollectionInfo", collection_name)

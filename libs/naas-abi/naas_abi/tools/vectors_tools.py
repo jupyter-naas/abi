@@ -15,9 +15,11 @@ a copy of them (ADR ``20261202_vector_collections_in_workspaces``):
   platform admin's. The platform's ``/admin/collections`` routes are not offered here.
 
 A refusal comes back as ``{"error": ..., "status": ...}`` with the route's reason. The
-data attached to a vector is its ``metadata``: that is what the tools return. The
-collections' model settings are read on the tool's own DB session (tools run on another
-event loop than the API, so they must not use its pool).
+data attached to a vector is its ``metadata``: that is what the tools return. A
+collection's embedding model is the collection's, held by the engine's vector store
+(#1768): read with the collection, set through the store, which records a first model on
+a collection that has none and changes or clears a recorded one only while the
+collection holds no vector.
 """
 
 from __future__ import annotations
@@ -73,18 +75,15 @@ def _access() -> Any:
     return access
 
 
-def _service(db: Any) -> Any:
-    """The vectors service as the routes wire it (``get_vectors_service``), with the
-    collections' model settings read on the tool's session engine."""
+def _service() -> Any:
+    """The vectors service as the routes wire it (``get_vectors_service``)."""
     from naas_abi import ABIModule
     from naas_abi.apps.nexus.apps.api.app.services.vectors.adapters.secondary.chat_embeddings import (
         embed_with_chat_models,
     )
-    from naas_abi.apps.nexus.apps.api.app.services.vectors.adapters.secondary.collection_models_factory import (
-        create_collection_model_store,
-    )
     from naas_abi.apps.nexus.apps.api.app.services.vectors.adapters.secondary.model_registry_catalog import (
         embedding_models_from_registry,
+        query_instruction_from_registry,
     )
     from naas_abi.apps.nexus.apps.api.app.services.vectors.service import (
         VectorsService,
@@ -95,8 +94,8 @@ def _service(db: Any) -> Any:
     return VectorsService(
         store,
         embed_with_chat_models,
-        models=create_collection_model_store(lambda: db.bind),
         catalog=embedding_models_from_registry,
+        instructions=query_instruction_from_registry,
     )
 
 
@@ -157,9 +156,9 @@ def _execute(op: Op) -> Any:
         return ctx
     user_id, workspace_id = ctx
 
-    async def _run(db: Any) -> Any:
+    async def _run(_db: Any) -> Any:
         try:
-            return await op(_service(db), _caller(user_id), workspace_id)
+            return await op(_service(), _caller(user_id), workspace_id)
         except _Unknown as exc:
             return {"error": str(exc)}
         except Exception as exc:
@@ -206,7 +205,6 @@ def _collection_row(found: Any, workspace_id: str) -> dict[str, Any]:
         "distance": found.distance,
         "placed_in": _placement(found.workspace_id, workspace_id),
         "embedding_model": found.embedding_model,
-        "model_source": found.model_source,
         "semantic_search": found.text_search,
         "keyword_search": found.keyword_search,
     }
@@ -230,8 +228,8 @@ def vectors_tools() -> list[BaseTool]:
     def list_vector_collections(query: str = "") -> Any:
         """The vector collections you may see in this workspace, filtered by query (a
         part of the name). Each row: name, vectors (how many), dimension, distance,
-        placed_in (this workspace, platform), embedding_model and model_source (setting,
-        vectors, none), semantic_search and keyword_search (whether each works)."""
+        placed_in (this workspace, platform), embedding_model (the collection's, null
+        when it has none), semantic_search and keyword_search (whether each works)."""
 
         async def op(service: Any, user: Any, workspace_id: str) -> Any:
             await _guard("ListVectorCollections", user, workspace_id)
@@ -250,8 +248,8 @@ def vectors_tools() -> list[BaseTool]:
     @tool
     def describe_vector_collection(collection: str = "") -> Any:
         """One collection (default: the one open on the page): vectors, dimension,
-        distance, where it is placed, its embedding model and where that comes from,
-        and whether semantic and keyword search work."""
+        distance, where it is placed, its embedding model, and whether semantic and
+        keyword search work."""
 
         async def op(service: Any, user: Any, workspace_id: str) -> Any:
             name = _collection(collection)
@@ -374,8 +372,8 @@ def vectors_tools() -> list[BaseTool]:
         distance: str = "cosine",
     ) -> Any:
         """Create an empty collection placed in this workspace. Give an embedding_model
-        (an id from list_embedding_models: the collection records it and takes its
-        dimension, so semantic search works) or a dimension. distance: cosine,
+        (an id from list_embedding_models: the vector store records it with the
+        collection, which takes its dimension, so semantic search works) or a dimension. distance: cosine,
         euclidean, l2, dot or l1. Workspace owners and admins only."""
 
         async def op(service: Any, user: Any, workspace_id: str) -> Any:
@@ -402,9 +400,11 @@ def vectors_tools() -> list[BaseTool]:
     @tool
     def set_vector_collection_model(collection: str, embedding_model: str = "") -> Any:
         """Set a collection's embedding model (an id from list_embedding_models, of the
-        collection's dimension), or forget the setting with an empty embedding_model
-        (the model its vectors record applies again). Only on a collection placed in
-        this workspace, by its owners and admins."""
+        collection's dimension), or clear it with an empty embedding_model. A collection
+        that has no model takes one; a recorded model changes or clears only while the
+        collection holds no vector: on a filled one the store refuses (409, with the
+        reason) and the collection is re-embedded into a new one instead. Only on a
+        collection placed in this workspace, by its owners and admins."""
 
         async def op(service: Any, user: Any, workspace_id: str) -> Any:
             routes = _routes()
@@ -420,7 +420,7 @@ def vectors_tools() -> list[BaseTool]:
                 embedding_model=embedding_model.strip() or None
             )
             after = await routes.set_collection_model(
-                name, request, workspace_id, current_user=user, vectors=service
+                name, request, workspace_id, vectors=service
             )
             return {"collection": _collection_row(after, workspace_id)}
 

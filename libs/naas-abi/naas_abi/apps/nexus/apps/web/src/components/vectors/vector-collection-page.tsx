@@ -8,8 +8,10 @@
  *
  * A back arrow and the title, the KPIs (Vectors · Dimension · Distance · Metadata fields: the
  * keys of the first page), then the tabs Search (the default) · Table · Info. The tab is the
- * page's to keep (`tab`, `onTabChange`: the URL's `?tab=`), else the component's. Info sets the
- * collection's embedding model (owners and admins of its workspace, the platform admin).
+ * page's to keep (`tab`, `onTabChange`: the URL's `?tab=`), else the component's. Info shows the
+ * collection's embedding model, as the vector store records it, and sets it through the store
+ * (owners and admins of its workspace, the platform admin): a first model on a collection that has
+ * none; a recorded one changes or clears only while the collection is empty, else Info says why.
  */
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Boxes, Braces, FileQuestion, Info, Ruler, Rows3, Search, Sigma, Trash2 } from 'lucide-react';
@@ -32,8 +34,9 @@ import {
   formatCount,
   METADATA_LABEL,
   metadataKeys,
+  modelLock,
   modelOptionLabel,
-  modelSourceLabel,
+  modelStatusLabel,
   modelsForDimension,
   placementLabel,
   type SearchDraft,
@@ -144,12 +147,14 @@ function useEmbeddingModels(api: VectorsApi, wanted: boolean) {
   return { models, error };
 }
 
-/** The picker's empty choice: no setting (the model the vectors record, if any, then applies). */
-export const NOT_SET = 'Not set';
+/** The picker's empty choice: the collection has no model (semantic search off). */
+export const NOT_SET = 'No model';
 
 /**
  * The Info tab's model picker: the registry's models of the collection's dimension (and those
- * that say none), or "No model" (forgets the setting). Saved, the page takes the answer.
+ * that say none), or "No model" (clears it). Saved through the vector store, the page takes the
+ * answer; the store's refusal is shown as it words it. A collection holding vectors made with a
+ * recorded model has no picker: it says why its model cannot change (`modelLock`).
  */
 export function CollectionModelForm({
   api,
@@ -161,13 +166,14 @@ export function CollectionModelForm({
   onChanged: (collection: VectorCollection) => void;
 }) {
   const { models, error: listError } = useEmbeddingModels(api, true);
-  const current = collection.model_source === 'setting' ? (collection.embedding_model ?? '') : '';
+  const current = collection.embedding_model ?? '';
+  const locked = modelLock(collection);
   const [choice, setChoice] = useState(current);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => setChoice(current), [current]);
   const offered = modelsForDimension(models ?? [], collection.dimension);
-  // A setting the registry no longer offers stays listed.
+  // A model the registry no longer offers stays listed.
   const listed = current && !offered.some((m) => m.id === current) ? [current] : [];
 
   const save = async () => {
@@ -181,6 +187,16 @@ export function CollectionModelForm({
       setSaving(false);
     }
   };
+
+  if (locked) {
+    return (
+      <div className="vector-model-form" data-model-form="">
+        <p className="text-xs text-muted-foreground" data-model-locked="">
+          {locked}
+        </p>
+      </div>
+    );
+  }
 
   return (
     <div className="vector-model-form" data-model-form="">
@@ -316,7 +332,6 @@ export function VectorCollectionPage({
     setCollection((current) => ({
       ...after,
       embedding_model: current?.embedding_model ?? null,
-      model_source: current?.model_source ?? 'none',
       text_search: current?.text_search ?? false,
       keyword_search: current?.keyword_search ?? false,
     }));
@@ -431,8 +446,8 @@ export function VectorCollectionPage({
           <dt>Embedding model</dt>
           <dd data-embedding-model="">
             <div>{collection?.embedding_model || 'None'}</div>
-            <div className="text-xs text-muted-foreground" data-model-source={collection?.model_source ?? 'none'}>
-              {modelSourceLabel(collection?.model_source)}
+            <div className="text-xs text-muted-foreground" data-model-status="">
+              {modelStatusLabel(collection ?? {})}
             </div>
             {writable && collection ? (
               <CollectionModelForm

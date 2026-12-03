@@ -23,29 +23,28 @@ _SHARED = f"{_WEB}/components/vectors"
 VECTORS_CODE_MAP = f"""API (mounted at /api/vectors, every route takes ?workspace_id=):
 - {_ADAPTERS}/primary/vectors__primary_adapter__FastAPI.py: the routes and their access rules (list, describe, embedding models, create, set a collection's model, vectors page, search, delete vectors, delete a collection; the platform's /admin/collections routes).
 - {_SERVICE}/access.py: which collections a workspace shows (Scope.hides: its own, never another workspace's, the platform's unless its offer closes them), WRITE_REFUSED, DELETE_REFUSED.
-- {_SERVICE}/service.py: VectorsService (describe with the embedding model and its source, search by vector, by id, by text (semantic) and by keyword, create, set_model, delete_vectors, delete).
+- {_SERVICE}/service.py: VectorsService (describe with the collection's embedding model, read from the store, search by vector, by id, by text (semantic) and by keyword, create, set_model, delete_vectors, delete).
 - {_SERVICE}/vectors__schema.py: the domain dataclasses and errors (VectorRequestError, ModelDimensionMismatchError, EmbeddingFailedError).
 - {_ADAPTERS}/primary/vectors__primary_adapter__schemas.py: the HTTP shapes (VectorCollection, VectorSearchRequest and its four modes, CreateVectorCollectionRequest).
-- {_ADAPTERS}/primary/vectors__primary_adapter__dependencies.py: the wiring (engine vector store, chat embeddings, model settings store, model registry catalog).
-- {_ADAPTERS}/secondary/collection_models_sql.py: the collections' embedding models (table vector_collection_models).
+- {_ADAPTERS}/primary/vectors__primary_adapter__dependencies.py: the wiring (engine vector store, chat embeddings, model registry catalog and query instructions).
 - {_ADAPTERS}/secondary/model_registry_catalog.py and {_ADAPTERS}/secondary/chat_embeddings.py: the registry's embedding models, and how a text query is embedded.
 - {_API}/services/iam/catalog/vectors.py: the actions (ListVectorCollections ... DeleteVectorCollection) and who holds them.
 - {_API}/services/iam/given_vectors.py: the offer's closed collections (vectors_closed).
-- {_CORE}/VectorStoreService.py and {_CORE}/IVectorStorePort.py: the engine's vector store (search_similar, search_text, list_documents, placements) and its IAM.
+- {_CORE}/VectorStoreService.py and {_CORE}/IVectorStorePort.py: the engine's vector store (search_similar, search_text, list_documents, placements, the collection's embedding_model and set_collection_embedding_model) and its IAM.
 Web:
 - {_PAGE}/page.tsx, {_PAGE}/vectors.tsx and {_PAGE}/vector-collection.tsx: the workspace pages (/vectors, and a collection at /vectors?collection=<name>&tab=search|table|info); {_PAGE}/lib/vectors-route.ts: those URLs.
 - {_SHARED}/vectors-dashboard.tsx, collections-database.tsx, new-collection-dialog.tsx: the collections page (Gallery, Table, List) and New collection.
 - {_SHARED}/vector-collection-page.tsx, vectors-table.tsx, vector-search.tsx, vectors-api.ts: a collection's tabs (Search, Table, Info) and the API client.
 - {_WEB}/app/settings/system/data/services/vectors-dashboard.tsx: Platform Settings > Data > Vector store (the same components, scope platform).
-Decision records: docs/adr/20261202_vector_collections_in_workspaces.md, docs/adr/20261202_vector_collection_embedding_model.md.
+Decision records: docs/adr/20261202_vector_collections_in_workspaces.md, docs/adr/20261202_vector_collection_embedding_model.md, docs/adr/20261203_vector_collection_model_in_core.md.
 Agent: naas_abi/agents/VectorsAgent.py and naas_abi/tools/vectors_tools.py."""
 
 VECTORS_CAPABILITIES = """- A vector collection holds vectors of one dimension, compared by one distance (cosine, euclidean, dot...). Each vector has an id and its metadata (key/value data such as the text it was made from, the file, the chunk index).
 - A workspace shows its own collections (a conversation's file index, a collection created from it), never another workspace's, and the platform's unless the workspace offer closes them (Settings > Offer).
-- A collection's embedding model is the model a text query is embedded with: the one set on the collection, else the one its vectors record, else none. Without one, semantic search is not possible.
+- A collection's embedding model is an attribute of the collection, held by the vector store: the model its vectors come from, and the one a text query is embedded with. A collection may have none; then semantic search is not possible.
 - Search a collection: semantic (a text, embedded with the collection's model, nearest first), keyword (every word of the text in the metadata's text fields, optionally narrowed by exact metadata filters, unranked; when the store supports it), or "more like this" (the vectors nearest a stored one).
 - Browse a collection's vectors page by page, with their metadata.
-- Create a collection (with an embedding model, which gives its dimension, or a dimension), set or forget a collection's embedding model, delete vectors by id: workspace owners and admins, on the workspace's own collections (the platform's are read-only in a workspace).
+- Create a collection (with an embedding model, which gives its dimension, or a dimension), set or clear a collection's embedding model, delete vectors by id: workspace owners and admins, on the workspace's own collections (the platform's are read-only in a workspace). A collection without a model takes one; a recorded model changes or clears only while the collection holds no vector: a filled collection is re-embedded into a new collection instead.
 - Delete a collection with every vector in it: platform admins alone.
 - Feature flag `vectors`: every workspace role reads by default; an offer or a policy can close it."""
 
@@ -96,9 +95,9 @@ class VectorsAgent(IntentAgent):
             "not make is refused."
         ),
         tasks="""1. "What can I do here?": answer from <capabilities>, with real numbers from list_vector_collections when it helps.
-2. Status: list_vector_collections (name, vectors, dimension, distance, embedding model and where it comes from, whether semantic and keyword search work), describe_vector_collection, list_collection_vectors (ids and metadata, page by page), list_embedding_models.
+2. Status: list_vector_collections (name, vectors, dimension, distance, embedding model, whether semantic and keyword search work), describe_vector_collection, list_collection_vectors (ids and metadata, page by page), list_embedding_models.
 3. Search: search_vector_collection. mode "semantic" (default) needs the collection's embedding model (text_search true); mode "keyword" needs keyword_search true and can narrow by exact metadata filters; mode "similar" takes a vector id. Show the hits with their score and the metadata that says what they are.
-4. Changes, only when the user asks: create_vector_collection (an embedding model from list_embedding_models gives the dimension), set_vector_collection_model (empty to forget it), delete_collection_vectors. Platform admins alone: delete_vector_collection.
+4. Changes, only when the user asks: create_vector_collection (an embedding model from list_embedding_models gives the dimension), set_vector_collection_model (empty to clear it; refused on a collection that holds vectors and records another model), delete_collection_vectors. Platform admins alone: delete_vector_collection.
 5. A refusal is the access rule speaking: report it and who could do it (workspace owners and admins; platform admins for deleting a collection); never retry another way.
 6. "How is it built?": read the files in <code_map> first, then explain with paths.""",
         capabilities=VECTORS_CAPABILITIES,

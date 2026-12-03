@@ -16,6 +16,9 @@ Tradeoffs vs Qdrant:
   * A row's ``payload`` column holds the nested payload older code wrote; it is
     read back merged into the metadata (metadata keys win) and never written;
     an update of the metadata, which replaces it whole, clears it.
+  * A collection's embedding model is kept in its own table,
+    ``collection_models``, beside ``collections`` (made by ``initialize`` in a
+    store of any age; no row: nothing recorded).
   * Behavior is intentionally a subset of the Qdrant adapter so it can be
     swapped at config time without code changes.
 """
@@ -40,6 +43,7 @@ from ..IVectorStorePort import (
     VectorPage,
     check_collection_name,
     merge_legacy_payload,
+    must_write_embedding_model,
     scan_text,
 )
 
@@ -152,6 +156,11 @@ class SqliteVecAdapter(IVectorStorePort):
                 );
                 CREATE INDEX IF NOT EXISTS idx_vectors_collection
                     ON vectors(collection);
+                CREATE TABLE IF NOT EXISTS collection_models (
+                    collection TEXT PRIMARY KEY
+                        REFERENCES collections(name) ON DELETE CASCADE,
+                    embedding_model TEXT NOT NULL
+                );
                 """
             )
 
@@ -182,6 +191,7 @@ class SqliteVecAdapter(IVectorStorePort):
         collection_name: str,
         dimension: int,
         distance_metric: str = "cosine",
+        embedding_model: str | None = None,
         **kwargs: Any,
     ) -> None:
         # Validate metric early so callers see ValueError, not opaque
@@ -191,16 +201,68 @@ class SqliteVecAdapter(IVectorStorePort):
             raise ValueError("dimension must be a positive integer")
         with self._lock:
             conn = self._require()
+            conn.execute("BEGIN IMMEDIATE")
+            try:
+                conn.execute(
+                    "INSERT OR REPLACE INTO collections(name, dimension, distance_metric)"
+                    " VALUES(?, ?, ?)",
+                    (collection_name, dimension, distance_metric.lower()),
+                )
+                self._record_model(conn, collection_name, embedding_model)
+                conn.execute("COMMIT")
+            except Exception:
+                conn.execute("ROLLBACK")
+                raise
+
+    @staticmethod
+    def _record_model(
+        conn: sqlite3.Connection, collection_name: str, embedding_model: str | None
+    ) -> None:
+        conn.execute(
+            "DELETE FROM collection_models WHERE collection = ?", (collection_name,)
+        )
+        if embedding_model is not None:
             conn.execute(
-                "INSERT OR REPLACE INTO collections(name, dimension, distance_metric)"
-                " VALUES(?, ?, ?)",
-                (collection_name, dimension, distance_metric.lower()),
+                "INSERT INTO collection_models(collection, embedding_model)"
+                " VALUES(?, ?)",
+                (collection_name, embedding_model),
             )
+
+    def _recorded_model(self, collection_name: str) -> str | None:
+        row = (
+            self._require()
+            .execute(
+                "SELECT embedding_model FROM collection_models WHERE collection = ?",
+                (collection_name,),
+            )
+            .fetchone()
+        )
+        return row[0] if row is not None else None
+
+    def set_collection_embedding_model(
+        self, collection_name: str, embedding_model: str | None
+    ) -> None:
+        with self._lock:
+            conn = self._require()
+            conn.execute("BEGIN IMMEDIATE")  # the count and the write, together
+            try:
+                self._collection_info(collection_name)
+                if must_write_embedding_model(
+                    collection_name,
+                    self._recorded_model(collection_name),
+                    embedding_model,
+                    self.count_vectors(collection_name),
+                ):
+                    self._record_model(conn, collection_name, embedding_model)
+                conn.execute("COMMIT")
+            except Exception:
+                conn.execute("ROLLBACK")
+                raise
 
     def delete_collection(self, collection_name: str) -> None:
         with self._lock:
             conn = self._require()
-            # FK ON DELETE CASCADE removes the vectors rows.
+            # FK ON DELETE CASCADE removes the vectors and model rows.
             conn.execute("DELETE FROM collections WHERE name = ?", (collection_name,))
 
     def list_collections(self) -> list[str]:
@@ -491,4 +553,5 @@ class SqliteVecAdapter(IVectorStorePort):
                 dimension=dim,
                 distance_metric=metric,
                 size=self.count_vectors(collection_name),
+                embedding_model=self._recorded_model(collection_name),
             )

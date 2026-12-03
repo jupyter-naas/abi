@@ -38,6 +38,12 @@
 // It is never written; a reader merges one an older peer sends into the metadata,
 // whose own keys win (DEPRECATED_FIELDS in values.py).
 //
+// A collection's embedding model (docs/adr/20261203_vector_collection_model_in_core.md) is
+// the name of the model its vectors come from, an attribute of the collection: recorded by
+// `create_collection`, read in `CollectionInfo`, set by `set_collection_embedding_model`.
+// The engine never embeds. Unset is None (nothing recorded), which is also what an engine
+// older than the field answers; such an engine ignores it on create.
+//
 // `VectorDocument.vector` / `SearchResult.vector` can legitimately be `None` (e.g.
 // `include_vector=False`, or a document stored without embedding its own vector back), and
 // proto3 cannot mark a bare `repeated` field `optional` -- so both wrap it in `VectorData`,
@@ -46,6 +52,7 @@
 // Subjects:
 //   abi.svc.vector_store.v1.initialize
 //   abi.svc.vector_store.v1.create_collection
+//   abi.svc.vector_store.v1.set_collection_embedding_model
 //   abi.svc.vector_store.v1.delete_collection
 //   abi.svc.vector_store.v1.list_collections
 //   abi.svc.vector_store.v1.store_vectors
@@ -110,8 +117,28 @@ message CreateCollectionRequest {
   string collection_name = 2;
   int32 dimension = 3;
   string distance_metric = 4;
+  optional string embedding_model = 5;  // the collection's model; unset records none
 }
 message CreateCollectionResponse {
+  optional abi.common.v1.CallError error = 1;
+}
+
+// -----------------------------------------------------------------------
+// set_collection_embedding_model
+// -----------------------------------------------------------------------
+// Records the collection's embedding model (IVectorStorePort.set_collection_embedding_model),
+// checked as `create_collection` (CreateCollection on the collection). Unset clears it. The
+// model already recorded is a no-op; a first model on a collection that records none is
+// written even when it holds vectors; replacing or clearing a recorded one is refused with
+// EMBEDDING_MODEL_LOCKED while the collection holds vectors. A client that finds nobody
+// serving the subject (an engine older than it) raises NotImplementedError.
+
+message SetCollectionEmbeddingModelRequest {
+  abi.common.v1.CallContext context = 1;
+  string collection_name = 2;
+  optional string embedding_model = 3;
+}
+message SetCollectionEmbeddingModelResponse {
   optional abi.common.v1.CallError error = 1;
 }
 
@@ -335,6 +362,7 @@ message CollectionInfo {
   optional int32 dimension = 2;
   optional string distance_metric = 3;
   int64 size = 4;
+  optional string embedding_model = 5;  // unset when nothing is recorded
 }
 message GetCollectionInfoResponse {
   oneof result {

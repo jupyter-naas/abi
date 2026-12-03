@@ -22,6 +22,15 @@ class VectorStoreClient:
             pb.CreateCollectionResponse,
         )
 
+    async def set_collection_embedding_model(
+        self, request: pb.SetCollectionEmbeddingModelRequest
+    ) -> pb.SetCollectionEmbeddingModelResponse:
+        return await self._transport.call(
+            "abi.svc.vector_store.v1.set_collection_embedding_model",
+            request,
+            pb.SetCollectionEmbeddingModelResponse,
+        )
+
     async def delete_collection(
         self, request: pb.DeleteCollectionRequest
     ) -> pb.DeleteCollectionResponse:

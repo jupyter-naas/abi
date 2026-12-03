@@ -6,11 +6,15 @@ import numpy as np
 import pytest
 
 from .IVectorStorePort import (
+    EmbeddingModelLockedError,
+    InvalidEmbeddingModelError,
     IVectorStorePort,
     SearchResult,
     VectorDocument,
+    check_embedding_model,
     merge_legacy_payload,
     metadata_from_stored,
+    must_write_embedding_model,
 )
 
 # Writes one point as the code before #1749 did: ``metadata`` where the adapter keeps
@@ -153,7 +157,138 @@ class TextSearchContract(ABC):
         assert adapter.search_text(text_collection, "nothing-like-this") == []
 
 
-class GenericVectorStoreAdapterTest(TextSearchContract):
+class CollectionModelContract(ABC):
+    """A collection's embedding model on one adapter: recorded at creation, read back
+    in ``get_collection_info``, ``None`` when nothing is recorded. A first model is
+    declared at any time; changed or cleared only while the collection is empty (the
+    same model again is a no-op).
+
+    A subclass gives ``adapter``, ``test_collection_name`` and ``test_dimension``;
+    ``text_id`` maps a document's name to an id the backend takes."""
+
+    @pytest.fixture
+    def text_id(self):
+        return lambda name: name
+
+    def _one_vector(self, adapter, collection_name, dimension, text_id) -> None:
+        vector = np.random.default_rng(3).standard_normal(dimension).astype(np.float32)
+        adapter.store_vectors(
+            collection_name,
+            [VectorDocument(id=text_id("m1"), vector=vector, metadata={"n": 1})],
+        )
+
+    def _model(self, adapter, collection_name) -> str | None:
+        return adapter.get_collection_info(collection_name).embedding_model
+
+    def test_a_collection_created_with_a_model_reports_it(
+        self, adapter, test_collection_name, test_dimension
+    ):
+        adapter.initialize()
+        adapter.create_collection(
+            test_collection_name, test_dimension, embedding_model="acme/embed-small"
+        )
+
+        info = adapter.get_collection_info(test_collection_name)
+
+        assert info.embedding_model == "acme/embed-small"
+        assert info.dimension == test_dimension
+
+    def test_a_collection_created_without_a_model_reports_none(
+        self, adapter, test_collection_name, test_dimension
+    ):
+        adapter.initialize()
+        adapter.create_collection(test_collection_name, test_dimension)
+
+        assert self._model(adapter, test_collection_name) is None
+
+    def test_the_model_of_an_empty_collection_is_set_changed_and_cleared(
+        self, adapter, test_collection_name, test_dimension
+    ):
+        adapter.initialize()
+        adapter.create_collection(test_collection_name, test_dimension)
+
+        adapter.set_collection_embedding_model(test_collection_name, "acme/embed-a")
+        assert self._model(adapter, test_collection_name) == "acme/embed-a"
+        adapter.set_collection_embedding_model(test_collection_name, "acme/embed-b")
+        assert self._model(adapter, test_collection_name) == "acme/embed-b"
+        adapter.set_collection_embedding_model(test_collection_name, None)
+        assert self._model(adapter, test_collection_name) is None
+
+    def test_setting_the_same_model_on_a_filled_collection_does_nothing(
+        self, adapter, test_collection_name, test_dimension, text_id
+    ):
+        adapter.initialize()
+        adapter.create_collection(
+            test_collection_name, test_dimension, embedding_model="acme/embed-a"
+        )
+        self._one_vector(adapter, test_collection_name, test_dimension, text_id)
+
+        adapter.set_collection_embedding_model(test_collection_name, "acme/embed-a")
+
+        info = adapter.get_collection_info(test_collection_name)
+        assert (info.embedding_model, info.size) == ("acme/embed-a", 1)
+
+    @pytest.mark.parametrize("wanted", ["acme/embed-b", None])
+    def test_changing_the_model_of_a_filled_collection_is_refused(
+        self, adapter, test_collection_name, test_dimension, text_id, wanted
+    ):
+        adapter.initialize()
+        adapter.create_collection(
+            test_collection_name, test_dimension, embedding_model="acme/embed-a"
+        )
+        self._one_vector(adapter, test_collection_name, test_dimension, text_id)
+
+        with pytest.raises(EmbeddingModelLockedError) as refused:
+            adapter.set_collection_embedding_model(test_collection_name, wanted)
+
+        assert test_collection_name in str(refused.value)
+        assert self._model(adapter, test_collection_name) == "acme/embed-a"
+
+    def test_a_first_model_is_declared_on_a_filled_collection_without_one(
+        self, adapter, test_collection_name, test_dimension, text_id
+    ):
+        adapter.initialize()
+        adapter.create_collection(test_collection_name, test_dimension)
+        self._one_vector(adapter, test_collection_name, test_dimension, text_id)
+
+        adapter.set_collection_embedding_model(test_collection_name, "acme/embed-a")
+
+        info = adapter.get_collection_info(test_collection_name)
+        assert (info.embedding_model, info.size) == ("acme/embed-a", 1)
+        # Declared, it is locked as any other: it cannot change nor be cleared.
+        for wanted in ("acme/embed-b", None):
+            with pytest.raises(EmbeddingModelLockedError):
+                adapter.set_collection_embedding_model(test_collection_name, wanted)
+        assert self._model(adapter, test_collection_name) == "acme/embed-a"
+
+    def test_an_emptied_collection_takes_another_model(
+        self, adapter, test_collection_name, test_dimension, text_id
+    ):
+        adapter.initialize()
+        adapter.create_collection(
+            test_collection_name, test_dimension, embedding_model="acme/embed-a"
+        )
+        self._one_vector(adapter, test_collection_name, test_dimension, text_id)
+        adapter.delete_vectors(test_collection_name, [text_id("m1")])
+
+        adapter.set_collection_embedding_model(test_collection_name, "acme/embed-b")
+
+        assert self._model(adapter, test_collection_name) == "acme/embed-b"
+
+    def test_the_model_goes_with_its_collection(
+        self, adapter, test_collection_name, test_dimension
+    ):
+        adapter.initialize()
+        adapter.create_collection(
+            test_collection_name, test_dimension, embedding_model="acme/embed-a"
+        )
+        adapter.delete_collection(test_collection_name)
+        adapter.create_collection(test_collection_name, test_dimension)
+
+        assert self._model(adapter, test_collection_name) is None
+
+
+class GenericVectorStoreAdapterTest(TextSearchContract, CollectionModelContract):
     @pytest.fixture
     def adapter(self) -> IVectorStorePort:
         raise NotImplementedError("Subclasses must provide an adapter fixture")
@@ -709,3 +844,49 @@ def test_no_payload_no_warning(recwarn):
     VectorDocument(id="d", vector=np.zeros(2), metadata={"a": 1})
     SearchResult(id="r", score=1.0)
     assert not [w for w in recwarn if issubclass(w.category, DeprecationWarning)]
+
+
+# ----------------------------------------------------------------------
+# The rule every adapter applies when a collection's embedding model is set.
+# ----------------------------------------------------------------------
+
+
+def test_a_model_is_written_when_it_changes_on_an_empty_collection():
+    assert must_write_embedding_model("docs", None, "acme/embed-a", size=0) is True
+    assert must_write_embedding_model("docs", "acme/embed-a", None, size=0) is True
+    assert must_write_embedding_model("docs", "a", "b", size=0) is True
+
+
+def test_the_same_model_is_never_written_again():
+    assert must_write_embedding_model("docs", "a", "a", size=0) is False
+    assert must_write_embedding_model("docs", "a", "a", size=12) is False
+    assert must_write_embedding_model("docs", None, None, size=12) is False
+
+
+def test_a_first_model_is_declared_on_a_filled_collection():
+    # It says what the vectors already are: nothing changes for them.
+    assert must_write_embedding_model("docs", None, "acme/embed-a", size=3) is True
+
+
+@pytest.mark.parametrize(("current", "wanted"), [("a", "b"), ("a", None)])
+def test_a_filled_collection_keeps_its_model(current, wanted):
+    with pytest.raises(EmbeddingModelLockedError) as refused:
+        must_write_embedding_model("docs", current, wanted, size=3)
+    error = refused.value
+    assert (error.collection_name, error.current, error.requested) == (
+        "docs",
+        current,
+        wanted,
+    )
+    assert "docs" in str(error) and "3" in str(error)
+
+
+@pytest.mark.parametrize("model", ["acme/embed-a", None])
+def test_a_model_name_is_none_or_a_non_empty_string(model):
+    assert check_embedding_model(model) == model
+
+
+@pytest.mark.parametrize("model", ["", "   ", 3, " acme ", "a" * 256])
+def test_an_invalid_model_name_is_refused(model):
+    with pytest.raises(InvalidEmbeddingModelError):
+        check_embedding_model(model)

@@ -1,10 +1,14 @@
 import os
 import uuid
 
+import numpy as np
 import pytest
+from qdrant_client import QdrantClient
 from qdrant_client.models import PointStruct
 
+from ..IVectorStorePort import VectorDocument
 from ..IVectorStorePort_test import (
+    CollectionModelContract,
     GenericVectorStoreAdapterTest,
     LegacyStore,
     TextSearchContract,
@@ -135,3 +139,69 @@ class TestQdrantAdapterSearchText(TextSearchContract):
         schema = adapter.client.get_collection(text_collection).payload_schema
         assert {"text", "payload.text"} <= set(schema)
         adapter.search_text(text_collection, "python")  # already there: nothing to do
+
+
+class TestQdrantAdapterCollectionModel(CollectionModelContract):
+    """The collection's model on ``QdrantAdapter``, over qdrant-client's local mode
+    (the same calls as against a server: collection ``metadata`` on create, read in
+    ``config.metadata``, merged by ``update_collection``). Point ids are UUIDs."""
+
+    @pytest.fixture
+    def test_collection_name(self) -> str:
+        return "model_collection"
+
+    @pytest.fixture
+    def test_dimension(self) -> int:
+        return 8
+
+    @pytest.fixture
+    def text_id(self):
+        return lambda name: str(uuid.uuid5(uuid.NAMESPACE_URL, name))
+
+    @pytest.fixture
+    def adapter(self):
+        adapter = QdrantAdapter()
+        adapter.client = QdrantClient(location=":memory:")
+        yield adapter
+        adapter.close()
+
+    def test_other_metadata_keys_are_kept(self, adapter):
+        adapter.create_collection(
+            "docs", 4, embedding_model="acme/embed-a", metadata={"owner": "demo"}
+        )
+        adapter.set_collection_embedding_model("docs", "acme/embed-b")
+
+        assert adapter.client is not None
+        assert adapter.client.get_collection("docs").config.metadata == {
+            "owner": "demo",
+            "embedding_model": "acme/embed-b",
+        }
+
+    def test_a_collection_without_metadata_reports_no_model(self, adapter):
+        adapter.create_collection("docs", 4)
+        assert adapter.client is not None
+        assert adapter.client.get_collection("docs").config.metadata is None
+        assert adapter.get_collection_info("docs").embedding_model is None
+
+
+def test_count_vectors_is_the_exact_point_count():
+    """Not ``indexed_vectors_count``: Qdrant indexes a collection only past its
+    indexing threshold, so a small one counts 0 there (local mode too)."""
+    adapter = QdrantAdapter()
+    adapter.client = QdrantClient(location=":memory:")
+    adapter.create_collection("docs", 4)
+    adapter.store_vectors(
+        "docs",
+        [
+            VectorDocument(
+                id=str(uuid.uuid5(uuid.NAMESPACE_URL, f"d{i}")),
+                vector=np.array([1.0, 0.0, 0.0, float(i)]),
+                metadata={},
+            )
+            for i in range(3)
+        ],
+    )
+    assert adapter.client.get_collection("docs").indexed_vectors_count == 0
+
+    assert adapter.count_vectors("docs") == 3
+    adapter.close()
