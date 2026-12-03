@@ -4,9 +4,8 @@
  * Vector collections as a database (the Datasets pattern, `namespaces-database.tsx`): gallery,
  * table and list views, a search, filters, a sort, a grouping and the properties shown, saved
  * per workspace. A collection is one row: its embedding model, dimension, distance, vectors and
- * placement. "All models" and "All dimensions" narrow the collections: in a workspace they are
- * the sidebar's (`include`, the vectors store); where there is no Vectors sidebar (Platform
- * Settings) they are two dropdowns of the bar (`barFilters`), filters of the view. The
+ * placement. In a workspace, "All models" and "All dimensions" of the sidebar narrow the
+ * collections (`include`, the vectors store); Platform Settings has no such filters. The
  * collections record no change date: there is no Updated property.
  */
 import { useEffect, useMemo, useState } from 'react';
@@ -14,11 +13,10 @@ import { LayoutGrid, List, Table2 } from 'lucide-react';
 import { DataCard } from '@/components/data-card';
 import { Badge } from '@/components/ui/badge';
 import { createSchema, type Filter, type PropertyDef, type ViewConfig } from '@/components/database-view/model';
-import { MenuSelect } from '@/components/database-view/primitives';
 import { useDatabaseViews, type DatabaseViewsOptions } from '@/components/database-view/use-database-views';
 import { ViewBar, type ViewTypeDef } from '@/components/database-view/view-bar';
 import { DatabaseBody } from '@/components/database-view/views';
-import { formatCount, modelOf, NO_MODEL, NO_MODEL_CHOICE, PLATFORM_PLACEMENT, placementLabel } from './vectors-model';
+import { formatCount, modelOf, NO_MODEL_CHOICE, PLATFORM_PLACEMENT, placementLabel } from './vectors-model';
 import type { VectorCollection } from './vectors-types';
 import { VectorsIcon } from './vectors-icon';
 import './vectors.css';
@@ -142,9 +140,9 @@ export function cardProperties(visible: CollectionKey[]): { shown: CollectionKey
   return { shown: properties.slice(0, MAX_CARD_PROPERTIES), hidden: properties.slice(MAX_CARD_PROPERTIES) };
 }
 
-// -- the bar's two dropdowns: filters of the view --------------------------------------------
+// -- the filters the bar's dropdowns saved in a view, before they were dropped ---------------
 
-/** The dropdowns' filters, by a fixed id: one each, replaced as the choice changes. */
+/** The ids of those filters. */
 export const MODEL_FILTER_ID = 'quick-model';
 export const DIMENSION_FILTER_ID = 'quick-dimension';
 /** "No model": the collections without one. */
@@ -152,77 +150,9 @@ export { NO_MODEL_CHOICE };
 
 type CollectionFilter = Filter<CollectionKey>;
 
-/** The view's filters with the dropdown's choice ('' for all: its filter dropped). */
-export function withQuickFilter(
-  filters: CollectionFilter[],
-  id: typeof MODEL_FILTER_ID | typeof DIMENSION_FILTER_ID,
-  choice: string,
-): CollectionFilter[] {
-  const others = filters.filter((filter) => filter.id !== id);
-  if (!choice) return others;
-  const property: CollectionKey = id === MODEL_FILTER_ID ? 'model' : 'dimension';
-  if (choice === NO_MODEL_CHOICE) return [...others, { id, property, operator: 'is_empty', value: '' }];
-  return [...others, { id, property, operator: 'is', value: choice }];
-}
-
-/** The view's filters without the dropdowns' (a workspace's views saved before they moved to the sidebar). */
+/** The view's filters without the dropdowns' (views saved while they were in the bar). */
 export function withoutQuickFilters(filters: CollectionFilter[]): CollectionFilter[] {
   return filters.filter((filter) => filter.id !== MODEL_FILTER_ID && filter.id !== DIMENSION_FILTER_ID);
-}
-
-/** The dropdown's choice the view's filters hold ('' for all). */
-export function quickChoice(filters: CollectionFilter[], id: string): string {
-  const filter = filters.find((f) => f.id === id);
-  if (!filter) return '';
-  return filter.operator === 'is_empty' ? NO_MODEL_CHOICE : filter.value;
-}
-
-/** The dropdowns' options: the models A to Z (then "No model" when some have none), the dimensions in order. */
-export function quickOptions(records: CollectionRecord[]): { models: string[]; noModel: boolean; dimensions: string[] } {
-  const models = [...new Set(records.map((r) => r.model).filter(Boolean))].sort((a, b) => a.localeCompare(b));
-  const sizes = [...new Set(records.map((r) => r.dimension).filter((d): d is number => d !== null))].sort((a, b) => a - b);
-  return { models, noModel: records.some((r) => !r.model), dimensions: sizes.map((d) => formatCount(d)) };
-}
-
-function QuickFilters({
-  records,
-  view,
-  onChange,
-}: {
-  records: CollectionRecord[];
-  view: ViewConfig<CollectionKey, CollectionViewType>;
-  onChange: (filters: CollectionFilter[]) => void;
-}) {
-  const options = useMemo(() => quickOptions(records), [records]);
-  return (
-    <>
-      <MenuSelect
-        value={quickChoice(view.filters, MODEL_FILTER_ID)}
-        onChange={(choice) => onChange(withQuickFilter(view.filters, MODEL_FILTER_ID, choice))}
-        className="w-36"
-      >
-        <option value="">All models</option>
-        {options.models.map((model) => (
-          <option key={model} value={model}>
-            {model}
-          </option>
-        ))}
-        {options.noModel ? <option value={NO_MODEL_CHOICE}>{NO_MODEL}</option> : null}
-      </MenuSelect>
-      <MenuSelect
-        value={quickChoice(view.filters, DIMENSION_FILTER_ID)}
-        onChange={(choice) => onChange(withQuickFilter(view.filters, DIMENSION_FILTER_ID, choice))}
-        className="w-32"
-      >
-        <option value="">All dimensions</option>
-        {options.dimensions.map((dimension) => (
-          <option key={dimension} value={dimension}>
-            {dimension}
-          </option>
-        ))}
-      </MenuSelect>
-    </>
-  );
 }
 
 function CollectionCard({
@@ -294,7 +224,6 @@ export function CollectionsDatabase({
   collections,
   placementOf,
   onOpen,
-  barFilters = false,
   include,
 }: {
   /** Where the views are saved; none shows the default views at once. */
@@ -302,8 +231,6 @@ export function CollectionsDatabase({
   collections: VectorCollection[];
   placementOf: (collection: VectorCollection) => string;
   onOpen: (collection: VectorCollection) => void;
-  /** "All models" and "All dimensions" as dropdowns of the bar: where no sidebar holds them. */
-  barFilters?: boolean;
   /** The collections shown (the sidebar's model and dimension); all when none. */
   include?: (collection: VectorCollection) => boolean;
 }) {
@@ -313,8 +240,8 @@ export function CollectionsDatabase({
   const records = useMemo(() => collectionRecords(narrowed, placementOf), [narrowed, placementOf]);
   const view = api.activeView;
   const { updateActiveView } = api;
-  // Without the bar's dropdowns, a view saved with their filters would narrow with nothing to undo it.
-  const staleQuick = !barFilters && withoutQuickFilters(view.filters).length !== view.filters.length;
+  // A view saved with the old bar's dropdowns would narrow with nothing to undo it.
+  const staleQuick = withoutQuickFilters(view.filters).length !== view.filters.length;
   useEffect(() => {
     if (staleQuick) updateActiveView({ filters: withoutQuickFilters(view.filters) });
   }, [staleQuick, updateActiveView, view.filters]);
@@ -338,11 +265,6 @@ export function CollectionsDatabase({
         iconOnly
         singleRow
         flush
-        actions={
-          barFilters ? (
-            <QuickFilters records={records} view={view} onChange={(filters) => api.updateActiveView({ filters })} />
-          ) : undefined
-        }
       />
       {api.hydrated || !workspaceId ? (
         count === 0 ? (

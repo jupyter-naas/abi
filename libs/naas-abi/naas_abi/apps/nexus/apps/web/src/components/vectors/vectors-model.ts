@@ -349,3 +349,43 @@ export function createErrorField(status: number, message: string): 'name' | 'dim
   if (status === 400 || status === 422) return /dimension/i.test(message) ? 'dimension' : 'name';
   return null;
 }
+
+// -- the query's words, marked in a hit's text --------------------------------------------------
+
+/** Words a query holds that say nothing on their own: never marked. */
+const STOP_WORDS = new Set(
+  (
+    'a an and are as at be by for from in into is it of on or the to with ' +
+    'au aux avec ce ces dans de des du en et la le les leur leurs ou par pour qui que sa se ses son sur un une'
+  ).split(' '),
+);
+
+/** The query's words worth marking: two characters or more, or a number; no stop word; once each. */
+export function queryTerms(query: string): string[] {
+  const words = query.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+  const kept = words.filter((word) => (word.length >= 2 || /^\p{N}+$/u.test(word)) && !STOP_WORDS.has(word));
+  return [...new Set(kept)];
+}
+
+export interface MarkedPart {
+  text: string;
+  /** One of the query's words, in any case. */
+  match: boolean;
+}
+
+/** `text` cut where the query's words are, whole words only, in any case. */
+export function markedParts(text: string, terms: string[]): MarkedPart[] {
+  if (!text || terms.length === 0) return text ? [{ text, match: false }] : [];
+  const escaped = [...terms].sort((a, b) => b.length - a.length).map((term) => term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+  const pattern = new RegExp(`(?<![\\p{L}\\p{N}])(${escaped.join('|')})(?![\\p{L}\\p{N}])`, 'giu');
+  const parts: MarkedPart[] = [];
+  let last = 0;
+  for (const found of text.matchAll(pattern)) {
+    const start = found.index ?? 0;
+    if (start > last) parts.push({ text: text.slice(last, start), match: false });
+    parts.push({ text: found[0], match: true });
+    last = start + found[0].length;
+  }
+  if (last < text.length) parts.push({ text: text.slice(last), match: false });
+  return parts;
+}

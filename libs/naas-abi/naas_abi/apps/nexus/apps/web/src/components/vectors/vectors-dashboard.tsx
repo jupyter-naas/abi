@@ -80,7 +80,6 @@ export function VectorsDashboard({
         placementOf={placementOf}
         onOpen={onOpen}
         // A workspace's Vectors sidebar holds "All models" and "All dimensions"; the platform's page has none.
-        barFilters={scope === 'platform'}
         include={include}
       />
     );

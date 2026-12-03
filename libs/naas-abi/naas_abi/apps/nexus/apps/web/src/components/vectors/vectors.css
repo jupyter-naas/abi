@@ -174,14 +174,32 @@
    opened under the row), and its fields as indented JSON (scrolls inside the cell past its
    height). */
 .vector-hit-title {
-  font-weight: var(--font-weight-medium, 500);
+  font-size: var(--font-size-base, 15px);
+  font-weight: var(--font-weight-semibold, 600);
   overflow-wrap: anywhere;
+}
+
+/* The title column takes most of the row; the metadata the rest, in a smaller type. */
+.vector-hits-table .vector-hits-col-title {
+  width: 64%;
+}
+
+.vector-hits-table .vector-hits-col-metadata {
+  width: 30%;
+}
+
+/* A word of the query, in a hit's title or text. */
+.vector-hit-mark {
+  padding: 0 1px;
+  border-radius: 2px;
+  background: #fde68a;
+  color: inherit;
 }
 
 .vector-hit-json {
   margin: 0;
   max-height: 180px;
-  max-width: 640px;
+  max-width: 420px;
   overflow: auto;
   padding: 6px 8px;
   background: color-mix(in srgb, var(--muted-foreground-hex) 6%, transparent);
@@ -220,6 +238,7 @@
 }
 
 .vector-hit-text {
+  margin-top: 4px;
   max-height: 320px;
   overflow: auto;
   font-size: 12px;

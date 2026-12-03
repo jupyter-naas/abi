@@ -12,9 +12,6 @@ import {
   cardProperties,
   collectionGroups,
   collectionRecords,
-  quickChoice,
-  quickOptions,
-  withQuickFilter,
   withoutQuickFilters,
   workspacePlacement,
   type CollectionKey,
@@ -29,6 +26,7 @@ import {
   groupByModel,
   hitText,
   hitTitle,
+  markedParts,
   matchesModelDimension,
   metadataKeys,
   modelDimensionOptions,
@@ -39,6 +37,7 @@ import {
   placementLabel,
   platformPlacementLabel,
   pointMetadata,
+  queryTerms,
   searchQuery,
   shownMetadata,
   type SearchDraft,
@@ -271,6 +270,25 @@ describe('the vectors model', () => {
     expect(modelOptionLabel(MODELS[2])).toBe('Acme any · demo · any dimension');
   });
 
+  it('marks the query\'s words in a text: whole words, any case, no stop word', () => {
+    expect(queryTerms('Les états financiers selon IFRS 18 of the group')).toEqual(['états', 'financiers', 'selon', 'ifrs', '18', 'group']);
+    expect(queryTerms('a 1 x')).toEqual(['1']);
+    expect(markedParts('IFRS 18 and ifrs-9; IFRSs, 180', ['ifrs', '18'])).toEqual([
+      { text: 'IFRS', match: true },
+      { text: ' ', match: false },
+      { text: '18', match: true },
+      { text: ' and ', match: false },
+      { text: 'ifrs', match: true },
+      { text: '-9; IFRSs, 180', match: false },
+    ]);
+    expect(markedParts('États financiers', ['états'])).toEqual([
+      { text: 'États', match: true },
+      { text: ' financiers', match: false },
+    ]);
+    expect(markedParts('no match here', [])).toEqual([{ text: 'no match here', match: false }]);
+    expect(markedParts('', ['ifrs'])).toEqual([]);
+  });
+
   it('builds a semantic or a keyword query, and refuses what the collection cannot do', () => {
     const draft = (patch: Partial<SearchDraft>): SearchDraft => ({ ...EMPTY_SEARCH, ...patch });
     const both = { textSearch: true, keywordSearch: true };
@@ -349,27 +367,14 @@ describe('the collections database', () => {
     expect(pick('acme-embed', '1536')).toEqual([]);
   });
 
-  it('drops the bar\'s dropdown filters from a view, and keeps the others', () => {
+  it('drops the old bar\'s dropdown filters from a view, and keeps the others', () => {
     const other = { id: 'f1', property: 'placement' as const, operator: 'is' as const, value: 'Platform' };
-    const filters = [...withQuickFilter(withQuickFilter([], MODEL_FILTER_ID, 'acme-embed'), DIMENSION_FILTER_ID, '384'), other];
+    const filters = [
+      { id: MODEL_FILTER_ID, property: 'model' as const, operator: 'is' as const, value: 'acme-embed' },
+      { id: DIMENSION_FILTER_ID, property: 'dimension' as const, operator: 'is' as const, value: '384' },
+      other,
+    ];
     expect(withoutQuickFilters(filters)).toEqual([other]);
-  });
-
-  it('filters by model (or No model) and by dimension from the bar\'s dropdowns, saved in the view', () => {
-    expect(quickOptions(records)).toEqual({ models: ['acme-embed'], noModel: true, dimensions: ['384', '1,536'] });
-    let filters = withQuickFilter([], MODEL_FILTER_ID, 'acme-embed');
-    expect(quickChoice(filters, MODEL_FILTER_ID)).toBe('acme-embed');
-    expect(names({ filters })).toEqual(['chat_c1', 'notes']);
-    filters = withQuickFilter(filters, MODEL_FILTER_ID, NO_MODEL_CHOICE);
-    expect(filters).toHaveLength(1);
-    expect(quickChoice(filters, MODEL_FILTER_ID)).toBe(NO_MODEL_CHOICE);
-    expect(names({ filters })).toEqual(['docs']);
-    filters = withQuickFilter(withQuickFilter(filters, MODEL_FILTER_ID, ''), DIMENSION_FILTER_ID, '384');
-    expect(names({ filters })).toEqual(['chat_c1', 'notes']);
-    expect(quickChoice(filters, MODEL_FILTER_ID)).toBe('');
-    // The view keeps them, as it keeps any filter.
-    const [saved] = sanitizeViews([{ ...view({ filters }), id: '1' }], COLLECTION_VIEWS)!;
-    expect(saved.filters).toEqual(filters);
   });
 
   it('sorts vectors as numbers, filters on the placement, and searches', () => {
@@ -450,7 +455,7 @@ describe('VectorsDashboard', () => {
     expect(mounted.host.querySelector('[data-action="new-collection"]')).toBeNull();
   });
 
-  it('leaves All models and All dimensions to the sidebar in a workspace, and shows only what it includes', async () => {
+  it('has no All models or All dimensions of its own, in a workspace or the platform, and shows only what it includes', async () => {
     const options = (host: HTMLElement) => [...host.querySelectorAll('option')].map((o) => o.textContent);
     mounted = await mount(VectorsDashboard, props({ include: (c) => c.name !== 'docs' }));
     expect(options(mounted.host)).not.toContain('All models');
@@ -460,8 +465,8 @@ describe('VectorsDashboard', () => {
     expect(titleBadge(mounted.host)).toBe('3 collections');
     await mounted.unmount();
     mounted = await mount(VectorsDashboard, props({ scope: 'platform' }));
-    expect(options(mounted.host)).toContain('All models');
-    expect(options(mounted.host)).toContain('All dimensions');
+    expect(options(mounted.host)).not.toContain('All models');
+    expect(options(mounted.host)).not.toContain('All dimensions');
   });
 
   it('says when it loads, or when there is no collection', async () => {

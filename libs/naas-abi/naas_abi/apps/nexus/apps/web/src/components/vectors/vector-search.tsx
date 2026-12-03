@@ -38,6 +38,8 @@ import {
   shownMetadataJson,
   hitText,
   hitTitle,
+  markedParts,
+  queryTerms,
   searchQuery,
   TEXT_SEARCH_UNAVAILABLE,
   type SearchDraft,
@@ -72,13 +74,45 @@ export function hitColumns(ranked: boolean, hint?: string | null): SettingsColum
   return [
     { id: 'rank', label: '#', className: 'w-14' },
     ...(ranked ? [{ id: 'score' as const, label: 'Score', className: 'w-24' }] : []),
-    { id: 'title', label: 'Title' },
-    { id: 'metadata', label: hint ? `${METADATA_LABEL} (${hint})` : METADATA_LABEL, sortable: false },
+    { id: 'title', label: 'Title', className: 'vector-hits-col-title' },
+    {
+      id: 'metadata',
+      label: hint ? `${METADATA_LABEL} (${hint})` : METADATA_LABEL,
+      sortable: false,
+      className: 'vector-hits-col-metadata',
+    },
   ];
 }
 
-export function SearchResults({ result, metadataHint }: { result: VectorSearchResult; metadataHint?: string | null }) {
+/** `text` with the query's words marked (yellow). */
+function Marked({ text, terms }: { text: string; terms: string[] }) {
+  return (
+    <>
+      {markedParts(text, terms).map((part, index) =>
+        part.match ? (
+          <mark key={index} className="vector-hit-mark" data-hit-mark="">
+            {part.text}
+          </mark>
+        ) : (
+          <Fragment key={index}>{part.text}</Fragment>
+        ),
+      )}
+    </>
+  );
+}
+
+export function SearchResults({
+  result,
+  metadataHint,
+  query = '',
+}: {
+  result: VectorSearchResult;
+  metadataHint?: string | null;
+  /** The text searched: its words are marked in the hits. */
+  query?: string;
+}) {
   const ranked = result.mode !== 'keyword';
+  const terms = useMemo(() => queryTerms(query), [query]);
   const columns = useMemo(() => hitColumns(ranked, metadataHint), [ranked, metadataHint]);
   const rows = useMemo<HitRow[]>(
     () =>
@@ -126,57 +160,51 @@ export function SearchResults({ result, metadataHint }: { result: VectorSearchRe
             {table.paged.pageRows.map((row) => {
               const open = opened.has(row.hit.id);
               return (
-                <Fragment key={row.hit.id}>
-                  <tr data-hit={row.hit.id}>
-                    <td className="text-muted-foreground tabular-nums align-top">{row.rank}</td>
-                    {ranked ? (
-                      <td className="tabular-nums align-top" data-score="">
-                        {formatScore(row.hit.score)}
-                      </td>
-                    ) : null}
-                    <td className="align-top">
-                      <div className="vector-hit-title" data-hit-title="">
-                        {row.title}
-                      </div>
-                      {row.title !== row.hit.id ? <div className="vector-id text-muted-foreground">{row.hit.id}</div> : null}
-                      {row.text && !open ? (
-                        <p className="vector-hit-preview" data-hit-preview="">
-                          {row.text}
-                        </p>
-                      ) : null}
-                      {row.text ? (
-                        <button
-                          type="button"
-                          className="vector-hit-more"
-                          onClick={() => toggle(row.hit.id)}
-                          aria-expanded={open}
-                          title={FULL_TEXT_HINT}
-                          data-action="show-text"
-                        >
-                          {open ? 'Less' : 'More'}
-                        </button>
-                      ) : null}
+                <tr key={row.hit.id} data-hit={row.hit.id}>
+                  <td className="text-muted-foreground tabular-nums align-top">{row.rank}</td>
+                  {ranked ? (
+                    <td className="tabular-nums align-top" data-score="">
+                      {formatScore(row.hit.score)}
                     </td>
-                    <td className="align-top">
-                      {row.metadata ? (
-                        <pre className="vector-hit-json" data-hit-metadata="">
-                          {row.metadata}
-                        </pre>
-                      ) : (
-                        <span className="vector-cell vector-cell--empty">—</span>
-                      )}
-                    </td>
-                  </tr>
-                  {open ? (
-                    <tr data-hit-text={row.hit.id}>
-                      <td colSpan={columns.length}>
-                        <div className="vector-hit-text" aria-label={FULL_TEXT_HINT}>
-                          {row.text}
-                        </div>
-                      </td>
-                    </tr>
                   ) : null}
-                </Fragment>
+                  <td className="align-top">
+                    <div className="vector-hit-title" data-hit-title="">
+                      <Marked text={row.title} terms={terms} />
+                    </div>
+                    {row.title !== row.hit.id ? <div className="vector-id text-muted-foreground">{row.hit.id}</div> : null}
+                    {row.text ? (
+                      <div
+                        className={open ? 'vector-hit-text' : 'vector-hit-preview'}
+                        data-hit-preview={open ? undefined : ''}
+                        data-hit-text={open ? row.hit.id : undefined}
+                        aria-label={open ? FULL_TEXT_HINT : undefined}
+                      >
+                        <Marked text={row.text} terms={terms} />
+                      </div>
+                    ) : null}
+                    {row.text ? (
+                      <button
+                        type="button"
+                        className="vector-hit-more"
+                        onClick={() => toggle(row.hit.id)}
+                        aria-expanded={open}
+                        title={FULL_TEXT_HINT}
+                        data-action="show-text"
+                      >
+                        {open ? 'Less' : 'More'}
+                      </button>
+                    ) : null}
+                  </td>
+                  <td className="align-top">
+                    {row.metadata ? (
+                      <pre className="vector-hit-json" data-hit-metadata="">
+                        {row.metadata}
+                      </pre>
+                    ) : (
+                      <span className="vector-cell vector-cell--empty">—</span>
+                    )}
+                  </td>
+                </tr>
               );
             })}
           </tbody>
@@ -219,6 +247,8 @@ export function VectorSearchPanel({
   // Keyword chosen, then unavailable: back to Semantic.
   const mode: TextSearchMode = draft.mode === 'keyword' && !keywordSearch ? 'semantic' : draft.mode;
   const [result, setResult] = useState<VectorSearchResult | null>(null);
+  // The text of the results shown: its words are marked in them.
+  const [searchedText, setSearchedText] = useState('');
   const [problem, setProblem] = useState<string | null>(null);
   const [running, setRunning] = useState(false);
   const controller = useRef<AbortController | null>(null);
@@ -242,7 +272,10 @@ export function VectorSearchPanel({
     setRunning(true);
     try {
       const found = await api.search(collection.name, built.query, mine.signal);
-      if (!mine.signal.aborted) setResult(found);
+      if (!mine.signal.aborted) {
+        setResult(found);
+        setSearchedText(searched.text);
+      }
     } catch (failure) {
       if (!mine.signal.aborted) {
         setResult(null);
@@ -381,7 +414,7 @@ export function VectorSearchPanel({
         ) : null}
         {problem ? <Notice tone="error">{problem}</Notice> : null}
       </form>
-      {result ? <SearchResults result={result} metadataHint={metadataHint} /> : null}
+      {result ? <SearchResults result={result} metadataHint={metadataHint} query={searchedText} /> : null}
     </div>
   );
 }

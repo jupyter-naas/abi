@@ -277,7 +277,7 @@ describe('the Search tab', () => {
 
   it('shows the results as a table: rank, score to 3 decimals, title, metadata as JSON', async () => {
     const m = await render({ api: fakeApi({}, WITH_MODEL), tab: 'search' });
-    await m.type(input(m, 'text'), 'data lead');
+    await m.type(input(m, 'text'), 'long CV of ada');
     await m.click(m.host.querySelector('[data-action="search"]'));
     await m.flush();
     const head = [...m.host.querySelectorAll('table[aria-label="Search results"] thead th')].map((th) => th.textContent);
@@ -300,14 +300,16 @@ describe('the Search tab', () => {
     expect(m.host.querySelector('[data-hit="p-2"] [data-action="show-text"]')).toBeNull();
     // The headers share one style (the results table's class).
     expect(m.host.querySelector('table[aria-label="Search results"]')?.classList.contains('vector-hits-table')).toBe(true);
-    // The text's first lines show under the title; More opens it whole under the row, Less closes it.
+    // The query's words are marked (yellow), in the title and the text; "of" is not.
+    expect([...hit.querySelectorAll('[data-hit-mark]')].map((mark) => mark.textContent)).toEqual(['Ada', 'long', 'CV']);
+    // The text's first lines show under the title; More opens it whole in the title's cell, Less closes it.
     expect(hit.querySelector('[data-hit-preview]')?.textContent).toBe('A long CV text');
     const more = hit.querySelector('[data-action="show-text"]')!;
     expect(more.textContent).toBe('More');
     expect(more.getAttribute('title')).toBe('The full text of the indexed document');
     expect(m.host.querySelector('[data-hit-text="p-1"]')).toBeNull();
     await m.click(more);
-    expect(m.host.querySelector('[data-hit-text="p-1"]')?.textContent).toBe('A long CV text');
+    expect(hit.querySelector('[data-hit-title]')?.parentElement?.querySelector('[data-hit-text="p-1"]')?.textContent).toBe('A long CV text');
     expect(hit.querySelector('[data-hit-preview]')).toBeNull();
     expect(more.textContent).toBe('Less');
     await m.click(more);
