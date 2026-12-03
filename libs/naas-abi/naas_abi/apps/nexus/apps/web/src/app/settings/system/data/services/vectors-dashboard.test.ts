@@ -111,11 +111,11 @@ describe('Platform Settings › Data › Vector store', () => {
     expect(page?.textContent).toContain('3 collections');
     const cards = [...m.host.querySelectorAll('[data-collection]')];
     expect(cards.map((c) => c.getAttribute('data-collection'))).toEqual(['chat_one', 'chat_two', 'shared']);
-    // The workspace's name, its id when the name is unknown, "Platform" for none.
+    // The workspace's name, its id when the name is unknown; none for the platform's own (the default).
     expect(cards[0].textContent).toContain('Acme');
     expect(cards[0].textContent).not.toContain('ws-1');
     expect(cards[1].textContent).toContain('Workspace ws-2');
-    expect(cards[2].textContent).toContain('Platform');
+    expect(cards[2].textContent).not.toContain('Platform');
   });
 
   it('opens a collection on its page, with the platform admin\'s rights', async () => {

@@ -294,6 +294,8 @@ export function VectorSearchPanel({
             onChange={(next) => {
               setResult(null);
               set({ mode: next });
+              // A text already typed: searched again in the new mode (and the URL follows).
+              if (draft.text.trim()) void run({ mode: next });
             }}
             variant="segmented"
             label="Search mode"

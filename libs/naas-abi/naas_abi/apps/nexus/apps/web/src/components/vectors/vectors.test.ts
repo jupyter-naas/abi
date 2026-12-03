@@ -427,10 +427,15 @@ describe('VectorsDashboard', () => {
     expect(mounted.host.querySelector('.vector-collection-stats')).toBeNull();
     const cards = [...mounted.host.querySelectorAll('[data-collection]')];
     expect(cards.map((c) => c.getAttribute('data-collection'))).toEqual(['chat_c1', 'docs', 'notes']);
+    // The platform's collections are the default: no Platform badge; a workspace's own says so.
+    const badgesOf = (name: string) =>
+      [...mounted!.host.querySelectorAll(`[data-collection="${name}"] .data-card-badges > *`)].map((b) => b.textContent);
+    expect(cards.flatMap((c) => badgesOf(c.getAttribute('data-collection')!))).not.toContain('Platform');
+    expect(badgesOf('chat_c1')).toContain('This workspace');
     // One height for every card: the gallery's rows take the tallest's.
     expect(mounted.host.querySelector('.vectors-collections-db .database-gallery')).not.toBeNull();
     expect(mounted.host.querySelector('[data-more-properties]')).toBeNull();
-    expect(cards[1].textContent).toContain('Platform');
+    expect(cards[1].textContent).not.toContain('Platform');
     expect(cards[2].textContent).toContain('1,500');
     await mounted.click(cards[1]);
     expect(onOpen).toHaveBeenCalledWith(COLLECTIONS[1]);

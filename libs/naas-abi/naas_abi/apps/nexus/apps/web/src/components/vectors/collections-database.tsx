@@ -18,7 +18,7 @@ import { MenuSelect } from '@/components/database-view/primitives';
 import { useDatabaseViews, type DatabaseViewsOptions } from '@/components/database-view/use-database-views';
 import { ViewBar, type ViewTypeDef } from '@/components/database-view/view-bar';
 import { DatabaseBody } from '@/components/database-view/views';
-import { formatCount, modelOf, NO_MODEL, NO_MODEL_CHOICE, placementLabel } from './vectors-model';
+import { formatCount, modelOf, NO_MODEL, NO_MODEL_CHOICE, PLATFORM_PLACEMENT, placementLabel } from './vectors-model';
 import type { VectorCollection } from './vectors-types';
 import { VectorsIcon } from './vectors-icon';
 import './vectors.css';
@@ -240,6 +240,8 @@ function CollectionCard({
     .filter((key) => BADGE_KEYS.includes(key))
     .map((key) => {
       const text = COLLECTIONS_SCHEMA.propertyText(record, key);
+      // The platform's collections are the default: only a workspace's own gets a placement badge.
+      if (key === 'placement' && text === PLATFORM_PLACEMENT) return null;
       return text ? (
         <Badge key={key} title={COLLECTIONS_SCHEMA.propertyByKey[key].label}>
           {text}

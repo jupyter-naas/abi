@@ -1,9 +1,11 @@
 // @vitest-environment jsdom
+import { createElement, useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { mount, type Mounted } from '@/lib/testing/mount';
 import { VectorsApiError, createPlatformVectorsApi, createWorkspaceVectorsApi, type VectorsApi } from './vectors-api';
 import { platformPlacementLabel } from './vectors-model';
 import { NOT_SET, VectorCollectionPage, collectionTab, type VectorCollectionPageProps } from './vector-collection-page';
+import type { SearchRun } from './vector-search';
 import type { EmbeddingModelOption, VectorCollection, VectorDocument, VectorPage } from './vectors-types';
 
 const NOTES: VectorCollection = {
@@ -352,13 +354,53 @@ describe('the Search tab', () => {
     expect(input(m, 'text').value).toBe('north');
     expect(mode(m, 'Keyword')?.getAttribute('aria-selected')).toBe('true');
     expect(onSearched).toHaveBeenLastCalledWith({ text: 'north', mode: 'keyword' });
-    // A search of the form: told to the page (it writes the URL).
+    // Back to Semantic, the text still there: searched again, in Semantic.
     await m.click(mode(m, 'Semantic')!);
+    await m.flush();
+    expect(api.search).toHaveBeenCalledTimes(2);
+    expect(onSearched).toHaveBeenLastCalledWith({ text: 'north', mode: 'semantic' });
+    // A search of the form: told to the page (it writes the URL).
     await m.type(input(m, 'text'), 'south');
     await m.click(m.host.querySelector('[data-action="search"]'));
     await m.flush();
-    expect(api.search).toHaveBeenCalledTimes(2);
+    expect(api.search).toHaveBeenCalledTimes(3);
     expect(onSearched).toHaveBeenLastCalledWith({ text: 'south', mode: 'semantic' });
+  });
+
+  it('keeps Keyword in the URL: a mode change searches again, and a keyword search is echoed back by the URL', async () => {
+    const api = fakeApi({}, WITH_MODEL);
+    const runs: SearchRun[] = [];
+    // The page as the route renders it: the URL's search in, each run written back to it.
+    function Routed() {
+      const [search, setSearch] = useState<SearchRun | null>({ text: 'east', mode: 'semantic' });
+      return createElement(VectorCollectionPage, {
+        api,
+        name: 'notes',
+        workspaceId: 'ws-1',
+        tab: 'search',
+        search,
+        onSearched: (run: SearchRun) => {
+          runs.push(run);
+          setSearch(run);
+        },
+      });
+    }
+    mounted = await mount(Routed, {});
+    const m = mounted;
+    await m.flush();
+    // The URL's semantic search ran; Keyword chosen with its text there: searched again, in Keyword.
+    expect(runs).toEqual([{ text: 'east', mode: 'semantic' }]);
+    await m.click(mode(m, 'Keyword')!);
+    await m.flush();
+    expect(runs.at(-1)).toEqual({ text: 'east', mode: 'keyword' });
+    await m.type(input(m, 'text'), 'north');
+    await m.click(m.host.querySelector('[data-action="search"]'));
+    await m.flush();
+    await m.flush();
+    expect(runs.at(-1)).toEqual({ text: 'north', mode: 'keyword' });
+    expect(mode(m, 'Keyword')?.getAttribute('aria-selected')).toBe('true');
+    expect(api.search).toHaveBeenLastCalledWith('notes', expect.objectContaining({ mode: 'keyword' }), expect.any(AbortSignal));
+    expect(runs.filter((run) => run.text === 'north')).toHaveLength(1);
   });
 
   it('hides Keyword when the store cannot search by keyword', async () => {
@@ -439,8 +481,9 @@ describe('the same page in both scopes', () => {
     };
     await m.type(field('text'), 'north');
     await run();
+    // Keyword chosen with the text there: searched again, by keyword.
     await m.click(mode('Keyword'));
-    await run();
+    await m.flush();
     const searches = fetcher.mock.calls.filter(([, init]) => init?.method === 'POST');
     expect(searches.map(([url]) => url)).toEqual(Array(2).fill('/api/vectors/admin/collections/notes/search'));
     expect(searches.map(([, init]) => JSON.parse(String(init?.body)))).toEqual([

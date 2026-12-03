@@ -29,8 +29,11 @@ export function plural(count: number, one: string, many: string = `${one}s`): st
  * platform's (or an organization's: placed in no workspace), or another workspace's (Platform
  * Settings lists those; a workspace never shows one).
  */
+/** The placement of a collection no workspace holds: the default, so a card shows no badge for it. */
+export const PLATFORM_PLACEMENT = 'Platform';
+
 export function placementLabel(collection: Pick<VectorCollection, 'workspace_id'>, workspaceId: string | null): string {
-  if (!collection.workspace_id) return 'Platform';
+  if (!collection.workspace_id) return PLATFORM_PLACEMENT;
   if (workspaceId && collection.workspace_id === workspaceId) return 'This workspace';
   return `Workspace ${collection.workspace_id}`;
 }
@@ -40,7 +43,7 @@ export function placementLabel(collection: Pick<VectorCollection, 'workspace_id'
  * the name is unknown), or "Platform" for one placed in no workspace.
  */
 export function platformPlacementLabel(collection: Pick<VectorCollection, 'workspace_id' | 'workspace_name'>): string {
-  if (!collection.workspace_id) return 'Platform';
+  if (!collection.workspace_id) return PLATFORM_PLACEMENT;
   return collection.workspace_name?.trim() || `Workspace ${collection.workspace_id}`;
 }
 
