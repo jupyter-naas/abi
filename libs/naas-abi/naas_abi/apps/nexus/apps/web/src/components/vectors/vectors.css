@@ -15,6 +15,19 @@
   gap: 12px;
 }
 
+/* The gallery's cards all take the tallest one's height; the facts stay at the bottom. */
+.vectors-collections-db .database-gallery {
+  grid-auto-rows: 1fr;
+}
+
+.vectors-collections-db .database-gallery > * > .data-card {
+  height: 100%;
+}
+
+.vectors-collections-db .database-gallery .data-card-facts {
+  margin-top: auto;
+}
+
 .vectors-collections-db__empty {
   padding: 24px 0;
   font-size: var(--font-size-sm);

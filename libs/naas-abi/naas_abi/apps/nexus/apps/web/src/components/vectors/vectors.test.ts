@@ -6,8 +6,10 @@ import { VectorsApiError, createPlatformVectorsApi, createWorkspaceVectorsApi, t
 import {
   COLLECTION_VIEWS,
   DIMENSION_FILTER_ID,
+  MAX_CARD_PROPERTIES,
   MODEL_FILTER_ID,
   NO_MODEL_CHOICE,
+  cardProperties,
   collectionGroups,
   collectionRecords,
   quickChoice,
@@ -15,6 +17,7 @@ import {
   withQuickFilter,
   withoutQuickFilters,
   workspacePlacement,
+  type CollectionKey,
 } from './collections-database';
 import { VectorsDashboard, type VectorsDashboardProps } from './vectors-dashboard';
 import { NewCollectionDialog } from './new-collection-dialog';
@@ -376,6 +379,14 @@ describe('the collections database', () => {
     expect(names({}, 'chat')).toEqual(['chat_c1']);
   });
 
+  it('shows five properties on a card at most, and counts the others', () => {
+    const all: CollectionKey[] = ['name', 'model', 'dimension', 'placement', 'distance', 'vectors'];
+    expect(cardProperties(all)).toEqual({ shown: all.slice(1), hidden: [] });
+    const more = [...all, 'extra' as CollectionKey, 'other' as CollectionKey];
+    expect(cardProperties(more)).toEqual({ shown: all.slice(1), hidden: ['extra', 'other'] });
+    expect(MAX_CARD_PROPERTIES).toBe(5);
+  });
+
   it('keeps a saved view\'s properties it knows', () => {
     const [saved] = sanitizeViews(
       [{ id: '1', name: 'Mine', type: 'list', visible: ['vectors', 'updated'], filters: [], sort: null, groupBy: 'placement' }],
@@ -416,6 +427,9 @@ describe('VectorsDashboard', () => {
     expect(mounted.host.querySelector('.vector-collection-stats')).toBeNull();
     const cards = [...mounted.host.querySelectorAll('[data-collection]')];
     expect(cards.map((c) => c.getAttribute('data-collection'))).toEqual(['chat_c1', 'docs', 'notes']);
+    // One height for every card: the gallery's rows take the tallest's.
+    expect(mounted.host.querySelector('.vectors-collections-db .database-gallery')).not.toBeNull();
+    expect(mounted.host.querySelector('[data-more-properties]')).toBeNull();
     expect(cards[1].textContent).toContain('Platform');
     expect(cards[2].textContent).toContain('1,500');
     await mounted.click(cards[1]);

@@ -133,6 +133,14 @@ function PropertyText({ record, propertyKey }: { record: CollectionRecord; prope
 
 /** Shown as badges on a card; the others are facts. */
 const BADGE_KEYS: CollectionKey[] = ['model', 'dimension', 'placement', 'distance'];
+/** The properties a card shows at most; the others are counted in a "+N" badge. */
+export const MAX_CARD_PROPERTIES = 5;
+
+/** A card's properties, in the view's order: the first five shown, the others counted. */
+export function cardProperties(visible: CollectionKey[]): { shown: CollectionKey[]; hidden: CollectionKey[] } {
+  const properties = visible.filter((key) => key !== 'name');
+  return { shown: properties.slice(0, MAX_CARD_PROPERTIES), hidden: properties.slice(MAX_CARD_PROPERTIES) };
+}
 
 // -- the bar's two dropdowns: filters of the view --------------------------------------------
 
@@ -227,7 +235,8 @@ function CollectionCard({
   visible: CollectionKey[];
   onOpen: () => void;
 }) {
-  const badges = visible
+  const { shown, hidden } = cardProperties(visible);
+  const badges = shown
     .filter((key) => BADGE_KEYS.includes(key))
     .map((key) => {
       const text = COLLECTIONS_SCHEMA.propertyText(record, key);
@@ -238,7 +247,18 @@ function CollectionCard({
       ) : null;
     })
     .filter(Boolean);
-  const facts = visible
+  if (hidden.length > 0) {
+    badges.push(
+      <Badge
+        key="more"
+        data-more-properties={hidden.length}
+        title={hidden.map((key) => COLLECTIONS_SCHEMA.propertyByKey[key].label).join(', ')}
+      >
+        +{hidden.length}
+      </Badge>,
+    );
+  }
+  const facts = shown
     .filter((key) => !BADGE_KEYS.includes(key))
     .map((key) => ({
       id: key,
