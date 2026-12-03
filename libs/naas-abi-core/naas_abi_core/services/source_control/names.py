@@ -18,6 +18,7 @@ _SEGMENT = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 _USERNAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}")
 # A commit id: an abbreviated or full SHA-1 or SHA-256.
 _COMMIT = re.compile(r"[0-9a-fA-F]{7,64}")
+_FULL_COMMIT = re.compile(r"[0-9a-fA-F]{40}|[0-9a-fA-F]{64}")
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 # Never in a file path: they end the URL path or separate segments elsewhere.
 _PATH_FORBIDDEN = frozenset("?#\\")
@@ -92,6 +93,11 @@ def ref_ok(ref: object) -> bool:
 def commit_ok(sha: object) -> bool:
     """A commit id (7 to 64 hexadecimal digits)."""
     return isinstance(sha, str) and bool(_COMMIT.fullmatch(sha))
+
+
+def full_commit_ok(sha: object) -> bool:
+    """A full commit id: 40 (SHA-1) or 64 (SHA-256) hexadecimal digits."""
+    return isinstance(sha, str) and bool(_FULL_COMMIT.fullmatch(sha))
 
 
 def username_ok(username: object) -> bool:

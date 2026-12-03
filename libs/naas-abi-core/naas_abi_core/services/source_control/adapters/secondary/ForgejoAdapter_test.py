@@ -15,9 +15,11 @@ from naas_abi_core.services.source_control.SourceControlPorts import (
     FileWrite,
     MergeBlockedError,
     MergeConflictError,
+    ProposalHeadChangedError,
     ProposalNotFoundError,
     RepoExistsError,
     RepoNotFoundError,
+    ValidationError,
 )
 from naas_abi_core.services.source_control.tests.source_control__secondary_adapter__generic_test import (
     GenericSourceControlSecondaryAdapterTest,
@@ -449,6 +451,7 @@ def test_create_proposal_posts_head_and_base() -> None:
 
     assert proposal.number == 7
     assert proposal.state == PROPOSAL_OPEN
+    assert proposal.head_sha == "deadbeef"  # head.sha
     assert proposal.source_branch == "feature"
     assert proposal.target_branch == "main"
     assert proposal.author == "alice"
@@ -538,6 +541,74 @@ def test_proposal_not_found_maps_to_typed_error() -> None:
     adapter = _adapter(session)
     with pytest.raises(ProposalNotFoundError):
         adapter.get_proposal(repo_id="alice/proj", number=7)
+
+
+def test_merge_sends_no_head_commit_id_without_head_sha() -> None:
+    session = FakeSession(
+        [("POST", "/repos/alice/proj/pulls/7/merge", FakeResponse(200, {}))]
+    )
+    _adapter(session).merge(repo_id="alice/proj", number=7)
+    call = session.find("POST", "/merge")
+    assert call is not None
+    assert call["json"] == {"Do": "merge"}
+
+
+def test_merge_pinned_to_a_head_sends_head_commit_id() -> None:
+    session = FakeSession(
+        [("POST", "/repos/alice/proj/pulls/7/merge", FakeResponse(200, {"sha": "m"}))]
+    )
+    result = _adapter(session).merge(
+        repo_id="alice/proj", number=7, method="squash", head_sha="deadbeef"
+    )
+    assert result.merged is True
+    call = session.find("POST", "/merge")
+    assert call is not None
+    assert call["json"] == {"Do": "squash", "head_commit_id": "deadbeef"}
+
+
+def test_merge_409_head_out_of_date_maps_to_proposal_head_changed() -> None:
+    # Forgejo's answer when head_commit_id is not the pull request's head.
+    body = (
+        '{"message":"head out of date","url":"https://forge.example.com/api/swagger"}'
+    )
+    session = FakeSession(
+        [
+            (
+                "POST",
+                "/repos/alice/proj/pulls/7/merge",
+                FakeResponse(409, {"message": "head out of date"}, body),
+            )
+        ]
+    )
+    with pytest.raises(ProposalHeadChangedError) as caught:
+        _adapter(session).merge(repo_id="alice/proj", number=7, head_sha="0" * 40)
+    assert caught.value.status == 409
+
+
+def test_repo_tokens_are_not_implemented_and_call_nothing() -> None:
+    session = FakeSession([])
+    adapter = _adapter(session)
+    with pytest.raises(NotImplementedError, match="mint_git_token"):
+        adapter.mint_repo_token(repo_id="alice/proj")
+    with pytest.raises(NotImplementedError):
+        adapter.revoke_repo_token(repo_id="alice/proj", token="fake-token")
+    assert session.calls == []
+
+
+def test_get_diff_with_an_unknown_commit_is_invalid() -> None:
+    session = FakeSession(
+        [("GET", "/repos/alice/proj", FakeResponse(200, {"name": "proj"}))]
+    )
+    # The compare route is not routed: it answers 404, as for a missing commit.
+    session.routes.insert(0, ("GET", "/compare/", FakeResponse(404, {}, "not found")))
+    with pytest.raises(ValidationError):
+        _adapter(session).get_diff(repo_id="alice/proj", base="a" * 40, head="b" * 40)
+
+
+def test_get_diff_on_a_missing_repository_is_not_found() -> None:
+    session = FakeSession([])
+    with pytest.raises(RepoNotFoundError):
+        _adapter(session).get_diff(repo_id="alice/proj", base="a" * 40, head="b" * 40)
 
 
 def test_merge_405_maps_to_merge_blocked() -> None:

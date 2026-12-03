@@ -1,9 +1,50 @@
+"""The contract every ``ISourceControlAdapter`` test class runs.
+
+A test class subclasses ``GenericSourceControlSecondaryAdapterTest`` and gives
+``adapter_class``: the class must have each method of the port.
+
+The landing scenario runs when the class also gives two fixtures:
+
+- ``adapter``: an instance of the adapter;
+- ``scratch_repo``: the id (``owner/name``) of a repository with a default
+  branch and at least one commit, that the scenario may write to.
+
+A class that cannot give them (an adapter tested with a fake HTTP session)
+skips the scenario, and the skip says why. The scenario goes through
+``SourceControlService`` (no IAM wired), so the service's own checks run too.
+It writes on a new branch with a unique name, so two live runs never collide,
+and it deletes that branch at the end, whatever happens.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import time
+import uuid
 from abc import ABC, abstractmethod
+from datetime import UTC, datetime
 
 import pytest
+from naas_abi_core.services.source_control.SourceControlPorts import (
+    PROPOSAL_MERGED,
+    PROPOSAL_OPEN,
+    REVIEW_COMMENT,
+    BranchNameConflictError,
+    BranchNotFoundError,
+    Commit,
+    FileWrite,
+    ProposalHeadChangedError,
+    ProposalNotFoundError,
+    RepoNotFoundError,
+    ValidationError,
+)
+from naas_abi_core.services.source_control.SourceControlService import (
+    SourceControlService,
+)
 
 REQUIRED_METHODS = (
     "ensure_user",
+    "find_user",
     "ensure_repo",
     "create_repo",
     "list_repos",
@@ -34,7 +75,16 @@ REQUIRED_METHODS = (
     "mint_git_token",
     "mint_revocable_git_token",
     "revoke_git_token",
+    "mint_repo_token",
+    "revoke_repo_token",
 )
+
+# The longest the scenario waits for a forge to compute ``mergeable``.
+MERGEABLE_WAIT_SECONDS = 30.0
+MERGEABLE_POLL_SECONDS = 2.0
+
+_NOTE = "# Landing scenario\n\nA file the landing scenario writes.\n"
+_DATA = "one\ntwo\nthree\n"
 
 
 class GenericSourceControlSecondaryAdapterTest(ABC):
@@ -43,11 +93,244 @@ class GenericSourceControlSecondaryAdapterTest(ABC):
     def adapter_class(self):
         raise NotImplementedError()
 
+    @pytest.fixture
+    def adapter(self):
+        """An adapter instance for the landing scenario. Override it."""
+        pytest.skip(
+            f"{type(self).__name__} gives no `adapter` fixture: the landing "
+            "scenario needs a working adapter (a live forge, a local one or an "
+            "in-memory one), not a fake HTTP session"
+        )
+
+    @pytest.fixture
+    def scratch_repo(self):
+        """A repository id with a default branch and one commit. Override it."""
+        pytest.skip(
+            f"{type(self).__name__} gives no `scratch_repo` fixture: the landing "
+            "scenario needs a repository it may write to"
+        )
+
     def test_adapter_has_required_methods(self, adapter_class):
         for method in REQUIRED_METHODS:
             assert callable(getattr(adapter_class, method, None)), (
                 f"adapter is missing required method: {method}"
             )
+
+    # -- landing scenario ----------------------------------------------------
+
+    def test_landing_scenario(self, adapter, scratch_repo):
+        """Steps 1 to 14: a branch, a commit, a proposal, a review and a merge
+        pinned to the head. An adapter without proposals (NotImplementedError
+        at a proposal step) runs the branch and file steps, then the test is
+        skipped with the reason."""
+        service = SourceControlService(adapter)
+        repo_id = scratch_repo
+        run = uuid.uuid4().hex[:12]
+        branch = f"landing/{run}"
+        folder = f"landing-{run}"
+        note_path, data_path = f"{folder}/note.md", f"{folder}/data.txt"
+        default = _default_branch(service, repo_id)
+        base_sha = _branch_head(service, repo_id, default)
+        assert base_sha, f"the default branch {default} has no commit"
+        proposals_skipped: str | None = None
+        try:
+            # 1. A new branch from the default branch; a second create conflicts.
+            created = service.create_branch(
+                repo_id=repo_id, name=branch, from_ref=default
+            )
+            assert created.name == branch
+            assert created.commit_sha == base_sha
+            with pytest.raises(BranchNameConflictError):
+                service.create_branch(repo_id=repo_id, name=branch, from_ref=default)
+
+            # 2. Two new files and the delete of a missing path: one commit.
+            before = {c.sha for c in service.list_commits(repo_id=repo_id, ref=branch)}
+            commit = service.upsert_files(
+                repo_id=repo_id,
+                files=[
+                    FileWrite(path=note_path, content=_NOTE),
+                    FileWrite(path=data_path, content=_DATA),
+                    FileWrite(path=f"{folder}/absent.txt", content="", delete=True),
+                ],
+                message=f"Landing scenario {run}",
+                branch=branch,
+            )
+            after = service.list_commits(repo_id=repo_id, ref=branch)
+            assert [c.sha for c in after if c.sha not in before] == [commit.sha]
+            assert _branch_head(service, repo_id, branch) == commit.sha
+
+            # 3. The files on the branch.
+            assert (
+                service.get_file(repo_id=repo_id, path=note_path, ref=branch).text
+                == _NOTE
+            )
+            assert (
+                service.get_file(repo_id=repo_id, path=data_path, ref=branch).text
+                == _DATA
+            )
+            listed = service.list_contents(repo_id=repo_id, path=folder, ref=branch)
+            assert {note_path, data_path} <= {entry.path for entry in listed}
+
+            # 4. The diff from the default branch's head names the two files.
+            diff = service.get_diff(repo_id=repo_id, base=base_sha, head=commit.sha)
+            assert {f.path for f in diff.files} == {note_path, data_path}
+
+            # 5 to 12, while the adapter has proposals.
+            try:
+                _proposal_steps(
+                    service,
+                    repo_id,
+                    run,
+                    branch,
+                    default,
+                    base_sha,
+                    commit,
+                    note_path,
+                    data_path,
+                )
+            except NotImplementedError as exc:
+                proposals_skipped = str(exc) or type(exc).__name__
+
+            # 13. Delete the branch; a second delete does not find it.
+            service.delete_branch(repo_id=repo_id, name=branch)
+            with pytest.raises(BranchNotFoundError):
+                service.delete_branch(repo_id=repo_id, name=branch)
+
+            # 14. Typed errors.
+            owner = repo_id.split("/", 1)[0]
+            with pytest.raises(RepoNotFoundError):
+                service.list_branches(repo_id=f"{owner}/landing-missing-{run}")
+            with pytest.raises(ValidationError):
+                service.get_diff(repo_id=repo_id, base=base_sha, head="0" * 40)
+            if proposals_skipped is None:
+                with pytest.raises(ProposalNotFoundError):
+                    service.get_proposal(repo_id=repo_id, number=999_999)
+        finally:
+            with contextlib.suppress(Exception):
+                if branch in {b.name for b in service.list_branches(repo_id=repo_id)}:
+                    service.delete_branch(repo_id=repo_id, name=branch)
+        if proposals_skipped is not None:
+            pytest.skip(
+                "branch and file steps (1 to 4, 13, 14) passed; proposal steps "
+                f"(5 to 12) skipped: {proposals_skipped}"
+            )
+
+    def test_landing_repo_token(self, adapter, scratch_repo):
+        """Step 15: mint a repository token, then revoke it (twice: a revoked
+        token is no error). Skipped when the adapter has no repository tokens."""
+        service = SourceControlService(adapter)
+        try:
+            token = service.mint_repo_token(
+                repo_id=scratch_repo, permission="write", ttl_seconds=3600
+            )
+        except NotImplementedError as exc:
+            pytest.skip(f"no repository tokens: {exc}")
+        assert token.token
+        assert token.username
+        assert token.permission in ("read", "write")
+        assert token.token not in repr(token)
+        if token.expires_at is not None:
+            end = datetime.fromisoformat(token.expires_at)
+            assert end > datetime.now(UTC)
+        service.revoke_repo_token(repo_id=scratch_repo, token=token.token)
+        service.revoke_repo_token(repo_id=scratch_repo, token=token.token)
+
+
+def _proposal_steps(
+    service: SourceControlService,
+    repo_id: str,
+    run: str,
+    branch: str,
+    default: str,
+    base_sha: str,
+    commit: Commit,
+    note_path: str,
+    data_path: str,
+) -> None:
+    # 5. A proposal from the branch into the default branch, open, its head set.
+    proposal = service.create_proposal(
+        repo_id=repo_id,
+        title=f"Landing scenario {run}",
+        body="Opened by the source_control landing scenario.",
+        source_branch=branch,
+        target_branch=default,
+    )
+    number = proposal.number
+    assert proposal.state == PROPOSAL_OPEN
+    fetched = service.get_proposal(repo_id=repo_id, number=number)
+    assert fetched.state == PROPOSAL_OPEN
+    assert fetched.head_sha == commit.sha
+    open_ones = {
+        p.number: p for p in service.list_proposals(repo_id=repo_id, state="open")
+    }
+    assert number in open_ones
+    assert open_ones[number].head_sha == commit.sha
+
+    # 6. Its diff and its commits (newest last).
+    proposal_diff = service.get_proposal_diff(repo_id=repo_id, number=number)
+    assert {f.path for f in proposal_diff.files} == {note_path, data_path}
+    commits = service.list_proposal_commits(repo_id=repo_id, number=number)
+    assert commits and commits[-1].sha == commit.sha
+
+    # 7. A comment, and a comment on a line of a new file.
+    general = f"Landing scenario {run}: a comment."
+    on_line = f"Landing scenario {run}: a comment on a line."
+    service.add_comment(repo_id=repo_id, number=number, body=general)
+    service.add_comment(
+        repo_id=repo_id, number=number, body=on_line, path=note_path, line=1
+    )
+    comments = {
+        c.body: c for c in service.list_comments(repo_id=repo_id, number=number)
+    }
+    assert general in comments and on_line in comments
+    assert (comments[on_line].path, comments[on_line].line) == (note_path, 1)
+
+    # 8. A review that comments (a bot cannot approve its own proposal).
+    review = service.submit_review(
+        repo_id=repo_id,
+        number=number,
+        event="comment",
+        body=f"Landing scenario {run}: a review.",
+    )
+    assert review.state == REVIEW_COMMENT
+    reviews = service.list_reviews(repo_id=repo_id, number=number)
+    assert review.id in {r.id for r in reviews}
+
+    # 9. Checks: a list, empty when the repository runs none.
+    assert isinstance(service.list_checks(repo_id=repo_id, number=number), list)
+
+    # 10. Wait while the forge computes ``mergeable``.
+    deadline = time.monotonic() + MERGEABLE_WAIT_SECONDS
+    current = service.get_proposal(repo_id=repo_id, number=number)
+    while not current.mergeable and time.monotonic() < deadline:
+        time.sleep(MERGEABLE_POLL_SECONDS)
+        current = service.get_proposal(repo_id=repo_id, number=number)
+    assert current.mergeable, f"not mergeable after {MERGEABLE_WAIT_SECONDS:.0f}s"
+
+    # 11. A merge pinned to another commit merges nothing.
+    with pytest.raises(ProposalHeadChangedError):
+        service.merge(repo_id=repo_id, number=number, head_sha=base_sha)
+    assert service.get_proposal(repo_id=repo_id, number=number).state == PROPOSAL_OPEN
+
+    # 12. A merge pinned to the head merges.
+    result = service.merge(repo_id=repo_id, number=number, head_sha=commit.sha)
+    assert result.merged is True
+    assert service.get_proposal(repo_id=repo_id, number=number).state == PROPOSAL_MERGED
+
+
+def _default_branch(service: SourceControlService, repo_id: str) -> str:
+    for repo in service.list_repos():
+        if f"{repo.owner}/{repo.name}".lower() == repo_id.lower():
+            assert repo.default_branch, f"{repo_id} has no default branch"
+            return repo.default_branch
+    raise AssertionError(f"list_repos does not list the scratch repository {repo_id}")
+
+
+def _branch_head(service: SourceControlService, repo_id: str, name: str) -> str | None:
+    for branch in service.list_branches(repo_id=repo_id):
+        if branch.name == name:
+            return branch.commit_sha
+    return None
 
 
 class GitTokenContract(ABC):

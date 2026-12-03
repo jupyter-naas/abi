@@ -14,6 +14,7 @@ from naas_abi_sdk.services.models import (
     MergeResult,
     Proposal,
     Repo,
+    RepoToken,
     Review,
     WorkflowRun,
 )
@@ -22,16 +23,28 @@ from naas_abi_sdk.services.models import (
 class SourceControlService(ServiceProxy):
     domain = "source_control"
 
-    async def ensure_user(self, *, external_id: str, email: str, username: str) -> str:
+    async def ensure_user(
+        self, *, email: str, username: str, external_id: str | None = None
+    ) -> str:
         return await self._request(
-            "ensure_user", external_id=external_id, email=email, username=username
+            "ensure_user", email=email, username=username, external_id=external_id
         )
+
+    async def mint_git_token(self, *, user_id: str | None = None) -> str:
+        return await self._request("mint_git_token", user_id=user_id)
 
     async def ensure_repo(
         self, *, owner: str, name: str, private: bool = True, auto_init: bool = True
     ) -> Repo:
         return await self._request(
             "ensure_repo", owner=owner, name=name, private=private, auto_init=auto_init
+        )
+
+    async def create_repo(
+        self, *, owner: str, name: str, private: bool = True, auto_init: bool = True
+    ) -> Repo:
+        return await self._request(
+            "create_repo", owner=owner, name=name, private=private, auto_init=auto_init
         )
 
     async def list_repos(self) -> list[Repo]:
@@ -217,11 +230,26 @@ class SourceControlService(ServiceProxy):
         )
 
     async def merge(
-        self, *, repo_id: str, number: int, method: str = "merge"
+        self,
+        *,
+        repo_id: str,
+        number: int,
+        method: str = "merge",
+        head_sha: str | None = None,
     ) -> MergeResult:
         return await self._request(
-            "merge", repo_id=repo_id, number=number, method=method
+            "merge", repo_id=repo_id, number=number, method=method, head_sha=head_sha
         )
 
-    async def mint_git_token(self, *, user_id: str) -> str:
-        return await self._request("mint_git_token", user_id=user_id)
+    async def mint_repo_token(
+        self, *, repo_id: str, permission: str = "write", ttl_seconds: int = 3600
+    ) -> RepoToken:
+        return await self._request(
+            "mint_repo_token",
+            repo_id=repo_id,
+            permission=permission,
+            ttl_seconds=ttl_seconds,
+        )
+
+    async def revoke_repo_token(self, *, repo_id: str, token: str) -> None:
+        return await self._request("revoke_repo_token", repo_id=repo_id, token=token)

@@ -148,6 +148,40 @@ def test_source_control_selects_text_and_binary_oneof():
     assert request.files[1].binary_content == b"\x00\xff"
 
 
+def test_source_control_repo_token_and_merge_pinned_to_a_head():
+    client = AsyncMock()
+    client.mint_repo_token.return_value = source.MintRepoTokenResponse(
+        repo_token=source.RepoToken(
+            token="fake-repo-token",
+            username="x-access-token",
+            expires_at="2026-12-01T13:00:00Z",
+            permission="read",
+        )
+    )
+    client.merge.return_value = source.MergeResponse(
+        merge_result=source.MergeResult(merged=True, sha="m")
+    )
+    service = SourceControlService(client)
+
+    token = asyncio.run(
+        service.mint_repo_token(repo_id="acme/a", permission="read", ttl_seconds=600)
+    )
+    request = client.mint_repo_token.call_args.args[0]
+    assert (request.repo_id, request.permission, request.ttl_seconds) == (
+        "acme/a",
+        "read",
+        600,
+    )
+    assert token.token == "fake-repo-token"
+    assert token.expires_at == "2026-12-01T13:00:00Z"
+    assert "fake-repo-token" not in repr(token)
+
+    asyncio.run(service.merge(repo_id="acme/a", number=1, head_sha="a" * 40))
+    assert client.merge.call_args.args[0].head_sha == "a" * 40
+    asyncio.run(service.merge(repo_id="acme/a", number=1))
+    assert not client.merge.call_args.args[0].HasField("head_sha")
+
+
 def test_document_paging_materializes_predicates_and_preserves_cas():
     client = AsyncMock()
     now = datetime.now(timezone.utc).isoformat()

@@ -27,7 +27,17 @@ sc:ProposalMerged a owl:Class ;
 sc:ProposalMergeBlocked a owl:Class ;
     rdfs:subClassOf abi:LogProcess ;
     rdfs:label "Proposal Merge Blocked"@en ;
-    rdfs:comment "A merge attempt was blocked by branch protection."@en .
+    rdfs:comment "A merge attempt was blocked by branch protection, or because the proposal's head is not the commit the merge was pinned to."@en .
+
+sc:RepoTokenMinted a owl:Class ;
+    rdfs:subClassOf abi:LogProcess ;
+    rdfs:label "Repository Token Minted"@en ;
+    rdfs:comment "A short git token for one repository was minted. The event never holds the token."@en .
+
+sc:RepoTokenRevoked a owl:Class ;
+    rdfs:subClassOf abi:LogProcess ;
+    rdfs:label "Repository Token Revoked"@en ;
+    rdfs:comment "A revoke of a short git token for one repository was asked for and accepted. The forge may have had nothing to revoke (a token revoked or expired already, or one it does not know for that repository). The event never holds the token."@en .
 
 #################################################################
 #    Data properties
@@ -51,3 +61,7 @@ sc:sha a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "sha"@en ;
     skos:definition "Commit sha resulting from a merged proposal, when known."@en .
 sc:reason a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "reason"@en ;
     skos:definition "Why a merge attempt was blocked, for example by branch protection."@en .
+sc:permission a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "permission"@en ;
+    skos:definition "Permission a minted repository token grants: read or write."@en .
+sc:expiresAt a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "expires at"@en ;
+    skos:definition "End of a minted repository token, as an ISO 8601 date and time in UTC, when the forge gives it."@en .
