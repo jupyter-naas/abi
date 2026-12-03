@@ -27,6 +27,7 @@ import { PresenceIndicator } from '@/components/presence-indicator';
 import { getWorkspacePath } from './sidebar/utils';
 import { pathNeedsAgentCatalog } from '@/lib/feature-access';
 import { rememberWorkspacePath } from '@/lib/workspace-return-path';
+import { rememberFeatureRoute } from '@/lib/feature-return-path';
 import { isWorkspaceSettingsPath } from '@/lib/settings-scope-path';
 import { loadOrgBranding, resolveWorkspaceOrgId } from '@/lib/org-branding';
 import { OfficeCreateOverlay } from '@/components/office/office-create-overlay';
@@ -255,10 +256,14 @@ export function WorkspaceLayout({ children }: WorkspaceLayoutProps) {
   const { isChatRoute, isThread } = chatRoute;
   const { isFilesRoute, isBrowse: isFilesBrowse } = parseFilesRoute(pathname);
   const searchParams = useSearchParams();
-  // Settings pages (Organization, Platform) send the user back to this page.
+  // Settings pages (Organization, Platform) send the user back to this page, and the
+  // rail reopens each feature on its last page (`feature-return-path`).
   const searchKey = searchParams?.toString() ?? '';
   useEffect(() => {
-    if (pathname) rememberWorkspacePath(searchKey ? `${pathname}?${searchKey}` : pathname);
+    if (!pathname) return;
+    const route = searchKey ? `${pathname}?${searchKey}` : pathname;
+    rememberWorkspacePath(route);
+    rememberFeatureRoute(route);
   }, [pathname, searchKey]);
   const mapsRoute = parseMapsRoute(pathname, searchParams);
   const { isMapsRoute, isMapView: isMapsDataset } = mapsRoute;
