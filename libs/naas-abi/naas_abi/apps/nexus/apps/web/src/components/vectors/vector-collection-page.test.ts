@@ -24,10 +24,9 @@ const MODELS: EmbeddingModelOption[] = [
   { id: 'acme-any', name: 'Acme any', provider: 'acme', dimension: null, default: false },
 ];
 
-const doc = (id: string, payload: Record<string, unknown> | null, metadata: Record<string, unknown> = {}): VectorDocument => ({
+const doc = (id: string, fields: Record<string, unknown>, metadata: Record<string, unknown> = {}): VectorDocument => ({
   id,
-  payload,
-  metadata,
+  metadata: { ...fields, ...metadata },
   vector: null,
 });
 
@@ -57,11 +56,13 @@ function fakeApi(over: Partial<VectorsApi> = {}, collection: VectorCollection = 
             text: 'A long CV text',
             embedding_model: 'acme-embed',
             embedding_dimension: 3,
+            // A legacy point's nested payload, read back into its metadata by the API.
+            title: 'Legacy title',
+            page: 4,
           },
-          payload: { title: 'Legacy title', page: 4 },
           vector: null,
         },
-        { id: 'p-2', score: 0.5, metadata: {}, payload: null, vector: null },
+        { id: 'p-2', score: 0.5, metadata: {}, vector: null },
       ],
     })),
     create: vi.fn(),
@@ -121,7 +122,7 @@ describe('VectorCollectionPage', () => {
       expect.stringContaining('Vectors3'),
       expect.stringContaining('Dimension3'),
       expect.stringContaining('Distancecosine'),
-      // title, page, source: the metadata keys of the first page (a legacy payload's merged in).
+      // title, page, source: the metadata keys of the first page.
       expect.stringContaining('Metadata fields3'),
     ]);
     expect(tabs(m)).toEqual(['Info', 'Search', 'Table3']);
@@ -279,13 +280,13 @@ describe('the Search tab', () => {
     expect(hit.querySelector('[data-score]')?.textContent).toBe('0.912');
     expect(hit.querySelector('[data-hit-title]')?.textContent).toBe('Ada Example');
     const metadata = JSON.parse(hit.querySelector('[data-hit-metadata]')?.textContent ?? '{}');
-    // The legacy payload's keys merged in; no embedding_* nor text.
+    // No embedding_* nor text.
     expect(metadata).toEqual({
-      title: 'Legacy title',
-      page: 4,
       full_name: 'Ada Example',
       headline: 'Data lead',
       skills: ['python', 'sql'],
+      title: 'Legacy title',
+      page: 4,
     });
     expect(hit.querySelector('[data-hit-metadata]')?.textContent).toContain('\n  "full_name"');
     // A hit without a name is titled by its id, and has no text to show.
@@ -336,7 +337,7 @@ describe('the same page in both scopes', () => {
       const path = url.split('?')[0];
       const answer = (body: unknown) => new Response(JSON.stringify(body), { status: 200 });
       if (init?.method === 'POST' && path.endsWith('/search'))
-        return answer({ mode: 'text', hits: [{ id: 'v2', score: 0.5, metadata: {}, payload: { title: 'Beta' }, vector: null }] });
+        return answer({ mode: 'text', hits: [{ id: 'v2', score: 0.5, metadata: { title: 'Beta' }, vector: null }] });
       if (path.endsWith('/vectors')) return answer(FIRST);
       if (path.endsWith('embedding-models')) return answer({ models: MODELS });
       return answer(described);

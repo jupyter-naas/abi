@@ -212,34 +212,32 @@ describe('the vectors model', () => {
     expect(platformPlacementLabel(collection('a'))).toBe('Platform');
   });
 
-  it('reads a point\'s metadata, a legacy nested payload\'s keys merged in, the metadata winning', () => {
-    const point = { metadata: { title: 'Root', embedding_model: 'm' }, payload: { title: 'Nested', page: 1 } };
+  it('reads a point\'s metadata, {} when it has none, and the metadata keys of points', () => {
+    const point = { metadata: { title: 'Root', page: 1, embedding_model: 'm' } };
     expect(pointMetadata(point)).toEqual({ title: 'Root', page: 1, embedding_model: 'm' });
-    expect(pointMetadata({ metadata: null, payload: null })).toEqual({});
+    expect(pointMetadata({ metadata: null })).toEqual({});
     expect(
       metadataKeys([
-        { payload: { title: 'a', page: 1 }, metadata: { embedding_model: 'm' } },
-        { payload: null, metadata: { source: 'x', embedding_model: 'm' } },
-        { payload: { title: 'b', source: 'y' }, metadata: {} },
+        { metadata: { title: 'a', page: 1, embedding_model: 'm' } },
+        { metadata: { source: 'x', embedding_model: 'm' } },
+        { metadata: { title: 'b', source: 'y' } },
+        { metadata: null },
       ]),
     ).toEqual(['embedding_model', 'page', 'source', 'title']);
   });
 
   it('titles a hit by full_name, name, title or label, else its id; shows its metadata without embedding_* and text', () => {
-    const hit = (metadata: Record<string, unknown>, payload: Record<string, unknown> | null = null) => ({
-      id: 'p-1',
-      metadata,
-      payload,
-    });
+    const hit = (metadata: Record<string, unknown> | null) => ({ id: 'p-1', metadata });
     expect(hitTitle(hit({ full_name: 'Ada Example', name: 'ada', title: 'Lead' }))).toBe('Ada Example');
     expect(hitTitle(hit({ name: 'Acme' }))).toBe('Acme');
-    expect(hitTitle(hit({}, { title: 'From the payload' }))).toBe('From the payload');
+    expect(hitTitle(hit({ title: 'From the title' }))).toBe('From the title');
+    expect(hitTitle(hit(null))).toBe('p-1');
     expect(hitTitle(hit({ label: '  ' }))).toBe('p-1');
     expect(hitText(hit({ text: 'A long CV' }))).toBe('A long CV');
-    expect(hitText(hit({}, { text: 'A chunk' }))).toBe('A chunk');
+
     expect(hitText(hit({}))).toBe('');
     expect(
-      shownMetadata(hit({ full_name: 'Ada', text: 'long', embedding_model: 'm', embedding_dimension: 3, skills: ['x'] }, { page: 2 })),
+      shownMetadata(hit({ page: 2, full_name: 'Ada', text: 'long', embedding_model: 'm', embedding_dimension: 3, skills: ['x'] })),
     ).toEqual({ page: 2, full_name: 'Ada', skills: ['x'] });
     expect(formatScore(0.91234)).toBe('0.912');
   });

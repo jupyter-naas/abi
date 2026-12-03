@@ -8,7 +8,7 @@
  *
  * The results are a settings table (the Table tab's): the rank, the score, a readable title
  * (`full_name`, `name`, `title`, `label`, else the id) and the point's metadata as indented
- * JSON (a legacy nested payload's keys merged in), without the `embedding_*` keys and the long
+ * JSON, without the `embedding_*` keys and the long
  * `text`, which "Show text" opens under the row.
  */
 import { Fragment, useEffect, useId, useMemo, useRef, useState } from 'react';

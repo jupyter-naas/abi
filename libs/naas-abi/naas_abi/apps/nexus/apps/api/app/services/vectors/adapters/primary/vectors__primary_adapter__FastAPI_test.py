@@ -45,6 +45,7 @@ from naas_abi_core.services.vector_store.adapters.QdrantInMemoryAdapter import (
     QdrantInMemoryAdapter,
 )
 from naas_abi_core.services.vector_store.VectorStoreService import VectorStoreService
+from qdrant_client.models import PointStruct
 
 WS = "ws-1"
 OTHER = "ws-2"
@@ -70,6 +71,26 @@ def _embed(text: str, model: EmbeddingModel) -> np.ndarray:
 def _index_metadata(index: int) -> dict:
     """As a conversation's file index writes them (``chat_file_ingestion``)."""
     return {"embedding_model": "hash-v1", "embedding_dimension": 3, "chunk_index": index}
+
+
+def _store_legacy(store: VectorStoreService, collection: str, ids, vectors, metadata, payloads):
+    """Writes points as the core did before #1749: the chunk's text in a nested ``payload``
+    key of the Qdrant point, beside the metadata."""
+    adapter = store.adapter
+    points = [
+        PointStruct(
+            id=adapter._point_id(vector_id),
+            vector=vector.tolist(),
+            payload={
+                **meta,
+                "payload": payload,
+                "_abi_id": vector_id,
+                "_abi_vector": vector.tolist(),
+            },
+        )
+        for vector_id, vector, meta, payload in zip(ids, vectors, metadata, payloads, strict=True)
+    ]
+    adapter._require_initialized().upsert(collection_name=collection, points=points)
 
 
 @pytest.fixture
@@ -109,18 +130,27 @@ def world(monkeypatch):
         with as_service_account("engine"):
             for name in ("chat_one", "chat_two", *SHARED):
                 store.ensure_collection(name, 3)
+            vectors = [
+                np.array([1.0, 0.0, 0.0]),
+                np.array([0.9, 0.1, 0.0]),
+                np.array([0.0, 1.0, 0.0]),
+                np.array([0.0, 0.9, 0.1]),
+                np.array([0.0, 0.0, 1.0]),
+            ]
+            # c0-c2 as the file index writes them now; c3-c4 as it wrote them before.
             store.add_documents(
                 "chat_one",
-                [f"c{i}" for i in range(5)],
-                [
-                    np.array([1.0, 0.0, 0.0]),
-                    np.array([0.9, 0.1, 0.0]),
-                    np.array([0.0, 1.0, 0.0]),
-                    np.array([0.0, 0.9, 0.1]),
-                    np.array([0.0, 0.0, 1.0]),
-                ],
-                metadata=[_index_metadata(i) for i in range(5)],
-                payloads=[{"text": f"chunk {i}"} for i in range(5)],
+                [f"c{i}" for i in range(3)],
+                vectors[:3],
+                metadata=[{**_index_metadata(i), "text": f"chunk {i}"} for i in range(3)],
+            )
+            _store_legacy(
+                store,
+                "chat_one",
+                ["c3", "c4"],
+                vectors[3:],
+                [_index_metadata(i) for i in (3, 4)],
+                [{"text": f"chunk {i}"} for i in (3, 4)],
             )
             store.add_documents("chat_two", ["t0"], [np.array([1.0, 0.0, 0.0])])
             store.add_documents(
@@ -231,7 +261,7 @@ def test_describe_says_the_embedding_model_its_vectors_record(world) -> None:
     assert http.get("/vectors/bad name!", params={"workspace_id": WS}).status_code == 400
 
 
-def test_vectors_are_paged_with_payload_and_metadata_vectors_on_request(world) -> None:
+def test_vectors_are_paged_with_their_metadata_vectors_on_request(world) -> None:
     http = _http(world, "viewer")
     seen: list[str] = []
     cursor = None
@@ -242,8 +272,10 @@ def test_vectors_are_paged_with_payload_and_metadata_vectors_on_request(world) -
         assert page["limit"] == 2 and len(page["vectors"]) <= 2
         for item in page["vectors"]:
             assert item["vector"] is None
-            assert item["payload"]["text"].startswith("chunk ")
+            # A legacy point's nested payload is read back in its metadata.
+            assert item["metadata"]["text"] == f"chunk {item['id'][1:]}"
             assert item["metadata"]["embedding_model"] == "hash-v1"
+            assert "payload" not in item and "payload" not in item["metadata"]
             seen.append(item["id"])
         pages += 1
         cursor = page["next_cursor"]
@@ -270,7 +302,8 @@ def test_search_by_vector(world) -> None:
     body = answer.json()
     assert body["mode"] == "vector"
     assert [hit["id"] for hit in body["hits"]] == ["c0", "c1"]
-    assert body["hits"][0]["payload"] == {"text": "chunk 0"}
+    assert body["hits"][0]["metadata"] == {**_index_metadata(0), "text": "chunk 0"}
+    assert "payload" not in body["hits"][0]
     assert body["hits"][0]["vector"] is None
     wrong = _search(http, "chat_one", {"vector": [1, 0]})
     assert wrong.status_code == 400 and "3" in wrong.json()["detail"]
@@ -679,8 +712,9 @@ def test_the_registry_s_embedding_models_default_first(world) -> None:
     assert _platform(world, "admin").get("/vectors/admin/embedding-models").status_code == 403
 
 
-def test_keyword_fields_reach_the_payload_too(world) -> None:
+def test_keyword_search_reaches_the_text_of_legacy_points_too(world) -> None:
     viewer = _http(world, "viewer")
-    body = _search(viewer, "chat_one", {"keyword": "chunk", "fields": ["payload.text"]}).json()
-    assert len(body["hits"]) == 5
-    assert body["hits"][0]["payload"]["text"].startswith("chunk")
+    body = _search(viewer, "chat_one", {"keyword": "chunk", "fields": ["text"]}).json()
+    assert sorted(hit["id"] for hit in body["hits"]) == [f"c{i}" for i in range(5)]
+    by_id = {hit["id"]: hit for hit in body["hits"]}
+    assert by_id["c4"]["metadata"] == {**_index_metadata(4), "text": "chunk 4"}

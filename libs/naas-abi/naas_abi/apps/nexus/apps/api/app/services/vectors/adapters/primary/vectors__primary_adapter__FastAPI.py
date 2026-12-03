@@ -126,7 +126,6 @@ def _to_hit(value: VectorHitData) -> VectorHit:
         id=value.id,
         score=value.score,
         metadata=value.metadata,
-        payload=value.payload,
         vector=value.vector,
     )
 
@@ -334,7 +333,7 @@ async def list_vectors(
     include_vectors: bool = Query(default=False),
     vectors: VectorsService = Depends(get_vectors_service),
 ):
-    """One page of the collection's vectors with their payload and metadata; the vectors
+    """One page of the collection's vectors with their metadata; the vectors
     themselves only with ``include_vectors``."""
     await access.require_shown(collection, workspace_id=workspace_id)
     page = await _run(
@@ -342,8 +341,7 @@ async def list_vectors(
     )
     return VectorPageResponse(
         vectors=[
-            VectorDocument(id=d.id, metadata=d.metadata, payload=d.payload, vector=d.vector)
-            for d in page.documents
+            VectorDocument(id=d.id, metadata=d.metadata, vector=d.vector) for d in page.documents
         ],
         next_cursor=page.next_cursor,
         limit=limit,
@@ -547,8 +545,7 @@ async def platform_list_vectors(
     )
     return VectorPageResponse(
         vectors=[
-            VectorDocument(id=d.id, metadata=d.metadata, payload=d.payload, vector=d.vector)
-            for d in page.documents
+            VectorDocument(id=d.id, metadata=d.metadata, vector=d.vector) for d in page.documents
         ],
         next_cursor=page.next_cursor,
         limit=limit,

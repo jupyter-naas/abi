@@ -39,7 +39,7 @@ TYPES = (
 ACTIONS = (
     action("ListVectorCollections", "list", "vector_collection", feature="vectors"),
     action("GetVectorCollection", "read", "vector_collection", feature="vectors"),
-    # The documents of a collection, page by page: payload and metadata.
+    # The documents of a collection, page by page, with their metadata.
     action("ListCollectionVectors", "read", "vector_collection", feature="vectors"),
     # Nearest neighbours by vector, by a stored vector's id, or by text.
     action("SearchVectorCollection", "read", "vector_collection", feature="vectors"),

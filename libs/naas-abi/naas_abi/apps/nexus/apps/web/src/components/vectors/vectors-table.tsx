@@ -3,7 +3,7 @@
 /**
  * The Table tab: a collection's stored vectors as a settings table (Settings › Users' table:
  * its headers sort and filter, 20 a page, Export of the rows shown). One column per metadata
- * key (a legacy nested payload's merged in, the metadata winning a clash). The API pages with
+ * key (the API reads an older point's nested payload into its metadata). The API pages with
  * a cursor: "Load more" reads the next page (`next_cursor`) after the rows loaded. Owners and admins select
  * rows and delete them. Searching is the Search tab's: the table has no search box.
  */

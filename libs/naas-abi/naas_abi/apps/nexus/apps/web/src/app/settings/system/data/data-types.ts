@@ -56,7 +56,6 @@ export type ResourceView =
       components: number[];
       norm?: number | null;
       metadata?: unknown;
-      payload?: unknown;
     }
   | {
       type: 'email';

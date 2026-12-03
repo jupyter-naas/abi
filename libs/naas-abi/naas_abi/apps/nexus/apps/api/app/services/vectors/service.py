@@ -243,7 +243,7 @@ class VectorsService:
         cursor: str | None = None,
         include_vectors: bool = False,
     ) -> VectorPageData:
-        """One page of the collection's vectors, payload and metadata; pass
+        """One page of the collection's vectors and their metadata; pass
         ``next_cursor`` back for the next one (None: the last)."""
         found = self._require_store().list_documents(
             check_collection_name(name),
@@ -444,7 +444,7 @@ def _floats(vector: Any) -> list[float] | None:
 
 
 def _jsonable(value: dict[str, Any] | None) -> dict[str, Any] | None:
-    """A metadata or payload as plain JSON (numpy values, datetimes as strings)."""
+    """A metadata as plain JSON (numpy values, datetimes as strings)."""
     if value is None:
         return None
     return json.loads(json.dumps(value, default=str))
@@ -454,7 +454,6 @@ def _document(document: VectorDocument, include_vectors: bool) -> VectorDocument
     return VectorDocumentData(
         id=str(document.id),
         metadata=_jsonable(document.metadata) or {},
-        payload=_jsonable(document.payload),
         vector=_floats(document.vector) if include_vectors else None,
     )
 
@@ -464,7 +463,6 @@ def _hit(hit: SearchResult, include_vectors: bool) -> VectorHitData:
         id=str(hit.id),
         score=float(hit.score),
         metadata=_jsonable(hit.metadata),
-        payload=_jsonable(hit.payload),
         vector=_floats(hit.vector) if include_vectors else None,
     )
 
