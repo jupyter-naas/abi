@@ -20,6 +20,13 @@ live ones, with no gap and no duplicate) on a thread of its own and sends
 ``end`` set. When the engine drains (``stop_accepting``), each follow ends
 without ``end``: the client opens it again, from the last ``seq`` it got, on
 the next serving engine.
+
+**Machines.** The machine operations (``create_enrol_code``,
+``enrol_machine``, ``list_machines``, ``list_all_machines``, ``get_machine``,
+``remove_machine``) call the service's ``machines``. The primary also takes
+every node's heartbeat (``abi.node.*.heartbeat``, ``node/v1``): the broker
+lets only a node's own account publish on its subtree, so the token of the
+subject names the machine.
 """
 
 from __future__ import annotations
@@ -34,6 +41,8 @@ from typing import Any
 import nats
 from google.protobuf.message import DecodeError, Message
 from naas_abi_proto.agent_session.v1 import agent_session_pb2 as pb
+from naas_abi_proto.node import contract as node_contract
+from naas_abi_proto.node.v1 import node_pb2
 from nats.micro.request import Request
 
 from naas_abi_core import logger
@@ -56,6 +65,7 @@ from naas_abi_core.services.agent_session.adapters.agent_session_codec import (
     FRAME_BYTES,
     FRAME_EVENTS,
     event_to_pb,
+    machine_to_pb,
     pb_to_answer,
     pb_to_content,
     session_to_pb,
@@ -76,6 +86,7 @@ from naas_abi_core.services.agent_session.AgentSessionPorts import (
     InvalidContentError,
     SessionState,
 )
+from naas_abi_core.services.agent_session.MachinePorts import NodeFacts
 from naas_abi_core.services.iam.guard import authorization_error_code
 from naas_abi_core.services.iam.names import parse_container
 
@@ -173,7 +184,38 @@ class AgentSessionPrimaryAdapterNATS(ServiceWithTransfers):
             "list_all": (pb.ListAllRequest, pb.ListAllResponse, self._list_all),
             "get": (pb.GetRequest, pb.GetResponse, self._get),
             "events": (pb.EventsRequest, pb.EventsResponse, self._events),
+            "create_enrol_code": (
+                pb.CreateEnrolCodeRequest,
+                pb.CreateEnrolCodeResponse,
+                self._create_enrol_code,
+            ),
+            "enrol_machine": (
+                pb.EnrolMachineRequest,
+                pb.EnrolMachineResponse,
+                self._enrol_machine,
+            ),
+            "list_machines": (
+                pb.ListMachinesRequest,
+                pb.ListMachinesResponse,
+                self._list_machines,
+            ),
+            "list_all_machines": (
+                pb.ListAllMachinesRequest,
+                pb.ListAllMachinesResponse,
+                self._list_all_machines,
+            ),
+            "get_machine": (
+                pb.GetMachineRequest,
+                pb.GetMachineResponse,
+                self._get_machine,
+            ),
+            "remove_machine": (
+                pb.RemoveMachineRequest,
+                pb.RemoveMachineResponse,
+                self._remove_machine,
+            ),
         }
+        self._heartbeats: Any = None
         assert set(self._calls) == set(OPERATIONS)
 
     async def start(self, nc: nats.NATS) -> None:
@@ -194,6 +236,11 @@ class AgentSessionPrimaryAdapterNATS(ServiceWithTransfers):
             )
         self._service = service
         await self._transfer.start(nc)
+        machines = getattr(self._sessions, "machines", None)
+        if callable(getattr(machines, "heartbeat", None)):
+            self._heartbeats = await nc.subscribe(
+                node_contract.HEARTBEATS, cb=self._on_heartbeat
+            )
 
     async def stop_accepting(self) -> None:
         """New calls and follows go to the next engine; the open follows end
@@ -203,7 +250,42 @@ class AgentSessionPrimaryAdapterNATS(ServiceWithTransfers):
 
     async def stop(self) -> None:
         self._draining.set()
+        subscription, self._heartbeats = self._heartbeats, None
+        if subscription is not None:
+            try:
+                await subscription.unsubscribe()
+            except Exception as exc:  # noqa: BLE001 - the connection may be gone
+                logger.debug(f"AgentSessionPrimaryAdapterNATS: heartbeats: {exc!r}")
         await super().stop()
+
+    # -- node heartbeats ---------------------------------------------------------------
+
+    async def _on_heartbeat(self, msg: Any) -> None:
+        token = node_contract.token_of(msg.subject)
+        if token is None:
+            return
+        heartbeat = node_pb2.Heartbeat()
+        try:
+            heartbeat.ParseFromString(msg.data)
+        except DecodeError:
+            logger.debug(
+                f"AgentSessionPrimaryAdapterNATS: unreadable heartbeat {token}"
+            )
+            return
+        facts = NodeFacts(
+            os=heartbeat.facts.os,
+            arch=heartbeat.facts.arch,
+            node_version=heartbeat.facts.node_version,
+            direct_allowed=heartbeat.facts.direct_allowed,
+            gateway_ready=heartbeat.facts.gateway_ready,
+            open_sessions=tuple(heartbeat.facts.open_sessions),
+        )
+        try:
+            await asyncio.to_thread(self._sessions.machines.heartbeat, token, facts)  # type: ignore[attr-defined]
+        except Exception:  # noqa: BLE001 - a heartbeat never stops the service
+            logger.opt(exception=True).warning(
+                "AgentSessionPrimaryAdapterNATS: a heartbeat could not be recorded"
+            )
 
     # -- request and reply -------------------------------------------------------------
 
@@ -420,3 +502,57 @@ class AgentSessionPrimaryAdapterNATS(ServiceWithTransfers):
                 frame.end = events.ended
                 if not emit(frame.SerializeToString()) or frame.end:
                     return
+
+    # -- machines ------------------------------------------------------------------
+
+    def _create_enrol_code(
+        self, req: pb.CreateEnrolCodeRequest
+    ) -> pb.CreateEnrolCodeResponse:
+        code = self._sessions.machines.create_enrol_code()
+        response = pb.CreateEnrolCodeResponse(code=code.code)
+        response.expires_at.FromDatetime(code.expires_at)
+        return response
+
+    def _enrol_machine(self, req: pb.EnrolMachineRequest) -> pb.EnrolMachineResponse:
+        enrolment = self._sessions.machines.enrol(
+            req.code,
+            name=req.name,
+            os=req.os,
+            arch=req.arch,
+            node_version=req.node_version,
+        )
+        return pb.EnrolMachineResponse(
+            key=enrolment.key,
+            key_id=enrolment.key_id,
+            machine=machine_to_pb(enrolment.machine),
+        )
+
+    @staticmethod
+    def _machine_page(message: Any) -> dict[str, Any]:
+        return {
+            "cursor": message.cursor if message.HasField("cursor") else None,
+            "limit": max(1, min(message.limit or 50, MAX_SESSIONS)),
+            "include_removed": message.include_removed,
+        }
+
+    def _list_machines(self, req: pb.ListMachinesRequest) -> pb.ListMachinesResponse:
+        page = self._sessions.machines.list(**self._machine_page(req))
+        return pb.ListMachinesResponse(
+            items=[machine_to_pb(m) for m in page.items], cursor=page.cursor
+        )
+
+    def _list_all_machines(
+        self, req: pb.ListAllMachinesRequest
+    ) -> pb.ListAllMachinesResponse:
+        page = self._sessions.machines.list_all(**self._machine_page(req))
+        return pb.ListAllMachinesResponse(
+            items=[machine_to_pb(m) for m in page.items], cursor=page.cursor
+        )
+
+    def _get_machine(self, req: pb.GetMachineRequest) -> pb.GetMachineResponse:
+        machine = self._sessions.machines.get(req.machine_id)
+        return pb.GetMachineResponse(machine=machine_to_pb(machine))
+
+    def _remove_machine(self, req: pb.RemoveMachineRequest) -> pb.RemoveMachineResponse:
+        machine = self._sessions.machines.remove(req.machine_id)
+        return pb.RemoveMachineResponse(machine=machine_to_pb(machine))

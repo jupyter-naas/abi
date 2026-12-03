@@ -156,6 +156,12 @@ class AgentSessionServiceConfiguration(BaseModel):
             LivePublisherBusAdapter,
             LivePublisherInMemoryAdapter,
         )
+        from naas_abi_core.services.agent_session.adapters.secondary.MachineStoreDocumentAdapter import (
+            MachineStoreDocumentAdapter,
+        )
+        from naas_abi_core.services.agent_session.adapters.secondary.MachineStoreInMemoryAdapter import (
+            MachineStoreInMemoryAdapter,
+        )
         from naas_abi_core.services.agent_session.adapters.secondary.SessionStoreDocumentAdapter import (
             SessionStoreDocumentAdapter,
         )
@@ -192,15 +198,20 @@ class AgentSessionServiceConfiguration(BaseModel):
                 max_event_bytes=self.max_event_bytes,
             ),
             stream_poll_seconds=self.stream_poll_seconds,
+            machine_store=MachineStoreDocumentAdapter()
+            if self.store == "document"
+            else MachineStoreInMemoryAdapter(),
         )
 
     def local_storage(self, *, document: str | None = None) -> str | None:
         """Where the sessions and the agents live (single-serving-engine ADR)."""
         reasons = []
         if self.store == "in_memory":
-            reasons.append("sessions in this process")
+            reasons.append("sessions and enrolled machines in this process")
         elif document:
-            reasons.append(f"sessions in the document service: {document}")
+            reasons.append(
+                f"sessions and enrolled machines in the document service: {document}"
+            )
         transport = self.transport.local_storage()
         if transport:
             reasons.append(transport)

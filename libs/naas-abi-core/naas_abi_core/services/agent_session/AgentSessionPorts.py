@@ -15,9 +15,12 @@ from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from enum import StrEnum
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 from naas_abi_core.services.iam.IAMPorts import ResourceNotFoundError
+
+if TYPE_CHECKING:
+    from naas_abi_core.services.agent_session.MachinePorts import Machines
 
 SCHEMA = 1  # ``_schema`` of the stored session and event documents
 
@@ -323,6 +326,9 @@ class AgentSessions(ABC):
     """The operations of ``AgentSessionService``. The NATS client of a client
     engine implements them too, with the same errors."""
 
+    # Enrolled machines: their codes, enrolment, list and removal.
+    machines: Machines
+
     @abstractmethod
     def start(
         self,
@@ -529,7 +535,7 @@ class Clock(ABC):
 
 class Ids(ABC):
     @abstractmethod
-    def new(self, kind: Literal["session", "turn", "request"]) -> str: ...
+    def new(self, kind: Literal["session", "turn", "request", "machine"]) -> str: ...
 
 
 class SystemClock(Clock):
@@ -538,5 +544,5 @@ class SystemClock(Clock):
 
 
 class RandomIds(Ids):
-    def new(self, kind: Literal["session", "turn", "request"]) -> str:
+    def new(self, kind: Literal["session", "turn", "request", "machine"]) -> str:
         return uuid.uuid4().hex

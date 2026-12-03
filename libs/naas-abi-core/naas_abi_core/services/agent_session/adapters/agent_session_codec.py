@@ -22,6 +22,7 @@ from naas_abi_core.services.agent_session.AgentSessionPorts import (
     SessionEvent,
     SessionState,
 )
+from naas_abi_core.services.agent_session.MachinePorts import Machine, MachineState
 
 # A follow frame closes once its events reach this size, or this count.
 FRAME_BYTES = 512 * 1024
@@ -174,4 +175,55 @@ def pb_to_answer(request: pb.AnswerRequest) -> Answer:
         option_id=_optional(request, "option_id"),
         action=_optional(request, "action"),  # type: ignore[arg-type]
         content=decode_object(request.content) if request.HasField("content") else None,
+    )
+
+
+# -- machines ---------------------------------------------------------------------------
+
+
+def machine_to_pb(machine: Machine) -> pb.Machine:
+    message = pb.Machine(
+        id=machine.id,
+        owner=machine.owner,
+        name=machine.name,
+        account_id=machine.account_id,
+        account_name=machine.account_name,
+        os=machine.os,
+        arch=machine.arch,
+        node_version=machine.node_version,
+        direct_allowed=machine.direct_allowed,
+        state=machine.state.value,
+        online=machine.online,
+        subject_prefix=machine.subject_prefix,
+    )
+    message.created_at.FromDatetime(machine.created_at)
+    if machine.last_seen_at is not None:
+        message.last_seen_at.FromDatetime(machine.last_seen_at)
+    if machine.removed_at is not None:
+        message.removed_at.FromDatetime(machine.removed_at)
+    return message
+
+
+def pb_to_machine(message: pb.Machine) -> Machine:
+    def at(name: str) -> Any:
+        if not message.HasField(name):
+            return None
+        return getattr(message, name).ToDatetime(tzinfo=UTC)
+
+    return Machine(
+        id=message.id,
+        owner=message.owner,
+        name=message.name,
+        account_id=message.account_id,
+        account_name=message.account_name,
+        subject_token=message.subject_prefix.rsplit(".", 1)[-1],
+        os=message.os,
+        arch=message.arch,
+        node_version=message.node_version,
+        direct_allowed=message.direct_allowed,
+        state=MachineState(message.state),
+        online=message.online,
+        created_at=message.created_at.ToDatetime(tzinfo=UTC),
+        last_seen_at=at("last_seen_at"),
+        removed_at=at("removed_at"),
     )

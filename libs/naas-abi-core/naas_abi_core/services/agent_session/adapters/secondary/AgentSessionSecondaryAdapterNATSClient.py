@@ -7,7 +7,7 @@ call's user; the service's refusals come back as the same exceptions
 (``raise_for_error``). Calls are never replayed: a timeout can hide a
 completed operation. ``close(session_id)`` closes a session;
 ``close_connection()`` closes the client's NATS connection (the engine does it
-at shutdown).
+at shutdown). ``machines`` calls the machine operations on the same connection.
 
 ``stream`` follows a session over a ``follow`` transfer stream: stored events
 after ``after_seq``, then live ones (``FollowStream``). The first ``open`` is
@@ -45,6 +45,7 @@ import time
 import weakref
 from collections.abc import Callable, Iterator
 from contextlib import AbstractContextManager
+from datetime import UTC
 from typing import Any, Self
 
 from google.protobuf.message import DecodeError
@@ -58,6 +59,7 @@ from naas_abi_core.services.agent_session.adapters.agent_session_codec import (
     answer_to_pb,
     content_to_pb,
     pb_to_event,
+    pb_to_machine,
     pb_to_session,
 )
 from naas_abi_core.services.agent_session.adapters.agent_session_nats_contract import (
@@ -67,6 +69,7 @@ from naas_abi_core.services.agent_session.adapters.agent_session_nats_contract i
     SUBJECT_PREFIX,
     TRANSFER_PREFIX,
     raise_for_error,
+    raise_for_machine_error,
 )
 from naas_abi_core.services.agent_session.AgentSessionPorts import (
     AgentSessionError,
@@ -78,6 +81,13 @@ from naas_abi_core.services.agent_session.AgentSessionPorts import (
     SessionEventStream,
     SessionPage,
     SessionState,
+)
+from naas_abi_core.services.agent_session.MachinePorts import (
+    EnrolCode,
+    Enrolment,
+    Machine,
+    MachinePage,
+    Machines,
 )
 from naas_abi_core.services.iam.IAMPorts import (
     PermissionDeniedError,
@@ -121,6 +131,8 @@ class _AgentSessionRPC(NatsRPCClient):
         request: Any,
         response_cls: Any,
         session_id: str | None,
+        *,
+        raise_error: Callable[[str, str, str | None], None] = raise_for_error,
     ) -> Any:
         request.context.CopyFrom(self._context())
         try:
@@ -130,7 +142,7 @@ class _AgentSessionRPC(NatsRPCClient):
         except NoRespondersError:
             raise ServiceNotRunningError("No engine serves agent sessions") from None
         if response.HasField("error"):
-            raise_for_error(response.error.code, response.error.message, session_id)
+            raise_error(response.error.code, response.error.message, session_id)
         return response
 
     def open_follow(
@@ -167,6 +179,7 @@ class AgentSessionSecondaryAdapterNATSClient(AgentSessions):
             nats_url, credentials, timeout_seconds, auth_header=AUTH_HEADER
         )
         self.reconnect_seconds = reconnect_seconds
+        self.machines = MachinesNATSClient(self._rpc)
 
     def close_connection(self) -> None:
         """Close this client's NATS connection (never a session)."""
@@ -295,6 +308,97 @@ class AgentSessionSecondaryAdapterNATSClient(AgentSessions):
         return FollowStream(
             self._rpc, session_id, max(0, after_seq), self.reconnect_seconds
         )
+
+
+class MachinesNATSClient(Machines):
+    """The machine operations of a remote serving engine."""
+
+    def __init__(self, rpc: _AgentSessionRPC) -> None:
+        self._rpc = rpc
+
+    def _call(
+        self, operation: str, request: Any, response_cls: Any, machine_id: str | None
+    ) -> Any:
+        return self._rpc.call(
+            operation,
+            request,
+            response_cls,
+            machine_id,
+            raise_error=raise_for_machine_error,
+        )
+
+    def create_enrol_code(self) -> EnrolCode:
+        response = self._call(
+            "create_enrol_code",
+            pb.CreateEnrolCodeRequest(),
+            pb.CreateEnrolCodeResponse,
+            None,
+        )
+        return EnrolCode(
+            code=response.code, expires_at=response.expires_at.ToDatetime(tzinfo=UTC)
+        )
+
+    def enrol(
+        self, code: str, *, name: str, os: str, arch: str, node_version: str
+    ) -> Enrolment:
+        request = pb.EnrolMachineRequest(
+            code=code, name=name, os=os, arch=arch, node_version=node_version
+        )
+        response = self._call("enrol_machine", request, pb.EnrolMachineResponse, None)
+        return Enrolment(
+            key=response.key,
+            key_id=response.key_id,
+            machine=pb_to_machine(response.machine),
+        )
+
+    @staticmethod
+    def _page(response: Any) -> MachinePage:
+        return MachinePage(
+            items=[pb_to_machine(m) for m in response.items],
+            cursor=response.cursor if response.HasField("cursor") else None,
+        )
+
+    def list(
+        self,
+        *,
+        cursor: str | None = None,
+        limit: int = 50,
+        include_removed: bool = False,
+    ) -> MachinePage:
+        request = pb.ListMachinesRequest(limit=limit, include_removed=include_removed)
+        if cursor is not None:
+            request.cursor = cursor
+        return self._page(
+            self._call("list_machines", request, pb.ListMachinesResponse, None)
+        )
+
+    def list_all(
+        self,
+        *,
+        cursor: str | None = None,
+        limit: int = 50,
+        include_removed: bool = False,
+    ) -> MachinePage:
+        request = pb.ListAllMachinesRequest(
+            limit=limit, include_removed=include_removed
+        )
+        if cursor is not None:
+            request.cursor = cursor
+        return self._page(
+            self._call("list_all_machines", request, pb.ListAllMachinesResponse, None)
+        )
+
+    def get(self, machine_id: str) -> Machine:
+        request = pb.GetMachineRequest(machine_id=machine_id)
+        response = self._call("get_machine", request, pb.GetMachineResponse, machine_id)
+        return pb_to_machine(response.machine)
+
+    def remove(self, machine_id: str) -> Machine:
+        request = pb.RemoveMachineRequest(machine_id=machine_id)
+        response = self._call(
+            "remove_machine", request, pb.RemoveMachineResponse, machine_id
+        )
+        return pb_to_machine(response.machine)
 
 
 class _GiveUp(Exception):

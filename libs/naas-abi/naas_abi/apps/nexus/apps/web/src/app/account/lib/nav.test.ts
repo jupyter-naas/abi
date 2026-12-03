@@ -11,6 +11,16 @@ describe('accountSettingsNavFor', () => {
     expect(labels(accountSettingsNavFor({ notifications: true }))).toEqual(['Profile', 'Appearance', 'Notifications']);
   });
 
+  it('lists Machines only when the platform offers it', () => {
+    expect(labels(accountSettingsNavFor({ machines: true }))).toEqual(['Profile', 'Appearance', 'Machines']);
+    expect(labels(accountSettingsNavFor({ notifications: true, machines: true }))).toEqual([
+      'Profile',
+      'Appearance',
+      'Notifications',
+      'Machines',
+    ]);
+  });
+
   it('keeps the static list as the default, with no feature', () => {
     expect(accountSettingsNavVisible).toEqual(accountSettingsNavFor());
   });

@@ -57,3 +57,47 @@ class AgentSessionClient:
         return await self._transport.call(
             "abi.svc.agent_session.v1.events", request, pb.EventsResponse
         )
+
+    async def create_enrol_code(
+        self, request: pb.CreateEnrolCodeRequest
+    ) -> pb.CreateEnrolCodeResponse:
+        return await self._transport.call(
+            "abi.svc.agent_session.v1.create_enrol_code",
+            request,
+            pb.CreateEnrolCodeResponse,
+        )
+
+    async def enrol_machine(
+        self, request: pb.EnrolMachineRequest
+    ) -> pb.EnrolMachineResponse:
+        return await self._transport.call(
+            "abi.svc.agent_session.v1.enrol_machine", request, pb.EnrolMachineResponse
+        )
+
+    async def list_machines(
+        self, request: pb.ListMachinesRequest
+    ) -> pb.ListMachinesResponse:
+        return await self._transport.call(
+            "abi.svc.agent_session.v1.list_machines", request, pb.ListMachinesResponse
+        )
+
+    async def list_all_machines(
+        self, request: pb.ListAllMachinesRequest
+    ) -> pb.ListAllMachinesResponse:
+        return await self._transport.call(
+            "abi.svc.agent_session.v1.list_all_machines",
+            request,
+            pb.ListAllMachinesResponse,
+        )
+
+    async def get_machine(self, request: pb.GetMachineRequest) -> pb.GetMachineResponse:
+        return await self._transport.call(
+            "abi.svc.agent_session.v1.get_machine", request, pb.GetMachineResponse
+        )
+
+    async def remove_machine(
+        self, request: pb.RemoveMachineRequest
+    ) -> pb.RemoveMachineResponse:
+        return await self._transport.call(
+            "abi.svc.agent_session.v1.remove_machine", request, pb.RemoveMachineResponse
+        )

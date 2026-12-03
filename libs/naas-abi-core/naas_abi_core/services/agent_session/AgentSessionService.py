@@ -44,6 +44,11 @@ from naas_abi_core.services.agent_session.AgentSessionRunner import (
     RunnerSettings,
 )
 from naas_abi_core.services.agent_session.iam_catalog import CATALOG
+from naas_abi_core.services.agent_session.MachinePorts import (
+    MachineAccounts,
+    MachineStore,
+)
+from naas_abi_core.services.agent_session.MachineService import MachineService
 from naas_abi_core.services.agent_session.ontologies.modules.AgentSessionEventOntology import (
     AgentSessionAnswered,
     AgentSessionCancelled,
@@ -189,7 +194,8 @@ class EventStream(SessionEventStream):
 
 
 class AgentSessionService(ServiceBase, AgentSessions):
-    """Start, prompt, answer, cancel, resume, close, list, get, events, stream.
+    """Start, prompt, answer, cancel, resume, close, list, get, events, stream;
+    and ``machines``, the enrolled machines (``MachineService``).
 
     A session is personal: ``session/<owner>/<id>``, placed in the container of
     the start call. Only its owner acts on it. Reads follow IAM: the owner, and
@@ -208,6 +214,8 @@ class AgentSessionService(ServiceBase, AgentSessions):
         ids: Ids | None = None,
         settings: RunnerSettings | None = None,
         stream_poll_seconds: float = 15.0,
+        machine_store: MachineStore | None = None,
+        machine_accounts: MachineAccounts | None = None,
     ) -> None:
         super().__init__()
         self.store, self.publisher, self.profiles = store, publisher, profiles
@@ -226,12 +234,39 @@ class AgentSessionService(ServiceBase, AgentSessions):
             settings=settings,
         )
         self._guard = ServiceGuard.of(CATALOG, self)
+        if machine_store is None:
+            from naas_abi_core.services.agent_session.adapters.secondary.MachineStoreInMemoryAdapter import (
+                MachineStoreInMemoryAdapter,
+            )
+
+            machine_store = MachineStoreInMemoryAdapter()
+        if machine_accounts is None:
+            from naas_abi_core.services.agent_session.adapters.secondary.MachineAccountsIAMAdapter import (
+                MachineAccountsIAMAdapter,
+            )
+
+            machine_accounts = MachineAccountsIAMAdapter()
+        self.machines: MachineService = MachineService(
+            store=machine_store,
+            accounts=machine_accounts,
+            guard=self._guard,
+            emit=self._emit,
+            clock=self.clock,
+            new_id=lambda: self.ids.new("machine"),
+        )
 
     def set_services(self, services: IEngine.Services) -> None:
         """Hand the engine's services to the adapters built on them (the
         document store, the bus), as the activity log does."""
         super().set_services(services)
-        for adapter in (self.store, self.publisher, self.transport, self.waits):
+        for adapter in (
+            self.store,
+            self.publisher,
+            self.transport,
+            self.waits,
+            self.machines.store,
+            self.machines.accounts,
+        ):
             wire = getattr(adapter, "wire_services", None)
             if callable(wire):
                 wire(services)

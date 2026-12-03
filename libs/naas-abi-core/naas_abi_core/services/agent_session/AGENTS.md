@@ -18,6 +18,9 @@ is one stored item of a session, with a sequence number `seq`.
 - Events are **typed** (below) and stored in the Document Service, one
   document each, numbered 1..n with no gap.
 - The service is **off unless configured** (`services.agent_session`).
+- An **enrolled machine** is one of a person's computers that runs `abi-node`:
+  it has its own service account and key, and its node answers the engine on
+  its own NATS subtree ("Machines" below).
 
 ## Files
 
@@ -26,6 +29,8 @@ agent_session/
 ├── AgentSessionPorts.py        # domain: Session, states, events, errors, ports (no adapter import)
 ├── AgentSessionService.py      # the operations, IAM checks, EventStream
 ├── AgentSessionRunner.py       # the ACP runner: its own asyncio loop thread
+├── MachinePorts.py             # machines: Machine, codes, errors, the Machines/MachineStore/MachineAccounts ports
+├── MachineService.py           # codes, enrolment, list, get, remove, heartbeats
 ├── acp_transport.py            # ACP's Transport seam over the port's byte stream (NDJSON)
 ├── iam_catalog.py              # the agent_session:* actions
 ├── ontologies/modules/AgentSessionEventOntology.{ttl,py}   # audit events
@@ -37,6 +42,10 @@ agent_session/
 │   ├── AgentSessionSecondaryAdapterNATSClient.py  # AgentSessions over NATS (a client engine)
 │   ├── SessionStoreDocumentAdapter.py      # default store: the Document Service
 │   ├── SessionStoreInMemoryAdapter.py
+│   ├── MachineStoreDocumentAdapter.py      # machines and enrol codes in the Document Service
+│   ├── MachineStoreInMemoryAdapter.py
+│   ├── machine_codec.py                    # machines and codes <-> documents, with _schema
+│   ├── MachineAccountsIAMAdapter.py        # the machine's service account and key, as the engine
 │   ├── session_codec.py                    # documents <-> domain, with _schema
 │   ├── AgentTransportLocalProcessAdapter.py  # development only
 │   ├── AgentTransportInMemoryAdapter.py      # tests: agents as coroutines
@@ -50,6 +59,10 @@ agent_session/
     ├── agent_session_restart_test.py
     ├── agent_session_authorization_test.py   # in process and over NATS
     ├── agent_session_sdk_test.py             # a module through the SDK, over NATS
+    ├── agent_session__machine_store__generic_test.py   # MachineStore contract
+    ├── agent_session_machines_test.py        # codes, enrolment, visibility, removal, heartbeats
+    ├── agent_session_machines_nats_test.py   # the same over NATS, and the authorization contract
+    ├── machine_support.py                    # a real IAM, two people and a platform admin
     ├── nats_support.py                       # the service on a local nats-server
     └── support.py
 ```
@@ -226,6 +239,8 @@ effort; the store is the truth.
 | `WaitNotifier` | `WaitNotifierNoopAdapter`; `WaitNotifierRecordingAdapter` for tests. A notification adapter uses key `agent_session/<session id>/<request id>` and links to `/workspace/<workspace id>/agent-sessions/<session id>` |
 | `ProfileResolver` | `ProfileResolverStaticAdapter` (the engine configuration's `profiles`) |
 | `Clock`, `Ids` | `SystemClock`, `RandomIds`; `FakeClock`, `SequentialIds` |
+| `MachineStore` | `MachineStoreDocumentAdapter` (the same namespace, collections `machines` (indexes `owner`, `state`, `created_at`, `subject_token`) and `machine_codes` (index `owner`)), `MachineStoreInMemoryAdapter`. Contract: `tests/agent_session__machine_store__generic_test.py` |
+| `MachineAccounts` | `MachineAccountsIAMAdapter`: the engine's IAM, as `engine` |
 
 `SessionStore` contract: `create_session` is create-only; `put_session` is a
 compare-and-set on `session.version`; `append_event` is create-only and its
@@ -311,6 +326,10 @@ IAM; the guard is described in [`services/iam/AGENTS.md`](../iam/AGENTS.md).
 | read | `GetSession` (`get`), `ReadEvents` (`events`, `stream`): `session` |
 | write | `StartSession`: `session/<the call's principal>/-` (creates, `start`); `Prompt`, `Answer`, `Cancel`, `Resume`, `CloseSession`: `session` |
 | admin | `ListAllSessions`: each session (`list_all`), read only |
+| list | `ListMachines`: each of the caller's machines (`list_machines`) |
+| read | `GetMachine` (`get_machine`): `machine` |
+| write | `EnrolMachine`: `machine/<the call's principal>/-` (creates; `create_enrol_code`, `enrol_machine`); `RemoveMachine` (`remove_machine`): `machine` |
+| admin | `ListAllMachines`: each machine (`list_all_machines`), read only |
 
 - `session/<owner principal id>/<session id>` is **personal** and placed in
   the container of the start call; a role reaches it only through its owner.
@@ -321,9 +340,15 @@ IAM; the guard is described in [`services/iam/AGENTS.md`](../iam/AGENTS.md).
   it.
 - A session the caller cannot see: `SessionNotFoundError` (404); one it sees
   but cannot act on: `PermissionDeniedError` (403).
+- `machine/<owner principal id>/<machine id>` is **personal** too, at the
+  platform (no container). `builtin.self` gives each person the four machine
+  actions on their own machines; a machine of another user is
+  `MachineNotFoundError` (404) for every operation. The platform admin lists
+  every machine (`list_all`) and removes one; it makes a code for its own
+  machine only.
 - Audit events go through `EventService.emit`: `AgentSessionStarted`,
   `AgentSessionPrompted`, `AgentSessionAnswered`, `AgentSessionCancelled`,
-  `AgentSessionClosed`.
+  `AgentSessionClosed`, `MachineEnrolled`, `MachineRemoved`.
 - Nexus's `api` and the `engine` hold the service's actions for the users they
   act for (`roles.py`); the group `service:agent_session` shows on Access ›
   Services.
@@ -332,7 +357,10 @@ IAM; the guard is described in [`services/iam/AGENTS.md`](../iam/AGENTS.md).
 
 The contract is `naas_abi_proto/agent_session/v1/agent_session.proto`. Request
 and reply on `abi.svc.agent_session.v1.<operation>`: `start`, `prompt`,
-`answer`, `cancel`, `resume`, `close`, `list`, `list_all`, `get`, `events`.
+`answer`, `cancel`, `resume`, `close`, `list`, `list_all`, `get`, `events`,
+and for machines `create_enrol_code`, `enrol_machine`, `list_machines`,
+`list_all_machines`, `get_machine`, `remove_machine`. The primary also
+subscribes to the nodes' heartbeats, `abi.node.*.heartbeat`.
 `follow` (the `stream` operation) is a `transfer/v1` stream on
 `abi.svc.agent_session.v1.transfer`. `AgentSessions` (`AgentSessionPorts.py`)
 is the operations' port: the service implements it, and so does the NATS client.
@@ -443,6 +471,70 @@ Server-Sent Events (`GET /api/agent-sessions/{id}/stream`: `id` = `seq`,
 `/workspace/<workspace id>/agent-sessions/<session id>`. See the "Agent
 sessions" section of `libs/naas-abi/naas_abi/apps/nexus/AGENTS.md`.
 
+## Machines
+
+An enrolled machine is a person's own computer (a laptop, a devbox) that runs
+`abi-node` from `naas-abi-sdk[node]`. The engine reaches it over NATS; the
+node never reaches the engine's services.
+
+**Enrol codes** (`create_enrol_code`). A person (a service account makes no
+code) asks for a code for their next machine: `XXXX-XXXX`, from
+`CODE_ALPHABET` (no `0`/`O`, `1`/`I`/`L`, `2`/`Z`, `5`/`S`, `8`/`B`). Only its
+SHA-256 is stored, as the document id, with its owner and expiry: single use,
+10 minutes, at most 5 open for a person (`EnrolCodeLimitError`, 409). Used and
+expired codes are deleted when the owner asks for the next one.
+
+**Enrolment** (`enrol(code, name, os, arch, node_version)`). A first party
+only (`api` or `engine`, `vouched_by_first_party`): Nexus's enrol route, where
+the code is the credential.
+
+1. The code is used with one compare-and-set write (`if_version`). A code that
+   is wrong, used, expired or malformed gets the same `EnrolRefusedError`
+   (`ENROL_REFUSED`, 400, one fixed message); a race has one winner.
+2. As `engine`, the service makes the service account
+   `machine/<name>-<6 characters>` with `owner_id` = the code's owner, and one
+   key (`abi_sk_`, 90 days). IAM attaches `builtin.machine` to it.
+3. It writes the machine (`state` `active`), deletes the code and emits
+   `MachineEnrolled`. On a failure after step 2 it removes the account.
+
+The answer (`Enrolment`) holds the key, this one time, and the machine. Nexus
+adds the NATS URL (`wss://<api host>/nats`).
+
+**The node's grant.** The broker (`iam/broker.py` `node_subjects`) gives a
+`machine/` account its node's subtree, `abi.node.<subject token>.>` (the ULID
+of its account id), to publish and subscribe; with the "Always" set it answers
+the engine's requests on reply inboxes. `builtin.machine` allows
+`iam:ListKeys`, `iam:CreateKey` and `iam:RevokeKey` on its own keys only
+(rotation). It holds nothing else: no service, no bus topic, no other node's
+subtree.
+
+**The `node/v1` contract** (`naas_abi_proto/node/v1/node.proto`, subjects in
+`naas_abi_proto/node/contract.py`). The engine requests on
+`<prefix>.<operation>`: `ping`, `open`, `input`, `kill`, `resize`, `status`,
+`close_session`. The node publishes `<prefix>.heartbeat` every 10 s
+(`HEARTBEAT_SECONDS`), with its facts (OS, architecture, node version, direct
+allowed, gateway ready, open sessions). A machine is **online** for 30 s
+after a heartbeat (`OFFLINE_SECONDS`), on the engine that got it (in memory).
+`last_seen_at` and the facts are written at most once a minute
+(`LAST_SEEN_SECONDS`), or when the facts change. The node kills a process
+whose output the engine does not pull for 60 s (`UNPULLED_SECONDS`). No
+message carries a secret value.
+
+**Removal** (`remove`, the owner or the platform admin). The service
+suspends the account first (so it makes no new key), then revokes every
+usable key; IAM's change notice makes the broker's warden cut the node's
+connections in seconds. The machine stays, `state` `removed`, with
+`removed_at`; it emits `MachineRemoved`. It can be done again. When the
+record's write keeps losing to other writes, the account is cut off already
+and the call is `MachineBusyError` (`MACHINE_BUSY`, 409): remove it again.
+
+**Key life.** A machine makes its own keys, so IAM refuses a `machine/` key
+that expires more than 90 days later (`_KeySpec.expiry`), whoever asks; with
+no expiry it gets 90 days. `ci/` keys keep the 90-day default only.
+
+Nexus serves the machines under `/api/machines` and the page Account ›
+Machines (the "Machines" section of `libs/naas-abi/naas_abi/apps/nexus/AGENTS.md`).
+
 ## Engine configuration
 
 Off unless `services.agent_session` is set
@@ -474,8 +566,9 @@ services:
 
 With it, the engine loads the Document Service (store `document`), the bus
 (live `bus`) and the event service, and wires them as the activity log does
-(`set_services` → each adapter's `wire_services`). `local_storage` reports
-the sessions and the agents' folders for deploys that hand over.
+(`set_services` → each adapter's `wire_services`). The machine store follows
+`store` (document or in memory). `local_storage` reports the sessions, the
+enrolled machines and the agents' folders for deploys that hand over.
 
 ## The fake ACP agent
 
@@ -548,6 +641,17 @@ uv run pytest libs/naas-abi-sdk/tests/test_agent_session.py
   (no Docker).
 - `agent_session_sdk_test.py`: a module starts a session through the SDK,
   prompts, answers a permission and follows the events, from a `seq` too.
+- `agent_session_machines_test.py`: codes (format, limit, person only, no
+  clear text stored), enrolment and its one refusal, a race for one code,
+  first party only, bounded facts, visibility (another user 404), the admin's
+  list, removal (keys revoked, account suspended, IAM's change notice), audit,
+  heartbeats (online, the last-seen cadence), key rotation as the machine.
+- `agent_session_machines_nats_test.py`: the `AuthorizationContract` for
+  `GetMachine` and `RemoveMachine` in process and over NATS, and enrolment,
+  refusals, another user, the admin and a heartbeat over NATS.
+- `engine/nats_websocket_integration_test.py`: a machine's key on the real
+  `nats-server` with the auth callout: its subtree only, answers to the
+  engine's requests, its own key rotation, and removal cuts it off.
 - Store and transport contracts: see "Ports".
 
 ## Adding an adapter

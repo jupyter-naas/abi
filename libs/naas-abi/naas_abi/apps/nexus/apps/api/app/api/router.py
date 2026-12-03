@@ -60,6 +60,9 @@ from naas_abi.apps.nexus.apps.api.app.services.invites.adapters.primary.invites_
     idp_groups_router,
     invitations_router,
 )
+from naas_abi.apps.nexus.apps.api.app.services.machines.handlers import (
+    router as machines_router,
+)
 from naas_abi.apps.nexus.apps.api.app.services.maps.basemaps.handlers import (
     router as maps_basemaps_router,
 )
@@ -143,6 +146,7 @@ api_router.include_router(
 )
 # Agent sessions (the core agent_session service): behind the feature agent_session.
 api_router.include_router(agent_sessions_router, prefix="/agent-sessions", tags=["agent-sessions"])
+api_router.include_router(machines_router, prefix="/machines", tags=["machines"])
 api_router.include_router(slides_router, prefix="/slides", tags=["slides"])
 api_router.include_router(documents_router, prefix="/documents", tags=["documents"])
 api_router.include_router(sheets_router, prefix="/sheets", tags=["sheets"])

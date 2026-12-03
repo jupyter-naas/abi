@@ -43,6 +43,11 @@ inboxes ``_INBOX.<key id>.m.<nuid>``, any other connection ``_INBOX.<nuid>``.
 * **Hosting**, for a module's account: ``abi.agent.<project>.<sa>.>`` and
   ``abi.mod.<project>.<sa>.>``, ``<sa>`` being its id's ULID part; and the jobs
   its policy names (below).
+* **A node**, for a machine's account (``machine/<name>``, ``machines.py``):
+  its own subtree ``abi.node.<sa>.>`` (``node_subjects``), to subscribe and to
+  publish on, ``<sa>`` being its id's ULID part. There it answers the engine's
+  ``node/v1`` requests (on the reply inboxes above) and publishes its
+  heartbeat. Never another node's subtree.
 * **Each action an Allow grants**, unless a Deny on every resource takes it
   back: the action's catalog subjects when its service registered a catalog,
   else the service's whole subject space (``abi.svc.<service>.v1.>``).
@@ -329,6 +334,15 @@ def hosting_subjects(project: str, principal_id: str) -> tuple[str, ...]:
     return (f"abi.agent.{project}.{sa}.>", f"abi.mod.{project}.{sa}.>")
 
 
+def node_subjects(principal_id: str) -> tuple[str, ...]:
+    """The subtree of a machine's node (``naas_abi_proto.node.contract``)."""
+    from naas_abi_proto.node import contract
+
+    from naas_abi_core.services.iam.modules import subject_token
+
+    return (contract.subtree(subject_token(principal_id)),)
+
+
 # --- names shared with the SDK -----------------------------------------------------------
 
 
@@ -549,10 +563,12 @@ def derive(
     statements: Iterable[EffectiveStatement],
     catalogs: CatalogRegistry,
     module: tuple[str, str] | None,
+    machine: bool = False,
 ) -> BrokerPermissions:
     """The subjects of a connection authenticated by ``key_id``.
 
-    ``module`` is ``(project, module_id)`` for a module's account.
+    ``module`` is ``(project, module_id)`` for a module's account; ``machine``
+    is true for a machine's account (its node's subtree).
     """
     # Its inbox prefix (``naas_abi_sdk.messages.module_inbox_prefix``): a client
     # with another prefix reads no reply, rather than one anyone may write to.
@@ -591,6 +607,9 @@ def derive(
     own_project = module[0] if module else None
     if module is not None:
         subscribe += hosting_subjects(module[0], principal_id)
+    if machine:
+        subscribe += node_subjects(principal_id)
+        publish += node_subjects(principal_id)
 
     def add(target: list[str], subjects: Iterable[str]) -> None:
         for subject in subjects:

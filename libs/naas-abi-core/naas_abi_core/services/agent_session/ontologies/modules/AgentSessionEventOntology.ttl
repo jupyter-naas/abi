@@ -33,6 +33,16 @@ as:AgentSessionClosed a owl:Class ;
     rdfs:label "Agent Session Closed"@en ;
     rdfs:comment "A person closed an agent session."@en .
 
+as:MachineEnrolled a owl:Class ;
+    rdfs:subClassOf abi:LogProcess ;
+    rdfs:label "Machine Enrolled"@en ;
+    rdfs:comment "A person enrolled a machine with a one-time code."@en .
+
+as:MachineRemoved a owl:Class ;
+    rdfs:subClassOf abi:LogProcess ;
+    rdfs:label "Machine Removed"@en ;
+    rdfs:comment "A machine was removed: its keys revoked, its node cut off."@en .
+
 #################################################################
 #    Data properties
 #################################################################
@@ -44,3 +54,6 @@ as:profileId a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "profil
 as:turnId a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "turn id"@en .
 as:requestId a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "request id"@en .
 as:requestKind a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "request kind"@en .
+as:machineId a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "machine id"@en .
+as:owner a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "owner"@en .
+as:accountName a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "account name"@en .

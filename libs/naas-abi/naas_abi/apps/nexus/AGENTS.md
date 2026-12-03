@@ -182,6 +182,37 @@ The fake agent's words (`text`, `tool`, `diff`, `plan`, `permission`, `question`
 
 Tests: `agent_sessions__primary_adapter__FastAPI_test.py` serves the routes with `uvicorn` on a local port (the test client cannot show a stream event by event, or a client that goes away) over the fake agent and the document store (SQLite; PostgreSQL too with `DOCUMENT_TEST_POSTGRES_DSN`): a whole session (each event kind, a permission answered, a cancel, a client that goes away and comes back with `Last-Event-ID`, an engine restart, a resume with `session/load`, close), then the 404s (feature not offered, a level without it, service off, another user), the 403 of a platform admin, the 422s, a view.
 
+## Machines (`/api/machines`, Account › Machines)
+
+A person's own computers that run `abi-node` (`pipx install 'naas-abi-sdk[node]'`): the machine enrols with a one-time code made here and gets its own service account and key. The core service, its codes, the node's grant and the `node/v1` contract: the "Machines" section of `libs/naas-abi-core/naas_abi_core/services/agent_session/AGENTS.md`. The routes: `apps/api/app/services/machines/adapters/primary/machines__primary_adapter__FastAPI.py`.
+
+**Off by default.** Every route is a 404 (`{"detail": "Not found"}`) unless the engine has the `agent_session` service and the platform offers the feature `agent_session` (`feature_exists`). A machine is in no workspace: the platform's offer is the one that applies.
+
+| Route | Who | Answer |
+|---|---|---|
+| `POST /api/machines/codes` | a session only (`credentials.SESSION_ONLY_PREFIXES`: an API key makes no code) | 201, `{code, expires_at, api_url}`; the code is shown once. 409 `ENROL_CODE_LIMIT` at 5 open codes |
+| `POST /api/machines/enrol` (`code`, `name`, `os`, `arch`, `node_version`) | no credential: the code is the credential (`main_public_routes_test.PUBLIC_ROUTES`) | 201, `{key, key_id, machine_id, account_name, nats_url, subject_prefix, machine}`; the key is shown once |
+| `GET /api/machines?all=&include_removed=&cursor=&limit=` | signed in | the caller's machines, newest first (`all=true`: everyone's, for the platform admin; nothing for another caller): `{items, cursor}` |
+| `GET /api/machines/{id}` | signed in | the machine, with `online` and `last_seen_at` |
+| `DELETE /api/machines/{id}` | the owner or the platform admin | the machine, `removed`: its keys are revoked and its node is cut off the broker. Can be done again |
+
+- **The enrol route** calls the service as `api` for no one: the code, not the caller, names the owner. Every failed code (wrong, used, expired, malformed) gets the same 400, `{"detail": {"code": "ENROL_REFUSED", "message": ...}}`, and counts against the caller's address (`rate_limit_ip_attempts` a window, then 429, even for a good code). A good code is not counted. `nats_url` is `wss://<host of api_url>/nats` (`ws://` for a local `http` API).
+- **Who.** A machine of another user is a 404 on every route. The owner is the signed-in user, never a request field. The routes declare `agent_session:EnrolMachine`, `ListMachines`, `GetMachine` and `RemoveMachine`; the service checks them.
+- **In a view** (`view_as`): the list is empty, a machine is a 404 and no code is made.
+- **The page** `apps/web/src/app/account/machines/` (client `src/lib/machines.ts`). The account nav lists it when the probe `GET /api/machines?limit=1` answers (`useMachinesOffered`). "Add a machine" shows the code, the time left and the three commands (`pipx install`, `abi-node enrol <api_url> --code <code>`, `abi-node up`), and reads the list every 5 s while the code shows. The list shows the name, the account, the OS, online, last seen, the node version and whether direct runs are allowed. Remove asks first.
+
+Manual check (a session cookie or token in `$H`):
+
+```bash
+C=$(curl -s -X POST -H "$H" "$API/api/machines/codes" | jq -r .code)
+M=$(curl -s -H 'Content-Type: application/json' "$API/api/machines/enrol" \
+  -d "{\"code\":\"$C\",\"name\":\"devbox\",\"os\":\"linux\",\"arch\":\"x86_64\",\"node_version\":\"0.0.0\"}" \
+  | jq -r .machine_id)  # the answer's key is shown once: keep it out of logs
+curl -s -H "$H" "$API/api/machines" && curl -s -X DELETE -H "$H" "$API/api/machines/$M"
+```
+
+Tests: `machines__primary_adapter__FastAPI_test.py` (SQLite; PostgreSQL too with `DOCUMENT_TEST_POSTGRES_DSN`): a code, an enrolment, the list and a removal; the one answer for a failed code and the rate limit; a session's enrolment still makes the code owner's machine; the 401s; session only for a code; the code limit; another user's 404s; the admin's list and removal; the 404s with the feature or the service off; a view; the 422s; the cursor. Web: `src/lib/machines.test.ts`, `src/app/account/machines/machines-view.test.ts`, `src/app/account/lib/nav.test.ts`.
+
 ## Multi-tenancy and IAM
 
 Everything below `organizations` is scoped to `workspace_id`: agents, conversations, secrets, graph nodes, inference servers.
@@ -403,7 +434,8 @@ src/app/account/
 ├── appearance/
 ├── api-keys/
 ├── security/
-└── notifications/
+├── notifications/
+└── machines/                  # enrolled machines; reuses api-keys.css
 ```
 
 ### Shared components

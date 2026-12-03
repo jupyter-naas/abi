@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 /**
  * The pages of the person's own say "Private to <name>" in a view and ask the server for nothing:
- * chat history, My Files, coding environments, the account's API keys.
+ * chat history, My Files, coding environments, the account's API keys and machines.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createElement } from 'react';
@@ -14,6 +14,9 @@ import { PrivateGate, PrivateToPerson } from './private-to-person';
 vi.mock('@/lib/config', () => ({ getApiUrl: () => 'https://api.example.test' }));
 // The pages' own content is not under test: a marker stands in, and says when it was rendered.
 vi.mock('@/app/account/api-keys/api-keys', () => ({ default: () => createElement('p', { 'data-keys': '' }, 'keys') }));
+vi.mock('@/app/account/machines/machines', () => ({
+  default: () => createElement('p', { 'data-machines': '' }, 'machines'),
+}));
 
 vi.mock('next/navigation', () => ({
   useParams: () => ({ workspaceId: 'ws-alpha' }),
@@ -24,6 +27,7 @@ vi.mock('next/navigation', () => ({
 
 import CodeWorkspacesPage from '@/app/workspace/[workspaceId]/code/workspaces/page';
 import ApiKeysPage from '@/app/account/api-keys/page';
+import MachinesPage from '@/app/account/machines/page';
 
 const VIEW = {
   person: { id: 'iam_carol', name: 'Carol' },
@@ -81,6 +85,16 @@ describe('the private pages', () => {
     inView();
     mounted = await mount(ApiKeysPage, {});
     expect(mounted.host.querySelector('[data-keys]')).toBeNull();
+    expect(text()).toContain('Private to Carol');
+  });
+
+  it('the account’s machines', async () => {
+    mounted = await mount(MachinesPage, {});
+    expect(mounted.host.querySelector('[data-machines]')).not.toBeNull();
+    await mounted.unmount();
+    inView();
+    mounted = await mount(MachinesPage, {});
+    expect(mounted.host.querySelector('[data-machines]')).toBeNull();
     expect(text()).toContain('Private to Carol');
   });
 });
