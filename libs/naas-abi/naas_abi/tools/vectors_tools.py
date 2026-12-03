@@ -85,6 +85,7 @@ def _service(db: Any) -> Any:
     )
     from naas_abi.apps.nexus.apps.api.app.services.vectors.adapters.secondary.model_registry_catalog import (
         embedding_models_from_registry,
+        query_instruction_from_registry,
     )
     from naas_abi.apps.nexus.apps.api.app.services.vectors.service import (
         VectorsService,
@@ -97,6 +98,7 @@ def _service(db: Any) -> Any:
         embed_with_chat_models,
         models=create_collection_model_store(lambda: db.bind),
         catalog=embedding_models_from_registry,
+        instructions=query_instruction_from_registry,
     )
 
 

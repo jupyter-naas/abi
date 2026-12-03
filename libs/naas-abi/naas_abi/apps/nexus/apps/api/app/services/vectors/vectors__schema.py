@@ -84,6 +84,16 @@ class RegistryEmbeddingModel:
     default: bool = False
 
 
+@dataclass(frozen=True)
+class QueryInstruction:
+    """How the model registry says a model expects a search query: ``template`` names
+    ``{text}`` and optionally ``{task}``; ``task`` None takes the generic retrieval
+    task (``query_instructions.RETRIEVAL_TASK``)."""
+
+    template: str
+    task: str | None = None
+
+
 class VectorServiceUnavailableError(RuntimeError):
     def __init__(self) -> None:
         super().__init__("This deployment has no vector store")
@@ -141,6 +151,7 @@ __all__ = [
     "EmbeddingModel",
     "ModelDimensionMismatchError",
     "ModelSource",
+    "QueryInstruction",
     "RegistryEmbeddingModel",
     "UnknownEmbeddingModelError",
     "VectorCollectionData",
