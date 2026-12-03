@@ -285,6 +285,78 @@ def test_enrol_refuses_a_bad_api_url(paths, url):
         enrol.enrol(NodeState(paths), url, "AB12-CD34", post=pytest.fail)
 
 
+def test_enrol_takes_plain_http_only_to_this_machine(paths):
+    with pytest.raises(enrol.EnrolError, match="only for this machine"):
+        enrol.enrol(
+            NodeState(paths), "http://api.example.test", "AB12-CD34", post=pytest.fail
+        )
+    for url in (
+        "http://127.0.0.1:9879",
+        "http://localhost:8000/",
+        "http://[::1]:8000",
+        "http://api.localhost",
+    ):
+        assert enrol.api_base(url) == url.rstrip("/")
+
+
+@pytest.mark.parametrize(
+    ("nats_url", "kept"),
+    [
+        ("ws://api.example.test/nats", False),
+        ("nats://api.example.test:4222", False),
+        ("ws://127.0.0.1:8443/nats", True),
+        ("wss://api.example.test/nats", True),
+    ],
+)
+def test_enrol_refuses_a_broker_url_in_clear_to_another_host(paths, nats_url, kept):
+    key = fake_key()
+    body = json.dumps({**answer(key), "nats_url": nats_url}).encode()
+
+    def go() -> object:
+        return enrol.enrol(
+            NodeState(paths),
+            "https://api.example.test",
+            "AB12-CD34",
+            name="laptop",
+            post=lambda url, data: (201, body),
+        )
+
+    if kept:
+        assert go().nats_url == nats_url  # type: ignore[attr-defined]
+        assert paths.key_file.exists()
+    else:
+        with pytest.raises(enrol.EnrolError, match="in clear"):
+            go()
+        assert not paths.key_file.exists()
+
+
+class GatewayDown(Exception):
+    def __init__(self, message: str, code: str) -> None:
+        super().__init__(message)
+        self.code = code
+
+
+@pytest.mark.parametrize(
+    ("error", "shown"),
+    [
+        (GatewayDown("gateway not ready", "UNAVAILABLE"), "UNAVAILABLE: gateway"),
+        (RuntimeError("nats: no servers available"), "RuntimeError: nats: no"),
+    ],
+)
+def test_an_unexpected_error_is_one_line_not_a_traceback(
+    paths, monkeypatch, error, shown
+):
+    def fails(ctx, args):
+        raise error
+
+    monkeypatch.setitem(commands.COMMANDS, "status", fails)
+    ctx, _out, err = context(paths)
+    assert commands.main(["status"], ctx) == cli.EXIT_FAILED
+    assert err.getvalue().startswith("abi-node: ")
+    assert shown in err.getvalue()
+    assert "Traceback" not in err.getvalue()
+
+
 def test_enrol_twice_is_refused(paths):
     enrolled(paths)
     with pytest.raises(enrol.EnrolError, match="enrolled already"):

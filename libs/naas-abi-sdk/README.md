@@ -168,7 +168,8 @@ abi-node up                                            # foreground; Ctrl-C stop
 ```
 
 - `enrol <api url> --code XXXX-XXXX [--name NAME]` stores the machine's key
-  in a file of mode 600 and never prints it.
+  in a file of mode 600 and never prints it. The API URL is `https://`
+  (`http://` only to this machine: `localhost`, `127.0.0.1`, `::1`).
 - `up [--allow-direct]` starts a local OpenShell gateway in Docker (loopback
   only, mTLS, telemetry off, image pinned by digest), connects to ABI over
   `wss://` and serves the sessions: one sandbox per session, with no network
@@ -187,8 +188,10 @@ abi-node up                                            # foreground; Ctrl-C stop
   its volume and the node's files.
 
 The node rotates its own key when it has less than 15 days left, with no
-break in a running session. When ABI revokes the key (or someone removes the
-machine), the node stops its processes and exits with status 3.
+break in a running session; a rotation that fails changes nothing and is
+tried again later. When ABI revokes the key (or someone removes the machine),
+the node stops its processes and exits with status 3, also when the key is
+refused at `up`.
 
 Files: `~/.config/abi-node` and `~/.local/state/abi-node` (or
 `$XDG_CONFIG_HOME`, `$XDG_STATE_HOME`); on macOS

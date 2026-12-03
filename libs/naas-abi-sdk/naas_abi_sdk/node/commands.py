@@ -182,6 +182,20 @@ def main(argv: Sequence[str] | None = None, context: Context | None = None) -> i
         return EXIT_FAILED
     except KeyboardInterrupt:
         return 130
+    except Exception as exc:  # a message, not a traceback
+        # The gateway (OpenShellError), the broker or IAM: the type and the
+        # message (never a key: none of them holds one); -v logs the traceback.
+        logger.debug("abi-node %s failed", args.command, exc_info=True)
+        ctx.warn(f"abi-node: {_describe(exc)}")
+        return EXIT_FAILED
+
+
+def _describe(error: BaseException) -> str:
+    code = getattr(error, "code", None)
+    text = str(error).strip() or "no detail"
+    if isinstance(code, str) and code and code not in text:
+        text = f"{code}: {text}"
+    return f"{type(error).__name__}: {text}"[:500]
 
 
 # -- enrol ------------------------------------------------------------------------
@@ -550,7 +564,7 @@ async def revoke_own_keys(ctx: Context, record: NodeRecord, key: str) -> None:
     try:
         await transport.connect()
         iam = IamClient(transport)
-        for key_id in [record.retired_key_id, record.key_id]:
+        for key_id in [*record.retired_key_ids, record.key_id]:
             if not key_id:
                 continue
             try:

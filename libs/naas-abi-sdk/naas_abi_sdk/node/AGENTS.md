@@ -20,7 +20,7 @@ imports nothing else first (`tests/test_node_python.py` runs on 3.10).
 | `cli.py` | `abi-node` entry: the Python check, exit statuses, default profiles |
 | `commands.py` | `enrol`, `up`, `status`, `credential add/list/remove`, `down`, `remove`; `Context` holds what a test replaces |
 | `state.py` | Folders (XDG on Linux, `~/Library/Application Support/abi-node` on macOS), 0600/0700 modes and their checks, `node.json`, the key, credentials, the lock |
-| `enrol.py` | `POST /api/machines/enrol`; the key goes to its file only |
+| `enrol.py` | `POST /api/machines/enrol`; the key goes to its file only; `https://` (and a `wss://` broker), plain only to a loopback host |
 | `gateway.py` | The local gateway in Docker: image pinned by digest, TLS material, configuration, start, stop, remove |
 | `jailed.py` | One sandbox per session in the node's OpenShell workspace; credentials as providers |
 | `direct.py` | Direct processes: own process group, the session's folder, the user's environment |
@@ -63,6 +63,9 @@ used (`images.json` in the state folder), when no other container uses them.
 - Operations come on `<prefix>.<op>` in the queue group `abi-node`, one task
   each. Answers go to the request's reply inbox, on the node's current
   connection (`reply(..., client=)`).
+- One `open` or `close_session` at a time for a session (a lock per session
+  id, dropped when no call holds it): two first opens make one sandbox, or
+  one folder in direct mode.
 - `open`: the owner must be the machine's owner. The session id, the command,
   the env names and `cwd` (relative, no `..`) are checked. Jailed: the image
   must be pinned by digest (`IMAGE_NOT_PINNED`). The sandbox (`s` + hash of the
@@ -81,7 +84,8 @@ used (`images.json` in the state folder), when no other container uses them.
   `FrameReader`. It is on the node's own subtree, not a connection inbox, so
   it outlives a key rotation; it is in the queue group too. stderr: a 4 KiB
   tail for `status`. The end: a close frame `1000 exit <n>` (1011 when the
-  stream was lost).
+  stream was lost). The source releases itself `LINGER_SECONDS` after the
+  close was taken (a reader whose last pull was lost pulls it again).
 - `kill` stops the process tree (the gateway's stop wrapper; in direct mode
   TERM to the group, KILL after 5 s). A process not pulled for 60 s
   (`UNPULLED_SECONDS`, on the node's clock), or whose reader cancelled, is
@@ -91,7 +95,8 @@ used (`images.json` in the state folder), when no other container uses them.
   its direct folder.
 - Heartbeat every 10 s on `<prefix>.heartbeat`: `NodeFacts` (OS, arch,
   version, `direct_allowed`, `gateway_ready`, open sessions: sandboxes and
-  direct folders).
+  direct folders, at most `MAX_HEARTBEAT_SESSIONS` (256)). It is the node's
+  only raw send (core's `engine/nats_send_sites_test.py`).
 
 ## Network policy (`OpenRequest.network_policy`)
 
@@ -120,25 +125,38 @@ No value goes to a log, a message, `node.json` or `credentials.json`
 ## Key rotation and revocation
 
 At `up` and every hour the node reads its key's expiry (`iam.list_keys`).
-With less than 15 days left it makes a new key for its own account, connects
-with it, serves its operations there, moves every output source there
-(`FrameSource.rebind`), writes the key, closes the old connection and revokes
-the old key. A failed step is tried again after 10 minutes; a key it could not
-revoke is kept as `retired_key_id` and revoked at the next check. No process
-is stopped.
+With less than 15 days left it makes a new key for its own account and
+connects with it (30 s at most). Then, in two phases:
 
-When the broker refuses the key at three reconnects in a row ("authorization
-violation"), the key was revoked or the machine removed: the node stops its
-processes, keeps the sandboxes and exits 3 with a clear message. If the
-connection closes for good otherwise, it exits 4. Limit: a broker that
-refuses logins for another reason (its auth service down during the
-reconnects) looks the same; the supervisor (systemd, launchd) starts the node
-again, and the next login decides.
+1. It subscribes on the new connection to its operations and to every output
+   source (`FrameSource.subscribe_on`), next to the old subscriptions, and
+   flushes. A process opened meanwhile is taken too.
+2. Only when all of that worked, with no await in between: every source
+   answers on the new connection (`FrameSource.switch`), the node writes the
+   key and `node.json`, leaves the old subscriptions, closes the old
+   connection and revokes the old key.
+
+A failure in phase 1 leaves the new subscriptions, closes the new connection
+and revokes the new key: the node goes on as before and tries again after 10
+minutes. A key it could not revoke (the old one, or the new one of a failed
+rotation) is kept in `retired_key_ids` and revoked at the next check (IAM keeps
+at most 5 active keys for an account). No process is stopped.
+
+When the broker refuses the key three times in a row ("authorization
+violation"), at `up` (the transport of `up` tries again for ever otherwise)
+or at reconnects, the key was revoked or the machine removed: the node stops
+its processes, keeps the sandboxes and exits 3 with a clear message. The
+refusals of a rotation's new connection do not count. If the connection
+closes for good otherwise, it exits 4. Limit: a broker that refuses logins for
+another reason (its auth service down during the reconnects) looks the same;
+the supervisor (systemd, launchd) starts the node again, and the next login
+decides.
 
 ## Exit statuses
 
 0 a clean stop (SIGINT, SIGTERM); 1 a refusal or an error (the message says
-why); 2 usage; 3 key revoked; 4 connection lost; 5 Python too old.
+why: one line `abi-node: ...`, never a traceback; `-v` logs it); 2 usage; 3
+key revoked; 4 connection lost; 5 Python too old.
 
 ## Tests
 
@@ -147,10 +165,14 @@ why); 2 usage; 3 key revoked; 4 connection lost; 5 Python too old.
 - `tests/test_node_server.py`: a real nats-server, a fake engine, the fake
   gateway (`naas_abi_sdk.openshell.fake_gateway`): frames, input, kill,
   resize, status, the 60 s rule with a fake clock, `close_session`, the
-  heartbeat, a node restart, direct mode, the credential scan.
+  heartbeat, a node restart, direct mode, two first opens of one session, an
+  ended process's output for a late pull, the credential scan.
 - Core `engine/nats_websocket_integration_test.py`: rotation (no process
-  dropped, the old key refused) and revocation (exit within seconds) with the
-  real auth callout, warden and IAM over the TLS WebSocket listener.
+  dropped, the old key refused), a rotation that fails part of the way (the
+  old connection stays, the new key is revoked or kept to revoke), revocation
+  (exit within seconds) and `up` with a revoked key (exit 3 within seconds, no
+  WebSocket session left open) with the real auth callout, warden and IAM over
+  the TLS WebSocket listener.
 
 Run them with the core environment (it has the `openshell` package):
 `uv run --project libs/naas-abi-core --no-sync pytest libs/naas-abi-sdk/tests -k node`.

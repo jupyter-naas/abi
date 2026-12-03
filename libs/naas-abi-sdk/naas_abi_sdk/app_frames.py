@@ -194,16 +194,35 @@ class FrameSource:
     async def rebind(self, nc: Any) -> None:
         """Answer pulls on ``nc`` from now on: it subscribes there first, then
         leaves the old connection (a queue group keeps one answer per pull)."""
-        old = self._subscription
+        subscription = await self.subscribe_on(nc)
+        if subscription is not None:
+            await flush_to_broker(nc)
+        old = self.switch(nc, subscription)
+        if old is not None:
+            with contextlib.suppress(Exception):
+                await old.unsubscribe()
+
+    async def subscribe_on(self, nc: Any) -> Any:
+        """The first half of a move to ``nc``: a subscription there, in the
+        same queue group, next to the current one (which stays). None when the
+        source is released. Flush ``nc`` before ``switch``; on a failed move,
+        unsubscribe what this returned and the source stays as it was."""
+        if self.gone.is_set() or self._subscription is None:
+            return None
+        return await nc.subscribe(self.inbox, queue=self._queue_group, cb=self._on_pull)
+
+    def switch(self, nc: Any, subscription: Any) -> Any:
+        """The second half: answer on ``nc`` with ``subscription`` (from
+        ``subscribe_on``) from now on. It returns the subscription to leave,
+        the old one (or the new one, when the source was released in between),
+        for the caller to unsubscribe."""
         self.nc = nc
-        if self.gone.is_set() or old is None:
-            return
-        self._subscription = await nc.subscribe(
-            self.inbox, queue=self._queue_group, cb=self._on_pull
-        )
-        await flush_to_broker(nc)
-        with contextlib.suppress(Exception):
-            await old.unsubscribe()
+        if subscription is None:
+            return None
+        if self.gone.is_set() or self._subscription is None:
+            return subscription
+        old, self._subscription = self._subscription, subscription
+        return old
 
     def watch(self) -> None:
         """Start the idle clock now: the reader is gone after ``idle_seconds``

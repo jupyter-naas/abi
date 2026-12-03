@@ -15,6 +15,7 @@ import json
 import logging
 import secrets
 import shutil
+import time
 from pathlib import Path
 from typing import Any
 
@@ -443,6 +444,62 @@ def test_close_session_deletes_the_sandbox(broker, gateway, paths):
             "status", pb.StatusRequest(process_id=opened.process_id), pb.StatusResponse
         )
         assert status.error.code == "NOT_FOUND"
+
+    run(broker, gateway, paths, body)
+
+
+def test_two_first_opens_of_a_session_make_one_sandbox(broker, gateway, paths):
+    async def body(node, engine):
+        create = node.client.create_sandbox
+        creates: list[str] = []
+
+        def slow_create(*args: Any, **kwargs: Any) -> Any:
+            creates.append(args[1])
+            time.sleep(0.5)  # the window in which a second open would make it too
+            return create(*args, **kwargs)
+
+        node.client.create_sandbox = slow_create
+        first, second = await asyncio.gather(
+            engine.open("sleep", "600"), engine.open("sleep", "600")
+        )
+        assert not first.error.code, first.error
+        assert not second.error.code, second.error
+        assert first.process_id != second.process_id
+        assert len(creates) == 1 and len(node.fake.sandboxes) == 1
+        assert node.server._session_locks == {}
+
+    run(broker, gateway, paths, body)
+
+
+def test_two_first_direct_opens_of_a_session_share_its_folder(broker, gateway, paths):
+    async def body(node, engine):
+        first, second = await asyncio.gather(
+            *(
+                engine.open("sleep", "600", direct=True, image="", cwd=cwd)
+                for cwd in ("a", "b")
+            )
+        )
+        assert not first.error.code, first.error
+        assert not second.error.code, second.error
+        folder = paths.sessions_dir / "ses_1"
+        assert (folder / "a").is_dir() and (folder / "b").is_dir()
+        assert (folder.stat().st_mode & 0o777) == 0o700
+
+    run(broker, gateway, paths, body, allow_direct=True)
+
+
+def test_an_ended_process_keeps_its_output_for_a_late_pull(broker, gateway, paths):
+    async def body(node, engine):
+        opened = await engine.open("echo", "done")
+        data, end = await engine.all_output(opened.output_inbox)
+        assert data == b"done\n" and end.closed
+        running = node.server.processes[opened.process_id]
+        # Many watchdog ticks after the close was taken: the source is still
+        # there for a reader whose last pull was lost (it releases itself
+        # LINGER_SECONDS after the close).
+        await asyncio.sleep(20 * node.server.tick_seconds)
+        assert not running.source.gone.is_set()
+        assert running.source._subscription is not None
 
     run(broker, gateway, paths, body)
 

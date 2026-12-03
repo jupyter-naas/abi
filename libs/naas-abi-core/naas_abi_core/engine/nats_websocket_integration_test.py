@@ -651,7 +651,9 @@ def test_removing_a_machine_cuts_its_node_off_within_seconds(stack, tmp_path):
 # -- abi-node: key rotation and revocation, with the SDK's node server ------------------
 
 
-def _ticking_node(stack, tmp_path, account_id: str, key: str, **options):
+def _ticking_node(
+    stack, tmp_path, account_id: str, key: str, *, transport_factory=None, **options
+):
     """The SDK's node for ``account_id``, direct mode only (no gateway): what
     rotation and revocation do to a running process does not depend on where
     it runs."""
@@ -675,8 +677,16 @@ def _ticking_node(stack, tmp_path, account_id: str, key: str, **options):
     server = NodeServer(
         record,
         key,
-        transport_factory=lambda k, **o: Transport(
-            stack["wss"], k, timeout=2, tls=stack["tls"], reconnect_time_wait=0.2, **o
+        transport_factory=transport_factory
+        or (
+            lambda k, **o: Transport(
+                stack["wss"],
+                k,
+                timeout=2,
+                tls=stack["tls"],
+                reconnect_time_wait=0.2,
+                **o,
+            )
         ),
         jailed=None,
         direct=DirectSessions(tmp_path / "sessions"),
@@ -692,7 +702,7 @@ def _ticking_node(stack, tmp_path, account_id: str, key: str, **options):
 TICKER = "i=0; while true; do echo $i; i=$((i+1)); sleep 0.05; done"
 
 
-async def _open_ticker(engine, token: str):
+async def _open_ticker(engine, token: str, session: str = "ses_1"):
     from naas_abi_proto.node import contract
     from naas_abi_proto.node.v1 import node_pb2 as node_pb
     from naas_abi_sdk.app_frames import FrameReader
@@ -700,7 +710,7 @@ async def _open_ticker(engine, token: str):
     reply = await engine.request(
         contract.subject(token, "open"),
         node_pb.OpenRequest(
-            session_id="ses_1",
+            session_id=session,
             owner="usr_ada",
             command="sh",
             args=["-c", TICKER],
@@ -758,7 +768,7 @@ def test_the_node_rotates_its_key_and_drops_no_process(stack, tmp_path):
             assert ping.data is not None
             new_key = saved[-1]
             assert new_key != key and server.record.key_id == new_key.split("_")[2]
-            assert server.record.retired_key_id == ""  # the old one is revoked
+            assert server.record.retired_key_ids == []  # the old one is revoked
             await reader.stop()
         finally:
             await server.shutdown()
@@ -814,5 +824,145 @@ def test_a_revoked_node_stops_its_processes_and_exits_within_seconds(stack, tmp_
         assert elapsed < CUT_OFF_SECONDS + 8, elapsed
         assert process.done and process.exit_code is not None
         await reader.stop()
+
+    run(stack, scenario)
+
+
+def _in_order(ticks: list[int]) -> bool:
+    return ticks == list(range(ticks[0], ticks[0] + len(ticks)))
+
+
+def test_a_rotation_that_fails_part_of_the_way_keeps_the_old_connection(
+    stack, tmp_path, monkeypatch
+):
+    from naas_abi_proto.node import contract
+    from naas_abi_sdk.iam import IamClient
+
+    iam = stack["iam"]
+    account_id, key = account(iam, "machine/ada-laptop-a1b2c3")
+    old_id = key.split("_")[2]
+    server, token, saved = _ticking_node(
+        stack, tmp_path, account_id, key, rotate_before=timedelta(days=0)
+    )
+
+    def active_keys() -> set[str]:
+        with as_service_account("engine"):
+            return {k.key_id for k in iam.list_keys(account_id) if not k.revoked_at}
+
+    async def refused(*args, **kwargs):
+        raise RuntimeError("subscription refused")
+
+    async def scenario(engine, served):
+        await server.start()
+        try:
+            _, first = await _open_ticker(engine, token, "ses_1")
+            _, second = await _open_ticker(engine, token, "ses_2")
+            for reader in (first, second):
+                assert _in_order(await _ticks(reader, 3))
+            while not server.record.key_expires_at:  # the check at the start
+                await asyncio.sleep(0.05)
+            # The key has 90 days: from now on a check rotates.
+            server.rotate_before = timedelta(days=100)
+            old_connection = server.nc
+            sources = [r.source for r in server.processes.values()]
+            # The second source cannot subscribe on the new connection, after
+            # the operations and the first source did.
+            sources[1].subscribe_on = refused
+            with pytest.raises(RuntimeError, match="subscription refused"):
+                await server.check_key()
+            assert server.nc is old_connection and old_connection.is_connected
+            assert server.rotations == 0 and saved == []
+            assert all(source.nc is old_connection for source in sources)
+            assert server.record.key_id == old_id
+            assert active_keys() == {old_id}  # the new key was revoked
+            for reader in (first, second):
+                assert _in_order(await _ticks(reader, 20))
+            ping = await engine.request(contract.subject(token, "ping"), b"", timeout=5)
+            assert ping.data is not None
+
+            # Again, and IAM cannot revoke the new key: the node keeps it to
+            # revoke at the next check.
+            real_revoke = IamClient.revoke_key
+
+            async def unreachable(self, request):
+                raise RuntimeError("IAM unreachable")
+
+            monkeypatch.setattr(IamClient, "revoke_key", unreachable)
+            with pytest.raises(RuntimeError, match="subscription refused"):
+                await server.check_key()
+            monkeypatch.setattr(IamClient, "revoke_key", real_revoke)
+            (left,) = server.record.retired_key_ids
+            assert active_keys() == {old_id, left}
+
+            # The next check revokes it, then rotates; no process lost a tick.
+            del sources[1].subscribe_on
+            assert await server.check_key()
+            assert server.rotations == 1 and server.nc is not old_connection
+            assert old_connection.is_closed
+            assert all(source.nc is server.nc for source in sources)
+            assert server.record.retired_key_ids == []
+            assert active_keys() == {server.record.key_id}
+            for reader in (first, second):
+                assert _in_order(await _ticks(reader, 20))
+                await reader.stop()
+        finally:
+            await server.shutdown()
+
+    run(stack, scenario)
+
+
+def test_up_with_a_revoked_key_exits_3_within_seconds(stack, tmp_path, monkeypatch):
+    """The transport of ``abi-node up`` tries again for ever; the node stops
+    at the third refusal, and leaves no WebSocket session open."""
+    import io
+
+    import aiohttp
+    from naas_abi_sdk.node import commands
+    from naas_abi_sdk.node.server import EXIT_REVOKED
+    from naas_abi_sdk.node.state import NodePaths
+
+    iam = stack["iam"]
+    account_id, key = account(iam, "machine/ada-laptop-a1b2c3")
+    with as_service_account("engine"):
+        iam.revoke_key(account_id, key.split("_")[2])
+    ctx = commands.Context(
+        NodePaths(tmp_path / "config", tmp_path / "state"),
+        io.StringIO(),
+        io.StringIO(),
+        io.StringIO(),
+    )
+    holder: list = []
+    server, _, _ = _ticking_node(
+        stack,
+        tmp_path,
+        account_id,
+        key,
+        transport_factory=lambda k, **o: ctx.transport(
+            holder[0].record, k, tls=stack["tls"], reconnect_time_wait=0.2, **o
+        ),
+    )
+    holder.append(server)
+    open_sessions: set[int] = set()
+    made, closed = aiohttp.ClientSession.__init__, aiohttp.ClientSession.close
+
+    def init(session, *args, **kwargs):
+        made(session, *args, **kwargs)
+        open_sessions.add(id(session))
+
+    async def close(session):
+        open_sessions.discard(id(session))
+        return await closed(session)
+
+    monkeypatch.setattr(aiohttp.ClientSession, "__init__", init)
+    monkeypatch.setattr(aiohttp.ClientSession, "close", close)
+
+    async def scenario(engine, served):
+        started = time.monotonic()
+        code = await asyncio.wait_for(commands.serve(server), 30)
+        elapsed = time.monotonic() - started
+        assert code == EXIT_REVOKED
+        assert elapsed < 10, elapsed
+        assert server.revoked.is_set() and server.nc is None
+        assert not open_sessions
 
     run(stack, scenario)

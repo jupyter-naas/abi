@@ -276,9 +276,12 @@ class DirectSessions:
         """Start ``argv`` in the session's folder; returns it and its folder."""
         base = private_dir(self.sessions_dir)
         folder = self.folder(session_id)
-        if not folder.exists():
-            folder.mkdir(mode=0o700)
-            (folder / SESSION_FILE).write_text(session_id)
+        # NodeServer takes one open of a session at a time; exist_ok is a
+        # second guard against two first opens.
+        folder.mkdir(mode=0o700, exist_ok=True)
+        marker = folder / SESSION_FILE
+        if not marker.exists():
+            marker.write_text(session_id)
         workdir = folder / relative_folder(cwd)
         workdir.mkdir(parents=True, exist_ok=True)
         assert workdir.resolve().is_relative_to(base.resolve())

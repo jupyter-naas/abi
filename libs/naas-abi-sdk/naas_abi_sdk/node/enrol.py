@@ -8,6 +8,7 @@ gets the same answer (``ENROL_REFUSED``): wrong, used or expired.
 
 from __future__ import annotations
 
+import ipaddress
 import json
 import platform
 import re
@@ -73,13 +74,46 @@ def check_name(name: str) -> str:
     return name
 
 
+def loopback(host: str | None) -> bool:
+    """Whether ``host`` is this machine (``localhost``, 127.0.0.0/8, ``::1``)."""
+    if not host:
+        return False
+    if host.lower() == "localhost" or host.lower().endswith(".localhost"):
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
 def api_base(api_url: str) -> str:
+    """The API's base URL. Plain http:// only to this machine: the code and
+    the key would cross the network in clear."""
     parts = urlsplit(api_url.strip())
     if parts.scheme not in ("https", "http") or not parts.netloc:
         raise EnrolError(f"The API URL is https://<host>, not {api_url!r}")
     if parts.username or parts.password or parts.query or parts.fragment:
         raise EnrolError("The API URL holds no login, query or fragment")
+    if parts.scheme == "http" and not loopback(parts.hostname):
+        raise EnrolError(
+            "The API URL is https://<host>: plain http:// is only for this machine "
+            "(localhost, 127.0.0.1, ::1)"
+        )
     return f"{parts.scheme}://{parts.netloc}{parts.path.rstrip('/')}"
+
+
+def check_nats_url(nats_url: str) -> str:
+    """The broker URL of an enrolment: wss://, or another scheme only to
+    this machine."""
+    parts = urlsplit(nats_url)
+    if not parts.hostname or parts.username or parts.password:
+        raise EnrolError("The API's answer holds no broker URL")
+    if parts.scheme != "wss" and not loopback(parts.hostname):
+        raise EnrolError(
+            f"The API's broker URL is {parts.scheme}://, not wss://: the key "
+            "would cross the network in clear"
+        )
+    return nats_url
 
 
 Post = Callable[[str, bytes], tuple[int, bytes]]
@@ -147,7 +181,7 @@ def enrol(
         machine = answer.get("machine") or {}
         record = NodeRecord(
             api_url=base,
-            nats_url=str(answer["nats_url"]),
+            nats_url=check_nats_url(str(answer["nats_url"])),
             machine_id=str(answer["machine_id"]),
             name=str(machine.get("name") or machine_name),
             account_id=str(machine.get("account_id") or ""),

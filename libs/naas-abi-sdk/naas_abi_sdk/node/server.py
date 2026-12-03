@@ -12,11 +12,13 @@
   killed.
 * A heartbeat goes to ``<prefix>.heartbeat`` every ``HEARTBEAT_SECONDS``.
 * Key rotation: when the key has less than 15 days left, the node makes a new
-  key for its own account, connects with it, moves its subscriptions and the
-  output of every process to the new connection, writes the new key, closes
-  the old connection and revokes the old key. A failed step is tried again
-  later; the node goes on with the key it has.
-* Revocation: when the broker refuses the key at reconnects
+  key for its own account, connects with it and subscribes there to its
+  operations and the output of every process. Only when all of that worked
+  does it switch: it writes the new key, leaves the old subscriptions, closes
+  the old connection and revokes the old key. A failed rotation leaves the old
+  connection as it was, and the new key is revoked (now, or at the next key
+  check); it is tried again later.
+* Revocation: when the broker refuses the key at connects or reconnects
   (``REFUSALS_TO_STOP`` in a row), the node stops every process, keeps the
   sandboxes and ends with ``EXIT_REVOKED``.
 
@@ -44,6 +46,7 @@ from naas_abi_proto.node import contract
 from naas_abi_proto.node.v1 import node_pb2 as pb
 
 from naas_abi_sdk.app_frames import NORMAL, FrameSource, PeerGone
+from naas_abi_sdk.broker_flush import flush_to_broker
 from naas_abi_sdk.iam import IamClient
 from naas_abi_sdk.messages import reply
 from naas_abi_sdk.node.direct import DirectSessions, ProcessClosedError, relative_folder
@@ -64,6 +67,11 @@ ROTATION_CHECK_SECONDS = 3600.0
 ROTATION_RETRY_SECONDS = 600.0
 # Refused reconnects in a row that mean the key is revoked.
 REFUSALS_TO_STOP = 3
+# The new connection of a key rotation: its refusals do not mean a revoked key.
+ROTATION_CONNECT_SECONDS = 30.0
+# At most this many session ids in a heartbeat (a session id is 128 characters
+# or less): the heartbeat stays far below the broker's message limit.
+MAX_HEARTBEAT_SESSIONS = 256
 EXIT_REVOKED = 3
 EXIT_LOST = 4
 REVOKED_MESSAGE = (
@@ -138,6 +146,12 @@ class _Box:
     transport: Transport | None = None
 
 
+@dataclass
+class _SessionLock:
+    lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+    users: int = 0  # the calls that hold it or wait for it
+
+
 TransportFactory = Callable[..., Transport]
 
 
@@ -166,6 +180,7 @@ class NodeServer:
         rotation_retry_seconds: float = ROTATION_RETRY_SECONDS,
         rotate_before: timedelta = ROTATE_BEFORE,
         refusals_to_stop: int = REFUSALS_TO_STOP,
+        rotation_connect_seconds: float = ROTATION_CONNECT_SECONDS,
     ) -> None:
         self.record = record
         self._key = key
@@ -186,6 +201,7 @@ class NodeServer:
         self.rotation_retry_seconds = rotation_retry_seconds
         self.rotate_before = rotate_before
         self.refusals_to_stop = refusals_to_stop
+        self.rotation_connect_seconds = rotation_connect_seconds
         self.token = contract.check_token(record.subject_token)
         self.prefix = contract.prefix(self.token)
         self.processes: dict[str, Running] = {}
@@ -202,6 +218,11 @@ class NodeServer:
         self._gateway_ready = jailed is not None
         self._sessions_seen: list[str] = []
         self._rotation_lock = asyncio.Lock()
+        # The transport of the first connect, until it is self.transport.
+        self._starting: Transport | None = None
+        # One open or close_session at a time for a session (its sandbox or
+        # its folder is made at the first open).
+        self._session_locks: dict[str, _SessionLock] = {}
 
     # -- the connection ------------------------------------------------------------
 
@@ -209,7 +230,13 @@ class NodeServer:
         box = _Box()
 
         async def on_error(error: Exception) -> None:
-            if box.transport is not self.transport or not refused_login(error):
+            # A refusal counts on the node's connection and on its first
+            # connect; not on the new connection of a rotation.
+            if box.transport is None or not refused_login(error):
+                return
+            if box.transport is not self.transport and (
+                box.transport is not self._starting
+            ):
                 return
             self._refusals += 1
             logger.warning(
@@ -232,17 +259,20 @@ class NodeServer:
     async def start(self) -> None:
         """Connect with the key, serve ``node/v1`` and start the heartbeat,
         the watchdog and the key check. A refused key is ``CallFailed``
-        (``REVOKED``)."""
+        (``REVOKED``): refused ``refusals_to_stop`` times when the transport
+        tries again, which it does for ever otherwise. ``request_stop`` during
+        the connect returns at once, not connected."""
         transport = self._transport(self._key)
+        self._starting = transport
         try:
-            nc = await transport.connect()
-        except Exception as exc:
-            await transport.close()
-            if refused_login(exc):
-                raise CallFailed("REVOKED", REVOKED_MESSAGE) from None
-            raise
+            nc = await self._first_connect(transport)
+        finally:
+            self._starting = None
+        if nc is None:
+            return
         self.transport, self.nc = transport, nc
-        await self._serve(nc)
+        self._refusals = 0
+        self._subscriptions = await self._serve(nc)
         await self._refresh_facts()
         await self._heartbeat()
         self._loops = [
@@ -252,20 +282,63 @@ class NodeServer:
         ]
         logger.info("Serving %s", self.prefix)
 
-    async def _serve(self, nc: Any) -> list[Any]:
-        subscriptions = [
-            await nc.subscribe(
-                contract.subject(self.token, op), queue=QUEUE, cb=self._on_request
-            )
-            for op in contract.OPERATIONS
+    async def _first_connect(self, transport: Transport) -> Any:
+        """The connection, or None after ``request_stop``. It stops trying
+        when the key is refused (``revoked``, set by the error callback)."""
+        connecting = asyncio.ensure_future(transport.connect())
+        waits = [
+            asyncio.ensure_future(event.wait())
+            for event in (self.revoked, self.stopped)
         ]
-        await nc.flush()
-        self._subscriptions = subscriptions
+        try:
+            await asyncio.wait(
+                [connecting, *waits], return_when=asyncio.FIRST_COMPLETED
+            )
+        finally:
+            for wait in waits:
+                wait.cancel()
+            if not connecting.done():
+                connecting.cancel()
+            await asyncio.gather(connecting, *waits, return_exceptions=True)
+        failure: BaseException | None = None
+        if not connecting.cancelled():
+            failure = connecting.exception()
+            if failure is None and not self.revoked.is_set():
+                return connecting.result()
+        with contextlib.suppress(Exception):
+            await transport.close()
+        if self.revoked.is_set() or (failure is not None and refused_login(failure)):
+            self.revoked.set()
+            raise CallFailed("REVOKED", REVOKED_MESSAGE)
+        if failure is not None:
+            raise failure
+        return None  # stopped
+
+    async def _serve(self, nc: Any) -> list[Any]:
+        """The operations' subscriptions on ``nc``, flushed. On a failure the
+        ones made are left and the error goes on."""
+        subscriptions: list[Any] = []
+        try:
+            for op in contract.OPERATIONS:
+                subscriptions.append(
+                    await nc.subscribe(
+                        contract.subject(self.token, op),
+                        queue=QUEUE,
+                        cb=self._on_request,
+                    )
+                )
+            await flush_to_broker(nc)
+        except BaseException:
+            await _leave(subscriptions)
+            raise
         return subscriptions
 
     async def run(self) -> int:
         """Serve until ``request_stop`` or a revoked key; the exit status."""
         await self.start()
+        if self.nc is None:  # stopped while it connected
+            await self.shutdown()
+            return 0
         waits = [
             asyncio.ensure_future(event.wait())
             for event in (self.stopped, self.revoked, self.lost)
@@ -370,6 +443,32 @@ class NodeServer:
         if request.cols >= 10000 or request.rows >= 10000:
             raise CallFailed("INVALID_ARGUMENT", "Bad terminal size")
         credentials = list(request.credentials)
+        async with self._session_lock(session):
+            return await self._open_locked(request, argv, env, cwd, credentials)
+
+    @contextlib.asynccontextmanager
+    async def _session_lock(self, session: str) -> Any:
+        """One ``open`` or ``close_session`` at a time for ``session``: two
+        first opens would both make its sandbox or its folder."""
+        held = self._session_locks.setdefault(session, _SessionLock())
+        held.users += 1
+        try:
+            async with held.lock:
+                yield
+        finally:
+            held.users -= 1
+            if not held.users:
+                self._session_locks.pop(session, None)
+
+    async def _open_locked(
+        self,
+        request: pb.OpenRequest,
+        argv: list[str],
+        env: dict[str, str],
+        cwd: str,
+        credentials: list[str],
+    ) -> pb.OpenResponse:
+        session = request.session_id
         try:
             if request.direct:
                 process, folder = await self._open_direct(
@@ -388,7 +487,15 @@ class NodeServer:
         source = _Source(
             self.nc, clock=self.clock, inbox=inbox, idle_seconds=math.inf, queue=QUEUE
         )
-        await source.start()
+        try:
+            await source.start()
+            if source.nc is not self.nc:  # a key rotation switched meanwhile
+                await source.rebind(self.nc)
+        except BaseException:
+            await source.stop()
+            with contextlib.suppress(Exception):
+                await process.kill()
+            raise
         running = Running(
             id=process_id,
             session=session,
@@ -559,6 +666,12 @@ class NodeServer:
         session = request.session_id
         if not _SESSION.fullmatch(session):
             raise CallFailed("INVALID_ARGUMENT", "Bad session id")
+        async with self._session_lock(session):
+            await self._close_session(session)
+        logger.info("Session %s closed", session)
+        return pb.CloseSessionResponse()
+
+    async def _close_session(self, session: str) -> None:
         mine = [r for r in self.processes.values() if r.session == session]
         await asyncio.gather(*(self._kill(r) for r in mine), return_exceptions=True)
         for running in mine:
@@ -573,8 +686,6 @@ class NodeServer:
             except OpenShellError as exc:
                 raise CallFailed(f"SANDBOX_{exc.code}", str(exc)) from None
         await asyncio.to_thread(self.direct.close_session, session)
-        logger.info("Session %s closed", session)
-        return pb.CloseSessionResponse()
 
     # -- the watchdog, the heartbeat and the facts ------------------------------------
 
@@ -616,12 +727,10 @@ class NodeServer:
                     )
                     self._spawn(self._kill(running))
             elif now - running.ended_at > KEEP_ENDED_SECONDS:
+                # The source released itself LINGER_SECONDS after its close was
+                # taken (a reader may pull the last batch again until then).
                 await source.stop()
                 self.processes.pop(running.id, None)
-            elif (
-                source.done.is_set() or source.gone.is_set()
-            ) and source._subscription is not None:
-                await source.stop()
 
     def _facts(self) -> pb.NodeFacts:
         sessions = set(self._sessions_seen)
@@ -632,7 +741,7 @@ class NodeServer:
             node_version=self.version,
             direct_allowed=self.allow_direct,
             gateway_ready=self._gateway_ready,
-            open_sessions=sorted(sessions),
+            open_sessions=sorted(sessions)[:MAX_HEARTBEAT_SESSIONS],
         )
 
     async def _refresh_facts(self) -> None:
@@ -655,6 +764,9 @@ class NodeServer:
         heartbeat = pb.Heartbeat(facts=self._facts())
         heartbeat.at.FromDatetime(self.now())
         try:
+            # The only raw send of the node: NodeFacts, a few short strings and
+            # at most MAX_HEARTBEAT_SESSIONS session ids (core's
+            # nats_send_sites_test.py lists it).
             await self.nc.publish(
                 contract.subject(self.token, contract.HEARTBEAT),
                 heartbeat.SerializeToString(),
@@ -695,10 +807,10 @@ class NodeServer:
         return None
 
     async def check_key(self) -> bool:
-        """Revoke a key left from a rotation; rotate when the key has less than
-        ``rotate_before`` left. True when it rotated."""
-        if self.record.retired_key_id:
-            await self._revoke(self.record.retired_key_id)
+        """Revoke the keys left from rotations; rotate when the key has less
+        than ``rotate_before`` left. True when it rotated."""
+        for key_id in list(self.record.retired_key_ids):
+            await self._revoke(key_id)
         expiry = await self.key_expiry()
         if expiry is not None:
             self.record.key_expires_at = expiry.isoformat()
@@ -719,8 +831,14 @@ class NodeServer:
         except Exception as exc:
             if "NOT_FOUND" not in str(getattr(exc, "code", "")):
                 raise
-        if self.record.retired_key_id == key_id:
-            self.record.retired_key_id = ""
+        if key_id in self.record.retired_key_ids:
+            self.record.retired_key_ids.remove(key_id)
+            self._save_record(self.record)
+
+    def _retire(self, key_id: str) -> None:
+        """Keep ``key_id`` to revoke at the next key check."""
+        if key_id and key_id not in self.record.retired_key_ids:
+            self.record.retired_key_ids.append(key_id)
             self._save_record(self.record)
 
     async def rotate(self) -> None:
@@ -740,37 +858,47 @@ class NodeServer:
         )
         new_key, new_id = made.value, made.key.key_id
         transport = self._transport(new_key)
+        served: list[Any] = []
+        moving: dict[int, tuple[_Source, Any]] = {}
         try:
-            nc = await transport.connect()
-            previous = self._subscriptions
-            await self._serve(nc)
-            for running in list(self.processes.values()):
-                await running.source.rebind(nc)
-        except BaseException:
+            nc = await asyncio.wait_for(
+                transport.connect(), self.rotation_connect_seconds
+            )
+            served = await self._serve(nc)
+            # Every source subscribes on the new connection too, the old
+            # subscriptions stay: a failure here leaves the node as it was. A
+            # process opened meanwhile is taken at the next turn.
+            while pending := [
+                r.source for r in self.processes.values() if id(r.source) not in moving
+            ]:
+                for source in pending:
+                    moving[id(source)] = (source, await source.subscribe_on(nc))
+                await flush_to_broker(nc)
+        except BaseException as exc:
+            await _leave([*served, *(sub for _, sub in moving.values())])
             with contextlib.suppress(Exception):
                 await transport.close()
-            with contextlib.suppress(Exception):
-                await IamClient(old).revoke_key(
-                    iam_pb2.RevokeKeyRequest(
-                        principal_id=self.record.account_id, key_id=new_id
-                    )
-                )
+            await self._drop_new_key(old, new_id, exc)
             raise
+        # The switch: no await until every source and the operations answer
+        # on the new connection.
+        previous = self._subscriptions
+        left = [source.switch(nc, sub) for source, sub in moving.values()]
         old_id = self.record.key_id
-        self._save_key(new_key)
+        self.transport, self.nc = transport, nc
+        self._subscriptions = served
         self._key = new_key
+        self._refusals = 0
         self.record.key_id = new_id
         if made.key.HasField("expires_at"):
             self.record.key_expires_at = made.key.expires_at.ToDatetime(
                 tzinfo=UTC
             ).isoformat()
-        self.record.retired_key_id = old_id
+        if old_id and old_id not in self.record.retired_key_ids:
+            self.record.retired_key_ids.append(old_id)
+        self._save_key(new_key)
         self._save_record(self.record)
-        self.transport, self.nc = transport, nc
-        self._refusals = 0
-        for subscription in previous:
-            with contextlib.suppress(Exception):
-                await subscription.unsubscribe()
+        await _leave([*previous, *left])
         with contextlib.suppress(Exception):
             await old.close()
         self.rotations += 1
@@ -781,6 +909,38 @@ class NodeServer:
             logger.warning(
                 "The old key is not revoked yet (%s): next check", type(exc).__name__
             )
+
+    async def _drop_new_key(
+        self, old: Transport, key_id: str, failure: BaseException
+    ) -> None:
+        """A rotation failed: revoke its new key, or keep it to revoke at the
+        next key check."""
+        logger.warning(
+            "Key rotation failed (%s); the node keeps its key",
+            type(failure).__name__,
+        )
+        try:
+            await IamClient(old).revoke_key(
+                iam_pb2.RevokeKeyRequest(
+                    principal_id=self.record.account_id, key_id=key_id
+                )
+            )
+        except BaseException as exc:
+            logger.warning(
+                "The new key of the failed rotation is not revoked yet (%s): "
+                "next check",
+                type(exc).__name__,
+            )
+            self._retire(key_id)
+            if not isinstance(exc, Exception):
+                raise
+
+
+async def _leave(subscriptions: Sequence[Any]) -> None:
+    for subscription in subscriptions:
+        if subscription is not None:
+            with contextlib.suppress(Exception):
+                await subscription.unsubscribe()
 
 
 def _no_credentials(names: Sequence[str]) -> Mapping[str, str]:

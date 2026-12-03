@@ -175,8 +175,10 @@ class NodeRecord:
     key_id: str
     owner: str = ""
     key_expires_at: str = ""  # ISO 8601, read from IAM at "up"
-    # A key the node replaced and could not revoke yet: revoked at the next try.
-    retired_key_id: str = ""
+    # Keys of this account the node no longer uses and could not revoke yet
+    # (the old key of a rotation, or the new key of a rotation that failed):
+    # revoked at the next key check. IAM keeps at most 5 active keys for an account.
+    retired_key_ids: list[str] = field(default_factory=list)
     gateway_port: int = 17680
     extra: dict[str, Any] = field(default_factory=dict)
 
