@@ -12,13 +12,16 @@
 # .env.dokploy. Guide: https://docs.naas.ai/user-guide/deploy/dokploy
 #
 # Several stacks can share a server, and the services Traefik reaches (abi,
-# nexus-web{% if INCLUDE_CODING %}, coder, forgejo{% endif %}) join `dokploy-network` under their service
-# names, which every stack shares. Calls between them therefore use the
-# stack-unique aliases `${ABI_STACK_NAME}-<service>`, which exist only on this
-# stack's own network.
+# nexus-web{% if INCLUDE_CODING %}, coder, forgejo{% endif %}{% if NATS %}, and nats-ws with the `machines` profile{% endif %}) join `dokploy-network` under
+# their service names, which every stack shares. Calls between them therefore
+# use the stack-unique aliases `${ABI_STACK_NAME}-<service>`, which exist only
+# on this stack's own networks. The data services and the broker stay off
+# dokploy-network.
 {% if NATS %}
 # NATS mode: kernel services, the bus (JetStream), module jobs and discovery go
-# through the `nats` service. The engine reads config.dokploy.yaml.
+# through the `nats` service. The engine reads config.dokploy.yaml. Enrolled
+# machines reach the broker at wss://<PUBLIC_API_HOST>/nats through the
+# `nats-ws` relay, which runs only with the `machines` profile.
 {% else %}
 # Classic mode: RabbitMQ bus and Dagster. The engine reads config.dokploy.yaml.
 {% endif %}
@@ -436,11 +439,69 @@ services:
       timeout: 5s
       start_period: 15s
       retries: 10
+    # Never on dokploy-network: there, the other stacks of the server could
+    # reach its client port (4222), and their engines, which call `nats` by
+    # its bare name, could pick this broker. Enrolled machines come in
+    # through the nats-ws relay below.
     networks:
       abi-network: {}
       # nats.conf binds the monitoring port to this alias.
       nats-monitor:
         aliases: [nats-monitor]
+      # The nats-ws relay reaches the WebSocket listener here, by this
+      # stack-unique alias: the relay is on dokploy-network too, where the bare
+      # name `nats` can be another stack's service.
+      nats-ws:
+        aliases:
+          - ${ABI_STACK_NAME}-nats
+
+  # -----------------------------------------------------------------------------
+  # nats-ws - the way in for enrolled machines: wss://<PUBLIC_API_HOST>/nats
+  # -----------------------------------------------------------------------------
+  # Off by default: add `machines` to COMPOSE_PROFILES in the Environment tab
+  # (`mcp,machines` with the MCP server) to run it. Without it there is no
+  # /nats route. Make a machine's key in the `abi` container:
+  #   abi iam machine create <name>
+  # To turn it off, remove the profile and deploy: a deploy does not stop a
+  # relay that already runs (--remove-orphans keeps it), so stop it on the
+  # server, `docker compose -p <Dokploy app name> rm --stop --force nats-ws`,
+  # and revoke the machine keys (`abi iam machine revoke <name>`).
+  # Traefik reaches only containers on dokploy-network, and nats stays off it.
+  # This relay joins dokploy-network and the internal nats-ws network, which
+  # only it and nats join, and forwards to the broker's WebSocket listener
+  # (nats.conf, port 8080), to nothing else. TLS ends at Traefik; the relay
+  # speaks plain HTTP (no automatic HTTPS, no admin endpoint). Other stacks on
+  # the server can reach it too, as Traefik does: that is the public way in,
+  # where the broker's auth callout admits `machine/` accounts only.
+  # It reads no .env, holds no secret and keeps nothing: /data and /config,
+  # volumes in the Caddy image, are in memory here.
+  # Known limit: NATS does not read X-Forwarded-For, so the broker and its
+  # auth callout see the relay's address, not the machine's.
+  nats-ws:
+    image: caddy:2-alpine
+    pull_policy: always
+    restart: unless-stopped
+    profiles: ["machines"]
+    command: ["caddy", "reverse-proxy", "--from", ":8080", "--to", "${ABI_STACK_NAME}-nats:8080"]
+    tmpfs:
+      - /data
+      - /config
+    depends_on:
+      nats:
+        condition: service_healthy
+    labels:
+      - traefik.enable=true
+      - traefik.docker.network=dokploy-network
+      - traefik.http.routers.${ABI_STACK_NAME}-nats.rule=Host(`${PUBLIC_API_HOST}`) && Path(`/nats`)
+      - traefik.http.routers.${ABI_STACK_NAME}-nats.entrypoints=websecure
+      - traefik.http.routers.${ABI_STACK_NAME}-nats.tls.certresolver=${TRAEFIK_CERT_RESOLVER:-letsencrypt}
+      # Ahead of the API router, whose priority is the length of its rule.
+      - traefik.http.routers.${ABI_STACK_NAME}-nats.priority=1000
+      - traefik.http.routers.${ABI_STACK_NAME}-nats.service=${ABI_STACK_NAME}-nats
+      - traefik.http.services.${ABI_STACK_NAME}-nats.loadbalancer.server.port=8080
+    networks:
+      dokploy-network: {}
+      nats-ws: {}
 
   # -----------------------------------------------------------------------------
   # idp - the built-in identity provider (naas-abi-idp)
@@ -877,6 +938,11 @@ networks:
   # The NATS monitoring port, shared by the broker and the engine only: it
   # lists every connection and subscription, and has no login.
   nats-monitor:
+    driver: bridge
+    internal: true
+  # The broker's WebSocket listener, shared by the broker and the nats-ws relay
+  # only.
+  nats-ws:
     driver: bridge
     internal: true
 {% endif %}

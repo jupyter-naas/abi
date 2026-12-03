@@ -5,6 +5,17 @@ the external ``dokploy-network`` instead of the local Caddy service, publishes
 no host port, and builds ``abi`` from the project Dockerfile on each deploy.
 Its values live in Dokploy's Environment tab; this command writes a starting
 set to the gitignored ``.env.dokploy``. See https://docs.naas.ai/user-guide/deploy/dokploy.md.
+
+The data services and the broker stay off ``dokploy-network``: every stack on
+the server shares it, so ``nats`` there would open its client port (4222) to
+the other stacks, and their engines, which call ``nats`` by its bare name,
+could pick this broker. In NATS mode, enrolled machines reach the broker's
+WebSocket listener at ``wss://<PUBLIC_API_HOST>/nats`` through the ``nats-ws``
+relay: a Caddy ``reverse-proxy`` on ``dokploy-network`` and on an internal
+network that only it and ``nats`` join. It runs only with the Compose profile
+``machines`` (``COMPOSE_PROFILES`` in the Environment tab), and holds no
+secret, no ``.env`` and no volume. NATS does not read ``X-Forwarded-For``: the
+broker and its auth callout see the relay's address.
 """
 
 import os
@@ -815,10 +826,11 @@ def setup_dokploy_deploy(
             values={
                 **DEFAULT_ENV_VALUES,
                 "NATS": nats,
-                # No WebSocket listener for enrolled machines yet: Traefik
-                # reaches only containers on dokploy-network, and nats there
-                # would open its client port to the server's other stacks.
-                "NATS_WEBSOCKET": False,
+                # The broker's WebSocket listener for enrolled machines, on
+                # the stack's networks only: the nats-ws relay (profile
+                # `machines`) carries it from Traefik, and nats stays off
+                # dokploy-network.
+                "NATS_WEBSOCKET": nats,
                 "INCLUDE_CODING": include_coding,
                 "INCLUDE_HEADSCALE": False,
             },

@@ -440,8 +440,9 @@ def machine() -> None:
     """Enrolled machines (machine/<name>): their accounts and keys.
 
     A machine connects at wss://<PUBLIC_API_HOST>/nats, the broker's WebSocket
-    listener. Only the stacks of `abi deploy local` and ABI's own .deploy serve
-    it; `abi dev up` and `abi deploy dokploy` do not."""
+    listener. The stacks of `abi deploy local` and ABI's own .deploy serve it,
+    and `abi deploy dokploy` with the Compose profile `machines`; `abi dev up`
+    does not."""
 
 
 @machine.command("create")
@@ -479,7 +480,8 @@ def machine_create(
         click.echo(
             "Shown once: store it now, as ABI_SERVICE_KEY on the machine. It "
             f"connects at ABI_NATS_URL={broker_websocket_url()}, on a stack that "
-            "serves the broker's WebSocket listener (abi deploy local).",
+            "serves the broker's WebSocket listener (abi deploy local, or "
+            "abi deploy dokploy with the Compose profile machines).",
             err=True,
         )
 
