@@ -95,8 +95,8 @@ LEVELS = {
     "admin": (False, False, True, True),
 }
 # Platform-level types are reached by the platform admin alone, bar the model
-# list the platform companions carry (the catalog's PLATFORM_ACCESS): the model list
-# and the datasets of the platform, which every workspace role reads.
+# list the platform companions carry (the catalog's PLATFORM_ACCESS): the model list,
+# the datasets and the vector collections of the platform, which every workspace role reads.
 PLATFORM_VIEWER_ACTIONS = {
     "ListProviderModels",
     "GetProviderModel",
@@ -104,6 +104,10 @@ PLATFORM_VIEWER_ACTIONS = {
     "GetDataset",
     "PreviewDataset",
     "QueryDataset",
+    "ListVectorCollections",
+    "GetVectorCollection",
+    "ListCollectionVectors",
+    "SearchVectorCollection",
 }
 
 

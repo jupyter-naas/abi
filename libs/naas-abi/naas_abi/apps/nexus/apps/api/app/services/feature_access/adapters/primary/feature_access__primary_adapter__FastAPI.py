@@ -348,6 +348,50 @@ async def save_workspace_datasets(
     return await _call(service.set_datasets(user, workspace_id, body.changes, policy_id))
 
 
+class VectorsBody(BaseModel):
+    # ``{collection: offered}``: False closes a collection for the workspace, True reopens it.
+    changes: dict[str, bool] = Field(min_length=1, max_length=200)
+
+
+@router.get(
+    "/{workspace_id}/offer/vectors",
+    dependencies=[
+        guard(
+            "GetWorkspaceConfiguration",
+            denied="Only admins can view the workspace configuration",
+        )
+    ],
+)
+async def read_workspace_vectors(
+    workspace_id: str,
+    user: User = Signed,
+    service: FeatureAccessService = Service,
+    policy_id: str | None = PolicyParam,
+) -> dict[str, Any]:
+    """The vector collections of no workspace the caller lists, and whether the workspace
+    uses each (every one unless "<W> access", or "<O> access" above it, closes it);
+    ``?policy=``: what another policy of the workspace closes for its holders."""
+    return await _call(service.read_vectors(user, workspace_id, policy_id))
+
+
+@router.put(
+    "/{workspace_id}/offer/vectors",
+    dependencies=[declares(action) for action in WRITES],
+)
+async def save_workspace_vectors(
+    workspace_id: str,
+    body: VectorsBody,
+    user: User = Signed,
+    service: FeatureAccessService = Service,
+    policy_id: str | None = PolicyParam,
+) -> dict[str, Any]:
+    """Close or reopen vector collections, in one write of "<W> access" (or the policy
+    picked, ``?policy=``) as the caller (422 for a collection the organization closes;
+    403 from IAM, for instance reopening one, which lifts a Deny: the platform admin's).
+    Answers the collections after."""
+    return await _call(service.set_vectors(user, workspace_id, body.changes, policy_id))
+
+
 @router.put(
     "/{workspace_id}/offer",
     dependencies=[declares(action) for action in WRITES],
@@ -483,6 +527,26 @@ async def save_org_datasets(
     service: FeatureAccessService = Service,
 ) -> dict[str, Any]:
     return await _call(service.set_datasets(user, _org(org_id), body.changes))
+
+
+@org_router.get("/{org_id}/offer/vectors", dependencies=[READ_ORG])
+async def read_org_vectors(
+    org_id: str,
+    user: User = Signed,
+    service: FeatureAccessService = Service,
+) -> dict[str, Any]:
+    """The vector collections "<O> access" closes for every workspace of the organization."""
+    return await _call(service.read_vectors(user, _org(org_id)))
+
+
+@org_router.put("/{org_id}/offer/vectors", dependencies=[declares(action) for action in WRITES])
+async def save_org_vectors(
+    org_id: str,
+    body: VectorsBody,
+    user: User = Signed,
+    service: FeatureAccessService = Service,
+) -> dict[str, Any]:
+    return await _call(service.set_vectors(user, _org(org_id), body.changes))
 
 
 @org_router.get("/{org_id}/access-levels", dependencies=[READ_ORG])

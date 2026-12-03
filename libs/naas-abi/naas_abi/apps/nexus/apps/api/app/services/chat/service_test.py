@@ -916,7 +916,6 @@ def test_inject_augments_user_message_when_collection_exists(monkeypatch) -> Non
     @dataclass
     class _FakeMatch:
         metadata: dict
-        payload: dict
         score: float = 0.9
 
     class _FakeVectorStore:
@@ -926,8 +925,11 @@ def test_inject_augments_user_message_when_collection_exists(monkeypatch) -> Non
         def search_similar(self, collection_name, query_vector, k, **kwargs):
             return [
                 _FakeMatch(
-                    metadata={"user_id": "u", "filename": "report.txt"},
-                    payload={"text": "Important fact from the document."},
+                    metadata={
+                        "user_id": "u",
+                        "filename": "report.txt",
+                        "text": "Important fact from the document.",
+                    },
                 )
             ]
 
@@ -960,6 +962,55 @@ def test_inject_augments_user_message_when_collection_exists(monkeypatch) -> Non
     assert sources == ["report.txt"]
 
 
+def test_inject_embeds_the_question_with_the_index_model(monkeypatch) -> None:
+    """The index records the model its vectors come from: the question is embedded
+    with it (and its dimension), not with the caller's default."""
+    from naas_abi.apps.nexus.apps.api.app.services.chat.chat_file_embeddings import (
+        build_chat_collection_name,
+    )
+    from naas_abi_core.services.vector_store.IVectorStorePort import CollectionInfo
+
+    @dataclass
+    class _FakeMatch:
+        metadata: dict
+        score: float = 0.9
+
+    queries: list[int] = []
+
+    class _FakeVectorStore:
+        def list_collections(self):
+            return [build_chat_collection_name("conv-1")]
+
+        def get_collection_info(self, collection_name):
+            return CollectionInfo(collection_name, 16, "cosine", 1, "hash-v1")
+
+        def search_similar(self, collection_name, query_vector, k, **kwargs):
+            queries.append(len(query_vector))
+            return [_FakeMatch(metadata={"user_id": "u", "filename": "a.txt", "text": "Fact."})]
+
+    class _FakeEngine:
+        class services:
+            vector_store = _FakeVectorStore()
+
+    class _FakeModule:
+        engine = _FakeEngine()
+
+        @classmethod
+        def get_instance(cls):
+            return cls()
+
+    monkeypatch.setattr("naas_abi.ABIModule", _FakeModule, raising=False)
+
+    service = _make_service_with_no_adapter()
+    msgs = [_msg("user", "Tell me about the document.")]
+    result, sources = service._inject_chat_vector_context(
+        provider_messages=msgs, conversation_id="conv-1", user_id="u"
+    )
+
+    assert queries == [16]
+    assert sources == ["a.txt"]
+
+
 def test_inject_skips_chunks_from_other_users(monkeypatch) -> None:
     """Chunks belonging to a different user must not be injected (user isolation)."""
     from naas_abi.apps.nexus.apps.api.app.services.chat.chat_file_embeddings import (
@@ -969,7 +1020,6 @@ def test_inject_skips_chunks_from_other_users(monkeypatch) -> None:
     @dataclass
     class _FakeMatch:
         metadata: dict
-        payload: dict
         score: float = 0.9
 
     class _FakeVectorStore:
@@ -979,8 +1029,11 @@ def test_inject_skips_chunks_from_other_users(monkeypatch) -> None:
         def search_similar(self, collection_name, query_vector, k, **kwargs):
             return [
                 _FakeMatch(
-                    metadata={"user_id": "other-user", "filename": "secret.txt"},
-                    payload={"text": "Secret data belonging to another user."},
+                    metadata={
+                        "user_id": "other-user",
+                        "filename": "secret.txt",
+                        "text": "Secret data belonging to another user.",
+                    },
                 )
             ]
 

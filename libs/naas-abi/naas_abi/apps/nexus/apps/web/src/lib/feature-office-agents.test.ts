@@ -83,6 +83,16 @@ describe('resourceFromPath', () => {
       kind: 'repo',
       id: 'abi/monorepo',
     });
+    expect(resourceFromPath('/workspace/ws-1/vectors?collection=chat+notes&tab=search')).toEqual({
+      feature: 'vectors',
+      kind: 'vector_collection',
+      id: 'chat notes',
+    });
+    expect(resourceFromPath('/workspace/ws-1/vectors/chat%20notes?tab=search')).toEqual({
+      feature: 'vectors',
+      kind: 'vector_collection',
+      id: 'chat notes',
+    });
   });
 
   it('reads the map layers from the query that routeWithSearch adds', () => {
@@ -99,6 +109,7 @@ describe('resourceFromPath', () => {
 
   it('is null on list routes', () => {
     expect(resourceFromPath('/workspace/ws-1/datasets')).toBeNull();
+    expect(resourceFromPath('/workspace/ws-1/vectors')).toBeNull();
     expect(resourceFromPath('/workspace/ws-1/settings/agents')).toBeNull();
     expect(resourceFromPath('/workspace/ws-1/code/repos')).toBeNull();
   });

@@ -34,6 +34,22 @@ async def _dataset_catalog() -> list[tuple[str, str]]:
     return [(item.namespace, item.name) for item in items]
 
 
+async def _vector_catalog() -> list[str]:
+    """The engine's vector collections the caller lists that are placed in no workspace,
+    in the caller's call (the kernel filters); none without a vector store."""
+    from naas_abi import ABIModule
+    from naas_abi.apps.nexus.apps.api.app.services.vectors import access
+    from naas_abi.apps.nexus.apps.api.app.services.vectors.service import VectorsService
+    from starlette.concurrency import run_in_threadpool
+
+    services = ABIModule.get_instance().engine.services
+    if not services.vector_store_available():
+        return []
+    names = await run_in_threadpool(VectorsService(services.vector_store).names)
+    placed = await access.placements_of(names)
+    return [name for name in names if placed.get(name) is None]
+
+
 def _default() -> FeatureAccessService:
     from naas_abi.apps.nexus.apps.api.app.core import database
     from naas_abi.apps.nexus.apps.api.app.services.feature_access.adapters.secondary.postgres import (  # noqa: E501
@@ -66,6 +82,8 @@ def _default() -> FeatureAccessService:
         ontology_catalog=offer_ontology_catalog(lambda: ServiceRegistry.instance().ontology),
         # The datasets as the caller lists them (Settings › Datasets): the namespaces closed.
         dataset_catalog=_dataset_catalog,
+        # The vector collections of no workspace, as the caller lists them: those closed.
+        vector_catalog=_vector_catalog,
     )
 
 

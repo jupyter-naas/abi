@@ -145,7 +145,7 @@ describe('DatasetTablePage', () => {
     await open({ api });
     expect(tab('Schema')?.getAttribute('aria-selected')).toBe('true');
     const labels = [...(view?.host.querySelectorAll('[role="tab"]') ?? [])].map((t) => t.textContent?.replace(/\d+$/, ''));
-    expect(labels).toEqual(['Schema', 'SQL', 'Data']);
+    expect(labels).toEqual(['Schema', 'SQL', 'Table']);
     expect(api.preview).not.toHaveBeenCalled();
   });
 
@@ -169,7 +169,7 @@ describe('DatasetTablePage', () => {
     expect(kpi('Key')).toBe('id');
     expect(kpi('Updated')).toBe('—');
     expect(kpi('Volume')).toBe('—');
-    expect(tab('Data')?.getAttribute('aria-selected')).toBe('true');
+    expect(tab('Table')?.getAttribute('aria-selected')).toBe('true');
     expect(view?.host.querySelectorAll('[data-data-table] tbody tr[data-row]')).toHaveLength(2);
     expect(view?.host.querySelector('[data-data-table] .data-grid-footer')?.textContent).toBe('2 of 320,000 rows');
     // Export, no search: the preview is a sample.
@@ -197,7 +197,7 @@ describe('DatasetTablePage', () => {
     await view?.unmount();
     nav.search = 'tab=sql&snapshot=3';
     await open();
-    await view?.click(tab('Data'));
+    await view?.click(tab('Table'));
     expect(nav.replaced.at(-1)).toBe('/workspace/ws/datasets/clockify/entries?tab=data&snapshot=3');
     await view?.click(tab('Schema'));
     expect(nav.replaced.at(-1)).toBe('/workspace/ws/datasets/clockify/entries?snapshot=3');

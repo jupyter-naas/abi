@@ -15,6 +15,7 @@ import { useWorkspaceStore, type SidebarSection } from '@/stores/workspace';
 import { getWorkspacePath } from '../sidebar/utils';
 import { shellTokens } from '../tokens';
 import { mobileNavTarget } from './mobile-nav-target';
+import { VectorsIcon } from '@/components/vectors/vectors-icon';
 
 type MoreItem = {
   id: string;
@@ -28,6 +29,7 @@ type MoreItem = {
     | 'ontology'
     | 'graph'
     | 'datasets'
+    | 'vectors'
     | 'slides'
     | 'documents'
     | 'sheets'
@@ -43,6 +45,7 @@ const MORE_ITEMS: MoreItem[] = [
   { id: 'ontology', label: 'Ontology', icon: <BrainCircuit size={18} />, href: '/ontology', section: 'ontology', feature: 'ontology' },
   { id: 'graph', label: 'Knowledge Graph', icon: <GraphStar size={18} />, href: '/graph/explorer', section: 'graph', feature: 'graph' },
   { id: 'datasets', label: 'Datasets', icon: <Database size={18} />, href: '/datasets', section: 'datasets', feature: 'datasets' },
+  { id: 'vectors', label: 'Vectors', icon: <VectorsIcon size={18} />, href: '/vectors', section: 'vectors', feature: 'vectors' },
   { id: 'slides', label: 'Slides', icon: <Presentation size={18} />, href: '/slides', section: 'slides', feature: 'slides' },
   { id: 'documents', label: 'Documents', icon: <FileText size={18} />, href: '/documents', section: 'documents', feature: 'documents' },
   { id: 'sheets', label: 'Sheets', icon: <Table2 size={18} />, href: '/sheets', section: 'sheets', feature: 'sheets' },
@@ -71,6 +74,7 @@ export function MobileMoreSheet({ open, onClose }: MobileMoreSheetProps) {
   const canOntology = useFeature('ontology');
   const canGraph = useFeature('graph');
   const canDatasets = useFeature('datasets');
+  const canVectors = useFeature('vectors');
   const canSlides = useFeature('slides');
   const canDocuments = useFeature('documents');
   const canSheets = useFeature('sheets');
@@ -100,6 +104,7 @@ export function MobileMoreSheet({ open, onClose }: MobileMoreSheetProps) {
     if (item.feature === 'ontology') return !!canOntology;
     if (item.feature === 'graph') return !!canGraph;
     if (item.feature === 'datasets') return !!canDatasets;
+    if (item.feature === 'vectors') return !!canVectors;
     if (item.feature === 'slides') return !!canSlides;
     if (item.feature === 'documents') return !!canDocuments;
     if (item.feature === 'sheets') return !!canSheets;

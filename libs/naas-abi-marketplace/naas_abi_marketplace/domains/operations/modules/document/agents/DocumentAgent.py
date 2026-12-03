@@ -104,14 +104,15 @@ def _build_search_tool(
 
             formatted: list[dict[str, Any]] = []
             for result in results:
+                # The chunk's text is its ``content`` metadata key (an older point's
+                # nested payload is read back into the metadata too).
                 meta = result.metadata or {}
-                payload = result.payload or {}
                 formatted.append(
                     {
                         "score": float(result.score),
                         "file_path": meta.get("file_path", "unknown"),
                         "chunk_index": meta.get("chunk_index", -1),
-                        "content": payload.get("content", ""),
+                        "content": meta.get("content", ""),
                     }
                 )
             return formatted

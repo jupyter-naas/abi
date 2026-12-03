@@ -98,7 +98,7 @@ function GalleryRows<R, K extends string, T extends ViewLayout>({
   records, view, getId, renderCard, draggableRows,
 }: RowsProps<R, K, T>) {
   return (
-    <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4">
+    <div className="database-gallery grid gap-4 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4">
       {records.map((record) => (
         <div
           key={getId(record)}

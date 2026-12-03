@@ -219,10 +219,13 @@ OPERATIONS = {
     "vector_store": [
         "initialize",
         "create_collection",
+        "set_collection_embedding_model",
         "delete_collection",
         "list_collections",
         "store_vectors",
         "search",
+        "search_text",
+        "supports_text_search",
         "get_vector",
         "update_vector",
         "delete_vectors",

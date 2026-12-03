@@ -15,6 +15,7 @@ export const SECTION_LABELS: Record<SidebarSection, string> = {
   graph: 'Knowledge Graph',
   files: 'Files',
   datasets: 'Datasets',
+  vectors: 'Vectors',
   code: 'Code',
   slides: 'Slides',
   sheets: 'Sheets',

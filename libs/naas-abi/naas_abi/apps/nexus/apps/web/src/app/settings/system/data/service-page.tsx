@@ -12,6 +12,10 @@ const PlatformDatasetsDashboard = dynamic(
   () => import('./services/dataset-dashboard').then((m) => m.PlatformDatasetsDashboard),
   { ssr: false, loading: () => <Loading /> },
 );
+const PlatformVectors = dynamic(() => import('./services/vectors-dashboard').then((m) => m.PlatformVectors), {
+  ssr: false,
+  loading: () => <Loading />,
+});
 const PlatformDatasetTable = dynamic(
   () => import('./services/dataset-dashboard').then((m) => m.PlatformDatasetTable),
   { ssr: false, loading: () => <Loading /> },
@@ -32,7 +36,14 @@ function DatasetsServicePage({ service }: { service: string }) {
   return <PlatformDatasetsDashboard />;
 }
 
-/** A kernel service's page: its data browser. */
+/** The Vector store: the workspace's Vectors pages over every collection, the browser for raw changes. */
+function VectorsServicePage({ service }: { service: string }) {
+  const params = useSearchParams();
+  if (wantsBrowser(new URLSearchParams(params.toString()))) return <DataExplorer key={service} service={service} />;
+  return <PlatformVectors />;
+}
+
+/** A kernel service's page: its data browser, or the feature page Datasets and vectors share. */
 export function ServicePage({ service }: { service: string }) {
   // The service's own view loads beside the browser, not after it (the registry is
   // imported here too, so it stays out of the page's first load).
@@ -41,7 +52,13 @@ export function ServicePage({ service }: { service: string }) {
   }, [service]);
   return (
     <Suspense fallback={<Loading />}>
-      {service === 'dataset' ? <DatasetsServicePage service={service} /> : <DataExplorer key={service} service={service} />}
+      {service === 'dataset' ? (
+        <DatasetsServicePage service={service} />
+      ) : service === 'vector_store' ? (
+        <VectorsServicePage service={service} />
+      ) : (
+        <DataExplorer key={service} service={service} />
+      )}
     </Suspense>
   );
 }
