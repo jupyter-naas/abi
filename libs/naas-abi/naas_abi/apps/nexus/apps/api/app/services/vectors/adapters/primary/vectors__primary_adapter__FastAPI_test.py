@@ -1,13 +1,17 @@
 """The ``/vectors`` routes over a real IAM (``NexusIam``) and a kernel ``VectorStoreService``
 wired to it (an in-memory Qdrant).
 
-The world: ``ws-1`` and ``ws-2`` of ``org-1``. ``chat_one`` is placed in ws-1 (a
-conversation's index: the collection records its embedding model in the store, and its
-vectors record it too, as provenance), ``chat_two`` in ws-2;
+The world: ``ws-1`` and ``ws-2`` of ``org-1``. ``kb_one`` is placed in ws-1 (made from
+the workspace: the collection records its embedding model in the store, and its vectors
+record it too, as provenance), ``kb_two`` in ws-2;
 ``shared`` and ``secret`` are the platform's, shared by the deployment with every
 workspace role, read-only. ws-1's offer closes ``secret`` and, to no effect, its own
-``chat_one``. ``member`` is a member of both workspaces; ``root`` the platform admin, who
+``kb_one``. ``member`` is a member of both workspaces; ``root`` the platform admin, who
 alone reaches Platform Settings' routes (``/admin/collections``).
+
+``chat_conv-a`` is the file index of ``member``'s conversation ``conv-a`` in ws-1, and
+``chat_gone`` the index of a conversation that no longer exists, also placed in ws-1:
+conversations are personal, so only their owner (and the platform admin) sees them.
 """
 
 from __future__ import annotations
@@ -52,6 +56,10 @@ from naas_abi_core.services.vector_store.VectorStoreService import VectorStoreSe
 from qdrant_client.models import PointStruct
 
 WS = "ws-1"
+# The conversation index of member's conversation, and one whose conversation is gone.
+INDEX = "chat_conv-a"
+ORPHAN = "chat_gone"
+CONVERSATIONS = {"conv-a": "member"}
 OTHER = "ws-2"
 SHARED = ("shared", "secret")
 # What a text embeds to, as the collection's model would (``hash-v1`` here).
@@ -103,10 +111,14 @@ def _store_legacy(store: VectorStoreService, collection: str, ids, vectors, meta
 def world(monkeypatch):
     async def offers_of(workspace_id: str):
         if workspace_id == WS:
-            return [Offer.of(features=["vectors"], vectors_closed=["secret", "chat_one"]), None]
+            return [Offer.of(features=["vectors"], vectors_closed=["secret", "kb_one"]), None]
         return [Offer.of(features=["vectors"])]
 
+    async def conversation_owners(conversation_ids: list[str]) -> dict[str, str]:
+        return {c: CONVERSATIONS[c] for c in conversation_ids if c in CONVERSATIONS}
+
     monkeypatch.setattr(access, "_offers_of", offers_of)
+    monkeypatch.setattr(access, "_conversation_owners", conversation_owners)
     EMBEDDED.clear()
     nexus = NexusIam()
     with nexus.installed():
@@ -135,8 +147,8 @@ def world(monkeypatch):
         store.set_services(IEngine.Services(iam=nexus.iam))
         with as_service_account("engine"):
             # The collection's model is the store's (#1768); the others record none.
-            store.ensure_collection("chat_one", 3, embedding_model="hash-v1")
-            for name in ("chat_two", *SHARED):
+            store.ensure_collection("kb_one", 3, embedding_model="hash-v1")
+            for name in ("kb_two", *SHARED):
                 store.ensure_collection(name, 3)
             vectors = [
                 np.array([1.0, 0.0, 0.0]),
@@ -147,26 +159,39 @@ def world(monkeypatch):
             ]
             # c0-c2 as the file index writes them now; c3-c4 as it wrote them before.
             store.add_documents(
-                "chat_one",
+                "kb_one",
                 [f"c{i}" for i in range(3)],
                 vectors[:3],
                 metadata=[{**_index_metadata(i), "text": f"chunk {i}"} for i in range(3)],
             )
             _store_legacy(
                 store,
-                "chat_one",
+                "kb_one",
                 ["c3", "c4"],
                 vectors[3:],
                 [_index_metadata(i) for i in (3, 4)],
                 [{"text": f"chunk {i}"} for i in (3, 4)],
             )
-            store.add_documents("chat_two", ["t0"], [np.array([1.0, 0.0, 0.0])])
+            store.add_documents("kb_two", ["t0"], [np.array([1.0, 0.0, 0.0])])
             store.add_documents(
                 "shared", ["s0", "s1"], [np.array([1.0, 0.0, 0.0]), np.array([0.0, 1.0, 0.0])]
             )
             store.add_documents("secret", ["x0"], [np.array([1.0, 0.0, 0.0])])
+            for name in (INDEX, ORPHAN):
+                store.ensure_collection(name, 3, embedding_model="hash-v1")
+                store.add_documents(
+                    name,
+                    ["p0"],
+                    [np.array([1.0, 0.0, 0.0])],
+                    metadata=[{**_index_metadata(0), "user_id": "member", "text": "private"}],
+                )
         with as_service_account("api"):
-            for name, container in (("chat_one", ws1), ("chat_two", ws2)):
+            for name, container in (
+                ("kb_one", ws1),
+                ("kb_two", ws2),
+                (INDEX, ws1),
+                (ORPHAN, ws1),
+            ):
                 nexus.iam.put_placement("vector_store", name, container)
                 nexus.iam.put_placement("vector_store", f"{name}/*", container)
         yield SimpleNamespace(nexus=nexus, store=store, ws1=ws1)
@@ -209,35 +234,36 @@ def _search(http, collection: str, body: dict, workspace: str = WS):
 def test_a_workspace_lists_its_own_collections_and_those_its_offer_keeps(world) -> None:
     http = _http(world, "member")
     listed = _listed(http, WS)
-    # chat_one is ws-1's (its closure does nothing); secret is closed; chat_two is ws-2's.
-    assert set(listed) == {"chat_one", "shared"}
-    assert listed["chat_one"] == {
-        "name": "chat_one",
+    # kb_one is ws-1's (its closure does nothing); secret is closed; kb_two is ws-2's.
+    # INDEX is the index of member's own conversation; ORPHAN's conversation is gone.
+    assert set(listed) == {"kb_one", "shared", INDEX}
+    assert listed["kb_one"] == {
+        "name": "kb_one",
         "dimension": 3,
-        "distance": listed["chat_one"]["distance"],
+        "distance": listed["kb_one"]["distance"],
         "vectors": 5,
         "workspace_id": WS,
         "embedding_model": "hash-v1",
         "text_search": True,
         "keyword_search": True,
     }
-    assert listed["chat_one"]["distance"]
+    assert listed["kb_one"]["distance"]
     assert (listed["shared"]["workspace_id"], listed["shared"]["vectors"]) == (None, 2)
 
     # The same person in ws-2: its own collection, and every shared one it does not close.
-    assert set(_listed(http, OTHER)) == {"chat_two", "shared", "secret"}
+    assert set(_listed(http, OTHER)) == {"kb_two", "shared", "secret"}
 
 
 def test_a_viewer_lists_and_a_stranger_reads_nothing(world) -> None:
-    assert set(_listed(_http(world, "viewer"), WS)) == {"chat_one", "shared"}
+    assert set(_listed(_http(world, "viewer"), WS)) == {"kb_one", "shared"}
     stranger = _http(world, "stranger")
     params = {"workspace_id": WS}
     assert stranger.get("/vectors/", params=params).status_code == 403
-    assert stranger.get("/vectors/chat_one", params=params).status_code == 403
-    assert _search(stranger, "chat_one", {"vector": [1, 0, 0]}).status_code == 403
+    assert stranger.get("/vectors/kb_one", params=params).status_code == 403
+    assert _search(stranger, "kb_one", {"vector": [1, 0, 0]}).status_code == 403
 
 
-@pytest.mark.parametrize("collection", ["secret", "chat_two"])
+@pytest.mark.parametrize("collection", ["secret", "kb_two"])
 def test_a_closed_or_another_workspace_s_collection_is_refused_on_every_read(
     world, collection
 ) -> None:
@@ -259,7 +285,7 @@ def test_a_closed_or_another_workspace_s_collection_is_refused_on_every_read(
 
 def test_describe_says_the_embedding_model_the_collection_records(world) -> None:
     http = _http(world, "viewer")
-    one = http.get("/vectors/chat_one", params={"workspace_id": WS}).json()
+    one = http.get("/vectors/kb_one", params={"workspace_id": WS}).json()
     assert (one["dimension"], one["vectors"], one["workspace_id"]) == (3, 5, WS)
     assert (one["embedding_model"], one["text_search"]) == ("hash-v1", True)
     shared = http.get("/vectors/shared", params={"workspace_id": WS}).json()
@@ -276,7 +302,7 @@ def test_vectors_are_paged_with_their_metadata_vectors_on_request(world) -> None
     pages = 0
     while True:
         params = {"workspace_id": WS, "limit": 2, **({"cursor": cursor} if cursor else {})}
-        page = http.get("/vectors/chat_one/vectors", params=params).json()
+        page = http.get("/vectors/kb_one/vectors", params=params).json()
         assert page["limit"] == 2 and len(page["vectors"]) <= 2
         for item in page["vectors"]:
             assert item["vector"] is None
@@ -292,11 +318,11 @@ def test_vectors_are_paged_with_their_metadata_vectors_on_request(world) -> None
     assert sorted(seen) == [f"c{i}" for i in range(5)] and pages >= 3
 
     full = http.get(
-        "/vectors/chat_one/vectors",
+        "/vectors/kb_one/vectors",
         params={"workspace_id": WS, "limit": 5, "include_vectors": True},
     ).json()
     assert all(len(item["vector"]) == 3 for item in full["vectors"])
-    too_many = http.get("/vectors/chat_one/vectors", params={"workspace_id": WS, "limit": 501})
+    too_many = http.get("/vectors/kb_one/vectors", params={"workspace_id": WS, "limit": 501})
     assert too_many.status_code == 422
 
 
@@ -305,7 +331,7 @@ def test_vectors_are_paged_with_their_metadata_vectors_on_request(world) -> None
 
 def test_search_by_vector(world) -> None:
     http = _http(world, "viewer")
-    answer = _search(http, "chat_one", {"vector": [1, 0, 0], "k": 2})
+    answer = _search(http, "kb_one", {"vector": [1, 0, 0], "k": 2})
     assert answer.status_code == 200, answer.text
     body = answer.json()
     assert body["mode"] == "vector"
@@ -313,22 +339,22 @@ def test_search_by_vector(world) -> None:
     assert body["hits"][0]["metadata"] == {**_index_metadata(0), "text": "chunk 0"}
     assert "payload" not in body["hits"][0]
     assert body["hits"][0]["vector"] is None
-    wrong = _search(http, "chat_one", {"vector": [1, 0]})
+    wrong = _search(http, "kb_one", {"vector": [1, 0]})
     assert wrong.status_code == 400 and "3" in wrong.json()["detail"]
 
 
 def test_search_by_id_is_more_like_this_without_itself(world) -> None:
     http = _http(world, "viewer")
-    body = _search(http, "chat_one", {"id": "c2", "k": 1, "include_vectors": True}).json()
+    body = _search(http, "kb_one", {"id": "c2", "k": 1, "include_vectors": True}).json()
     assert body["mode"] == "id"
     assert [hit["id"] for hit in body["hits"]] == ["c3"]
     assert len(body["hits"][0]["vector"]) == 3
-    assert _search(http, "chat_one", {"id": "nope"}).status_code == 404
+    assert _search(http, "kb_one", {"id": "nope"}).status_code == 404
 
 
 def test_search_by_text_embeds_with_the_collection_s_model(world) -> None:
     http = _http(world, "viewer")
-    body = _search(http, "chat_one", {"text": "east", "k": 2}).json()
+    body = _search(http, "kb_one", {"text": "east", "k": 2}).json()
     assert body["mode"] == "text"
     assert [hit["id"] for hit in body["hits"]] == ["c2", "c3"]
     assert EMBEDDED == [("east", EmbeddingModel("hash-v1", 3))]
@@ -399,8 +425,8 @@ def test_search_by_text_needs_a_recorded_embedding_model(world) -> None:
 
 def test_a_search_names_exactly_one_mode(world) -> None:
     http = _http(world, "viewer")
-    assert _search(http, "chat_one", {"vector": [1, 0, 0], "id": "c0"}).status_code == 422
-    assert _search(http, "chat_one", {"k": 3}).status_code == 422
+    assert _search(http, "kb_one", {"vector": [1, 0, 0], "id": "c0"}).status_code == 422
+    assert _search(http, "kb_one", {"k": 3}).status_code == 422
 
 
 # -- writes -----------------------------------------------------------------------------
@@ -413,14 +439,12 @@ def test_members_and_viewers_change_nothing(world, user) -> None:
     created = http.post("/vectors/", params=params, json={"name": "notes", "dimension": 3})
     assert created.status_code == 403
     assert created.json()["detail"] == access.WRITE_REFUSED
-    deleted = http.request(
-        "DELETE", "/vectors/chat_one/vectors", params=params, json={"ids": ["c0"]}
-    )
+    deleted = http.request("DELETE", "/vectors/kb_one/vectors", params=params, json={"ids": ["c0"]})
     assert deleted.status_code == 403
     assert deleted.json()["detail"] == access.WRITE_REFUSED
-    assert http.delete("/vectors/chat_one", params=params).status_code == 403
+    assert http.delete("/vectors/kb_one", params=params).status_code == 403
     with as_service_account("engine"):
-        assert world.store.get_collection_size("chat_one") == 5
+        assert world.store.get_collection_size("kb_one") == 5
 
 
 @pytest.mark.parametrize("user", ["owner", "admin"])
@@ -442,7 +466,7 @@ def test_an_owner_or_admin_creates_a_collection_placed_in_the_workspace(world, u
     assert _listed(http, WS)["notes"]["workspace_id"] == WS
     assert "notes" not in _listed(_http(world, "member"), OTHER)
     # A name taken, whether the caller sees that collection or not.
-    for taken in ("notes", "chat_two"):
+    for taken in ("notes", "kb_two"):
         again = http.post("/vectors/", params=params, json={"name": taken, "dimension": 4})
         assert again.status_code == 409, (taken, again.text)
     bad = http.post("/vectors/", params=params, json={"name": "a/b", "dimension": 4})
@@ -454,7 +478,7 @@ def test_an_owner_or_admin_deletes_vectors_of_the_workspace_s_own(world, user) -
     http = _http(world, user)
     params = {"workspace_id": WS}
     answer = http.request(
-        "DELETE", "/vectors/chat_one/vectors", params=params, json={"ids": ["c0", "c1"]}
+        "DELETE", "/vectors/kb_one/vectors", params=params, json={"ids": ["c0", "c1"]}
     )
     assert answer.status_code == 200, answer.text
     assert (answer.json()["vectors"], answer.json()["workspace_id"]) == (3, WS)
@@ -468,20 +492,20 @@ def test_an_owner_or_admin_deletes_vectors_of_the_workspace_s_own(world, user) -
 
 @pytest.mark.parametrize("user", ["owner", "admin"])
 def test_deleting_a_collection_is_refused_to_a_workspace_admin(world, user) -> None:
-    answer = _http(world, user).delete("/vectors/chat_one", params={"workspace_id": WS})
+    answer = _http(world, user).delete("/vectors/kb_one", params={"workspace_id": WS})
     assert answer.status_code == 403
     assert answer.json()["detail"] == access.DELETE_REFUSED
     with as_service_account("engine"):
-        assert "chat_one" in world.store.list_collections()
+        assert "kb_one" in world.store.list_collections()
 
 
 def test_the_platform_admin_deletes_a_collection(world) -> None:
     root = _http(world, "root")
-    answer = root.delete("/vectors/chat_one", params={"workspace_id": WS})
+    answer = root.delete("/vectors/kb_one", params={"workspace_id": WS})
     assert answer.status_code == 204, answer.text
     with as_service_account("engine"):
-        assert "chat_one" not in world.store.list_collections()
-    assert "chat_one" not in _listed(_http(world, "member"), WS)
+        assert "kb_one" not in world.store.list_collections()
+    assert "kb_one" not in _listed(_http(world, "member"), WS)
 
 
 # -- Platform Settings › Data › Vector store (``/admin/collections``) --------------------
@@ -502,11 +526,11 @@ def _platform(world, user: str) -> TestClient:
 PLATFORM_CALLS = [
     ("GET", "/vectors/admin/collections", None, 200),
     ("POST", "/vectors/admin/collections", {"name": "notes", "dimension": 3}, 201),
-    ("GET", "/vectors/admin/collections/chat_two", None, 200),
-    ("GET", "/vectors/admin/collections/chat_two/vectors", None, 200),
-    ("POST", "/vectors/admin/collections/chat_two/search", {"vector": [1, 0, 0]}, 200),
-    ("DELETE", "/vectors/admin/collections/chat_two/vectors", {"ids": ["t0"]}, 200),
-    ("DELETE", "/vectors/admin/collections/chat_two", None, 204),
+    ("GET", "/vectors/admin/collections/kb_two", None, 200),
+    ("GET", "/vectors/admin/collections/kb_two/vectors", None, 200),
+    ("POST", "/vectors/admin/collections/kb_two/search", {"vector": [1, 0, 0]}, 200),
+    ("DELETE", "/vectors/admin/collections/kb_two/vectors", {"ids": ["t0"]}, 200),
+    ("DELETE", "/vectors/admin/collections/kb_two", None, 204),
 ]
 
 
@@ -518,7 +542,7 @@ def test_the_platform_routes_are_the_platform_admin_s_alone(world, user) -> None
         assert answer.status_code == 403, (user, method, path, answer.text)
     with as_service_account("engine"):
         assert "notes" not in world.store.list_collections()
-        assert world.store.get_collection_size("chat_two") == 1
+        assert world.store.get_collection_size("kb_two") == 1
 
 
 def test_the_platform_admin_reaches_every_platform_route(world) -> None:
@@ -532,31 +556,34 @@ def test_the_platform_lists_every_collection_with_its_workspace_s_name(world) ->
     answer = _platform(world, "root").get("/vectors/admin/collections")
     assert answer.status_code == 200, answer.text
     body = answer.json()
-    assert body["total"] == len(body["collections"]) == 4
+    assert body["total"] == len(body["collections"]) == 6
     listed = {c["name"]: c for c in body["collections"]}
-    # Every workspace's, and the platform's whatever an offer closes.
+    # Every workspace's (conversation indexes too), and the platform's whatever an offer
+    # closes.
     assert {n: (c["workspace_id"], c["workspace_name"]) for n, c in listed.items()} == {
-        "chat_one": (WS, "Acme"),
-        "chat_two": (OTHER, "Demo"),
+        INDEX: (WS, "Acme"),
+        ORPHAN: (WS, "Acme"),
+        "kb_one": (WS, "Acme"),
+        "kb_two": (OTHER, "Demo"),
         "secret": (None, None),
         "shared": (None, None),
     }
-    assert (listed["chat_one"]["vectors"], listed["chat_one"]["dimension"]) == (5, 3)
+    assert (listed["kb_one"]["vectors"], listed["kb_one"]["dimension"]) == (5, 3)
 
 
 def test_the_platform_reads_and_searches_a_collection_in_all_three_modes(world) -> None:
     root = _platform(world, "root")
-    one = root.get("/vectors/admin/collections/chat_one").json()
+    one = root.get("/vectors/admin/collections/kb_one").json()
     assert (one["workspace_id"], one["workspace_name"]) == (WS, "Acme")
     assert (one["embedding_model"], one["text_search"]) == ("hash-v1", True)
     assert root.get("/vectors/admin/collections/nowhere").status_code == 404
     assert root.get("/vectors/admin/collections/bad name!").status_code == 400
 
-    page = root.get("/vectors/admin/collections/chat_one/vectors", params={"limit": 2}).json()
+    page = root.get("/vectors/admin/collections/kb_one/vectors", params={"limit": 2}).json()
     assert len(page["vectors"]) == 2 and page["next_cursor"]
 
     def search(body: dict) -> list[str]:
-        answer = root.post("/vectors/admin/collections/chat_one/search", json={**body, "k": 2})
+        answer = root.post("/vectors/admin/collections/kb_one/search", json={**body, "k": 2})
         assert answer.status_code == 200, answer.text
         return [hit["id"] for hit in answer.json()["hits"]]
 
@@ -578,21 +605,21 @@ def test_the_platform_admin_creates_a_collection_placed_nowhere(world) -> None:
     assert (body["workspace_id"], body["workspace_name"]) == (None, None)
     listed = {c["name"]: c for c in root.get("/vectors/admin/collections").json()["collections"]}
     assert listed["notes"]["workspace_id"] is None
-    taken = root.post("/vectors/admin/collections", json={"name": "chat_two", "dimension": 4})
+    taken = root.post("/vectors/admin/collections", json={"name": "kb_two", "dimension": 4})
     assert taken.status_code == 409
 
 
 def test_the_platform_admin_deletes_vectors_and_collections_anywhere(world) -> None:
     root = _platform(world, "root")
-    for name, ids, left in (("chat_one", ["c0", "c1"], 3), ("shared", ["s0"], 1)):
+    for name, ids, left in (("kb_one", ["c0", "c1"], 3), ("shared", ["s0"], 1)):
         answer = root.request(
             "DELETE", f"/vectors/admin/collections/{name}/vectors", json={"ids": ids}
         )
         assert answer.status_code == 200, answer.text
         assert answer.json()["vectors"] == left
-    assert root.delete("/vectors/admin/collections/chat_two").status_code == 204
+    assert root.delete("/vectors/admin/collections/kb_two").status_code == 204
     with as_service_account("engine"):
-        assert "chat_two" not in world.store.list_collections()
+        assert "kb_two" not in world.store.list_collections()
 
 
 # -- the embedding model of a collection (#1748) ----------------------------------------
@@ -614,7 +641,7 @@ def test_the_model_is_the_one_the_collection_records_in_the_store(world) -> None
         assert "model_source" not in body
         return body["embedding_model"], body["text_search"]
 
-    assert model_of("chat_one") == ("hash-v1", True)
+    assert model_of("kb_one") == ("hash-v1", True)
     assert model_of("shared") == (None, False)
     # Vectors that record a model do not make it the collection's: the store's is.
     with as_service_account("engine"):
@@ -627,7 +654,7 @@ def test_the_model_is_the_one_the_collection_records_in_the_store(world) -> None
     assert model_of("legacy") == (None, False)
     assert _search(viewer, "legacy", {"text": "north"}).status_code == 400
     listed = _listed(viewer, WS)
-    assert listed["chat_one"]["embedding_model"] == "hash-v1"
+    assert listed["kb_one"]["embedding_model"] == "hash-v1"
     assert all("model_source" not in c for c in listed.values())
 
 
@@ -659,17 +686,17 @@ def test_the_model_of_an_empty_collection_is_set_and_changed_through_the_store(w
 def test_the_model_of_a_filled_collection_does_not_change(world) -> None:
     admin = _http(world, "admin")
     for wanted in ("acme-embed-small", None):
-        refused = _set_model(admin, "chat_one", wanted)
+        refused = _set_model(admin, "kb_one", wanted)
         assert refused.status_code == 409, refused.text
         # The store's reason: re-embed into a new collection.
         assert "Re-embed into a new collection" in refused.json()["detail"]
-    assert _core_model(world, "chat_one") == "hash-v1"
+    assert _core_model(world, "kb_one") == "hash-v1"
     # The model it records already: nothing to change.
-    same = _set_model(admin, "chat_one", "hash-v1")
+    same = _set_model(admin, "kb_one", "hash-v1")
     assert (same.status_code, same.json()["embedding_model"]) == (200, "hash-v1")
     # Platform Settings says the same.
     root = _platform(world, "root").put(
-        "/vectors/admin/collections/chat_one/model", json={"embedding_model": None}
+        "/vectors/admin/collections/kb_one/model", json={"embedding_model": None}
     )
     assert root.status_code == 409
     assert "Re-embed into a new collection" in root.json()["detail"]
@@ -677,11 +704,11 @@ def test_the_model_of_a_filled_collection_does_not_change(world) -> None:
 
 def test_a_model_of_another_dimension_is_refused_and_an_unknown_one_too(world) -> None:
     admin = _http(world, "admin")
-    wrong = _set_model(admin, "chat_one", "acme-embed-large")
+    wrong = _set_model(admin, "kb_one", "acme-embed-large")
     assert wrong.status_code == 409
     assert "1024" in wrong.json()["detail"]
-    assert _set_model(admin, "chat_one", "nowhere").status_code == 400
-    assert _core_model(world, "chat_one") == "hash-v1"
+    assert _set_model(admin, "kb_one", "nowhere").status_code == 400
+    assert _core_model(world, "kb_one") == "hash-v1"
 
 
 @pytest.mark.parametrize("user", ["member", "viewer"])
@@ -728,7 +755,7 @@ def test_semantic_search_embeds_with_the_collection_s_model_and_keeps_the_min_sc
     world,
 ) -> None:
     viewer = _http(world, "viewer")
-    body = _search(viewer, "chat_one", {"text": "east", "k": 5, "min_score": 0.9}).json()
+    body = _search(viewer, "kb_one", {"text": "east", "k": 5, "min_score": 0.9}).json()
     assert EMBEDDED == [("east", EmbeddingModel("hash-v1", 3))]
     assert [hit["id"] for hit in body["hits"]] == ["c2", "c3"]
     assert all(hit["score"] >= 0.9 for hit in body["hits"])
@@ -736,16 +763,14 @@ def test_semantic_search_embeds_with_the_collection_s_model_and_keeps_the_min_sc
 
 def test_keyword_search_over_the_text_field_with_exact_filters(world) -> None:
     viewer = _http(world, "viewer")
-    body = _search(viewer, "chat_one", {"keyword": "CHUNK", "k": 10}).json()
+    body = _search(viewer, "kb_one", {"keyword": "CHUNK", "k": 10}).json()
     assert body["mode"] == "keyword"
     assert sorted(hit["id"] for hit in body["hits"]) == [f"c{i}" for i in range(5)]
-    narrowed = _search(
-        viewer, "chat_one", {"keyword": "chunk", "filters": {"chunk_index": 3}}
-    ).json()
+    narrowed = _search(viewer, "kb_one", {"keyword": "chunk", "filters": {"chunk_index": 3}}).json()
     assert [hit["id"] for hit in narrowed["hits"]] == ["c3"]
-    named = _search(viewer, "chat_one", {"keyword": "hash", "fields": ["embedding_model"]})
+    named = _search(viewer, "kb_one", {"keyword": "hash", "fields": ["embedding_model"]})
     assert len(named.json()["hits"]) == 5
-    assert _search(viewer, "chat_one", {"keyword": "chunk", "text": "east"}).status_code == 422
+    assert _search(viewer, "kb_one", {"keyword": "chunk", "text": "east"}).status_code == 422
 
 
 def test_keyword_search_says_when_the_store_cannot(world, monkeypatch) -> None:
@@ -757,10 +782,9 @@ def test_keyword_search_says_when_the_store_cannot(world, monkeypatch) -> None:
     monkeypatch.setattr(world.store.adapter, "search_text", refuse)
     viewer = _http(world, "viewer")
     assert (
-        viewer.get("/vectors/chat_one", params={"workspace_id": WS}).json()["keyword_search"]
-        is False
+        viewer.get("/vectors/kb_one", params={"workspace_id": WS}).json()["keyword_search"] is False
     )
-    assert _search(viewer, "chat_one", {"keyword": "chunk"}).status_code == 501
+    assert _search(viewer, "kb_one", {"keyword": "chunk"}).status_code == 501
 
 
 def test_a_new_collection_takes_the_model_s_dimension_and_records_it(world) -> None:
@@ -828,7 +852,65 @@ def test_the_registry_s_embedding_models_default_first(world) -> None:
 
 def test_keyword_search_reaches_the_text_of_legacy_points_too(world) -> None:
     viewer = _http(world, "viewer")
-    body = _search(viewer, "chat_one", {"keyword": "chunk", "fields": ["text"]}).json()
+    body = _search(viewer, "kb_one", {"keyword": "chunk", "fields": ["text"]}).json()
     assert sorted(hit["id"] for hit in body["hits"]) == [f"c{i}" for i in range(5)]
     by_id = {hit["id"]: hit for hit in body["hits"]}
     assert by_id["c4"]["metadata"] == {**_index_metadata(4), "text": "chunk 4"}
+
+
+# -- Conversation file indexes ------------------------------------------------------------
+
+
+@pytest.mark.parametrize("user", ["owner", "admin", "viewer"])
+def test_a_conversation_index_is_hidden_from_who_does_not_own_the_conversation(world, user) -> None:
+    http = _http(world, user)
+    params = {"workspace_id": WS}
+    assert INDEX not in _listed(http, WS) and ORPHAN not in _listed(http, WS)
+    for name in (INDEX, ORPHAN):
+        assert http.get(f"/vectors/{name}", params=params).status_code == 403
+        assert http.get(f"/vectors/{name}/vectors", params=params).status_code == 403
+        assert _search(http, name, {"vector": [1, 0, 0]}).status_code == 403
+        assert _search(http, name, {"text": "north"}).status_code == 403
+        refused = http.request(
+            "DELETE", f"/vectors/{name}/vectors", params=params, json={"ids": ["p0"]}
+        )
+        assert refused.status_code == 403
+        model = http.put(f"/vectors/{name}/model", params=params, json={"embedding_model": None})
+        assert model.status_code == 403
+    with as_service_account("engine"):
+        assert world.store.get_collection_size(INDEX) == 1
+        assert world.store.get_collection_size(ORPHAN) == 1
+
+
+def test_the_owner_of_the_conversation_reads_and_searches_its_index(world) -> None:
+    http = _http(world, "member")
+    params = {"workspace_id": WS}
+    assert http.get(f"/vectors/{INDEX}", params=params).status_code == 200
+    page = http.get(f"/vectors/{INDEX}/vectors", params=params).json()
+    assert [v["metadata"]["text"] for v in page["vectors"]] == ["private"]
+    assert _search(http, INDEX, {"vector": [1, 0, 0]}).status_code == 200
+    # Another conversation's index, without a conversation: not the member's either.
+    assert ORPHAN not in _listed(http, WS)
+    assert http.get(f"/vectors/{ORPHAN}", params=params).status_code == 403
+    # In ws-2, the index is another workspace's.
+    assert INDEX not in _listed(http, OTHER)
+
+
+def test_the_platform_admin_reads_every_conversation_index(world) -> None:
+    root = _http(world, "root")
+    for name in (INDEX, ORPHAN):
+        assert root.get(f"/vectors/{name}", params={"workspace_id": WS}).status_code == 200
+
+
+def test_a_workspace_does_not_create_a_collection_with_a_conversation_index_name(
+    world,
+) -> None:
+    answer = _http(world, "owner").post(
+        "/vectors/",
+        params={"workspace_id": WS},
+        json={"name": "chat_mine", "embedding_model": "hash-v1"},
+    )
+    assert answer.status_code == 400, answer.text
+    assert answer.json()["detail"] == access.CONVERSATION_INDEX
+    with as_service_account("engine"):
+        assert "chat_mine" not in world.store.list_collections()
