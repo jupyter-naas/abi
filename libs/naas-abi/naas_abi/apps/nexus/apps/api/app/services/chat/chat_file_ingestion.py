@@ -348,8 +348,8 @@ class ChatFileIngestionService:
         one holding vectors of another model refuses the file: vectors of two models
         are not comparable, and the index's other files would stop matching. An
         index older than the recorded model is judged by its vectors' own
-        ``embedding_model``, and stays unrecorded (the store records a model on an
-        empty collection only)."""
+        ``embedding_model``, and stays unrecorded here: the engine's backfill records
+        the model its vectors agree on (``CollectionModelBackfill``)."""
         info = self.vector_store.get_collection_info(collection_name)
         recorded = info.embedding_model
         if recorded == embedding_model:
