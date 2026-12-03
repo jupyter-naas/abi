@@ -3,6 +3,9 @@
 - **Status:** Accepted
 - **Date:** 2026-12-02
 - **Relates to:** `20261202_vector_collections_in_workspaces.md`. Epic #1720, S4 #1748.
+- **Superseded in part by:** `20261203_vector_collection_model_in_core.md` (epic #1768): the collection's model
+  is an attribute of the collection held by the core vector store, not a Nexus setting; decisions 1 to 3 (the
+  Nexus table, the resolution order, who sets it) give way to it as #1771 lands.
 
 ## Context
 

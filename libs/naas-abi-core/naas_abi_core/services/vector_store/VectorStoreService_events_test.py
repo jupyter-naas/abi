@@ -38,9 +38,15 @@ class _MemoryAdapter(IVectorStorePort):
         collection_name: str,
         dimension: int,
         distance_metric: str = "cosine",
+        embedding_model: str | None = None,
         **kwargs,
     ) -> None:
         self.collections.setdefault(collection_name, {})
+
+    def set_collection_embedding_model(
+        self, collection_name: str, embedding_model: str | None
+    ) -> None:
+        pass
 
     def delete_collection(self, collection_name: str) -> None:
         self.collections.pop(collection_name, None)

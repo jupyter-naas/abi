@@ -27,7 +27,7 @@ from ..IVectorStorePort import (
     metadata_from_stored,
     scan_text,
 )
-from .QdrantAdapter import qdrant_filter
+from .QdrantAdapter import creation_metadata, qdrant_filter, recorded_model, set_model
 
 logger = logging.getLogger(__name__)
 
@@ -54,6 +54,7 @@ def _describe(collection_name: str, info: Any) -> CollectionInfo:
         dimension=int(dimension) if dimension is not None else None,
         distance_metric=_METRIC_NAMES.get(distance) if distance is not None else None,
         size=int(info.points_count or 0),
+        embedding_model=recorded_model(info),
     )
 
 
@@ -111,18 +112,30 @@ class QdrantInMemoryAdapter(IVectorStorePort):
         collection_name: str,
         dimension: int,
         distance_metric: str = "cosine",
+        embedding_model: str | None = None,
         **kwargs,
     ) -> None:
+        """The embedding model is kept in the collection's metadata, as on a server."""
         check_collection_name(collection_name)
         with self._lock:
             client = self._require_initialized()
+            # Takes the caller's metadata keyword out of kwargs.
+            metadata = creation_metadata(kwargs, embedding_model)
             client.create_collection(
                 collection_name=collection_name,
                 vectors_config=VectorParams(
                     size=dimension, distance=self._get_distance_metric(distance_metric)
                 ),
+                **metadata,
                 **kwargs,
             )
+
+    def set_collection_embedding_model(
+        self, collection_name: str, embedding_model: str | None
+    ) -> None:
+        check_collection_name(collection_name)
+        with self._lock:
+            set_model(self._require_initialized(), collection_name, embedding_model)
 
     def delete_collection(self, collection_name: str) -> None:
         check_collection_name(collection_name)

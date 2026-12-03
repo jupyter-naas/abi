@@ -53,7 +53,10 @@ from naas_abi_core.services.vector_store.adapters.secondary.VectorStoreSecondary
     VectorStoreSecondaryAdapterNATSClient,
     _raise_for_error,
 )
-from naas_abi_core.services.vector_store.IVectorStorePort import VectorDocument
+from naas_abi_core.services.vector_store.IVectorStorePort import (
+    EmbeddingModelLockedError,
+    VectorDocument,
+)
 from naas_abi_core.services.vector_store.IVectorStorePort_test import (
     GenericVectorStoreAdapterTest,
 )
@@ -631,6 +634,145 @@ def test_an_older_engine_has_no_keyword_search_and_answers_at_once(nats_url):
         assert time.monotonic() - started < 1.0  # no wait for a handover
         with pytest.raises(NotImplementedError):
             client.search_text("docs", "python")
+    finally:
+        client.close()
+        server.stop()
+
+
+# ---------------------------------------------------------------------------
+# The collection's embedding model over the wire: sent at creation, read with
+# the info, set through its own subject. An engine older than the field and
+# the subject answers None and cannot set it.
+# ---------------------------------------------------------------------------
+
+
+def test_create_collection_sends_the_model_and_none_as_unset():
+    client = _client()
+    sent = []
+
+    def answer(subject, request, response_cls, **kwargs):
+        sent.append((subject, request))
+        return response_cls()
+
+    client._call = answer  # type: ignore[method-assign]
+
+    client.create_collection("docs", 4, embedding_model="acme/embed-a")
+    client.create_collection("bare", 4)
+
+    (subject, with_model), (_, without) = sent
+    assert subject == "abi.svc.vector_store.v1.create_collection"
+    assert with_model.embedding_model == "acme/embed-a"
+    assert not without.HasField("embedding_model")
+
+
+def test_collection_info_reads_the_model_and_none_when_unset():
+    client = _client()
+    infos = iter(
+        [
+            vector_store_pb2.CollectionInfo(
+                name="docs", dimension=4, size=0, embedding_model="acme/embed-a"
+            ),
+            # An older engine's info has no such field.
+            vector_store_pb2.CollectionInfo(name="docs", dimension=4, size=0),
+        ]
+    )
+    client._call = lambda subject, request, response_cls, **kw: response_cls(  # type: ignore[method-assign]
+        info=next(infos)
+    )
+
+    assert client.get_collection_info("docs").embedding_model == "acme/embed-a"
+    assert client.get_collection_info("docs").embedding_model is None
+
+
+def test_set_collection_embedding_model_sends_the_model_or_none():
+    client = _client()
+    sent = []
+
+    def answer(subject, request, response_cls, **kwargs):
+        sent.append((subject, request))
+        return response_cls()
+
+    client._call = answer  # type: ignore[method-assign]
+
+    client.set_collection_embedding_model("docs", "acme/embed-a")
+    client.set_collection_embedding_model("docs", None)
+
+    (subject, set_), (_, cleared) = sent
+    assert subject == "abi.svc.vector_store.v1.set_collection_embedding_model"
+    assert (set_.collection_name, set_.embedding_model) == ("docs", "acme/embed-a")
+    assert not cleared.HasField("embedding_model")
+
+
+def test_a_refused_model_change_is_raised_as_embedding_model_locked():
+    client = _client()
+    client._call = lambda subject, request, response_cls, **kw: response_cls(  # type: ignore[method-assign]
+        error=common_pb2.CallError(
+            code="EMBEDDING_MODEL_LOCKED", message="docs holds 3 vectors"
+        )
+    )
+
+    with pytest.raises(EmbeddingModelLockedError, match="docs holds 3 vectors"):
+        client.set_collection_embedding_model("docs", "acme/embed-b")
+
+
+def test_setting_the_model_without_an_engine_serving_it_is_not_implemented():
+    client = _client()
+
+    def unanswered(*args, **kwargs):
+        raise NoRespondersError()
+
+    client._call = unanswered  # type: ignore[method-assign]
+    with pytest.raises(NotImplementedError):
+        client.set_collection_embedding_model("docs", "acme/embed-a")
+
+
+class _EngineBeforeTheModel(VectorStorePrimaryAdapterNATS):
+    """An engine from before the collection's model was on the wire: it ignores
+    the field on create, sends none with the info, and serves no
+    set_collection_embedding_model."""
+
+    def _call_create_collection(self, req):
+        req.ClearField("embedding_model")
+        return super()._call_create_collection(req)
+
+    def _call_get_collection_info(self, req):
+        response = super()._call_get_collection_info(req)
+        response.info.ClearField("embedding_model")
+        return response
+
+    async def start(self, nc) -> None:
+        from naas_abi_core.services.vector_store.adapters.primary import (
+            vector_store__primary_adapter__NATS as module,
+        )
+
+        real = module.add_traced_service
+
+        async def without_the_model(*args, **kwargs):
+            service = await real(*args, **kwargs)
+            add = service.add_endpoint
+
+            async def add_endpoint(*, name, **rest):
+                if name != "set_collection_embedding_model":
+                    await add(name=name, **rest)
+
+            service.add_endpoint = add_endpoint  # type: ignore[method-assign]
+            return service
+
+        with patch.object(module, "add_traced_service", without_the_model):
+            await super().start(nc)
+
+
+@pytest.mark.integration
+def test_an_older_engine_records_no_model_and_cannot_set_one(nats_url):
+    wrapped = QdrantInMemoryAdapter(storage_path=":memory:")
+    server = _PrimaryAdapterServer(nats_url, JWT_SECRET, wrapped, _EngineBeforeTheModel)
+    server.start()
+    client = _client(nats_url, timeout=3.0)
+    try:
+        client.create_collection("docs", 3, embedding_model="acme/embed-a")
+        assert client.get_collection_info("docs").embedding_model is None
+        with pytest.raises(NotImplementedError):
+            client.set_collection_embedding_model("docs", "acme/embed-a")
     finally:
         client.close()
         server.stop()

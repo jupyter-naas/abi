@@ -22,6 +22,7 @@ from qdrant_client.models import (
 
 from ..IVectorStorePort import (
     DEFAULT_TEXT_FIELDS,
+    EMBEDDING_MODEL_KEY,
     CollectionInfo,
     IVectorStorePort,
     SearchResult,
@@ -30,6 +31,7 @@ from ..IVectorStorePort import (
     check_collection_name,
     field_paths,
     metadata_from_stored,
+    must_write_embedding_model,
 )
 
 logger = logging.getLogger(__name__)
@@ -67,6 +69,41 @@ def qdrant_filter(filter: dict[str, Any] | None) -> Filter | None:
     )
 
 
+def recorded_model(info: Any) -> str | None:
+    """The embedding model a collection's metadata records (``EMBEDDING_MODEL_KEY``);
+    None when it has no metadata, no such key, or a null there (cleared)."""
+    metadata = getattr(info.config, "metadata", None) or {}
+    model = metadata.get(EMBEDDING_MODEL_KEY)
+    return model if isinstance(model, str) and model else None
+
+
+def creation_metadata(
+    kwargs: dict[str, Any], embedding_model: str | None
+) -> dict[str, Any]:
+    """The ``metadata`` argument to create with: the caller's ``metadata`` keyword
+    (taken out of ``kwargs``), with the model's key when there is one. Empty when there
+    is neither, so a collection without a model is created as before (and with a
+    qdrant-client older than collection metadata)."""
+    metadata = dict(kwargs.pop("metadata", None) or {})
+    if embedding_model is not None:
+        metadata[EMBEDDING_MODEL_KEY] = embedding_model
+    return {"metadata": metadata} if metadata else {}
+
+
+def set_model(
+    client: QdrantClient, collection_name: str, embedding_model: str | None
+) -> None:
+    """``set_collection_embedding_model`` on a Qdrant collection: its metadata's key,
+    merged by ``update_collection`` (the other keys stay); None is stored as null."""
+    current = recorded_model(client.get_collection(collection_name=collection_name))
+    size = client.count(collection_name=collection_name, exact=True).count
+    if must_write_embedding_model(collection_name, current, embedding_model, size):
+        client.update_collection(
+            collection_name=collection_name,
+            metadata={EMBEDDING_MODEL_KEY: embedding_model},
+        )
+
+
 def _describe(collection_name: str, info: Any) -> CollectionInfo:
     """Dimension and metric of a single-vector collection (named vectors: unknown)."""
     params = info.config.params.vectors
@@ -77,6 +114,7 @@ def _describe(collection_name: str, info: Any) -> CollectionInfo:
         dimension=int(dimension) if dimension is not None else None,
         distance_metric=_METRIC_NAMES.get(distance) if distance is not None else None,
         size=int(info.points_count or 0),
+        embedding_model=recorded_model(info),
     )
 
 
@@ -120,20 +158,33 @@ class QdrantAdapter(IVectorStorePort):
         collection_name: str,
         dimension: int,
         distance_metric: str = "cosine",
+        embedding_model: str | None = None,
         **kwargs,
     ) -> None:
+        """The embedding model is kept in the collection's metadata."""
         check_collection_name(collection_name)  # also a URL path segment
         if not self.client:
             raise RuntimeError("Adapter not initialized")
 
+        # Takes the caller's metadata keyword out of kwargs.
+        metadata = creation_metadata(kwargs, embedding_model)
         self.client.create_collection(
             collection_name=collection_name,
             vectors_config=VectorParams(
                 size=dimension, distance=self._get_distance_metric(distance_metric)
             ),
+            **metadata,
             **kwargs,
         )
         logger.info(f"Created collection: {collection_name}")
+
+    def set_collection_embedding_model(
+        self, collection_name: str, embedding_model: str | None
+    ) -> None:
+        check_collection_name(collection_name)  # also a URL path segment
+        if not self.client:
+            raise RuntimeError("Adapter not initialized")
+        set_model(self.client, collection_name, embedding_model)
 
     def delete_collection(self, collection_name: str) -> None:
         check_collection_name(collection_name)  # also a URL path segment

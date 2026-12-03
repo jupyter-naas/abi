@@ -299,6 +299,9 @@ class CollectionInfo:
     dimension: int | None = None
     distance_metric: str | None = None
     size: int = 0
+    # The model its vectors come from; None when nothing is recorded (or an
+    # engine older than the field answers).
+    embedding_model: str | None = None
 
 
 @dataclass
