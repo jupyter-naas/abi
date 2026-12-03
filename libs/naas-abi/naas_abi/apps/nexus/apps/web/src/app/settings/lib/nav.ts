@@ -5,7 +5,6 @@ import {
   Archive,
   Blocks,
   Bot,
-  Boxes,
   BrainCircuit,
   Braces,
   Building2,
@@ -63,6 +62,7 @@ import { PLATFORM_USERS_PATH } from '../users/users-model';
 import { PLATFORM_TABLES_PATH } from './tables';
 import { safeDecode } from './page-helpers';
 import { SERVICE_PAGES, servicePagePath, servicePagesIn } from './service-pages';
+import { VectorsIcon } from '@/components/vectors/vectors-icon';
 
 /**
  * The platform's pages, outside any organization or workspace: the Platform tab of
@@ -125,7 +125,7 @@ export const SERVICE_ICONS: Record<string, LucideIcon> = {
   source_control: GitBranch,
   coding_environment: TerminalSquare,
   triple_store: GraphStar,
-  vector_store: Boxes,
+  vector_store: VectorsIcon,
   document: Braces,
   dataset: Database,
   object_storage: HardDrive,

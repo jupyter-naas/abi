@@ -119,6 +119,12 @@ FEATURE_AGENTS: tuple[FeatureAgentSpec, ...] = (
         "the modules' jobs, workflows and pipelines: schedules, runs, failures, run now, cancel, pause",
     ),
     FeatureAgentSpec(
+        "Vectors",
+        "VectorsAgent",
+        ("vectors",),
+        "vector collections: their embedding model and dimension, vectors and metadata, semantic and keyword search, creating a collection, deleting vectors",
+    ),
+    FeatureAgentSpec(
         "Skills",
         "SkillsAgent",
         ("skills",),

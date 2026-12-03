@@ -115,7 +115,11 @@ def test_the_level_policies_are_generic_and_written_once(world):
     viewer = [
         r for s in level_document(VIEWER_ACCESS).to_dict()["statements"] for r in s["resources"]
     ]
-    assert sorted(r.rsplit("/", 1)[1] for r in viewer if "feature" in r) == ["apps", "datasets"]
+    assert sorted(r.rsplit("/", 1)[1] for r in viewer if "feature" in r) == [
+        "apps",
+        "datasets",
+        "vectors",
+    ]
     assert "${scope}/module:agent/*" not in viewer
     admin = [
         r

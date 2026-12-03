@@ -1,4 +1,7 @@
 from naas_abi_core.proto.vector_store.v1 import vector_store_pb2
+from naas_abi_core.services.vector_store.adapters.vector_store_nats_codec import (
+    pb_to_document,
+)
 from naas_abi_core.services.vector_store.adapters.vector_store_stream_codec import (
     decode_frame,
     document_frames,
@@ -26,3 +29,19 @@ def test_documents_cross_the_wire_in_bounded_frames_in_order():
 
 def test_no_documents_make_no_frames():
     assert list(document_frames(iter(()))) == []
+
+
+def test_a_document_from_an_older_engine_keeps_its_payload_until_decoded():
+    # Frames carry documents as they are: an older engine's nested payload crosses
+    # untouched, and pb_to_document merges it into the metadata (metadata wins).
+    legacy = vector_store_pb2.VectorDocument(
+        id="old",
+        metadata=encode_object({"n": 1}),
+        payload=encode_object({"n": 2, "text": "row"}),
+    )
+
+    (decoded,) = [
+        pb_to_document(d) for d in decode_frame(next(document_frames([legacy])))
+    ]
+
+    assert decoded.metadata == {"n": 1, "text": "row"}

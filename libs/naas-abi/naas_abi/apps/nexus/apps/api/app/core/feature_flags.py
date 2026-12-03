@@ -42,6 +42,8 @@ KNOWN_FEATURE_KEYS: tuple[str, ...] = (
     "tasks",
     # The workspace's jobs and workflows: schedules, runs and failures (by module scope).
     "orchestrations",
+    # The workspace's vector collections: list, inspect, search; owners and admins write.
+    "vectors",
 )
 
 # Settings always stayed reachable: the workspace feature sets an override made
