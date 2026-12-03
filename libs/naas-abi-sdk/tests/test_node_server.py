@@ -1,0 +1,690 @@
+"""The node (``node/v1``) against a real nats-server, with a fake engine and the
+fake OpenShell gateway: open, output and input as frames, kill, resize,
+status, the 60 s rule (a fake clock), close_session, the heartbeat, direct
+mode, a restart of the node, and no credential value anywhere.
+
+An open broker: the grant of a machine's account (its subtree, the Always
+set) is the engine's auth callout, which core's integration test runs end to
+end with key rotation and revocation.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import secrets
+import shutil
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+pytest.importorskip("openshell")
+grpc = pytest.importorskip("grpc")
+
+import nats
+from naas_abi_proto.node import contract
+from naas_abi_proto.node.v1 import node_pb2 as pb
+from nats_broker import running_broker
+
+from naas_abi_sdk.app_frames import FrameReader
+from naas_abi_sdk.node.direct import DirectSessions
+from naas_abi_sdk.node.jailed import JailedSessions
+from naas_abi_sdk.node.server import NodeServer
+from naas_abi_sdk.node.state import NodePaths, NodeRecord, NodeState
+from naas_abi_sdk.openshell.client import OpenShellClient
+from naas_abi_sdk.openshell.fake_gateway import FakeState, fake_gateway
+from naas_abi_sdk.transport import Transport
+
+pytestmark = pytest.mark.skipif(
+    shutil.which("nats-server") is None, reason="nats-server not installed"
+)
+
+TOKEN = "01NODETEST"
+OWNER = "usr_owner"
+IMAGE = "ghcr.io/example/agent@sha256:" + "a" * 64
+CALL = 20.0
+
+
+@pytest.fixture
+def broker(tmp_path: Path):
+    with running_broker(tmp_path) as url:
+        yield url
+
+
+@pytest.fixture
+def gateway():
+    with fake_gateway() as running:
+        yield running
+
+
+@pytest.fixture
+def paths(tmp_path: Path) -> NodePaths:
+    return NodePaths(tmp_path / "config", tmp_path / "state")
+
+
+def node_record() -> NodeRecord:
+    return NodeRecord(
+        api_url="https://api.example.test",
+        nats_url="nats://unused",
+        machine_id="mch_test",
+        name="laptop",
+        account_id="sa_" + TOKEN,
+        account_name="machine/laptop-abc123",
+        subject_prefix=f"abi.node.{TOKEN}",
+        key_id="k1",
+        owner=OWNER,
+    )
+
+
+class Clock:
+    def __init__(self) -> None:
+        self.now = 1000.0
+
+    def __call__(self) -> float:
+        return self.now
+
+
+class Engine:
+    """The engine's side: requests on the node's subtree, frames pulled."""
+
+    def __init__(self, nc: Any) -> None:
+        self.nc = nc
+
+    async def call(self, operation: str, request: Any, response_type: Any) -> Any:
+        msg = await self.nc.request(
+            contract.subject(TOKEN, operation),
+            request.SerializeToString(),
+            timeout=CALL,
+        )
+        return response_type.FromString(msg.data)
+
+    async def open(self, command: str, *args: str, **fields: Any) -> pb.OpenResponse:
+        fields.setdefault("session_id", "ses_1")
+        fields.setdefault("owner", OWNER)
+        fields.setdefault("image", IMAGE)
+        return await self.call(
+            "open",
+            pb.OpenRequest(command=command, args=list(args), **fields),
+            pb.OpenResponse,
+        )
+
+    async def output(self, inbox: str, until: bytes | None = None) -> tuple[bytes, Any]:
+        """Every message until ``until`` shows (or the end); the reader and
+        the bytes."""
+        reader = FrameReader(self.nc, inbox)
+        data = b""
+        while True:
+            message = await asyncio.wait_for(reader.receive(), CALL)
+            if message.closed:
+                return data, message
+            data += message.data
+            if until is not None and until in data:
+                return data, reader
+
+    async def all_output(self, inbox: str) -> tuple[bytes, Any]:
+        reader = FrameReader(self.nc, inbox)
+        data = b""
+        while True:
+            message = await asyncio.wait_for(reader.receive(), CALL)
+            if message.closed:
+                await reader.stop()
+                return data, message
+            data += message.data
+
+
+class Node:
+    def __init__(
+        self,
+        broker: str,
+        gateway: tuple[str, FakeState],
+        paths: NodePaths,
+        **options: Any,
+    ) -> None:
+        address, self.fake = gateway
+        self.client = OpenShellClient(
+            gateway=address,
+            channel_factory=lambda: grpc.insecure_channel(address),
+            aio_channel_factory=lambda: grpc.aio.insecure_channel(address),
+            timeout_seconds=10,
+            ready_timeout_seconds=10,
+        )
+        self.state = NodeState(paths)
+        self.jailed = JailedSessions(self.client, self.state, machine_id="mch_test")
+        self.jailed.prepare()
+        self.clock = Clock()
+        options.setdefault("allow_direct", False)
+        self.server = NodeServer(
+            node_record(),
+            "test-key",
+            transport_factory=lambda key, **o: Transport(broker, key, **o),
+            jailed=self.jailed,
+            direct=DirectSessions(paths.sessions_dir),
+            facts=("linux", "amd64", "0.0.0-test"),
+            clock=self.clock,
+            tick_seconds=0.05,
+            rotation_check_seconds=3600,
+            **options,
+        )
+        self.server.check_key = _no_key_check  # type: ignore[method-assign]
+
+
+async def _no_key_check() -> bool:
+    return False  # no IAM on this broker: core's test rotates for real
+
+
+def with_engine(broker: str, scenario: Any, *args: Any) -> None:
+    async def main() -> None:
+        nc = await nats.connect(broker)
+        try:
+            await asyncio.wait_for(scenario(Engine(nc), *args), 90)
+        finally:
+            await nc.close()
+
+    asyncio.run(main())
+
+
+def run(broker: str, gateway: Any, paths: NodePaths, body: Any, **options: Any) -> None:
+    """``body(node, engine)`` with a started node and an engine connection."""
+
+    async def main() -> None:
+        made = Node(broker, gateway, paths, **options)
+        await made.server.start()
+        nc = await nats.connect(broker)
+        try:
+            await asyncio.wait_for(body(made, Engine(nc)), 90)
+        finally:
+            await made.server.shutdown()
+            made.client.close()
+            await nc.close()
+
+    asyncio.run(main())
+
+
+def test_ping_gives_the_node_facts(broker, gateway, paths):
+    async def body(node, engine):
+        answer = await engine.call("ping", pb.PingRequest(), pb.PingResponse)
+        assert not answer.error.code
+        facts = answer.facts
+        assert (facts.os, facts.arch, facts.node_version) == (
+            "linux",
+            "amd64",
+            "0.0.0-test",
+        )
+        assert facts.gateway_ready and not facts.direct_allowed
+
+    run(broker, gateway, paths, body)
+
+
+def test_heartbeat(broker, gateway, paths):
+    with_engine(broker, _heartbeat, broker, gateway, paths)
+
+
+async def _heartbeat(engine, broker, gateway, paths):
+    beats: asyncio.Queue[bytes] = asyncio.Queue()
+
+    async def got(msg: Any) -> None:
+        await beats.put(msg.data)
+
+    await engine.nc.subscribe(contract.subject(TOKEN, contract.HEARTBEAT), cb=got)
+    await engine.nc.flush()
+    made = Node(broker, gateway, paths, heartbeat_seconds=0.2)
+    await made.server.start()
+    try:
+        first = pb.Heartbeat.FromString(await asyncio.wait_for(beats.get(), 5))
+        second = pb.Heartbeat.FromString(await asyncio.wait_for(beats.get(), 5))
+        assert first.facts.gateway_ready and first.at.seconds > 0
+        assert second.at.ToDatetime() >= first.at.ToDatetime()
+    finally:
+        await made.server.shutdown()
+        made.client.close()
+
+
+def test_output_and_input_go_as_frames_in_a_sandbox(broker, gateway, paths):
+    async def body(node, engine):
+        opened = await engine.open("cat")
+        assert not opened.error.code, opened.error
+        assert opened.process_id and opened.output_inbox.startswith(
+            f"abi.node.{TOKEN}.out."
+        )
+        assert not opened.direct and opened.cwd == "/sandbox"
+        reader = FrameReader(engine.nc, opened.output_inbox)
+        sent = await engine.call(
+            "input",
+            pb.InputRequest(process_id=opened.process_id, data=b"hello\n"),
+            pb.InputResponse,
+        )
+        assert not sent.error.code
+        message = await asyncio.wait_for(reader.receive(), CALL)
+        assert message.data == b"hello\n"
+        await engine.call(
+            "input",
+            pb.InputRequest(process_id=opened.process_id, eof=True),
+            pb.InputResponse,
+        )
+        end = await asyncio.wait_for(reader.receive(), CALL)
+        assert end.closed and end.code == 1000
+        status = await engine.call(
+            "status", pb.StatusRequest(process_id=opened.process_id), pb.StatusResponse
+        )
+        assert not status.running and status.exit_status == 0
+        # A sandbox for the session, from the call's image.
+        sandboxes = list(node.fake.sandboxes.values())
+        assert len(sandboxes) == 1
+        assert sandboxes[0].metadata.annotations["abi.node.session"] == "ses_1"
+        assert sandboxes[0].spec.template.image == IMAGE
+
+    run(broker, gateway, paths, body)
+
+
+def test_the_process_gets_the_sandbox_settings(broker, gateway, paths):
+    async def body(node, engine):
+        opened = await engine.open(
+            "sh", "-c", "echo $TMPDIR $DISABLE_AUTOUPDATER $MINE", env={"MINE": "x"}
+        )
+        data, _end = await engine.all_output(opened.output_inbox)
+        assert data.split() == [b"/tmp", b"1", b"x"]
+
+    run(broker, gateway, paths, body)
+
+
+def test_status_keeps_the_stderr_tail_and_the_exit_status(broker, gateway, paths):
+    async def body(node, engine):
+        opened = await engine.open("sh", "-c", "echo oops >&2; exit 3")
+        _, end = await engine.all_output(opened.output_inbox)
+        assert end.closed
+        status = await engine.call(
+            "status", pb.StatusRequest(process_id=opened.process_id), pb.StatusResponse
+        )
+        assert not status.running and status.exit_status == 3
+        assert "oops" in status.stderr_tail
+
+    run(broker, gateway, paths, body)
+
+
+def test_kill_stops_the_process(broker, gateway, paths):
+    async def body(node, engine):
+        opened = await engine.open("sleep", "600")
+        reader = FrameReader(engine.nc, opened.output_inbox)
+        reader.start()
+        killed = await engine.call(
+            "kill", pb.KillRequest(process_id=opened.process_id), pb.KillResponse
+        )
+        assert not killed.error.code
+        end = await asyncio.wait_for(reader.receive(), CALL)
+        assert end.closed
+        status = await engine.call(
+            "status", pb.StatusRequest(process_id=opened.process_id), pb.StatusResponse
+        )
+        assert not status.running
+
+    run(broker, gateway, paths, body)
+
+
+def test_resize_a_terminal(broker, gateway, paths):
+    async def body(node, engine):
+        opened = await engine.open(
+            "sh", "-c", "read x; stty size", tty=True, cols=80, rows=24
+        )
+        reader = FrameReader(engine.nc, opened.output_inbox)
+        resized = await engine.call(
+            "resize",
+            pb.ResizeRequest(process_id=opened.process_id, cols=100, rows=40),
+            pb.ResizeResponse,
+        )
+        assert not resized.error.code
+        await engine.call(
+            "input",
+            pb.InputRequest(process_id=opened.process_id, data=b"\n"),
+            pb.InputResponse,
+        )
+        data = b""
+        while True:
+            message = await asyncio.wait_for(reader.receive(), CALL)
+            if message.closed:
+                break
+            data += message.data
+        assert b"40 100" in data
+        bad = await engine.call(
+            "resize",
+            pb.ResizeRequest(process_id=opened.process_id, cols=0, rows=40),
+            pb.ResizeResponse,
+        )
+        assert bad.error.code == "INVALID_ARGUMENT"
+
+    run(broker, gateway, paths, body)
+
+
+def test_an_unpulled_process_is_killed_after_60_s(broker, gateway, paths):
+    async def body(node, engine):
+        opened = await engine.open("sleep", "600")
+        await asyncio.sleep(0.3)
+        status = await engine.call(
+            "status", pb.StatusRequest(process_id=opened.process_id), pb.StatusResponse
+        )
+        assert status.running  # no pull yet, but not 60 s
+        node.clock.now += contract.UNPULLED_SECONDS + 1
+        for _ in range(100):
+            status = await engine.call(
+                "status",
+                pb.StatusRequest(process_id=opened.process_id),
+                pb.StatusResponse,
+            )
+            if not status.running:
+                break
+            await asyncio.sleep(0.1)
+        assert not status.running
+        # A late reader learns why.
+        _, end = await engine.all_output(opened.output_inbox)
+        assert end.closed and end.error and "DEADLINE_EXCEEDED" in end.error
+
+    run(broker, gateway, paths, body)
+
+
+def test_a_pulled_process_lives_past_60_s(broker, gateway, paths):
+    async def body(node, engine):
+        opened = await engine.open(
+            "sh", "-c", "while true; do echo tick; sleep 0.1; done"
+        )
+        reader = FrameReader(engine.nc, opened.output_inbox)
+        await asyncio.wait_for(reader.receive(), CALL)
+        node.clock.now += contract.UNPULLED_SECONDS - 1
+        await asyncio.wait_for(reader.receive(), CALL)  # a pull: the clock starts again
+        node.clock.now += contract.UNPULLED_SECONDS - 1
+        await asyncio.sleep(0.3)
+        status = await engine.call(
+            "status", pb.StatusRequest(process_id=opened.process_id), pb.StatusResponse
+        )
+        assert status.running
+        await engine.call(
+            "kill", pb.KillRequest(process_id=opened.process_id), pb.KillResponse
+        )
+        await reader.stop()
+
+    run(broker, gateway, paths, body)
+
+
+def test_a_reader_that_leaves_kills_the_process(broker, gateway, paths):
+    async def body(node, engine):
+        opened = await engine.open(
+            "sh", "-c", "while true; do echo tick; sleep 0.1; done"
+        )
+        reader = FrameReader(engine.nc, opened.output_inbox)
+        await asyncio.wait_for(reader.receive(), CALL)
+        await reader.stop()  # a cancel
+        for _ in range(100):
+            status = await engine.call(
+                "status",
+                pb.StatusRequest(process_id=opened.process_id),
+                pb.StatusResponse,
+            )
+            if not status.running:
+                break
+            await asyncio.sleep(0.1)
+        assert not status.running
+
+    run(broker, gateway, paths, body)
+
+
+def test_close_session_deletes_the_sandbox(broker, gateway, paths):
+    async def body(node, engine):
+        opened = await engine.open("sleep", "600")
+        assert len(node.fake.sandboxes) == 1
+        closed = await engine.call(
+            "close_session",
+            pb.CloseSessionRequest(session_id="ses_1"),
+            pb.CloseSessionResponse,
+        )
+        assert not closed.error.code
+        assert node.fake.sandboxes == {}
+        status = await engine.call(
+            "status", pb.StatusRequest(process_id=opened.process_id), pb.StatusResponse
+        )
+        assert status.error.code == "NOT_FOUND"
+
+    run(broker, gateway, paths, body)
+
+
+def test_a_sandbox_survives_a_restart_of_the_node(broker, gateway, paths):
+    with_engine(
+        broker, _a_sandbox_survives_a_restart_of_the_node, broker, gateway, paths
+    )
+
+
+async def _a_sandbox_survives_a_restart_of_the_node(engine, broker, gateway, paths):
+    first = Node(broker, gateway, paths)
+    await first.server.start()
+    opened = await engine.open("sleep", "600")
+    assert not opened.error.code
+    await first.server.shutdown()  # its processes stop, the sandbox stays
+    first.client.close()
+    _, fake = gateway
+    assert len(fake.sandboxes) == 1
+    second = Node(broker, gateway, paths)
+    await second.server.start()
+    try:
+        facts = (await engine.call("ping", pb.PingRequest(), pb.PingResponse)).facts
+        assert list(facts.open_sessions) == ["ses_1"]
+        again = await engine.open("echo", "back")
+        data, _ = await engine.all_output(again.output_inbox)
+        assert data == b"back\n"
+        assert len(fake.sandboxes) == 1
+        assert (
+            fake.calls.count("CreateSandbox") <= 1 or "CreateSandbox" not in fake.calls
+        )
+    finally:
+        await second.server.shutdown()
+        second.client.close()
+
+
+# -- refusals ---------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("changes", "code"),
+    [
+        ({"image": "ghcr.io/example/agent:latest"}, "IMAGE_NOT_PINNED"),
+        ({"owner": "usr_other"}, "PERMISSION_DENIED"),
+        ({"session_id": "bad session"}, "INVALID_ARGUMENT"),
+        ({"cwd": "../etc"}, "INVALID_ARGUMENT"),
+        ({"credentials": ["NOT_HERE"]}, "CREDENTIAL_MISSING"),
+        ({"network_policy": b'{"nope": 1}'}, "INVALID_ARGUMENT"),
+        ({"direct": True}, "DIRECT_NOT_ALLOWED"),
+    ],
+)
+def test_refused_opens(broker, gateway, paths, changes, code):
+    async def body(node, engine):
+        opened = await engine.open("echo", "x", **changes)
+        assert opened.error.code == code, opened.error
+        assert not opened.process_id
+        assert node.fake.sandboxes == {} or code not in (
+            "IMAGE_NOT_PINNED",
+            "DIRECT_NOT_ALLOWED",
+        )
+
+    run(broker, gateway, paths, body)
+
+
+def test_a_credential_the_policy_blocks_is_refused(broker, gateway, paths):
+    async def body(node, engine):
+        node.state.save_credential(
+            "ANTHROPIC_API_KEY", "v", "abi-claude-code", "ANTHROPIC_API_KEY"
+        )
+        node.jailed.sync_credentials()
+        blocked = json.dumps({"blocked": ["api.anthropic.com"]}).encode()
+        opened = await engine.open(
+            "echo", credentials=["ANTHROPIC_API_KEY"], network_policy=blocked
+        )
+        assert opened.error.code == "CREDENTIAL_BLOCKED"
+
+    run(broker, gateway, paths, body)
+
+
+def test_egress_is_the_policy_and_the_credentials_endpoints(broker, gateway, paths):
+    async def body(node, engine):
+        node.state.save_credential(
+            "ANTHROPIC_API_KEY", "v", "abi-claude-code", "ANTHROPIC_API_KEY"
+        )
+        node.jailed.sync_credentials()
+        allowed = json.dumps(
+            {"allowed": [{"host": "pypi.org", "binaries": ["/usr/bin/python3"]}]}
+        ).encode()
+        opened = await engine.open(
+            "echo", credentials=["ANTHROPIC_API_KEY"], network_policy=allowed
+        )
+        assert not opened.error.code, opened.error
+        sandbox = next(iter(node.fake.sandboxes.values()))
+        hosts = {
+            endpoint.host
+            for rule in sandbox.spec.policy.network_policies.values()
+            for endpoint in rule.endpoints
+        }
+        assert "pypi.org" in hosts
+        assert list(sandbox.spec.providers)  # the credential's provider: its endpoints
+        none = await engine.open("echo", session_id="ses_2")
+        other = node.fake.sandboxes[
+            next(k for k in node.fake.sandboxes if k[1] != sandbox.metadata.name)
+        ]
+        assert not none.error.code
+        assert not any(r.endpoints for r in other.spec.policy.network_policies.values())
+
+    run(broker, gateway, paths, body)
+
+
+# -- direct mode -------------------------------------------------------------------
+
+
+def test_direct_mode(broker, gateway, paths, monkeypatch):
+    with_engine(broker, _direct_mode, broker, gateway, paths, monkeypatch)
+
+
+async def _direct_mode(engine, broker, gateway, paths, monkeypatch):
+    value = "dv-" + secrets.token_urlsafe(16)
+    monkeypatch.setenv("ABI_NODE_TEST_FROM_USER", "user-env")
+    made = Node(broker, gateway, paths, allow_direct=True)
+    made.server._credential_env = lambda names: (
+        {"OPENROUTER_API_KEY": value} if names else {}
+    )
+    await made.server.start()
+    try:
+        facts = (await engine.call("ping", pb.PingRequest(), pb.PingResponse)).facts
+        assert facts.direct_allowed
+        opened = await engine.open(
+            "sh",
+            "-c",
+            'pwd; echo "$HOME" "$ABI_NODE_TEST_FROM_USER"; test "$OPENROUTER_API_KEY" = "$EXPECT" && echo has-credential; sleep 600 & echo child $!; wait',
+            direct=True,
+            image="",
+            credentials=["work"],
+            env={"EXPECT": value},
+            cwd="repo",
+        )
+        assert not opened.error.code, opened.error
+        assert opened.direct
+        folder = paths.sessions_dir / "ses_1" / "repo"
+        assert opened.cwd == str(folder) and folder.is_dir()
+        assert (paths.sessions_dir.stat().st_mode & 0o777) == 0o700
+        data, reader = await engine.output(opened.output_inbox, until=b"child ")
+        while not data.rstrip().split(b"child ")[-1].isdigit():
+            more = await asyncio.wait_for(reader.receive(), CALL)
+            data += more.data
+        lines = data.decode().splitlines()
+        assert lines[0] == str(folder)
+        assert lines[1] == f"{Path.home()} user-env"
+        assert lines[2] == "has-credential"
+        child = int(lines[3].split()[1])
+        assert made.fake.sandboxes == {}
+        await engine.call(
+            "kill", pb.KillRequest(process_id=opened.process_id), pb.KillResponse
+        )
+        end = await asyncio.wait_for(reader.receive(), CALL)
+        assert end.closed
+        # The group went: the child too.
+        await asyncio.sleep(0.2)
+        assert (
+            not Path(f"/proc/{child}").exists()
+            or "zombie" in Path(f"/proc/{child}/status").read_text().lower()
+        )
+        closed = await engine.call(
+            "close_session",
+            pb.CloseSessionRequest(session_id="ses_1"),
+            pb.CloseSessionResponse,
+        )
+        assert not closed.error.code
+        assert not (paths.sessions_dir / "ses_1").exists()
+    finally:
+        await made.server.shutdown()
+        made.client.close()
+
+
+# -- no value anywhere ---------------------------------------------------------------
+
+
+def test_no_credential_value_in_logs_events_or_messages(broker, gateway, paths, caplog):
+    with_engine(
+        broker,
+        _no_credential_value_in_logs_events_or_messages,
+        broker,
+        gateway,
+        paths,
+        caplog,
+    )
+
+
+async def _no_credential_value_in_logs_events_or_messages(
+    engine, broker, gateway, paths, caplog
+):
+    caplog.set_level(logging.DEBUG)
+    value = "cv-" + secrets.token_urlsafe(24)
+    seen: list[bytes] = []
+
+    async def record(msg: Any) -> None:
+        seen.append(
+            msg.subject.encode() + b" " + (msg.reply or "").encode() + b" " + msg.data
+        )
+
+    monitor = await nats.connect(broker)
+    await monitor.subscribe(">", cb=record)
+    await monitor.flush()
+    made = Node(broker, gateway, paths, heartbeat_seconds=0.2)
+    made.state.save_credential(
+        "ANTHROPIC_API_KEY", value, "abi-claude-code", "ANTHROPIC_API_KEY"
+    )
+    made.jailed.sync_credentials()
+    await made.server.start()
+    try:
+        opened = await engine.open(
+            "sh",
+            "-c",
+            "echo key=$ANTHROPIC_API_KEY; echo err >&2",
+            credentials=["ANTHROPIC_API_KEY"],
+        )
+        assert not opened.error.code, opened.error
+        data, _ = await engine.all_output(opened.output_inbox)
+        assert data.startswith(b"key=openshell:resolve:env:")  # a placeholder
+        await engine.call(
+            "status", pb.StatusRequest(process_id=opened.process_id), pb.StatusResponse
+        )
+        await asyncio.sleep(0.5)  # a heartbeat or two
+        await engine.call(
+            "close_session",
+            pb.CloseSessionRequest(session_id="ses_1"),
+            pb.CloseSessionResponse,
+        )
+    finally:
+        await made.server.shutdown()
+        made.client.close()
+        await monitor.close()
+    assert any(b".heartbeat" in m for m in seen) and any(b".open" in m for m in seen)
+    for message in seen:
+        assert value.encode() not in message
+    for entry in caplog.records:
+        assert value not in entry.getMessage()
+        assert value not in str(entry.exc_info or "")
+    for path in paths.state_dir.rglob("*"):
+        if path.is_file():
+            assert value.encode() not in path.read_bytes(), path
+    for provider in made.fake.providers.values():
+        # The gateway has it (CreateProvider), and nothing else does.
+        assert dict(provider.credentials) == {"ANTHROPIC_API_KEY": value}

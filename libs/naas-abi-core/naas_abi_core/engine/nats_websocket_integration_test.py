@@ -646,3 +646,173 @@ def test_removing_a_machine_cuts_its_node_off_within_seconds(stack, tmp_path):
             await transport.close()
 
     run(stack, scenario)
+
+
+# -- abi-node: key rotation and revocation, with the SDK's node server ------------------
+
+
+def _ticking_node(stack, tmp_path, account_id: str, key: str, **options):
+    """The SDK's node for ``account_id``, direct mode only (no gateway): what
+    rotation and revocation do to a running process does not depend on where
+    it runs."""
+    from naas_abi_sdk.node.direct import DirectSessions
+    from naas_abi_sdk.node.server import NodeServer
+    from naas_abi_sdk.node.state import NodeRecord
+
+    token = _node_token(account_id)
+    record = NodeRecord(
+        api_url="https://api.example.test",
+        nats_url=stack["wss"],
+        machine_id="mch_test",
+        name="ada-laptop",
+        account_id=account_id,
+        account_name="machine/ada-laptop-a1b2c3",
+        subject_prefix=f"abi.node.{token}",
+        key_id=key.split("_")[2],
+        owner="usr_ada",
+    )
+    saved: list[str] = []
+    server = NodeServer(
+        record,
+        key,
+        transport_factory=lambda k, **o: Transport(
+            stack["wss"], k, timeout=2, tls=stack["tls"], reconnect_time_wait=0.2, **o
+        ),
+        jailed=None,
+        direct=DirectSessions(tmp_path / "sessions"),
+        allow_direct=True,
+        facts=("linux", "amd64", "test"),
+        save_key=saved.append,
+        tick_seconds=0.1,
+        **options,
+    )
+    return server, token, saved
+
+
+TICKER = "i=0; while true; do echo $i; i=$((i+1)); sleep 0.05; done"
+
+
+async def _open_ticker(engine, token: str):
+    from naas_abi_proto.node import contract
+    from naas_abi_proto.node.v1 import node_pb2 as node_pb
+    from naas_abi_sdk.app_frames import FrameReader
+
+    reply = await engine.request(
+        contract.subject(token, "open"),
+        node_pb.OpenRequest(
+            session_id="ses_1",
+            owner="usr_ada",
+            command="sh",
+            args=["-c", TICKER],
+            direct=True,
+        ).SerializeToString(),
+        timeout=5,
+    )
+    opened = node_pb.OpenResponse.FromString(reply.data)
+    assert not opened.error.code, opened.error
+    return opened, FrameReader(engine, opened.output_inbox)
+
+
+async def _ticks(reader, count: int) -> list[int]:
+    seen: list[int] = []
+    text = b""
+    while len(seen) < count:
+        message = await asyncio.wait_for(reader.receive(), 5)
+        assert not message.closed, message
+        text += message.data
+        *lines, rest = text.split(b"\n")
+        seen.extend(int(line) for line in lines)
+        text = rest
+    return seen
+
+
+def test_the_node_rotates_its_key_and_drops_no_process(stack, tmp_path):
+    from naas_abi_proto.node import contract
+
+    iam = stack["iam"]
+    account_id, key = account(iam, "machine/ada-laptop-a1b2c3")
+    old_id = key.split("_")[2]
+    # The key has 90 days: "rotate when less than 100 days are left" rotates now.
+    server, token, saved = _ticking_node(
+        stack, tmp_path, account_id, key, rotate_before=timedelta(days=0)
+    )
+
+    async def scenario(engine, served):
+        await server.start()
+        try:
+            opened, reader = await _open_ticker(engine, token)
+            before = await _ticks(reader, 5)
+            old_connection = server.nc
+            assert not await server.check_key()  # 90 days left: nothing to do
+            assert server.record.key_expires_at
+            server.rotate_before = timedelta(days=100)
+            assert await server.check_key()
+            assert server.rotations == 1
+            # The process kept running; its output goes on with no gap.
+            after = await _ticks(reader, 20)
+            ticks = before + after
+            assert ticks == list(range(ticks[0], ticks[0] + len(ticks)))
+            assert old_connection.is_closed
+            # The node answers on its new connection.
+            ping = await engine.request(contract.subject(token, "ping"), b"", timeout=5)
+            assert ping.data is not None
+            new_key = saved[-1]
+            assert new_key != key and server.record.key_id == new_key.split("_")[2]
+            assert server.record.retired_key_id == ""  # the old one is revoked
+            await reader.stop()
+        finally:
+            await server.shutdown()
+        # The new key works; the old one does not.
+        renewed = Transport(stack["wss"], new_key, timeout=2, tls=stack["tls"])
+        try:
+            assert await renewed.access_token()
+        finally:
+            await renewed.close()
+        old = Transport(
+            stack["wss"],
+            key,
+            timeout=2,
+            tls=stack["tls"],
+            allow_reconnect=False,
+            max_reconnect_attempts=0,
+        )
+        with pytest.raises(Exception, match="(?i)authorization"):
+            await old.connect()
+        await old.close()
+        with as_service_account("engine"):
+            keys = {k.key_id: k for k in iam.list_keys(account_id)}
+        assert keys[old_id].revoked_at is not None
+
+    run(stack, scenario)
+
+
+def test_a_revoked_node_stops_its_processes_and_exits_within_seconds(stack, tmp_path):
+    from naas_abi_sdk.node.server import EXIT_REVOKED
+
+    iam, store = stack["iam"], stack["store"]
+    account_id, key = account(iam, "machine/ada-laptop-a1b2c3")
+    operator = IAMService(store)
+    server, token, _ = _ticking_node(stack, tmp_path, account_id, key)
+
+    async def scenario(engine, served):
+        running = asyncio.create_task(server.run())
+        while server.nc is None or not server.nc.is_connected:
+            await asyncio.sleep(0.05)
+        _, reader = await _open_ticker(engine, token)
+        await _ticks(reader, 3)
+        (process,) = [r.process for r in server.processes.values()]
+        with as_service_account("engine"):
+            await asyncio.to_thread(operator.revoke_key, account_id, key.split("_")[2])
+        await engine.publish(
+            "abi.iam.v1.changed",
+            pb.ChangeEvent(revision=store.revision()).SerializeToString(),
+        )
+        revoked_at = time.monotonic()
+        code = await asyncio.wait_for(running, 20)
+        elapsed = time.monotonic() - revoked_at
+        assert code == EXIT_REVOKED
+        assert elapsed < CUT_OFF_SECONDS + 8, elapsed
+        assert process.done and process.exit_code is not None
+        await reader.stop()
+
+    run(stack, scenario)

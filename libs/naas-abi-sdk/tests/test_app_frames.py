@@ -470,7 +470,7 @@ def test_the_next_pull_is_served_while_the_last_answer_is_still_sent(monkeypatch
     answers: list[pb.FrameBatch] = []
     flushed = asyncio.Event()
 
-    async def slow_reply(msg, data):
+    async def slow_reply(msg, data, client=None):
         answers.append(pb.FrameBatch.FromString(data))
         if len(answers) == 1:
             await flushed.wait()  # the first publish waits for a flush
@@ -570,7 +570,7 @@ def test_a_lost_reply_sent_again_does_not_block_the_next_pull(monkeypatch):
     answers: list[pb.FrameBatch] = []
     flushed = asyncio.Event()
 
-    async def slow_reply(msg, data):
+    async def slow_reply(msg, data, client=None):
         answers.append(pb.FrameBatch.FromString(data))
         if len(answers) == 2:
             await flushed.wait()  # the second answer (batch 0 again) waits
