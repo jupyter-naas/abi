@@ -406,8 +406,9 @@ class QdrantAdapter(IVectorStorePort):
         if not self.client:
             raise RuntimeError("Adapter not initialized")
 
-        collection_info = self.client.get_collection(collection_name=collection_name)
-        return collection_info.indexed_vectors_count or 0
+        # Exact: ``indexed_vectors_count`` stays 0 below the indexing threshold, and
+        # ``points_count`` is an estimate while segments are optimized.
+        return self.client.count(collection_name=collection_name, exact=True).count
 
     def list_vectors(
         self,

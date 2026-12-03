@@ -61,8 +61,10 @@ the model its vectors come from (`docs/adr/20261203_vector_collection_model_in_c
 * `create_collection(..., embedding_model=None)` records it; `CollectionInfo.embedding_model`
   returns it, `None` when nothing is recorded.
 * `set_collection_embedding_model(name, model | None)`: the model already recorded is a
-  no-op; another one (`None` and a first model included) only while the collection holds
-  no vector, else `EmbeddingModelLockedError` (re-embed into a new collection). Every
+  no-op; a first model on a collection that records none is written even when it holds
+  vectors (it says what they already are); replacing or clearing a recorded one only
+  while the collection holds no vector, else `EmbeddingModelLockedError` (re-embed into a
+  new collection). Every
   adapter applies `must_write_embedding_model`; names go through `check_embedding_model`
   (`InvalidEmbeddingModelError`: non-empty, no surrounding spaces, at most 255 characters).
 * Storage: Qdrant and QdrantInMemory in the collection's `metadata` (`embedding_model`
@@ -132,7 +134,8 @@ ensure_collection(collection_name, dimension,
 create_collection(collection_name, dimension,
                   distance_metric="cosine", embedding_model=None)
 set_collection_embedding_model(collection_name,
-                               embedding_model)        # empty collections only
+                               embedding_model)        # a first one any time; a
+                                                       # change: empty only
 
 add_documents(collection_name, ids, vectors,
               metadata=None)                           # payloads=: deprecated

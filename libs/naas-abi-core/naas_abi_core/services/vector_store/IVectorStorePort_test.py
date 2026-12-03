@@ -159,8 +159,9 @@ class TextSearchContract(ABC):
 
 class CollectionModelContract(ABC):
     """A collection's embedding model on one adapter: recorded at creation, read back
-    in ``get_collection_info``, set later only while the collection is empty (the same
-    model again is a no-op), ``None`` when nothing is recorded.
+    in ``get_collection_info``, ``None`` when nothing is recorded. A first model is
+    declared at any time; changed or cleared only while the collection is empty (the
+    same model again is a no-op).
 
     A subclass gives ``adapter``, ``test_collection_name`` and ``test_dimension``;
     ``text_id`` maps a document's name to an id the backend takes."""
@@ -243,17 +244,22 @@ class CollectionModelContract(ABC):
         assert test_collection_name in str(refused.value)
         assert self._model(adapter, test_collection_name) == "acme/embed-a"
 
-    def test_recording_a_model_on_a_filled_collection_without_one_is_refused(
+    def test_a_first_model_is_declared_on_a_filled_collection_without_one(
         self, adapter, test_collection_name, test_dimension, text_id
     ):
         adapter.initialize()
         adapter.create_collection(test_collection_name, test_dimension)
         self._one_vector(adapter, test_collection_name, test_dimension, text_id)
 
-        with pytest.raises(EmbeddingModelLockedError):
-            adapter.set_collection_embedding_model(test_collection_name, "acme/embed-a")
+        adapter.set_collection_embedding_model(test_collection_name, "acme/embed-a")
 
-        assert self._model(adapter, test_collection_name) is None
+        info = adapter.get_collection_info(test_collection_name)
+        assert (info.embedding_model, info.size) == ("acme/embed-a", 1)
+        # Declared, it is locked as any other: it cannot change nor be cleared.
+        for wanted in ("acme/embed-b", None):
+            with pytest.raises(EmbeddingModelLockedError):
+                adapter.set_collection_embedding_model(test_collection_name, wanted)
+        assert self._model(adapter, test_collection_name) == "acme/embed-a"
 
     def test_an_emptied_collection_takes_another_model(
         self, adapter, test_collection_name, test_dimension, text_id
@@ -857,7 +863,12 @@ def test_the_same_model_is_never_written_again():
     assert must_write_embedding_model("docs", None, None, size=12) is False
 
 
-@pytest.mark.parametrize(("current", "wanted"), [("a", "b"), (None, "a"), ("a", None)])
+def test_a_first_model_is_declared_on_a_filled_collection():
+    # It says what the vectors already are: nothing changes for them.
+    assert must_write_embedding_model("docs", None, "acme/embed-a", size=3) is True
+
+
+@pytest.mark.parametrize(("current", "wanted"), [("a", "b"), ("a", None)])
 def test_a_filled_collection_keeps_its_model(current, wanted):
     with pytest.raises(EmbeddingModelLockedError) as refused:
         must_write_embedding_model("docs", current, wanted, size=3)

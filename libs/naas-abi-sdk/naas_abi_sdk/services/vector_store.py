@@ -70,8 +70,8 @@ class VectorStoreService(ServiceProxy):
         self, collection_name: str, embedding_model: str | None
     ) -> None:
         """Record the collection's embedding model (None clears it): the same model is
-        a no-op, another one only while the collection is empty, else
-        ``EmbeddingModelLocked``."""
+        a no-op, a first one is declared at any time, replacing or clearing a recorded
+        one only while the collection is empty, else ``EmbeddingModelLocked``."""
         await self._request(
             "set_collection_embedding_model",
             collection_name=collection_name,

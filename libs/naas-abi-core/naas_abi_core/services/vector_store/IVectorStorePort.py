@@ -74,8 +74,8 @@ def check_embedding_model(embedding_model: object) -> str | None:
 
 
 class EmbeddingModelLockedError(Exception):
-    """The embedding model of a collection holding vectors cannot change: its
-    vectors would no longer be comparable with new ones. Re-embed into a new
+    """The embedding model recorded on a collection holding vectors cannot change
+    nor be cleared: its vectors would no longer be comparable with new ones. Re-embed into a new
     collection instead (wire code ``EMBEDDING_MODEL_LOCKED``)."""
 
     def __init__(
@@ -104,10 +104,15 @@ def must_write_embedding_model(
     collection_name: str, current: str | None, wanted: str | None, size: int
 ) -> bool:
     """The rule of ``set_collection_embedding_model``, for the adapters: False when
-    ``wanted`` is already recorded (nothing to do), True when the collection is empty
-    (write it), ``EmbeddingModelLockedError`` when it holds vectors."""
+    ``wanted`` is already recorded (nothing to do); True for a first model on a
+    collection that records none, filled or not (it says what its vectors already
+    are), and for any change on an empty collection (write it);
+    ``EmbeddingModelLockedError`` for a recorded model replaced or cleared while the
+    collection holds vectors."""
     if current == wanted:
         return False
+    if current is None:
+        return True
     if size > 0:
         raise EmbeddingModelLockedError(collection_name, current, wanted, size)
     return True
@@ -336,8 +341,10 @@ class IVectorStorePort(ABC):
         self, collection_name: str, embedding_model: str | None
     ) -> None:
         """Record the collection's embedding model (None clears it). The model already
-        recorded is a no-op; another one is written only while the collection holds no
-        vector, else ``EmbeddingModelLockedError`` (``must_write_embedding_model``)."""
+        recorded is a no-op; a first model on a collection that records none is
+        written, filled or not; replacing or clearing a recorded one only while the
+        collection holds no vector, else ``EmbeddingModelLockedError``
+        (``must_write_embedding_model``)."""
 
     @abstractmethod
     def delete_collection(self, collection_name: str) -> None:

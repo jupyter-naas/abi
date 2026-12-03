@@ -128,9 +128,10 @@ message CreateCollectionResponse {
 // -----------------------------------------------------------------------
 // Records the collection's embedding model (IVectorStorePort.set_collection_embedding_model),
 // checked as `create_collection` (CreateCollection on the collection). Unset clears it. The
-// model already recorded is a no-op; another one is refused with EMBEDDING_MODEL_LOCKED while
-// the collection holds vectors. A client that finds nobody serving the subject (an engine
-// older than it) raises NotImplementedError.
+// model already recorded is a no-op; a first model on a collection that records none is
+// written even when it holds vectors; replacing or clearing a recorded one is refused with
+// EMBEDDING_MODEL_LOCKED while the collection holds vectors. A client that finds nobody
+// serving the subject (an engine older than it) raises NotImplementedError.
 
 message SetCollectionEmbeddingModelRequest {
   abi.common.v1.CallContext context = 1;

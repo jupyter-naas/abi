@@ -267,6 +267,7 @@ class Engine(IEngine):
         # A standby or client engine hosts none: the serving engine does.
         if self.__configuration.nats is None or claim is Claim.SERVING:
             self.__start_jobs()
+            self.__backfill_collection_models()
         if self.__ownership is not None and claim is Claim.SERVING:
             self.__ownership.keep(
                 on_fenced=self.__stop_serving, on_restored=self.__serve
@@ -691,6 +692,19 @@ class Engine(IEngine):
         """A standby took the lease: serve, then host the jobs."""
         self.__serve()
         self.__start_jobs()
+        self.__backfill_collection_models()
+
+    def __backfill_collection_models(self) -> None:
+        """Collections made before their embedding model was theirs record the one
+        their vectors record: in the background, as the engine, on the engine that
+        owns the store (``CollectionModelBackfill``)."""
+        if not self.__services.vector_store_available():
+            return
+        from naas_abi_core.services.vector_store.CollectionModelBackfill import (
+            start_collection_model_backfill,
+        )
+
+        start_collection_model_backfill(self.__services.vector_store)
 
     def __bind_agent_memory(self) -> None:
         """Agents built with memory=None checkpoint into the document service.

@@ -137,7 +137,8 @@ class VectorStoreService(ServiceBase):
 
         ``embedding_model`` is recorded when the collection is created; an existing
         collection keeps its own (``get_collection_info``, and
-        ``set_collection_embedding_model`` to change it while it is empty)."""
+        ``set_collection_embedding_model`` to declare one or to change it while it is
+        empty)."""
         check_collection_name(collection_name)
         check_embedding_model(embedding_model)
         if embedding_model is not None:
@@ -218,9 +219,11 @@ class VectorStoreService(ServiceBase):
         """Record the model the collection's vectors come from (None clears it): a
         collection update, checked as ``CreateCollection`` on it.
 
-        The model already recorded is a no-op; another one only while the collection
-        holds no vector, else ``EmbeddingModelLockedError`` (re-embed into a new
-        collection). The store never embeds: it records the name."""
+        The model already recorded is a no-op. A first model on a collection that
+        records none is written even when it holds vectors: it says what they already
+        are. Replacing or clearing a recorded model only while the collection holds no
+        vector, else ``EmbeddingModelLockedError`` (re-embed into a new collection).
+        The store never embeds: it records the name."""
         check_collection_name(collection_name)
         check_embedding_model(embedding_model)
         self._ensure_initialized()
