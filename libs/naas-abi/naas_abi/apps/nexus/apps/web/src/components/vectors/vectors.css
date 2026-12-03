@@ -96,7 +96,26 @@
 .vector-search-form {
   display: grid;
   gap: var(--space-3);
-  max-width: 720px;
+  max-width: 960px;
+}
+
+/* The text, Top k, Min score and Search on one row; the text takes the room left. */
+.vector-search-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--space-3);
+}
+
+.vector-search-text {
+  flex: 1 1 280px;
+  min-width: 0;
+}
+
+.vector-search-hint {
+  margin: calc(-1 * var(--space-2)) 0 0;
+  color: var(--muted-foreground-hex);
+  font-size: 12px;
 }
 
 .vector-search-form textarea {

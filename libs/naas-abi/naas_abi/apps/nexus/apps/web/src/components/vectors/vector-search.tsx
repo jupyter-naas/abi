@@ -300,23 +300,49 @@ export function VectorSearchPanel({
             className="w-fit"
           />
         ) : null}
-        <Field
-          label={mode === 'keyword' ? 'Keywords' : 'Text'}
-          htmlFor={inputId}
-          hint={
-            mode === 'keyword'
-              ? 'Every word, in any case, in the text fields.'
-              : "Embedded with the collection's model, then ranked by its distance."
-          }
-        >
-          <Input
-            id={inputId}
-            value={draft.text}
-            onChange={(event) => set({ text: event.target.value })}
-            placeholder={mode === 'keyword' ? 'python acme' : 'Someone who led data projects'}
-            data-field="text"
-          />
-        </Field>
+        <div className="vector-search-row">
+          <Field label={mode === 'keyword' ? 'Keywords' : 'Text'} htmlFor={inputId} className="vector-search-text">
+            <Input
+              id={inputId}
+              value={draft.text}
+              onChange={(event) => set({ text: event.target.value })}
+              placeholder={mode === 'keyword' ? 'python acme' : 'Someone who led data projects'}
+              data-field="text"
+            />
+          </Field>
+          <Field label="Top k" htmlFor={kId}>
+            <Input
+              id={kId}
+              inputMode="numeric"
+              className="vector-search-k"
+              value={draft.k}
+              onChange={(event) => set({ k: event.target.value })}
+              data-field="k"
+            />
+          </Field>
+          {mode === 'semantic' ? (
+            <Field label="Min score" htmlFor={minId}>
+              <Input
+                id={minId}
+                inputMode="decimal"
+                className="vector-search-k"
+                value={draft.minScore}
+                onChange={(event) => set({ minScore: event.target.value })}
+                placeholder="0.5"
+                data-field="min-score"
+              />
+            </Field>
+          ) : null}
+          <Button type="submit" disabled={running} data-action="search">
+            {running ? <Spinner size={14} /> : <Search size={14} aria-hidden="true" />}
+            Search
+          </Button>
+        </div>
+        <p className="vector-search-hint">
+          {mode === 'keyword'
+            ? 'Every word, in any case, in the text fields.'
+            : "Embedded with the collection's model, then ranked by its distance."}
+        </p>
         {mode === 'semantic' && !textSearch ? (
           <p className="text-xs text-muted-foreground" data-text-search="off">
             {TEXT_SEARCH_UNAVAILABLE}
@@ -351,35 +377,6 @@ export function VectorSearchPanel({
             </Field>
           </details>
         ) : null}
-        <div className="flex items-end gap-3">
-          <Field label="Top k" htmlFor={kId}>
-            <Input
-              id={kId}
-              inputMode="numeric"
-              className="vector-search-k"
-              value={draft.k}
-              onChange={(event) => set({ k: event.target.value })}
-              data-field="k"
-            />
-          </Field>
-          {mode === 'semantic' ? (
-            <Field label="Min score" htmlFor={minId}>
-              <Input
-                id={minId}
-                inputMode="decimal"
-                className="vector-search-k"
-                value={draft.minScore}
-                onChange={(event) => set({ minScore: event.target.value })}
-                placeholder="0.5"
-                data-field="min-score"
-              />
-            </Field>
-          ) : null}
-          <Button type="submit" disabled={running} data-action="search">
-            {running ? <Spinner size={14} /> : <Search size={14} aria-hidden="true" />}
-            Search
-          </Button>
-        </div>
         {problem ? <Notice tone="error">{problem}</Notice> : null}
       </form>
       {result ? <SearchResults result={result} metadataHint={metadataHint} /> : null}
