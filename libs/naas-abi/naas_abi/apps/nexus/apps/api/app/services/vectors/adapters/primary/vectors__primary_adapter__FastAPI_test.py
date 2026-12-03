@@ -11,6 +11,7 @@ alone reaches Platform Settings' routes (``/admin/collections``).
 
 from __future__ import annotations
 
+import sys
 from types import SimpleNamespace
 
 import numpy as np
@@ -31,6 +32,10 @@ from naas_abi.apps.nexus.apps.api.app.services.vectors.adapters.primary.vectors_
 )
 from naas_abi.apps.nexus.apps.api.app.services.vectors.adapters.secondary.collection_models_memory import (  # noqa: E501
     InMemoryCollectionModelStore,
+)
+from naas_abi.apps.nexus.apps.api.app.services.vectors.query_instructions import (
+    RETRIEVAL_TASK,
+    query_text,
 )
 from naas_abi.apps.nexus.apps.api.app.services.vectors.service import VectorsService
 from naas_abi.apps.nexus.apps.api.app.services.vectors.vectors__schema import (
@@ -324,6 +329,21 @@ def test_search_by_text_embeds_with_the_collection_s_model(world) -> None:
     assert body["mode"] == "text"
     assert [hit["id"] for hit in body["hits"]] == ["c2", "c3"]
     assert EMBEDDED == [("east", EmbeddingModel("hash-v1", 3))]
+
+
+def test_search_by_text_gives_a_qwen3_model_its_query_instruction(world, monkeypatch) -> None:
+    monkeypatch.setattr(
+        sys.modules[__name__],
+        "REGISTRY",
+        [*REGISTRY, RegistryEmbeddingModel("qwen3-embedding-0.6b", "Qwen3", "local", 3)],
+    )
+    monkeypatch.setitem(TEXTS, query_text("east", "qwen3-embedding-0.6b"), TEXTS["east"])
+    assert _set_model(_http(world, "admin"), "chat_one", "qwen3-embedding-0.6b").status_code == 200
+    body = _search(_http(world, "viewer"), "chat_one", {"text": " east ", "k": 1}).json()
+    assert [hit["id"] for hit in body["hits"]] == ["c2"]
+    assert EMBEDDED == [
+        (f"Instruct: {RETRIEVAL_TASK}\nQuery:east", EmbeddingModel("qwen3-embedding-0.6b", 3))
+    ]
 
 
 def test_search_by_text_needs_a_recorded_embedding_model(world) -> None:

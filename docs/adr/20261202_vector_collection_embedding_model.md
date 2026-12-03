@@ -44,6 +44,15 @@ Users also look for exact words (a name, a skill) that a semantic search ranks p
    `supports_text_search()` lets the API (`keyword_search`) and the UI hide the mode.
 6. **Semantic search** embeds the query with the resolved model, searches with the collection's distance, and
    keeps the hits at or above an optional minimum score.
+   The query is embedded as its model expects a query (`services/vectors/query_instructions.py`): a
+   Qwen3-Embedding model (by name, whatever the provider prefix) takes
+   `Instruct: Given a search query, retrieve relevant passages that answer the query\nQuery:<text>`; other
+   models take the text as it is. Only the query changes, never the stored vectors. One generic task serves
+   every collection. Measured on two collections of people (names; one point per professional experience),
+   with `qwen3-embedding-0.6b`: name lookups unchanged (the expected person first, misspellings included);
+   finding an experience from one of its sentences, MRR 0.53 → 0.62; topic queries, the expected person from
+   absent or 40th to 2nd, a French query included over English text. Scores come out about 0.05–0.1 lower, so a
+   minimum score tuned without the instruction cuts more.
 7. **Vocabulary: "metadata".** A point's key/values are its *metadata*, the industry's and LangChain's word.
    The port stays neutral, and the Qdrant adapter maps metadata to Qdrant's payload. Keyword fields and filters
    name metadata keys. The Nexus API keeps S1's `metadata` and `payload` fields; the UI says "Metadata" only and
@@ -62,4 +71,6 @@ Users also look for exact words (a name, a skill) that a semantic search ranks p
 - A first keyword search on a remote Qdrant collection writes a payload index on each searched key (`text`
   and `payload.text` by default). It is idempotent and cheap, but it changes the collection's schema.
 - Keyword search does not exist over NATS; an engine that reaches its vector store remotely does not offer it.
+- A model that expects a query prefix and is not in `QUERY_TEMPLATES` searches as a document would, with
+  poorer results; adding it is one line. A per-collection task is left for when one collection needs it.
 - Re-embedding a collection with another model, and hybrid ranking, stay out of scope.

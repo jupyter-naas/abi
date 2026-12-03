@@ -14,7 +14,8 @@ A collection's embedding model is resolved in order (ADR
 (``CollectionModelStorePort``), else the model its first vector records
 (``metadata.embedding_model`` and ``embedding_dimension``, as a conversation's file
 index writes them), else none; ``model_source`` says which. The text is embedded by the
-``Embedder`` given (a port: the chat domain's embeddings in production); the models a
+``Embedder`` given (a port: the chat domain's embeddings in production), as the model
+expects a query (``query_instructions``: Qwen3-Embedding takes an instruction); the models a
 collection may take are the registry's (``EmbeddingModelCatalog``, a port too).
 """
 
@@ -31,6 +32,7 @@ import numpy as np
 from naas_abi.apps.nexus.apps.api.app.services.vectors.collection_models import (
     CollectionModelStorePort,
 )
+from naas_abi.apps.nexus.apps.api.app.services.vectors.query_instructions import query_text
 from naas_abi.apps.nexus.apps.api.app.services.vectors.vectors__schema import (
     CollectionModelSetting,
     EmbeddingFailedError,
@@ -296,8 +298,8 @@ class VectorsService:
         min_score: float | None = None,
     ) -> list[VectorHitData]:
         """Semantic search: the vectors nearest ``text`` embedded with the collection's
-        model, by its distance, at least ``min_score``; a collection with no model
-        refuses (``VectorRequestError``)."""
+        model (as it expects a query), by its distance, at least ``min_score``; a collection
+        with no model refuses (``VectorRequestError``)."""
         info = await asyncio.to_thread(
             self._require_store().get_collection_info, check_collection_name(name)
         )
@@ -306,7 +308,10 @@ class VectorsService:
             raise VectorRequestError(NO_EMBEDDING_MODEL.format(name=name))
         embed = self._embed
         try:
-            query = np.asarray(await asyncio.to_thread(embed, text, model), dtype=np.float32)
+            query = np.asarray(
+                await asyncio.to_thread(embed, query_text(text, model.name), model),
+                dtype=np.float32,
+            )
         except Exception as exc:  # noqa: BLE001 - a provider's failure, said as such
             raise EmbeddingFailedError(
                 f"The embedding model {model.name} could not embed the query"
