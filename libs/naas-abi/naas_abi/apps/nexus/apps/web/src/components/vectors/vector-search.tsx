@@ -8,11 +8,12 @@
  *
  * The results are a settings table (the Table tab's): the rank, the score, a readable title
  * (`full_name`, `name`, `title`, `label`, else the id) and the point's metadata as indented
- * JSON, without the `embedding_*` keys and the long
- * `text`, which "Show text" opens under the row.
+ * JSON, without the `embedding_*` keys and the long `text`: its first two lines show under the
+ * title, and "More" opens it whole under the row. The headers are written as labels ("Score",
+ * "Metadata"), centred.
  */
 import { Fragment, useEffect, useId, useMemo, useRef, useState } from 'react';
-import { ChevronDown, ChevronRight, Search } from 'lucide-react';
+import { Search } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { EmptyState } from '@/components/ui/empty-state';
 import { Field } from '@/components/ui/field';
@@ -51,6 +52,9 @@ interface HitRow {
   metadata: string;
   text: string;
 }
+
+/** What "More" says it opens. */
+export const FULL_TEXT_HINT = 'The full text of the indexed document';
 
 /** The results' columns; a keyword search is unranked: no score. `hint`: next to Metadata. */
 export function hitColumns(ranked: boolean, hint?: string | null): SettingsColumn<HitColumn>[] {
@@ -104,7 +108,7 @@ export function SearchResults({ result, metadataHint }: { result: VectorSearchRe
   return (
     <div className="space-y-3" data-search-results="">
       <div className="org-settings-users-table-wrap">
-        <table className="org-settings-users-table" aria-label="Search results">
+        <table className="org-settings-users-table vector-hits-table" aria-label="Search results">
           <SettingsTableHead table={table} />
           <tbody>
             {table.shown.length === 0 && <SettingsTableNoMatch colSpan={columns.length} noun="results" />}
@@ -124,18 +128,22 @@ export function SearchResults({ result, metadataHint }: { result: VectorSearchRe
                         {row.title}
                       </div>
                       {row.title !== row.hit.id ? <div className="vector-id text-muted-foreground">{row.hit.id}</div> : null}
+                      {row.text && !open ? (
+                        <p className="vector-hit-preview" data-hit-preview="">
+                          {row.text}
+                        </p>
+                      ) : null}
                       {row.text ? (
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          className="mt-1 -ml-2"
+                        <button
+                          type="button"
+                          className="vector-hit-more"
                           onClick={() => toggle(row.hit.id)}
                           aria-expanded={open}
+                          title={FULL_TEXT_HINT}
                           data-action="show-text"
                         >
-                          {open ? <ChevronDown size={14} aria-hidden="true" /> : <ChevronRight size={14} aria-hidden="true" />}
-                          {open ? 'Hide text' : 'Show text'}
-                        </Button>
+                          {open ? 'Less' : 'More'}
+                        </button>
                       ) : null}
                     </td>
                     <td className="align-top">
@@ -151,7 +159,9 @@ export function SearchResults({ result, metadataHint }: { result: VectorSearchRe
                   {open ? (
                     <tr data-hit-text={row.hit.id}>
                       <td colSpan={columns.length}>
-                        <div className="vector-hit-text">{row.text}</div>
+                        <div className="vector-hit-text" aria-label={FULL_TEXT_HINT}>
+                          {row.text}
+                        </div>
                       </td>
                     </tr>
                   ) : null}

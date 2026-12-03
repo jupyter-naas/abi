@@ -292,10 +292,20 @@ describe('the Search tab', () => {
     // A hit without a name is titled by its id, and has no text to show.
     expect(m.host.querySelector('[data-hit="p-2"] [data-hit-title]')?.textContent).toBe('p-2');
     expect(m.host.querySelector('[data-hit="p-2"] [data-action="show-text"]')).toBeNull();
-    // The text opens under its row.
+    // The headers share one style (the results table's class).
+    expect(m.host.querySelector('table[aria-label="Search results"]')?.classList.contains('vector-hits-table')).toBe(true);
+    // The text's first lines show under the title; More opens it whole under the row, Less closes it.
+    expect(hit.querySelector('[data-hit-preview]')?.textContent).toBe('A long CV text');
+    const more = hit.querySelector('[data-action="show-text"]')!;
+    expect(more.textContent).toBe('More');
+    expect(more.getAttribute('title')).toBe('The full text of the indexed document');
     expect(m.host.querySelector('[data-hit-text="p-1"]')).toBeNull();
-    await m.click(hit.querySelector('[data-action="show-text"]'));
+    await m.click(more);
     expect(m.host.querySelector('[data-hit-text="p-1"]')?.textContent).toBe('A long CV text');
+    expect(hit.querySelector('[data-hit-preview]')).toBeNull();
+    expect(more.textContent).toBe('Less');
+    await m.click(more);
+    expect(m.host.querySelector('[data-hit-text="p-1"]')).toBeNull();
   });
 
   it('says why Semantic is off without an embedding model', async () => {

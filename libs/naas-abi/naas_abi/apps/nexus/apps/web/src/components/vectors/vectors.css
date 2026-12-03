@@ -121,8 +121,26 @@
   font-size: 12px;
 }
 
-/* A search hit: its readable title, its fields as indented JSON (scrolls inside the cell past
-   its height), and its long text, opened under the row. */
+/* The search results' headers: one style, written as labels ("Score", "Metadata"), centred. A
+   sortable header's label is a button, which drops the table's capitals; a plain one is not. */
+.vector-hits-table th {
+  text-align: center;
+  text-transform: none;
+  letter-spacing: normal;
+}
+
+.vector-hits-table th:not(:has(.org-settings-users-th)) {
+  padding: 10px 12px;
+}
+
+.vector-hits-table .org-settings-users-sort {
+  justify-content: center;
+  text-align: center;
+}
+
+/* A search hit: its readable title, the first two lines of its text with More (the whole text,
+   opened under the row), and its fields as indented JSON (scrolls inside the cell past its
+   height). */
 .vector-hit-title {
   font-weight: var(--font-weight-medium, 500);
   overflow-wrap: anywhere;
@@ -139,6 +157,34 @@
   font-size: 11px;
   line-height: 16px;
   white-space: pre;
+}
+
+.vector-hit-preview {
+  display: -webkit-box;
+  margin: 4px 0 0;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  color: var(--muted-foreground-hex);
+  font-size: 12px;
+  line-height: 18px;
+  overflow-wrap: anywhere;
+}
+
+.vector-hit-more {
+  margin-top: 2px;
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--workspace-accent, hsl(var(--primary)));
+  font-size: 12px;
+  line-height: 18px;
+  cursor: pointer;
+}
+
+.vector-hit-more:hover {
+  text-decoration: underline;
 }
 
 .vector-hit-text {
