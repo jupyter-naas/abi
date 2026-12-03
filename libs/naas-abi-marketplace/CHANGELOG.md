@@ -2,6 +2,20 @@
 
 <!-- version list -->
 
+## v5.1.0 (2026-12-03)
+
+### Features
+
+- **document**: The vector pipelines record their collection's embedding model
+  ([`d4e4862`](https://github.com/jupyter-naas/abi/commit/d4e4862100c066809a259df7f2e2a3c52d132996))
+
+### Refactoring
+
+- Callers write and read the vector's metadata, no nested payload
+  ([#1749](https://github.com/jupyter-naas/abi/pull/1749),
+  [`dd16631`](https://github.com/jupyter-naas/abi/commit/dd166314af21947869462279c09cb61ab57c943d))
+
+
 ## v5.0.0 (2026-11-19)
 
 ### Bug Fixes
