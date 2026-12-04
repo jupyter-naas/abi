@@ -307,6 +307,18 @@ class BaseModule(JobsMixin, Generic[TConfig]):
             app (FastAPI): The FastAPI app instance to register the API endpoints on.
         """
 
+    def on_engine_process(self) -> None:
+        """Work this module does once per deployment, in the engine process.
+
+        Called as the engine, after the engine loaded, when the engine runs
+        apart from the HTTP API (``ABI_PROCESS_MODE=engine``, #1796): in that
+        layout ``api(app)`` runs only in the API processes, which may be many.
+        Put here what ``api(app)`` would otherwise do in every one of them and
+        that needs doing once (Nexus: its platform pipeline). In the default
+        single process (``all``) this is not called: ``api(app)`` does it. By
+        default, nothing.
+        """
+
     def __load_ontologies(self):
         if os.path.exists(os.path.join(self.module_root_path, "ontologies")):
             ontologies = glob.glob(
