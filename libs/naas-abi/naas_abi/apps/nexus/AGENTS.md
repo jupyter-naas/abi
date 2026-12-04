@@ -82,6 +82,8 @@ Per workspace policy: every abstract method on a port must be implemented in ada
   - Don't hold a write transaction open across an await on another service: commit first.
   - Open an explicit `begin()` if a multi-statement read really needs one transaction.
 - Pool settings: `DATABASE_POOL_SIZE`, `DATABASE_MAX_OVERFLOW`, `DATABASE_POOL_TIMEOUT`, and `DATABASE_IDLE_IN_TRANSACTION_TIMEOUT_MS`, a safety net that is off by default.
+- The pool is per API worker (#1797). With several workers (`ABI_API_WORKERS`), an unset `DATABASE_POOL_SIZE` / `DATABASE_MAX_OVERFLOW` falls to 5 / 5 per worker; a value set is kept for each. `ABIModule.database_pools` reports the pool for the start's connection count. ADR `docs/adr/20261205_api_workers.md`.
+- Socket.IO is WebSocket only, on the server (`services/websocket/runtime.py`, `TRANSPORTS`) and in the web client (`contexts/websocket-context.tsx`): with several workers, polling would need sticky sessions. Rooms reach every worker through `BroadcastSocketIOManager` (#1795); presence stays per worker (#1798).
 - ADR `docs/adr/20261204_nexus_request_sessions_release_reads.md`.
 
 ## Database migrations

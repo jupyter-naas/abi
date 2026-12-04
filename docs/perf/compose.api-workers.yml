@@ -1,0 +1,49 @@
+# The Nexus API on several workers, apart from the engine (#1797).
+#
+# One image, two services: `engine` (the serving engine alone) and the API, which
+# keeps the name, port and command of the single `abi` service it replaces, so the
+# reverse proxy (`reverse_proxy abi:9879`) and every client of `abi:9879` stay as
+# they are. Copy this file next to the stack's compose file, then:
+#
+#   ABI_API_WORKERS=2 docker compose -f docker-compose.yml -f compose.api-workers.yml up -d engine abi
+#
+# Needs Docker Compose 2.24 or later (`!reset`). Runbook: docs/perf/multi-worker-load.md.
+services:
+  # The serving engine: the lease, the kernel services on NATS, the auth callout,
+  # the jobs and the platform pipeline; it stores NEXUS_SECRETS_KEY on a first
+  # start. It serves only /healthz and /readyz, on the internal network.
+  engine:
+    extends:
+      file: docker-compose.yml     # the stack's compose file
+      service: abi                 # same image, volumes (.env, .env.sidecar), env, networks
+    command: ["uv", "run", "--no-dev", "python", "-m", "naas_abi_core.apps.engine"]
+    ports: !reset []               # nothing published: the API is the only entry
+    environment:
+      ABI_PROCESS_MODE: engine
+      ABI_ENGINE_PORT: "9880"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:9880/readyz >/dev/null"]
+      interval: 10s
+      timeout: 5s
+      start_period: 3m
+      retries: 6
+    stop_grace_period: 90s         # above nats.engine.drain_seconds
+
+  # The API: N uvicorn workers, each an engine of role api (IAM in process on the
+  # shared PostgreSQL store, every other kernel service over NATS).
+  abi:
+    environment:
+      ABI_PROCESS_MODE: api
+      ABI_API_WORKERS: ${ABI_API_WORKERS:-2}
+      # Optional: the connections the pools may open in all, checked at start.
+      ABI_DB_MAX_CONNECTIONS: ${ABI_DB_MAX_CONNECTIONS:-}
+    depends_on:
+      engine:
+        condition: service_healthy
+    healthcheck:
+      # Ready once its start-up ran and while the serving engine answers.
+      test: ["CMD-SHELL", "curl -fsS http://localhost:9879/readyz >/dev/null"]
+      interval: 10s
+      timeout: 5s
+      start_period: 3m
+      retries: 6
