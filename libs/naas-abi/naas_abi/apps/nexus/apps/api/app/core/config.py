@@ -601,6 +601,16 @@ class Settings(BaseSettings):
 
     # Database
     database_url: str = "postgresql+asyncpg://nexus:nexus@localhost:5432/nexus"  # PostgreSQL only
+    # The API process's connection pool (PostgreSQL; ``DATABASE_POOL_SIZE`` ...). A
+    # request holds a connection only while a statement or a write transaction runs
+    # (``core/released_session.py``), so a few connections serve many requests.
+    database_pool_size: int = Field(default=10, ge=1)
+    database_max_overflow: int = Field(default=20, ge=0)
+    # Seconds a request waits for a free connection before it fails.
+    database_pool_timeout: float = Field(default=30.0, gt=0)
+    # PostgreSQL ends a session left idle inside a transaction this long (ms): a
+    # safety net against a connection held across a wait. 0 leaves the server's.
+    database_idle_in_transaction_timeout_ms: int = Field(default=0, ge=0)
 
     # Nexus has no login of its own: people sign in at an identity provider
     # (``identity.providers``, ``oidc_*`` below). Nothing here signs a token.

@@ -149,10 +149,11 @@ async def get_current_user_released(
 ) -> User:
     """``get_current_user_required`` on its own short-lived session.
 
-    The request does not keep a pooled connection while it runs. Use it on hot
-    read paths that fire many requests at once (Maps layer data, logos): with
-    the request-scoped session, every waiting request holds a connection and
-    the pool runs dry.
+    The request opens no request-scoped session at all. Since #1785 the
+    request's session gives its connection back after the user is read
+    (``core/released_session.py``), so ``get_current_user_required`` holds none
+    while the route waits either; this one also spares the session itself on
+    hot read paths that fire many requests at once (Maps layer data, logos).
     """
     credential = await request_credential(request, token)
     user = None
