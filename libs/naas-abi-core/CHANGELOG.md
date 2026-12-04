@@ -24,6 +24,15 @@
 
 <!-- version list -->
 
+## v6.10.0 (2026-12-04)
+
+### Features
+
+- **iam**: Read principals, group members and memberships in batches
+  ([#1789](https://github.com/jupyter-naas/abi/pull/1789),
+  [`ec555a7`](https://github.com/jupyter-naas/abi/commit/ec555a773543987ca7919b299c3f817c4fc9f437))
+
+
 ## v6.9.1 (2026-12-04)
 
 ### Bug Fixes

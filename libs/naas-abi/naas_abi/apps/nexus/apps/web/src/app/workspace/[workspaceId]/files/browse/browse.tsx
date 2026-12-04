@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState, useRef, useCallback } from 'react';
+import { useEffect, useState, useRef, useCallback, useMemo } from 'react';
 import { useRouter, useParams, usePathname, useSearchParams } from 'next/navigation';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
@@ -33,6 +33,7 @@ import {
   ArrowLeft,
   ArrowUp,
   ArrowDown,
+  Info,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { useIsMobile } from '@/hooks/use-is-mobile';
@@ -53,6 +54,14 @@ import { requestFilesExplorerRefresh } from '../lib/explorer-refresh';
 import { canPrepareInBackground, downloadBlob } from '../lib/download-errors';
 import { PrepareArchiveDialog } from '../components/prepare-archive-dialog';
 import { MyDownloadsDialog } from '../components/my-downloads-dialog';
+import { FolderDetailsDialog } from '../components/folder-details-dialog';
+import { FolderSizeLabel } from '../components/folder-size';
+import {
+  createFolderStatsBatcher,
+  invalidateFolderStats,
+  folderStatsCache,
+  type StatsContext,
+} from '../lib/folder-stats';
 import { viewFlagActive } from '@/lib/view-flag';
 import { dismissToast, toast } from '@/components/ui/toast';
 import { carriesExternalFiles, leavesDropZone } from '../lib/drop-zone';
@@ -220,6 +229,8 @@ function FilesBrowser() {
   // A folder whose archive is prepared in the background (S2), and File › My downloads.
   const [archiveFolder, setArchiveFolder] = useState<FileInfo | null>(null);
   const [myDownloadsOpen, setMyDownloadsOpen] = useState(false);
+  // A folder's details: its size and file count (#1786 S3).
+  const [detailsFolder, setDetailsFolder] = useState<FileInfo | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   // Debounced search term used to drive the server-side search fetch, so we
   // don't hit the API on every keystroke.
@@ -461,6 +472,19 @@ function FilesBrowser() {
   const isViewsRoot = activeSource === ALL_VIEWS;
   const filesScope = filesScopeForSource(activeSource);
   const fileQueryParams = `workspace_id=${encodeURIComponent(workspaceId)}&scope=${filesScope ?? ''}`;
+  // Folder sizes (#1786 S3): the rows of the open folder ask through one batcher per
+  // view (20 folders a call, one call at a time); a new folder or view starts afresh.
+  const statsContext = useMemo<StatsContext | null>(
+    () => (filesScope ? { scope: filesScope, workspaceId } : null),
+    [filesScope, workspaceId],
+  );
+  const statsBatcher = useMemo(
+    () => (statsContext ? createFolderStatsBatcher({ context: statsContext, cache: folderStatsCache }) : null),
+    // A batcher per open folder: leaving it drops what it had not asked yet.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [statsContext, currentPath],
+  );
+  useEffect(() => () => statsBatcher?.dispose(), [statsBatcher]);
   const {
     status: viewsStatus,
     folders: allowedViewFolders,
@@ -1366,6 +1390,8 @@ function FilesBrowser() {
         }
         throw new Error(detail);
       }
+      const extracted = (await response.json().catch(() => null)) as { path?: string } | null;
+      invalidateFolderStats(extracted?.path ?? file.path);
       await refreshFiles();
     } catch (error) {
       setError(error instanceof Error ? error.message : 'Failed to extract archive');
@@ -1585,6 +1611,20 @@ function FilesBrowser() {
                 Unzip
               </button>
             )}
+            {file.type === 'folder' && statsContext && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setActiveContextMenu(null);
+                  setDetailsFolder(file);
+                }}
+                className="files-browse-row-context-item"
+              >
+                <Info size={14} />
+                Details
+              </button>
+            )}
             {file.type === 'folder' && (
               <button
                 type="button"
@@ -1664,6 +1704,14 @@ function FilesBrowser() {
       />
     ) : null}
     {myDownloadsOpen ? <MyDownloadsDialog onClose={() => setMyDownloadsOpen(false)} /> : null}
+    {detailsFolder && statsContext ? (
+      <FolderDetailsDialog
+        key={detailsFolder.path}
+        folder={detailsFolder}
+        context={statsContext}
+        onClose={() => setDetailsFolder(null)}
+      />
+    ) : null}
     <div className="files-browse-root" data-spacing={spacing.value}>
       <Header
         title={driveLabel}
@@ -2197,11 +2245,15 @@ function FilesBrowser() {
                       </button>
                     </td>
                     <td className="files-browse-table-cell files-browse-table-cell-meta">
-                      {file.type === 'folder'
-                        ? preparingDownloads.has(file.path)
-                          ? 'Preparing download…'
-                          : '—'
-                        : formatSize(file.size)}
+                      {file.type === 'folder' ? (
+                        preparingDownloads.has(file.path) ? (
+                          'Preparing download…'
+                        ) : (
+                          <FolderSizeLabel path={file.path} context={statsContext} batcher={statsBatcher} />
+                        )
+                      ) : (
+                        formatSize(file.size)
+                      )}
                     </td>
                     <td className="files-browse-table-cell files-browse-table-cell-meta">
                       {formatDate(file.modified)}
@@ -2222,7 +2274,13 @@ function FilesBrowser() {
                   isDropTarget={dropTargetPath === file.path}
                   icon={getFileIcon(file, 20)}
                   sizeLabel={
-                    preparingDownloads.has(file.path) ? 'Preparing download…' : formatSize(file.size)
+                    preparingDownloads.has(file.path) ? (
+                      'Preparing download…'
+                    ) : file.type === 'folder' ? (
+                      <FolderSizeLabel path={file.path} context={statsContext} batcher={statsBatcher} />
+                    ) : (
+                      formatSize(file.size)
+                    )
                   }
                   dateLabel={formatDate(file.modified)}
                   onOpen={() => openFileItem(file)}

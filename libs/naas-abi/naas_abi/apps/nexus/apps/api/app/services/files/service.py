@@ -28,6 +28,8 @@ from naas_abi.apps.nexus.apps.api.app.services.files.files__schema import (
     FileContentData,
     FileInfoData,
     FileListResponseData,
+    FolderStats,
+    FolderStatsLimits,
     InvalidArchiveError,
     InvalidPathError,
     IsDirectoryError,
@@ -40,6 +42,11 @@ from naas_abi.apps.nexus.apps.api.app.services.files.files__schema import (
     UnsupportedArchiveError,
     UnsupportedPreviewError,
     UploadTooLargeError,
+)
+from naas_abi.apps.nexus.apps.api.app.services.files.folder_stats.port import (
+    FolderStatsCachePort,
+    NoFolderStatsCache,
+    path_and_ancestors,
 )
 from naas_abi.apps.nexus.apps.api.app.services.files.office_conversion import (
     ConversionFailed,
@@ -127,9 +134,19 @@ class FilesService:
         ".yml": "text/yaml",
     }
 
-    def __init__(self, storage: ObjectStorageService, archive_limits: ArchiveLimits | None = None):
+    def __init__(
+        self,
+        storage: ObjectStorageService,
+        archive_limits: ArchiveLimits | None = None,
+        stats_cache: FolderStatsCachePort | None = None,
+        stats_limits: FolderStatsLimits | None = None,
+    ):
         self.storage = storage
         self.archive_limits = archive_limits or ArchiveLimits()
+        # Folder sizes (#1786 S3): every write below drops the cached answers of
+        # the path it wrote and of each ancestor (``_stats_changed``).
+        self.stats_cache = stats_cache or NoFolderStatsCache()
+        self.stats_limits = stats_limits or FolderStatsLimits()
 
     @staticmethod
     def normalize_relative_path(path: str, allow_empty: bool = False) -> str:
@@ -264,6 +281,7 @@ class FilesService:
 
         content_bytes = content.encode("utf-8")
         self._write_bytes(normalized_path, content_bytes)
+        self._stats_changed(normalized_path)
         return FileInfoData(
             name=normalized_path.split("/")[-1],
             path=normalized_path,
@@ -279,6 +297,7 @@ class FilesService:
             raise AlreadyExistsError("Folder already exists")
 
         self._create_folder_marker(normalized_path)
+        self._stats_changed(normalized_path)
         return FileInfoData(
             name=normalized_path.split("/")[-1],
             path=normalized_path,
@@ -305,23 +324,29 @@ class FilesService:
                 raise NotFoundError("File or folder not found")
 
             old_root = f"{normalized_old_path}/"
-            for file_path in files:
-                relative = file_path[len(old_root) :] if file_path.startswith(old_root) else ""
-                destination = (
-                    f"{normalized_new_path}/{relative}" if relative else normalized_new_path
-                )
-                self._write_bytes(destination, self._read_bytes(file_path))
-                self._delete_file(file_path)
+            try:
+                for file_path in files:
+                    relative = file_path[len(old_root) :] if file_path.startswith(old_root) else ""
+                    destination = (
+                        f"{normalized_new_path}/{relative}" if relative else normalized_new_path
+                    )
+                    self._write_bytes(destination, self._read_bytes(file_path))
+                    self._delete_file(file_path)
 
-            for source_dir in dirs:
-                relative = source_dir[len(old_root) :] if source_dir.startswith(old_root) else ""
-                destination_dir = (
-                    f"{normalized_new_path}/{relative}" if relative else normalized_new_path
-                )
-                self._create_folder_marker(destination_dir)
+                for source_dir in dirs:
+                    relative = (
+                        source_dir[len(old_root) :] if source_dir.startswith(old_root) else ""
+                    )
+                    destination_dir = (
+                        f"{normalized_new_path}/{relative}" if relative else normalized_new_path
+                    )
+                    self._create_folder_marker(destination_dir)
 
-            for source_dir in reversed(dirs):
-                self._delete_folder_marker(source_dir)
+                for source_dir in reversed(dirs):
+                    self._delete_folder_marker(source_dir)
+            finally:
+                # Half a move changed both places too.
+                self._stats_changed(normalized_old_path, normalized_new_path)
 
             return FileInfoData(
                 name=normalized_new_path.split("/")[-1],
@@ -334,8 +359,11 @@ class FilesService:
             raise NotFoundError("File or folder not found")
 
         content = self._read_bytes(normalized_old_path)
-        self._write_bytes(normalized_new_path, content)
-        self._delete_file(normalized_old_path)
+        try:
+            self._write_bytes(normalized_new_path, content)
+            self._delete_file(normalized_old_path)
+        finally:
+            self._stats_changed(normalized_old_path, normalized_new_path)
         return FileInfoData(
             name=normalized_new_path.split("/")[-1],
             path=normalized_new_path,
@@ -363,6 +391,7 @@ class FilesService:
             raise UploadTooLargeError(max_size_bytes=self.max_upload_size)
 
         self._write_bytes(normalized_path, content)
+        self._stats_changed(normalized_path)
         return FileInfoData(
             name=safe_filename,
             path=normalized_path,
@@ -480,8 +509,7 @@ class FilesService:
         entries: list[ArchiveEntry] = []
         total_bytes = 0
         for obj in objects:
-            if self._is_folder_marker(obj.path) or obj.path.startswith(f"{EXPORTS_ROOT}/"):
-                # Prepared archives (S2) are never archived again (System Files' root).
+            if not self._counted(obj.path):
                 continue
             arcname = obj.path[len(root_prefix) :] if obj.path.startswith(root_prefix) else ""
             if not arcname:
@@ -579,6 +607,58 @@ class FilesService:
         plan = self.plan_folder_archive(path)
         return plan.filename, self.iter_folder_archive(plan)
 
+    def folder_stats(self, path: str) -> FolderStats:
+        """The files under a folder and their bytes (#1786 S3), as an archive of
+        it would hold them: folder markers and prepared archives left out.
+
+        One check that the folder exists and one recursive listing with sizes,
+        whatever the depth. The count stops past ``stats_limits.max_objects``
+        files: the answer is then ``truncated``, "more than" ``file_count``.
+        Synchronous, as every storage call here: callers run it off the event loop.
+        """
+        normalized_path = self.normalize_relative_path(path, allow_empty=True)
+        if not self._is_directory(normalized_path):
+            raise NotFoundError("Folder not found")
+
+        cap = self.stats_limits.max_objects
+        # Folder markers are objects too: room for one per file, then stop.
+        objects, truncated = self._list_tree(normalized_path, max_objects=2 * cap)
+        file_count = 0
+        total_bytes = 0
+        for obj in objects:
+            if not self._counted(obj.path):
+                continue
+            if file_count == cap:
+                truncated = True
+                break
+            file_count += 1
+            total_bytes += obj.size
+        return FolderStats(
+            file_count=file_count,
+            total_bytes=total_bytes,
+            truncated=truncated,
+            computed_at=datetime.now(UTC),
+        )
+
+    def _counted(self, path: str) -> bool:
+        """Whether an object is one of a folder's files, for its archive and its
+        size: not a folder marker, not a prepared archive (S2, under System
+        Files' root, never archived again)."""
+        return not self._is_folder_marker(path) and not path.startswith(f"{EXPORTS_ROOT}/")
+
+    def _stats_changed(self, *paths: str) -> None:
+        """Drop the cached size of each path and of every ancestor. A cache that
+        fails never fails the write: its answers expire after their TTL."""
+        folders: list[str] = []
+        for path in paths:
+            for folder in path_and_ancestors(path):
+                if folder not in folders:
+                    folders.append(folder)
+        try:
+            self.stats_cache.invalidate(folders)
+        except Exception as exc:  # noqa: BLE001 - the write is done; the TTL bounds the rest
+            logger.warning(f"Folder sizes: could not drop {paths}: {exc!r}")
+
     def _open_object_chunks(self, entry: ArchiveEntry) -> _ObjectChunks:
         """The object's bytes, a chunk at a time. Opened (and a missing object
         found) before the caller starts its zip entry; the caller closes it."""
@@ -637,6 +717,8 @@ class FilesService:
 
         written = _ExtractBudget(self, len(archive_bytes))
         self._create_folder_marker(destination)
+        # The parent changes whatever happens next: a folder, or a folder removed.
+        self._stats_changed(destination)
         try:
             with archive:
                 for kind, target, member in entries:
@@ -924,6 +1006,7 @@ class FilesService:
 
         content_bytes = content.encode("utf-8")
         self._write_bytes(normalized_path, content_bytes)
+        self._stats_changed(normalized_path)
         return FileInfoData(
             name=normalized_path.split("/")[-1],
             path=normalized_path,
@@ -937,16 +1020,22 @@ class FilesService:
         normalized_path = self.normalize_relative_path(path)
         if self._is_directory(normalized_path):
             files, dirs = self._collect_directory_tree(normalized_path)
-            for file_path in files:
-                self._delete_file(file_path)
-            for directory in reversed(dirs):
-                self._delete_folder_marker(directory)
+            try:
+                for file_path in files:
+                    self._delete_file(file_path)
+                for directory in reversed(dirs):
+                    self._delete_folder_marker(directory)
+            finally:
+                self._stats_changed(normalized_path)
             return {"message": "Folder deleted", "path": normalized_path}
 
         if not self._file_exists(normalized_path):
             raise NotFoundError("File or folder not found")
 
-        self._delete_file(normalized_path)
+        try:
+            self._delete_file(normalized_path)
+        finally:
+            self._stats_changed(normalized_path)
         return {"message": "File deleted", "path": normalized_path}
 
     def _directory_prefix(self, path: str) -> str:

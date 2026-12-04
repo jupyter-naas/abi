@@ -1,4 +1,5 @@
-"""``files.archive``: the limits of a folder archive, in the YAML or the environment."""
+"""``files.archive`` and ``files.stats``: the limits of a folder archive and of a
+folder's size, in the YAML or the environment."""
 
 from __future__ import annotations
 
@@ -8,6 +9,7 @@ from naas_abi.apps.nexus.apps.api.app.core.config import Settings
 from naas_abi.apps.nexus.files_config import (
     FilesArchiveBackgroundConfig,
     FilesArchiveConfig,
+    FilesStatsConfig,
 )
 
 
@@ -87,3 +89,30 @@ def test_a_prepared_archive_limit_is_positive_and_unknown_keys_are_refused() -> 
         FilesArchiveBackgroundConfig(retention_hours=0)
     with pytest.raises(ValueError):
         FilesArchiveBackgroundConfig(max_jobs=3)
+
+
+def test_folder_stats_default_to_10000_objects_300_s_four_at_a_time(clean_env) -> None:
+    stats = Settings().files.stats
+
+    assert stats == FilesStatsConfig(
+        max_objects=10_000, ttl_seconds=300, max_concurrent=4
+    )
+
+
+def test_the_yaml_and_the_environment_set_the_folder_stats(
+    clean_env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config = NexusConfig(files={"stats": {"max_objects": 50_000}})
+    assert Settings(**nexus_settings_kwargs(config)).files.stats.max_objects == 50_000
+
+    monkeypatch.setenv("FILES", '{"stats": {"ttl_seconds": 60}}')
+    stats = Settings(**nexus_settings_kwargs(NexusConfig())).files.stats
+    assert (stats.ttl_seconds, stats.max_concurrent) == (60, 4)
+
+
+def test_a_folder_stats_limit_is_positive_and_unknown_keys_are_refused() -> None:
+    for field in ("max_objects", "ttl_seconds", "max_concurrent"):
+        with pytest.raises(ValueError):
+            FilesStatsConfig(**{field: 0})
+    with pytest.raises(ValueError):
+        FilesStatsConfig(max_bytes=3)

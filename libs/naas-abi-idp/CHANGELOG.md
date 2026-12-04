@@ -2,6 +2,15 @@
 
 <!-- version list -->
 
+## v0.3.4 (2026-12-04)
+
+### Bug Fixes
+
+- **idp**: A refresh the store fails mid-way leaves the refresh token usable
+  ([#1789](https://github.com/jupyter-naas/abi/pull/1789),
+  [`461446b`](https://github.com/jupyter-naas/abi/commit/461446b4e8a6e9ae878557567d4f3e5c59e557d7))
+
+
 ## v0.3.3 (2026-11-27)
 
 ### Bug Fixes

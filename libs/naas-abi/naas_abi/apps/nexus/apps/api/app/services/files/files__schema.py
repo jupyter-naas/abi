@@ -169,6 +169,27 @@ class ArchivePlan:
 
 
 @dataclass(frozen=True)
+class FolderStatsLimits:
+    """How far a folder's count goes (#1786 S3): past ``max_objects`` files the
+    listing stops and the answer is ``truncated`` ("more than")."""
+
+    max_objects: int = 10_000
+
+
+@dataclass(frozen=True)
+class FolderStats:
+    """A folder's files and their bytes, as one listing found them at
+    ``computed_at`` (UTC). ``truncated``: the count stopped at the limit, so the
+    folder holds more than ``file_count`` files and ``total_bytes`` bytes.
+    Folder markers and prepared archives (``EXPORTS_ROOT``) are not counted."""
+
+    file_count: int
+    total_bytes: int
+    truncated: bool
+    computed_at: datetime
+
+
+@dataclass(frozen=True)
 class FileInfoData:
     name: str
     path: str
