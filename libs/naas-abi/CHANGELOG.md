@@ -121,6 +121,41 @@
 
 <!-- version list -->
 
+## v7.17.0 (2026-12-04)
+
+### Documentation
+
+- Prepared folder archives, the ADR and the Files section of the Nexus guide
+  ([#1786](https://github.com/jupyter-naas/abi/pull/1786),
+  [`98dc1ba`](https://github.com/jupyter-naas/abi/commit/98dc1ba0b5aecb2adb8d02ac888b0137a642657b))
+
+### Features
+
+- **files**: /api/files/archives, prepare a folder's archive and download it when ready
+  ([#1786](https://github.com/jupyter-naas/abi/pull/1786),
+  [`c63a7e4`](https://github.com/jupyter-naas/abi/commit/c63a7e4dc4055dcbd1ecc660a20977e30e4183a8))
+
+- **files**: A folder plan leaves out the prepared archives and a build reports its progress
+  ([#1786](https://github.com/jupyter-naas/abi/pull/1786),
+  [`1e8abc0`](https://github.com/jupyter-naas/abi/commit/1e8abc02d2fa6d1638f362624757fc91fbe3141f))
+
+- **files**: Prepared folder archives, the jobs and their worker
+  ([#1786](https://github.com/jupyter-naas/abi/pull/1786),
+  [`ef9a488`](https://github.com/jupyter-naas/abi/commit/ef9a4882f2236d5af715f83ac5b4d34024f5257d))
+
+- **nexus**: Files.archive.background, the limits of a prepared folder archive
+  ([#1786](https://github.com/jupyter-naas/abi/pull/1786),
+  [`1353922`](https://github.com/jupyter-naas/abi/commit/135392243f96ba7ab279200cde90634e978bc83f))
+
+- **nexus-web**: A Progress bar in the kit, and toasts with an action that may stay
+  ([#1786](https://github.com/jupyter-naas/abi/pull/1786),
+  [`19ff882`](https://github.com/jupyter-naas/abi/commit/19ff88294150a53d884a43804762ab35ddb181b4))
+
+- **nexus-web**: Prepare a folder's archive in the background, and know when it is ready
+  ([#1786](https://github.com/jupyter-naas/abi/pull/1786),
+  [`bc49920`](https://github.com/jupyter-naas/abi/commit/bc49920427e4fb325c8fb5a472a982f5ff0a0d44))
+
+
 ## v7.16.0 (2026-12-04)
 
 ### Bug Fixes
