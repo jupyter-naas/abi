@@ -27,6 +27,7 @@ export const KIT_CATALOG: readonly KitEntry[] = [
   { module: 'notice', id: 'notices', label: 'Notice', use: 'Inline success, error, warning or info line. Replaces SettingsNotice and the Data explorer notice.' },
   { module: 'empty-state', id: 'empty', label: 'Empty state', use: 'A list, table or pane with nothing in it. Framed on a page, plain in a pane.' },
   { module: 'spinner', id: 'loading', label: 'Loading', use: 'Spinner inside buttons and rows; Loading for a pane or a page.' },
+  { module: 'progress', id: 'loading', label: 'Progress', use: 'How far along a long task is (an archive being prepared); without figures, that it is going on.' },
   { module: 'card', id: 'cards', label: 'Card', use: 'A titled block of a page. Replaces SettingsSection and the System section.' },
   { module: 'page-header', id: 'page-header', label: 'Page header', use: 'Title, count, description, actions top-right.' },
   { module: 'kpi-card', id: 'cards', label: 'KPI card', use: 'One number with its label and trend.' },
@@ -38,7 +39,7 @@ export const KIT_CATALOG: readonly KitEntry[] = [
   { module: 'split-pane', id: 'split', label: 'Split pane', use: 'The drag handle between two columns (sidebar, settings nav, AI pane).' },
   { module: 'dialog', id: 'dialogs', label: 'Dialog', use: 'Every modal, five widths: sm, md, lg, xl, full. Focus trapped, Escape closes, ⌘↵ submits; dismissible={false} keeps it open while an action runs.' },
   { module: 'dialogs', id: 'dialogs', label: 'Confirm and prompt', use: 'useConfirm (with type-to-confirm) and usePrompt instead of window.confirm / prompt.' },
-  { module: 'toast', id: 'toasts', label: 'Toast', use: 'toast.success / toast.error from anywhere; one stack for the whole app.' },
+  { module: 'toast', id: 'toasts', label: 'Toast', use: 'toast.success / toast.error from anywhere; one stack for the whole app. One action at most (Download); duration 0 keeps it until dismissed.' },
 ];
 
 /** The page's sections, in order, each once. */

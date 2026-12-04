@@ -7,11 +7,15 @@
  * proxy timeout, a dropped network) makes `fetch` or `blob()` reject with a bare
  * `TypeError` ("Failed to fetch"), which a person must never see as such.
  *
- * Shared by the folder and the file downloads; the prepared archive (S2) reads
- * the same 413 body.
+ * Shared by the folder and the file downloads, and by the archives prepared in
+ * the background (S2, kind `archive`): asked for with `POST /api/files/archives`
+ * (the same 413 body, with `prepared: true` past their own limits; 429
+ * `archive_busy` past the archives a person may have in flight) and downloaded
+ * once ready (409 `archive_not_ready`, 410 `archive_expired`). A folder past the
+ * limits of a download made at once can still be prepared: `canPrepareInBackground`.
  */
 
-export type DownloadKind = 'folder' | 'file';
+export type DownloadKind = 'folder' | 'file' | 'archive';
 
 export interface DownloadFailure {
   /** The HTTP status, when the server answered. */
@@ -24,7 +28,9 @@ export interface DownloadFailure {
   error?: unknown;
 }
 
-export type DownloadResult = { ok: true; blob: Blob } | { ok: false; message: string };
+export type DownloadResult =
+  | { ok: true; blob: Blob }
+  | { ok: false; message: string; failure: DownloadFailure };
 
 const BYTE_UNITS = ['B', 'KB', 'MB', 'GB', 'TB'];
 
@@ -67,6 +73,7 @@ function tooLarge(body: unknown): string | null {
     return null;
   }
   const truncated = field(body, 'truncated') === true;
+  const what = field(body, 'prepared') === true ? 'prepare as an archive' : 'download at once';
   let found: string;
   if (!truncated) {
     found = `${count(fileCount)} files, ${formatDownloadBytes(totalBytes)}`;
@@ -78,13 +85,19 @@ function tooLarge(body: unknown): string | null {
     found = 'more than the limits allow';
   }
   return (
-    `This folder is too large to download at once: ${found} ` +
+    `This folder is too large to ${what}: ${found} ` +
     `(limit ${count(maxFiles)} files or ${formatDownloadBytes(maxBytes)}). ` +
     'Download a sub-folder instead.'
   );
 }
 
-function busy(body: unknown, retryAfter?: number): string {
+function busy(body: unknown, retryAfter: number | undefined, kind: DownloadKind): string {
+  if (field(body, 'scope') === 'user' && kind === 'archive') {
+    const most = numberField(body, 'max_per_user');
+    const archives = most === 1 ? 'archive' : 'archives';
+    const limit = most === undefined ? '' : ` (at most ${count(most)})`;
+    return `You already have ${archives} being prepared${limit}. Wait for one to finish, or cancel it in My downloads, then try again.`;
+  }
   if (field(body, 'scope') === 'user') {
     return 'Another folder download of yours is still being prepared. Wait for it to finish, then try again.';
   }
@@ -109,21 +122,58 @@ export function describeDownloadError(failure: DownloadFailure, kind: DownloadKi
     const message = tooLarge(body);
     if (message) return message;
   }
-  if (status === 429 && code === 'archive_busy') return busy(body, retryAfter);
+  if (status === 429 && code === 'archive_busy') return busy(body, retryAfter, kind);
+  if (status === 410) return 'This archive has expired. Prepare it again.';
+  if (status === 409 && code === 'archive_not_ready') {
+    return 'This archive is still being prepared. Download it when it is ready.';
+  }
   if (status === 401) return 'Your session has expired. Sign in again, then retry the download.';
   if (status === 403) return `You don't have access to download this ${kind}.`;
   if (status === 404) return `This ${kind} no longer exists. Refresh the list and try again.`;
+  if (status === 503 && kind === 'archive') {
+    return 'Archives cannot be prepared right now. Try again later.';
+  }
   if (status >= 500) {
-    return kind === 'folder'
-      ? 'The server could not prepare the archive. Try again later.'
-      : 'The server could not send the file. Try again later.';
+    return kind === 'file'
+      ? 'The server could not send the file. Try again later.'
+      : 'The server could not prepare the archive. Try again later.';
   }
   const detail = field(body, 'detail');
   if (typeof detail === 'string' && detail.trim() && !/failed to fetch/i.test(detail)) return detail;
   return 'The download failed. Try again.';
 }
 
-async function readFailure(response: Response): Promise<DownloadFailure> {
+/**
+ * A folder refused because it is past the limits of a download made at once, and
+ * not past those of an archive prepared in the background: offer to prepare one.
+ */
+export function canPrepareInBackground(failure: DownloadFailure): boolean {
+  return (
+    failure.status === 413 &&
+    field(failure.body, 'code') === 'archive_too_large' &&
+    field(failure.body, 'prepared') !== true
+  );
+}
+
+/** Why an archive could not be prepared (a job's `error_code`), and what to do. */
+export function describeArchiveJobFailure(errorCode: string | null | undefined): string {
+  switch (errorCode) {
+    case 'archive_too_large':
+      return 'The folder grew past the limits of an archive while it was prepared. Prepare a sub-folder instead.';
+    case 'folder_not_found':
+      return 'The folder was moved or deleted before its archive was ready.';
+    case 'read_failed':
+      return 'A file of the folder could not be read. Try again later.';
+    case 'interrupted':
+      return 'The server restarted while the archive was prepared. Prepare it again.';
+    case 'storage_failed':
+      return 'The archive could not be stored. Try again later.';
+    default:
+      return 'The archive could not be prepared. Try again later.';
+  }
+}
+
+export async function readFailure(response: Response): Promise<DownloadFailure> {
   let body: unknown;
   try {
     body = await response.json();
@@ -147,14 +197,15 @@ export async function downloadBlob(request: () => Promise<Response>, kind: Downl
   try {
     response = await request();
   } catch (error) {
-    return { ok: false, message: describeDownloadError({ error }, kind) };
+    return { ok: false, message: describeDownloadError({ error }, kind), failure: { error } };
   }
   if (!response.ok) {
-    return { ok: false, message: describeDownloadError(await readFailure(response), kind) };
+    const failure = await readFailure(response);
+    return { ok: false, message: describeDownloadError(failure, kind), failure };
   }
   try {
     return { ok: true, blob: await response.blob() };
   } catch (error) {
-    return { ok: false, message: describeDownloadError({ error }, kind) };
+    return { ok: false, message: describeDownloadError({ error }, kind), failure: { error } };
   }
 }

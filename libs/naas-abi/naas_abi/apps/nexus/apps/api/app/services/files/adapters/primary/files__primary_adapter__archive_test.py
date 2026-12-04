@@ -123,7 +123,9 @@ async def test_too_many_bytes_is_a_413_with_its_numbers(team, storage) -> None: 
         "max_files",
         "max_bytes",
         "truncated",
+        "prepared",
     }
+    assert body["prepared"] is False  # it may still be prepared in the background (S2)
 
 
 @pytest.mark.asyncio
@@ -316,8 +318,9 @@ def test_the_archive_route_holds_no_request_database_session() -> None:
 
 def test_the_other_files_routes_still_require_a_user() -> None:
     for route in files_api.router.routes:
-        if getattr(route, "path", "") == "/archive/{path:path}":
-            continue
+        path = getattr(route, "path", "")
+        if path == "/archive/{path:path}" or path.startswith("/archives"):
+            continue  # they hold no request session (prepared archives: S2)
         assert files_api.get_current_user_required in _calls(route.dependant), route.path
 
 

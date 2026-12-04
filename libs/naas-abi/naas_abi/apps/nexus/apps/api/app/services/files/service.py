@@ -12,11 +12,16 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import PurePosixPath
 
+from naas_abi.apps.nexus.apps.api.app.services.files.drives.utils.drive_roots import (
+    EXPORTS_ROOT,
+)
 from naas_abi.apps.nexus.apps.api.app.services.files.files__schema import (
     AlreadyExistsError,
+    ArchiveCancelledError,
     ArchiveEntry,
     ArchiveLimits,
     ArchivePlan,
+    ArchiveProgress,
     ArchiveStreamError,
     ArchiveTooLargeError,
     ExtractTooLargeError,
@@ -475,7 +480,8 @@ class FilesService:
         entries: list[ArchiveEntry] = []
         total_bytes = 0
         for obj in objects:
-            if self._is_folder_marker(obj.path):
+            if self._is_folder_marker(obj.path) or obj.path.startswith(f"{EXPORTS_ROOT}/"):
+                # Prepared archives (S2) are never archived again (System Files' root).
                 continue
             arcname = obj.path[len(root_prefix) :] if obj.path.startswith(root_prefix) else ""
             if not arcname:
@@ -492,6 +498,7 @@ class FilesService:
                 max_files=limits.max_files,
                 max_bytes=limits.max_bytes,
                 truncated=truncated,
+                prepared=limits.prepared,
             )
 
         folder_name = normalized_path.rsplit("/", 1)[-1] if normalized_path else "files"
@@ -502,7 +509,9 @@ class FilesService:
             total_bytes=total_bytes,
         )
 
-    def iter_folder_archive(self, plan: ArchivePlan) -> Iterator[bytes]:
+    def iter_folder_archive(
+        self, plan: ArchivePlan, progress: ArchiveProgress | None = None
+    ) -> Iterator[bytes]:
         """The zip of ``plan``, yielded as it is built.
 
         Entries are written into a small buffer that is drained as soon as it
@@ -515,6 +524,10 @@ class FilesService:
         failure is logged with its path and ends the stream
         (``ArchiveStreamError``): the headers are sent, so the client sees an
         interrupted download, never a stack trace inside the zip.
+
+        ``progress`` (a prepared archive, S2) is told the size of every read and
+        each entry written; it stops the archive by raising
+        ``ArchiveCancelledError``, which ends the iteration as it is.
         """
         sink = _ZipSink()
         last_yield = time.monotonic()
@@ -530,6 +543,8 @@ class FilesService:
                     chunks = self._open_object_chunks(entry)
                 except Exceptions.ObjectNotFound:
                     logger.warning(f"Folder archive: {entry.path} is gone, left out")
+                    if progress is not None:
+                        progress.entry_done(entry)
                     continue
                 except Exception as exc:
                     logger.error(f"Folder archive: failed to read {entry.path}: {exc!r}")
@@ -541,16 +556,20 @@ class FilesService:
                     with zip_file.open(info, mode="w", force_zip64=entry.size > _ZIP64_HINT) as out:
                         for chunk in chunks:
                             out.write(chunk)
+                            if progress is not None:
+                                progress.read(len(chunk))
                             if sink.pending >= self.archive_chunk_size:
                                 last_yield = time.monotonic()
                                 yield sink.drain()
-                except ArchiveStreamError:
+                except (ArchiveStreamError, ArchiveCancelledError):
                     raise
                 except Exception as exc:
                     logger.error(f"Folder archive: failed to read {entry.path}: {exc!r}")
                     raise ArchiveStreamError(f"Failed to read {entry.arcname}") from None
                 finally:
                     chunks.close()
+                if progress is not None:
+                    progress.entry_done(entry)
         if sink.pending:
             yield sink.drain()
 
