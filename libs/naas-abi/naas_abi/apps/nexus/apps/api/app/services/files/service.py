@@ -5,14 +5,18 @@ import os
 import shutil
 import stat
 import tarfile
-import tempfile
 import zipfile
 from collections.abc import Iterator
+from dataclasses import dataclass
 from datetime import UTC, datetime
-from pathlib import Path, PurePosixPath
+from pathlib import PurePosixPath
 
 from naas_abi.apps.nexus.apps.api.app.services.files.files__schema import (
     AlreadyExistsError,
+    ArchiveEntry,
+    ArchiveLimits,
+    ArchivePlan,
+    ArchiveStreamError,
     ArchiveTooLargeError,
     ExtractTooLargeError,
     FileContentData,
@@ -35,7 +39,13 @@ from naas_abi.apps.nexus.apps.api.app.services.files.office_conversion import (
     ConversionFailed,
     convert_to_pdf,
 )
-from naas_abi_core.services.object_storage.ObjectStoragePort import Exceptions
+from naas_abi_core import logger
+from naas_abi_core.services.object_storage.ObjectStoragePort import (
+    Exceptions,
+    ObjectSummaries,
+    ObjectSummary,
+    collect_summaries,
+)
 from naas_abi_core.services.object_storage.ObjectStorageService import ObjectStorageService
 
 # Folders carry no timestamp and sort as the oldest entries.
@@ -60,7 +70,6 @@ class FilesService:
     object_storage_prefix = ""
     folder_marker = ".nexus_folder"
     max_upload_size = 50 * 1024 * 1024
-    max_archive_files = 10_000
     # Every member of an archive counts: files, folders and anything else.
     max_extract_files = 10_000
     max_extract_uncompressed_bytes = 512 * 1024 * 1024
@@ -111,8 +120,9 @@ class FilesService:
         ".yml": "text/yaml",
     }
 
-    def __init__(self, storage: ObjectStorageService):
+    def __init__(self, storage: ObjectStorageService, archive_limits: ArchiveLimits | None = None):
         self.storage = storage
+        self.archive_limits = archive_limits or ArchiveLimits()
 
     @staticmethod
     def normalize_relative_path(path: str, allow_empty: bool = False) -> str:
@@ -442,45 +452,114 @@ class FilesService:
             raise PreviewConversionError("Failed to convert presentation to PDF preview.") from exc
         return PdfPreviewData(content=pdf, filename=output_name)
 
-    def stream_folder_archive(self, path: str) -> tuple[str, Iterator[bytes]]:
+    def plan_folder_archive(self, path: str) -> ArchivePlan:
+        """The files of a folder archive, checked against ``archive_limits``.
+
+        One check that the folder exists and one recursive listing with sizes,
+        whatever the size of the tree; the listing stops at the first object
+        past a limit (``ArchiveTooLargeError``, with ``truncated``). Raised
+        here, before the response starts, so the client gets a 413 it can read.
+        """
         normalized_path = self.normalize_relative_path(path, allow_empty=True)
         if not self._is_directory(normalized_path):
             raise NotFoundError("Folder not found")
 
-        files, _dirs = self._collect_directory_tree(normalized_path)
-        if len(files) > self.max_archive_files:
-            raise ArchiveTooLargeError(file_count=len(files), max_files=self.max_archive_files)
+        limits = self.archive_limits
+        # Folder markers are objects too: room for one per file, then stop.
+        objects, truncated = self._list_tree(
+            normalized_path, max_objects=2 * limits.max_files, max_bytes=limits.max_bytes
+        )
+        root_prefix = f"{normalized_path}/" if normalized_path else ""
+        entries: list[ArchiveEntry] = []
+        total_bytes = 0
+        for obj in objects:
+            if self._is_folder_marker(obj.path):
+                continue
+            arcname = obj.path[len(root_prefix) :] if obj.path.startswith(root_prefix) else ""
+            if not arcname:
+                continue
+            entries.append(
+                ArchiveEntry(path=obj.path, arcname=arcname, size=obj.size, modified=obj.modified)
+            )
+            total_bytes += obj.size
+
+        if truncated or len(entries) > limits.max_files or total_bytes > limits.max_bytes:
+            raise ArchiveTooLargeError(
+                file_count=len(entries),
+                total_bytes=total_bytes,
+                max_files=limits.max_files,
+                max_bytes=limits.max_bytes,
+                truncated=truncated,
+            )
 
         folder_name = normalized_path.rsplit("/", 1)[-1] if normalized_path else "files"
-        archive_filename = f"{folder_name}.zip"
-        root_prefix = f"{normalized_path}/" if normalized_path else ""
+        return ArchivePlan(
+            filename=f"{folder_name}.zip",
+            entries=tuple(entries),
+            file_count=len(entries),
+            total_bytes=total_bytes,
+        )
 
-        def _iter_archive() -> Iterator[bytes]:
-            tmp = tempfile.NamedTemporaryFile(delete=False, suffix=".zip")
-            tmp.close()
-            tmp_path = Path(tmp.name)
-            try:
-                with zipfile.ZipFile(
-                    tmp_path, mode="w", compression=zipfile.ZIP_DEFLATED
-                ) as zip_file:
-                    for file_path in files:
-                        if root_prefix and file_path.startswith(root_prefix):
-                            arcname = file_path[len(root_prefix) :]
-                        else:
-                            arcname = file_path
-                        if not arcname:
-                            continue
-                        zip_file.writestr(arcname, self._read_bytes(file_path))
-                with tmp_path.open("rb") as handle:
-                    while chunk := handle.read(self.archive_chunk_size):
-                        yield chunk
-            finally:
+    def iter_folder_archive(self, plan: ArchivePlan) -> Iterator[bytes]:
+        """The zip of ``plan``, yielded as it is built.
+
+        Entries are written into a small buffer that is drained as soon as it
+        holds a chunk, and each object is read a chunk at a time (an object
+        no larger than a chunk in one read), so neither an object nor the zip
+        is ever held whole. Synchronous on purpose: the response iterates it
+        in a worker thread, off the event loop.
+
+        An object deleted since the listing is left out. Any other read
+        failure is logged with its path and ends the stream
+        (``ArchiveStreamError``): the headers are sent, so the client sees an
+        interrupted download, never a stack trace inside the zip.
+        """
+        sink = _ZipSink()
+        with zipfile.ZipFile(sink, mode="w", compression=zipfile.ZIP_DEFLATED) as zip_file:
+            for entry in plan.entries:
                 try:
-                    tmp_path.unlink(missing_ok=True)
-                except OSError:
-                    pass
+                    chunks = self._open_object_chunks(entry)
+                except Exceptions.ObjectNotFound:
+                    logger.warning(f"Folder archive: {entry.path} is gone, left out")
+                    continue
+                except Exception as exc:
+                    logger.error(f"Folder archive: failed to read {entry.path}: {exc!r}")
+                    raise ArchiveStreamError(f"Failed to read {entry.arcname}") from None
+                info = zipfile.ZipInfo(entry.arcname, date_time=_zip_time(entry.modified))
+                info.compress_type = zipfile.ZIP_DEFLATED
+                info.file_size = entry.size
+                try:
+                    with zip_file.open(info, mode="w", force_zip64=entry.size > _ZIP64_HINT) as out:
+                        for chunk in chunks:
+                            out.write(chunk)
+                            if sink.pending >= self.archive_chunk_size:
+                                yield sink.drain()
+                except ArchiveStreamError:
+                    raise
+                except Exception as exc:
+                    logger.error(f"Folder archive: failed to read {entry.path}: {exc!r}")
+                    raise ArchiveStreamError(f"Failed to read {entry.arcname}") from None
+                finally:
+                    chunks.close()
+                if sink.pending:
+                    yield sink.drain()
+        if sink.pending:
+            yield sink.drain()
 
-        return archive_filename, _iter_archive()
+    def stream_folder_archive(self, path: str) -> tuple[str, Iterator[bytes]]:
+        """``plan_folder_archive`` then ``iter_folder_archive``: the file name and
+        the zip's bytes."""
+        plan = self.plan_folder_archive(path)
+        return plan.filename, self.iter_folder_archive(plan)
+
+    def _open_object_chunks(self, entry: ArchiveEntry) -> _ObjectChunks:
+        """The object's bytes, a chunk at a time. Opened (and a missing object
+        found) before the caller starts its zip entry; the caller closes it."""
+        prefix, key = self._split_file_path(entry.path)
+        if entry.size <= self.archive_chunk_size:
+            return _ObjectChunks(data=self.storage.get_object(prefix, key))
+        context = self.storage.get_object_stream(prefix, key)
+        return _ObjectChunks(context=context, chunk_size=self.archive_chunk_size)
 
     def extract_archive(self, path: str) -> FileInfoData:
         """Extract a stored archive into a sibling folder next to the archive.
@@ -924,24 +1003,159 @@ class FilesService:
         except Exceptions.ObjectNotFound:
             pass
 
+    def _is_folder_marker(self, path: str) -> bool:
+        return path == self.folder_marker or path.endswith(f"/{self.folder_marker}")
+
+    def _list_tree(
+        self,
+        root_path: str,
+        *,
+        max_objects: int | None = None,
+        max_bytes: int | None = None,
+    ) -> tuple[list[_TreeObject], bool]:
+        """Every object under ``root_path`` (folder markers included) with its
+        size, in one recursive listing, and whether it stopped at a limit.
+
+        An engine that cannot list sizes (``NotImplementedError``, an older
+        serving engine) is listed recursively once and asked each file's
+        size, still within the limits.
+        """
+        prefix = self._directory_prefix(root_path)
+        try:
+            try:
+                listing = self.storage.list_objects_recursive_summaries(
+                    prefix, max_objects, max_bytes
+                )
+            except NotImplementedError:
+                listing = self._summaries_by_metadata(prefix, max_objects, max_bytes)
+        except Exceptions.ObjectNotFound:
+            return [], False
+        objects = [
+            _TreeObject(
+                path=self._relative_from_storage_path(obj.path).strip("/"),
+                size=obj.size_bytes,
+                modified=obj.modified_time,
+            )
+            for obj in listing.objects
+        ]
+        return [obj for obj in objects if obj.path], listing.truncated
+
+    def _summaries_by_metadata(
+        self, prefix: str, max_objects: int | None, max_bytes: int | None
+    ) -> ObjectSummaries:
+        keys = self.storage.list_objects_recursive(prefix)
+
+        def sized() -> Iterator[ObjectSummary]:
+            for key in keys:
+                relative = self._relative_from_storage_path(key).strip("/")
+                size, modified = 0, None
+                if relative and not self._is_folder_marker(relative):
+                    try:
+                        size, modified = self._stat_file(relative)
+                    except Exceptions.ObjectNotFound:
+                        continue
+                yield ObjectSummary(path=key, size_bytes=size, modified_time=modified)
+
+        return collect_summaries(sized(), max_objects, max_bytes)
+
     def _collect_directory_tree(self, root_path: str) -> tuple[list[str], list[str]]:
-        all_files: list[str] = []
-        all_dirs: list[str] = []
-        queue = [self.normalize_relative_path(root_path)]
-        seen = set(queue)
+        """The files under ``root_path`` and its folders, parents first, from
+        one recursive listing (a folder is ``root_path``, a folder holding a
+        marker or the parent of a file)."""
+        root = self.normalize_relative_path(root_path)
+        objects, _truncated = self._list_tree(root)
+        files: list[str] = []
+        dirs: set[str] = {root}
+        for obj in objects:
+            if not obj.path.startswith(f"{root}/"):
+                continue
+            if not self._is_folder_marker(obj.path):
+                files.append(obj.path)
+            parts = obj.path[len(root) + 1 :].split("/")[:-1]
+            for depth in range(1, len(parts) + 1):
+                dirs.add(f"{root}/{'/'.join(parts[:depth])}")
+        ordered = sorted(dirs, key=lambda path: (path.count("/"), path))
+        return files, ordered
 
-        while queue:
-            current = queue.pop(0)
-            all_dirs.append(current)
-            for child in self._list_directory(current):
-                if self._is_directory(child):
-                    if child not in seen:
-                        seen.add(child)
-                        queue.append(child)
-                else:
-                    all_files.append(child)
 
-        return all_files, all_dirs
+class _ObjectChunks:
+    """An object read for an archive: its bytes when it fits in one chunk, else
+    an open stream read a chunk at a time. ``close`` releases the stream."""
+
+    def __init__(self, *, data: bytes | None = None, context=None, chunk_size: int = 0) -> None:
+        self._data = data
+        self._context = context
+        self._stream = context.__enter__() if context is not None else None
+        self._chunk_size = chunk_size
+
+    def __iter__(self) -> Iterator[bytes]:
+        if self._stream is None:
+            if self._data:
+                yield self._data
+            return
+        while chunk := self._stream.read(self._chunk_size):
+            yield chunk
+
+    def close(self) -> None:
+        context, self._context = self._context, None
+        if context is not None:
+            context.__exit__(None, None, None)
+
+
+@dataclass(frozen=True)
+class _TreeObject:
+    path: str
+    size: int
+    modified: datetime | None
+
+
+# An entry whose listed size is past half the zip32 limit is written as zip64,
+# in case it grew since the listing.
+_ZIP64_HINT = zipfile.ZIP64_LIMIT // 2
+
+
+def _zip_time(modified: datetime | None) -> tuple[int, int, int, int, int, int]:
+    """A zip entry's timestamp: the object's modification time (UTC) when the
+    listing had it, now otherwise; zip cannot hold a year before 1980."""
+    moment = modified or datetime.now(UTC)
+    if moment.tzinfo is not None:
+        moment = moment.astimezone(UTC)
+    if moment.year < 1980:
+        return (1980, 1, 1, 0, 0, 0)
+    return (moment.year, moment.month, moment.day, moment.hour, moment.minute, moment.second)
+
+
+class _ZipSink(io.RawIOBase):
+    """A write-only, unseekable file the zip writes into; the archive's
+    generator drains it, so it never holds more than about a chunk."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._chunks: list[bytes] = []
+        self._position = 0
+        self.pending = 0
+
+    def writable(self) -> bool:
+        return True
+
+    def write(self, data) -> int:  # type: ignore[override]
+        chunk = bytes(data)
+        self._chunks.append(chunk)
+        self._position += len(chunk)
+        self.pending += len(chunk)
+        return len(chunk)
+
+    def tell(self) -> int:
+        return self._position
+
+    def flush(self) -> None:
+        return None
+
+    def drain(self) -> bytes:
+        data = b"".join(self._chunks)
+        self._chunks.clear()
+        self.pending = 0
+        return data
 
 
 class _ExtractBudget:
