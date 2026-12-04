@@ -6,7 +6,7 @@
  * rows are one page the server read (`explorer/instances`): the server pages them (the page's
  * `ServerTablePager`), the headers sort and filter that page, and the table says so.
  */
-import { useMemo, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, type ReactNode } from 'react';
 import {
   SettingsTableClear,
   SettingsTableHead,
@@ -87,6 +87,13 @@ export function instanceCell(
   }
 }
 
+/** The export of the rows a table shows, for a menu outside it. */
+export interface InstancesExporter {
+  run: (format: UsersExportFormat) => void;
+  /** The rows it would export: none disables the menu. */
+  rows: number;
+}
+
 export function InstancesTable({
   instances,
   graphLabels,
@@ -95,6 +102,7 @@ export function InstancesTable({
   onOpen,
   exportName,
   note,
+  onExporter,
 }: {
   /** The page of instances the server read. */
   instances: ApiDiscoveryInstance[];
@@ -109,6 +117,11 @@ export function InstancesTable({
   exportName: string;
   /** More of the line above the table (what one row is). */
   note?: ReactNode;
+  /**
+   * The page shows Export elsewhere (its header): the table hands it the export of the rows
+   * shown, and none when it unmounts. Without it, Export sits above the table.
+   */
+  onExporter?: (exporter: InstancesExporter | null) => void;
 }) {
   const columns = useMemo(() => instanceColumns(showGraph), [showGraph]);
   const table = useSettingsTable({
@@ -139,6 +152,14 @@ export function InstancesTable({
       'Instances',
     );
 
+  // The latest rows shown, read when the header's Export is used.
+  const exportRef = useRef(exportShown);
+  exportRef.current = exportShown;
+  useEffect(() => {
+    onExporter?.({ run: (format) => exportRef.current(format), rows: shown.length });
+  }, [onExporter, shown.length]);
+  useEffect(() => () => onExporter?.(null), [onExporter]);
+
   return (
     <div className="knowledge-graph-instances-table space-y-4" data-instances-table>
       <div className="flex items-center justify-between gap-3">
@@ -156,7 +177,7 @@ export function InstancesTable({
             </>
           ) : null}
         </p>
-        <UsersExportMenu onExport={exportShown} disabled={shown.length === 0} />
+        {onExporter ? null : <UsersExportMenu onExport={exportShown} disabled={shown.length === 0} />}
       </div>
       <div className="org-settings-users-table-wrap">
         <table className="org-settings-users-table" aria-label="Instances">

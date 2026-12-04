@@ -28,6 +28,7 @@ import { SearchBox } from '@/components/ui/search-box';
 import { Loading } from '@/components/ui/spinner';
 import { SettingsBackButton } from '@/components/settings/settings-ui';
 import { ServerTablePager, type PageSize } from '@/components/settings/users-table/table-pager';
+import { UsersExportMenu } from '@/components/settings/users-table/users-table-actions';
 import { useGraphRequest } from '@/hooks/use-graph-request';
 import { computedNote } from '@/lib/computed-at';
 import { classDefinitionHref } from '@/lib/graph-instance-browser';
@@ -44,7 +45,7 @@ import {
 import type { ApiDiscoveryInstance } from '../individuals-table';
 import { InstanceInspector } from '../instance-inspector';
 import { GraphsDatabase, formatCount, graphRecords, graphsBadge } from './graphs-database';
-import { InstancesTable } from './instances-table';
+import { InstancesTable, type InstancesExporter } from './instances-table';
 import '../instance-browser.css';
 import './graph-explorer.css';
 
@@ -295,6 +296,7 @@ export function InstancePanel({
   catalog,
   allClasses,
   revision,
+  onExporter,
 }: {
   target: KnowledgeGraphTarget;
   graphs: string[];
@@ -302,6 +304,8 @@ export function InstancePanel({
   catalog: ExplorerOverview['graphs'];
   allClasses: ExplorerOverview['classes'];
   revision: number;
+  /** The page's header shows Export: the table hands it the export of the rows shown. */
+  onExporter?: (exporter: InstancesExporter | null) => void;
 }) {
   const workspaceId = target.scope === 'workspace' ? target.workspaceId : '';
   // The table's pager drives the server's offset and limit: the table pages nothing itself.
@@ -369,6 +373,7 @@ export function InstancePanel({
         onOpen={inspect ? setSelected : undefined}
         exportName={`instances_${graphLabel.replace(/[^\w-]+/g, '_')}`}
         note="one row per instance per graph"
+        onExporter={onExporter}
       />
     );
 
@@ -392,28 +397,28 @@ export function InstancePanel({
             ) : null}
           </p>
         </div>
-        <form
-          className="knowledge-graph-instances-search"
-          role="search"
-          onSubmit={(event) => {
-            event.preventDefault();
-            submit(search);
-          }}
-        >
-          <SearchBox
-            size="sm"
-            label="Search instances"
-            placeholder="Search instances, press Enter…"
-            value={search}
-            onChange={(value) => {
-              setSearch(value);
-              if (!value) submit('');
-            }}
-          />
-        </form>
       </div>
       <div className="knowledge-graph-instances-body">
         <div className="knowledge-graph-instances-main" aria-busy={request.loading}>
+          <form
+            className="knowledge-graph-instances-search"
+            role="search"
+            onSubmit={(event) => {
+              event.preventDefault();
+              submit(search);
+            }}
+          >
+            <SearchBox
+              size="sm"
+              label="Search instances"
+              placeholder="Search instances, press Enter…"
+              value={search}
+              onChange={(value) => {
+                setSearch(value);
+                if (!value) submit('');
+              }}
+            />
+          </form>
           {body}
           {request.error ? null : (
             <ServerTablePager
@@ -487,8 +492,12 @@ export function KnowledgeGraphPage({
   const scope = explorerScope(query);
   const classes = scope.activeClass ? [scope.activeClass] : scope.classes;
   const single = scope.graphs.length === 1 ? scope.graphs[0] : null;
-  // KPIs describe one graph: the list has none, nor the instances across several graphs.
-  const overview = useOverview(target, scope.graphs, scope.dashboard || single !== null);
+  // KPIs describe one graph: the list has none, nor the instances across several graphs, nor
+  // a class's instances (the page is then their table alone).
+  const kpisShown = single !== null && classes.length === 0;
+  const overview = useOverview(target, scope.graphs, scope.dashboard || kpisShown);
+  // Export of the rows the table shows, in the header's top-right corner.
+  const [exporter, setExporter] = useState<InstancesExporter | null>(null);
   const navigate = (changes: Record<string, string | string[] | null>) => {
     const next = explorerQuery(query, changes);
     router.push(next ? `${basePath}?${next}` : basePath, { scroll: false });
@@ -518,9 +527,14 @@ export function KnowledgeGraphPage({
       description={single ?? 'The instances across the selected graphs'}
       badge={graph?.role_label}
       onBack={() => navigate({ graph: null, class: null, classFilter: null, view: null })}
-      overview={single ? overview.data : null}
-      overviewError={single ? overview.error : null}
-      actions={actions}
+      overview={kpisShown ? overview.data : null}
+      overviewError={kpisShown ? overview.error : null}
+      actions={
+        <>
+          {actions}
+          <UsersExportMenu onExport={(format) => exporter?.run(format)} disabled={!exporter?.rows} />
+        </>
+      }
     >
       <InstancePanel
         key={JSON.stringify([target, scope.graphs, classes])}
@@ -530,6 +544,7 @@ export function KnowledgeGraphPage({
         catalog={graphsCatalog}
         allClasses={catalog.data?.classes ?? []}
         revision={catalog.revision}
+        onExporter={setExporter}
       />
     </GraphDetail>
   );

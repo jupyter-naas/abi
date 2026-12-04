@@ -114,6 +114,35 @@ describe('Platform Settings › Data › Knowledge graph', () => {
     expect(mounted.host.querySelector('[data-action="export"]')).not.toBeNull();
   });
 
+  it('puts Export in the header\'s top-right corner and the search right above the table', async () => {
+    nav.query = `graph=${encodeURIComponent(SALES)}&view=instances`;
+    mounted = await mount(PlatformKnowledgeGraph, {});
+    const page = mounted.host.querySelector('.knowledge-graph-detail');
+    const header = page?.firstElementChild;
+    expect(header?.querySelector('h2')?.textContent).toBe('Sales');
+    expect(header?.querySelectorAll('[data-action="export"]')).toHaveLength(1);
+    expect(mounted.host.querySelectorAll('[data-action="export"]')).toHaveLength(1);
+    expect(mounted.host.querySelector('[data-instances-table] [data-action="export"]')).toBeNull();
+    // The search, then the table, in the same column.
+    const main = mounted.host.querySelector('.knowledge-graph-instances-main');
+    const search = main?.querySelector('form[role="search"]');
+    const table = main?.querySelector('[data-instances-table]');
+    expect(search && table && search.compareDocumentPosition(table) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it('shows a class\'s instances alone: no graph KPIs, no overview read', async () => {
+    const company = 'https://ontology.example.org/Company';
+    nav.query = `graph=${encodeURIComponent(SALES)}&class=${encodeURIComponent(company)}&view=instances`;
+    mounted = await mount(PlatformKnowledgeGraph, {});
+    expect(mounted.host.querySelector('.graph-kpis')).toBeNull();
+    expect(mounted.host.textContent).not.toContain('Label coverage');
+    expect(reads.some((r) => r.endpoint.endsWith('overview'))).toBe(false);
+    const instances = reads.filter((r) => r.endpoint === 'admin/explorer/instances');
+    expect(instances.at(-1)?.body.class_uris).toEqual([company]);
+    expect(mounted.host.querySelector('tbody tr td')?.textContent).toBe('Acme');
+    expect(mounted.host.querySelector('.knowledge-graph-detail')?.firstElementChild?.querySelector('[data-action="export"]')).not.toBeNull();
+  });
+
   it('lands old Network and Details links on the instances', async () => {
     for (const view of ['network', 'details']) {
       nav.query = `graph=${encodeURIComponent(SALES)}&view=${view}`;

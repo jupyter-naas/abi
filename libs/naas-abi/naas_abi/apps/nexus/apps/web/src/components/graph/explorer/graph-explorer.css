@@ -349,8 +349,9 @@
 .knowledge-graph-instances-heading a:hover {
   text-decoration: underline;
 }
+/* The search sits right above the table it searches. */
 .knowledge-graph-instances-search {
-  width: 280px;
+  width: 420px;
   max-width: 100%;
 }
 .knowledge-graph-instances-body {
@@ -361,6 +362,9 @@
   min-width: 0;
 }
 .knowledge-graph-instances-main {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3, 12px);
   flex: 1;
   min-width: 0;
 }
