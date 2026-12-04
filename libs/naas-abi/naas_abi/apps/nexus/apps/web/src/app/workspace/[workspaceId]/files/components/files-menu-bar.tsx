@@ -22,6 +22,9 @@ export type FilesMenuBarProps = {
   onUpload: () => void;
   onRefresh: () => void;
   onOpenDriveSettings: () => void;
+  /** File › My downloads…: the folder archives prepared for the person (not in a view). */
+  onOpenMyDownloads?: () => void;
+  showMyDownloads?: boolean;
   /** "Drive settings…" is shown only to who may open Platform settings › Drives. */
   showDriveSettings: boolean;
   /** The open folder is a system folder: nothing can be created or uploaded in it. */
@@ -47,6 +50,8 @@ export function FilesMenuBar({
   onUpload,
   onRefresh,
   onOpenDriveSettings,
+  onOpenMyDownloads,
+  showMyDownloads = false,
   showDriveSettings,
   isSystemFolder,
   showSystemFiles,
@@ -60,6 +65,12 @@ export function FilesMenuBar({
     { id: 'upload', label: 'Upload…', disabled: locked, onSelect: onUpload },
     { id: 'sep-refresh', kind: 'separator' },
     { id: 'refresh', label: loading ? 'Refreshing…' : 'Refresh', disabled: loading, onSelect: onRefresh },
+    ...(showMyDownloads && onOpenMyDownloads
+      ? ([
+          { id: 'sep-downloads', kind: 'separator' },
+          { id: 'my-downloads', label: 'My downloads…', onSelect: onOpenMyDownloads },
+        ] satisfies MenuEntry[])
+      : []),
     ...(showDriveSettings
       ? ([
           { id: 'sep-drive', kind: 'separator' },

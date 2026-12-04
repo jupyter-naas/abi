@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest';
 
-import { describeDownloadError, downloadBlob, formatDownloadBytes } from './download-errors';
+import {
+  canPrepareInBackground,
+  describeArchiveJobFailure,
+  describeDownloadError,
+  downloadBlob,
+  formatDownloadBytes,
+} from './download-errors';
 
 const MB = 1024 * 1024;
 
@@ -123,7 +129,7 @@ describe('downloadBlob', () => {
         }),
       'folder',
     );
-    expect(result).toEqual({
+    expect(result).toMatchObject({
       ok: false,
       message:
         'This folder is too large to download at once: more than 2,000 files ' +
@@ -136,7 +142,7 @@ describe('downloadBlob', () => {
       async () => json(429, { code: 'archive_busy', scope: 'server' }, { 'retry-after': '7' }),
       'folder',
     );
-    expect(result).toEqual({
+    expect(result).toMatchObject({
       ok: false,
       message: 'Too many folder downloads are being prepared right now. Try again in 7 seconds.',
     });
@@ -165,9 +171,75 @@ describe('downloadBlob', () => {
       async () => new Response('<html>Bad gateway</html>', { status: 502 }),
       'folder',
     );
-    expect(result).toEqual({
+    expect(result).toMatchObject({
       ok: false,
       message: 'The server could not prepare the archive. Try again later.',
     });
+  });
+});
+
+describe('a prepared archive (S2)', () => {
+  const tooLarge = {
+    code: 'archive_too_large',
+    file_count: 60_000,
+    total_bytes: MB,
+    max_files: 50_000,
+    max_bytes: 20 * 1024 * MB,
+    truncated: true,
+  };
+
+  it('offers to prepare a folder too large to download at once, not one past its own limits', () => {
+    expect(canPrepareInBackground({ status: 413, body: { ...tooLarge, prepared: false } })).toBe(true);
+    expect(canPrepareInBackground({ status: 413, body: tooLarge })).toBe(true); // an older API
+    expect(canPrepareInBackground({ status: 413, body: { ...tooLarge, prepared: true } })).toBe(false);
+    expect(canPrepareInBackground({ status: 429, body: { code: 'archive_busy' } })).toBe(false);
+    expect(canPrepareInBackground({ error: new TypeError('Failed to fetch') })).toBe(false);
+  });
+
+  it('says a folder is too large to prepare, with the limits of a prepared archive', () => {
+    expect(describeDownloadError({ status: 413, body: { ...tooLarge, prepared: true } }, 'archive')).toBe(
+      'This folder is too large to prepare as an archive: more than 50,000 files ' +
+        '(limit 50,000 files or 20 GB). Download a sub-folder instead.',
+    );
+  });
+
+  it('says how many archives a person may have in flight (429)', () => {
+    const body = { code: 'archive_busy', scope: 'user', in_flight: 2, max_per_user: 2 };
+    expect(describeDownloadError({ status: 429, body, retryAfter: 10 }, 'archive')).toBe(
+      'You already have archives being prepared (at most 2). Wait for one to finish, or cancel it in My downloads, then try again.',
+    );
+  });
+
+  it('words an archive not ready yet, expired, or unavailable', () => {
+    expect(
+      describeDownloadError({ status: 409, body: { code: 'archive_not_ready', status: 'running' } }, 'archive'),
+    ).toBe('This archive is still being prepared. Download it when it is ready.');
+    expect(describeDownloadError({ status: 410, body: { code: 'archive_expired' } }, 'archive')).toBe(
+      'This archive has expired. Prepare it again.',
+    );
+    expect(describeDownloadError({ status: 404 }, 'archive')).toBe(
+      'This archive no longer exists. Refresh the list and try again.',
+    );
+    expect(describeDownloadError({ status: 503 }, 'archive')).toBe(
+      'Archives cannot be prepared right now. Try again later.',
+    );
+  });
+
+  it('keeps the failure with its message', async () => {
+    const result = await downloadBlob(async () => json(413, { ...tooLarge, prepared: false }), 'folder');
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.failure.status).toBe(413);
+      expect(canPrepareInBackground(result.failure)).toBe(true);
+    }
+  });
+
+  it('says why a job failed, for each code the worker records', () => {
+    expect(describeArchiveJobFailure('archive_too_large')).toMatch(/grew past the limits/);
+    expect(describeArchiveJobFailure('folder_not_found')).toMatch(/moved or deleted/);
+    expect(describeArchiveJobFailure('read_failed')).toMatch(/could not be read/);
+    expect(describeArchiveJobFailure('interrupted')).toMatch(/restarted/);
+    expect(describeArchiveJobFailure('storage_failed')).toMatch(/could not be stored/);
+    expect(describeArchiveJobFailure(null)).toBe('The archive could not be prepared. Try again later.');
   });
 });
