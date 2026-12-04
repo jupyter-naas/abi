@@ -121,6 +121,39 @@
 
 <!-- version list -->
 
+## v7.16.0 (2026-12-04)
+
+### Bug Fixes
+
+- **files**: Send what the archive holds at least every half second
+  ([`cc40a7d`](https://github.com/jupyter-naas/abi/commit/cc40a7d66139408f7866a9bfb0a03854d30cce7c))
+
+### Documentation
+
+- **files**: Folder archive limits, 413 and 429 bodies, streaming
+  ([`67a0c79`](https://github.com/jupyter-naas/abi/commit/67a0c79f222e3986613680dc508eeeea5ad668b3))
+
+- **ontology**: Add missing definitions and fix circular ones
+  ([`bdf7351`](https://github.com/jupyter-naas/abi/commit/bdf73519e4fdc1e07ae16a99886f463b8b8b882d))
+
+### Features
+
+- **files**: Archive route answers 413/429 before any byte and holds no DB session
+  ([`5439558`](https://github.com/jupyter-naas/abi/commit/54395587d380d73168d078ebed61b12db37a585d))
+
+- **files**: Configure the folder archive limits (files.archive)
+  ([`9fdf550`](https://github.com/jupyter-naas/abi/commit/9fdf550b1fb7bc287f41d799a3e43be874760af3))
+
+- **files**: Plan a folder archive in one listing and stream it as it is built
+  ([`a148f69`](https://github.com/jupyter-naas/abi/commit/a148f69a9301c4654a1fd8c92350bd900d9d9925))
+
+- **files**: Say why a download failed, never "Failed to fetch"
+  ([`64afcb9`](https://github.com/jupyter-naas/abi/commit/64afcb90fd8bf8b6bfd1983ca13d8ea198c1dc8b))
+
+- **object-storage**: Recursive listing with sizes, bounded by the caller
+  ([`d5e1172`](https://github.com/jupyter-naas/abi/commit/d5e117266137a65a0dd8b98606a4e5f15aa8429f))
+
+
 ## v7.15.0 (2026-12-03)
 
 ### Bug Fixes
