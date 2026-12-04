@@ -89,7 +89,7 @@ export default function AppsSettingsPage() {
     kinds: APP_KINDS,
     // What the caller may open changed: the apps are read again.
     onSaved: () => {
-      if (workspaceId) void fetchApps(workspaceId);
+      if (workspaceId) void fetchApps(workspaceId, { force: true });
     },
   });
 
