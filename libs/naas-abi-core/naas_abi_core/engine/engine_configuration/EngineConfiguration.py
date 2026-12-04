@@ -306,6 +306,10 @@ class ApiConfiguration(BaseModel):
     # endpoints only) or ``api`` (the HTTP API alone, an engine of role api).
     # ``ABI_PROCESS_MODE`` wins. See ``naas_abi_core.engine.process_mode``.
     process_mode: Literal["all", "engine", "api"] = "all"
+    # Worker processes serving the API (#1797); ``ABI_API_WORKERS`` wins. More
+    # than 1 needs ``process_mode: api`` (the engine in its own process). See
+    # ``naas_abi_core.engine.api_workers``.
+    workers: int = Field(default=1, ge=1)
 
 
 class DiscoveryConfiguration(BaseModel):

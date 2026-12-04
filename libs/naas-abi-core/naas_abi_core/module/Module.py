@@ -319,6 +319,15 @@ class BaseModule(JobsMixin, Generic[TConfig]):
         default, nothing.
         """
 
+    def database_pools(self, workers: int) -> list[Any]:
+        """The PostgreSQL pools this module opens in each API process
+        (``naas_abi_core.engine.pool_budget.PoolShare``), when the API runs
+        ``workers`` processes (#1797). The API sums them with the kernel
+        services' pools at start and warns above ``ABI_DB_MAX_CONNECTIONS``.
+        Size the pools per process from ``workers``. By default, none.
+        """
+        return []
+
     def __load_ontologies(self):
         if os.path.exists(os.path.join(self.module_root_path, "ontologies")):
             ontologies = glob.glob(
