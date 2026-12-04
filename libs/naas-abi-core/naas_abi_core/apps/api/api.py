@@ -17,6 +17,7 @@ from collections.abc import Sequence
 from contextlib import asynccontextmanager
 from dataclasses import replace
 from importlib.resources import files
+from typing import Any
 
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request, params, status
 from fastapi.middleware.cors import CORSMiddleware
@@ -44,23 +45,29 @@ print(
 
 # Docs
 from naas_abi_core.apps.api.openapi_doc import API_LANDING_DOCS_LINK, API_LANDING_HTML
+from naas_abi_core.apps.api.readiness import Readiness
 from naas_abi_core.engine.Engine import Engine
 from naas_abi_core.engine.engine_configuration.EngineConfiguration import (
     ApiConfiguration,
     EngineConfiguration,
 )
+from naas_abi_core.engine.process_mode import (
+    ProcessMode,
+    apply_process_mode,
+    process_mode_of,
+)
 
 
-def _load_api_runtime_configuration() -> tuple[ApiConfiguration, bool]:
-    """The API's settings, and whether the engine runs in NATS mode."""
+def _load_api_runtime_configuration() -> tuple[ApiConfiguration, Any]:
+    """The API's settings, and the engine's ``nats:`` block (None without NATS)."""
     try:
         configuration = EngineConfiguration.load_configuration()
     except Exception as exc:  # noqa: BLE001
         logger.warning(
             f"Failed to load API runtime configuration from engine configuration: {exc}"
         )
-        return ApiConfiguration(), False
-    return configuration.api, configuration.nats is not None
+        return ApiConfiguration(), None
+    return configuration.api, configuration.nats
 
 
 class LazyEngine:
@@ -79,7 +86,13 @@ class LazyEngine:
 
 
 engine = LazyEngine()
-api_runtime_configuration, _nats_mode = _load_api_runtime_configuration()
+api_runtime_configuration, _nats_configuration = _load_api_runtime_configuration()
+_nats_mode = _nats_configuration is not None
+
+
+def _process_mode() -> ProcessMode:
+    """``ABI_PROCESS_MODE``, else ``api.process_mode`` (#1796)."""
+    return process_mode_of(api_runtime_configuration, os.environ)
 
 
 async def _shutdown_engine() -> None:
@@ -139,9 +152,11 @@ async def _lifespan(app: FastAPI):
     except BaseException:
         await asyncio.to_thread(_abandon_engine)
         raise
+    app.state.started = True
     try:
         yield
     finally:
+        app.state.started = False
         try:
             await _run_handlers(app.router.on_shutdown)
         finally:
@@ -214,6 +229,41 @@ app.add_middleware(
 
 static_dir = os.path.join(os.path.dirname(str(files("naas_abi_core"))), "assets")
 app.mount("/static", StaticFiles(directory=str(static_dir)), name="static")
+
+
+_readiness: Readiness | None = None
+
+
+def _readiness_probe() -> Any:
+    """In ``api`` mode, how ``/readyz`` asks the serving engine whether it answers."""
+    from naas_abi_core.engine.serving_engine import jwks_probe
+
+    if _nats_configuration is None:
+        return None
+    return jwks_probe(_nats_configuration.nats_url)
+
+
+def _current_readiness() -> Readiness:
+    global _readiness
+    mode = _process_mode()
+    if _readiness is None or _readiness.mode != mode:
+        _readiness = Readiness(mode, _readiness_probe() if mode == "api" else None)
+    return _readiness
+
+
+@app.get("/healthz", include_in_schema=False)
+def healthz() -> dict[str, str]:
+    """The process is alive: whatever it is doing, it answers."""
+    return {"status": "alive"}
+
+
+@app.get("/readyz", include_in_schema=False)
+def readyz() -> JSONResponse:
+    """Ready to serve: start-up done, and in ``api`` mode the serving engine answers."""
+    code, body = _current_readiness().check(
+        started=bool(getattr(app.state, "started", False))
+    )
+    return JSONResponse(body, status_code=code)
 
 
 @app.get("/branding/{name}", include_in_schema=False)
@@ -543,6 +593,16 @@ def get_app() -> FastAPI:
     from naas_abi_core.apps.api.abi_api_key_auth import refuse_retired_abi_api_key
     from naas_abi_core.engine.call_context import as_service_account
 
+    # Before the engine loads: the API apart from the engine (``api``) loads an
+    # engine of role api, and a mode that cannot run stops the start.
+    apply_process_mode(
+        _process_mode(),
+        nats_configured=_nats_mode,
+        environ=os.environ,
+        configured_role=_nats_configuration.engine.role
+        if _nats_configuration is not None
+        else "serve",
+    )
     # Before the engine loads: a retired key stops the start, it is not served.
     refuse_retired_abi_api_key()
     try:
@@ -597,6 +657,12 @@ def _reload_enabled(configured: bool) -> bool:
 
 
 def api():
+    if _process_mode() == "engine":
+        # The engine alone: no API app, only its health endpoints.
+        from naas_abi_core.apps.engine import engine_process
+
+        engine_process.main()
+        return
     print(
         f"[abi-boot] api() entered, starting uvicorn (+{time.monotonic() - _BOOT_T0:.2f}s)",
         file=sys.stderr,

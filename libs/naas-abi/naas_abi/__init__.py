@@ -881,10 +881,8 @@ class ABIModule(BaseModule):
         #     OntologyEvent.INSERT,
         # )
 
-    def api(self, app: FastAPI) -> None:
-        # Initialize Nexus platform (graphs + agent metadata in the triple
-        # store). Deferred from on_initialized so non-API entry points
-        # (Dagster run workers, CLI commands, tests) don't pay this cost.
+    def _apply_platform_pipeline(self) -> None:
+        """The Nexus platform (graphs + agent metadata in the triple store)."""
         from naas_abi.scripts.apply_nexus_platform_pipeline import (
             apply_nexus_platform_pipeline,
         )
@@ -894,6 +892,37 @@ class ABIModule(BaseModule):
             triple_store=self.engine.services.triple_store,
             object_storage=self.engine.services.object_storage,
         )
+
+    def _resolve_secrets_key(self) -> None:
+        """The workspace secrets' key: configured, else the stored one, else one
+        generated and stored (a first start)."""
+        from naas_abi.apps.nexus.apps.api.app.core import config as nexus_config
+        from naas_abi.apps.nexus.apps.api.app.core.secret_key import resolve_secrets_key
+
+        nexus_config.settings.secrets_encryption_key = resolve_secrets_key(
+            nexus_config.settings.secrets_encryption_key, self.engine.services.secret
+        )
+
+    def on_engine_process(self) -> None:
+        """The engine apart from the API (``ABI_PROCESS_MODE=engine``, #1796):
+        the platform pipeline runs here, once, instead of in every API process;
+        and a first start's secrets key is made here, before the API processes
+        read it."""
+        self._apply_platform_pipeline()
+        self._resolve_secrets_key()
+
+    def api(self, app: FastAPI) -> None:
+        # Initialize Nexus platform (graphs + agent metadata in the triple
+        # store). Deferred from on_initialized so non-API entry points
+        # (Dagster run workers, CLI commands, tests) don't pay this cost. The
+        # API apart from the engine (``api`` mode) leaves it to the engine
+        # process (``on_engine_process``).
+        import os
+
+        from naas_abi_core.engine.process_mode import current_process_mode
+
+        if current_process_mode(os.environ) != "api":
+            self._apply_platform_pipeline()
 
         # Keep API and Nexus CORS aligned from a single source of truth.
         app.state.abi_cors_origins = self.engine.api_configuration.cors_origins
@@ -913,18 +942,14 @@ class ABIModule(BaseModule):
         if self.engine.services.activity_log_available():
             app.state.activity_log_service = self.engine.services.activity_log
 
-        # Only the API process resolves the key: generating it here rather than
+        # Only the API process resolves the key (and the engine process before
+        # it, when apart: ``on_engine_process``): generating it here rather than
         # in ``on_initialized`` keeps Dagster and CLI engines from racing the
         # API to write a different one.
+        self._resolve_secrets_key()
         from naas_abi.apps.nexus.apps.api.app.core import config as nexus_config
-        from naas_abi.apps.nexus.apps.api.app.core.secret_key import (
-            legacy_secret_keys,
-            resolve_secrets_key,
-        )
+        from naas_abi.apps.nexus.apps.api.app.core.secret_key import legacy_secret_keys
 
-        nexus_config.settings.secrets_encryption_key = resolve_secrets_key(
-            nexus_config.settings.secrets_encryption_key, self.engine.services.secret
-        )
         # What the old signing key encrypted moves under the new key at start.
         app.state.legacy_secret_keys = legacy_secret_keys(
             nexus_config.settings.secret_key, self.engine.services.secret

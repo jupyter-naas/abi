@@ -389,3 +389,91 @@ def test_the_old_pages_sso_secret_env_signs_nothing(
     settings = Settings(_env_file=None)
     assert settings.pages_sso_secrets == {}
     assert not hasattr(settings, "pages_sso_secret")
+
+
+# --- the engine apart from the API (#1796) ---------------------------------------
+
+
+class _Recorder:
+    """An ``ABIModule`` whose platform pipeline and secrets key are recorded."""
+
+    def __init__(self) -> None:
+        self.calls: list[str] = []
+
+    def module(self) -> ABIModule:
+        module = object.__new__(ABIModule)
+        module._apply_platform_pipeline = lambda: self.calls.append("pipeline")  # type: ignore[method-assign]
+        module._resolve_secrets_key = lambda: self.calls.append("secrets key")  # type: ignore[method-assign]
+        return module
+
+
+@pytest.fixture
+def nexus_app_built(monkeypatch) -> list[str]:
+    """``api(app)`` up to ``create_app``, which is recorded instead of run."""
+    from naas_abi.apps.nexus.apps.api.app import main
+
+    built: list[str] = []
+    monkeypatch.setattr(main, "create_app", lambda app: built.append("nexus"))
+    monkeypatch.setattr(
+        "naas_abi.apps.nexus.apps.api.app.core.secret_key.legacy_secret_keys",
+        lambda *_: [],
+    )
+    monkeypatch.setattr(
+        ABIModule,
+        "engine",
+        property(
+            lambda self: SimpleNamespace(
+                api_configuration=SimpleNamespace(cors_origins=[]),
+                services=SimpleNamespace(
+                    object_storage=None,
+                    secret=None,
+                    triple_store=None,
+                    email=None,
+                    activity_log_available=lambda: False,
+                ),
+            )
+        ),
+    )
+    monkeypatch.setattr(
+        "naas_abi.apps.nexus.apps.api.app.core.config.settings",
+        SimpleNamespace(secret_key="", secrets_encryption_key=""),
+    )
+    return built
+
+
+@pytest.mark.parametrize("mode", ["", "all"])
+def test_one_process_runs_the_platform_pipeline_when_it_mounts_nexus(
+    monkeypatch, nexus_app_built, mode
+) -> None:
+    from fastapi import FastAPI
+
+    monkeypatch.setenv("ABI_PROCESS_MODE", mode)
+    recorder = _Recorder()
+
+    recorder.module().api(FastAPI())
+
+    assert recorder.calls == ["pipeline", "secrets key"]
+    assert nexus_app_built == ["nexus"]
+
+
+def test_the_api_apart_from_the_engine_never_runs_the_platform_pipeline(
+    monkeypatch, nexus_app_built
+) -> None:
+    from fastapi import FastAPI
+
+    monkeypatch.setenv("ABI_PROCESS_MODE", "api")
+    recorder = _Recorder()
+
+    recorder.module().api(FastAPI())
+
+    assert "pipeline" not in recorder.calls
+    assert recorder.calls == ["secrets key"]
+    assert nexus_app_built == ["nexus"]
+
+
+def test_the_engine_process_runs_the_platform_pipeline_and_makes_the_key() -> None:
+    recorder = _Recorder()
+
+    recorder.module().on_engine_process()
+
+    assert recorder.calls == ["pipeline", "secrets key"]
