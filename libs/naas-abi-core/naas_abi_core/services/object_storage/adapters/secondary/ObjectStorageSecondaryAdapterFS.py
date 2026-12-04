@@ -13,6 +13,9 @@ from naas_abi_core.services.object_storage.ObjectStoragePort import (
     Exceptions,
     IObjectStorageAdapter,
     ObjectMetaData,
+    ObjectSummaries,
+    ObjectSummary,
+    collect_summaries,
 )
 
 
@@ -130,6 +133,35 @@ class ObjectStorageSecondaryAdapterFS(IObjectStorageAdapter):
                 for obj in objects:
                     queue.put(obj)
             return objects
+
+    def list_objects_recursive_summaries(
+        self,
+        prefix: str,
+        max_objects: int | None = None,
+        max_bytes: int | None = None,
+    ) -> ObjectSummaries:
+        with self._lock:
+            self.__path_exists(prefix)
+            root = os.path.join(self.base_path, prefix)
+
+            def walk() -> Iterator[ObjectSummary]:
+                # Sorted at every level, so a listing stopped at a limit is
+                # the same prefix of the tree each time.
+                for dirpath, dirnames, filenames in os.walk(root):
+                    dirnames.sort()
+                    for filename in sorted(filenames):
+                        absolute = os.path.join(dirpath, filename)
+                        try:
+                            info = os.stat(absolute)
+                        except FileNotFoundError:
+                            continue  # removed while listed
+                        yield ObjectSummary(
+                            path=os.path.join(prefix, os.path.relpath(absolute, root)),
+                            size_bytes=info.st_size,
+                            modified_time=datetime.fromtimestamp(info.st_mtime, tz=UTC),
+                        )
+
+            return collect_summaries(walk(), max_objects, max_bytes)
 
     def get_object_metadata(self, prefix: str, key: str) -> ObjectMetaData:
         self.__path_exists(prefix, key)
