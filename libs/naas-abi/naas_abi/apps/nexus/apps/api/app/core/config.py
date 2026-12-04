@@ -12,6 +12,7 @@ from naas_abi.apps.nexus.access_config import NexusMigrationConfig, NexusModelsC
 from naas_abi.apps.nexus.files_config import FilesConfig
 from naas_abi.apps.nexus.graph_policy_config import WorkspaceGraphPolicyConfig
 from naas_abi.apps.nexus.maps_seed_config import WorkspaceMapsSeedConfig
+from naas_abi.apps.nexus.tenant_login_config import TenantLoginConfig
 from naas_abi.apps.nexus.user_seed_config import UserSeedConfig
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -23,8 +24,12 @@ ABI_DOCUMENTS_TEMPLATE_NAMESPACE = "abi"
 ABI_SHEETS_TEMPLATE_NAMESPACE = "abi"
 
 
-class TenantConfig(BaseModel):
-    """Tenant branding surfaced to the browser (tab title, favicon, etc.)."""
+class TenantConfig(TenantLoginConfig):
+    """Tenant branding surfaced to the browser (tab title, favicon, etc.).
+
+    The login heading, logo height and footer link come from
+    :class:`TenantLoginConfig`, shared with the other configuration model.
+    """
 
     model_config = ConfigDict(extra="forbid")
 
