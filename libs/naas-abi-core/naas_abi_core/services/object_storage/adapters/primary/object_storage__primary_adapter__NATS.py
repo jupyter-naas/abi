@@ -58,6 +58,7 @@ from naas_abi_core.services.object_storage.ObjectStoragePort import (
     IObjectStorageAdapter,
     IObjectStorageDomain,
     ObjectMetaData,
+    ObjectSummaries,
 )
 from nats.micro.request import Request
 
@@ -98,6 +99,17 @@ def _metadata_to_pb(metadata: ObjectMetaData) -> object_storage_pb2.ObjectMetaDa
         pb.mime_type = metadata.mime_type
     if metadata.encoding is not None:
         pb.encoding = metadata.encoding
+    return pb
+
+
+def _summaries_to_pb(
+    listing: ObjectSummaries,
+) -> object_storage_pb2.ObjectSummaries:
+    pb = object_storage_pb2.ObjectSummaries(truncated=listing.truncated)
+    for obj in listing.objects:
+        item = pb.objects.add(path=obj.path, size_bytes=obj.size_bytes)
+        if obj.modified_time is not None:
+            item.modified_time.FromDatetime(obj.modified_time)
     return pb
 
 
@@ -420,6 +432,15 @@ class ObjectStoragePrimaryAdapterNATS(ServiceWithTransfers):
     def _call_list_objects_recursive(
         self, req: object_storage_pb2.ListObjectsRecursiveRequest
     ) -> object_storage_pb2.ListObjectsRecursiveResponse:
+        if req.with_sizes:
+            listing = self._adapter.list_objects_recursive_summaries(
+                req.prefix,
+                req.max_objects if req.HasField("max_objects") else None,
+                req.max_bytes if req.HasField("max_bytes") else None,
+            )
+            return object_storage_pb2.ListObjectsRecursiveResponse(
+                summaries=_summaries_to_pb(listing)
+            )
         keys = self._adapter.list_objects_recursive(req.prefix)
         return object_storage_pb2.ListObjectsRecursiveResponse(
             keys=object_storage_pb2.Keys(keys=keys)
