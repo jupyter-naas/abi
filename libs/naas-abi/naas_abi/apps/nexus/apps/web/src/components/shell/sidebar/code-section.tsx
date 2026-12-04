@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useParams, usePathname, useRouter } from 'next/navigation';
 import { BookMarked, Code, Lock, Plus, Unlock } from 'lucide-react';
 import { cn } from '@/lib/utils';
@@ -28,15 +28,26 @@ export function CodeSection({
   const codeBase = getWorkspacePath(workspaceId, '/code');
   // The repositories held for the workspace show at once; a fresh answer asks nothing.
   const [repos, setRepos] = useState<Repo[]>(() => peekCodeRepos<Repo>(workspaceId)?.data ?? []);
+  /** The workspace the repositories shown belong to. */
+  const listedFor = useRef(workspaceId);
 
   const fetchRepos = useCallback(async () => {
     if (!workspaceId) return;
     const held = peekCodeRepos<Repo>(workspaceId);
-    setRepos(held?.data ?? []);
-    if (held?.fresh) return;
+    if (held) {
+      setRepos(held.data);
+      listedFor.current = workspaceId;
+      if (held.fresh) return;
+    } else if (listedFor.current !== workspaceId) {
+      // Another workspace's repositories are never shown while this one's are read.
+      setRepos([]);
+    }
     try {
       const res = await readCodeRepos(workspaceId);
-      if (res.ok) setRepos((await res.json()) as Repo[]);
+      if (res.ok) {
+        setRepos((await res.json()) as Repo[]);
+        listedFor.current = workspaceId;
+      }
     } catch {
       // ignore
     }

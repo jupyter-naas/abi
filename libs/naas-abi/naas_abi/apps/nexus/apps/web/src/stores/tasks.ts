@@ -129,12 +129,28 @@ async function readPart<K extends TasksPart>(part: K, workspaceId: string, force
   return tasksAnswer<TasksParts[K]>(response);
 }
 
-/** Every part held for the workspace, or null when one is missing. */
+/**
+ * The board held for the workspace: null when the settings, iterations or tasks are not held.
+ * The members and the feed are side data (a refusal or a failure reads as none): missing,
+ * they show empty and only make the board not fresh.
+ */
 function heldParts(workspaceId: string): { parts: TasksParts; fresh: boolean } | null {
-  const held = PART_NAMES.map((part) => peekPart(part, workspaceId));
-  if (held.some((entry) => entry === null)) return null;
-  const parts = Object.fromEntries(PART_NAMES.map((part, i) => [part, held[i]!.data])) as unknown as TasksParts;
-  return { parts, fresh: held.every((entry) => entry!.fresh) };
+  const settings = peekPart('settings', workspaceId);
+  const iterations = peekPart('iterations', workspaceId);
+  const tasks = peekPart('tasks', workspaceId);
+  if (!settings || !iterations || !tasks) return null;
+  const members = peekPart('members', workspaceId);
+  const feed = peekPart('feed', workspaceId);
+  return {
+    parts: {
+      settings: settings.data,
+      iterations: iterations.data,
+      tasks: tasks.data,
+      members: members?.data ?? [],
+      feed: feed?.data ?? [],
+    },
+    fresh: [settings, iterations, tasks, members, feed].every((entry) => entry?.fresh),
+  };
 }
 
 /** Warm a workspace's Tasks (rail hover): the five reads the page makes. */

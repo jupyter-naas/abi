@@ -10,6 +10,7 @@ vi.mock('@/lib/config', () => ({ getApiUrl: () => 'https://api.example.test', ge
 
 const today = toIsoDate(new Date());
 let titles: Record<string, string[]>;
+let membersStatus = 200;
 let api: { calls: string[] };
 let clock: { advance: (ms: number) => void };
 
@@ -19,12 +20,13 @@ const board = () => useTasksStore.getState().tasks.map((t) => t.title);
 
 beforeEach(() => {
   titles = { 'ws-1': ['plan'], 'ws-2': ['ship'] };
+  membersStatus = 200;
   api = fakeApi(({ method, path, url, body }) => {
     const ws = url.searchParams.get('workspace_id') ?? path.split('/')[3] ?? '';
     if (method === 'GET' && path === '/api/tasks/settings') return Response.json({ ...DEFAULT_TASKS_SETTINGS });
     if (method === 'GET' && path === '/api/tasks/iterations')
       return Response.json([{ id: `${ws}-it`, start_date: today, end_date: today, goal: '' }]);
-    if (method === 'GET' && path.endsWith('/members')) return Response.json([]);
+    if (method === 'GET' && path.endsWith('/members')) return Response.json(membersStatus === 200 ? [] : { detail: 'no' }, { status: membersStatus });
     if (method === 'GET' && path === '/api/tasks') return Response.json((titles[ws] ?? []).map((t) => task(ws, t)));
     if (method === 'GET' && path === '/api/tasks/feed') return Response.json([]);
     if (method === 'POST' && path === '/api/tasks') {
@@ -48,6 +50,15 @@ describe('the Tasks store on the resource cache', () => {
     await back;
     expect(reads('/api/tasks?')).toHaveLength(2);
     expect(reads('/api/tasks/settings')).toHaveLength(2);
+  });
+
+  it('shows the board held at once even when the members were refused', async () => {
+    membersStatus = 403;
+    await useTasksStore.getState().load('ws-1');
+    await useTasksStore.getState().load('ws-2');
+    void useTasksStore.getState().load('ws-1');
+    expect(useTasksStore.getState()).toMatchObject({ workspaceId: 'ws-1', loaded: true, members: [] });
+    expect(board()).toEqual(['plan']);
   });
 
   it('never shows the board of another workspace', async () => {
