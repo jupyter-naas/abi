@@ -111,7 +111,11 @@ A sign-in challenge, a refresh token, a counter: one document each, changed with
   (the provider mailed the address a code), `groups` (the **group names**) and
   `nonce`; access tokens are ES256 JWTs, **at most 10 minutes**; refresh tokens
   rotate on every use, a replayed one revokes its family; disabling a user ends
-  their sessions and refresh tokens.
+  their sessions and refresh tokens. A rotation keeps the successor first, then
+  retires the token presented (compare-and-set), and discards the successor when
+  the retirement fails or loses: a store that fails a write mid-refresh (a 5xx)
+  leaves the presented token live, so the client's retry works and is never taken
+  for a replay (#1789).
 - Client credentials, for service accounts (confidential clients created by the
   admin API; the secret is shown once, kept hashed).
 - Discovery (`/.well-known/openid-configuration`), JWKS (`/jwks.json`, the

@@ -23,6 +23,7 @@ from naas_abi.apps.nexus.apps.api.app.services.auth.port import AuthUserRecord
 from naas_abi.apps.nexus.apps.api.app.services.auth.service import AuthService
 from naas_abi.apps.nexus.apps.api.app.services.iam import authz as authz_module
 from naas_abi.apps.nexus.apps.api.app.services.iam.runtime import IAMUnavailableError
+from naas_abi.apps.nexus.apps.api.app.services.oidc.runtime import refresh_unavailable
 from naas_abi.apps.nexus.apps.api.app.services.registry import ServiceRegistry
 from naas_abi.apps.nexus.apps.api.app.services.workspaces import WorkspacePermissionError
 from naas_abi_core.apps.api.abi_api_key_auth import routed_path
@@ -115,7 +116,11 @@ async def with_platform_role(user: User) -> User:
 
 def _refuse(request: Request) -> HTTPException:
     """Why the request has no user: a failed CSRF check, a credential of a kind
-    this route does not take, or none."""
+    this route does not take, a session whose refresh could not be made just now
+    (503, retryable), or none."""
+    unavailable = refresh_unavailable(request)
+    if unavailable is not None:
+        return unavailable
     if getattr(request.state, "nexus_csrf_failed", False):
         return HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,

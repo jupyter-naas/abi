@@ -36,7 +36,7 @@ from __future__ import annotations
 
 import asyncio
 import re
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Iterable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, TypeVar
@@ -370,9 +370,21 @@ class _Plan:
     org_admin_after: bool | None = None
 
 
+def _user_of(record: Any) -> str:
+    """The id Nexus names an IAM user by: a user of the built-in login of before by
+    its Nexus id (its subject), anyone else by its principal id."""
+    if record.issuer == LEGACY_NEXUS_ISSUER and record.subject:
+        return str(record.subject)
+    return str(record.id)
+
+
 class _Reading:
     """One read of who holds what through groups, as ``api`` (IAM's thread): the
-    groups, their members and the people's membership containers, each read once."""
+    groups, their members, the people and their membership containers, each read
+    once. The ``prefetch_*`` methods read many of them together (#1789): a list of
+    a workspace's people then costs a bounded number of store reads, not one per
+    group and per person; what they fill is what the one-at-a-time reads would have
+    read, and a reading without them (an IAM with no batch reads) reads lazily."""
 
     def __init__(self, iam: Any) -> None:
         self.iam = iam
@@ -380,7 +392,70 @@ class _Reading:
         self._members: dict[str, list[str]] = {}
         self._containers: dict[str, list[str]] = {}
         self._dates: dict[str, dict[str, datetime | None]] = {}
+        self._principals: dict[str, Any] = {}
         self._levels: Levels | None = None
+
+    def _batch(self, name: str, ids: list[str]) -> Any:
+        """``iam.<name>(ids)`` as ``api``; None when this IAM has no such read."""
+        read = getattr(self.iam, name, None)
+        if read is None or not ids:
+            return None
+        with as_service_account("api"):
+            try:
+                return read(ids)
+            except NotImplementedError:
+                return None
+
+    def prefetch_groups(self, group_ids: Iterable[str]) -> None:
+        """Read the groups ``group`` would read, together."""
+        wanted = [g for g in dict.fromkeys(group_ids) if g not in self._groups]
+        found = self._batch("get_groups", wanted)
+        if found is None:
+            return
+        for group_id in wanted:
+            self._groups[group_id] = found.get(group_id)
+
+    def prefetch_members(self, group_ids: Iterable[str]) -> None:
+        """Read the members (and their joining dates) ``members`` and ``dates``
+        would read, together."""
+        wanted = [g for g in dict.fromkeys(group_ids) if g and g not in self._members]
+        found = self._batch("list_groups_member_dates", wanted)
+        if found is None:
+            return
+        for group_id in wanted:
+            dates = found.get(group_id) or {}
+            self._members[group_id] = sorted(dates)
+            self._dates.setdefault(group_id, dict(dates))
+
+    def prefetch_containers(self, principal_ids: Iterable[str]) -> None:
+        """Read the membership containers ``containers`` would read, together."""
+        wanted = [p for p in dict.fromkeys(principal_ids) if p not in self._containers]
+        found = self._batch("list_memberships_of", wanted)
+        if found is None:
+            return
+        for principal_id in wanted:
+            self._containers[principal_id] = sorted(
+                {m.container for m in found.get(principal_id, [])}
+            )
+
+    def prefetch_principals(self, principal_ids: Iterable[str]) -> None:
+        """Read the principals ``principal`` would read, together."""
+        wanted = [p for p in dict.fromkeys(principal_ids) if p not in self._principals]
+        found = self._batch("get_principals", wanted)
+        if found is None:
+            return
+        for principal_id in wanted:
+            self._principals[principal_id] = found.get(principal_id)
+
+    def principal(self, principal_id: str) -> Any:
+        """The principal, None when IAM does not find it."""
+        if principal_id not in self._principals:
+            with as_service_account("api"):
+                try:
+                    self._principals[principal_id] = self.iam.get_principal(principal_id)
+                except (IAMNotFoundError, ResourceNotFoundError):
+                    self._principals[principal_id] = None
+        return self._principals[principal_id]
 
     def group(self, group_id: str) -> Any:
         if group_id not in self._groups:
@@ -503,6 +578,34 @@ class _Reading:
         return {p: level for p, level in found.items() if p in wanted}
 
 
+def _prefetch_roles(
+    store: Any, principal_ids: list[str], group_records: dict[str, Any]
+) -> tuple[dict[str, list[str]], dict[str, list[Any]]] | None:
+    """For ``roles_at`` (#1789): each person's groups and attachments, and the
+    records of their groups (into ``group_records``, None for one not found), in
+    three store reads; None when there is no store with batch reads (then each
+    person is read on their own)."""
+    if store is None or not principal_ids:
+        return None
+    try:
+        groups_of = store.groups_of_members(principal_ids)
+        missing = [
+            g
+            for g in dict.fromkeys(g for held in groups_of.values() for g in held)
+            if g not in group_records
+        ]
+        records = store.get_principals(missing) if missing else {}
+        attachments = store.attachments_for(principal_ids)
+    except (AttributeError, NotImplementedError):
+        return None
+    for group_id in missing:
+        group_records[group_id] = records.get(group_id)
+    by_principal: dict[str, list[Any]] = {}
+    for attachment in attachments:
+        by_principal.setdefault(attachment.principal_id, []).append(attachment)
+    return groups_of, by_principal
+
+
 class Memberships:
     def __init__(self, authz: Authz = AUTHZ) -> None:
         self._authz = authz
@@ -610,9 +713,7 @@ class Memberships:
     def _user_id(self, iam: Any, principal_id: str) -> str:
         with as_service_account("api"):
             record = iam.get_principal(principal_id)
-        if record.issuer == LEGACY_NEXUS_ISSUER and record.subject:
-            return str(record.subject)
-        return str(record.id)
+        return _user_of(record)
 
     async def principal_id(self, user_id: str) -> str:
         """The IAM principal of a Nexus user (a user Nexus knows), created on first sight."""
@@ -908,11 +1009,14 @@ class Memberships:
                         names[policy_id] = policy_id
                 return names[policy_id]
 
+            batch = _prefetch_roles(store, list(dict.fromkeys(principal_ids)), group_records)
+
             def groups_of(principal_id: str) -> list[Any]:
                 if store is None:
                     return list(iam.list_principal_groups(principal_id))
                 found = []
-                for group_id in store.groups_of(principal_id):
+                held = batch[0].get(principal_id, []) if batch else store.groups_of(principal_id)
+                for group_id in held:
                     if group_id not in group_records:
                         try:
                             group_records[group_id] = store.get_principal(group_id)
@@ -924,6 +1028,8 @@ class Memberships:
                 return found
 
             def attachments_of(principal_id: str) -> list[Any]:
+                if batch:
+                    return list(batch[1].get(principal_id, []))
                 return list((store or iam).list_attachments(principal_id=principal_id))
 
             def rank(ref: RoleRef) -> int:
@@ -1046,8 +1152,18 @@ class Memberships:
                     container_members = set(iam.list_container_members(scope))
             return container_members
 
-        for role, policy in _POLICY_OF.items():
-            for attachment in iam.list_attachments(policy_id=policy):
+        attached = {
+            role: list(iam.list_attachments(policy_id=policy))
+            for role, policy in _POLICY_OF.items()
+        }
+        self._prefetch(
+            reading,
+            [a for found in attached.values() for a in found],
+            scope,
+            grouped,
+        )
+        for role, found_attached in attached.items():
+            for attachment in found_attached:
                 if attachment.scope is None:
                     continue
                 if not attachment.principal_id.startswith("grp_"):
@@ -1088,14 +1204,13 @@ class Memberships:
                 if wide is not None and principal in admins:
                     add(wide, principal, "admin", None)
         levels = reading.levels_of(principal for _where, principal in held)
+        reading.prefetch_principals(principal for _where, principal in held)
         users: dict[str, str | None] = {}
         found: dict[str, list[Member]] = {}
         for (where, principal_id), names in held.items():
             if principal_id not in users:
-                try:
-                    users[principal_id] = self._user_id(iam, principal_id)
-                except (IAMNotFoundError, ResourceNotFoundError):
-                    users[principal_id] = None
+                record = reading.principal(principal_id)
+                users[principal_id] = _user_of(record) if record is not None else None
             user_id = users[principal_id]
             if user_id is None:
                 continue
@@ -1112,6 +1227,48 @@ class Memberships:
             where: sorted(members, key=lambda m: (-_RANK[m.role], m.user_id))
             for where, members in found.items()
         }
+
+    @staticmethod
+    def _prefetch(
+        reading: _Reading,
+        attached: list[Any],
+        scope: str | None,
+        grouped: dict[str, DefaultsRecord] | None,
+    ) -> None:
+        """Read together what ``members_by_scope``'s pass reads one at a time
+        (#1789): the groups attached where they can land (at ``scope``, or at
+        ``${my workspaces}``); the members and joining dates of those that reach
+        it, of the grouped containers' groups and of the level groups; and, for
+        every container, the membership containers of the members of the groups
+        attached at ``${my workspaces}``."""
+        landing = [
+            a
+            for a in attached
+            if a.scope is not None
+            and a.principal_id.startswith("grp_")
+            and (scope is None or a.scope == scope or is_membership_scope(a.scope))
+        ]
+        reading.prefetch_groups(a.principal_id for a in landing)
+        wanted: list[str] = []
+        spread: list[str] = []
+        for attachment in landing:
+            group = reading.group(attachment.principal_id)
+            if group is None or group.status == "deleted":
+                continue
+            membership = is_membership_scope(attachment.scope)
+            if scope is not None and membership and not within_owner(group.owner_scope, scope):
+                continue
+            wanted.append(attachment.principal_id)
+            if scope is None and membership:
+                spread.append(attachment.principal_id)
+        for record in (grouped or {}).values():
+            wanted += [str(g) for g in (record.members_group_id, record.admins_group_id) if g]
+        levels = reading.levels()
+        if levels is not None:
+            wanted += [levels.viewers, levels.members]
+        reading.prefetch_members(wanted)
+        if spread:
+            reading.prefetch_containers(m for g in spread for m in reading.members(g))
 
     async def org_directory(self, org_id: str) -> list[DirectoryEntry]:
         """The organization's directory (``DirectoryEntry``): its members, then the

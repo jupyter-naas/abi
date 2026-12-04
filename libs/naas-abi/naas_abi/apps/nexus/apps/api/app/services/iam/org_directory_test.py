@@ -84,15 +84,18 @@ async def test_every_directory_is_read_in_one_pass(world, monkeypatch) -> None:
 @pytest.mark.asyncio
 async def test_one_directory_resolves_only_the_organizations_people(world, monkeypatch) -> None:
     """Naming a principal costs an IAM read: one org's directory names its own
-    people, never the platform's."""
+    people, never the platform's (read together since #1789)."""
+    from naas_abi.apps.nexus.apps.api.app.services.iam.memberships import _Reading
+
     named = []
-    original = MEMBERSHIPS._user_id
+    original = _Reading.prefetch_principals
 
-    def counting(iam, principal_id):
-        named.append(principal_id)
-        return original(iam, principal_id)
+    def counting(self, principal_ids):
+        principal_ids = list(principal_ids)
+        named.extend(principal_ids)
+        return original(self, principal_ids)
 
-    monkeypatch.setattr(MEMBERSHIPS, "_user_id", counting)
+    monkeypatch.setattr(_Reading, "prefetch_principals", counting)
 
     assert {e.user_id for e in await MEMBERSHIPS.org_directory("org-2")} == {"eve"}
     assert set(named) == {world.principal("eve")}

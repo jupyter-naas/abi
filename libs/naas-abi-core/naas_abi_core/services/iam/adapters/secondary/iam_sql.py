@@ -354,6 +354,15 @@ def _now() -> datetime:
     return datetime.now(UTC)
 
 
+# Ids per ``IN (...)`` of a batch read: below SQLite's oldest bound-parameter limit (999).
+_BATCH = 500
+
+
+def _chunks(ids: list[str]) -> Iterator[list[str]]:
+    for start in range(0, len(ids), _BATCH):
+        yield ids[start : start + _BATCH]
+
+
 def _aware(value: datetime | None) -> datetime | None:
     # SQLite hands back naive datetimes; everything stored is UTC.
     if value is not None and value.tzinfo is None:
@@ -961,6 +970,21 @@ class IAMStoreSQL(IAMStore):
             raise IAMNotFoundError(f"Principal {principal_id} not found")
         return _principal(row)
 
+    def get_principals(
+        self, principal_ids: Sequence[str]
+    ) -> dict[str, PrincipalRecord]:
+        wanted = list(dict.fromkeys(principal_ids))
+        if not wanted:
+            return {}
+        found: dict[str, PrincipalRecord] = {}
+        with self._read() as conn:
+            for chunk in _chunks(wanted):
+                for row in conn.execute(
+                    select(principals).where(principals.c.id.in_(chunk))
+                ):
+                    found[row.id] = _principal(row)
+        return {p: found[p] for p in wanted if p in found}
+
     def find_user(self, issuer: str, subject: str) -> PrincipalRecord | None:
         with self._read() as conn:
             row = conn.execute(
@@ -1145,6 +1169,42 @@ class IAMStoreSQL(IAMStore):
                     .order_by(group_members.c.group_id)
                 )
             )
+
+    def group_member_dates_of(
+        self, group_ids: Sequence[str]
+    ) -> dict[str, dict[str, datetime | None]]:
+        found: dict[str, dict[str, datetime | None]] = {
+            g: {} for g in dict.fromkeys(group_ids)
+        }
+        if not found:
+            return {}
+        with self._read() as conn:
+            for chunk in _chunks(list(found)):
+                rows = conn.execute(
+                    select(
+                        group_members.c.group_id,
+                        group_members.c.member_id,
+                        group_members.c.added_at,
+                    ).where(group_members.c.group_id.in_(chunk))
+                ).all()
+                for row in rows:
+                    found[row.group_id][row.member_id] = _aware(row.added_at)
+        return found
+
+    def groups_of_members(self, member_ids: Sequence[str]) -> dict[str, list[str]]:
+        found: dict[str, list[str]] = {m: [] for m in dict.fromkeys(member_ids)}
+        if not found:
+            return {}
+        with self._read() as conn:
+            for chunk in _chunks(list(found)):
+                rows = conn.execute(
+                    select(group_members.c.member_id, group_members.c.group_id)
+                    .where(group_members.c.member_id.in_(chunk))
+                    .order_by(group_members.c.group_id)
+                ).all()
+                for row in rows:
+                    found[row.member_id].append(row.group_id)
+        return found
 
     def memberships_of(self, member_id: str) -> list[Membership]:
         with self._read() as conn:
