@@ -15,6 +15,7 @@ import {
   defineWorkspaceList,
   peekList,
   prefetchList,
+  readList,
 } from '@/lib/feature-list-cache';
 import { onResourceSessionChange, pathUnder } from '@/lib/resource-cache';
 import { authFetch } from './auth';
@@ -35,11 +36,16 @@ export const VECTOR_COLLECTIONS = defineWorkspaceList(
 const parseCollections = (body: unknown): VectorCollection[] =>
   (body as { collections?: VectorCollection[] } | null)?.collections ?? [];
 
+const listUrl = (workspaceId: string) => `/api/vectors/?${new URLSearchParams({ workspace_id: workspaceId })}`;
+
+/** `GET /api/vectors/?workspace_id=` through the cache (search reads the same answer as the page). */
+export function readVectorCollections(workspaceId: string): Promise<Response> {
+  return readList(VECTOR_COLLECTIONS, { workspaceId }, () => authFetch(listUrl(workspaceId)));
+}
+
 /** Warm a workspace's collections (rail hover). */
 export function prefetchVectorCollections(workspaceId: string): void {
-  prefetchList(VECTOR_COLLECTIONS, { workspaceId }, () =>
-    authFetch(`/api/vectors/?${new URLSearchParams({ workspace_id: workspaceId })}`),
-  );
+  prefetchList(VECTOR_COLLECTIONS, { workspaceId }, () => authFetch(listUrl(workspaceId)));
 }
 
 interface VectorsState {

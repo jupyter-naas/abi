@@ -10,6 +10,7 @@ import {
   defineWorkspaceList,
   peekList,
   prefetchList,
+  readList,
 } from '@/lib/feature-list-cache';
 import { defineResource, onResourceSessionChange, pathUnder } from '@/lib/resource-cache';
 import { authFetch } from './auth';
@@ -52,12 +53,16 @@ function withHeldRows(workspaceId: string, datasets: DatasetInfo[]): DatasetInfo
   return out;
 }
 
+const listUrl = (workspaceId: string) => `/api/datasets/?${new URLSearchParams({ workspace_id: workspaceId })}`;
+
+/** `GET /api/datasets/?workspace_id=` through the cache (search reads the same answer as the page). */
+export function readDatasetsList(workspaceId: string): Promise<Response> {
+  return readList(DATASETS_LIST, { workspaceId }, () => authFetch(listUrl(workspaceId)));
+}
+
 /** Warm a workspace's tables (rail hover); the counts follow when the page opens. */
 export function prefetchDatasets(workspaceId: string): void {
-  const params = { workspaceId };
-  prefetchList(DATASETS_LIST, params, () =>
-    authFetch(`/api/datasets/?${new URLSearchParams({ workspace_id: workspaceId })}`),
-  );
+  prefetchList(DATASETS_LIST, { workspaceId }, () => authFetch(listUrl(workspaceId)));
 }
 
 interface DatasetsState {
