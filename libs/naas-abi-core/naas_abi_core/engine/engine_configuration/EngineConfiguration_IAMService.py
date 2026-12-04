@@ -44,12 +44,32 @@ class IAMStoreConfiguration(BaseModel):
     connect_timeout: int = Field(default=5, ge=1)
     statement_timeout: int = Field(default=30000, ge=1)
     pool_size: int = Field(default=5, ge=1, le=50)
+    # Connections opened past ``pool_size`` under a burst. Unset: SQLAlchemy's 10
+    # in one API process; with several API workers (``ABI_API_WORKERS``) each
+    # takes ``PER_WORKER_MAX_OVERFLOW`` (#1797, ``pool_limits``).
+    max_overflow: int | None = Field(default=None, ge=0, le=100)
 
     @model_validator(mode="after")
     def _check(self) -> Self:
         if self.adapter == "postgres" and not self.dsn:
             raise ValueError("services.iam.store: the postgres adapter needs a dsn")
         return self
+
+    def pool_limits(self, workers: int) -> tuple[int, int]:
+        """The PostgreSQL pool's size and overflow in one process of ``workers``
+        API workers: what is set explicitly, else per worker (#1797)."""
+        from naas_abi_core.engine.api_workers import per_process_pool
+        from naas_abi_core.engine.pool_budget import SQLALCHEMY_DEFAULT_OVERFLOW
+
+        return per_process_pool(
+            self.pool_size,
+            SQLALCHEMY_DEFAULT_OVERFLOW
+            if self.max_overflow is None
+            else self.max_overflow,
+            size_set="pool_size" in self.model_fields_set,
+            overflow_set=self.max_overflow is not None,
+            workers=workers,
+        )
 
     def load(self) -> IAMStore:
         if self.adapter == "sqlite":
@@ -59,17 +79,22 @@ class IAMStoreConfiguration(BaseModel):
 
             return IAMStoreSQLite(self.path, timeout=self.timeout)
         if self.adapter == "postgres":
+            import os
+
+            from naas_abi_core.engine.api_workers import current_api_workers
             from naas_abi_core.services.iam.adapters.secondary.IAMStorePostgreSQL import (
                 IAMStorePostgreSQL,
             )
 
             assert self.dsn is not None
+            pool_size, max_overflow = self.pool_limits(current_api_workers(os.environ))
             return IAMStorePostgreSQL(
                 self.dsn,
                 self.schema_name,
                 connect_timeout=self.connect_timeout,
                 statement_timeout_ms=self.statement_timeout,
-                pool_size=self.pool_size,
+                pool_size=pool_size,
+                max_overflow=max_overflow,
             )
         from naas_abi_core.services.iam.adapters.secondary.IAMStoreMemory import (
             IAMStoreMemory,

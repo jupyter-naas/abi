@@ -6,6 +6,12 @@ secrets, and now it does neither. Encryption has a key of its own,
 through the engine secret store (``.env`` with the dotenv adapter) so it survives
 restarts. What was encrypted under the old key moves to the new one at start
 (``legacy_secret_keys`` names the keys to try).
+
+Only one process may generate it: the engine process when the API runs apart
+(``ABI_PROCESS_MODE=api``, #1796), else the one process. An API apart, and so
+each of its workers (#1797), only reads it (``read_secrets_key``): two workers
+starting together would otherwise store different keys, and what the loser
+encrypts could no longer be read.
 """
 
 from __future__ import annotations
@@ -48,14 +54,45 @@ def is_insecure_secret_key(key: str | None) -> bool:
     return (key or "").strip() in INSECURE_SECRET_KEYS
 
 
-def resolve_secrets_key(configured: str, store: SecretStore) -> str:
-    """The secrets key: configured, else stored, else generated and persisted."""
+class SecretsKeyMissing(RuntimeError):
+    """No secrets key is configured or stored, and this process may not make one."""
+
+
+def _known_secrets_key(configured: str, store: SecretStore) -> str | None:
     if not is_insecure_secret_key(configured):
         return configured
-
     stored = store.get(SECRETS_KEY_NAME)
     if stored and not is_insecure_secret_key(str(stored)):
         return str(stored)
+    return None
+
+
+def read_secrets_key(configured: str, store: SecretStore) -> str:
+    """The secrets key, configured or stored; never generated.
+
+    For the API apart from the engine (``ABI_PROCESS_MODE=api``), whatever its
+    number of workers: the key must exist before they start.
+    """
+    known = _known_secrets_key(configured, store)
+    if known is not None:
+        return known
+    raise SecretsKeyMissing(
+        f"No {SECRETS_KEY_NAME} is configured or stored, and the API apart from the "
+        "engine (ABI_PROCESS_MODE=api) never makes one: its workers, starting "
+        "together, would each store a different key. Set it before the API starts: "
+        f"{SECRETS_KEY_NAME} in the secret store (.env), or the Nexus "
+        "secrets_encryption_key (SECRETS_ENCRYPTION_KEY), with "
+        '`python -c "import secrets; print(secrets.token_urlsafe(64))"`; or start the '
+        "engine process (python -m naas_abi_core.apps.engine) first: it stores one on "
+        "a first start."
+    )
+
+
+def resolve_secrets_key(configured: str, store: SecretStore) -> str:
+    """The secrets key: configured, else stored, else generated and persisted."""
+    known = _known_secrets_key(configured, store)
+    if known is not None:
+        return known
 
     generated = secrets.token_urlsafe(64)
     store.set(SECRETS_KEY_NAME, generated)

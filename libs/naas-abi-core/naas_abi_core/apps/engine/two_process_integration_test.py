@@ -138,3 +138,77 @@ def test_the_engine_and_the_api_run_as_two_processes(project):
         assert "This engine serves the kernel services" not in log
         engine_log = project / f"naas_abi_core.apps.engine.{engine_port}.log"
         assert "This engine serves the kernel services" in engine_log.read_text()
+
+
+# --- several API workers (#1797) ---------------------------------------------------
+
+
+def test_the_api_serves_two_workers_apart_from_the_engine(project):
+    engine_port, api_port = free_port(), free_port()
+    api_log = project / f"naas_abi_core.apps.api.api.{api_port}.log"
+    with started(project, "naas_abi_core.apps.engine", engine_port) as engine:
+        wait_ready(
+            engine_port,
+            engine,
+            project / f"naas_abi_core.apps.engine.{engine_port}.log",
+        )
+        with started(
+            project,
+            "naas_abi_core.apps.api.api",
+            api_port,
+            ABI_PROCESS_MODE="api",
+            ABI_API_WORKERS="2",
+        ) as api:
+            wait_ready(api_port, api, api_log)
+            # Both workers start (each its own engine of role api) before the
+            # port is theirs; uvicorn hands each connection to either.
+            deadline = time.monotonic() + START_SECONDS
+            while api_log.read_text().count("Application startup complete") < 2:
+                if time.monotonic() > deadline or api.poll() is not None:
+                    pytest.fail(
+                        f"two workers did not start:\n{api_log.read_text()[-4000:]}"
+                    )
+                time.sleep(0.5)
+            for _ in range(20):
+                ready = httpx.get(f"http://127.0.0.1:{api_port}/readyz", timeout=5)
+                assert ready.status_code == 200
+                assert ready.json() == {"status": "ready", "mode": "api"}
+                assert httpx.get(f"http://127.0.0.1:{api_port}/").status_code == 200
+                assert httpx.get(
+                    f"http://127.0.0.1:{api_port}/agents/", timeout=5
+                ).status_code in (401, 403, 404)
+    log = api_log.read_text()
+    assert "api: 2 workers on 127.0.0.1" in log
+    assert log.count("Engine role is api") >= 2
+    assert "This engine serves the kernel services" not in log
+
+
+def test_a_worker_that_cannot_start_stops_the_api(tmp_path, broker):
+    # No engine, and a short wait for it: each worker refuses to start; the API
+    # stops with the reason instead of restarting its workers for ever.
+    work = tmp_path / "alone"
+    work.mkdir()
+    (work / ".env").write_text("")
+    (work / "config.yaml").write_text(
+        "api: {}\n"
+        "global_config: {ai_mode: cloud, skip_ontology_loading: true}\n"
+        "modules: []\n"
+        "services:\n"
+        "  secret: {secret_adapters: [{adapter: dotenv, config: {}}]}\n"
+        f"nats: {{nats_url: '{broker}', engine: {{serving_wait_seconds: 2}}}}\n"
+    )
+    port = free_port()
+    with started(
+        work,
+        "naas_abi_core.apps.api.api",
+        port,
+        ABI_PROCESS_MODE="api",
+        ABI_API_WORKERS="2",
+    ) as api:
+        try:
+            code = api.wait(timeout=START_SECONDS)
+        except subprocess.TimeoutExpired:
+            pytest.fail("the API kept restarting workers that cannot start")
+    log = (work / f"naas_abi_core.apps.api.api.{port}.log").read_text()
+    assert code != 0, log[-4000:]
+    assert "a worker could not start" in log, log[-4000:]

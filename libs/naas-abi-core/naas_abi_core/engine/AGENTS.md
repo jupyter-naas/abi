@@ -34,6 +34,8 @@ side.
 | `nats_test_tokens.py`, `nats_test_server.py` | Engine tokens and a local `nats-server` for tests |
 | `Engine.py`, `EngineProxy.py`, `IEngine.py` | The engine; `service_credentials(name, audience=)` gives a first-party account's token source; `serving` |
 | `process_mode.py` | `ABI_PROCESS_MODE` / `api.process_mode`: `all`, `engine`, `api` (#1796) |
+| `api_workers.py` | `ABI_API_WORKERS` / `api.workers`: the API's worker count, refused above 1 outside mode `api`; per-worker pool defaults (#1797) |
+| `pool_budget.py` | The PostgreSQL connections a deployment can open (pools x processes), logged at start, warned above `ABI_DB_MAX_CONNECTIONS` (#1797) |
 | `serving_engine.py` | Role `api` at start: wait (bounded) for the serving engine; refuse signing keys it cannot read |
 | `engine_configuration/` | Pydantic configuration (`EngineConfiguration*`): the `nats`, `identity` and `services.iam` blocks included |
 | `engine_loaders/` | Service, NATS, module and job loaders (see its guide) |
