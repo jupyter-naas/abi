@@ -3,7 +3,8 @@ import { synchronizePermissionContext, usePermissionCache } from '@/lib/permissi
 
 /** A refusal (401/403/404) is kept briefly: access can be granted soon after. */
 export const RESOURCE_DENIED_TTL_MS = 15_000;
-const MAX_ENTRIES = 64;
+/** Settings answers plus the feature lists of a workspace or two (`lib/feature-list-cache.ts`). */
+export const RESOURCE_MAX_ENTRIES = 128;
 const MAX_ENTRY_BYTES = 1024 * 1024;
 const MAX_TOTAL_BYTES = 4 * 1024 * 1024;
 
@@ -34,6 +35,8 @@ type Entry = {
   bytes: number;
   snapshot?: Snapshot;
   pending?: Promise<Snapshot | Response>;
+  /** While a read replaces a settled answer: that answer, still offered by `peekResource`. */
+  stale?: Snapshot;
 };
 
 export class ResourceSessionChanged extends Error {
@@ -146,7 +149,7 @@ function store(cache: ResourceCache, key: string, entry: Entry) {
   bytes += entry.bytes;
   // Least recently used first; an entry still in flight is never evicted.
   for (const [oldKey, old] of entries) {
-    if (entries.size <= MAX_ENTRIES && bytes <= MAX_TOTAL_BYTES) break;
+    if (entries.size <= RESOURCE_MAX_ENTRIES && bytes <= MAX_TOTAL_BYTES) break;
     if (old.pending || oldKey === key) continue;
     entries.delete(oldKey);
     bytes -= old.bytes;
@@ -202,7 +205,16 @@ export function readResource<P>(
     return Promise.resolve(previous.snapshot).then(deliver);
   }
 
-  const entry: Entry = { resource: policy.name, params, epoch: started.epoch, expiresAt: 0, bytes: 0 };
+  // A settled answer being replaced stays on offer (stale-while-revalidate) until the new one lands.
+  const stale = previous?.snapshot ?? previous?.stale;
+  const entry: Entry = {
+    resource: policy.name,
+    params,
+    epoch: started.epoch,
+    expiresAt: 0,
+    bytes: stale ? previous!.bytes : 0,
+    stale,
+  };
   const pending = load().then(async (response): Promise<Snapshot | Response> => {
     current();
     const contentType = response.headers.get('content-type') ?? '';
@@ -222,7 +234,7 @@ export function readResource<P>(
     }
     const ttl = response.ok ? policy.ttlMs : Math.min(policy.ttlMs, RESOURCE_DENIED_TTL_MS);
     // Settled: no longer joined as a flight, so it expires and can be evicted.
-    store(cache, key, { ...entry, pending: undefined, snapshot, bytes, expiresAt: now() + ttl });
+    store(cache, key, { ...entry, pending: undefined, stale: undefined, snapshot, bytes, expiresAt: now() + ttl });
     return snapshot;
   }).catch((error: unknown) => {
     drop(cache, key, entry);
@@ -242,6 +254,39 @@ export function hasFreshResource<P>(
   if (sessionOf(cache).session === null) return false;
   const entry = cache.getState().entries.get(keyOf(policy as unknown as ResourcePolicy<never>, params));
   return !!entry?.snapshot && entry.snapshot.status < 300 && entry.expiresAt > cache.getState().now();
+}
+
+/**
+ * The successful answer held for these parameters, whatever its age (no request is made):
+ * what a list shows at once while it is read again. `fresh` says whether it is still
+ * within its policy's TTL. Null with no session, after an invalidation or a session
+ * change, and for a refusal or a failure.
+ */
+export function peekResource<P>(
+  policy: ResourcePolicy<P>,
+  params: P,
+  cache: ResourceCache = useResourceCache,
+): { body: string; fresh: boolean } | null {
+  if (sessionOf(cache).session === null) return null;
+  const entry = cache.getState().entries.get(keyOf(policy as unknown as ResourcePolicy<never>, params));
+  const snapshot = entry?.snapshot ?? entry?.stale;
+  if (!entry || !snapshot || snapshot.status >= 300) return null;
+  const fresh = entry.snapshot === snapshot && entry.expiresAt > cache.getState().now();
+  return { body: snapshot.body, fresh };
+}
+
+/**
+ * Called when the session changes from one identity to another or to none (sign-out,
+ * View as, another user): what a store derived from kept answers must go too. Not
+ * called at the first confirmation of a page load's session.
+ */
+export function onResourceSessionChange(
+  listener: () => void,
+  cache: ResourceCache = useResourceCache,
+): () => void {
+  return cache.subscribe((state, previous) => {
+    if (previous.session !== null && state.session !== previous.session) listener();
+  });
 }
 
 /**
