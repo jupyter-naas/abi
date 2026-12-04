@@ -2,16 +2,19 @@
 
 import { createPortal } from 'react-dom';
 import {
-  Search, BrainCircuit, Database, Map, Presentation, Store, Settings, X, Home,
-  GraphStar,
+  Search, BrainCircuit, Database, Map, Presentation, FileText, Table2, SquareKanban, Network, Store,
+  Settings, X, Home, GraphStar,
 } from 'lucide-react';
-import { useRouter } from 'next/navigation';
+import { usePathname, useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
 import { cn } from '@/lib/utils';
 import { useFeature } from '@/hooks/use-feature';
+import { useFeatureEntryPath } from '@/hooks/use-feature-entry-path';
+import { useSettingsHref } from '@/hooks/use-avatar-settings-links';
 import { useWorkspaceStore, type SidebarSection } from '@/stores/workspace';
 import { getWorkspacePath } from '../sidebar/utils';
 import { shellTokens } from '../tokens';
+import { mobileNavTarget } from './mobile-nav-target';
 import { VectorsIcon } from '@/components/vectors/vectors-icon';
 
 type MoreItem = {
@@ -20,7 +23,19 @@ type MoreItem = {
   icon: React.ReactNode;
   href: string;
   section?: SidebarSection | null;
-  feature?: 'maps' | 'search' | 'ontology' | 'graph' | 'datasets' | 'vectors' | 'slides' | 'marketplace';
+  feature?:
+    | 'maps'
+    | 'search'
+    | 'ontology'
+    | 'graph'
+    | 'datasets'
+    | 'vectors'
+    | 'slides'
+    | 'documents'
+    | 'sheets'
+    | 'tasks'
+    | 'orchestrations'
+    | 'marketplace';
 };
 
 const MORE_ITEMS: MoreItem[] = [
@@ -32,8 +47,13 @@ const MORE_ITEMS: MoreItem[] = [
   { id: 'datasets', label: 'Datasets', icon: <Database size={18} />, href: '/datasets', section: 'datasets', feature: 'datasets' },
   { id: 'vectors', label: 'Vectors', icon: <VectorsIcon size={18} />, href: '/vectors', section: 'vectors', feature: 'vectors' },
   { id: 'slides', label: 'Slides', icon: <Presentation size={18} />, href: '/slides', section: 'slides', feature: 'slides' },
+  { id: 'documents', label: 'Documents', icon: <FileText size={18} />, href: '/documents', section: 'documents', feature: 'documents' },
+  { id: 'sheets', label: 'Sheets', icon: <Table2 size={18} />, href: '/sheets', section: 'sheets', feature: 'sheets' },
+  { id: 'tasks', label: 'Tasks', icon: <SquareKanban size={18} />, href: '/tasks', section: 'tasks', feature: 'tasks' },
+  { id: 'orchestrations', label: 'Orchestrations', icon: <Network size={18} />, href: '/orchestrations', section: 'orchestrations', feature: 'orchestrations' },
   { id: 'marketplace', label: 'Marketplace', icon: <Store size={18} />, href: '/marketplace', section: 'marketplace', feature: 'marketplace' },
-  // The list of Settings, every level the caller may open (Account at least): no column.
+  // The last Settings page of this tab (`useSettingsHref`), else the list of Settings, every
+  // level the caller may open (Account at least): no column.
   { id: 'settings', label: 'Settings', icon: <Settings size={18} />, href: '/settings' },
 ];
 
@@ -45,6 +65,7 @@ interface MobileMoreSheetProps {
 export function MobileMoreSheet({ open, onClose }: MobileMoreSheetProps) {
   const [mounted, setMounted] = useState(false);
   const router = useRouter();
+  const pathname = usePathname() ?? '';
   const currentWorkspaceId = useWorkspaceStore((s) => s.currentWorkspaceId);
   const setActivePanelSection = useWorkspaceStore((s) => s.setActivePanelSection);
 
@@ -55,7 +76,13 @@ export function MobileMoreSheet({ open, onClose }: MobileMoreSheetProps) {
   const canDatasets = useFeature('datasets');
   const canVectors = useFeature('vectors');
   const canSlides = useFeature('slides');
+  const canDocuments = useFeature('documents');
+  const canSheets = useFeature('sheets');
+  const canTasks = useFeature('tasks');
+  const canOrchestrations = useFeature('orchestrations');
   const canMarketplace = useFeature('marketplace');
+  const featureEntryPath = useFeatureEntryPath();
+  const settingsHref = useSettingsHref({ mobile: true });
 
   useEffect(() => setMounted(true), []);
 
@@ -79,13 +106,23 @@ export function MobileMoreSheet({ open, onClose }: MobileMoreSheetProps) {
     if (item.feature === 'datasets') return !!canDatasets;
     if (item.feature === 'vectors') return !!canVectors;
     if (item.feature === 'slides') return !!canSlides;
+    if (item.feature === 'documents') return !!canDocuments;
+    if (item.feature === 'sheets') return !!canSheets;
+    if (item.feature === 'tasks') return !!canTasks;
+    if (item.feature === 'orchestrations') return !!canOrchestrations;
     if (item.feature === 'marketplace') return !!canMarketplace;
     return true;
   };
 
   const handleItem = (item: MoreItem) => {
     setActivePanelSection(item.id === 'home' ? null : item.section ?? null);
-    router.push(getWorkspacePath(currentWorkspaceId, item.href));
+    // Settings: its last page, at any level. A feature: its last page in this tab, else its
+    // top; its top when it is already shown.
+    router.push(
+      item.id === 'settings'
+        ? settingsHref
+        : mobileNavTarget(getWorkspacePath(currentWorkspaceId, item.href), pathname, featureEntryPath)
+    );
     onClose();
   };
 

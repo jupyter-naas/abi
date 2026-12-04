@@ -4,9 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams, useRouter, useParams } from 'next/navigation';
 import { Header } from '@/components/shell/header';
 import { PageHeader } from '@/components/ui/page-header';
-import {
-  appsLastOpenKey, appsPath, forgetAppsLastOpen, nextAppsRestoreUrl, shouldSkipAppsRestore,
-} from './lib/apps-route';
+import { appsPath } from './lib/apps-route';
 import {
   AppWindow, ExternalLink, RefreshCw, AlertTriangle, Info,
 } from 'lucide-react';
@@ -14,6 +12,7 @@ import { cn } from '@/lib/utils';
 import { appIframeSandbox, applyDevAppUrl, isBundledAppHtmlUrl, remoteAppGrantUrl, remoteAppParts, resolveAppEmbedUrl, resolveAppExternalUrl, portalSsoTokenRequest, withAppHtmlAccessToken, withPagesSsoToken, withRemoteAppWorkspace, remoteGrantRenewDelayMs } from '@/lib/app-html';
 import { getApiUrl, getDevAppUrlOverrides, getEnvironment } from '@/lib/config';
 import { authFetch } from '@/stores/auth';
+import { useAppsStore } from '@/stores/apps';
 import { useTenant } from '@/contexts/tenant-context';
 import { useWorkspaceStore } from '@/stores/workspace';
 import { usePublishFeatureResource } from '@/stores/feature-pane';
@@ -29,7 +28,7 @@ import { DatabaseBody } from './components/views';
 import { useAppViews } from './components/use-app-views';
 import {
   recordToOpenModule, toRecord, toTenantRecord,
-  type AppRecord, type AppsResponse,
+  type AppInfo, type AppRecord,
 } from './components/types';
 
 // Editing an app (duplicate a module app into an app project, then open the
@@ -452,13 +451,23 @@ export default function AppsPage() {
   const tenant = useTenant();
   const params = useParams();
   const urlWorkspaceId = params.workspaceId as string;
-  const { currentWorkspaceId, setOpenAppModule, setAppDetailOpen } = useWorkspaceStore();
+  const { setOpenAppModule, setAppDetailOpen } = useWorkspaceStore();
   const searchParams = useSearchParams();
   const router = useRouter();
 
-  const [apps, setApps] = useState<AppRecord[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  // The workspace's apps, shared with the panel, Home and quick open: the list held shows at once.
+  const listedFor = useAppsStore((s) => s.workspaceId);
+  const listed = useAppsStore((s) => s.apps);
+  const listLoading = useAppsStore((s) => s.loading);
+  const listError = useAppsStore((s) => s.error);
+  const fetchApps = useAppsStore((s) => s.fetchApps);
+  const current = listedFor === urlWorkspaceId;
+  const apps = useMemo<AppRecord[]>(
+    () => (current ? listed.filter((a) => a.installed && a.url).map((a) => toRecord(a as AppInfo)) : []),
+    [current, listed],
+  );
+  const loading = !current || listLoading;
+  const error = current && apps.length === 0 ? listError : null;
   const [activeApp, setActiveApp] = useState<AppRecord | null>(null);
   const [search, setSearch] = useState('');
   const [projects, setProjects] = useState<AppProject[]>([]);
@@ -522,41 +531,9 @@ export default function AppsPage() {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Restore last opened app when landing on the section without ?open=.
-  // Keyed on the URL workspace, not the store: the store lags a workspace
-  // switch and used to rewrite Valeo back to the previous workspace.
   useEffect(() => {
-    const key = appsLastOpenKey(urlWorkspaceId);
-    if (!urlWorkspaceId || !key) return;
-    try {
-      const saved = sessionStorage.getItem(key);
-      const next = nextAppsRestoreUrl({
-        urlWorkspaceId,
-        storeWorkspaceId: currentWorkspaceId,
-        searchOpen: searchParams?.get('open'),
-        savedOpen: saved,
-        skipRestore: shouldSkipAppsRestore(),
-      });
-      if (next) router.replace(withAppsFacets(next, parseAppsFacets(searchParams)));
-    } catch {
-      // sessionStorage unavailable (e.g. private mode restrictions) — ignore
-    }
-  }, [urlWorkspaceId, currentWorkspaceId, searchParams, router]);
-
-  useEffect(() => {
-    const apiBase = getApiUrl();
-    if (!urlWorkspaceId) return;
-    setLoading(true);
-    authFetch(`${apiBase}/api/apps/?workspace_id=${encodeURIComponent(urlWorkspaceId)}`)
-      .then((r) => (r.ok ? r.json() : Promise.reject(r.statusText)))
-      .then((data: AppsResponse) => {
-        setApps(
-          data.apps.filter((a) => a.installed && a.url).map(toRecord),
-        );
-      })
-      .catch((e) => setError(String(e)))
-      .finally(() => setLoading(false));
-  }, [urlWorkspaceId]);
+    if (urlWorkspaceId) void fetchApps(urlWorkspaceId);
+  }, [urlWorkspaceId, fetchApps]);
 
   // Module apps and tenant-level external apps are one database. "Source" is a
   // property you can filter or group by — not a separate section.
@@ -584,13 +561,10 @@ export default function AppsPage() {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [searchParams, records]);
 
-  const lastOpenKey = appsLastOpenKey(urlWorkspaceId);
-
   const handleClose = () => {
     setActiveApp(null);
     setOpenAppModule(null);
     setAppDetailOpen(false);
-    forgetAppsLastOpen(urlWorkspaceId);
     router.replace(withAppsFacets(appsPath(urlWorkspaceId), facets));
   };
 
@@ -598,7 +572,6 @@ export default function AppsPage() {
   const handleOpen = (record: AppRecord) => {
     setActiveApp(record);
     setOpenAppModule(record.source === 'module' ? recordToOpenModule(record) : null);
-    if (lastOpenKey) sessionStorage.setItem(lastOpenKey, record.id);
     router.replace(withAppsFacets(appsPath(urlWorkspaceId, record.id), facets));
   };
 

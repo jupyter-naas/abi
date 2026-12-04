@@ -2,9 +2,15 @@ import { test } from 'vitest';
 import assert from 'node:assert/strict';
 import {
   browserRoute, dictionaryFilterRoute, lastOntologyRoute, normalizeOntologyRoute,
-  ontologyBrowser, rememberOntologyRoute, termNetworkRoute, termRoute, viewRoute,
+  ontologyBrowser, termNetworkRoute, termRoute, viewRoute,
   dictionaryFilters, dictionaryFiltersRoute, systemRoute,
 } from './ontology-navigation';
+import { rememberFeatureRoute } from './feature-return-path';
+
+/** What the workspace shell writes on an Ontology page. */
+function rememberOntologyRoute(workspaceId: string, query: string): void {
+  rememberFeatureRoute(`/workspace/${workspaceId}/ontology?${query}`);
+}
 
 test('first visit opens the dashboard with the dictionary and no invented file scope', () => {
   assert.equal(ontologyBrowser(''), 'dictionary');

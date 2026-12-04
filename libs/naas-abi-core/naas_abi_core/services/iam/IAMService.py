@@ -2413,6 +2413,97 @@ class IAMService(IIAMService, PolicySource):
         allowed = set(self.filter("iam:GetGroup", names.values()).allowed)
         return [g for g in found if names[g.id] in allowed]
 
+    # -- batch reads (#1789): one store read and one filter per batch -------------
+
+    def _readable(
+        self, action: str, ids: Sequence[str], names: Mapping[str, str]
+    ) -> set[str]:
+        """The ids whose resource (``names``) the caller may ``action``, decided
+        in one filter. One the caller sees but may not read raises
+        ``PermissionDeniedError``, in the order of ``ids``, as ``require`` does;
+        one hidden from them is left out, as not found."""
+        allowed = set(self.filter(action, names.values()).allowed)
+        readable = set()
+        for one in ids:
+            if names[one] in allowed:
+                readable.add(one)
+            elif self.authorize(action, names[one]).visible:
+                raise PermissionDeniedError(action, names[one])
+        return readable
+
+    def get_groups(self, group_ids: Sequence[str]) -> dict[str, PrincipalRecord]:
+        ids = list(dict.fromkeys(group_ids))
+        if not ids:
+            return {}
+        groups = {
+            r.id: r
+            for r in self.store.get_principals(ids).values()
+            if r.kind == "group"
+        }
+        names = {
+            one: group_resource(
+                one, groups[one].owner_scope if one in groups else PLATFORM_SCOPE
+            )
+            for one in ids
+        }
+        readable = self._readable("iam:GetGroup", ids, names)
+        return {one: groups[one] for one in ids if one in readable and one in groups}
+
+    def get_principals(
+        self, principal_ids: Sequence[str]
+    ) -> dict[str, PrincipalRecord]:
+        ids = list(dict.fromkeys(principal_ids))
+        if not ids:
+            return {}
+        readable = self._readable(
+            "iam:GetPrincipal", ids, {one: principal_resource(one) for one in ids}
+        )
+        found = self.store.get_principals([one for one in ids if one in readable])
+        return {one: found[one] for one in ids if one in found}
+
+    def list_groups_member_dates(
+        self, group_ids: Sequence[str]
+    ) -> dict[str, dict[str, datetime | None]]:
+        groups = self.get_groups(group_ids)
+        dates = self.store.group_member_dates_of(list(groups))
+        return {one: dates.get(one, {}) for one in groups}
+
+    def list_memberships_of(
+        self, principal_ids: Sequence[str]
+    ) -> dict[str, list[Membership]]:
+        ids = list(dict.fromkeys(principal_ids))
+        if not ids:
+            return {}
+        groups_of = self.store.groups_of_members(ids)
+        records = self.store.get_principals(
+            list(dict.fromkeys(g for one in ids for g in groups_of.get(one, [])))
+        )
+        # Each principal's membership groups, not deleted (``list_memberships``).
+        held: dict[str, list[Membership]] = {}
+        names: dict[str, str] = {}
+        for one in ids:
+            for group_id in groups_of.get(one, []):
+                group = records.get(group_id)
+                if (
+                    group is None
+                    or group.kind != "group"
+                    or not group.membership_of
+                    or group.status == "deleted"
+                ):
+                    continue
+                held.setdefault(one, []).append(
+                    Membership(group.id, group.membership_of)
+                )
+                names[group.id] = group_resource(group.id, group.owner_scope)
+        allowed = set(self.filter("iam:GetGroup", names.values()).allowed)
+        return {
+            one: sorted(
+                (m for m in held.get(one, []) if names[m.group_id] in allowed),
+                key=lambda m: m.group_id,
+            )
+            for one in ids
+        }
+
     def map_idp_group(
         self, provider: str, claim_value: str, group_id: str
     ) -> GroupMapping:

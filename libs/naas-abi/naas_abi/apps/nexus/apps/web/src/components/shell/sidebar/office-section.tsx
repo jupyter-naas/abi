@@ -1,10 +1,11 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useParams, usePathname, useRouter } from 'next/navigation';
 import { ChevronRight, FolderTree, Search } from 'lucide-react';
 import type { OfficeKind } from '@/components/office/office-kinds';
 import { withOfficeListRetry } from '@/lib/office-list-retry';
+import { peekOfficeProjects, readOfficeProjects } from '@/lib/office-lists';
 import { authFetch } from '@/stores/auth';
 import '@/app/workspace/[workspaceId]/chat/components/chat-components.css';
 import { CollapsibleSection } from './collapsible-section';
@@ -65,10 +66,10 @@ function toggle(list: string[], value: string): string[] {
   return list.includes(value) ? list.filter((v) => v !== value) : [...list, value];
 }
 
-/** Fetch JSON for a sidebar list; with recovery, 5xx/429 throw so the retry runs. */
-async function fetchList<T>(url: string, recover: boolean): Promise<T | null> {
+/** Read JSON for a sidebar list; with recovery, 5xx/429 throw so the retry runs. */
+async function fetchList<T>(read: () => Promise<Response>, recover: boolean): Promise<T | null> {
   const run = async () => {
-    const res = await authFetch(url);
+    const res = await read();
     if (!res.ok) {
       if (recover && (res.status >= 500 || res.status === 429)) throw new Error(`Failed (${res.status})`);
       return null;
@@ -105,7 +106,10 @@ export function OfficeSection<V extends string>({
   const workspaceId = typeof params?.workspaceId === 'string' ? params.workspaceId : '';
   const routeSlug = typeof params?.slug === 'string' ? params.slug : '';
   const base = getWorkspacePath(workspaceId, `/${kind.id}`);
-  const [projects, setProjects] = useState<Project[]>([]);
+  // The items held for the workspace show at once; `fetchProjects` refreshes them when old.
+  const [projects, setProjects] = useState<Project[]>(() => peekOfficeProjects<Project>(kind.id, workspaceId)?.data ?? []);
+  /** The workspace the items shown belong to. */
+  const listedFor = useRef(workspaceId);
   const [trees, setTrees] = useState<Record<string, OfficeProjectTree>>({});
   const [rootExpanded, setRootExpanded] = useState(true);
   const [expandedItems, setExpandedItems] = useState<string[]>([]);
@@ -125,13 +129,25 @@ export function OfficeSection<V extends string>({
 
   const fetchProjects = useCallback(async () => {
     if (!workspaceId) return;
+    const held = peekOfficeProjects<Project>(kind.id, workspaceId);
+    if (held) {
+      setProjects(held.data);
+      listedFor.current = workspaceId;
+      if (held.fresh) return;
+    } else if (listedFor.current !== workspaceId) {
+      // Another workspace's items are never shown while this one's are read.
+      setProjects([]);
+    }
     try {
-      const rows = await fetchList<Project[]>(`/api/${kind.id}/projects?${query}`, recoverList);
-      if (rows) setProjects(rows);
+      const rows = await fetchList<Project[]>(() => readOfficeProjects(kind.id, workspaceId), recoverList);
+      if (rows) {
+        setProjects(rows);
+        listedFor.current = workspaceId;
+      }
     } catch {
       // Recovery retries on focus / online / next navigation.
     }
-  }, [workspaceId, kind.id, query, recoverList]);
+  }, [workspaceId, kind.id, recoverList]);
 
   /** An item's own files, fetched when its folder opens. */
   const fetchTree = useCallback(
@@ -150,9 +166,11 @@ export function OfficeSection<V extends string>({
   );
 
   useEffect(() => {
-    if (recoverList) setProjects([]);
+    // A navigation reads the items through the cache (from memory while fresh). With
+    // recovery, a list that is no longer held (a failure, a change) is not left shown.
+    if (recoverList && !peekOfficeProjects(kind.id, workspaceId)) setProjects([]);
     void fetchProjects();
-  }, [fetchProjects, pathname, recoverList]);
+  }, [fetchProjects, pathname, recoverList, kind.id, workspaceId]);
 
   useEffect(() => {
     if (!recoverList) return;

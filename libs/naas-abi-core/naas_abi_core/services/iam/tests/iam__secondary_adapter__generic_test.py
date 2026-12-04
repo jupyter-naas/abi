@@ -244,6 +244,66 @@ class IAMStoreContract(ABC):
         store.remove_group_member(sales.id, bob.id)
         assert set(store.group_member_dates(sales.id)) == {carol.id}
 
+    def test_principals_are_read_together(self, store: IAMStore):
+        """``get_principals``: the ones that exist, by id, in one read (#1789);
+        each as ``get_principal`` answers it."""
+        bob = store.create_principal(user("bob"))
+        sales = store.create_principal(
+            replace(group("sales"), owner_scope=WS, membership_of=WS)
+        )
+        account = store.create_principal(service_account())
+        missing = new_id("usr")
+        found = store.get_principals([bob.id, sales.id, missing, account.id, bob.id])
+        assert found == {
+            bob.id: store.get_principal(bob.id),
+            sales.id: store.get_principal(sales.id),
+            account.id: store.get_principal(account.id),
+        }
+        assert store.get_principals([]) == {}
+        assert store.get_principals([missing]) == {}
+
+    def test_members_of_groups_are_read_together(self, store: IAMStore):
+        """``group_member_dates_of``: each group's members with the date they
+        joined, as ``group_member_dates``; a group with none (or unknown) is
+        there, empty."""
+        sales = store.create_principal(group("sales"))
+        ops = store.create_principal(group("ops"))
+        empty = store.create_principal(group("empty"))
+        bob = store.create_principal(user("bob"))
+        carol = store.create_principal(user("carol"))
+        store.add_group_member(sales.id, bob.id)
+        store.add_group_member(sales.id, carol.id)
+        store.add_group_member(ops.id, carol.id)
+        unknown = new_id("grp")
+        found = store.group_member_dates_of([sales.id, ops.id, empty.id, unknown])
+        assert found == {
+            sales.id: store.group_member_dates(sales.id),
+            ops.id: store.group_member_dates(ops.id),
+            empty.id: {},
+            unknown: {},
+        }
+        assert set(found[sales.id]) == {bob.id, carol.id}
+        assert store.group_member_dates_of([]) == {}
+
+    def test_groups_of_members_are_read_together(self, store: IAMStore):
+        """``groups_of_members``: each member's groups, as ``groups_of``."""
+        sales = store.create_principal(group("sales"))
+        ops = store.create_principal(group("ops"))
+        bob = store.create_principal(user("bob"))
+        carol = store.create_principal(user("carol"))
+        dave = store.create_principal(user("dave"))
+        store.add_group_member(ops.id, bob.id)
+        store.add_group_member(sales.id, bob.id)
+        store.add_group_member(sales.id, carol.id)
+        found = store.groups_of_members([bob.id, carol.id, dave.id])
+        assert found == {
+            bob.id: store.groups_of(bob.id),
+            carol.id: [sales.id],
+            dave.id: [],
+        }
+        assert found[bob.id] == sorted([sales.id, ops.id])
+        assert store.groups_of_members([]) == {}
+
     def test_group_markers_round_trip(self, store: IAMStore):
         made = store.create_principal(
             replace(group("ws-1 workspace"), owner_scope=WS, membership_of=WS)
