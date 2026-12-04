@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from typing import Any
 
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
@@ -112,6 +113,25 @@ EXCEPTION_TO_HTTP: dict[type[Exception], tuple[int, DetailResolver]] = {
 }
 
 
+def _archive_too_large(exc: Exception) -> dict[str, Any]:
+    assert isinstance(exc, ArchiveTooLargeError)
+    return {
+        "code": exc.code,
+        "file_count": exc.file_count,
+        "total_bytes": exc.total_bytes,
+        "max_files": exc.max_files,
+        "max_bytes": exc.max_bytes,
+        "truncated": exc.truncated,
+    }
+
+
+# What a client reads beyond ``detail``: a stable ``code`` and the numbers the
+# message is made of, for the errors whose answer it words itself.
+EXCEPTION_BODY: dict[type[Exception], Callable[[Exception], dict[str, Any]]] = {
+    ArchiveTooLargeError: _archive_too_large,
+}
+
+
 def _resolve_exception_mapping(exc: Exception) -> tuple[int, str] | None:
     for exception_type, (status_code, detail_resolver) in EXCEPTION_TO_HTTP.items():
         if isinstance(exc, exception_type):
@@ -124,7 +144,12 @@ async def service_exception_handler(_: Request, exc: Exception) -> JSONResponse:
     if mapping is None:
         raise exc
     status_code, detail = mapping
-    return JSONResponse(status_code=status_code, content={"detail": detail})
+    content: dict[str, Any] = {"detail": detail}
+    for exception_type, body in EXCEPTION_BODY.items():
+        if isinstance(exc, exception_type):
+            content.update(body(exc))
+            break
+    return JSONResponse(status_code=status_code, content=content)
 
 
 def register_service_exception_handlers(app: FastAPI) -> None:
