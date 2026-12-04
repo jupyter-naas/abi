@@ -48,6 +48,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict, dataclass, field, replace
 from typing import Any, Protocol
 
+from naas_abi.apps.nexus.apps.api.app.services.coordination.runtime import INVALIDATION
 from naas_abi.apps.nexus.apps.api.app.services.iam import runtime
 from naas_abi.apps.nexus.apps.api.app.services.iam.levels import LEVELS, Levels
 from naas_abi.apps.nexus.apps.api.app.services.iam.names import (
@@ -849,8 +850,10 @@ def sync(iam: Any, record: DefaultsRecord, holders: Holders) -> tuple[int, int]:
 # -- the service ----------------------------------------------------------------------
 
 # How long a container with no record is taken to have none before the database is
-# read again (one made in another process since is followed after that).
+# read again. One made in another API process is read at once when its message is
+# heard (``CHANNEL``); this is the bound when it is lost.
 MISS_SECONDS = 60.0
+CHANNEL = "iam.container_defaults"
 
 
 @dataclass
@@ -880,6 +883,8 @@ class ContainerDefaults:
             await run_in_threadpool(lambda: _as_api(lambda iam: forget_made(iam, record)))
             raise
         self.remember(record)
+        # Another API process that missed it in the last ``MISS_SECONDS`` reads it now.
+        INVALIDATION.tell_others(CHANNEL, record.container)
         await self.sync_scope(record.container)
         return record
 
@@ -938,9 +943,8 @@ class ContainerDefaults:
         record = self._known.get(container)
         if record is None and store is not None:
             record = await store.get(container)
-        for known in [c for c in self._known if c == container or c.startswith(container + "/")]:
-            del self._known[known]
-            self._grouped.pop(known, None)
+        self._drop(container)
+        INVALIDATION.tell_others(CHANNEL, container)
         if store is not None:
             await store.delete_within(container)
         if record is None or not record.access_policy_id or not is_org_container(container):
@@ -1003,11 +1007,30 @@ class ContainerDefaults:
         return record
 
     def forget_grouped(self, container: str | None = None) -> None:
-        """Read the kind of ``container``'s groups (every one's) again."""
+        """Read the kind of ``container``'s groups (every one's) again, in every API
+        process."""
         if container is None:
             self._grouped.clear()
         else:
             self._grouped.pop(container, None)
+        INVALIDATION.tell_others(CHANNEL, container)
+
+    def _drop(self, container: str | None) -> None:
+        """What another API process changed (``CHANNEL``): ``container``'s record, its
+        kind of groups and its miss, and those below it; with None, every kind and
+        miss (the records stay: a record is never rewritten, only dropped with its
+        container)."""
+        if container is None:
+            self._grouped.clear()
+            self._missing.clear()
+            return
+        # The keys are copied at once (``list``): another thread may add to the dicts.
+        below = container + "/"
+        for known in [c for c in list(self._known) if c == container or c.startswith(below)]:
+            self._known.pop(known, None)
+        for grouped in [c for c in list(self._grouped) if c == container or c.startswith(below)]:
+            self._grouped.pop(grouped, None)
+        self._missing.pop(container, None)
 
     async def record_of(self, container: str) -> DefaultsRecord | None:
         found = self._known.get(container)
@@ -1047,6 +1070,8 @@ class ContainerDefaults:
 
 
 CONTAINER_DEFAULTS = ContainerDefaults()
+# What another API process made, dropped or regrouped (#1795).
+INVALIDATION.on(CHANNEL, CONTAINER_DEFAULTS._drop)
 
 
 # -- the upgrade ----------------------------------------------------------------------
