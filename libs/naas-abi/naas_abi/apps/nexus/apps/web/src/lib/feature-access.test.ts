@@ -21,6 +21,9 @@ describe('mergeFeatureFlags', () => {
     expect(flags.chat).toBe(true);
     expect(flags.files).toBe(true);
     expect(flags.datasets).toBe(true);
+    expect(flags.vectors).toBe(true);
+    expect(mergeFeatureFlags('viewer').vectors).toBe(true);
+    expect(mergeFeatureFlags('member', { vectors: false }).vectors).toBe(false);
     expect(flags.slides).toBe(true);
     expect(flags.documents).toBe(true);
     expect(flags.agents).toBe(false);
@@ -61,6 +64,8 @@ describe('getFeatureForWorkspacePath', () => {
     expect(getFeatureForWorkspacePath('/workspace/ws1/datasets/clockify/hours')).toBe(
       'datasets',
     );
+    expect(getFeatureForWorkspacePath('/workspace/ws1/vectors')).toBe('vectors');
+    expect(getFeatureForWorkspacePath('/workspace/ws1/vectors/notes?tab=search')).toBe('vectors');
     expect(getFeatureForWorkspacePath('/workspace/ws1/settings/agents')).toBe('agents');
     expect(getFeatureForWorkspacePath('/workspace/ws1/settings/general')).toBe('settings.workspace');
     expect(getFeatureForWorkspacePath('/workspace/ws1/organization')).toBe('settings.organization');

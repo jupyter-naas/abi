@@ -38,10 +38,12 @@ from naas_abi_core.services.source_control.SourceControlPorts import (
     MergeConflictError,
     MergeResult,
     Proposal,
+    ProposalHeadChangedError,
     ProposalNotFoundError,
     Repo,
     RepoExistsError,
     RepoNotFoundError,
+    RepoToken,
     Review,
     ValidationError,
     WorkflowRun,
@@ -130,6 +132,7 @@ class _StubAdapter(ISourceControlAdapter):
             mergeable=record["state"] == PROPOSAL_OPEN,
             approvals=approvals,
             html_url=f"https://forge.test/pr/{record['number']}",
+            head_sha=record.get("head_sha"),
         )
 
     def ensure_user(
@@ -309,6 +312,7 @@ class _StubAdapter(ISourceControlAdapter):
             "source_branch": source_branch,
             "target_branch": target_branch,
             "author": "stub",
+            "head_sha": "c" * 40,
             "comments": [],
             "reviews": [],
         }
@@ -385,9 +389,18 @@ class _StubAdapter(ISourceControlAdapter):
             "required_checks": list(required_checks),
         }
 
-    def merge(self, *, repo_id: str, number: int, method: str = "merge") -> MergeResult:
+    def merge(
+        self,
+        *,
+        repo_id: str,
+        number: int,
+        method: str = "merge",
+        head_sha: str | None = None,
+    ) -> MergeResult:
         repo = self._repo(repo_id)
         record = self._proposal(repo_id, number)
+        if head_sha is not None and head_sha != record.get("head_sha"):
+            raise ProposalHeadChangedError(f"{repo_id}#{number} moved", status=409)
         protection = repo["protection"].get(record["target_branch"])
         if protection is not None:
             approvals = sum(1 for r in record["reviews"] if r.state == REVIEW_APPROVED)
@@ -428,6 +441,22 @@ class _StubAdapter(ISourceControlAdapter):
         self, *, user_id: str, name: str, external_id: str | None = None
     ) -> None:
         self.revoked.append(name)
+
+    def mint_repo_token(
+        self, *, repo_id: str, permission: str = "write", ttl_seconds: int = 3600
+    ) -> RepoToken:
+        self._repo(repo_id)
+        self.minted = (repo_id, permission, ttl_seconds)
+        return RepoToken(
+            token=self._next("fake-repo-token"),
+            username="x-access-token",
+            expires_at="2026-12-01T13:00:00Z",
+            permission=permission,
+        )
+
+    def revoke_repo_token(self, *, repo_id: str, token: str) -> None:
+        self._repo(repo_id)
+        self.repo_token_revoked = (repo_id, token)
 
 
 def _valid_token() -> str:
@@ -1016,7 +1045,12 @@ def test_branch_name_conflict_maps_to_call_error_with_status():
 def test_merge_conflict_maps_to_call_error_with_status():
     class _Adapter(_StubAdapter):
         def merge(
-            self, *, repo_id: str, number: int, method: str = "merge"
+            self,
+            *,
+            repo_id: str,
+            number: int,
+            method: str = "merge",
+            head_sha: str | None = None,
         ) -> MergeResult:
             raise MergeConflictError("conflicting changes", status=409)
 
@@ -1032,10 +1066,165 @@ def test_merge_conflict_maps_to_call_error_with_status():
     assert response.error.status == 409
 
 
+def test_proposal_head_changed_maps_to_call_error_with_status():
+    stub = _StubAdapter()
+    stub.ensure_repo(owner="alice", name="proj")
+    stub.create_proposal(
+        repo_id="alice/proj",
+        title="t",
+        body="b",
+        source_branch="feature",
+        target_branch="main",
+    )
+    adapter = SourceControlPrimaryAdapterNATS(stub, SECRET)
+    response = _call(
+        adapter,
+        "merge",
+        source_control_pb2.MergeRequest(
+            repo_id="alice/proj", number=1, method="merge", head_sha="a" * 40
+        ),
+        source_control_pb2.MergeResponse,
+    )
+    assert response.error.code == "PROPOSAL_HEAD_CHANGED"
+    assert response.error.retryable is False
+    assert response.error.status == 409
+
+
+def test_get_proposal_carries_head_sha():
+    stub = _StubAdapter()
+    stub.ensure_repo(owner="alice", name="proj")
+    stub.create_proposal(
+        repo_id="alice/proj",
+        title="t",
+        body="b",
+        source_branch="feature",
+        target_branch="main",
+    )
+    adapter = SourceControlPrimaryAdapterNATS(stub, SECRET)
+    response = _call(
+        adapter,
+        "get_proposal",
+        source_control_pb2.GetProposalRequest(repo_id="alice/proj", number=1),
+        source_control_pb2.GetProposalResponse,
+    )
+    assert response.proposal.HasField("head_sha")
+    assert response.proposal.head_sha == "c" * 40
+
+
+def test_merge_without_head_sha_passes_none():
+    seen: list[str | None] = []
+
+    class _Adapter(_StubAdapter):
+        def merge(
+            self,
+            *,
+            repo_id: str,
+            number: int,
+            method: str = "merge",
+            head_sha: str | None = None,
+        ) -> MergeResult:
+            seen.append(head_sha)
+            return MergeResult(merged=True)
+
+    adapter = SourceControlPrimaryAdapterNATS(_Adapter(), SECRET)
+    for request in (
+        source_control_pb2.MergeRequest(repo_id="alice/proj", number=1),
+        source_control_pb2.MergeRequest(repo_id="alice/proj", number=1, head_sha="b" * 40),
+    ):
+        response = _call(adapter, "merge", request, source_control_pb2.MergeResponse)
+        assert response.merge_result.merged is True
+    assert seen == [None, "b" * 40]
+
+
+def test_mint_repo_token_round_trips_and_defaults():
+    stub = _StubAdapter()
+    stub.ensure_repo(owner="alice", name="proj")
+    adapter = SourceControlPrimaryAdapterNATS(stub, SECRET)
+    response = _call(
+        adapter,
+        "mint_repo_token",
+        source_control_pb2.MintRepoTokenRequest(repo_id="alice/proj"),
+        source_control_pb2.MintRepoTokenResponse,
+    )
+    assert not response.HasField("error")
+    assert stub.minted == ("alice/proj", "write", 3600)
+    token = response.repo_token
+    assert token.token.startswith("fake-repo-token-")
+    assert (token.username, token.permission) == ("x-access-token", "write")
+    assert token.expires_at == "2026-12-01T13:00:00Z"
+
+    response = _call(
+        adapter,
+        "mint_repo_token",
+        source_control_pb2.MintRepoTokenRequest(
+            repo_id="alice/proj", permission="read", ttl_seconds=600
+        ),
+        source_control_pb2.MintRepoTokenResponse,
+    )
+    assert stub.minted == ("alice/proj", "read", 600)
+
+
+def test_revoke_repo_token_round_trips():
+    stub = _StubAdapter()
+    stub.ensure_repo(owner="alice", name="proj")
+    adapter = SourceControlPrimaryAdapterNATS(stub, SECRET)
+    response = _call(
+        adapter,
+        "revoke_repo_token",
+        source_control_pb2.RevokeRepoTokenRequest(
+            repo_id="alice/proj", token="fake-token-value"
+        ),
+        source_control_pb2.RevokeRepoTokenResponse,
+    )
+    assert not response.HasField("error")
+    assert stub.repo_token_revoked == ("alice/proj", "fake-token-value")
+
+
+def test_a_failing_repo_token_call_logs_no_token(monkeypatch):
+    """The engine's log sink (``utils.Logger.reconfigure``: no ``diagnose``,
+    so no variable values) records the failure, never the token."""
+    import io
+    import os
+    import sys
+
+    from naas_abi_core.utils import Logger
+
+    class _Adapter(_StubAdapter):
+        def revoke_repo_token(self, *, repo_id: str, token: str) -> None:
+            raise RuntimeError("the forge failed")
+
+    stderr = io.StringIO()
+    monkeypatch.setattr(sys, "stderr", stderr)
+    Logger.reconfigure("DEBUG")
+    try:
+        adapter = SourceControlPrimaryAdapterNATS(_Adapter(), SECRET)
+        response = _call(
+            adapter,
+            "revoke_repo_token",
+            source_control_pb2.RevokeRepoTokenRequest(
+                repo_id="alice/proj", token="fake-secret-token-value"
+            ),
+            source_control_pb2.RevokeRepoTokenResponse,
+        )
+    finally:
+        monkeypatch.undo()
+        Logger.reconfigure(os.environ.get("LOG_LEVEL", "WARNING"))
+    assert response.error.code == "INTERNAL"
+    assert "fake-secret-token-value" not in response.error.message
+    logged = stderr.getvalue()
+    assert "revoke_repo_token" in logged  # the failure is logged
+    assert "fake-secret-token-value" not in logged
+
+
 def test_merge_blocked_maps_to_call_error_with_status():
     class _Adapter(_StubAdapter):
         def merge(
-            self, *, repo_id: str, number: int, method: str = "merge"
+            self,
+            *,
+            repo_id: str,
+            number: int,
+            method: str = "merge",
+            head_sha: str | None = None,
         ) -> MergeResult:
             raise MergeBlockedError("not enough approvals", status=423)
 

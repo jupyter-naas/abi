@@ -14,7 +14,7 @@ that's a neutral module neither adapter owns, so this file and the client's
 don't depend on each other; see that module's docstring for why).
 
 This v1 contract has no streaming/callback members at all -- every
-``ISourceControlAdapter`` method is plain request/response, so all 27 get an
+``ISourceControlAdapter`` method is plain request/response, so each one gets an
 endpoint here.
 """
 
@@ -68,10 +68,12 @@ from naas_abi_core.services.source_control.SourceControlPorts import (
     MergeConflictError,
     MergeResult,
     Proposal,
+    ProposalHeadChangedError,
     ProposalNotFoundError,
     Repo,
     RepoExistsError,
     RepoNotFoundError,
+    RepoToken,
     Review,
     ValidationError,
     WorkflowRun,
@@ -210,7 +212,7 @@ def _check_to_pb(check: Check) -> source_control_pb2.Check:
 
 
 def _proposal_to_pb(proposal: Proposal) -> source_control_pb2.Proposal:
-    return source_control_pb2.Proposal(
+    pb = source_control_pb2.Proposal(
         id=proposal.id,
         number=proposal.number,
         title=proposal.title,
@@ -223,6 +225,9 @@ def _proposal_to_pb(proposal: Proposal) -> source_control_pb2.Proposal:
         approvals=proposal.approvals,
         html_url=proposal.html_url,
     )
+    if proposal.head_sha is not None:
+        pb.head_sha = proposal.head_sha
+    return pb
 
 
 def _workflow_run_to_pb(run: WorkflowRun) -> source_control_pb2.WorkflowRun:
@@ -256,11 +261,21 @@ def _merge_result_to_pb(result: MergeResult) -> source_control_pb2.MergeResult:
     return pb
 
 
+def _repo_token_to_pb(token: RepoToken) -> source_control_pb2.RepoToken:
+    # The token goes only in the reply to its caller: never log it.
+    pb = source_control_pb2.RepoToken(
+        token=token.token, username=token.username, permission=token.permission
+    )
+    if token.expires_at is not None:
+        pb.expires_at = token.expires_at
+    return pb
+
+
 class SourceControlPrimaryAdapterNATS(ServicePrimary):
     """Serves source_control over NATS RPC (request/reply).
 
     Wraps a real adapter *or* the domain service and registers one NATS
-    micro-service endpoint per method (all 27 -- this port has no
+    micro-service endpoint per method (every one -- this port has no
     streaming/callback members). Each endpoint authenticates the caller via
     ``Nats-Auth-Token`` before doing anything else, then decodes the
     Protobuf request, calls straight through to the wrapped object, and
@@ -461,6 +476,16 @@ class SourceControlPrimaryAdapterNATS(ServicePrimary):
             subject=f"{SUBJECT_PREFIX}.revoke_git_token",
             handler=self._handle_revoke_git_token,
         )
+        await service.add_endpoint(
+            name="mint_repo_token",
+            subject=f"{SUBJECT_PREFIX}.mint_repo_token",
+            handler=self._handle_mint_repo_token,
+        )
+        await service.add_endpoint(
+            name="revoke_repo_token",
+            subject=f"{SUBJECT_PREFIX}.revoke_repo_token",
+            handler=self._handle_revoke_repo_token,
+        )
         self._service = service
 
     async def stop(self) -> None:
@@ -577,6 +602,16 @@ class SourceControlPrimaryAdapterNATS(ServicePrimary):
                 request,
                 response_cls,
                 "MERGE_CONFLICT",
+                str(exc),
+                retryable=False,
+                status=exc.status,
+            )
+            return
+        except ProposalHeadChangedError as exc:
+            await self._respond_error(
+                request,
+                response_cls,
+                "PROPOSAL_HEAD_CHANGED",
                 str(exc),
                 retryable=False,
                 status=exc.status,
@@ -1129,7 +1164,10 @@ class SourceControlPrimaryAdapterNATS(ServicePrimary):
         self, req: source_control_pb2.MergeRequest
     ) -> source_control_pb2.MergeResponse:
         result = self._adapter.merge(
-            repo_id=req.repo_id, number=req.number, method=req.method
+            repo_id=req.repo_id,
+            number=req.number,
+            method=req.method,
+            head_sha=req.head_sha if req.HasField("head_sha") else None,
         )
         return source_control_pb2.MergeResponse(
             merge_result=_merge_result_to_pb(result)
@@ -1197,3 +1235,37 @@ class SourceControlPrimaryAdapterNATS(ServicePrimary):
     ) -> source_control_pb2.RevokeGitTokenResponse:
         self._adapter.revoke_git_token(user_id="", name=req.name)
         return source_control_pb2.RevokeGitTokenResponse()
+
+    async def _handle_mint_repo_token(self, request: Request) -> None:
+        await self._handle(
+            request,
+            source_control_pb2.MintRepoTokenRequest,
+            source_control_pb2.MintRepoTokenResponse,
+            self._call_mint_repo_token,
+        )
+
+    def _call_mint_repo_token(
+        self, req: source_control_pb2.MintRepoTokenRequest
+    ) -> source_control_pb2.MintRepoTokenResponse:
+        token = self._adapter.mint_repo_token(
+            repo_id=req.repo_id,
+            permission=req.permission if req.HasField("permission") else "write",
+            ttl_seconds=req.ttl_seconds if req.HasField("ttl_seconds") else 3600,
+        )
+        return source_control_pb2.MintRepoTokenResponse(
+            repo_token=_repo_token_to_pb(token)
+        )
+
+    async def _handle_revoke_repo_token(self, request: Request) -> None:
+        await self._handle(
+            request,
+            source_control_pb2.RevokeRepoTokenRequest,
+            source_control_pb2.RevokeRepoTokenResponse,
+            self._call_revoke_repo_token,
+        )
+
+    def _call_revoke_repo_token(
+        self, req: source_control_pb2.RevokeRepoTokenRequest
+    ) -> source_control_pb2.RevokeRepoTokenResponse:
+        self._adapter.revoke_repo_token(repo_id=req.repo_id, token=req.token)
+        return source_control_pb2.RevokeRepoTokenResponse()

@@ -39,10 +39,12 @@ from naas_abi_core.services.source_control.SourceControlPorts import (
     MergeConflictError,
     MergeResult,
     Proposal,
+    ProposalHeadChangedError,
     ProposalNotFoundError,
     Repo,
     RepoExistsError,
     RepoNotFoundError,
+    RepoToken,
     Review,
     SourceControlError,
     ValidationError,
@@ -215,9 +217,15 @@ class ForgejoAdapter(ISourceControlAdapter):
             # merge (insufficient approvals / failing required checks / not ready).
             raise MergeBlockedError(detail or "merge blocked", status=status)
         if status == 409:
-            # On the merge endpoint a 409 is a merge conflict; elsewhere (branch
-            # creation) it is a branch-name conflict.
+            # On the merge endpoint a 409 is a merge conflict, or a head that
+            # is not the pinned commit (``head_commit_id``: Forgejo answers
+            # "head out of date"); elsewhere (branch creation) it is a
+            # branch-name conflict.
             if path.endswith("/merge"):
+                if "head out of date" in detail.lower():
+                    raise ProposalHeadChangedError(
+                        detail or "head out of date", status=status
+                    )
                 raise MergeConflictError(detail or "merge conflict", status=status)
             raise BranchNameConflictError(detail or "name conflict", status=status)
         if status == 422:
@@ -729,9 +737,17 @@ class ForgejoAdapter(ISourceControlAdapter):
         self._request("DELETE", self._repo(repo_id, f"/branches/{_segs(name)}"))
 
     def get_diff(self, *, repo_id: str, base: str, head: str) -> Diff:
-        compare = self._request(
-            "GET", self._repo(repo_id, f"/compare/{_segs(base)}...{_segs(head)}")
-        )
+        try:
+            compare = self._request(
+                "GET", self._repo(repo_id, f"/compare/{_segs(base)}...{_segs(head)}")
+            )
+        except RepoNotFoundError:
+            # Forgejo answers 404 for a missing repository and for a commit
+            # it does not have: the repository says which one it is.
+            self._request("GET", self._repo(repo_id))
+            raise ValidationError(
+                f"Unknown commit in {repo_id}: {base}...{head}", status=404
+            ) from None
         files = compare.get("files", []) if isinstance(compare, dict) else []
         return Diff(files=tuple(self._to_diff_file(f) for f in files))
 
@@ -892,11 +908,23 @@ class ForgejoAdapter(ISourceControlAdapter):
             },
         )
 
-    def merge(self, *, repo_id: str, number: int, method: str = "merge") -> MergeResult:
+    def merge(
+        self,
+        *,
+        repo_id: str,
+        number: int,
+        method: str = "merge",
+        head_sha: str | None = None,
+    ) -> MergeResult:
+        payload: dict[str, Any] = {"Do": method}
+        if head_sha is not None:
+            # MergePullRequestOption.head_commit_id: Forgejo merges only while
+            # the pull request's head is that commit (else 409).
+            payload["head_commit_id"] = head_sha
         result = self._request(
             "POST",
             self._repo(repo_id, f"/pulls/{int(number)}/merge"),
-            json={"Do": method},
+            json=payload,
         )
         if isinstance(result, dict) and result.get("sha"):
             return MergeResult(
@@ -958,6 +986,23 @@ class ForgejoAdapter(ISourceControlAdapter):
         )
         return password
 
+    def mint_repo_token(
+        self, *, repo_id: str, permission: str = "write", ttl_seconds: int = 3600
+    ) -> RepoToken:
+        del repo_id, permission, ttl_seconds
+        raise NotImplementedError(
+            "mint_repo_token is not supported by the Forgejo adapter: Forgejo has "
+            "no token limited to one repository; use mint_git_token, a token of "
+            "the caller's forge user"
+        )
+
+    def revoke_repo_token(self, *, repo_id: str, token: str) -> None:
+        del repo_id, token
+        raise NotImplementedError(
+            "revoke_repo_token is not supported by the Forgejo adapter: it mints "
+            "no repository token"
+        )
+
     # -- mappers ------------------------------------------------------------
 
     @staticmethod
@@ -1013,6 +1058,7 @@ class ForgejoAdapter(ISourceControlAdapter):
             mergeable=bool(pull.get("mergeable", False)),
             approvals=approvals,
             html_url=pull.get("html_url", ""),
+            head_sha=(pull.get("head", {}) or {}).get("sha") or None,
         )
 
     @staticmethod

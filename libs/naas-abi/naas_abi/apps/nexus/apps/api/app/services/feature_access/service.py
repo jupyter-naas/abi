@@ -53,6 +53,7 @@ from naas_abi.apps.nexus.apps.api.app.services.iam import (
     given_files,
     given_graphs,
     given_maps,
+    given_vectors,
     platform_offer,
 )
 from naas_abi.apps.nexus.apps.api.app.services.iam.authz import AUTHZ
@@ -123,6 +124,9 @@ OntologyCatalog = Callable[[Any, str], Awaitable[OntologyListing | None]]
 # The deployment's datasets as ``(namespace, name)``, as the caller lists them (Settings ›
 # Datasets): the namespaces an offer may close.
 DatasetCatalog = Callable[[], Awaitable[list[tuple[str, str]]]]
+# The vector collections an offer may close, as the caller lists them: those placed in no
+# workspace (a workspace's own are always its own).
+VectorCatalog = Callable[[], Awaitable[list[str]]]
 
 
 def is_container(target: str) -> bool:
@@ -525,6 +529,41 @@ def dataset_rows(
     return rows
 
 
+def vector_rows(
+    collections: Sequence[str],
+    closed: Iterable[str],
+    closed_above: Iterable[str],
+    *,
+    editable: bool,
+    above: str | None,
+) -> list[dict[str, Any]]:
+    """The Vectors rows of an offer, A to Z: each collection the caller lists (or any closed
+    one it lost), whether the deployment still has it, whether it is offered (closed neither
+    here nor above), and whether the caller may change it (never what the ceiling above
+    closes)."""
+    here, ceiling, known = set(closed), set(closed_above), set(collections)
+    who_above = above or "the organization"
+    rows: list[dict[str, Any]] = []
+    for name in sorted(known | here | ceiling):
+        is_above = name in ceiling
+        reason = None
+        if is_above:
+            reason = f"Not offered by {who_above}: open it there first."
+        elif not editable:
+            reason = "Only who may change this access policy changes it."
+        rows.append(
+            {
+                "collection": name,
+                "available": name in known,
+                "offered": name not in here and not is_above,
+                "closed_above": is_above,
+                "editable": editable and not is_above,
+                "reason": reason,
+            }
+        )
+    return rows
+
+
 def _refs_naming(entry: Mapping[str, Any] | None, ref: str, refs: Iterable[str]) -> set[str]:
     """The ``refs`` that name ``ref`` (a catalog id): itself, or any alias of its file."""
     return {
@@ -647,6 +686,7 @@ class FeatureAccessService:
         features: Features,
         ontology_catalog: OntologyCatalog | None = None,
         dataset_catalog: DatasetCatalog | None = None,
+        vector_catalog: VectorCatalog | None = None,
     ) -> None:
         self._gateway = gateway
         self._store = store
@@ -656,6 +696,7 @@ class FeatureAccessService:
         self._features = features
         self._ontology_catalog = ontology_catalog
         self._dataset_catalog = dataset_catalog
+        self._vector_catalog = vector_catalog
 
     # -- reading --------------------------------------------------------------------
 
@@ -1425,6 +1466,129 @@ class FeatureAccessService:
         _log.info(f"Datasets of {workspace_id}: {dict(changes)}")
         return await self.read_datasets(user, workspace_id, policy_id)
 
+    async def read_vectors(
+        self, user: Any, workspace_id: str, policy_id: str | None = None
+    ) -> dict[str, Any]:
+        """The vector collections the caller lists that belong to no workspace, and whether
+        the workspace (or the organization: ``workspace_id`` its container) uses each: every
+        one unless "<W> access" (or "<O> access" above it) closes it; and whether the caller
+        may change them. A workspace's own collections are not rows: no offer closes them.
+        ``policy_id``: another policy of the workspace, what it closes for its holders."""
+        container, record = await self._where(workspace_id)
+        access_id = getattr(record, "access_policy_id", None)
+        edited_id = await self._edited_id(container, record, policy_id)
+        ceiling_id = await self._ceiling_id(container, workspace_id)
+        session = self._gateway.bind(user)
+        collections: list[str] = []
+        error: str | None = None
+        if self._vector_catalog is None:
+            error = "This deployment lists no vector collection."
+        else:
+            try:
+                collections = list(await self._vector_catalog())
+            except Exception:  # noqa: BLE001 - said on the page, the closures still read
+                _log.warning(f"Vector collections of {workspace_id} not listed", exc_info=True)
+                error = "The vector collections could not be listed."
+
+        def snapshot() -> dict[str, Any]:
+            access = self._gateway.policy(access_id) if access_id else None
+            org_above = self._gateway.policy(ceiling_id) if ceiling_id else None
+            if not edited_id:
+                edited = None
+            elif edited_id == access_id:
+                edited = access
+            else:
+                edited = self._gateway.policy(edited_id)
+            offer = offer_of(edited.document) if edited is not None else Offer()
+            above_closed = offer_of(org_above.document).vectors_closed if org_above else frozenset()
+            # Another policy works within "<W> access": what the workspace closes is closed above.
+            above = org_above
+            if edited is not None and access is not None and edited.id != access.id:
+                above_closed = above_closed | offer_of(access.document).vectors_closed
+                above = access
+            editable = (
+                edited is not None
+                and session.authorize(
+                    "iam:UpdatePolicy", policy_resource(edited.id, container)
+                ).allowed
+            )
+            return {
+                "workspace_id": workspace_id,
+                "scope": container,
+                "access_policy": _ref(access) if access is not None else None,
+                "policy": _ref(edited) if edited is not None else None,
+                "ceiling": _ref(above) if above is not None else None,
+                "editable": editable,
+                "rows": vector_rows(
+                    collections,
+                    offer.vectors_closed,
+                    above_closed,
+                    editable=editable,
+                    above=above.name if above is not None else None,
+                ),
+                "error": error,
+            }
+
+        return await run_in_threadpool(snapshot)
+
+    async def set_vectors(
+        self,
+        user: Any,
+        workspace_id: str,
+        changes: Mapping[str, bool],
+        policy_id: str | None = None,
+    ) -> dict[str, Any]:
+        """Use (or stop using) vector collections (``{collection: offered}``), in one write
+        of "<W> access" (or "<O> access") as the caller: closing writes the collection in
+        ``OfferVectorsDeny``, reopening takes it out. A collection the organization closes is
+        not reopened here (``ValueError``: 422); IAM's own rules apply to the write.
+        ``policy_id``: another policy of the workspace, within "<W> access". Answers the
+        collections after."""
+        if not changes:
+            raise ValueError("Name a vector collection to change")
+        bad = [name for name in changes if not given_vectors.valid_name(name)]
+        if bad:
+            raise ValueError(f"Not a vector collection: {', '.join(sorted(bad))}")
+        container, record = await self._where(workspace_id)
+        access_id = getattr(record, "access_policy_id", None)
+        edited_id = await self._edited_id(container, record, policy_id)
+        ceiling_id = await self._ceiling_id(container, workspace_id)
+        ceilings = [ceiling_id] if ceiling_id else []
+        if access_id and edited_id != access_id:
+            ceilings.append(access_id)
+        if ceilings and any(changes.values()):
+            for above_id in ceilings:
+                above = await run_in_threadpool(self._gateway.policy, above_id)
+                closed_above = offer_of(above.document).vectors_closed
+                blocked = sorted(
+                    name for name, on in changes.items() if on and name in closed_above
+                )
+                if blocked:
+                    raise ValueError(
+                        f"{', '.join(blocked)}: not offered by {above.name}; open it there first."
+                    )
+
+        def change(offer: Offer) -> Offer:
+            closed = set(offer.vectors_closed)
+            for name, on in changes.items():
+                if on:
+                    closed.discard(name)
+                else:
+                    closed.add(name)
+            return replace(offer, vectors_closed=frozenset(closed))
+
+        await self._set_offer(
+            user,
+            workspace_id,
+            edited_id,
+            "workspace-offer.vectors",
+            workspace_id,
+            change,
+            detail=",".join(f"{'+' if on else '-'}{n}" for n, on in sorted(changes.items())),
+        )
+        _log.info(f"Vector collections of {workspace_id}: {dict(changes)}")
+        return await self.read_vectors(user, workspace_id, policy_id)
+
     async def _ontology_listing(self, user: Any, workspace_id: str) -> OntologyListing | str | None:
         """The deployment's ontology files and those the caller may assign; None where
         it lists none, the failure's words where the listing failed (the rest of the
@@ -1697,4 +1861,5 @@ __all__ = [
     "check_offer_changes",
     "file_rows",
     "ontology_rows",
+    "vector_rows",
 ]

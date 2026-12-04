@@ -10,7 +10,11 @@ Port of the in-engine workflow, which ran at every engine load. Changed:
 - it reads ``abi:Person`` / ``abi:Organization`` (what the people module
   writes) as well as ``cco:ont00001262`` / ``cco:ont00001180`` (all it read);
 - document ids are a UUID of the IRI (Qdrant refuses ``Person#<uuid>``), and
-  the ids already in a collection are listed once, not fetched one by one.
+  the ids already in a collection are listed once, not fetched one by one;
+- a collection records the model its names are embedded with
+  (docs/adr/20261203_vector_collection_model_in_core.md). One recording another
+  model, or none (older than the record), is re-created and every name embedded
+  again: its vectors cannot be compared with a question embedded with this one.
 """
 
 from __future__ import annotations
@@ -63,11 +67,13 @@ def labelled_individuals_query(classes: tuple[str, ...]) -> str:
 @dataclass
 class CreateClassEmbeddingsWorkflowConfiguration(WorkflowConfiguration):
     """triple_store, vector_store: the engine's services. embeddings: an object
-    with ``aembed_documents`` (the engine's embedding model)."""
+    with ``aembed_documents`` (the engine's embedding model); embedding_model: its
+    id in the model registry, recorded on the collections (None: not recorded)."""
 
     triple_store: Any = None
     vector_store: Any = None
     embeddings: Any = field(default=None, repr=False)
+    embedding_model: str | None = None
 
 
 class CreateClassEmbeddingsWorkflowParameters(WorkflowParameters):
@@ -96,6 +102,16 @@ class CreateClassEmbeddingsWorkflow(Workflow[CreateClassEmbeddingsWorkflowParame
             if not cursor:
                 return ids
 
+    async def _of_another_model(self, collection: str) -> bool:
+        """The collection records another model than this one's (or none): it is
+        re-created with ours, its names embedded again. Never without a model of our
+        own to record."""
+        model = self.configuration.embedding_model
+        if model is None:
+            return False
+        info = await self.configuration.vector_store.get_collection_info(collection)
+        return info.embedding_model != model
+
     async def _update(self, collection: str) -> dict[str, Any]:
         c = self.configuration
         rows = (
@@ -113,7 +129,9 @@ class CreateClassEmbeddingsWorkflow(Workflow[CreateClassEmbeddingsWorkflowParame
         }
         if not entities:
             return {"collection": collection, "entities": 0, "embedded": 0}
-        if collection in await c.vector_store.list_collections():
+        exists = collection in await c.vector_store.list_collections()
+        recreate = exists and await self._of_another_model(collection)
+        if exists and not recreate:
             existing = await self._existing_ids(collection)
             new = [
                 (u, label)
@@ -128,7 +146,11 @@ class CreateClassEmbeddingsWorkflow(Workflow[CreateClassEmbeddingsWorkflowParame
             vectors = await c.embeddings.aembed_documents([label for _, label in batch])
             if i == 0:
                 await c.vector_store.ensure_collection(
-                    collection, dimension=len(vectors[0]), distance_metric="cosine"
+                    collection,
+                    dimension=len(vectors[0]),
+                    distance_metric="cosine",
+                    recreate=recreate,
+                    embedding_model=c.embedding_model,
                 )
             await c.vector_store.add_documents(
                 collection,

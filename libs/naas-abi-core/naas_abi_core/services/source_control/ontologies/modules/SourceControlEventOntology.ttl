@@ -3,6 +3,7 @@
 @prefix owl: <http://www.w3.org/2002/07/owl#> .
 @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
 @prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
 
 #################################################################
 #    Source Control event classes (subclasses of abi:LogProcess)
@@ -26,18 +27,41 @@ sc:ProposalMerged a owl:Class ;
 sc:ProposalMergeBlocked a owl:Class ;
     rdfs:subClassOf abi:LogProcess ;
     rdfs:label "Proposal Merge Blocked"@en ;
-    rdfs:comment "A merge attempt was blocked by branch protection."@en .
+    rdfs:comment "A merge attempt was blocked by branch protection, or because the proposal's head is not the commit the merge was pinned to."@en .
+
+sc:RepoTokenMinted a owl:Class ;
+    rdfs:subClassOf abi:LogProcess ;
+    rdfs:label "Repository Token Minted"@en ;
+    rdfs:comment "A short git token for one repository was minted. The event never holds the token."@en .
+
+sc:RepoTokenRevoked a owl:Class ;
+    rdfs:subClassOf abi:LogProcess ;
+    rdfs:label "Repository Token Revoked"@en ;
+    rdfs:comment "A revoke of a short git token for one repository was asked for and accepted. The forge may have had nothing to revoke (a token revoked or expired already, or one it does not know for that repository). The event never holds the token."@en .
 
 #################################################################
 #    Data properties
 #################################################################
 
-sc:repoId a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "repo id"@en .
-sc:number a owl:DatatypeProperty ; rdfs:range xsd:integer ; rdfs:label "number"@en .
-sc:title a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "title"@en .
-sc:sourceBranch a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "source branch"@en .
-sc:targetBranch a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "target branch"@en .
-sc:author a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "author"@en .
-sc:state a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "state"@en .
-sc:sha a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "sha"@en .
-sc:reason a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "reason"@en .
+sc:repoId a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "repo id"@en ;
+    skos:definition "Identifier of the repository a source-control event is about, as owner/name."@en .
+sc:number a owl:DatatypeProperty ; rdfs:range xsd:integer ; rdfs:label "number"@en ;
+    skos:definition "Number of the change proposal (pull or merge request) within its repository."@en .
+sc:title a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "title"@en ;
+    skos:definition "Title of a change proposal."@en .
+sc:sourceBranch a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "source branch"@en ;
+    skos:definition "Source (head) branch of a change proposal."@en .
+sc:targetBranch a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "target branch"@en ;
+    skos:definition "Target (base) branch a change proposal is to be merged into."@en .
+sc:author a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "author"@en ;
+    skos:definition "Identifier of the user who authored the proposal, or who submitted the review for a review submitted event."@en .
+sc:state a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "state"@en ;
+    skos:definition "Normalized state of a submitted review."@en .
+sc:sha a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "sha"@en ;
+    skos:definition "Commit sha resulting from a merged proposal, when known."@en .
+sc:reason a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "reason"@en ;
+    skos:definition "Why a merge attempt was blocked, for example by branch protection."@en .
+sc:permission a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "permission"@en ;
+    skos:definition "Permission a minted repository token grants: read or write."@en .
+sc:expiresAt a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "expires at"@en ;
+    skos:definition "End of a minted repository token, as an ISO 8601 date and time in UTC, when the forge gives it."@en .

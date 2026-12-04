@@ -35,6 +35,9 @@ from naas_abi.apps.nexus.apps.api.app.services.tasks.tasks__schema import (
     TasksSettings,
     TasksValidationError,
 )
+from naas_abi.apps.nexus.apps.api.app.services.workspace_activity.recorder import (
+    record_activity,
+)
 from pydantic import BaseModel, Field
 
 router = APIRouter()
@@ -247,6 +250,12 @@ def _iteration_out(iteration: Iteration) -> IterationOut:
     )
 
 
+def _changed(changes: dict[str, Any], title: str) -> str:
+    """What a task's edit changed, for the workspace's activity."""
+    fields = ", ".join(sorted(k.replace("_", " ") for k in changes)) or "nothing"
+    return f"Changed {fields} of {title}"
+
+
 def _task_out(task: Task) -> TaskOut:
     return TaskOut(
         id=task.id,
@@ -450,6 +459,7 @@ async def create_task(
         task = await service.create_task(workspace_id, fields, user_id=current_user.id)
     except (TasksNotFoundError, TasksValidationError) as exc:
         raise _http_error(exc) from exc
+    await record_activity(workspace_id, "created", "task", task.id, task.title, label=task.title)
     return _task_out(task)
 
 
@@ -466,6 +476,9 @@ async def update_task(
         task = await service.update_task(workspace_id, task_id, changes, user_id=current_user.id)
     except (TasksNotFoundError, TasksValidationError) as exc:
         raise _http_error(exc) from exc
+    await record_activity(
+        workspace_id, "updated", "task", task.id, _changed(changes, task.title), label=task.title
+    )
     return _task_out(task)
 
 
@@ -480,6 +493,9 @@ async def archive_task(
         task = await service.set_archived(workspace_id, task_id, True, user_id=current_user.id)
     except TasksNotFoundError as exc:
         raise _http_error(exc) from exc
+    await record_activity(
+        workspace_id, "updated", "task", task.id, f"Archived {task.title}", label=task.title
+    )
     return _task_out(task)
 
 
@@ -494,6 +510,9 @@ async def restore_task(
         task = await service.set_archived(workspace_id, task_id, False, user_id=current_user.id)
     except TasksNotFoundError as exc:
         raise _http_error(exc) from exc
+    await record_activity(
+        workspace_id, "updated", "task", task.id, f"Restored {task.title}", label=task.title
+    )
     return _task_out(task)
 
 
@@ -508,6 +527,7 @@ async def delete_task(
         await service.delete_task(workspace_id, task_id, user_id=current_user.id)
     except TasksNotFoundError as exc:
         raise _http_error(exc) from exc
+    await record_activity(workspace_id, "deleted", "task", task_id)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
@@ -544,6 +564,7 @@ async def add_comment(
         )
     except (TasksNotFoundError, TasksValidationError) as exc:
         raise _http_error(exc) from exc
+    await record_activity(workspace_id, "updated", "task", task_id, "Commented")
     return _comment_out(comment)
 
 

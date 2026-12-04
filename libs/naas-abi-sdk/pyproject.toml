@@ -1,6 +1,6 @@
 [project]
 name = "naas-abi-sdk"
-version = "0.10.0"
+version = "0.11.0"
 description = "Standalone ABI sdk package"
 requires-python = ">=3.10"
 dependencies = ["naas-abi-proto>=0.1.0", "nats-py>=2.16.0,<3"]
@@ -24,6 +24,8 @@ extend-exclude = ["**/*_pb2.py", "**/*_pb2.pyi"]
 
 [project.scripts]
 naas-abi-module = "naas_abi_sdk.module_runner:main"
+# The node of an enrolled machine (extra node; Python 3.11 or later).
+abi-node = "naas_abi_sdk.node.cli:main"
 
 [project.optional-dependencies]
 models = ["langchain-core>=0.3.78,<2"]
@@ -40,6 +42,21 @@ agent = ["langchain-core>=0.3.78,<2", "langgraph>=1,<2", "langgraph-checkpoint>=
 # The broker over a WebSocket (ABI_NATS_URL=wss://<api host>/nats): an enrolled
 # machine outside the host. nats-py needs aiohttp for ws:// and wss://.
 websocket = ["nats-py[aiohttp]>=2.16.0,<3"]
+# The OpenShell sandbox gateway client (naas_abi_sdk.openshell). Pinned
+# exactly: the client uses the package's gRPC stubs, a private module
+# (openshell._proto). openshell needs Python 3.11 or later: on 3.10 the extra
+# installs nothing and the client says so.
+openshell = [
+    "openshell==0.1.10; python_version >= '3.11'",
+    "pyyaml>=6,<7",
+]
+# The node of an enrolled machine (naas_abi_sdk.node, command abi-node): the
+# OpenShell client and the broker over a WebSocket.
+node = [
+    "openshell==0.1.10; python_version >= '3.11'",
+    "pyyaml>=6,<7",
+    "nats-py[aiohttp]>=2.16.0,<3",
+]
 # OpenTelemetry tracing over NATS (W3C trace context in message headers).
 otel = [
     "opentelemetry-api>=1.27,<2",

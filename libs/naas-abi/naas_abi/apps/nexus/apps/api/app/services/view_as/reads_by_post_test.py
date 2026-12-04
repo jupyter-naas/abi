@@ -43,6 +43,7 @@ ALLOWED = {
     "/api/graph/query/facets",
     "/api/view/filters/preview",
     "/api/datasets/{namespace}/query",
+    "/api/vectors/{collection}/search",
     "/api/search/private",
     "/api/search/web",
     "/api/iam/admin/simulate",

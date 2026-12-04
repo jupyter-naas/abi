@@ -36,6 +36,9 @@ jobs:
         run: uv run --project libs/naas-abi-sdk --extra models --python '${{ matrix.python }}' pytest libs/naas-abi-sdk/tests/test_models.py -q
       - name: Test LangChain 0.3 compatibility
         run: uv run --project libs/naas-abi-sdk --extra models --with 'langchain-core==0.3.78' --python '${{ matrix.python }}' pytest libs/naas-abi-sdk/tests/test_models.py -q
+      # abi-node: on 3.10 only the version check runs (the node needs 3.11).
+      - name: Test the node of an enrolled machine
+        run: uv run --project libs/naas-abi-sdk --extra node --python '${{ matrix.python }}' pytest libs/naas-abi-sdk/tests -q -k node
       - name: Build distributable wheels
         run: |
           uv build --project libs/naas-abi-proto --wheel
@@ -105,6 +108,12 @@ jobs:
             libs/naas-abi-core/naas_abi_core/engine/engine_configuration/EngineConfiguration_LocalStorage_test.py \
             libs/naas-abi-core/naas_abi_core/engine/engine_loaders/EngineOwnershipLoader_test.py \
             libs/naas-abi-core/naas_abi_core/engine/engine_loaders/EngineOwnershipLoader_integration_test.py
+      - name: abi-node with a real broker and the fake OpenShell gateway
+        run: |
+          uv run --project libs/naas-abi-core --no-sync pytest -q \
+            libs/naas-abi-sdk/tests/test_node_python.py \
+            libs/naas-abi-sdk/tests/test_node_units.py \
+            libs/naas-abi-sdk/tests/test_node_server.py
       - name: Jobs, claim checks and handover retries on nats-server 2.14
         run: |
           uv run --project libs/naas-abi-core --no-sync pytest -q \

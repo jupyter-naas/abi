@@ -47,11 +47,14 @@ class VectorStore:
         ids = list(range(self.next_id, self.next_id + len(texts)))
         self.next_id += len(texts)
         
+        # One metadata per text, its ``text`` included, with no nested payload
+        # (docs/adr/20261203_vector_store_metadata.md): Qdrant calls a point's
+        # metadata its payload.
         points = [
             models.PointStruct(
                 id=idx,
                 vector=embedding,
-                payload={"text": text, **metadata}
+                payload={"text": text, **metadata},
             )
             for idx, text, metadata, embedding in zip(ids, texts, metadatas, embeddings)
         ]
@@ -79,11 +82,14 @@ class VectorStore:
             limit=k
         )
         
-        return [
-            {
-                "text": hit.payload.get("text", ""),
-                "metadata": {k: v for k, v in hit.payload.items() if k != "text"},
-                "score": hit.score
-            }
-            for hit in results.points
-        ]
+        documents = []
+        for hit in results.points:
+            metadata = dict(hit.payload or {})  # the point's metadata
+            documents.append(
+                {
+                    "text": metadata.pop("text", ""),
+                    "metadata": metadata,
+                    "score": hit.score,
+                }
+            )
+        return documents

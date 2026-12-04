@@ -1,0 +1,289 @@
+/* Vectors, shared by the workspace feature and Platform Settings › Data › Vector store.
+   The cards themselves are components/data-card.css. */
+
+.vectors-dashboard,
+.vector-collection {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  min-width: 0;
+}
+
+.vectors-collections-db {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+/* The gallery's cards all take the tallest one's height; the facts stay at the bottom. */
+.vectors-collections-db .database-gallery {
+  grid-auto-rows: 1fr;
+}
+
+.vectors-collections-db .database-gallery > * > .data-card {
+  height: 100%;
+}
+
+.vectors-collections-db .database-gallery .data-card-facts {
+  margin-top: auto;
+}
+
+.vectors-collections-db__empty {
+  padding: 24px 0;
+  font-size: var(--font-size-sm);
+  color: var(--muted-foreground-hex);
+  text-align: center;
+}
+
+/* A workspace's pages: highlights in the workspace's colour, not the platform's. */
+.vectors-dashboard[data-scope='workspace'] .data-card {
+  cursor: pointer;
+}
+
+.vectors-dashboard[data-scope='workspace'] .data-card:hover {
+  border-color: color-mix(in srgb, var(--workspace-accent, var(--color-primary)) 55%, transparent);
+}
+
+.vectors-dashboard[data-scope='workspace'] .data-card:focus-visible {
+  outline: 2px solid var(--workspace-accent, var(--color-primary));
+  outline-offset: 1px;
+}
+
+.vectors-dashboard[data-scope='workspace'] .data-card-icon {
+  color: var(--workspace-accent, var(--color-primary));
+  background-color: color-mix(in srgb, var(--workspace-accent, var(--color-primary)) 10%, transparent);
+}
+
+/* The figures, left-aligned: cards of a fixed width from the start, not stretched across. */
+/* The KPIs share the page's width (the Datasets table page's `dataset-table-stats`). */
+.vector-collection-stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: var(--space-3);
+}
+
+.vector-collection-stats > * {
+  min-width: 0;
+  text-align: left;
+}
+
+.vector-collection-panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.vector-collection-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.vector-collection-bar__end {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.vector-id {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+  word-break: break-all;
+}
+
+.vector-cell {
+  display: block;
+  max-width: 280px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vector-cell--empty {
+  color: var(--muted-foreground-hex);
+}
+
+/* The form takes the page's width, as the results' table below it. */
+.vector-search-form {
+  display: grid;
+  gap: var(--space-3);
+}
+
+/* The text, Top k, Min score and Search on one row; the text takes the room left. */
+.vector-search-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--space-3);
+}
+
+.vector-search-text {
+  flex: 1 1 280px;
+  min-width: 0;
+}
+
+.vector-search-hint {
+  margin: calc(-1 * var(--space-2)) 0 0;
+  color: var(--muted-foreground-hex);
+  font-size: 12px;
+}
+
+.vector-search-form textarea {
+  min-height: 96px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+}
+
+.vector-search-k {
+  width: 96px;
+}
+
+.vector-search-options {
+  display: grid;
+  gap: var(--space-3);
+  font-size: var(--font-size-sm);
+}
+
+.vector-search-options > summary {
+  cursor: pointer;
+  color: var(--muted-foreground-hex);
+  font-size: 12px;
+}
+
+/* The search results' headers: one style, written as labels ("Score", "Metadata"), centred. A
+   sortable header's label is a button, which drops the table's capitals; a plain one is not. */
+.vector-hits-table th {
+  text-align: center;
+  text-transform: none;
+  letter-spacing: normal;
+}
+
+.vector-hits-table th:not(:has(.org-settings-users-th)) {
+  padding: 10px 12px;
+}
+
+.vector-hits-table .org-settings-users-sort {
+  justify-content: center;
+  text-align: center;
+}
+
+/* A search hit: its readable title, the first two lines of its text with More (the whole text,
+   opened under the row), and its fields as indented JSON (scrolls inside the cell past its
+   height). */
+.vector-hit-title {
+  font-size: var(--font-size-base, 15px);
+  font-weight: var(--font-weight-semibold, 600);
+  overflow-wrap: anywhere;
+}
+
+/* The title column takes most of the row; the metadata the rest, in a smaller type. */
+.vector-hits-table .vector-hits-col-title {
+  width: 64%;
+}
+
+.vector-hits-table .vector-hits-col-metadata {
+  width: 30%;
+}
+
+/* A word of the query, in a hit's title or text. */
+.vector-hit-mark {
+  padding: 0 1px;
+  border-radius: 2px;
+  background: #fde68a;
+  color: inherit;
+}
+
+.vector-hit-json {
+  margin: 0;
+  max-height: 180px;
+  max-width: 420px;
+  overflow: auto;
+  padding: 6px 8px;
+  background: color-mix(in srgb, var(--muted-foreground-hex) 6%, transparent);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+  line-height: 16px;
+  white-space: pre;
+}
+
+.vector-hit-preview {
+  display: -webkit-box;
+  margin: 4px 0 0;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  color: var(--muted-foreground-hex);
+  font-size: 12px;
+  line-height: 18px;
+  overflow-wrap: anywhere;
+}
+
+.vector-hit-more {
+  margin-top: 2px;
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--workspace-accent, hsl(var(--primary)));
+  font-size: 12px;
+  line-height: 18px;
+  cursor: pointer;
+}
+
+.vector-hit-more:hover {
+  text-decoration: underline;
+}
+
+.vector-hit-text {
+  margin-top: 4px;
+  max-height: 320px;
+  overflow: auto;
+  font-size: 12px;
+  line-height: 18px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.vector-model-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.vector-info {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 8px 24px;
+  margin: 0;
+  font-size: var(--font-size-sm);
+}
+
+.vector-info dt {
+  color: var(--muted-foreground-hex);
+}
+
+.vector-info dd {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.vector-danger {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-4);
+  border: 1px solid color-mix(in srgb, var(--destructive-hex, #dc2626) 35%, transparent);
+}
+
+.vector-danger p {
+  margin: 0;
+  font-size: var(--font-size-sm);
+  color: var(--muted-foreground-hex);
+}

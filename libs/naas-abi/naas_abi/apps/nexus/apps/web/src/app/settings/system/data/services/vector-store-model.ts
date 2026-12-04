@@ -20,18 +20,17 @@ const TEXT_FIELDS = [
   'source',
 ];
 
-/** The field a vector most likely embeds (``{field, text}``), from payload then metadata. */
-export function textExcerpt(payload: unknown, metadata: unknown): { field: string; text: string } | null {
+/** The field a vector most likely embeds (``{field, text}``), from its metadata. */
+export function textExcerpt(metadata: unknown): { field: string; text: string } | null {
+  if (!metadata || typeof metadata !== 'object' || Array.isArray(metadata)) return null;
   for (const field of TEXT_FIELDS) {
-    for (const source of [payload, metadata]) {
-      if (!source || typeof source !== 'object' || Array.isArray(source)) continue;
-      const value = (source as Record<string, unknown>)[field];
-      if (typeof value === 'string' && value.trim()) return { field, text: value.trim() };
-    }
+    const value = (metadata as Record<string, unknown>)[field];
+    if (typeof value === 'string' && value.trim()) return { field, text: value.trim() };
   }
   return null;
 }
 
+// "payload": an older download's nested payload, which the server merges into the metadata.
 const FIELDS = new Set(['vector', 'metadata', 'payload', 'distance_metric']);
 const METRICS = ['cosine', 'euclidean', 'l2', 'dot', 'l1'];
 
@@ -44,11 +43,11 @@ export function validateVectorDocument(text: string): string | null {
     return `Not valid JSON: ${error instanceof Error ? error.message : String(error)}`;
   }
   if (!body || typeof body !== 'object' || Array.isArray(body)) {
-    return 'A vector is a JSON object: {"vector": [...], "metadata": {...}, "payload": {...}}.';
+    return 'A vector is a JSON object: {"vector": [...], "metadata": {...}}.';
   }
   const value = body as Record<string, unknown>;
   const unknown = Object.keys(value).filter((k) => !FIELDS.has(k));
-  if (unknown.length) return `Unknown fields: ${unknown.join(', ')}. Use vector, metadata, payload, distance_metric.`;
+  if (unknown.length) return `Unknown fields: ${unknown.join(', ')}. Use vector, metadata, distance_metric.`;
   if ('vector' in value) {
     const vector = value.vector;
     if (!Array.isArray(vector) || vector.length === 0) return '"vector" must be a non-empty list of numbers.';
@@ -67,5 +66,4 @@ export function validateVectorDocument(text: string): string | null {
   return null;
 }
 
-export const VECTOR_TEMPLATE =
-  '{\n  "vector": [],\n  "metadata": {},\n  "payload": {\n    "text": ""\n  }\n}\n';
+export const VECTOR_TEMPLATE = '{\n  "vector": [],\n  "metadata": {\n    "text": ""\n  }\n}\n';

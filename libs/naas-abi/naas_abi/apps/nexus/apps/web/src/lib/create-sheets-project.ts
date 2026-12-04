@@ -3,7 +3,7 @@ import { authFetch } from '@/stores/auth';
 import { useAgentsStore } from '@/stores/agents';
 import { dispatchSheetsWorkbookUpdated, useSheetsStore } from '@/stores/sheets';
 import { useWorkspaceStore } from '@/stores/workspace';
-import { pickSheetsOfficeAgent } from '@/lib/pick-workspace-default-agent';
+import { pickFeaturePaneAgent } from '@/lib/pick-workspace-default-agent';
 
 export const DEFAULT_SHEETS_TEMPLATE_ID = 'abi/grid-light-v1';
 export const DEFAULT_SHEETS_TITLE = 'Untitled workbook';
@@ -57,7 +57,7 @@ export type CreatedSheetsProject = {
 };
 
 function pickSheetsPaneAgentId(): string | null {
-  return pickSheetsOfficeAgent(useAgentsStore.getState().agents)?.id ?? null;
+  return pickFeaturePaneAgent(useAgentsStore.getState().agents, 'sheets')?.id ?? null;
 }
 
 /** Open the Sheets pane beside the workbook so the next message can edit it.

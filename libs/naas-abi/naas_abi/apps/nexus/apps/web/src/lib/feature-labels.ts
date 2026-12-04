@@ -20,6 +20,7 @@ export const FEATURE_LABELS: Record<string, string> = {
   orchestrations: 'Orchestrations',
   notifications: 'Notifications',
   agent_session: 'Agent sessions',
+  vectors: 'Vectors',
 };
 
 export function featureLabel(feature: string): string {

@@ -173,11 +173,12 @@ class ABIModule(BaseModule[LinkedInConfiguration]):
             module_id=MODULE_ID,
         )
         registry = services.model_registry
-        embeddings = (
+        embedding = (
             await registry.get_embedding_model(c.embedding_model)
             if c.embedding_model
             else await registry.get_default_embedding_model()
-        ).model
+        )
+        embeddings = embedding.model
         self.expose_workflow(
             EMBEDDINGS_WORKFLOW,
             CreateClassEmbeddingsWorkflow(
@@ -185,6 +186,7 @@ class ABIModule(BaseModule[LinkedInConfiguration]):
                     triple_store=services.triple_store,
                     vector_store=services.vector_store,
                     embeddings=embeddings,
+                    embedding_model=embedding.canonical_id or None,
                 )
             ),
         )

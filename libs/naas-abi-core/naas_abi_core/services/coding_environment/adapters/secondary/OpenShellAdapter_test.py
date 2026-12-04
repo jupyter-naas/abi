@@ -11,10 +11,6 @@ from typing import Any
 import grpc
 import pytest
 from naas_abi_core import logger
-from naas_abi_core.services.coding_environment.adapters.secondary.openshell_fake_gateway import (
-    FakeState,
-    fake_gateway,
-)
 from naas_abi_core.services.coding_environment.adapters.secondary.OpenShellAdapter import (
     GIT_PROFILE,
     GIT_TOKEN_ENV,
@@ -35,6 +31,7 @@ from naas_abi_core.services.coding_environment.CodingEnvironmentPorts import (
 from naas_abi_core.services.coding_environment.tests.coding_environment__secondary_adapter__generic_test import (
     GenericSandboxAdapterTest,
 )
+from naas_abi_sdk.openshell.fake_gateway import FakeState, fake_gateway
 
 IMAGE = "registry.example.com/agents@sha256:" + "b" * 64
 SECRET_VALUE = "sk-test-value-that-must-stay-hidden"
@@ -607,7 +604,7 @@ def test_a_lost_stream_stops_the_children_left_behind(gateway):
         assert item is not None
         child = int(item.data.decode().split()[0])
         assert _alive(child)
-        process._call.cancel()  # type: ignore[attr-defined]  # a client gone away
+        process._process.lose_stream()  # type: ignore[attr-defined]  # a client gone away
         assert await process.read() is None
         return child
 
