@@ -30,7 +30,7 @@ import type { DocumentsSeedTemplate } from '@/lib/documents-templates';
 import { useOfficeListRecovery, withOfficeListRetry } from '@/lib/office-list-retry';
 import { pickPaneOfficeAgent } from '@/lib/pick-workspace-default-agent';
 import { useAgentsStore } from '@/stores/agents';
-import { authFetch } from '@/stores/auth';
+import { peekOfficeProjects, peekOfficeTemplates, readOfficeProjects, readOfficeTemplates } from '@/lib/office-lists';
 import { useWorkspaceStore } from '@/stores/workspace';
 import {
   DOCUMENTS_UPDATED_EVENT,
@@ -39,14 +39,24 @@ import {
 } from '@/stores/documents';
 import '@/app/workspace/[workspaceId]/chat/components/chat-components.css';
 
+/** Templates as the gallery reads them: every list present. */
+function withTemplateParts(rows: DocumentsSeedTemplate[]): DocumentsSeedTemplate[] {
+  return rows.map((row) => ({ ...row, sections: row.sections ?? [], assets: row.assets ?? [] }));
+}
+
 export default function SectionsIndexPage() {
   const params = useParams();
   const router = useRouter();
   const workspaceId = typeof params?.workspaceId === 'string' ? params.workspaceId : '';
   const base = `/workspace/${workspaceId}/documents`;
-  const [projects, setProjects] = useState<DocumentsProject[]>([]);
-  const [templates, setTemplates] = useState<DocumentsSeedTemplate[]>([]);
-  const [loading, setLoading] = useState(true);
+  // The lists held for the workspace show at once (no spinner); `load` refreshes them when old.
+  const [projects, setProjects] = useState<DocumentsProject[]>(
+    () => peekOfficeProjects<DocumentsProject>('documents', workspaceId)?.data ?? [],
+  );
+  const [templates, setTemplates] = useState<DocumentsSeedTemplate[]>(() =>
+    withTemplateParts(peekOfficeTemplates<DocumentsSeedTemplate>('documents', workspaceId)?.data ?? []),
+  );
+  const [loading, setLoading] = useState(() => !peekOfficeProjects('documents', workspaceId));
   // "+ New …": where to start from, in a dialog.
   const [chooserOpen, setChooserOpen] = useState(false);
   const creating = useOfficeCreateStore((s) => s.kind === 'document');
@@ -85,10 +95,20 @@ export default function SectionsIndexPage() {
   );
 
   const load = useCallback(
-    async (opts?: { quiet?: boolean }) => {
+    async (opts?: { quiet?: boolean; force?: boolean }) => {
       if (!workspaceId) return;
       const gen = ++loadGen.current;
-      const quiet = Boolean(opts?.quiet);
+      const held = peekOfficeProjects<DocumentsProject>('documents', workspaceId);
+      const heldTemplates = peekOfficeTemplates<DocumentsSeedTemplate>('documents', workspaceId);
+      if (held) {
+        setProjects(held.data);
+        setLoading(false);
+        setError(null);
+      }
+      if (heldTemplates) setTemplates(withTemplateParts(heldTemplates.data));
+      if (held?.fresh && heldTemplates?.fresh && !opts?.force) return;
+      // With a list shown, the read runs in the background: no spinner, no error banner over it.
+      const quiet = Boolean(opts?.quiet) || !!held;
       if (!quiet) {
         setLoading(true);
         setError(null);
@@ -96,8 +116,8 @@ export default function SectionsIndexPage() {
       try {
         await withOfficeListRetry(async () => {
           const [projRes, tmplRes] = await Promise.all([
-            authFetch(`/api/documents/projects?workspace_id=${encodeURIComponent(workspaceId)}`),
-            authFetch(`/api/documents/templates?workspace_id=${encodeURIComponent(workspaceId)}`),
+            readOfficeProjects('documents', workspaceId, { force: opts?.force }),
+            readOfficeTemplates('documents', workspaceId, { force: opts?.force }),
           ]);
           if (gen !== loadGen.current) return;
           if (!projRes.ok) {
@@ -113,13 +133,7 @@ export default function SectionsIndexPage() {
           setError(null);
           if (tmplRes.ok) {
             const body = (await tmplRes.json()) as DocumentsSeedTemplate[];
-            setTemplates(
-              body.map((row) => ({
-                ...row,
-                sections: row.sections ?? [],
-                assets: row.assets ?? [],
-              })),
-            );
+            setTemplates(withTemplateParts(body));
           }
         });
       } catch (e) {
