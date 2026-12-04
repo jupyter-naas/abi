@@ -57,6 +57,7 @@ ALLOWED = {
     "/api/maps/layouts/preview",
     "/api/maps/feeds/preview",
     "/api/agents/sync",
+    "/api/files/stats",  # folder sizes of a Files page
 }
 REFUSED = {
     "/api/v1/chat/completions",
