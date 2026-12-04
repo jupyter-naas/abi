@@ -14,6 +14,8 @@ Empty stubs do not appear in OpenAPI. A LangChain-only `BaseTool` stays agent-in
 |---|---|
 | `api.py` | FastAPI app, auth, `_load_runtime_routes` |
 | `abi_api_key_auth.py` | Bearer / query-token check |
+| `readiness.py` | `/readyz`: start-up done; in `api` mode, the serving engine answers |
+| `../engine/engine_process.py` | The engine alone (`python -m naas_abi_core.apps.engine`): health endpoints only |
 | `openapi_doc.py` | Landing HTML and tag copy |
 | `../utils/process_api.py` | Instantiate processes; mount `as_api` or a default `run()` POST |
 
@@ -29,6 +31,19 @@ Empty stubs do not appear in OpenAPI. A LangChain-only `BaseTool` stays agent-in
 5. **Module routes**: each module's `api(app)` hook, through `module_routes.mount_module_apis`. Every route and mount a module adds there answers only a request with a credential the engine accepts (`ABI_API_KEY`, or one a registered validator vouches for: the `/app-html/` check), else 401. A module opts out explicitly (`BaseModule`): `api_checks_its_callers = True` when every route it mounts checks its caller itself (`naas_abi`, which mounts the Nexus API), or `unguarded_api_paths` for public files (logos, portraits) and routers with their own caller check (People, Personnel Cockpit). The guard finds the route a request reaches as the router does (same routes, same order, same scope; never the URL rebuilt from `Host`), and runs innermost, inside CORS. `/app-html/` keeps its own middleware.
 
 Discovery happens in `BaseModule.on_load` (class walk). Instantiation happens in `on_initialized` (services are up). See [module/AGENTS.md](../../module/AGENTS.md).
+
+## Process modes and health (#1796)
+
+`ABI_PROCESS_MODE` (else `api.process_mode`): `all` (default, the engine and this API in one
+process), `engine` (the serving engine alone: `python -m naas_abi_core.apps.engine`, or this module
+with the mode set; it builds no API app) or `api` (this API on an engine of role `api`: every kernel
+service over NATS, IAM and identity in process on the shared store; no lease, jobs or platform
+pipeline). `get_app()` checks the mode before the engine loads (`apply_process_mode`): the split modes
+need `nats:`. In every mode the app serves `GET /healthz` (alive) and `GET /readyz` (200 once the
+start-up hooks ran; in `api` mode only while the serving engine answers its JWKS on NATS, checked at
+most every 5 s). Modules do their once-per-deployment work in `BaseModule.on_engine_process()`, called
+in the engine process only. Decision, requirements and a Compose example: ADR
+`docs/adr/20261204_engine_process_apart.md`.
 
 ## Default `run()` POST
 
@@ -46,7 +61,11 @@ uv run pytest libs/naas-abi-core/naas_abi_core/utils/process_api_test.py -v
 uv run pytest libs/naas-abi-core/naas_abi_core/module/ModuleComponentLoader_test.py -v
 uv run pytest libs/naas-abi-core/naas_abi_core/apps/api/api_test.py -v
 uv run pytest libs/naas-abi-core/naas_abi_core/apps/api/api_docs_test.py -v
+uv run pytest libs/naas-abi-core/naas_abi_core/apps/api/api_process_mode_test.py libs/naas-abi-core/naas_abi_core/apps/api/readiness_test.py libs/naas-abi-core/naas_abi_core/apps/engine -v
 ```
+
+`apps/engine/two_process_integration_test.py` starts the engine and the API in `api` mode as two
+processes on a real broker (needs `nats-server`).
 
 `process_api_test.py` uses fixture workflows, pipelines, and tools. It does not invent customer agents.
 

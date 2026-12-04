@@ -32,7 +32,9 @@ side.
 | `nats_rpc.py`, `nats_dispatch.py`, `nats_tracing.py`, `nats_runtime.py` | The RPC transport (`authenticate_request`), per-primary worker capacity (`DomainRPCDispatcher`), traced micro services, the shared client |
 | `nats_transfer.py`, `nats_overflow.py`, `nats_sessions.py` | Transfer sessions, RPC overflow host, session ownership at a handover |
 | `nats_test_tokens.py`, `nats_test_server.py` | Engine tokens and a local `nats-server` for tests |
-| `Engine.py`, `EngineProxy.py`, `IEngine.py` | The engine; `service_credentials(name, audience=)` gives a first-party account's token source |
+| `Engine.py`, `EngineProxy.py`, `IEngine.py` | The engine; `service_credentials(name, audience=)` gives a first-party account's token source; `serving` |
+| `process_mode.py` | `ABI_PROCESS_MODE` / `api.process_mode`: `all`, `engine`, `api` (#1796) |
+| `serving_engine.py` | Role `api` at start: wait (bounded) for the serving engine; refuse signing keys it cannot read |
 | `engine_configuration/` | Pydantic configuration (`EngineConfiguration*`): the `nats`, `identity` and `services.iam` blocks included |
 | `engine_loaders/` | Service, NATS, module and job loaders (see its guide) |
 | `ownership/` | One serving engine per NATS account (see its guide) |
