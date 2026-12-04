@@ -274,6 +274,8 @@ import {
   type FilesDrive,
   type FilesSource,
 } from '@/app/workspace/[workspaceId]/files/lib/drive-label';
+// Every write below drops the folder sizes it changes (#1786 S3).
+import { invalidateFolderStats } from '@/app/workspace/[workspaceId]/files/lib/folder-stats';
 
 /** Said when an action needs a view but All Views is open. */
 const NO_VIEW_OPEN = 'Open a view (My Files, Workspace Files…) first';
@@ -652,6 +654,7 @@ export const useFilesStore = create<FilesState>((set, get) => ({
         throw new Error(error.detail || 'Failed to create file');
       }
       const file = await response.json();
+      invalidateFolderStats(file?.path ?? workspacePath);
       
       // Refresh files list
       await get().refreshFiles();
@@ -691,6 +694,7 @@ export const useFilesStore = create<FilesState>((set, get) => ({
         throw new Error(error.detail || 'Failed to create folder');
       }
       const folder = await response.json();
+      invalidateFolderStats(folder?.path ?? workspacePath);
       
       // Refresh files list
       await get().refreshFiles();
@@ -728,6 +732,8 @@ export const useFilesStore = create<FilesState>((set, get) => ({
         const error = await response.json();
         throw new Error(error.detail || 'Failed to delete file');
       }
+      const deleted = (await response.json().catch(() => null)) as { path?: string } | null;
+      invalidateFolderStats(path, deleted?.path);
       
       // Refresh files list
       await get().refreshFiles();
@@ -769,6 +775,8 @@ export const useFilesStore = create<FilesState>((set, get) => ({
         const error = await response.json();
         throw new Error(error.detail || 'Failed to rename file');
       }
+      const moved = (await response.json().catch(() => null)) as { path?: string } | null;
+      invalidateFolderStats(oldPath, newPath, moved?.path);
       
       // Update open files if renamed file was open
       const { openFiles, activeFile, fileContents, unsavedChanges } = get();
@@ -842,6 +850,8 @@ export const useFilesStore = create<FilesState>((set, get) => ({
       }
 
       const uploadedFile = await response.json();
+      // The file, not its folder: a folder's path would drop every sibling's size too.
+      invalidateFolderStats(uploadedFile?.path ?? [uploadPath, file.name].filter(Boolean).join('/'));
       
       // Refresh files list
       await get().refreshFiles();
@@ -1011,6 +1021,7 @@ export const useFilesStore = create<FilesState>((set, get) => ({
       if (!response.ok) {
         throw new Error('Failed to save file');
       }
+      invalidateFolderStats(path);
       
       // Mark as saved
       set({ 
