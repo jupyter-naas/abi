@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 from fastapi import Depends, HTTPException, Request
+from naas_abi.apps.nexus.apps.api.app.core import config as nexus_config
+from naas_abi.apps.nexus.apps.api.app.services.files.files__schema import ArchiveLimits
 from naas_abi.apps.nexus.apps.api.app.services.files.service import FilesService
 from naas_abi_core.services.object_storage.ObjectStorageService import ObjectStorageService
 
@@ -27,7 +29,14 @@ def get_object_storage(request: Request) -> ObjectStorageService:
 def get_files_service(
     storage: ObjectStorageService = Depends(get_object_storage),
 ) -> FilesService:
-    return FilesService(storage=storage)
+    return FilesService(storage=storage, archive_limits=archive_limits())
+
+
+def archive_limits() -> ArchiveLimits:
+    """``files.archive`` of the settings, read at call time (``naas_abi``
+    replaces the settings object after this module is imported)."""
+    archive = nexus_config.settings.files.archive
+    return ArchiveLimits(max_files=archive.max_files, max_bytes=archive.max_bytes)
 
 
 async def may_use_platform_files(user_id: str) -> bool:
