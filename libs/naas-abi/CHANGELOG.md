@@ -121,6 +121,47 @@
 
 <!-- version list -->
 
+## v7.19.0 (2026-12-04)
+
+### Code Style
+
+- **files**: Ruff format and import order for the folder sizes; the refresh test reads its answer
+  ([#1786](https://github.com/jupyter-naas/abi/pull/1786),
+  [`c36b558`](https://github.com/jupyter-naas/abi/commit/c36b55881cd4d6c835e73d100fffc47b2c36ab68))
+
+### Documentation
+
+- **nexus**: Folder sizes in the Files section of the Nexus guide
+  ([#1786](https://github.com/jupyter-naas/abi/pull/1786),
+  [`639bea1`](https://github.com/jupyter-naas/abi/commit/639bea1fb6557dbcddf6feee1abe040ec5174bed))
+
+### Features
+
+- **files**: A folder's size and file count, and every write drops its cached answers
+  ([#1786](https://github.com/jupyter-naas/abi/pull/1786),
+  [`79e46b8`](https://github.com/jupyter-naas/abi/commit/79e46b8db793220671e6d93d6501a6e7cf934873))
+
+- **files**: Files.stats settings, the limits of a folder's size and count
+  ([#1786](https://github.com/jupyter-naas/abi/pull/1786),
+  [`e9c5902`](https://github.com/jupyter-naas/abi/commit/e9c59028cd072d6c14e0063afed4869c629f6d63))
+
+- **files**: FolderStatsService, folder sizes cached and listed a few at a time
+  ([#1786](https://github.com/jupyter-naas/abi/pull/1786),
+  [`f6f5234`](https://github.com/jupyter-naas/abi/commit/f6f523479e7c404a79dc7b8dc4dd4467c81f95c9))
+
+- **files**: GET /api/files/stats/{path} and POST /api/files/stats, a folder's size
+  ([#1786](https://github.com/jupyter-naas/abi/pull/1786),
+  [`9d259cc`](https://github.com/jupyter-naas/abi/commit/9d259ccb9a4b54715d338d5ebf21132cdf7d3c98))
+
+- **nexus**: Folder rows show their size when in view, and a folder's Details offer Calculate size
+  ([#1786](https://github.com/jupyter-naas/abi/pull/1786),
+  [`f8cb4f1`](https://github.com/jupyter-naas/abi/commit/f8cb4f10c83f458358d1ca92fda4e24a417e55e3))
+
+- **nexus**: Folder sizes on the web, a cache per path and a batcher per view; every write drops
+  them ([#1786](https://github.com/jupyter-naas/abi/pull/1786),
+  [`fa5242c`](https://github.com/jupyter-naas/abi/commit/fa5242c234b0163f8ac1f2b7282103a9af9d60d3))
+
+
 ## v7.18.0 (2026-12-04)
 
 ### Bug Fixes
