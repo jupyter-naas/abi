@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime
+from typing import Protocol
 
 
 class FilesDomainError(Exception):
@@ -76,12 +77,14 @@ class ArchiveTooLargeError(FilesDomainError):
         max_files: int,
         max_bytes: int,
         truncated: bool = False,
+        prepared: bool = False,
     ):
         self.file_count = file_count
         self.total_bytes = total_bytes
         self.max_files = max_files
         self.max_bytes = max_bytes
         self.truncated = truncated
+        self.prepared = prepared
         if file_count > max_files:
             found = f"more than {max_files:,} files" if truncated else f"{file_count:,} files"
         elif total_bytes > max_bytes:
@@ -92,8 +95,10 @@ class ArchiveTooLargeError(FilesDomainError):
             )
         else:
             found = "more than the limits allow"
+        # ``prepared``: past the limits of an archive prepared in the background (S2).
+        what = "prepare as an archive" if prepared else "download at once"
         super().__init__(
-            f"This folder is too large to download at once: {found} "
+            f"This folder is too large to {what}: {found} "
             f"(limit {max_files:,} files or {format_bytes(max_bytes)}). "
             "Download a sub-folder instead."
         )
@@ -102,6 +107,21 @@ class ArchiveTooLargeError(FilesDomainError):
 class ArchiveStreamError(FilesDomainError):
     """An archive could not be finished after its first bytes were sent: the
     stream ends there (the client sees an interrupted download)."""
+
+
+class ArchiveCancelledError(FilesDomainError):
+    """An archive being built was stopped (cancelled, or its worker stopping):
+    raised by its progress between entries, it ends the build."""
+
+
+class ArchiveProgress(Protocol):
+    """What ``FilesService.iter_folder_archive`` tells of its progress: the bytes
+    of each read, then each entry written. Either may raise
+    ``ArchiveCancelledError`` to stop the archive."""
+
+    def read(self, size: int) -> None: ...
+
+    def entry_done(self, entry: ArchiveEntry) -> None: ...
 
 
 class ExtractTooLargeError(FilesDomainError):
@@ -120,10 +140,12 @@ class UnsupportedArchiveError(FilesDomainError):
 
 @dataclass(frozen=True)
 class ArchiveLimits:
-    """What a folder archive built while the client waits may hold."""
+    """What a folder archive may hold: built while the client waits (the
+    defaults), or ``prepared`` in the background (S2, larger limits)."""
 
     max_files: int = 2_000
     max_bytes: int = 500 * 1024 * 1024
+    prepared: bool = False
 
 
 @dataclass(frozen=True)
