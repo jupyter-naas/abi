@@ -5,6 +5,7 @@ import os
 import shutil
 import stat
 import tarfile
+import time
 import zipfile
 from collections.abc import Iterator
 from dataclasses import dataclass
@@ -79,6 +80,7 @@ class FilesService:
     max_extract_ratio = 100
     max_extract_ratio_floor = 16 * 1024 * 1024
     archive_chunk_size = 64 * 1024
+    archive_flush_seconds = 0.5
 
     _EXTRACTABLE_SUFFIXES = (
         ".tar.gz",
@@ -515,8 +517,15 @@ class FilesService:
         interrupted download, never a stack trace inside the zip.
         """
         sink = _ZipSink()
+        last_yield = time.monotonic()
         with zipfile.ZipFile(sink, mode="w", compression=zipfile.ZIP_DEFLATED) as zip_file:
             for entry in plan.entries:
+                # Many small, compressible files can take long to fill a chunk:
+                # what is ready leaves at least every ``archive_flush_seconds``,
+                # so a proxy never sees a silent body.
+                if sink.pending and time.monotonic() - last_yield >= self.archive_flush_seconds:
+                    last_yield = time.monotonic()
+                    yield sink.drain()
                 try:
                     chunks = self._open_object_chunks(entry)
                 except Exceptions.ObjectNotFound:
@@ -533,6 +542,7 @@ class FilesService:
                         for chunk in chunks:
                             out.write(chunk)
                             if sink.pending >= self.archive_chunk_size:
+                                last_yield = time.monotonic()
                                 yield sink.drain()
                 except ArchiveStreamError:
                     raise
@@ -541,8 +551,6 @@ class FilesService:
                     raise ArchiveStreamError(f"Failed to read {entry.arcname}") from None
                 finally:
                     chunks.close()
-                if sink.pending:
-                    yield sink.drain()
         if sink.pending:
             yield sink.drain()
 

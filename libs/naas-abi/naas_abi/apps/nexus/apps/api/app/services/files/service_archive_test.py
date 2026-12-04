@@ -4,6 +4,7 @@ byte, then streamed as it is built, each object read in chunks (#1786)."""
 from __future__ import annotations
 
 import io
+import os
 import zipfile
 from collections import Counter
 
@@ -208,7 +209,8 @@ def test_at_the_limits_the_archive_is_allowed(storage) -> None:
 
 def test_the_zip_streams_before_the_last_object_is_read(storage) -> None:
     for index in range(30):
-        storage.inner.put_object(f"{DRIVE}/stream", f"f{index:02}.bin", bytes([index]) * 4096)
+        # Incompressible: 30 x 4 KiB fill more than one chunk of the zip.
+        storage.inner.put_object(f"{DRIVE}/stream", f"f{index:02}.bin", os.urandom(4096))
     service = _service(storage)
     plan = service.plan_folder_archive(f"{DRIVE}/stream")
 
@@ -324,3 +326,20 @@ def test_renaming_a_folder_moves_every_file_and_marker(storage) -> None:
         assert storage.inner.get_object(f"{DRIVE}/moved{folder}", ".nexus_folder") == b""
     _, members = _zip(service, f"{DRIVE}/moved")
     assert members == files
+
+
+def test_small_files_slow_to_read_still_stream_steadily(storage, monkeypatch) -> None:
+    """Compressible files that each take a while to read (a remote store) fill a
+    chunk slowly: what is ready leaves anyway, so the body is never silent."""
+    for index in range(10):
+        storage.inner.put_object(f"{DRIVE}/slow", f"f{index}.txt", b"x" * 100)
+    service = _service(storage)
+    monkeypatch.setattr(service, "archive_flush_seconds", 0.0)
+    plan = service.plan_folder_archive(f"{DRIVE}/slow")
+
+    chunks = service.iter_folder_archive(plan)
+    first = next(chunks)
+
+    assert first.startswith(b"PK")
+    assert len(storage.reads) <= 2
+    assert len(list(chunks)) >= 5
