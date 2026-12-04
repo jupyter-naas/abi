@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Any
 
 from naas_abi import ABIModule
+from naas_abi.apps.nexus.apps.api.app.services.coordination.runtime import INVALIDATION
 from naas_abi.apps.nexus.apps.api.app.services.graph.access import (
     GraphAccessScope,
     workspace_graph_operation,
@@ -134,6 +135,10 @@ _GRAPH_SCOPE_GENERATIONS: dict[str, int] = {}
 # One generation per graph, advanced by every write to that graph.
 _GRAPH_GENERATIONS: dict[str, int] = {}
 _GRAPH_GENERATIONS_LOCK = threading.Lock()
+# The channels on which the API processes advance these together (``coordination``).
+CHANNEL_GRAPH = "graph.generation"
+CHANNEL_SCOPE = "graph.scope"
+CHANNEL_WIPE = "graph.wipe"
 
 
 def _readable_graphs(triple_store: Any) -> Any:
@@ -653,9 +658,38 @@ def _invalidate_graph_cache(graph_uri: str) -> None:
     periodic prune, which bounds the cache directory.
     """
     graph = str(graph_uri)
+    _advance_graph(graph)
+    # The other API processes key the same (shared) cache files (#1795).
+    INVALIDATION.tell_others(CHANNEL_GRAPH, graph)
+    _schedule_cache_prune()
+
+
+def _advance_graph(graph: str | None) -> None:
+    if graph is None:
+        return
     with _GRAPH_GENERATIONS_LOCK:
         _GRAPH_GENERATIONS[graph] = _GRAPH_GENERATIONS.get(graph, 0) + 1
-    _schedule_cache_prune()
+
+
+def _advance_scope(namespace: str | None) -> None:
+    if namespace is None:
+        return
+    with _GRAPH_GENERATIONS_LOCK:
+        _GRAPH_SCOPE_GENERATIONS[namespace] = _GRAPH_SCOPE_GENERATIONS.get(namespace, 0) + 1
+
+
+def _advance_wipe(_key: str | None = None) -> None:
+    global _GRAPH_CACHE_GENERATION
+    with _GRAPH_GENERATIONS_LOCK:
+        _GRAPH_CACHE_GENERATION += 1
+        _GRAPH_SCOPE_GENERATIONS.clear()
+
+
+# What another API process wrote, reset or wiped moves this process's keys too: the
+# generations differ between processes, so any change of the digest is enough.
+INVALIDATION.on(CHANNEL_GRAPH, _advance_graph)
+INVALIDATION.on(CHANNEL_SCOPE, _advance_scope)
+INVALIDATION.on(CHANNEL_WIPE, _advance_wipe)
 
 
 # The derived-cache directory is bounded: entries older than this, then the
@@ -727,9 +761,8 @@ def clear_graph_service_caches() -> None:
     refresh: schema-derived caches (``bfo_parent_*``, ``property_kind_*``,
     ``ontology_label_*``) keep a 1-day TTL and can outlive ontology edits.
     """
-    global _GRAPH_CACHE_GENERATION
-    _GRAPH_CACHE_GENERATION += 1
-    _GRAPH_SCOPE_GENERATIONS.clear()
+    _advance_wipe()
+    INVALIDATION.tell_others(CHANNEL_WIPE)
     for _, adapter in _cache._adapters:
         cache_dir = getattr(adapter, "cache_dir", None)
         if cache_dir and Path(cache_dir).exists():
@@ -2207,7 +2240,8 @@ class GraphService:
     async def clear_cache(self, workspace_id: str) -> None:
         """Invalidate this workspace's caches without flushing other workspaces."""
         namespace = self._get_triple_store().cache_namespace
-        _GRAPH_SCOPE_GENERATIONS[namespace] = _GRAPH_SCOPE_GENERATIONS.get(namespace, 0) + 1
+        _advance_scope(namespace)
+        INVALIDATION.tell_others(CHANNEL_SCOPE, namespace)
 
     @workspace_graph_operation()
     async def list_graphs(self, workspace_id: str) -> list[GraphPackData]:
