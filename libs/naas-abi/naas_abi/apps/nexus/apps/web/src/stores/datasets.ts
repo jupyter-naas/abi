@@ -4,6 +4,15 @@ import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import { createWorkspaceDatasetsApi, type DatasetsApi } from '@/components/datasets/datasets-api';
 import type { DatasetInfo, DatasetQueryResult } from '@/components/datasets/datasets-types';
+import {
+  FEATURE_LIST_TTL_MS,
+  cachedFetch,
+  defineWorkspaceList,
+  peekList,
+  prefetchList,
+} from '@/lib/feature-list-cache';
+import { defineResource, onResourceSessionChange, pathUnder } from '@/lib/resource-cache';
+import { authFetch } from './auth';
 import { useWorkspaceStore } from './workspace';
 
 export type {
@@ -14,9 +23,51 @@ export type {
   DatasetSnapshot,
 } from '@/components/datasets/datasets-types';
 
+/** A change under `/api/datasets` (create, upload, drop); a SQL query only reads. */
+const changesDatasets = (path: string) => pathUnder(path, '/api/datasets') && !path.endsWith('/query');
+
+/** A workspace's tables (`GET /api/datasets/?workspace_id=`), the page's and the sidebar's. */
+export const DATASETS_LIST = defineWorkspaceList('datasets-list', FEATURE_LIST_TTL_MS.datasets, changesDatasets);
+
+/** The row counts of a namespace's tables (`GET /api/datasets/rows`): each count reads them all. */
+export const DATASET_ROWS = defineResource<{ workspaceId: string; namespace: string }>({
+  name: 'dataset-rows',
+  ttlMs: FEATURE_LIST_TTL_MS.datasetRows,
+  key: ({ workspaceId, namespace }) => `${workspaceId}\u0000${namespace}`,
+  backendCache: false,
+  invalidatedBy: changesDatasets,
+});
+
+const parseList = (body: unknown): DatasetInfo[] => (body as { datasets?: DatasetInfo[] } | null)?.datasets ?? [];
+const parseRows = (body: unknown): Record<string, number> =>
+  (body as { rows?: Record<string, number> } | null)?.rows ?? {};
+
+/** The row counts held for each namespace of `datasets`, put on its tables (no request). */
+function withHeldRows(workspaceId: string, datasets: DatasetInfo[]): DatasetInfo[] {
+  let out = datasets;
+  for (const namespace of new Set(datasets.map((t) => t.namespace))) {
+    const held = peekList(DATASET_ROWS, { workspaceId, namespace }, parseRows);
+    if (held) out = withRowCounts(out, namespace, held.data);
+  }
+  return out;
+}
+
+/** Warm a workspace's tables (rail hover); the counts follow when the page opens. */
+export function prefetchDatasets(workspaceId: string): void {
+  const params = { workspaceId };
+  prefetchList(DATASETS_LIST, params, () =>
+    authFetch(`/api/datasets/?${new URLSearchParams({ workspace_id: workspaceId })}`),
+  );
+}
+
 interface DatasetsState {
   datasets: DatasetInfo[];
+  /** True only while there is no list to show for the workspace (never during a background refresh). */
   loading: boolean;
+  /** A read in flight, shown list or not (the Refresh entry says it). */
+  refreshing: boolean;
+  /** A list of the workspace is shown (empty or not). */
+  loaded: boolean;
   error: string | null;
   /** The workspace the datasets (and the filters) belong to. */
   workspaceId: string | null;
@@ -26,7 +77,8 @@ interface DatasetsState {
   namespaceFilter: string[];
   /** The sidebar's search (a table's name, its namespace or a column). Not persisted. */
   searchQuery: string;
-  fetchDatasets: (workspaceId?: string | null) => Promise<void>;
+  /** Shows the tables held at once; reads them (and their counts) again when old, or on `force`. */
+  fetchDatasets: (workspaceId?: string | null, options?: { force?: boolean }) => Promise<void>;
   toggleNamespace: (namespace: string) => void;
   toggleNamespaceFilter: (namespace: string) => void;
   setNamespaceFilter: (namespaces: string[]) => void;
@@ -85,48 +137,69 @@ export const useDatasetsStore = create<DatasetsState>()(
     (set, get) => ({
       datasets: [],
       loading: false,
+      refreshing: false,
+      loaded: false,
       error: null,
       workspaceId: null,
       collapsedNamespaces: [],
       namespaceFilter: [],
       searchQuery: '',
 
-      fetchDatasets: (workspaceId) => {
+      fetchDatasets: (workspaceId, options) => {
         const id = requireWorkspaceId(workspaceId);
-        if (inflight?.workspaceId === id) return inflight.promise;
+        const force = !!options?.force;
+        if (!force && inflight?.workspaceId === id) return inflight.promise;
         const run = async () => {
           const mine = ++generation;
+          const params = { workspaceId: id };
           // Another workspace: its own tables and no filter carried over.
           if (get().workspaceId !== id) {
-            set({ workspaceId: id, datasets: [], namespaceFilter: [], searchQuery: '' });
+            set({ workspaceId: id, datasets: [], loaded: false, namespaceFilter: [], searchQuery: '' });
           }
-          set({ loading: true, error: null });
-          const api = createWorkspaceDatasetsApi(id);
+          // The tables (and counts) held show at once; a background read never empties them.
+          const held = peekList(DATASETS_LIST, params, parseList);
+          if (held) set({ datasets: withHeldRows(id, held.data), loaded: true, loading: false, error: null });
+          else set({ loading: !get().loaded, error: null });
           let datasets: DatasetInfo[];
-          try {
-            datasets = await api.list();
-          } catch (error) {
-            inflight = null;
-            if (get().workspaceId === id)
-              set({
-                loading: false,
-                error: error instanceof Error ? error.message : 'Failed to load datasets',
-              });
-            return;
+          if (held?.fresh && !force) {
+            datasets = held.data;
+            set({ refreshing: false });
+          } else {
+            set({ refreshing: true });
+            try {
+              datasets = await createWorkspaceDatasetsApi(id, cachedFetch(DATASETS_LIST, params, authFetch, { force })).list();
+            } catch (error) {
+              if (inflight?.workspaceId === id) inflight = null;
+              if (get().workspaceId === id && mine === generation)
+                set({
+                  loading: false,
+                  refreshing: false,
+                  error: error instanceof Error ? error.message : 'Failed to load datasets',
+                });
+              return;
+            }
+            if (get().workspaceId !== id || mine !== generation) return;
+            // The rows counted for the previous list stay shown until their namespace is counted again.
+            const previous = new Map(get().datasets.map((t) => [`${t.namespace}.${t.name}`, t.rows]));
+            const kept = withHeldRows(id, datasets).map((t) => ({
+              ...t,
+              rows: t.rows ?? previous.get(`${t.namespace}.${t.name}`) ?? null,
+            }));
+            set({ datasets: kept, loaded: true, loading: false, refreshing: false });
           }
           // The list is in: a refresh from now on lists again (and drops these counts).
           if (inflight?.workspaceId === id) inflight = null;
-          if (get().workspaceId !== id || mine !== generation) return;
-          // The rows counted for the previous list stay shown until their namespace is counted again.
-          const previous = new Map(get().datasets.map((t) => [`${t.namespace}.${t.name}`, t.rows]));
-          const kept = datasets.map((t) => ({ ...t, rows: t.rows ?? previous.get(`${t.namespace}.${t.name}`) ?? null }));
-          set({ datasets: kept, loading: false });
-          // Then the rows, namespace by namespace, without holding the list.
-          const pending = [...new Set(datasets.map((t) => t.namespace))];
+          // Then the rows, namespace by namespace, without holding the list: a fresh count held is not asked again.
+          const pending = [...new Set(datasets.map((t) => t.namespace))].filter(
+            (namespace) => force || !peekList(DATASET_ROWS, { workspaceId: id, namespace }, parseRows)?.fresh,
+          );
           const worker = async () => {
             for (let ns = pending.shift(); ns !== undefined; ns = pending.shift()) {
               try {
-                const counts = await api.rows!(ns);
+                const counts = await createWorkspaceDatasetsApi(
+                  id,
+                  cachedFetch(DATASET_ROWS, { workspaceId: id, namespace: ns }, authFetch, { force }),
+                ).rows!(ns);
                 if (get().workspaceId !== id || mine !== generation) return;
                 set({ datasets: withRowCounts(get().datasets, ns, counts) });
               } catch {
@@ -138,7 +211,12 @@ export const useDatasetsStore = create<DatasetsState>()(
           await Promise.all(Array.from({ length: ROW_COUNT_CONCURRENCY }, worker));
         };
         const promise = run();
-        inflight = { workspaceId: id, promise };
+        const call = { workspaceId: id, promise };
+        inflight = call;
+        // A run that never waited (the tables held were fresh) cleared nothing: done, it goes.
+        void promise.finally(() => {
+          if (inflight === call) inflight = null;
+        });
         return promise;
       },
 
@@ -172,3 +250,19 @@ export const useDatasetsStore = create<DatasetsState>()(
     { name: 'nexus-datasets', partialize: (state) => ({ collapsedNamespaces: state.collapsedNamespaces }) },
   ),
 );
+
+// Another identity: nothing of the previous one is shown (the filters go with the workspace).
+onResourceSessionChange(() => {
+  inflight = null;
+  generation += 1;
+  useDatasetsStore.setState({
+    datasets: [],
+    workspaceId: null,
+    loading: false,
+    refreshing: false,
+    loaded: false,
+    error: null,
+    namespaceFilter: [],
+    searchQuery: '',
+  });
+});

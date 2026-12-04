@@ -127,6 +127,19 @@ export function readList<P>(
 }
 
 /**
+ * A fetcher (as the feature APIs take one) whose every call reads `policy`'s answer for
+ * `params` through the cache: for an API object whose list call is the only one made with it.
+ */
+export function cachedFetch<P>(
+  policy: ResourcePolicy<P>,
+  params: P,
+  base: (url: string, init?: RequestInit) => Promise<Response>,
+  options: ReadOptions = {},
+): (url: string, init?: RequestInit) => Promise<Response> {
+  return (url, init) => readList(policy, params, () => base(url, init), options);
+}
+
+/**
  * Warm a list (rail hover): read it unless a fresh answer is held or a read is in flight.
  * Nothing happens before the session is confirmed (nothing would be kept); a failure is
  * left to the page, which reads again.
