@@ -47,7 +47,24 @@ class FilesArchiveConfig(BaseModel):
     )
 
 
+class FilesStatsConfig(BaseModel):
+    """A folder's size and file count, computed on demand and cached (#1786 S3).
+
+    One recursive listing counts at most ``max_objects`` files: past it the answer
+    is ``truncated`` ("more than 10,000 files"). An answer is kept ``ttl_seconds``
+    in the key-value store, unless a write under the folder drops it first. An API
+    process computes at most ``max_concurrent`` folders at once; the others wait.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    max_objects: int = Field(default=10_000, ge=1)
+    ttl_seconds: int = Field(default=300, ge=1)
+    max_concurrent: int = Field(default=4, ge=1)
+
+
 class FilesConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     archive: FilesArchiveConfig = Field(default_factory=FilesArchiveConfig)
+    stats: FilesStatsConfig = Field(default_factory=FilesStatsConfig)
