@@ -25,6 +25,7 @@ from naas_abi_core.services.vector_store.VectorStoreService import VectorStoreSe
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, model_validator
 
 from naas_abi.apps.nexus.access_config import NexusMigrationConfig, NexusModelsConfig
+from naas_abi.apps.nexus.files_config import FilesConfig
 from naas_abi.apps.nexus.graph_policy_config import WorkspaceGraphPolicyConfig
 from naas_abi.apps.nexus.maps_seed_config import WorkspaceMapsSeedConfig
 from naas_abi.apps.nexus.user_seed_config import UserSeedConfig
@@ -564,6 +565,9 @@ class NexusConfig(BaseModel):
     models: NexusModelsConfig = Field(default_factory=NexusModelsConfig)
     # The access move's choices (``NexusMigrationConfig``).
     migration: NexusMigrationConfig = Field(default_factory=NexusMigrationConfig)
+    # Files: the limits of a folder archive (``files.archive``: max_files,
+    # max_bytes, max_concurrent, max_per_user).
+    files: FilesConfig = Field(default_factory=FilesConfig)
 
 
 # Settings the Nexus ``Settings`` also reads from the environment. Passing
@@ -573,7 +577,10 @@ class NexusConfig(BaseModel):
 # ``api_url`` and ``frontend_url`` too: ``abi dev up`` binds each worktree's own
 # ports and tells the API through ``API_URL`` / ``FRONTEND_URL``, which the
 # sign-in redirect URI (``<api_url>/api/auth/oidc/callback``) must follow.
+# ``files`` too: the archive limits may come from ``FILES`` (JSON) when the yaml
+# has no ``files:``.
 _ENV_OVERRIDABLE_NEXUS_FIELDS = (
+    "files",
     "secret_key",
     "secrets_encryption_key",
     "environment",

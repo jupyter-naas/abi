@@ -46,11 +46,62 @@ class UploadTooLargeError(FilesDomainError):
         super().__init__(f"File too large. Max size is {max_size_bytes // (1024 * 1024)}MB")
 
 
+def format_bytes(size: int) -> str:
+    """``size`` for a person: ``500 MB``, ``3.2 GB`` (binary units, as the web app)."""
+    value = float(size)
+    for unit in ("B", "KB", "MB", "GB"):
+        if value < 1024 or unit == "GB":
+            break
+        value /= 1024
+    if unit == "B":
+        return f"{size} B"
+    text = f"{value:.1f}".removesuffix(".0")
+    return f"{text} {unit}"
+
+
 class ArchiveTooLargeError(FilesDomainError):
-    def __init__(self, file_count: int, max_files: int):
+    """A folder past the synchronous archive limits, found before any byte is sent.
+
+    ``truncated``: the listing stopped at the first object past a limit, so
+    ``file_count`` and ``total_bytes`` are what was counted so far ("more than").
+    """
+
+    code = "archive_too_large"
+
+    def __init__(
+        self,
+        *,
+        file_count: int,
+        total_bytes: int,
+        max_files: int,
+        max_bytes: int,
+        truncated: bool = False,
+    ):
         self.file_count = file_count
+        self.total_bytes = total_bytes
         self.max_files = max_files
-        super().__init__(f"Folder is too large to archive: {file_count} files (limit {max_files})")
+        self.max_bytes = max_bytes
+        self.truncated = truncated
+        if file_count > max_files:
+            found = f"more than {max_files:,} files" if truncated else f"{file_count:,} files"
+        elif total_bytes > max_bytes:
+            found = (
+                f"more than {format_bytes(max_bytes)}"
+                if truncated
+                else f"{format_bytes(total_bytes)}"
+            )
+        else:
+            found = "more than the limits allow"
+        super().__init__(
+            f"This folder is too large to download at once: {found} "
+            f"(limit {max_files:,} files or {format_bytes(max_bytes)}). "
+            "Download a sub-folder instead."
+        )
+
+
+class ArchiveStreamError(FilesDomainError):
+    """An archive could not be finished after its first bytes were sent: the
+    stream ends there (the client sees an interrupted download)."""
 
 
 class ExtractTooLargeError(FilesDomainError):
@@ -65,6 +116,34 @@ class InvalidArchiveError(FilesDomainError):
 
 class UnsupportedArchiveError(FilesDomainError):
     pass
+
+
+@dataclass(frozen=True)
+class ArchiveLimits:
+    """What a folder archive built while the client waits may hold."""
+
+    max_files: int = 2_000
+    max_bytes: int = 500 * 1024 * 1024
+
+
+@dataclass(frozen=True)
+class ArchiveEntry:
+    """One file of a planned archive: its path in the drive, its name in the zip."""
+
+    path: str
+    arcname: str
+    size: int
+    modified: datetime | None = None
+
+
+@dataclass(frozen=True)
+class ArchivePlan:
+    """A folder archive checked against the limits, ready to stream."""
+
+    filename: str
+    entries: tuple[ArchiveEntry, ...]
+    file_count: int
+    total_bytes: int
 
 
 @dataclass(frozen=True)
