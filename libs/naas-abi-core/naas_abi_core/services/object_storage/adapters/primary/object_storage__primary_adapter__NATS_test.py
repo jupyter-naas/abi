@@ -366,7 +366,7 @@ def test_listing_a_file_maps_to_not_a_directory():
 # ---------------------------------------------------------------------------
 
 
-def _list_recursive(stub, **fields) -> object_storage_pb2.ListObjectsRecursiveResponse:
+def _list_recursive(stub, **fields):
     adapter = ObjectStoragePrimaryAdapterNATS(stub, SECRET)
     request = _FakeRequest(
         data=object_storage_pb2.ListObjectsRecursiveRequest(
