@@ -5,7 +5,10 @@ from __future__ import annotations
 import pytest
 from naas_abi import NexusConfig, nexus_settings_kwargs
 from naas_abi.apps.nexus.apps.api.app.core.config import Settings
-from naas_abi.apps.nexus.files_config import FilesArchiveConfig
+from naas_abi.apps.nexus.files_config import (
+    FilesArchiveBackgroundConfig,
+    FilesArchiveConfig,
+)
 
 
 @pytest.fixture
@@ -47,3 +50,40 @@ def test_the_environment_sets_them_when_the_yaml_does_not(
 def test_a_limit_is_positive() -> None:
     with pytest.raises(ValueError):
         FilesArchiveConfig(max_files=0)
+
+
+def test_a_prepared_archive_defaults_to_50000_files_20_gib_two_per_user_two_in_all_24_h(
+    clean_env,
+) -> None:
+    background = Settings().files.archive.background
+
+    assert background == FilesArchiveBackgroundConfig(
+        max_files=50_000,
+        max_bytes=20 * 1024**3,
+        max_per_user=2,
+        max_concurrent=2,
+        retention_hours=24,
+    )
+
+
+def test_the_yaml_and_the_environment_set_the_prepared_archive(
+    clean_env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config = NexusConfig(files={"archive": {"background": {"max_files": 80_000}}})
+    assert (
+        Settings(**nexus_settings_kwargs(config)).files.archive.background.max_files
+        == 80_000
+    )
+
+    monkeypatch.setenv("FILES", '{"archive": {"background": {"retention_hours": 2}}}')
+    background = Settings(
+        **nexus_settings_kwargs(NexusConfig())
+    ).files.archive.background
+    assert (background.retention_hours, background.max_concurrent) == (2, 2)
+
+
+def test_a_prepared_archive_limit_is_positive_and_unknown_keys_are_refused() -> None:
+    with pytest.raises(ValueError):
+        FilesArchiveBackgroundConfig(retention_hours=0)
+    with pytest.raises(ValueError):
+        FilesArchiveBackgroundConfig(max_jobs=3)
