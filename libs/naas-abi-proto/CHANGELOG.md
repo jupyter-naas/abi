@@ -2,6 +2,14 @@
 
 <!-- version list -->
 
+## v0.9.0 (2026-12-04)
+
+### Features
+
+- **proto**: List objects recursively with sizes and limits
+  ([`199c76b`](https://github.com/jupyter-naas/abi/commit/199c76b55ee0a3aab6bd67f4e28a06b279be77a2))
+
+
 ## v0.8.0 (2026-12-03)
 
 ### Code Style
