@@ -3,6 +3,10 @@ from __future__ import annotations
 from fastapi import Depends, HTTPException, Request
 from naas_abi.apps.nexus.apps.api.app.core import config as nexus_config
 from naas_abi.apps.nexus.apps.api.app.services.files.files__schema import ArchiveLimits
+from naas_abi.apps.nexus.apps.api.app.services.files.folder_stats.runtime import (
+    folder_stats_cache,
+    stats_limits,
+)
 from naas_abi.apps.nexus.apps.api.app.services.files.service import FilesService
 from naas_abi_core.services.object_storage.ObjectStorageService import ObjectStorageService
 
@@ -29,7 +33,14 @@ def get_object_storage(request: Request) -> ObjectStorageService:
 def get_files_service(
     storage: ObjectStorageService = Depends(get_object_storage),
 ) -> FilesService:
-    return FilesService(storage=storage, archive_limits=archive_limits())
+    """The Files service of a request: its writes drop the cached folder sizes they
+    change (#1786 S3), in the cache every API process shares."""
+    return FilesService(
+        storage=storage,
+        archive_limits=archive_limits(),
+        stats_cache=folder_stats_cache(),
+        stats_limits=stats_limits(),
+    )
 
 
 def archive_limits() -> ArchiveLimits:

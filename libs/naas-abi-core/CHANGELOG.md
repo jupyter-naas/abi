@@ -24,6 +24,24 @@
 
 <!-- version list -->
 
+## v6.10.0 (2026-12-04)
+
+### Features
+
+- **iam**: Read principals, group members and memberships in batches
+  ([#1789](https://github.com/jupyter-naas/abi/pull/1789),
+  [`ec555a7`](https://github.com/jupyter-naas/abi/commit/ec555a773543987ca7919b299c3f817c4fc9f437))
+
+
+## v6.9.1 (2026-12-04)
+
+### Bug Fixes
+
+- **object-storage**: The FS adapter streams an upload outside its lock and leaves no temp file
+  ([#1786](https://github.com/jupyter-naas/abi/pull/1786),
+  [`d9ce192`](https://github.com/jupyter-naas/abi/commit/d9ce192bd4ca1a997ec8d5d4ef245859d4d7661b))
+
+
 ## v6.9.0 (2026-12-04)
 
 ### Documentation

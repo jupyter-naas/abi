@@ -175,6 +175,13 @@ def _resolve_exception_mapping(exc: Exception) -> tuple[int, str] | None:
     return None
 
 
+def http_status_of(exc: Exception) -> tuple[int, str] | None:
+    """The status and detail a route would answer for ``exc``, None for an
+    exception no handler maps: for a route that answers several items, each with
+    its own outcome (``POST /api/files/stats``)."""
+    return _resolve_exception_mapping(exc)
+
+
 async def service_exception_handler(_: Request, exc: Exception) -> JSONResponse:
     mapping = _resolve_exception_mapping(exc)
     if mapping is None:

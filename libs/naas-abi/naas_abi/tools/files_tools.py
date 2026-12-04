@@ -37,9 +37,16 @@ _MAX_READ_CHARS = 40_000
 
 def _service() -> Any:
     from naas_abi import ABIModule
+    from naas_abi.apps.nexus.apps.api.app.services.files.folder_stats.runtime import (
+        folder_stats_cache,
+    )
     from naas_abi.apps.nexus.apps.api.app.services.files.service import FilesService
 
-    return FilesService(storage=ABIModule.get_instance().engine.services.object_storage)
+    # The agent's writes drop the folder sizes they change, as the routes' do.
+    return FilesService(
+        storage=ABIModule.get_instance().engine.services.object_storage,
+        stats_cache=folder_stats_cache(),
+    )
 
 
 def _scoped(

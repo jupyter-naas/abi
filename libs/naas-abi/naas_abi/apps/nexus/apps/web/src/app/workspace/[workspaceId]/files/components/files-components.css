@@ -337,3 +337,23 @@
   font-size: 13px;
   text-align: center;
 }
+
+/* Folder details (#1786 S3): location, size and file count. */
+.files-folder-details {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: var(--space-2) var(--space-4);
+  margin: 0;
+  font-size: 13px;
+}
+
+.files-folder-details dt {
+  color: var(--muted-foreground-hex);
+}
+
+.files-folder-details dd {
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
