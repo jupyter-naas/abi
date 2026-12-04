@@ -95,13 +95,10 @@ export function peekList<P, T>(
   }
 }
 
-/** Reads begun while no session is confirmed: nothing is kept, but they are still shared. */
-const unkept = new Map<string, Promise<Response>>();
-
 /**
  * Read a list through the cache: fresh from memory, else one request for every caller at
- * the same time. Before the session is confirmed nothing is kept, and callers at the same
- * time still share one request.
+ * the same time (a read in flight is joined, forced or not). Before the session is
+ * confirmed nothing is kept: the read goes to the API as before.
  */
 export function readList<P>(
   policy: ResourcePolicy<P>,
@@ -109,21 +106,7 @@ export function readList<P>(
   load: () => Promise<Response>,
   options: ReadOptions = {},
 ): Promise<Response> {
-  resourceEpoch(); // brings the cache's session up to date
-  if (options.cache || useResourceCache.getState().session !== null) {
-    return readResource(policy, params, load, options);
-  }
-  const key = `${policy.name}\u0000${policy.key(params)}`;
-  let running = unkept.get(key);
-  if (!running) {
-    running = load();
-    unkept.set(key, running);
-    const done = () => {
-      if (unkept.get(key) === running) unkept.delete(key);
-    };
-    running.then(done, done);
-  }
-  return running.then((response) => response.clone());
+  return readResource(policy, params, load, options);
 }
 
 /**
