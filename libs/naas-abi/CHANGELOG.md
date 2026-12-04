@@ -121,6 +121,105 @@
 
 <!-- version list -->
 
+## v7.18.0 (2026-12-04)
+
+### Bug Fixes
+
+- **nexus**: A session whose refresh fails for a moment is kept, answered 503
+  ([#1789](https://github.com/jupyter-naas/abi/pull/1789),
+  [`19abc03`](https://github.com/jupyter-naas/abi/commit/19abc039db4b2e480183d14247198c982ae9d46f))
+
+- **nexus**: Give a session's connection back after each read
+  ([#1785](https://github.com/jupyter-naas/abi/pull/1785),
+  [`0bbb1d6`](https://github.com/jupyter-naas/abi/commit/0bbb1d675de2ec1dfa38ab29898fded298a5ee31))
+
+- **nexus**: No empty flash in the Code panel after a change; Tasks board shown without members
+  ([`19266cc`](https://github.com/jupyter-naas/abi/commit/19266cc5c8fb571371aa0965843cb1688c282ee1))
+
+### Documentation
+
+- **nexus**: ADR for sessions that release their reads; AGENTS.md rules
+  ([#1785](https://github.com/jupyter-naas/abi/pull/1785),
+  [`636e370`](https://github.com/jupyter-naas/abi/commit/636e370f1301dbe294b74a6ba723aaf7c8131c45))
+
+### Features
+
+- **nexus**: A load test of the API with signed-in virtual users
+  ([#1758](https://github.com/jupyter-naas/abi/pull/1758),
+  [`d251274`](https://github.com/jupyter-naas/abi/commit/d25127490d48908359f5e7b53e6ac0a6d61afe2a))
+
+- **nexus**: Code repositories and Marketplace lists on the resource cache
+  ([`30a1829`](https://github.com/jupyter-naas/abi/commit/30a1829156607789be9a45915dd01133b8677c57))
+
+- **nexus**: Datasets list and row counts on the resource cache
+  ([`bcf4b71`](https://github.com/jupyter-naas/abi/commit/bcf4b7132219c253e9f2e9cf57cc26be881981f3))
+
+- **nexus**: Files views on the resource cache; drop the dead openFilesEntry
+  ([`33c9347`](https://github.com/jupyter-naas/abi/commit/33c9347c5758e1c44538ec4f6b5d4c2ccc2941f3))
+
+- **nexus**: Office gallery lists on the resource cache
+  ([`bbf63e6`](https://github.com/jupyter-naas/abi/commit/bbf63e674b07ac6af8e709c170ca6bc60a0df44b))
+
+- **nexus**: One cached apps list for Home, the Apps page and its panel
+  ([`9e1b2ad`](https://github.com/jupyter-naas/abi/commit/9e1b2ad6583b963175531db47d02a4f6a8bb6016))
+
+- **nexus**: One memory of each feature's last page per tab, kept by the workspace shell, cleared at
+  sign-out ([#1757](https://github.com/jupyter-naas/abi/pull/1757),
+  [`99ac38e`](https://github.com/jupyter-naas/abi/commit/99ac38e215e69ea2135d43bb8ff4ba76378127cd))
+
+- **nexus**: Page-load measurement and the perf README
+  ([#1758](https://github.com/jupyter-naas/abi/pull/1758),
+  [`8c867c9`](https://github.com/jupyter-naas/abi/commit/8c867c90ed4df5670a7e47b918ff90a134b3cf4d))
+
+- **nexus**: Phone nav reopens each feature's last page; More gains Documents, Sheets, Tasks,
+  Orchestrations ([#1759](https://github.com/jupyter-naas/abi/pull/1759),
+  [`141ffe9`](https://github.com/jupyter-naas/abi/commit/141ffe9bfa3dd2519eb75c7d5e7e9b82a4f4c58e))
+
+- **nexus**: Stale-while-revalidate reads for feature lists on the resource cache
+  ([`3d53927`](https://github.com/jupyter-naas/abi/commit/3d539272c5d8dd945cfdb064a4ad5dc5b406a6d9))
+
+- **nexus**: Tasks reads on the resource cache
+  ([`3f8799b`](https://github.com/jupyter-naas/abi/commit/3f8799b9ac64a404671a28107f241e146dcf8f5b))
+
+- **nexus**: The rail warms a section's list data on hover intent
+  ([`c7e30b5`](https://github.com/jupyter-naas/abi/commit/c7e30b53079ef3edadc2cc276cd20bf591a80e00))
+
+- **nexus**: The rail, quick open and the Home desk reopen a feature on its last page; Files no
+  longer resets to All Views ([#1757](https://github.com/jupyter-naas/abi/pull/1757),
+  [`6d19412`](https://github.com/jupyter-naas/abi/commit/6d1941214b60a4dcaa2ebfe4f8064f0006dd1177))
+
+- **nexus**: Vectors collections on the resource cache
+  ([`4461103`](https://github.com/jupyter-naas/abi/commit/4461103d8d7538c4ae845b3b5201301789442089))
+
+### Performance Improvements
+
+- **nexus**: List members, directories and roles in a fixed number of IAM reads
+  ([#1789](https://github.com/jupyter-naas/abi/pull/1789),
+  [`f021c9f`](https://github.com/jupyter-naas/abi/commit/f021c9f7c5d0716b96fa52ffbbc80e5d00fb9979))
+
+### Refactoring
+
+- **nexus**: Ontology and Apps use the shared feature memory instead of their own
+  ([#1757](https://github.com/jupyter-naas/abi/pull/1757),
+  [`58cd6f0`](https://github.com/jupyter-naas/abi/commit/58cd6f0260285c6afa8d76fd08a6ff831e22cee1))
+
+- **nexus**: ReadList joins the resource cache's flights only
+  ([`ef2241c`](https://github.com/jupyter-naas/abi/commit/ef2241c9c3170875a943648c572d9f7a8c47c550))
+
+- **nexus**: Search reads the Office, Datasets and Vectors lists from the resource cache
+  ([`e681491`](https://github.com/jupyter-naas/abi/commit/e6814914c2705ce5319e65dfbb6c58c011d27d9b))
+
+### Testing
+
+- **nexus**: Signed-in requests waiting on IAM share a small pool; sign-in stays off the loop
+  ([#1785](https://github.com/jupyter-naas/abi/pull/1785),
+  [`1886275`](https://github.com/jupyter-naas/abi/commit/18862753904dcc57c8ead5d26f2f9ff638e876d4))
+
+- **organizations**: Spy on the batched principal read that names the holders
+  ([#1789](https://github.com/jupyter-naas/abi/pull/1789),
+  [`44eb146`](https://github.com/jupyter-naas/abi/commit/44eb14662718f0dfe4ed5c71402637c2c040fd7e))
+
+
 ## v7.17.0 (2026-12-04)
 
 ### Documentation
