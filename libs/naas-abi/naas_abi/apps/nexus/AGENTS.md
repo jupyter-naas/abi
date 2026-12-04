@@ -75,6 +75,15 @@ services/<domain>/
 
 Per workspace policy: every abstract method on a port must be implemented in adapters. Raise `NotImplementedError` for genuinely unsupported features rather than omitting the method.
 
+**Database sessions never wait while holding a connection (#1785).**
+- `AsyncSessionLocal` (and `get_db`, which uses it) makes `ReleasingAsyncSession`s (`core/released_session.py`). A transaction that has only read is committed right after the read, which gives its connection back to the pool before the route awaits IAM, the engine, NATS or anything else.
+- A transaction that wrote, a `FOR UPDATE`, an explicit `begin()`, a savepoint, `connection()`, `run_sync` or a stream keeps its connection until it commits or rolls back.
+- Two rules follow:
+  - Don't hold a write transaction open across an await on another service: commit first.
+  - Open an explicit `begin()` if a multi-statement read really needs one transaction.
+- Pool settings: `DATABASE_POOL_SIZE`, `DATABASE_MAX_OVERFLOW`, `DATABASE_POOL_TIMEOUT`, and `DATABASE_IDLE_IN_TRANSACTION_TIMEOUT_MS`, a safety net that is off by default.
+- ADR `docs/adr/20261204_nexus_request_sessions_release_reads.md`.
+
 ## Database migrations
 
 Plain SQL files at `apps/api/migrations/NNNN_description.sql`, applied in sequential order by `init_db()` on every API startup.
