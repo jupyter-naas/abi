@@ -10,7 +10,7 @@ test('Explorer defaults to dashboard and supports direct instance links', () => 
 });
 test('URI filters accumulate, deduplicate and preserve layout', () => {
   const query = explorerQuery('list=hierarchy&graph=urn%3Aa&class=urn%3APerson',{graph:['urn:a','urn:b'],class:null});
-  assert.deepEqual(explorerScope(query),{graphs:['urn:a','urn:b'],classes:[],activeClass:'',hierarchy:true,dashboard:true,view:'instances'});
+  assert.deepEqual(explorerScope(query),{graphs:['urn:a','urn:b'],classes:[],activeClass:'',hierarchy:true,dashboard:true});
   assert.deepEqual(toggleValue(['a','b'],'a'),['b']);
   assert.deepEqual(toggleValue(['a'],'b'),['a','b']);
   assert.deepEqual(explorerScope('graph=a&graph=a').graphs,['a']);
@@ -71,11 +71,11 @@ test('Graph hints stay off for one selected graph or one visible graph', () => {
   assert.equal(explorerShowsGraphHint(['urn:alpha'], 4, ['urn:alpha', 'urn:other']), false);
 });
 
-test('Explorer tabs preserve the graph and class selection, including direct links', () => {
+test('a graph\'s page keeps the graph and class selection; old Network and Details links land on it', () => {
   const query = 'graph=urn%3AA&graph=urn%3AB&class=urn%3APerson&classFilter=urn%3APerson&list=hierarchy';
   for (const view of ['instances', 'network', 'details']) {
     const scope = explorerScope(explorerQuery(query, { view }));
-    assert.equal(scope.view, view);
+    assert.equal('view' in scope, false);
     assert.equal(scope.dashboard, false);
     assert.deepEqual(scope.graphs, ['urn:A', 'urn:B']);
     assert.equal(scope.activeClass, 'urn:Person');
@@ -83,6 +83,7 @@ test('Explorer tabs preserve the graph and class selection, including direct lin
     assert.equal(scope.hierarchy, true);
   }
   assert.equal(explorerScope('view=network').dashboard, false);
+  assert.equal(explorerScope('view=details').dashboard, false);
   assert.equal(explorerScope('view=unrecognized').dashboard, true);
 });
 

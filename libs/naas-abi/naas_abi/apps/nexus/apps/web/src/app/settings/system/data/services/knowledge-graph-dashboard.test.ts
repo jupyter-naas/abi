@@ -31,17 +31,21 @@ const OVERVIEW: ExplorerOverview = {
   classes: [],
 };
 
+const INSTANCES = {
+  items: [
+    { uri: 'https://ontology.example.org/id/acme', graph_uri: SALES, label: 'Acme', class_uri: 'https://ontology.example.org/Company', class_label: 'Company', properties: {} },
+  ],
+  has_more: false,
+};
+
 vi.mock('@/hooks/use-graph-request', () => ({
   useGraphRequest: (endpoint: string, body: Record<string, unknown>, enabled = true) => {
     if (enabled) reads.push({ endpoint, body });
-    const data = enabled && endpoint.endsWith('overview') ? OVERVIEW : enabled && endpoint.endsWith('catalog') ? { graphs: OVERVIEW.graphs, selected_graphs: [], classes: [] } : null;
+    const data = enabled && endpoint.endsWith('overview') ? OVERVIEW : enabled && endpoint.endsWith('catalog') ? { graphs: OVERVIEW.graphs, selected_graphs: [], classes: [] } : enabled && endpoint.endsWith('instances') ? INSTANCES : null;
     return { data, error: null, loading: false, retry: () => undefined, refresh: () => undefined };
   },
 }));
-vi.mock('@/components/graph/explorer/explorer-network', () => ({ ExplorerNetwork: () => null, preloadExplorerNetwork: () => Promise.resolve() }));
 vi.mock('@/components/graph/instance-inspector', () => ({ InstanceInspector: () => null }));
-vi.mock('@/components/graph/explorer/explorer-class-details', () => ({ ExplorerClassDetails: () => null }));
-vi.mock('@/components/graph/individuals-table', () => ({ IndividualsTable: () => null }));
 const snapshotReads = vi.hoisted(() => ({ count: 0 }));
 vi.mock('./knowledge-graph-snapshots-api', () => ({
   loadSnapshots: async () => {
@@ -89,7 +93,7 @@ describe('Platform Settings › Data › Knowledge graph', () => {
     expect(nav.push).toHaveBeenCalledWith('/settings/data/knowledge-graph?browse=1');
   });
 
-  it('opens a graph on its detail page: its KPIs, then the tabs', async () => {
+  it('opens a graph on its detail page: its KPIs, then its instances as the settings table', async () => {
     mounted = await mount(PlatformKnowledgeGraph, {});
     await mounted.click(mounted.host.querySelector('.graph-tile'));
     const target = nav.push.mock.calls[0][0] as string;
@@ -101,7 +105,24 @@ describe('Platform Settings › Data › Knowledge graph', () => {
     // A graph's page shows the graph, not the store's snapshots.
     expect(mounted.host.querySelector('.kg-snapshots')).toBeNull();
     expect(mounted.host.textContent).toContain('Label coverage');
-    expect([...mounted.host.querySelectorAll('[role="tab"]')].map((t) => t.textContent)).toEqual(['Instances', 'Network', 'Details']);
+    expect(mounted.host.querySelectorAll('[role="tab"]')).toHaveLength(0);
     expect(reads.some((r) => r.endpoint === 'admin/explorer/instances' && (r.body.graph_uris as string[])[0] === SALES)).toBe(true);
+    // The platform reads only: the table, no inspector to open.
+    expect(mounted.host.querySelector('[data-instances-table] [data-sort="label"]')).not.toBeNull();
+    expect(mounted.host.querySelector('tbody tr td')?.textContent).toBe('Acme');
+    expect(mounted.host.querySelector('[data-action="open-instance"]')).toBeNull();
+    expect(mounted.host.querySelector('[data-action="export"]')).not.toBeNull();
+  });
+
+  it('lands old Network and Details links on the instances', async () => {
+    for (const view of ['network', 'details']) {
+      nav.query = `graph=${encodeURIComponent(SALES)}&view=${view}`;
+      mounted = await mount(PlatformKnowledgeGraph, {});
+      expect(mounted.host.querySelector('h2')?.textContent).toBe('Sales');
+      expect(mounted.host.querySelector('[data-instances-table]')).not.toBeNull();
+      expect(reads.some((r) => r.endpoint.endsWith('network'))).toBe(false);
+      await mounted.unmount();
+      mounted = null;
+    }
   });
 });

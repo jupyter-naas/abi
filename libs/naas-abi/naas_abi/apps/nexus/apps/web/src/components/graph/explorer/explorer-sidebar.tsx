@@ -112,7 +112,7 @@ export function GraphExplorerSidebar({ workspaceId }: { workspaceId: string }) {
     latestQuery.current.value = next;
     router.push(`${root}?${next}`, { scroll: false });
   };
-  const select = (uri: string) => navigate({ class: uri, view: scope.dashboard ? 'instances' : scope.view, page: null });
+  const select = (uri: string) => navigate({ class: uri, view: 'instances', page: null });
   const selectedUri = new URLSearchParams(query).get('selected');
   const graphLabels = Object.fromEntries(workspaceGraphs.map((g) => [g.uri, g.label]));
   const workspaceGraphCount = workspaceGraphs.length;
