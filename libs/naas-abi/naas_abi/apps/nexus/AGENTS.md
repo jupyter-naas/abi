@@ -556,13 +556,17 @@ src/app/workspace/[workspaceId]/files/
 │   ├── drive-settings.ts         # "Drive settings…": Platform settings › Drives, shown to holders of nexus:ListDrives
 │   ├── drive-settings.test.ts
 │   ├── download-errors.ts        # describeDownloadError, downloadBlob: why a download failed, in a sentence
-│   └── download-errors.test.ts
+│   ├── download-errors.test.ts
+│   ├── folder-stats.ts           # Folder sizes: sentences, API calls, cache per path, batcher per view
+│   └── folder-stats.test.ts
 ├── components/
 │   ├── files-components.css      # Shared chrome styles (mobile, Drive/View dropdowns, All Views)
 │   ├── files-view-picker.tsx     # Drive and View pickers (sidebar; ontology picker, single choice)
 │   ├── files-views-root.tsx      # All Views: one folder per view; view icons
 │   ├── files-mobile-toolbar.tsx
 │   ├── files-mobile-row.tsx
+│   ├── folder-size.tsx           # FolderSizeLabel: a folder row's size, loaded when in view
+│   ├── folder-details-dialog.tsx # A folder's Details: size, files, "Calculate size"
 │   └── files-add-sheet.tsx
 └── browse/                       # File browser (mobile detail + desktop)
     ├── page.tsx                  → export { default } from './browse';
@@ -639,6 +643,19 @@ A folder past those limits is prepared as a job (#1786 S2, ADR `20261204_prepare
 - **Limits** (`files.archive.background`): `max_files` 50,000, `max_bytes` 20 GiB, `max_per_user` 2, `max_concurrent` 2, `retention_hours` 24.
 - **Web.** `PrepareArchiveDialog` opens on an S1 413 that `canPrepareInBackground`, or from a folder's "Prepare archive…": "Preparing archive: N files, X", the kit `Progress` read every 2 s, Cancel and "Continue in the background", then Download. `ArchiveJobsWatcher` (workspace shell) watches the jobs this browser asked for (`stores/archive-jobs.ts`, in safe storage) only while one is listed and says when each is ready (a toast with Download that stays: "Archive “x.zip” is ready (X)", "Available until HH:MM (24 h).") or failed (`describeArchiveJobFailure`). File › My downloads… (`MyDownloadsDialog`) lists them with Download, Cancel or Remove. Texts and the watch: `lib/archive-jobs.ts`, `lib/prepare-archive-view.ts`. The download is read whole by the browser (`authFetch` and a blob): a short-lived link is a follow-up.
 - Tests: `archive_jobs/service_test.py` (lifecycle, cap, limits, cancel, purge, no zip left), `adapters/secondary/sql_test.py` (migration twice on SQLite and on PostgreSQL with `NEXUS_TEST_POSTGRES_DSN`, the store against the memory store), `adapters/secondary/in_process_runner_test.py` (concurrency cap, a responsive event loop, no pooled connection checked out during storage I/O, bounded memory, cancel, stop, purge at start, the owner's rights), `files__primary_adapter__archive_jobs_test.py`, `lib/archive-jobs.test.ts`, `lib/prepare-archive-view.test.ts`, `stores/archive-jobs.test.ts`.
+
+### Folder sizes (on demand, cached)
+
+A folder's size and file count are computed when asked and cached (#1786 S3 step 1, ADR `20261204_folder_sizes_cached_on_demand`); a persisted index (step 2) follows only when needed. Domain in `services/files/folder_stats/`, routes in `files__primary_adapter__stats.py` (included before the `/{path:path}` routes).
+
+- **One listing.** `FilesService.folder_stats(path)` checks that the folder exists and lists it once with sizes (`list_objects_recursive_summaries`), whatever its depth: `{file_count, total_bytes, truncated, computed_at}`. It counts what an archive of the folder would hold (`_counted`, shared with `plan_folder_archive`): no folder marker, nothing under `naas_abi/.exports/`; other system files (`.manifest.json`) are counted, as they are zipped. Past `max_objects` files the count stops and says `truncated` ("more than 10,000 files").
+- **Routes.** `GET /api/files/stats/{path}?scope=&workspace_id=&refresh=` and `POST /api/files/stats` `{paths (1-20), scope, workspace_id}` → `{results: [{path, stats, error}]}`. Each path is authorized as a read of the folder, on its own: a refused or missing path is its own `error` (`{status, detail}`, the detail the single route would give) and never fails the batch or says more than the single route. `refresh=true` lists again past the cache. Neither holds a request `get_db` session (`get_current_user_released`); the listing and the cache calls run in worker threads. In a view the batch is a read (`READS_BY_POST`, the body's `workspace_id`).
+- **Cache** behind `FolderStatsCachePort` (`get`, `put`, `invalidate`): `KeyValueFolderStatsCache` on the engine's key-value service (Redis in production, in memory locally; key `nexus:files:stats:v1:<storage path>`, the key-value TTL, as the `api` service account), `InMemoryFolderStatsCache` when no engine is loaded. The key is the storage path, not the view: two views of one folder share an answer, and each request is authorized before the cache is read. A cache that fails is a miss and never fails a request or a write.
+- **Invalidation.** Every write of `FilesService` (create file or folder, upload, update, rename/move: both places, delete, extract) drops the written path and every ancestor up to the store's root, once per operation (a move or a delete that fails halfway drops them too). Descendants of a deleted or moved folder are not dropped: their answers expire with the TTL. Writes that bypass `FilesService` (another process on the bucket) are seen after the TTL.
+- **A few at a time.** `FolderStatsService` lists at most `max_concurrent` folders at once for the process, and one folder once however many ask (single-flight: the others wait for its answer; a requester that goes away leaves the listing to the others).
+- **Limits** (`files.stats` in `nexus_config`, `files_config.py`): `max_objects` 10,000, `ttl_seconds` 300, `max_concurrent` 4.
+- **Web** (`lib/folder-stats.ts`). The folder rows of the open folder show "1.2 GB · 3,410 files" (or "more than 10,000 files"), a dash while loading (`FolderSizeLabel`, `components/folder-size.tsx`): a row asks when it comes into view (IntersectionObserver), a batcher per open folder sends at most 20 folders a call and one call at a time (rows coming into view together are gathered for 30 ms). Answers are kept per view and path for 5 minutes (`folderStatsCache`); every write of the files store and Unzip drops the written path, its ancestors and its descendants (`invalidateFolderStats`), so the rows ask again. A folder's context menu › Details (`FolderDetailsDialog`) shows Location, Size and Files, with "Calculate size" while the size is unknown or failed, and again (past the cache) when it was cut short.
+- Tests: `service_folder_stats_test.py` (counts, exclusions, cap, one listing, each write family invalidates, a failing cache), `folder_stats/service_test.py` (hit without storage calls, single-flight, the cap, cancellation, a failing cache), `folder_stats/adapters/secondary/adapters_test.py` (memory and key-value adapters), `files__primary_adapter__stats_test.py` (IAM on both routes, a denied path in a batch, 422 past 20 paths, cache and refresh, invalidation through the API, no `get_db`, a responsive event loop), `files_config_test.py`, `lib/folder-stats.test.ts`, `components/folder-details-dialog.test.ts`, `stores/files-folder-stats.test.ts`.
 
 ### Responsive layout
 
