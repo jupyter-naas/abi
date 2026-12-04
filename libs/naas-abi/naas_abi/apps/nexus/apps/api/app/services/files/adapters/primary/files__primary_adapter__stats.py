@@ -125,9 +125,7 @@ def folder_stats_router(authorize: Authorize, declares_read: list) -> APIRouter:
         stats = await stats_service.stats(files_service, scoped_path, refresh=refresh)
         return FolderStatsResponse(path=path, **_body(stats).model_dump())
 
-    @router.post(
-        "/stats", response_model=FolderStatsBatchResponse, dependencies=declares_read
-    )
+    @router.post("/stats", response_model=FolderStatsBatchResponse, dependencies=declares_read)
     async def get_folders_stats(
         payload: FolderStatsBatchRequest,
         current_user: User = Depends(get_current_user_released),

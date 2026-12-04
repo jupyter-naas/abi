@@ -120,8 +120,7 @@ async def test_concurrent_requests_for_one_folder_list_it_once(storage) -> None:
     service = FolderStatsService(InMemoryFolderStatsCache(), ttl_seconds=300, max_concurrent=4)
 
     tasks = [
-        asyncio.create_task(service.stats(FilesService(storage), f"{DRIVE}/docs"))
-        for _ in range(8)
+        asyncio.create_task(service.stats(FilesService(storage), f"{DRIVE}/docs")) for _ in range(8)
     ]
     await _until(lambda: held.running == 1)
     await asyncio.sleep(0.05)  # every request has arrived and joined

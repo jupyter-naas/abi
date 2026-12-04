@@ -30,9 +30,6 @@ from naas_abi.apps.nexus.apps.api.app.services.files.adapters.primary.files__pri
 from naas_abi.apps.nexus.apps.api.app.services.files.adapters.primary.files__primary_adapter__dependencies import (  # noqa: E501
     get_files_service,
 )
-from naas_abi.apps.nexus.apps.api.app.services.files.adapters.primary.files__primary_adapter__stats import (  # noqa: E501
-    folder_stats_router,
-)
 from naas_abi.apps.nexus.apps.api.app.services.files.adapters.primary.files__primary_adapter__schemas import (  # noqa: E501
     CreateFileRequest,
     CreateFolderRequest,
@@ -42,6 +39,9 @@ from naas_abi.apps.nexus.apps.api.app.services.files.adapters.primary.files__pri
     FileView,
     FileViewsResponse,
     RenameRequest,
+)
+from naas_abi.apps.nexus.apps.api.app.services.files.adapters.primary.files__primary_adapter__stats import (  # noqa: E501
+    folder_stats_router,
 )
 from naas_abi.apps.nexus.apps.api.app.services.files.drives.scripts.legacy_storage_migration import (
     LegacyStorageMigrator,

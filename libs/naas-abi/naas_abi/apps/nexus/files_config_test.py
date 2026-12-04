@@ -94,7 +94,9 @@ def test_a_prepared_archive_limit_is_positive_and_unknown_keys_are_refused() -> 
 def test_folder_stats_default_to_10000_objects_300_s_four_at_a_time(clean_env) -> None:
     stats = Settings().files.stats
 
-    assert stats == FilesStatsConfig(max_objects=10_000, ttl_seconds=300, max_concurrent=4)
+    assert stats == FilesStatsConfig(
+        max_objects=10_000, ttl_seconds=300, max_concurrent=4
+    )
 
 
 def test_the_yaml_and_the_environment_set_the_folder_stats(

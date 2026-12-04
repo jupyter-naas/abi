@@ -148,6 +148,8 @@ async def test_a_second_ask_is_answered_from_the_cache(client, storage) -> None:
         fresh = await http.get("/api/files/stats/docs", params=ws(refresh="true"))
 
     assert again.json() == first.json()
+    assert fresh.status_code == 200
+    assert fresh.json()["file_count"] == first.json()["file_count"]
     assert listed == 1  # the refresh only
 
 
@@ -259,9 +261,7 @@ async def test_a_batch_lists_one_folder_asked_twice_once(client, storage) -> Non
 
 
 def test_the_stats_routes_hold_no_request_database_session() -> None:
-    routes = [
-        r for r in files_api.router.routes if getattr(r, "path", "").startswith("/stats")
-    ]
+    routes = [r for r in files_api.router.routes if getattr(r, "path", "").startswith("/stats")]
     assert {(r.path, tuple(r.methods)) for r in routes} == {
         ("/stats/{path:path}", ("GET",)),
         ("/stats", ("POST",)),
