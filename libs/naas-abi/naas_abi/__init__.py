@@ -893,15 +893,44 @@ class ABIModule(BaseModule):
             object_storage=self.engine.services.object_storage,
         )
 
-    def _resolve_secrets_key(self) -> None:
-        """The workspace secrets' key: configured, else the stored one, else one
-        generated and stored (a first start)."""
+    def _resolve_secrets_key(self, *, may_generate: bool = True) -> None:
+        """The workspace secrets' key: configured, else the stored one, else (when
+        ``may_generate``) one generated and stored: a first start."""
         from naas_abi.apps.nexus.apps.api.app.core import config as nexus_config
-        from naas_abi.apps.nexus.apps.api.app.core.secret_key import resolve_secrets_key
+        from naas_abi.apps.nexus.apps.api.app.core.secret_key import (
+            read_secrets_key,
+            resolve_secrets_key,
+        )
 
-        nexus_config.settings.secrets_encryption_key = resolve_secrets_key(
+        resolve = resolve_secrets_key if may_generate else read_secrets_key
+        nexus_config.settings.secrets_encryption_key = resolve(
             nexus_config.settings.secrets_encryption_key, self.engine.services.secret
         )
+
+    @staticmethod
+    def _api_may_generate_secrets_key() -> bool:
+        """Whether this API process may make the secrets key (#1797): only as the
+        one process of ``all``. The API apart from the engine (``api``), with one
+        worker or several, reads the key the engine process made, or refuses to
+        start: workers starting together would each store a different key."""
+        import os
+
+        from naas_abi_core.engine.api_workers import current_api_workers
+        from naas_abi_core.engine.process_mode import current_process_mode
+
+        return (
+            current_process_mode(os.environ) != "api"
+            and current_api_workers(os.environ) == 1
+        )
+
+    def database_pools(self, workers: int) -> list[Any]:
+        """Nexus's PostgreSQL pool, in each of the API's ``workers`` processes
+        (#1797): the engine process opens none. None on SQLite."""
+        from naas_abi.apps.nexus.apps.api.app.core.config import settings
+        from naas_abi.apps.nexus.apps.api.app.core.database import nexus_pool_share
+
+        share = nexus_pool_share(settings, workers=workers)
+        return [] if share is None else [share]
 
     def on_engine_process(self) -> None:
         """The engine apart from the API (``ABI_PROCESS_MODE=engine``, #1796):
@@ -945,8 +974,8 @@ class ABIModule(BaseModule):
         # Only the API process resolves the key (and the engine process before
         # it, when apart: ``on_engine_process``): generating it here rather than
         # in ``on_initialized`` keeps Dagster and CLI engines from racing the
-        # API to write a different one.
-        self._resolve_secrets_key()
+        # API to write a different one. The API apart only reads it (#1797).
+        self._resolve_secrets_key(may_generate=self._api_may_generate_secrets_key())
         from naas_abi.apps.nexus.apps.api.app.core import config as nexus_config
         from naas_abi.apps.nexus.apps.api.app.core.secret_key import legacy_secret_keys
 
