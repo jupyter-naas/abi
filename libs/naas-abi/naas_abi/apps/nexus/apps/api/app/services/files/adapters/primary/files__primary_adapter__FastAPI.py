@@ -24,6 +24,9 @@ from naas_abi.apps.nexus.apps.api.app.services.files.adapters.primary.files__pri
     archive_busy,
     archive_slots,
 )
+from naas_abi.apps.nexus.apps.api.app.services.files.adapters.primary.files__primary_adapter__archive_jobs import (  # noqa: E501
+    archive_jobs_router,
+)
 from naas_abi.apps.nexus.apps.api.app.services.files.adapters.primary.files__primary_adapter__dependencies import (  # noqa: E501
     get_files_service,
 )
@@ -76,8 +79,9 @@ from naas_abi_core.engine.call_context import as_service_account
 # Every route reads its user on the request's session (``get_current_user_required``),
 # except the folder archive: its response streams for as long as the zip takes,
 # and a request-scoped session is closed only after the response, so it reads
-# its user on a session of its own (``get_current_user_released``). ``router``,
-# joining both, is built at the end of this module.
+# its user on a session of its own (``get_current_user_released``). So do the
+# prepared archives (``/archives``, S2), which plan, stream or remove in storage.
+# ``router``, joining them, is built at the end of this module.
 _user_router = APIRouter(dependencies=[Depends(get_current_user_required)])
 _archive_router = APIRouter()
 
@@ -921,4 +925,6 @@ async def delete_file(
 
 router = APIRouter()
 router.include_router(_archive_router)
+# Before ``_user_router``, whose ``/{path:path}`` would take ``/archives``.
+router.include_router(archive_jobs_router(_authorize_path, _declares("read")))
 router.include_router(_user_router)

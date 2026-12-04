@@ -116,16 +116,21 @@ def archive_busy(slots: ArchiveSlots, user_id: str) -> JSONResponse:
 class ArchiveResponse(StreamingResponse):
     """A zip streamed from a synchronous iterator (Starlette reads it in a
     worker thread, a chunk at a time), with its slot held until the stream
-    ends, fails or the client disconnects."""
+    ends, fails or the client disconnects. ``content_length``: a zip already
+    built (a prepared archive, S2), whose size is known."""
 
     def __init__(
-        self, chunks: Iterator[bytes], *, filename: str, on_close: Callable[[], None]
+        self,
+        chunks: Iterator[bytes],
+        *,
+        filename: str,
+        on_close: Callable[[], None],
+        content_length: int | None = None,
     ) -> None:
-        super().__init__(
-            chunks,
-            media_type="application/zip",
-            headers={"Content-Disposition": content_disposition("attachment", filename)},
-        )
+        headers = {"Content-Disposition": content_disposition("attachment", filename)}
+        if content_length is not None:
+            headers["Content-Length"] = str(content_length)
+        super().__init__(chunks, media_type="application/zip", headers=headers)
         self._chunks = chunks
         self._on_close = on_close
 

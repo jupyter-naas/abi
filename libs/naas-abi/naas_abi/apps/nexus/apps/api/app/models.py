@@ -10,6 +10,7 @@ from datetime import datetime
 from naas_abi.apps.nexus.apps.api.app.core.database import Base
 from naas_abi.apps.nexus.apps.api.app.core.datetime_compat import UTC
 from sqlalchemy import (
+    BigInteger,
     Boolean,
     Column,
     Date,
@@ -1320,3 +1321,44 @@ class WorkspaceActivityModel(Base):
     # id is a uuid, its title is what a reader recognises.
     resource_label = Column(String(255), nullable=False, default="", server_default="")
     created_at = Column(DateTime(timezone=False), nullable=False, default=_utcnow)
+
+
+# ============================================
+# Folder archives prepared in the background (migration 0080, #1786 S2,
+# docs/adr/20261204_prepared_folder_archives.md)
+# ============================================
+
+
+class FileArchiveJobModel(Base):
+    """A folder archive a person asked for: built into object storage by a worker,
+    downloaded by them until ``expires_at``. Datetimes are naive UTC."""
+
+    __tablename__ = "file_archive_jobs"
+    __table_args__ = (
+        Index("idx_file_archive_jobs_user_status", "user_id", "status"),
+        Index("idx_file_archive_jobs_status_created", "status", "created_at"),
+        Index("idx_file_archive_jobs_expires_at", "expires_at"),
+    )
+
+    id = Column(String(64), primary_key=True)
+    user_id = Column(String, ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    # No foreign key: My Files, Platform Files and System Files belong to no workspace.
+    workspace_id = Column(String(255), nullable=True)
+    scope = Column(String(32), nullable=False)
+    # The folder's storage path, as authorized when the job was asked for.
+    path = Column(Text, nullable=False)
+    filename = Column(String(1024), nullable=False)
+    # pending, running, ready, failed, cancelled, expired
+    status = Column(String(16), nullable=False, default="pending")
+    file_count = Column(Integer, nullable=False, default=0)
+    total_bytes = Column(BigInteger, nullable=False, default=0)
+    done_files = Column(Integer, nullable=False, default=0)
+    done_bytes = Column(BigInteger, nullable=False, default=0)
+    archive_bytes = Column(BigInteger, nullable=True)
+    error_code = Column(String(64), nullable=True)
+    storage_key = Column(Text, nullable=False)
+    created_at = Column(DateTime(timezone=False), nullable=False, default=_utcnow)
+    updated_at = Column(DateTime(timezone=False), nullable=False, default=_utcnow)
+    started_at = Column(DateTime(timezone=False), nullable=True)
+    finished_at = Column(DateTime(timezone=False), nullable=True)
+    expires_at = Column(DateTime(timezone=False), nullable=True)

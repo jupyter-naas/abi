@@ -12,6 +12,12 @@ from naas_abi.apps.nexus.apps.api.app.services.chat.chat__schema import (
     InvalidChatInput,
     ProviderUnavailable,
 )
+from naas_abi.apps.nexus.apps.api.app.services.files.archive_jobs.port import (
+    ArchiveBusyError,
+    ArchiveExpiredError,
+    ArchiveJobNotFoundError,
+    ArchiveNotReadyError,
+)
 from naas_abi.apps.nexus.apps.api.app.services.files.files__schema import (
     AlreadyExistsError,
     ArchiveTooLargeError,
@@ -74,6 +80,11 @@ EXCEPTION_TO_HTTP: dict[type[Exception], tuple[int, DetailResolver]] = {
     NotTextError: (400, _default_detail),
     UploadTooLargeError: (413, _default_detail),
     ArchiveTooLargeError: (413, _default_detail),
+    # Prepared archives (#1786 S2): another person's is not found either.
+    ArchiveJobNotFoundError: (404, _default_detail),
+    ArchiveExpiredError: (410, _default_detail),
+    ArchiveNotReadyError: (409, _default_detail),
+    ArchiveBusyError: (429, _default_detail),
     ExtractTooLargeError: (413, _default_detail),
     InvalidArchiveError: (400, _default_detail),
     UnsupportedArchiveError: (400, _default_detail),
@@ -122,6 +133,28 @@ def _archive_too_large(exc: Exception) -> dict[str, Any]:
         "max_files": exc.max_files,
         "max_bytes": exc.max_bytes,
         "truncated": exc.truncated,
+        # Past the limits of an archive prepared in the background too (S2): no
+        # archive of it can be made; else the client may offer to prepare one.
+        "prepared": exc.prepared,
+    }
+
+
+def _code(exc: Exception) -> dict[str, Any]:
+    return {"code": getattr(exc, "code", None)}
+
+
+def _archive_not_ready(exc: Exception) -> dict[str, Any]:
+    assert isinstance(exc, ArchiveNotReadyError)
+    return {"code": exc.code, "status": exc.status}
+
+
+def _archive_busy(exc: Exception) -> dict[str, Any]:
+    assert isinstance(exc, ArchiveBusyError)
+    return {
+        "code": exc.code,
+        "scope": "user",
+        "in_flight": exc.in_flight,
+        "max_per_user": exc.max_per_user,
     }
 
 
@@ -129,6 +162,9 @@ def _archive_too_large(exc: Exception) -> dict[str, Any]:
 # message is made of, for the errors whose answer it words itself.
 EXCEPTION_BODY: dict[type[Exception], Callable[[Exception], dict[str, Any]]] = {
     ArchiveTooLargeError: _archive_too_large,
+    ArchiveExpiredError: _code,
+    ArchiveNotReadyError: _archive_not_ready,
+    ArchiveBusyError: _archive_busy,
 }
 
 

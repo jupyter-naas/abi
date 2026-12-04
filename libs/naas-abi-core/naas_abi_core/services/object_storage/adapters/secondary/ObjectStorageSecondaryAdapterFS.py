@@ -72,22 +72,36 @@ class ObjectStorageSecondaryAdapterFS(IObjectStorageAdapter):
             os.replace(temp_path, target_path)
 
     def put_object_stream(self, prefix: str, key: str, stream: BinaryIO) -> None:
+        """Written into a temporary file outside the lock (a stream may take long:
+        a zip built as it is written, reading this storage), then moved into place
+        under it. A stream that fails leaves nothing behind."""
         with self._lock:
             self.__create_path(prefix)
             target_path = os.path.join(self.base_path, prefix, key)
             os.makedirs(os.path.dirname(target_path), exist_ok=True)
+        temp_path: str | None = None
+        try:
             with tempfile.NamedTemporaryFile(
                 mode="wb",
-                dir=os.path.join(self.base_path, prefix),
+                dir=os.path.dirname(target_path),
+                prefix=".upload-",
                 delete=False,
             ) as temp_file:
+                temp_path = temp_file.name
                 while True:
                     chunk = stream.read(1024 * 1024)
                     if not chunk:
                         break
                     temp_file.write(chunk)
-                temp_path = temp_file.name
-            os.replace(temp_path, target_path)
+            with self._lock:
+                os.replace(temp_path, target_path)
+            temp_path = None
+        finally:
+            if temp_path is not None:
+                try:
+                    os.remove(temp_path)
+                except FileNotFoundError:
+                    pass
 
     def delete_object(self, prefix: str, key: str) -> None:
         with self._lock:
