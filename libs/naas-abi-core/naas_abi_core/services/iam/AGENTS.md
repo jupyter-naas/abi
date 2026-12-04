@@ -99,9 +99,11 @@ model_registry, discovery, source_control, coding_environment) use
 ## Ports
 
 **`IAMStore`** (secondary): principals (unique `(issuer, subject)` for users,
-unique service-account names; a group's markers `membership_of` and `level_group`), static
+unique service-account names; a group's markers `membership_of` and `level_group`; several
+read at once: `get_principals(ids)`), static
 group members (and, read for one member or one container, the memberships they make:
-`memberships_of(member)`, `membership_groups(container)`), IdP group mappings,
+`memberships_of(member)`, `membership_groups(container)`; for several groups or members at
+once: `group_member_dates_of(group_ids)`, `groups_of_members(member_ids)`, #1789), IdP group mappings,
 policies with optimistic revisions and their parents (`list_sub_policies`; a
 parent is not deleted while it has sub-policies), attachments (unique per policy, principal
 and scope; read by principal, by policy, or for several principals or policies at once:
@@ -1897,7 +1899,13 @@ membership_of=, level=)`, its owner a container or the platform; `mark_group(gro
 membership_of=, level=)`: both markers; `list_memberships(principal_id)`: its
 `Membership(group_id, container)`s whose group the caller may `iam:GetGroup`;
 `list_container_members(container)`: the members of its membership groups the caller may
-`iam:GetGroup`; `add_audit_listener(listener)`: the audited level-group changes, in process; `list_principal_groups(principal_id)`: the groups a
+`iam:GetGroup`; batch reads (#1789) `get_groups(ids)`, `get_principals(ids)`,
+`list_groups_member_dates(ids)` and `list_memberships_of(ids)`: by id, what `get_group`,
+`get_principal`, `list_group_member_dates` and `list_memberships` answer for each (an id
+they would not find, unknown or hidden from the caller, left out; `PermissionDeniedError`
+for one the caller sees but may not read), in a bounded number of store reads and one
+authorization `filter` per batch in process; the port's defaults (the NATS client) ask the
+singular reads one at a time; `add_audit_listener(listener)`: the audited level-group changes, in process; `list_principal_groups(principal_id)`: the groups a
 principal is a member of, at every level, each kept only where the caller may
 `iam:GetGroup` it, as reading its members takes, so it tells no one a membership they could
 not read from the group: a principal the caller sees nothing of has none), policies (`create_policy(name, document, scope=, parent=)`

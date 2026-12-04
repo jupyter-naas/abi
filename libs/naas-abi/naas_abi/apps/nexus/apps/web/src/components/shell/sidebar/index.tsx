@@ -12,7 +12,6 @@ import { useFeature } from '@/hooks/use-feature';
 import { useWorkspaceStore, type SidebarSection } from '@/stores/workspace';
 import { useFilesStore } from '@/stores/files';
 import { useOntologyStore } from '@/stores/ontology';
-import { lastOntologyRoute } from '@/lib/ontology-navigation';
 import {
   DEFAULT_NAV_ORDER,
   dragThresholdPx,
@@ -26,15 +25,16 @@ import {
 import { isOfficeNestedPath } from './office-tree';
 import { getWorkspacePath } from './utils';
 import { panelFromPathChange } from '../home-route';
-import { clearAppsSkipRestore } from '@/app/workspace/[workspaceId]/apps/lib/apps-route';
 import { dockShowsLabels } from '@/lib/shell-columns';
 import { ColumnResizeHandle, useColumnResize } from '@/components/ui/split-pane';
 import { DockProfile } from './dock-profile';
 import { prefetchSectionPanel } from './section-panel';
+import { createHoverIntent, prefetchSectionData } from '@/lib/feature-list-prefetch';
 import { awayFromDashboard, dashboardHref } from '@/lib/orchestrations-sidebar';
 import { RailBadgeMark, railLabel, useRailBadges } from './rail-badge';
 import { WorkspaceSwitcher } from '../workspace-switcher';
 import { useSettingsHref } from '@/hooks/use-avatar-settings-links';
+import { useFeatureEntryPath } from '@/hooks/use-feature-entry-path';
 import { VectorsIcon } from '@/components/vectors/vectors-icon';
 
 type SectionDef = {
@@ -135,7 +135,6 @@ export function Sidebar() {
   const setDockWidth = useWorkspaceStore((s) => s.setDockWidth);
 
   const fetchFiles = useFilesStore((s) => s.fetchFiles);
-  const openFilesEntry = useFilesStore((s) => s.openFilesEntry);
   const fetchOntology = useOntologyStore((s) => s.fetchItems);
 
   const canMaps = useFeature('maps');
@@ -157,6 +156,7 @@ export function Sidebar() {
   // What needs looking at, on its item (Orchestrations: failed runs not seen yet).
   const railBadges = useRailBadges();
   const settingsHref = useSettingsHref();
+  const featureEntryPath = useFeatureEntryPath();
 
   useEffect(() => {
     setMounted(true);
@@ -306,16 +306,14 @@ export function Sidebar() {
     ? []
     : orderedSections.slice(dockLayout.visibleCount);
 
-  const getDefaultPath = useCallback((sectionId: SidebarSection): string | undefined => {
+  // A section's top: where a new tab opens it, and where clicking it again goes back to.
+  const getHomePath = useCallback((sectionId: SidebarSection): string | undefined => {
     switch (sectionId) {
       case 'home':     return getWorkspacePath(currentWorkspaceId, '/home');
       case 'maps':     return getWorkspacePath(currentWorkspaceId, '/maps');
       case 'search':   return getWorkspacePath(currentWorkspaceId, '/search');
       case 'chat':     return getWorkspacePath(currentWorkspaceId, '/chat');
-      case 'ontology': {
-        const params = lastOntologyRoute(currentWorkspaceId);
-        return getWorkspacePath(currentWorkspaceId, `/ontology?${params.toString()}`);
-      }
+      case 'ontology': return getWorkspacePath(currentWorkspaceId, '/ontology');
       case 'graph':    return getWorkspacePath(currentWorkspaceId, '/graph/explorer');
       case 'files':    return getWorkspacePath(currentWorkspaceId, '/files');
       case 'datasets': return getWorkspacePath(currentWorkspaceId, '/datasets');
@@ -333,19 +331,44 @@ export function Sidebar() {
     }
   }, [currentWorkspaceId, settingsHref]);
 
+  // Where a click opens a section: the feature's last page in this tab, else its top.
+  const getDefaultPath = useCallback((sectionId: SidebarSection): string | undefined => {
+    const home = getHomePath(sectionId);
+    return home && sectionId !== 'settings' ? featureEntryPath(home) : home;
+  }, [getHomePath, featureEntryPath]);
+
+  // At mount, each section's code: its top route (stable) and its panel. Not the route
+  // remembered in this tab, which moves as the user works in a feature and would be stale by
+  // the click: hover, focus and click prefetch that exact route, with its list data.
   useEffect(() => {
     if (!currentWorkspaceId) return;
     for (const section of orderedSections) {
-      const path = getDefaultPath(section.id);
+      const path = getHomePath(section.id);
       if (path) router.prefetch(path);
       prefetchSectionPanel(section.id);
     }
-  }, [currentWorkspaceId, getDefaultPath, orderedSections, router]);
+  }, [currentWorkspaceId, getHomePath, orderedSections, router]);
+
+  // A section's list data, warmed when the pointer rests on its item (a pointer crossing
+  // the rail warms nothing), when it is focused or clicked; never for a feature the caller
+  // may not open.
+  const [hoverIntent] = useState(createHoverIntent);
+  useEffect(() => () => hoverIntent.leave(), [hoverIntent]);
+  const warmSection = (section: SectionDef) =>
+    prefetchSectionData(section.id, currentWorkspaceId, isFeatureEnabled(section.feature));
+  const prefetchRoute = (section: SectionDef) => {
+    const path = getDefaultPath(section.id);
+    if (path) router.prefetch(path);
+    prefetchSectionPanel(section.id);
+  };
 
   const handleSectionClick = (section: SectionDef) => {
     setHoverTip(null);
-    clearAppsSkipRestore();
+    // The list read starts with the click, alongside the route's code.
+    hoverIntent.leave();
+    warmSection(section);
     const path = getDefaultPath(section.id);
+    const home = getHomePath(section.id);
     const navigates = !!path && path.split('?')[0] !== pathname;
     const navigate = () => {
       if (!path) return;
@@ -353,7 +376,7 @@ export function Sidebar() {
       router.push(path);
     };
     const shown = intendedPanelRef.current;
-    // Query-only change (e.g. Ontology's restored route): the pathname stays
+    // Query-only change (e.g. a feature's remembered route): the pathname stays
     // put, so the reconciler will not run; switch the column here.
     const pushQueryOnly = () => {
       if (path && path !== pathname + window.location.search) router.push(path);
@@ -373,13 +396,13 @@ export function Sidebar() {
     if (shown === section.id) {
       // Orchestrations away from its dashboard (a tab, a job, a run): back to the dashboard
       // (Overview), the panel kept open on it, not closed.
-      if (section.id === 'orchestrations' && path && awayFromDashboard(pathname, window.location.search, path)) {
-        router.push(dashboardHref(path, window.location.search));
+      if (section.id === 'orchestrations' && home && awayFromDashboard(pathname, window.location.search, home)) {
+        router.push(dashboardHref(home, window.location.search));
         return;
       }
       // In an item of Slides, Documents or Sheets: back to its "All …" gallery, the panel kept.
       if (section.id === 'slides' || section.id === 'documents' || section.id === 'sheets') {
-        const gallery = getDefaultPath(section.id);
+        const gallery = home;
         // An item, or its preview on the gallery (`?open=`): back to "All …".
         const previewing = new URLSearchParams(window.location.search).has('open');
         if (gallery && (isOfficeNestedPath(pathname, gallery) || (previewing && pathname === gallery))) {
@@ -390,7 +413,6 @@ export function Sidebar() {
       showPanel(null);
       return;
     }
-    if (section.id === 'files') openFilesEntry(); // All Views / Workspace Files
     prefetchSectionPanel(section.id);
     if (navigates) {
       navigate();
@@ -689,13 +711,19 @@ export function Sidebar() {
               onPointerUp={(e) => onItemPointerUp(section, e)}
               onPointerCancel={onItemPointerCancel}
               onPointerEnter={(e) => {
-                const path = getDefaultPath(section.id);
-                if (path) router.prefetch(path);
-                prefetchSectionPanel(section.id);
+                prefetchRoute(section);
+                hoverIntent.enter(section.id, () => warmSection(section));
                 showHoverTip(section, e.currentTarget);
               }}
-              onPointerLeave={hideHoverTip}
-              onFocus={(e) => showHoverTip(section, e.currentTarget)}
+              onPointerLeave={() => {
+                hoverIntent.leave();
+                hideHoverTip();
+              }}
+              onFocus={(e) => {
+                prefetchRoute(section);
+                warmSection(section);
+                showHoverTip(section, e.currentTarget);
+              }}
               onBlur={hideHoverTip}
               onClick={(e) => {
                 if (didDragRef.current) {
@@ -868,7 +896,11 @@ export function Sidebar() {
                 key={section.id}
                 type="button"
                 role="menuitem"
-                onPointerEnter={() => prefetchSectionPanel(section.id)}
+                onPointerEnter={() => {
+                  prefetchRoute(section);
+                  hoverIntent.enter(section.id, () => warmSection(section));
+                }}
+                onPointerLeave={() => hoverIntent.leave()}
                 onClick={() => {
                   setMoreOpen(false);
                   handleSectionClick(section);

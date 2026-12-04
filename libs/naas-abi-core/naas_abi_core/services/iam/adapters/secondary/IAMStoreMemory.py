@@ -97,6 +97,16 @@ class IAMStoreMemory(IAMStore):
             except KeyError:
                 raise IAMNotFoundError(f"Principal {principal_id} not found") from None
 
+    def get_principals(
+        self, principal_ids: Sequence[str]
+    ) -> dict[str, PrincipalRecord]:
+        with self._lock:
+            return {
+                principal_id: self._principals[principal_id]
+                for principal_id in principal_ids
+                if principal_id in self._principals
+            }
+
     def _find_user(self, issuer, subject) -> PrincipalRecord | None:
         return next(
             (
@@ -228,6 +238,26 @@ class IAMStoreMemory(IAMStore):
     def groups_of(self, member_id: str) -> list[str]:
         with self._lock:
             return sorted(g for g, m in self._members if m == member_id)
+
+    def group_member_dates_of(
+        self, group_ids: Sequence[str]
+    ) -> dict[str, dict[str, datetime | None]]:
+        found: dict[str, dict[str, datetime | None]] = {g: {} for g in group_ids}
+        with self._lock:
+            for group_id, member_id in self._members:
+                if group_id in found:
+                    found[group_id][member_id] = self._member_dates.get(
+                        (group_id, member_id)
+                    )
+        return found
+
+    def groups_of_members(self, member_ids: Sequence[str]) -> dict[str, list[str]]:
+        found: dict[str, list[str]] = {m: [] for m in member_ids}
+        with self._lock:
+            for group_id, member_id in self._members:
+                if member_id in found:
+                    found[member_id].append(group_id)
+        return {m: sorted(groups) for m, groups in found.items()}
 
     def memberships_of(self, member_id: str) -> list[Membership]:
         with self._lock:

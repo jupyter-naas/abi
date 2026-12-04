@@ -24,6 +24,92 @@
 
 <!-- version list -->
 
+## v6.9.1 (2026-12-04)
+
+### Bug Fixes
+
+- **object-storage**: The FS adapter streams an upload outside its lock and leaves no temp file
+  ([#1786](https://github.com/jupyter-naas/abi/pull/1786),
+  [`d9ce192`](https://github.com/jupyter-naas/abi/commit/d9ce192bd4ca1a997ec8d5d4ef245859d4d7661b))
+
+
+## v6.9.0 (2026-12-04)
+
+### Documentation
+
+- **ontology**: Add missing definitions and fix circular ones
+  ([`bdf7351`](https://github.com/jupyter-naas/abi/commit/bdf73519e4fdc1e07ae16a99886f463b8b8b882d))
+
+### Features
+
+- **object-storage**: Recursive listing with sizes, bounded by the caller
+  ([`d5e1172`](https://github.com/jupyter-naas/abi/commit/d5e117266137a65a0dd8b98606a4e5f15aa8429f))
+
+### Testing
+
+- **object-storage**: Keep the summaries test helper untyped, as its neighbours
+  ([`7fd2e0f`](https://github.com/jupyter-naas/abi/commit/7fd2e0f762387eea05137bbac2d879687417a7b4))
+
+
+## v6.8.0 (2026-12-03)
+
+### Bug Fixes
+
+- **core**: ServicesProxy.vector_store_available, the module's view of the engine's vector store
+  ([#1721](https://github.com/jupyter-naas/abi/pull/1721),
+  [`231bcbe`](https://github.com/jupyter-naas/abi/commit/231bcbe37bf04519a0ef5e04ed60bcb5b1d7c522))
+
+- **vector-store**: Qdrant count_vectors is the exact point count
+  ([`167f873`](https://github.com/jupyter-naas/abi/commit/167f8734a68acba5d773ce03da64a0b3cc48e983))
+
+- **vector-store**: Qdrant gets collection metadata only when there is some
+  ([`a93abae`](https://github.com/jupyter-naas/abi/commit/a93abae572625792168c047e3b12982ed4ecefce))
+
+### Code Style
+
+- **vector-store**: Format the collection model tests
+  ([`9d034c9`](https://github.com/jupyter-naas/abi/commit/9d034c9a3c82e37388f137e245faf88176984738))
+
+### Documentation
+
+- An embedding model's query template, declared in the registry and read by Nexus through a port
+  ([`d0e39a3`](https://github.com/jupyter-naas/abi/commit/d0e39a358a3e35a7b8b5d6d39ee51103ca163827))
+
+- **vector-store**: ADR for the collection's embedding model held by the core
+  ([`b5f6542`](https://github.com/jupyter-naas/abi/commit/b5f65424c2d06126a55e6ad566f38ebbe506474a))
+
+### Features
+
+- **core**: IVectorStorePort.search_text, keyword search over a collection's text fields
+  ([#1748](https://github.com/jupyter-naas/abi/pull/1748),
+  [`ede8d4e`](https://github.com/jupyter-naas/abi/commit/ede8d4e2be0369164701fd8b8d0ec7c10c91adea))
+
+- **model-registry**: An embedding model declares how it expects a search query
+  ([`044f83d`](https://github.com/jupyter-naas/abi/commit/044f83dc8df76411a4f9bef335e89a8371fd398c))
+
+- **vector-store**: A collection's embedding model is an attribute of the collection
+  ([`1c5c076`](https://github.com/jupyter-naas/abi/commit/1c5c0764178633a3e1a3f32cb70f7e10f582927a))
+
+- **vector-store**: A first embedding model is declared on a filled collection
+  ([`5071783`](https://github.com/jupyter-naas/abi/commit/5071783fcddce7ab06d192cfac5c90570472bb9d))
+
+- **vector-store**: Backfill the collections' embedding model from their vectors
+  ([`6ab4844`](https://github.com/jupyter-naas/abi/commit/6ab48444f271376842fa3411da248641d615303f))
+
+- **vector-store**: Keyword search travels over NATS
+  ([`a6811b7`](https://github.com/jupyter-naas/abi/commit/a6811b70b5223ed2ff1eb684a6d86b40d3f0b344))
+
+- **vector_store**: One metadata, no nested payload; older points read back whole
+  ([#1749](https://github.com/jupyter-naas/abi/pull/1749),
+  [`cf4c8f7`](https://github.com/jupyter-naas/abi/commit/cf4c8f7db05ac89ce2b767e24650ce71e87a6608))
+
+### Refactoring
+
+- Callers write and read the vector's metadata, no nested payload
+  ([#1749](https://github.com/jupyter-naas/abi/pull/1749),
+  [`dd16631`](https://github.com/jupyter-naas/abi/commit/dd166314af21947869462279c09cb61ab57c943d))
+
+
 ## v6.7.0 (2026-12-02)
 
 ### Features

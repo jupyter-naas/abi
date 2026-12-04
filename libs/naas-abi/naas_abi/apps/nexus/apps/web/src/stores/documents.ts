@@ -2,6 +2,7 @@
 
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
+import { invalidateOfficeProjects } from '@/lib/office-lists';
 
 export interface DocumentsProject {
   slug: string;
@@ -183,6 +184,8 @@ export function isDocumentsWriteTool(rawName: string | null | undefined): boolea
 
 export function dispatchDocumentUpdated(detail: DocumentsUpdatedDetail = {}) {
   if (typeof window === 'undefined') return;
+  // The write happened elsewhere (Abi's tool, another client): the gallery lists are read again.
+  invalidateOfficeProjects('documents');
   window.dispatchEvent(
     new CustomEvent<DocumentsUpdatedDetail>(DOCUMENTS_UPDATED_EVENT, { detail }),
   );

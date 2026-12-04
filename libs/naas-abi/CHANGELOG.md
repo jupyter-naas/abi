@@ -121,6 +121,166 @@
 
 <!-- version list -->
 
+## v7.17.0 (2026-12-04)
+
+### Documentation
+
+- Prepared folder archives, the ADR and the Files section of the Nexus guide
+  ([#1786](https://github.com/jupyter-naas/abi/pull/1786),
+  [`98dc1ba`](https://github.com/jupyter-naas/abi/commit/98dc1ba0b5aecb2adb8d02ac888b0137a642657b))
+
+### Features
+
+- **files**: /api/files/archives, prepare a folder's archive and download it when ready
+  ([#1786](https://github.com/jupyter-naas/abi/pull/1786),
+  [`c63a7e4`](https://github.com/jupyter-naas/abi/commit/c63a7e4dc4055dcbd1ecc660a20977e30e4183a8))
+
+- **files**: A folder plan leaves out the prepared archives and a build reports its progress
+  ([#1786](https://github.com/jupyter-naas/abi/pull/1786),
+  [`1e8abc0`](https://github.com/jupyter-naas/abi/commit/1e8abc02d2fa6d1638f362624757fc91fbe3141f))
+
+- **files**: Prepared folder archives, the jobs and their worker
+  ([#1786](https://github.com/jupyter-naas/abi/pull/1786),
+  [`ef9a488`](https://github.com/jupyter-naas/abi/commit/ef9a4882f2236d5af715f83ac5b4d34024f5257d))
+
+- **nexus**: Files.archive.background, the limits of a prepared folder archive
+  ([#1786](https://github.com/jupyter-naas/abi/pull/1786),
+  [`1353922`](https://github.com/jupyter-naas/abi/commit/135392243f96ba7ab279200cde90634e978bc83f))
+
+- **nexus-web**: A Progress bar in the kit, and toasts with an action that may stay
+  ([#1786](https://github.com/jupyter-naas/abi/pull/1786),
+  [`19ff882`](https://github.com/jupyter-naas/abi/commit/19ff88294150a53d884a43804762ab35ddb181b4))
+
+- **nexus-web**: Prepare a folder's archive in the background, and know when it is ready
+  ([#1786](https://github.com/jupyter-naas/abi/pull/1786),
+  [`bc49920`](https://github.com/jupyter-naas/abi/commit/bc49920427e4fb325c8fb5a472a982f5ff0a0d44))
+
+
+## v7.16.0 (2026-12-04)
+
+### Bug Fixes
+
+- **files**: Send what the archive holds at least every half second
+  ([`cc40a7d`](https://github.com/jupyter-naas/abi/commit/cc40a7d66139408f7866a9bfb0a03854d30cce7c))
+
+### Documentation
+
+- **files**: Folder archive limits, 413 and 429 bodies, streaming
+  ([`67a0c79`](https://github.com/jupyter-naas/abi/commit/67a0c79f222e3986613680dc508eeeea5ad668b3))
+
+- **ontology**: Add missing definitions and fix circular ones
+  ([`bdf7351`](https://github.com/jupyter-naas/abi/commit/bdf73519e4fdc1e07ae16a99886f463b8b8b882d))
+
+### Features
+
+- **files**: Archive route answers 413/429 before any byte and holds no DB session
+  ([`5439558`](https://github.com/jupyter-naas/abi/commit/54395587d380d73168d078ebed61b12db37a585d))
+
+- **files**: Configure the folder archive limits (files.archive)
+  ([`9fdf550`](https://github.com/jupyter-naas/abi/commit/9fdf550b1fb7bc287f41d799a3e43be874760af3))
+
+- **files**: Plan a folder archive in one listing and stream it as it is built
+  ([`a148f69`](https://github.com/jupyter-naas/abi/commit/a148f69a9301c4654a1fd8c92350bd900d9d9925))
+
+- **files**: Say why a download failed, never "Failed to fetch"
+  ([`64afcb9`](https://github.com/jupyter-naas/abi/commit/64afcb90fd8bf8b6bfd1983ca13d8ea198c1dc8b))
+
+- **object-storage**: Recursive listing with sizes, bounded by the caller
+  ([`d5e1172`](https://github.com/jupyter-naas/abi/commit/d5e117266137a65a0dd8b98606a4e5f15aa8429f))
+
+
+## v7.15.0 (2026-12-03)
+
+### Bug Fixes
+
+- **nexus**: All models and All dimensions move to the Vectors sidebar, under All collections
+  ([`d3ff7a4`](https://github.com/jupyter-naas/abi/commit/d3ff7a472c2af0bbb9da58b9e56a44c9400444ab))
+
+- **nexus**: Datasets, Maps and Settings agents' code maps name files that exist
+  ([`2adb2ab`](https://github.com/jupyter-naas/abi/commit/2adb2ab11b7e524cb138a0029a65487bda493673))
+
+- **nexus**: The Datasets table page's Data tab is named Table
+  ([`531c287`](https://github.com/jupyter-naas/abi/commit/531c287cb78c35cf92dd52204f45e30cacd4a844))
+
+- **nexus**: The Vectors search form takes the page's width, as the results' table
+  ([`9f19139`](https://github.com/jupyter-naas/abi/commit/9f1913959c43c9521542f3269c6fb3bda2dbd1db))
+
+- **nexus**: Vectors collection in ?collection=, Info tab last, full-width KPIs, borderless sidebar
+  filters
+  ([`415f6b5`](https://github.com/jupyter-naas/abi/commit/415f6b5b6e4ab14593175ad00ccc301b8423e39a))
+
+- **nexus**: Vectors gallery cards all take the tallest one's height, five properties at most
+  ([`b03bb10`](https://github.com/jupyter-naas/abi/commit/b03bb102d9e82e38f0e45723edeafa7a773fc983))
+
+- **nexus**: Vectors search results mark the query's words; the text opens in the title's cell;
+  Platform Settings drops the model filters
+  ([`1e7319b`](https://github.com/jupyter-naas/abi/commit/1e7319b1a8e7ad51207694db306159d7cf0c938b))
+
+- **nexus**: Vectors search results: one header style, and the text's first lines with More
+  ([`42b7101`](https://github.com/jupyter-naas/abi/commit/42b71012efade0ef35384b5df87b91261a7764f2))
+
+- **nexus**: Vectors search: the text, Top k, Min score and Search on one row
+  ([`91d10b7`](https://github.com/jupyter-naas/abi/commit/91d10b729e14ebb9ce2ba6c6f9a11a0e9dec5b0c))
+
+- **nexus**: Vectors: changing the search mode searches again; no Platform badge on cards
+  ([`7ecadaa`](https://github.com/jupyter-naas/abi/commit/7ecadaa869124391d2f5c1cb0fe8e651109768c0))
+
+### Documentation
+
+- **nexus**: Chat index check: an unrecorded index gets its model from the engine's backfill
+  ([`471c5a2`](https://github.com/jupyter-naas/abi/commit/471c5a213b7ff25e7d9365594eccfc90ac40e839))
+
+### Features
+
+- **nexus**: A collection's embedding model setting, its store port and migration 0078
+  ([#1748](https://github.com/jupyter-naas/abi/pull/1748),
+  [`5a7af88`](https://github.com/jupyter-naas/abi/commit/5a7af889a5c6aafda3eae29216c69b67d1cd9a67))
+
+- **nexus**: A conversation's file index records its embedding model
+  ([`780889e`](https://github.com/jupyter-naas/abi/commit/780889e86cca68a3c4eabfe7ae10169e890e2aa2))
+
+- **nexus**: A Vectors search lives in the URL (tab=search&query=…&mode=keyword)
+  ([`dabb432`](https://github.com/jupyter-naas/abi/commit/dabb432a4df54b3a2d6e69aa7021d7cede537149))
+
+- **nexus**: A Vectors semantic search gives a Qwen3-Embedding model its query instruction
+  ([`fdd6974`](https://github.com/jupyter-naas/abi/commit/fdd6974c45b51be01447e6bd5c11d10a56b23afa))
+
+- **nexus**: The Vectors API and pages show metadata only
+  ([#1749](https://github.com/jupyter-naas/abi/pull/1749),
+  [`a02ac5a`](https://github.com/jupyter-naas/abi/commit/a02ac5a94a269398f52345db1fb801d4fe91302d))
+
+- **nexus**: The Vectors Info tab sets the collection's model on the vector store's terms
+  ([`fdfb48e`](https://github.com/jupyter-naas/abi/commit/fdfb48ec1b5a30a372b0a65c2d7a243b619303c0))
+
+- **nexus**: The Vectors pane binds VectorsAgent and names the open collection
+  ([#1726](https://github.com/jupyter-naas/abi/pull/1726),
+  [`32e4e54`](https://github.com/jupyter-naas/abi/commit/32e4e54f500ae95ff405fb3018aa02d56ae05f66))
+
+- **nexus**: Vectors API resolves a collection's model, sets it, searches by keyword
+  ([#1748](https://github.com/jupyter-naas/abi/pull/1748),
+  [`35e9cf7`](https://github.com/jupyter-naas/abi/commit/35e9cf7b631c998116cd0cceeadc54c6851c2431))
+
+- **nexus**: Vectors pages by embedding model, a text Search tab, Info first
+  ([#1748](https://github.com/jupyter-naas/abi/pull/1748),
+  [`b739d0e`](https://github.com/jupyter-naas/abi/commit/b739d0e4f18a7f34c6971103d9e23e8e6d40ec86))
+
+- **nexus**: Vectors reads and sets a collection's embedding model through the vector store
+  ([`0d11eaf`](https://github.com/jupyter-naas/abi/commit/0d11eaf9dc7888a13eebfc5374acdf88f972aa94))
+
+- **nexus**: Vectors' semantic search takes the query template the model registry declares
+  ([`b02cf14`](https://github.com/jupyter-naas/abi/commit/b02cf14f2c6d333dd7006f39dd8272e5d369c8b7))
+
+- **nexus**: VectorsAgent, the Vectors office agent, gated by the vectors feature
+  ([#1726](https://github.com/jupyter-naas/abi/pull/1726),
+  [`cb9db19`](https://github.com/jupyter-naas/abi/commit/cb9db191c3ca3e6b94d5c13c04b8183137d8e725))
+
+### Refactoring
+
+- Callers write and read the vector's metadata, no nested payload
+  ([#1749](https://github.com/jupyter-naas/abi/pull/1749),
+  [`dd16631`](https://github.com/jupyter-naas/abi/commit/dd166314af21947869462279c09cb61ab57c943d))
+
+
 ## v7.14.0 (2026-12-02)
 
 ### Bug Fixes

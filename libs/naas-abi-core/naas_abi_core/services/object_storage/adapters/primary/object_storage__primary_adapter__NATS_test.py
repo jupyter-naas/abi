@@ -23,6 +23,9 @@ from naas_abi_core.services.object_storage.ObjectStoragePort import (
     Exceptions,
     IObjectStorageAdapter,
     ObjectMetaData,
+    ObjectSummaries,
+    ObjectSummary,
+    collect_summaries,
 )
 
 SECRET = TEST_TOKENS.verifier
@@ -86,6 +89,19 @@ class _StubAdapter(IObjectStorageAdapter):
         self, prefix: str, queue: Queue | None = None
     ) -> list[str]:
         return self.list_objects(prefix, queue)
+
+    def list_objects_recursive_summaries(
+        self, prefix: str, max_objects=None, max_bytes=None
+    ) -> ObjectSummaries:
+        return collect_summaries(
+            (
+                ObjectSummary(path=k, size_bytes=len(v))
+                for (p, k), v in sorted(self.objects.items())
+                if p == prefix
+            ),
+            max_objects,
+            max_bytes,
+        )
 
     def get_object_metadata(self, prefix: str, key: str) -> ObjectMetaData:
         raise NotImplementedError
@@ -343,3 +359,48 @@ def test_listing_a_file_maps_to_not_a_directory():
     response.ParseFromString(request.responses[0])
     assert response.error.code == "NOT_A_DIRECTORY"
     assert response.error.retryable is False
+
+
+# ---------------------------------------------------------------------------
+# Recursive listing with sizes.
+# ---------------------------------------------------------------------------
+
+
+def _list_recursive(stub, **fields):
+    adapter = ObjectStoragePrimaryAdapterNATS(stub, SECRET)
+    request = _FakeRequest(
+        data=object_storage_pb2.ListObjectsRecursiveRequest(
+            prefix="p", **fields
+        ).SerializeToString(),
+        headers={AUTH_HEADER: _valid_token()},
+    )
+    asyncio.run(adapter._handle_list_objects_recursive(request))
+    response = object_storage_pb2.ListObjectsRecursiveResponse()
+    response.ParseFromString(request.responses[0])
+    return response
+
+
+def test_recursive_listing_with_sizes_answers_summaries_within_the_limits():
+    stub = _StubAdapter()
+    for index in range(5):
+        stub.put_object("p", f"o-{index}", b"x" * 10)
+
+    response = _list_recursive(stub, with_sizes=True, max_objects=2)
+
+    assert response.WhichOneof("result") == "summaries"
+    assert response.summaries.truncated is True
+    assert [(o.path, o.size_bytes) for o in response.summaries.objects] == [
+        ("o-0", 10),
+        ("o-1", 10),
+        ("o-2", 10),
+    ]
+
+
+def test_recursive_listing_without_sizes_still_answers_keys():
+    stub = _StubAdapter()
+    stub.put_object("p", "o", b"x")
+
+    response = _list_recursive(stub)
+
+    assert response.WhichOneof("result") == "keys"
+    assert list(response.keys.keys) == ["o"]

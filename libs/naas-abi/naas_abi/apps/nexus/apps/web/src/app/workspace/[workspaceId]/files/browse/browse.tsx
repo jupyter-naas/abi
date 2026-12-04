@@ -24,6 +24,7 @@ import {
   Trash2,
   MoreVertical,
   PackageOpen,
+  Archive,
   Search,
   Eye,
   Code,
@@ -49,6 +50,11 @@ import { CsvPreview } from '@/components/files/csv-preview';
 import { FilesAddSheet } from '../components/files-add-sheet';
 import { FilesMenuBar } from '../components/files-menu-bar';
 import { requestFilesExplorerRefresh } from '../lib/explorer-refresh';
+import { canPrepareInBackground, downloadBlob } from '../lib/download-errors';
+import { PrepareArchiveDialog } from '../components/prepare-archive-dialog';
+import { MyDownloadsDialog } from '../components/my-downloads-dialog';
+import { viewFlagActive } from '@/lib/view-flag';
+import { dismissToast, toast } from '@/components/ui/toast';
 import { carriesExternalFiles, leavesDropZone } from '../lib/drop-zone';
 import { listOnSourceChange, startNavigation, type PendingNavigation } from '../lib/files-navigation';
 import { createFilesUrlSync, expectFilesUrl, filesUrlWrite, takeFilesUrl } from '../lib/files-url-sync';
@@ -209,6 +215,11 @@ function FilesBrowser() {
   const isMobile = useIsMobile();
 
   const [viewMode, setViewMode] = useState<'list' | 'grid'>('list');
+  // Folders whose archive is being prepared for download.
+  const [preparingDownloads, setPreparingDownloads] = useState<Set<string>>(() => new Set());
+  // A folder whose archive is prepared in the background (S2), and File › My downloads.
+  const [archiveFolder, setArchiveFolder] = useState<FileInfo | null>(null);
+  const [myDownloadsOpen, setMyDownloadsOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   // Debounced search term used to drive the server-side search fetch, so we
   // don't hit the API on every keystroke.
@@ -1275,58 +1286,54 @@ function FilesBrowser() {
     clearTextViewerState();
   };
 
-  const downloadFileToDesktop = async (file: FileInfo) => {
-    if (file.type !== 'file') return;
-    try {
-      const encodedPath = file.path.split('/').map(encodeURIComponent).join('/');
-      const response = await authFetch(
-        `/api/files/raw/${encodedPath}?${fileQueryParams}`
-      );
-      if (!response.ok) {
-        throw new Error('Failed to download file');
-      }
-      const blob = await response.blob();
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = file.name;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      URL.revokeObjectURL(url);
-    } catch (error) {
-      setError(error instanceof Error ? error.message : 'Failed to download file');
-    }
+  const saveBlobToDesktop = (blob: Blob, name: string) => {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = name;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
   };
 
+  const downloadFileToDesktop = async (file: FileInfo) => {
+    if (file.type !== 'file') return;
+    const encodedPath = file.path.split('/').map(encodeURIComponent).join('/');
+    const result = await downloadBlob(
+      () => authFetch(`/api/files/raw/${encodedPath}?${fileQueryParams}`),
+      'file',
+    );
+    if (result.ok) saveBlobToDesktop(result.blob, file.name);
+    else setError(result.message);
+  };
+
+  // A folder is zipped by the API while it downloads (#1786): the row says so
+  // until the browser has the file, and a second click waits for the first. Past
+  // the limits of a download made at once, it is prepared in the background (S2).
   const downloadFolderToDesktop = async (folder: FileInfo) => {
-    if (folder.type !== 'folder') return;
+    if (folder.type !== 'folder' || preparingDownloads.has(folder.path)) return;
+    setPreparingDownloads((prev) => new Set(prev).add(folder.path));
+    const toastId = toast({
+      title: `Preparing “${folder.name}.zip”…`,
+      detail: 'The download starts when the archive is ready.',
+    });
     try {
       const encodedPath = folder.path.split('/').map(encodeURIComponent).join('/');
-      const response = await authFetch(
-        `/api/files/archive/${encodedPath}?${fileQueryParams}`
+      const result = await downloadBlob(
+        () => authFetch(`/api/files/archive/${encodedPath}?${fileQueryParams}`),
+        'folder',
       );
-      if (!response.ok) {
-        let detail = 'Failed to download folder';
-        try {
-          const data = await response.json();
-          if (data?.detail) detail = data.detail;
-        } catch {
-          /* ignore */
-        }
-        throw new Error(detail);
-      }
-      const blob = await response.blob();
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `${folder.name}.zip`;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      URL.revokeObjectURL(url);
-    } catch (error) {
-      setError(error instanceof Error ? error.message : 'Failed to download folder');
+      if (result.ok) saveBlobToDesktop(result.blob, `${folder.name}.zip`);
+      else if (canPrepareInBackground(result.failure) && !viewFlagActive()) setArchiveFolder(folder);
+      else setError(result.message);
+    } finally {
+      dismissToast(toastId);
+      setPreparingDownloads((prev) => {
+        const next = new Set(prev);
+        next.delete(folder.path);
+        return next;
+      });
     }
   };
 
@@ -1592,6 +1599,21 @@ function FilesBrowser() {
                 Download as ZIP
               </button>
             )}
+            {file.type === 'folder' && !viewFlagActive() && (
+              <button
+                type="button"
+                data-testid="files-prepare-archive"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setActiveContextMenu(null);
+                  setArchiveFolder(file);
+                }}
+                className="files-browse-row-context-item"
+              >
+                <Archive size={14} />
+                Prepare archive…
+              </button>
+            )}
             {readOnly ? (
               <p className="files-browse-row-context-item text-muted-foreground" title={SYSTEM_FILES_READ_ONLY}>
                 System file · read-only
@@ -1632,6 +1654,16 @@ function FilesBrowser() {
     <>
     {promptDialog}
     {confirmDialog}
+    {archiveFolder ? (
+      <PrepareArchiveDialog
+        key={archiveFolder.path}
+        folder={archiveFolder}
+        workspaceId={workspaceId}
+        scope={filesScope}
+        onClose={() => setArchiveFolder(null)}
+      />
+    ) : null}
+    {myDownloadsOpen ? <MyDownloadsDialog onClose={() => setMyDownloadsOpen(false)} /> : null}
     <div className="files-browse-root" data-spacing={spacing.value}>
       <Header
         title={driveLabel}
@@ -1651,6 +1683,8 @@ function FilesBrowser() {
               requestFilesExplorerRefresh();
             }}
             onOpenDriveSettings={() => router.push(DRIVE_SETTINGS_PATH)}
+            onOpenMyDownloads={() => setMyDownloadsOpen(true)}
+            showMyDownloads={!viewFlagActive()}
             showDriveSettings={showDriveSettings}
             isSystemFolder={isSystemPath(currentPath)}
             showSystemFiles={showSystemFiles}
@@ -2163,7 +2197,11 @@ function FilesBrowser() {
                       </button>
                     </td>
                     <td className="files-browse-table-cell files-browse-table-cell-meta">
-                      {file.type === 'folder' ? '—' : formatSize(file.size)}
+                      {file.type === 'folder'
+                        ? preparingDownloads.has(file.path)
+                          ? 'Preparing download…'
+                          : '—'
+                        : formatSize(file.size)}
                     </td>
                     <td className="files-browse-table-cell files-browse-table-cell-meta">
                       {formatDate(file.modified)}
@@ -2183,7 +2221,9 @@ function FilesBrowser() {
                   file={file}
                   isDropTarget={dropTargetPath === file.path}
                   icon={getFileIcon(file, 20)}
-                  sizeLabel={formatSize(file.size)}
+                  sizeLabel={
+                    preparingDownloads.has(file.path) ? 'Preparing download…' : formatSize(file.size)
+                  }
                   dateLabel={formatDate(file.modified)}
                   onOpen={() => openFileItem(file)}
                   onDragStart={(e) => handleRowDragStart(e, file)}

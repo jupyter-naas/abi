@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 from naas_abi.apps.nexus.access_config import NexusMigrationConfig, NexusModelsConfig
+from naas_abi.apps.nexus.files_config import FilesConfig
 from naas_abi.apps.nexus.graph_policy_config import WorkspaceGraphPolicyConfig
 from naas_abi.apps.nexus.maps_seed_config import WorkspaceMapsSeedConfig
 from naas_abi.apps.nexus.ontology_iri import normalize_domain
@@ -624,6 +625,16 @@ class Settings(BaseSettings):
 
     # Database
     database_url: str = "postgresql+asyncpg://nexus:nexus@localhost:5432/nexus"  # PostgreSQL only
+    # The API process's connection pool (PostgreSQL; ``DATABASE_POOL_SIZE`` ...). A
+    # request holds a connection only while a statement or a write transaction runs
+    # (``core/released_session.py``), so a few connections serve many requests.
+    database_pool_size: int = Field(default=10, ge=1)
+    database_max_overflow: int = Field(default=20, ge=0)
+    # Seconds a request waits for a free connection before it fails.
+    database_pool_timeout: float = Field(default=30.0, gt=0)
+    # PostgreSQL ends a session left idle inside a transaction this long (ms): a
+    # safety net against a connection held across a wait. 0 leaves the server's.
+    database_idle_in_transaction_timeout_ms: int = Field(default=0, ge=0)
 
     # Nexus has no login of its own: people sign in at an identity provider
     # (``identity.providers``, ``oidc_*`` below). Nothing here signs a token.
@@ -708,6 +719,10 @@ class Settings(BaseSettings):
         # - Force OFF unless environment is development or nexus_env is local
         if not (self.environment == "development" or self.nexus_env == "local"):
             self.enable_ollama_autostart = False
+
+    # Files: the limits of a folder archive (``files.archive``; the ``FILES``
+    # environment variable as JSON, ``{"archive": {"max_files": 5000}}``).
+    files: FilesConfig = Field(default_factory=FilesConfig)
 
     # The largest request body /api/ reads (413 past it). Upload routes keep
     # their own, smaller caps; remote apps (/app-remote/) set theirs.

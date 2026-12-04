@@ -58,6 +58,15 @@ ACCOUNT_ROUTES: dict[tuple[str, str], str] = {
         "/api/invitations/providers",
     ): "the identity providers an invitation can go through: no tenant data",
     ("GET", "/api/platform/cli"): "the abi-platform CLI script, the same text for everyone",
+    ("GET", "/api/files/archives"): "the caller's own prepared folder archives",
+    (
+        "GET",
+        "/api/files/archives/{job_id}",
+    ): "one of the caller's own prepared archives (another person's is 404)",
+    (
+        "DELETE",
+        "/api/files/archives/{job_id}",
+    ): "cancels or removes one of the caller's own prepared archives",
     ("POST", "/api/analytics/events"): (
         "the caller's own usage events: identity from the token, a workspace kept only "
         "for one of its members"

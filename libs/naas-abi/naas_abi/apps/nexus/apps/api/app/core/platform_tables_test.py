@@ -103,6 +103,7 @@ def test_registry_lists_every_nexus_table_by_section() -> None:
         ("Chat, agents & models", "provider_configs"),
         ("Chat, agents & models", "inference_servers"),
         ("Apps", "app_configs"),
+        ("Files", "file_archive_jobs"),
         ("Workflows", "workflow_run_owners"),
         ("Tasks", "tasks"),
         ("Tasks", "task_comments"),
@@ -186,6 +187,7 @@ _LOOKS_SECRET = re.compile(r"token|secret|password|key|hash|enc|verifier|nonce|c
 _NOT_SECRET: dict[tuple[str, str], str] = {
     ("secrets", "key"): "the secret's name, not its value",
     ("ontology_icons", "target_key"): "the class or resource an icon is for",
+    ("file_archive_jobs", "storage_key"): "where a prepared archive's zip is kept in storage",
     ("analytics_events", "event_key"): "a sha256 of the user and the tracker's event id",
     ("analytics_legacy_replayed", "event_key"): "analytics_events.event_key, a sha256",
     ("ontology_catalog", "module_key"): "the module an ontology belongs to (a seed's name)",

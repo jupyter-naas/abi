@@ -8,6 +8,7 @@ import { filesBrowsePath, filesNavigationQuery } from '@/app/workspace/[workspac
 import { Header } from '@/components/shell/header';
 import { getWorkspacePath } from '@/components/shell/sidebar/utils';
 import { useFeature } from '@/hooks/use-feature';
+import { useFeatureEntryPath } from '@/hooks/use-feature-entry-path';
 import { useDeskImageUrl } from '@/hooks/use-desk-image-url';
 import { useIsMobile } from '@/hooks/use-is-mobile';
 import { useAppsStore } from '@/stores/apps';
@@ -67,7 +68,7 @@ export default function HomePage() {
   const apps = useAppsStore((s) => s.apps);
   const starredItems = useFilesStore((s) => s.starredItems);
   const setStarredNavigation = useFilesStore((s) => s.setStarredNavigation);
-  const openFilesEntry = useFilesStore((s) => s.openFilesEntry);
+  const featureEntryPath = useFeatureEntryPath();
 
   useEffect(() => {
     if (currentWorkspaceId) void fetchApps(currentWorkspaceId);
@@ -81,10 +82,10 @@ export default function HomePage() {
     (section: DeskSurfaceId) => {
       if (!currentWorkspaceId) return;
       setActivePanelSection(section);
-      if (section === 'files') openFilesEntry(); // All Views / Workspace Files
-      router.push(getWorkspacePath(currentWorkspaceId, `/${section}`));
+      // Where it was left in this tab, else its top (Files: All Views / Workspace Files).
+      router.push(featureEntryPath(getWorkspacePath(currentWorkspaceId, `/${section}`)));
     },
-    [currentWorkspaceId, router, setActivePanelSection, openFilesEntry],
+    [currentWorkspaceId, router, setActivePanelSection, featureEntryPath],
   );
 
   const openApp = useCallback(

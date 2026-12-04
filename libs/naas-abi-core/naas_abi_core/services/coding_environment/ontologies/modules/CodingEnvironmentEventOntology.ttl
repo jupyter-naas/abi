@@ -3,6 +3,7 @@
 @prefix owl: <http://www.w3.org/2002/07/owl#> .
 @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
 @prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
 
 #################################################################
 #    Coding Environment event classes (subclasses of abi:LogProcess)
@@ -42,11 +43,19 @@ ce:WorkspaceProvisionFailed a owl:Class ;
 #    Data properties
 #################################################################
 
-ce:user a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "user"@en .
-ce:workspaceId a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "workspace id"@en .
-ce:workspaceName a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "workspace name"@en .
-ce:templateId a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "template id"@en .
-ce:phase a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "phase"@en .
-ce:appSlug a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "app slug"@en .
-ce:tokenExpiresAt a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "token expires at"@en .
-ce:message a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "message"@en .
+ce:user a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "user"@en ;
+    skos:definition "Identifier of the user concerned by a coding-environment event: the owner of a provisioned workspace, or the user that access was granted to."@en .
+ce:workspaceId a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "workspace id"@en ;
+    skos:definition "Identifier of the coding-environment workspace the event is about. For a failed provision, the requested workspace name when no identifier exists yet."@en .
+ce:workspaceName a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "workspace name"@en ;
+    skos:definition "Name of a provisioned coding-environment workspace."@en .
+ce:templateId a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "template id"@en ;
+    skos:definition "Identifier of the template a coding-environment workspace was created from."@en .
+ce:phase a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "phase"@en ;
+    skos:definition "Normalized lifecycle phase of the coding-environment workspace after the event."@en .
+ce:appSlug a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "app slug"@en ;
+    skos:definition "Slug of the workspace app that the access granted by a workspace access granted event targets."@en .
+ce:tokenExpiresAt a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "token expires at"@en ;
+    skos:definition "Expiry of the scoped per-user token minted by a workspace access granted event, when known."@en .
+ce:message a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "message"@en ;
+    skos:definition "String representation of the error that made a workspace provision attempt fail."@en .

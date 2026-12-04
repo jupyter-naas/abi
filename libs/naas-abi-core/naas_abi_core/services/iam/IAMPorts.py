@@ -21,7 +21,7 @@ from abc import ABC, abstractmethod
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from typing import Any, Literal
+from typing import Any, Literal, TypeVar
 
 from naas_abi_core.engine.call_context import CallContext
 from naas_abi_core.engine.nats_auth import IssuedToken
@@ -646,6 +646,13 @@ class IAMStore(ABC):
     def get_principal(self, principal_id: str) -> PrincipalRecord: ...
 
     @abstractmethod
+    def get_principals(
+        self, principal_ids: Sequence[str]
+    ) -> dict[str, PrincipalRecord]:
+        """The principals of ``principal_ids`` that exist, by id, each as
+        ``get_principal`` answers it, in one read; an unknown id is left out."""
+
+    @abstractmethod
     def find_user(self, issuer: str, subject: str) -> PrincipalRecord | None:
         """The user of an identity: the one it was linked to (``link_identity``),
         else the one holding it as its own."""
@@ -715,6 +722,18 @@ class IAMStore(ABC):
     @abstractmethod
     def groups_of(self, member_id: str) -> list[str]:
         """The static groups ``member_id`` belongs to."""
+
+    @abstractmethod
+    def group_member_dates_of(
+        self, group_ids: Sequence[str]
+    ) -> dict[str, dict[str, datetime | None]]:
+        """``group_member_dates`` of each of ``group_ids``, in one read: every
+        group asked is a key, empty when it has no member or does not exist."""
+
+    @abstractmethod
+    def groups_of_members(self, member_ids: Sequence[str]) -> dict[str, list[str]]:
+        """``groups_of`` each of ``member_ids``, in one read: every member asked
+        is a key, its group ids sorted."""
 
     @abstractmethod
     def map_idp_group(self, mapping: GroupMapping) -> None:
@@ -1208,6 +1227,21 @@ class GrantableCatalog:
     actions: tuple[GrantableAction, ...]
 
 
+_Read = TypeVar("_Read")
+
+
+def _one_by_one(ids: Sequence[str], read: Callable[[str], _Read]) -> dict[str, _Read]:
+    """``read`` of each of ``ids``, by id, each once: an id it does not find
+    (``IAMNotFoundError``, ``ResourceNotFoundError`` included) is left out."""
+    found: dict[str, _Read] = {}
+    for one in dict.fromkeys(ids):
+        try:
+            found[one] = read(one)
+        except IAMNotFoundError:
+            continue
+    return found
+
+
 class IIAMService(ABC):
     """IAM as its callers see it, in process (``IAMService``) or over NATS
     (``IAMSecondaryAdapterNATSClient``, for engines in the client role).
@@ -1489,6 +1523,36 @@ class IIAMService(ABC):
     def list_group_member_dates(self, group_id: str) -> dict[str, datetime | None]:
         """When each member of ``group_id`` joined it (``iam:GetGroup``, as its
         members are read); None for a membership made before the date was kept."""
+
+    # -- batch reads (#1789) ----------------------------------------------------
+    # What the singular reads answer for each id, by id: an id they would not find
+    # (unknown, or hidden from the caller) is left out, and ``PermissionDeniedError``
+    # is raised as they raise it. These defaults ask the singular reads one at a
+    # time; the in-process service answers in a bounded number of store reads and
+    # authorization filters, whatever the number of ids.
+
+    def get_groups(self, group_ids: Sequence[str]) -> dict[str, PrincipalRecord]:
+        """``get_group`` of each of ``group_ids``."""
+        return _one_by_one(group_ids, self.get_group)
+
+    def get_principals(
+        self, principal_ids: Sequence[str]
+    ) -> dict[str, PrincipalRecord]:
+        """``get_principal`` of each of ``principal_ids``."""
+        return _one_by_one(principal_ids, self.get_principal)
+
+    def list_groups_member_dates(
+        self, group_ids: Sequence[str]
+    ) -> dict[str, dict[str, datetime | None]]:
+        """``list_group_member_dates`` of each of ``group_ids``: the members of
+        each (its keys) with the date they joined."""
+        return _one_by_one(group_ids, self.list_group_member_dates)
+
+    def list_memberships_of(
+        self, principal_ids: Sequence[str]
+    ) -> dict[str, list[Membership]]:
+        """``list_memberships`` of each of ``principal_ids``."""
+        return _one_by_one(principal_ids, self.list_memberships)
 
     @abstractmethod
     def list_principal_groups(self, principal_id: str) -> list[PrincipalRecord]:

@@ -63,6 +63,29 @@ def test_context_manager_calls_close():
     assert closed == [True]
 
 
+def test_summaries_from_a_server_without_sizes_are_not_implemented(monkeypatch):
+    """A serving engine older than ``with_sizes`` answers the keys alone: the
+    caller is told it cannot list sizes, not handed an empty listing."""
+    from naas_abi_core.proto.object_storage.v1 import object_storage_pb2
+
+    client = ObjectStorageSecondaryAdapterNATSClient(
+        "nats://127.0.0.1:4222", TEST_TOKENS.source("api")
+    )
+    sent = []
+
+    def old_server(subject, request, response_type):
+        sent.append(request)
+        return response_type(keys=object_storage_pb2.Keys(keys=["p/a"]))
+
+    monkeypatch.setattr(client, "_call", old_server)
+    monkeypatch.setattr(client, "_context", lambda: None)
+
+    with pytest.raises(NotImplementedError):
+        client.list_objects_recursive_summaries("p", max_objects=3, max_bytes=10)
+    assert sent[0].with_sizes is True
+    assert (sent[0].max_objects, sent[0].max_bytes) == (3, 10)
+
+
 # ---------------------------------------------------------------------------
 # Streaming cleanup remains deterministic when consumers stop early.
 # ---------------------------------------------------------------------------

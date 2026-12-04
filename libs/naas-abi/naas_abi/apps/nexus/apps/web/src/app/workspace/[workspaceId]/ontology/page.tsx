@@ -39,7 +39,7 @@ import { useOntologyIconsStore } from '@/stores/ontology-icons';
 import { useOntologyDictionaryStore } from '@/stores/ontology-dictionary';
 import { useWorkspaceStore } from '@/stores/workspace';
 import { usePublishFeatureResource } from '@/stores/feature-pane';
-import { termTabs, termViews, kindForView, termRoute, viewRoute, ontologyBrowser, normalizeOntologyRoute, lastOntologyRoute, rememberOntologyRoute } from '@/lib/ontology-navigation';
+import { termTabs, termViews, kindForView, termRoute, viewRoute, ontologyBrowser, normalizeOntologyRoute, lastOntologyRoute } from '@/lib/ontology-navigation';
 import type { DictionaryTerm } from '@/lib/ontology-dictionary-tree';
 import { referencedClasses } from '@/lib/ontology-bfo-groups';
 import { buildHoverTitle } from '@/components/graph/vis-network';
@@ -114,14 +114,13 @@ export default function OntologyPage() {
       ? { feature: 'ontology', kind: 'ontology', id: selectedOntologyPath, label: selectedOntologyPath.split(/[/:]/).pop() }
       : null,
   );
+  // A bare /ontology reopens this tab's last Ontology route; the shell remembers each one.
   useEffect(() => {
     const next = query ? normalizeOntologyRoute(query) : lastOntologyRoute(routeWorkspaceId);
     if (view !== requestedView) {
       router.replace(`?${viewRoute(next.toString(), view)}`, { scroll: false });
     } else if (next.toString() !== query) {
       router.replace(`?${next}`, { scroll: false });
-    } else {
-      rememberOntologyRoute(routeWorkspaceId, query);
     }
   }, [query, requestedView, routeWorkspaceId, router, view]);
   const terms = useMemo(() => dictionary.workspaceId === workspaceId

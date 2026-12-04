@@ -2,6 +2,7 @@
 
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
+import { invalidateOfficeProjects } from '@/lib/office-lists';
 
 export interface SheetsProject {
   slug: string;
@@ -172,6 +173,8 @@ export function isSheetsWriteTool(rawName: string | null | undefined): boolean {
 
 export function dispatchSheetsWorkbookUpdated(detail: SheetsWorkbookUpdatedDetail = {}) {
   if (typeof window === 'undefined') return;
+  // The write happened elsewhere (Abi's tool, another client): the gallery lists are read again.
+  invalidateOfficeProjects('sheets');
   window.dispatchEvent(
     new CustomEvent<SheetsWorkbookUpdatedDetail>(SHEETS_DECK_UPDATED_EVENT, { detail }),
   );

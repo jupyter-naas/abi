@@ -13,7 +13,7 @@
 nebari:NebariClass a owl:Class ;
     rdfs:subClassOf bfo:BFO_0000031 ; # Generically Dependent Continuant
     rdfs:label "Nebari Class"@en ;
-    skos:definition "A Nebari Class is a class that is used to represent a nebari."@en ;
+    skos:definition "Placeholder class of the Nebari application ontology: a generically dependent continuant that an entity is linked to with has nebari class. The module does not define it further yet."@en ;
     skos:example "A nebari class is a class that is used to represent a nebari."@en .
 
 #################################################################
@@ -32,6 +32,6 @@ nebari:hasNebariClass a owl:ObjectProperty ;
 
 nebari:dataProperty a owl:DatatypeProperty ;
     rdfs:label "data property"@en ;
-    skos:definition "A data property is a property that is used to represent a data property."@en ;
+    skos:definition "Placeholder string-valued property of the Nebari application ontology, applicable to any entity. The module does not define it further yet."@en ;
     rdfs:domain bfo:BFO_0000001 ; # Entity
     rdfs:range xsd:string .

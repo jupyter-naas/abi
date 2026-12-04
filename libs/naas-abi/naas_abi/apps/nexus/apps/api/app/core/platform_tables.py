@@ -184,6 +184,15 @@ _ENTRIES: list[PlatformTableEntry] = [
     ),
     *_section("Apps", ("app_configs", "Apps", "Apps installed in each workspace.")),
     *_section(
+        "Files",
+        (
+            "file_archive_jobs",
+            "Prepared archives",
+            "Folder archives prepared in the background for a person: their progress, "
+            "and the zip kept in object storage until it expires.",
+        ),
+    ),
+    *_section(
         "Workflows",
         (
             "workflow_run_owners",

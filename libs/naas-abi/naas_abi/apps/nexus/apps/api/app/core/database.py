@@ -10,6 +10,7 @@ from collections.abc import AsyncGenerator
 from typing import Any
 
 from naas_abi.apps.nexus.apps.api.app.core.config import settings
+from naas_abi.apps.nexus.apps.api.app.core.released_session import ReleasingAsyncSession
 from sqlalchemy import inspect, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.orm import DeclarativeBase
@@ -264,17 +265,35 @@ class Base(DeclarativeBase):
 
 _is_sqlite = settings.database_url.startswith("sqlite")
 
-_engine_kwargs: dict = {"echo": False, "pool_pre_ping": True}
-if not _is_sqlite:
-    # SQLite/aiosqlite uses SingletonThreadPool/NullPool and rejects these kwargs.
-    _engine_kwargs["pool_size"] = 10
-    _engine_kwargs["max_overflow"] = 20
 
-async_engine = create_async_engine(settings.database_url, **_engine_kwargs)
+def engine_options(config: Any, *, sqlite: bool) -> dict:
+    """The async engine's keyword arguments, from the pool settings (``config``)."""
+    options: dict = {"echo": False, "pool_pre_ping": True}
+    if sqlite:
+        # SQLite/aiosqlite uses SingletonThreadPool/NullPool and rejects these kwargs.
+        return options
+    options["pool_size"] = config.database_pool_size
+    options["max_overflow"] = config.database_max_overflow
+    options["pool_timeout"] = config.database_pool_timeout
+    timeout_ms = config.database_idle_in_transaction_timeout_ms
+    if timeout_ms and config.database_url.startswith("postgresql+asyncpg"):
+        options["connect_args"] = {
+            "server_settings": {"idle_in_transaction_session_timeout": str(int(timeout_ms))}
+        }
+    return options
 
+
+async_engine = create_async_engine(
+    settings.database_url, **engine_options(settings, sqlite=_is_sqlite)
+)
+
+# A session gives its connection back after each read that leaves nothing to
+# commit (``core/released_session.py``): a request waiting on IAM, the engine or
+# NATS holds no connection, and the pool serves the requests that use it (#1785).
+# It must not expire on commit: objects read stay loaded across released reads.
 AsyncSessionLocal = async_sessionmaker(
     async_engine,
-    class_=AsyncSession,
+    class_=ReleasingAsyncSession,
     expire_on_commit=False,
 )
 
