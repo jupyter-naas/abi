@@ -67,6 +67,7 @@ REFUSED = {
     "/api/apps/sso-token",
     "/api/chat/conversations/{conversation_id}/export",
     "/api/graph/analyze",  # a multipart upload of the import flow
+    "/api/files/archives",  # the person's own prepared archive
 }
 
 

@@ -793,6 +793,17 @@ async def _startup(app: FastAPI) -> None:
     except Exception:
         logging.getLogger(__name__).exception("Unable to start chat ingestion consumer")
 
+    # Folder archives prepared in the background (#1786 S2): this process's worker
+    # (its own threads, never the event loop) and the hourly purge of expired zips.
+    try:
+        from naas_abi.apps.nexus.apps.api.app.services.files.archive_jobs.runtime import (
+            start_archive_jobs,
+        )
+
+        await start_archive_jobs()
+    except Exception:
+        logging.getLogger(__name__).exception("Unable to start the prepared archives")
+
     # The analytics rollups: the log's consumer, the one-time backfill and the daily
     # purge of raw events (services/analytics/jobs.py), after seeds so the
     # backfill stamps seeded workspaces' organizations.
@@ -871,6 +882,12 @@ async def _shutdown(app: FastAPI) -> None:
     from naas_abi.apps.nexus.apps.api.app.services.analytics.jobs import stop_analytics_jobs
 
     stop_analytics_jobs()
+
+    from naas_abi.apps.nexus.apps.api.app.services.files.archive_jobs.runtime import (
+        stop_archive_jobs,
+    )
+
+    await stop_archive_jobs()
 
 
 @asynccontextmanager
