@@ -24,6 +24,24 @@
 
 <!-- version list -->
 
+## v6.9.0 (2026-12-04)
+
+### Documentation
+
+- **ontology**: Add missing definitions and fix circular ones
+  ([`bdf7351`](https://github.com/jupyter-naas/abi/commit/bdf73519e4fdc1e07ae16a99886f463b8b8b882d))
+
+### Features
+
+- **object-storage**: Recursive listing with sizes, bounded by the caller
+  ([`d5e1172`](https://github.com/jupyter-naas/abi/commit/d5e117266137a65a0dd8b98606a4e5f15aa8429f))
+
+### Testing
+
+- **object-storage**: Keep the summaries test helper untyped, as its neighbours
+  ([`7fd2e0f`](https://github.com/jupyter-naas/abi/commit/7fd2e0f762387eea05137bbac2d879687417a7b4))
+
+
 ## v6.8.0 (2026-12-03)
 
 ### Bug Fixes
