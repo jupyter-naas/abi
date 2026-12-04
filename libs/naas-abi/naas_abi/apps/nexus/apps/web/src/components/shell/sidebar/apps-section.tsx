@@ -11,13 +11,12 @@ import { CollapsibleSection } from './collapsible-section';
 import { getWorkspacePath } from './utils';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
-import { getApiUrl } from '@/lib/config';
-import { authFetch } from '@/stores/auth';
+import { useAppsStore } from '@/stores/apps';
 import { useTenant } from '@/contexts/tenant-context';
 import { AppIcon } from '@/app/workspace/[workspaceId]/apps/components/primitives';
 import {
   recordToOpenModule, toRecord, toTenantRecord,
-  type AppRecord, type AppsResponse,
+  type AppInfo, type AppRecord,
 } from '@/app/workspace/[workspaceId]/apps/components/types';
 import {
   APPS_FACET_KEYS, APPS_SIDEBAR_LAYOUTS, APPS_SIDEBAR_LAYOUT_KEY, appsFacetLabel, appsFacetOptions,
@@ -200,8 +199,17 @@ export function AppsSection({ collapsed, detailOnly }: { collapsed: boolean; det
       return next;
     });
 
-  const [apps, setApps] = useState<AppRecord[]>([]);
-  const [panelLoading, setPanelLoading] = useState(true);
+  // The workspace's apps, shared with the page: the list held shows at once.
+  const listedFor = useAppsStore((s) => s.workspaceId);
+  const listed = useAppsStore((s) => s.apps);
+  const listLoading = useAppsStore((s) => s.loading);
+  const fetchApps = useAppsStore((s) => s.fetchApps);
+  const current = !!currentWorkspaceId && listedFor === currentWorkspaceId;
+  const apps = useMemo<AppRecord[]>(
+    () => (current ? listed.filter((a) => a.installed && a.url).map((a) => toRecord(a as AppInfo)) : []),
+    [current, listed],
+  );
+  const panelLoading = !!currentWorkspaceId && (!current || listLoading);
   const [tooltip, setTooltip] = useState<{
     name: string;
     description: string;
@@ -223,20 +231,8 @@ export function AppsSection({ collapsed, detailOnly }: { collapsed: boolean; det
   const hideTooltip = () => setTooltip(null);
 
   useEffect(() => {
-    if (!currentWorkspaceId) {
-      setPanelLoading(false);
-      return;
-    }
-    const apiBase = getApiUrl();
-    const url = `${apiBase}/api/apps/?workspace_id=${encodeURIComponent(currentWorkspaceId)}`;
-    authFetch(url)
-      .then((r) => (r.ok ? r.json() : Promise.reject()))
-      .then((data: AppsResponse) => {
-        setApps(data.apps.filter((a) => a.installed && a.url).map(toRecord));
-      })
-      .catch(() => { /* fail silently */ })
-      .finally(() => setPanelLoading(false));
-  }, [currentWorkspaceId]);
+    if (currentWorkspaceId) void fetchApps(currentWorkspaceId);
+  }, [currentWorkspaceId, fetchApps]);
 
   // One flat, alphabetical list of every app the workspace can open. Splitting
   // by module (or any other property) is a grouping choice made in the page.

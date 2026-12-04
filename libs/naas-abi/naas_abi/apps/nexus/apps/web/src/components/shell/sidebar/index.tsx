@@ -29,6 +29,7 @@ import { dockShowsLabels } from '@/lib/shell-columns';
 import { ColumnResizeHandle, useColumnResize } from '@/components/ui/split-pane';
 import { DockProfile } from './dock-profile';
 import { prefetchSectionPanel } from './section-panel';
+import { createHoverIntent, prefetchSectionData } from '@/lib/feature-list-prefetch';
 import { awayFromDashboard, dashboardHref } from '@/lib/orchestrations-sidebar';
 import { RailBadgeMark, railLabel, useRailBadges } from './rail-badge';
 import { WorkspaceSwitcher } from '../workspace-switcher';
@@ -336,17 +337,36 @@ export function Sidebar() {
     return home && sectionId !== 'settings' ? featureEntryPath(home) : home;
   }, [getHomePath, featureEntryPath]);
 
+  // At mount, each section's code: its top route (stable) and its panel. Not the route
+  // remembered in this tab, which moves as the user works in a feature and would be stale by
+  // the click: hover, focus and click prefetch that exact route, with its list data.
   useEffect(() => {
     if (!currentWorkspaceId) return;
     for (const section of orderedSections) {
-      const path = getDefaultPath(section.id);
+      const path = getHomePath(section.id);
       if (path) router.prefetch(path);
       prefetchSectionPanel(section.id);
     }
-  }, [currentWorkspaceId, getDefaultPath, orderedSections, router]);
+  }, [currentWorkspaceId, getHomePath, orderedSections, router]);
+
+  // A section's list data, warmed when the pointer rests on its item (a pointer crossing
+  // the rail warms nothing), when it is focused or clicked; never for a feature the caller
+  // may not open.
+  const [hoverIntent] = useState(createHoverIntent);
+  useEffect(() => () => hoverIntent.leave(), [hoverIntent]);
+  const warmSection = (section: SectionDef) =>
+    prefetchSectionData(section.id, currentWorkspaceId, isFeatureEnabled(section.feature));
+  const prefetchRoute = (section: SectionDef) => {
+    const path = getDefaultPath(section.id);
+    if (path) router.prefetch(path);
+    prefetchSectionPanel(section.id);
+  };
 
   const handleSectionClick = (section: SectionDef) => {
     setHoverTip(null);
+    // The list read starts with the click, alongside the route's code.
+    hoverIntent.leave();
+    warmSection(section);
     const path = getDefaultPath(section.id);
     const home = getHomePath(section.id);
     const navigates = !!path && path.split('?')[0] !== pathname;
@@ -691,13 +711,19 @@ export function Sidebar() {
               onPointerUp={(e) => onItemPointerUp(section, e)}
               onPointerCancel={onItemPointerCancel}
               onPointerEnter={(e) => {
-                const path = getDefaultPath(section.id);
-                if (path) router.prefetch(path);
-                prefetchSectionPanel(section.id);
+                prefetchRoute(section);
+                hoverIntent.enter(section.id, () => warmSection(section));
                 showHoverTip(section, e.currentTarget);
               }}
-              onPointerLeave={hideHoverTip}
-              onFocus={(e) => showHoverTip(section, e.currentTarget)}
+              onPointerLeave={() => {
+                hoverIntent.leave();
+                hideHoverTip();
+              }}
+              onFocus={(e) => {
+                prefetchRoute(section);
+                warmSection(section);
+                showHoverTip(section, e.currentTarget);
+              }}
               onBlur={hideHoverTip}
               onClick={(e) => {
                 if (didDragRef.current) {
@@ -870,7 +896,11 @@ export function Sidebar() {
                 key={section.id}
                 type="button"
                 role="menuitem"
-                onPointerEnter={() => prefetchSectionPanel(section.id)}
+                onPointerEnter={() => {
+                  prefetchRoute(section);
+                  hoverIntent.enter(section.id, () => warmSection(section));
+                }}
+                onPointerLeave={() => hoverIntent.leave()}
                 onClick={() => {
                   setMoreOpen(false);
                   handleSectionClick(section);

@@ -27,7 +27,7 @@ import { pickPaneOfficeAgent } from '@/lib/pick-workspace-default-agent';
 import { partitionSlidesProjects, patchSlidesProject } from '@/lib/slides-project-actions';
 import type { SlidesSeedTemplate } from '@/lib/slides-templates';
 import { useAgentsStore } from '@/stores/agents';
-import { authFetch } from '@/stores/auth';
+import { peekOfficeProjects, peekOfficeTemplates, readOfficeProjects, readOfficeTemplates } from '@/lib/office-lists';
 import { useWorkspaceStore } from '@/stores/workspace';
 import {
   SLIDES_DECK_UPDATED_EVENT,
@@ -36,14 +36,24 @@ import {
 } from '@/stores/slides';
 import '@/app/workspace/[workspaceId]/chat/components/chat-components.css';
 
+/** Templates as the gallery reads them: every list present. */
+function withTemplateParts(rows: SlidesSeedTemplate[]): SlidesSeedTemplate[] {
+  return rows.map((row) => ({ ...row, slides: row.slides ?? [], assets: row.assets ?? [] }));
+}
+
 export default function SlidesIndexPage() {
   const params = useParams();
   const router = useRouter();
   const workspaceId = typeof params?.workspaceId === 'string' ? params.workspaceId : '';
   const base = `/workspace/${workspaceId}/slides`;
-  const [projects, setProjects] = useState<SlidesProject[]>([]);
-  const [templates, setTemplates] = useState<SlidesSeedTemplate[]>([]);
-  const [loading, setLoading] = useState(true);
+  // The lists held for the workspace show at once (no spinner); `load` refreshes them when old.
+  const [projects, setProjects] = useState<SlidesProject[]>(
+    () => peekOfficeProjects<SlidesProject>('slides', workspaceId)?.data ?? [],
+  );
+  const [templates, setTemplates] = useState<SlidesSeedTemplate[]>(() =>
+    withTemplateParts(peekOfficeTemplates<SlidesSeedTemplate>('slides', workspaceId)?.data ?? []),
+  );
+  const [loading, setLoading] = useState(() => !peekOfficeProjects('slides', workspaceId));
   // "+ New …": where to start from, in a dialog.
   const [chooserOpen, setChooserOpen] = useState(false);
   const creating = useOfficeCreateStore((s) => s.kind === 'deck');
@@ -82,10 +92,20 @@ export default function SlidesIndexPage() {
   );
 
   const load = useCallback(
-    async (opts?: { quiet?: boolean }) => {
+    async (opts?: { quiet?: boolean; force?: boolean }) => {
       if (!workspaceId) return;
       const gen = ++loadGen.current;
-      const quiet = Boolean(opts?.quiet);
+      const held = peekOfficeProjects<SlidesProject>('slides', workspaceId);
+      const heldTemplates = peekOfficeTemplates<SlidesSeedTemplate>('slides', workspaceId);
+      if (held) {
+        setProjects(held.data);
+        setLoading(false);
+        setError(null);
+      }
+      if (heldTemplates) setTemplates(withTemplateParts(heldTemplates.data));
+      if (held?.fresh && heldTemplates?.fresh && !opts?.force) return;
+      // With a list shown, the read runs in the background: no spinner, no error banner over it.
+      const quiet = Boolean(opts?.quiet) || !!held;
       if (!quiet) {
         setLoading(true);
         setError(null);
@@ -93,8 +113,8 @@ export default function SlidesIndexPage() {
       try {
         await withOfficeListRetry(async () => {
           const [projRes, tmplRes] = await Promise.all([
-            authFetch(`/api/slides/projects?workspace_id=${encodeURIComponent(workspaceId)}`),
-            authFetch(`/api/slides/templates?workspace_id=${encodeURIComponent(workspaceId)}`),
+            readOfficeProjects('slides', workspaceId, { force: opts?.force }),
+            readOfficeTemplates('slides', workspaceId, { force: opts?.force }),
           ]);
           if (gen !== loadGen.current) return;
           if (!projRes.ok) {
@@ -105,13 +125,7 @@ export default function SlidesIndexPage() {
           setError(null);
           if (tmplRes.ok) {
             const body = (await tmplRes.json()) as SlidesSeedTemplate[];
-            setTemplates(
-              body.map((row) => ({
-                ...row,
-                slides: row.slides ?? [],
-                assets: row.assets ?? [],
-              })),
-            );
+            setTemplates(withTemplateParts(body));
           }
         });
       } catch (e) {

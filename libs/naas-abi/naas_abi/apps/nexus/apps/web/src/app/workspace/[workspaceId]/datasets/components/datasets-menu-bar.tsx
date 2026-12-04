@@ -14,7 +14,7 @@ import { DatasetWriteDialogs } from './dataset-write-dialogs';
  */
 export function useDatasetsFileMenu(): MenuEntry[] {
   const workspaceId = useWorkspaceStore((s) => s.currentWorkspaceId);
-  const loading = useDatasetsStore((s) => s.loading);
+  const loading = useDatasetsStore((s) => s.loading || s.refreshing);
   const fetchDatasets = useDatasetsStore((s) => s.fetchDatasets);
   const canWrite = useCanWriteDatasets();
   const open = useDatasetWrites((s) => s.open);
@@ -25,7 +25,7 @@ export function useDatasetsFileMenu(): MenuEntry[] {
       id: 'refresh',
       label: loading ? 'Refreshing…' : 'Refresh',
       disabled: loading || !workspaceId,
-      onSelect: () => void fetchDatasets(workspaceId),
+      onSelect: () => void fetchDatasets(workspaceId, { force: true }),
     },
   ];
 }

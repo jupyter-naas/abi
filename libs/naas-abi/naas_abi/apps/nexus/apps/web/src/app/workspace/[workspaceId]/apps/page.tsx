@@ -12,6 +12,7 @@ import { cn } from '@/lib/utils';
 import { appIframeSandbox, applyDevAppUrl, isBundledAppHtmlUrl, remoteAppGrantUrl, remoteAppParts, resolveAppEmbedUrl, resolveAppExternalUrl, portalSsoTokenRequest, withAppHtmlAccessToken, withPagesSsoToken, withRemoteAppWorkspace, remoteGrantRenewDelayMs } from '@/lib/app-html';
 import { getApiUrl, getDevAppUrlOverrides, getEnvironment } from '@/lib/config';
 import { authFetch } from '@/stores/auth';
+import { useAppsStore } from '@/stores/apps';
 import { useTenant } from '@/contexts/tenant-context';
 import { useWorkspaceStore } from '@/stores/workspace';
 import { usePublishFeatureResource } from '@/stores/feature-pane';
@@ -27,7 +28,7 @@ import { DatabaseBody } from './components/views';
 import { useAppViews } from './components/use-app-views';
 import {
   recordToOpenModule, toRecord, toTenantRecord,
-  type AppRecord, type AppsResponse,
+  type AppInfo, type AppRecord,
 } from './components/types';
 
 // Editing an app (duplicate a module app into an app project, then open the
@@ -454,9 +455,19 @@ export default function AppsPage() {
   const searchParams = useSearchParams();
   const router = useRouter();
 
-  const [apps, setApps] = useState<AppRecord[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  // The workspace's apps, shared with the panel, Home and quick open: the list held shows at once.
+  const listedFor = useAppsStore((s) => s.workspaceId);
+  const listed = useAppsStore((s) => s.apps);
+  const listLoading = useAppsStore((s) => s.loading);
+  const listError = useAppsStore((s) => s.error);
+  const fetchApps = useAppsStore((s) => s.fetchApps);
+  const current = listedFor === urlWorkspaceId;
+  const apps = useMemo<AppRecord[]>(
+    () => (current ? listed.filter((a) => a.installed && a.url).map((a) => toRecord(a as AppInfo)) : []),
+    [current, listed],
+  );
+  const loading = !current || listLoading;
+  const error = current && apps.length === 0 ? listError : null;
   const [activeApp, setActiveApp] = useState<AppRecord | null>(null);
   const [search, setSearch] = useState('');
   const [projects, setProjects] = useState<AppProject[]>([]);
@@ -521,19 +532,8 @@ export default function AppsPage() {
   }, []);
 
   useEffect(() => {
-    const apiBase = getApiUrl();
-    if (!urlWorkspaceId) return;
-    setLoading(true);
-    authFetch(`${apiBase}/api/apps/?workspace_id=${encodeURIComponent(urlWorkspaceId)}`)
-      .then((r) => (r.ok ? r.json() : Promise.reject(r.statusText)))
-      .then((data: AppsResponse) => {
-        setApps(
-          data.apps.filter((a) => a.installed && a.url).map(toRecord),
-        );
-      })
-      .catch((e) => setError(String(e)))
-      .finally(() => setLoading(false));
-  }, [urlWorkspaceId]);
+    if (urlWorkspaceId) void fetchApps(urlWorkspaceId);
+  }, [urlWorkspaceId, fetchApps]);
 
   // Module apps and tenant-level external apps are one database. "Source" is a
   // property you can filter or group by — not a separate section.

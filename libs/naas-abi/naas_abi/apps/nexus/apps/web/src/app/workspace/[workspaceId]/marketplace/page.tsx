@@ -9,8 +9,12 @@ import {
   LayoutGrid, GitBranch, Network, Workflow, Download, AppWindow,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
-import { getApiUrl } from '@/lib/config';
-import { authFetch } from '@/stores/auth';
+import {
+  peekMarketplaceConfig,
+  peekMarketplaceModules,
+  readMarketplaceConfig,
+  readMarketplaceModules,
+} from '@/lib/marketplace-lists';
 import { useTenant } from '@/contexts/tenant-context';
 import Link from 'next/link';
 import { useWorkspaceStore } from '@/stores/workspace';
@@ -677,9 +681,16 @@ export default function MarketplacePage() {
   });
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
   const [search, setSearch] = useState('');
-  const [data, setData] = useState<ModulesResponse | null>(null);
-  const [mktCfg, setMktCfg] = useState<MarketplaceConfig>(DEFAULT_MARKETPLACE_CONFIG);
-  const [loading, setLoading] = useState(true);
+  // The modules held for the workspace show at once (no spinner); the effect reads them when old.
+  const [data, setData] = useState<ModulesResponse | null>(
+    () => peekMarketplaceModules<ModulesResponse>(currentWorkspaceId ?? '')?.data ?? null,
+  );
+  const [mktCfg, setMktCfg] = useState<MarketplaceConfig>(
+    () =>
+      peekMarketplaceConfig<{ config?: MarketplaceConfig }>(currentWorkspaceId ?? '')?.data?.config ??
+      DEFAULT_MARKETPLACE_CONFIG,
+  );
+  const [loading, setLoading] = useState(() => !peekMarketplaceModules(currentWorkspaceId ?? ''));
   const [error, setError] = useState<string | null>(null);
   const [selectedMod, setSelectedMod] = useState<ModuleInfo | null>(null);
   // The module detail open here rides into the Marketplace agent's pane.
@@ -696,19 +707,32 @@ export default function MarketplacePage() {
 
   useEffect(() => {
     if (!currentWorkspaceId) return;
-    const apiBase = getApiUrl();
-    const workspace = `workspace_id=${encodeURIComponent(currentWorkspaceId)}`;
-    setLoading(true);
+    let live = true;
+    const held = peekMarketplaceModules<ModulesResponse>(currentWorkspaceId);
+    const heldConfig = peekMarketplaceConfig<{ config?: MarketplaceConfig }>(currentWorkspaceId);
+    // Another workspace's modules are never shown; the ones held for this one are, at once.
+    setData(held?.data ?? null);
+    setMktCfg(heldConfig?.data?.config ?? DEFAULT_MARKETPLACE_CONFIG);
+    setLoading(!held);
+    if (held?.fresh && heldConfig?.fresh) return;
     Promise.all([
-      authFetch(`${apiBase}/api/modules/?${workspace}`).then((r) => (r.ok ? r.json() : Promise.reject(r.statusText))),
-      authFetch(`${apiBase}/api/modules/config?${workspace}`).then((r) => (r.ok ? r.json() : null)),
+      readMarketplaceModules(currentWorkspaceId).then((r) => (r.ok ? r.json() : Promise.reject(r.statusText))),
+      readMarketplaceConfig(currentWorkspaceId).then((r) => (r.ok ? r.json() : null)),
     ])
       .then(([modules, cfgRes]: [ModulesResponse, { config: MarketplaceConfig } | null]) => {
+        if (!live) return;
         setData(modules);
         if (cfgRes?.config) setMktCfg(cfgRes.config);
       })
-      .catch((e) => setError(String(e)))
-      .finally(() => setLoading(false));
+      .catch((e) => {
+        if (live && !held) setError(String(e));
+      })
+      .finally(() => {
+        if (live) setLoading(false);
+      });
+    return () => {
+      live = false;
+    };
   }, [currentWorkspaceId]);
 
   const allModules = useMemo<ModuleInfo[]>(() => {
