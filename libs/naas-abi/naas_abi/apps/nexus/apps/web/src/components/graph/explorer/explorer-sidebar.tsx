@@ -112,7 +112,7 @@ export function GraphExplorerSidebar({ workspaceId }: { workspaceId: string }) {
     latestQuery.current.value = next;
     router.push(`${root}?${next}`, { scroll: false });
   };
-  const select = (uri: string) => navigate({ class: uri, view: scope.dashboard ? 'instances' : scope.view, page: null });
+  const select = (uri: string) => navigate({ class: uri, view: 'instances', page: null });
   const selectedUri = new URLSearchParams(query).get('selected');
   const graphLabels = Object.fromEntries(workspaceGraphs.map((g) => [g.uri, g.label]));
   const workspaceGraphCount = workspaceGraphs.length;
@@ -264,11 +264,11 @@ export function GraphExplorerSidebar({ workspaceId }: { workspaceId: string }) {
     <button
       type="button"
       className="shell-sidebar-home"
-      aria-current={isExplorer && scope.dashboard ? 'page' : undefined}
-      onClick={() => navigate({ view: null, class: null, classFilter: null, page: null })}
+      aria-current={isExplorer && scope.dashboard && !scope.graphs.length ? 'page' : undefined}
+      onClick={() => navigate({ graph: null, view: null, class: null, classFilter: null, page: null })}
     >
       <LayoutGrid size={14} aria-hidden="true" />
-      <span>Dashboard</span>
+      <span>All graphs</span>
     </button>
     <div className="graph-explorer-sidebar">
       <div className="graph-explorer-sidebar-tools">

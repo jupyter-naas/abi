@@ -72,8 +72,10 @@ modules:
         database_url: "postgresql+asyncpg://{{ secret.POSTGRES_USER }}:{{ secret.POSTGRES_PASSWORD }}@postgres:5432/nexus"
 
         # Q: What URL namespace should the knowledge graph use?
-        # A: Every entity and relationship in the graph is prefixed with this URI.
-        ontology_base_uri: "http://ontology.naas.ai/"
+        # A: New graphs and ontologies are named under it. Leave it unset to derive it
+        #    from tenant.domain (https://ontology.<domain>/); with neither it is
+        #    "http://ontology.naas.ai/". A value here wins over the domain.
+        # ontology_base_uri: "https://ontology.example.org/"
 
         # Q: Which features are on, and who gets access to each?
         # A: List the features this deployment has. No role brings one: a policy
@@ -104,6 +106,9 @@ modules:
         # Q: What name, colors, and logo should the UI show?
         # A: Set the brand identity here -- workspaces can override these defaults.
         tenant:
+          # The platform's domain (a host name), shown in Platform Settings > General;
+          # it gives the ontology namespace https://ontology.<domain>/.
+          # domain: "example.org"
           tab_title: "ABI AI Platform | Naas.ai"
           favicon_url: "https://raw.githubusercontent.com/jupyter-naas/awesome-notebooks/refs/heads/master/.github/assets/logos/Naas.png"
           logo_url: "https://raw.githubusercontent.com/jupyter-naas/awesome-notebooks/refs/heads/master/.github/assets/logos/Naas.png"

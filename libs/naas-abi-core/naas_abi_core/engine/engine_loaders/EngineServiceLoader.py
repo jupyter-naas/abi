@@ -210,9 +210,24 @@ class EngineServiceLoader:
             source_control=self.__configuration.services.source_control.load(),
         )
         self._wire_identity_exchange(services)
+        self._bind_triple_store_snapshot(services)
         if self.__configuration.nats is None:
             services.wire_services()
         return services
+
+    def _bind_triple_store_snapshot(self, services: IEngine.Services) -> None:
+        """The snapshot service is derived: it has no adapter of its own, only the
+        triple store and object storage this engine loaded."""
+        snapshots = self.__configuration.services.triple_store.snapshots
+        if not (
+            snapshots.enabled
+            and services.triple_store_available()
+            and services.object_storage_available()
+        ):
+            return
+        services.set_triple_store_snapshot(
+            snapshots.load(services.triple_store, services.object_storage)
+        )
 
     @staticmethod
     def _wire_identity_exchange(services: IEngine.Services) -> None:

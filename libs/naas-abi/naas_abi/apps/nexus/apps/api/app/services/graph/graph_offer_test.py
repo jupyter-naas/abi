@@ -312,7 +312,7 @@ async def test_nexus_graphs_are_never_given_even_by_name(world):
 @pytest.mark.asyncio
 async def test_reading_all_reads_the_organizations_graphs_made_later_too_and_no_other(world):
     own = await world.create("member", "ws-1")
-    foreign = await world.create("other", "ws-9")
+    foreign = await world.create("other", "ws-9", "Foreign")
     for iri in (own.uri, foreign.uri, PLATFORM, NEXUS_IDENTITY_GRAPH, SCHEMA_GRAPH):
         world.put(iri)
     await world.share("root", "ws-2", read_all=True)

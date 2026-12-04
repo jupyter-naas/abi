@@ -115,6 +115,7 @@ def routes(g: str) -> dict[str, tuple]:
         ),
         "columns": ("GET", "/columns", {**graph, "class_uri": CLASS}, None, None),
         "search": ("GET", "/search", {**ws, "q": "a"}, None, None),
+        "terms-search": ("GET", "/terms/search", {**ws, "q": "a"}, None, None),
         "explorer-catalog": ("POST", "/explorer/catalog", None, {**ws, "graph_uris": [g]}, None),
         "explorer-overview": ("POST", "/explorer/overview", None, {**ws, "graph_uris": [g]}, None),
         "explorer-instances": (
@@ -270,7 +271,8 @@ async def test_every_route_is_covered_by_the_tables(stack) -> None:
         (method, "/api/graph" + route.path)
         for route in api.router.routes
         for method in route.methods
-        if route.path != "/admin/catalog"
+        # Platform administrators' routes: ``require_superadmin``, tested below.
+        if not route.path.startswith("/admin/")
     }
     assert declared == covered
 
@@ -389,3 +391,54 @@ async def test_a_workspace_without_the_graph_feature_is_closed_to_its_members(
                 await admin.get("/api/graph/list", params={"workspace_id": WS})
             ).status_code == 200
     OxigraphEmbedded._stores.pop(str(tmp_path / "ox2"), None)
+
+
+# Platform Settings › Data › Knowledge graph: every graph of the catalog, read through the
+# platform administrators' routes (``require_superadmin``), never through a workspace.
+PLATFORM_ROUTES = {
+    "catalog": "/admin/explorer/catalog",
+    "overview": "/admin/explorer/overview",
+    "instances": "/admin/explorer/instances",
+    "network": "/admin/explorer/network",
+}
+
+
+@pytest.mark.asyncio
+async def test_only_the_platform_admin_reads_the_platform_explorer(stack) -> None:
+    app, _, _ = stack
+    g = await make_graph(app)
+    for user in ("root", "owner", "admin", "viewer", "stranger"):
+        async with client(app, user) as http:
+            for name, path in PLATFORM_ROUTES.items():
+                response = await http.post("/api/graph" + path, json={"graph_uris": [g]})
+                expected = 200 if user == "root" else 403
+                assert response.status_code == expected, (user, name, response.text)
+
+
+@pytest.mark.asyncio
+async def test_the_platform_overview_lists_every_graph_with_its_owner_workspace(stack) -> None:
+    app, _, _ = stack
+    g = await make_graph(app)
+    async with client(app, "root") as root:
+        response = await root.post("/api/graph/admin/explorer/overview", json={"graph_uris": []})
+    assert response.status_code == 200, response.text
+    tiles = {tile["uri"]: tile for tile in response.json()["graph_metrics"]}
+    assert tiles[g]["label"] == "Sales"
+    assert tiles[g]["owner_workspace_id"] == WS
+    # Platform administrators read; they change graphs in the browser, not here.
+    assert tiles[g]["can_write"] is False
+
+
+@pytest.mark.asyncio
+async def test_a_workspace_overview_names_the_owner_and_what_the_caller_may_do(stack) -> None:
+    app, _, _ = stack
+    g = await make_graph(app)
+    for user, writes in (("member", True), ("viewer", False)):
+        async with client(app, user) as http:
+            response = await http.post(
+                "/api/graph/explorer/overview", json={"workspace_id": WS, "graph_uris": []}
+            )
+        assert response.status_code == 200, response.text
+        tile = next(t for t in response.json()["graph_metrics"] if t["uri"] == g)
+        assert tile["owner_workspace_id"] == WS
+        assert tile["can_write"] is writes

@@ -147,14 +147,15 @@ export interface SearchEntitiesParams {
   limit?: number
 }
 
-/** GET /api/graph/search — free-text search returning mixed class + individual hits. */
+/** GET /api/graph/terms/search — free-text search returning mixed class + individual hits,
+ *  from the server's term index (#1737); the store is searched for a graph not indexed yet. */
 export function searchEntities(params: SearchEntitiesParams): Promise<GraphSearchResponse> {
   const qs = new URLSearchParams()
   qs.set('workspace_id', params.workspaceId)
   qs.set('q', params.query)
   for (const g of params.graphUris ?? []) qs.append('graph_uri', g)
   if (params.limit != null) qs.set('limit', String(params.limit))
-  return getJson<GraphSearchResponse>(`${GRAPH_BASE}/search?${qs.toString()}`)
+  return getJson<GraphSearchResponse>(`${GRAPH_BASE}/terms/search?${qs.toString()}`)
 }
 
 // ── Instance detail (for the inspect drawer) ───────────────────────────────────────

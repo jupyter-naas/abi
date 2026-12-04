@@ -23,18 +23,26 @@ vi.mock('next/navigation', () => ({
 }));
 
 // `next/dynamic` as the page's loaders resolve: the component once its module is loaded.
+// Every load is kept, so a test awaits them all: one still importing when the file
+// ends fails the run with an EnvironmentTeardownError.
+const dynamicLoads = vi.hoisted(() => [] as Promise<unknown>[]);
 vi.mock('next/dynamic', () => ({
   default: (loader: () => Promise<ComponentType<Record<string, unknown>>>) => {
     let loaded: ComponentType<Record<string, unknown>> | null = null;
-    void loader().then((component) => {
-      loaded = component;
-    });
+    dynamicLoads.push(
+      loader().then((component) => {
+        loaded = component;
+      }),
+    );
     return (props: Record<string, unknown>) => (loaded ? createElement(loaded, props) : null);
   },
 }));
 vi.mock('../explorer', () => ({
   DataExplorer: ({ service }: { service: string }) => createElement('div', { 'data-explorer': service }),
 }));
+// The service page's other dashboards, which its module declares beside the Vectors one.
+vi.mock('./dataset-dashboard', () => ({ PlatformDatasetsDashboard: () => null, PlatformDatasetTable: () => null }));
+vi.mock('./knowledge-graph-dashboard', () => ({ PlatformKnowledgeGraph: () => null }));
 
 const { PlatformVectors, metadataHintFor } = await import('./vectors-dashboard');
 
@@ -187,9 +195,9 @@ describe('Platform Settings › Data › Vector store', () => {
 describe('the Vector store service page', () => {
   async function servicePage(query: string) {
     const { ServicePage } = await import('../service-page');
-    // The dynamic modules load.
-    await import('./vectors-dashboard');
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    // The dynamic modules load, and the service's view the page loads beside them.
+    await Promise.all(dynamicLoads);
+    await import('./registry').then((r) => r.loadServiceView('vector_store'));
     nav.query = query;
     mounted = await mount(ServicePage, { service: 'vector_store' });
     await mounted.flush();

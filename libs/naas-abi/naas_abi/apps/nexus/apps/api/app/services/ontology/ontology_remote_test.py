@@ -15,6 +15,9 @@ from naas_abi.apps.nexus.apps.api.app.services.ontology.adapters.primary import 
 from naas_abi.apps.nexus.apps.api.app.services.ontology.adapters.primary.ontology__primary_adapter__dependencies import (
     get_ontology_service,
 )
+from naas_abi.apps.nexus.apps.api.app.services.ontology.adapters.secondary.ontology_registry_memory import (
+    InMemoryOntologyRegistry,
+)
 from naas_abi.apps.nexus.apps.api.app.services.ontology.ontology__schema import (
     OntologyFileNotFoundError,
     OntologyPathNotFoundError,
@@ -99,6 +102,8 @@ def service_with(store: FakeTripleStore | None, disk: list[Path] | None = None) 
     return OntologyService(
         triple_store_getter=(lambda: store) if store is not None else None,
         abi_module_getter=lambda: module,
+        # Created ontologies are not what is read here: their registry asks no store.
+        registry=InMemoryOntologyRegistry(),
     )
 
 

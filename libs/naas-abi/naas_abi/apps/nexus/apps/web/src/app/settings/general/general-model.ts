@@ -8,6 +8,10 @@ export const PLATFORM_GENERAL_PATH = '/settings/general';
 /** What `GET /api/tenant` answers (the fields this page shows). */
 export interface SiteIdentity {
   name?: string | null;
+  /** The platform's domain (`tenant.domain`). */
+  domain?: string | null;
+  /** Where new graphs and ontologies are named: `https://ontology.<domain>/` unless configured. */
+  ontology_namespace?: string | null;
   tab_title: string;
   favicon_url?: string | null;
   og_title?: string | null;
@@ -41,7 +45,10 @@ export type SiteValue =
   | { kind: 'unset' };
 
 export interface SiteRow {
-  /** The key under `tenant:` in the configuration, or null for what the deployment decides. */
+  /**
+   * The key under `tenant:` in the configuration, or null for what the deployment decides
+   * (the addresses, and the ontology namespace, which follows `tenant.domain`).
+   */
   key: string | null;
   label: string;
   value: SiteValue;
@@ -82,7 +89,8 @@ export function siteName(site: Pick<SiteIdentity, 'name' | 'tab_title'>): string
 /**
  * The page's sections, in the order an administrator reads them: who the site is,
  * its logo, the sign-in page, and where it is reached. `webAddress` and `apiAddress`
- * are what the browser uses, which the deployment decides.
+ * are what the browser uses, which the deployment decides. The ontology namespace is
+ * an IRI prefix, not a page: it shows as text.
  */
 export function siteIdentitySections(
   site: SiteIdentity,
@@ -94,6 +102,7 @@ export function siteIdentitySections(
       title: 'Site identity',
       rows: [
         { key: 'name', label: 'Name', value: site.name?.trim() ? text(site.name) : { kind: 'unset' } },
+        { key: 'domain', label: 'Domain', value: text(site.domain) },
         { key: 'tab_title', label: 'Tab title', value: text(site.tab_title) },
         { key: 'favicon_url', label: 'Favicon', value: image(site.favicon_url) },
         { key: 'og_title', label: 'Link preview title', value: text(site.og_title) },
@@ -136,6 +145,7 @@ export function siteIdentitySections(
       rows: [
         { key: null, label: 'Web address', value: webAddress ? { kind: 'url', url: webAddress } : { kind: 'unset' } },
         { key: null, label: 'API address', value: apiAddress ? { kind: 'url', url: apiAddress } : { kind: 'unset' } },
+        { key: null, label: 'Ontology namespace', value: text(site.ontology_namespace) },
       ],
     },
   ];

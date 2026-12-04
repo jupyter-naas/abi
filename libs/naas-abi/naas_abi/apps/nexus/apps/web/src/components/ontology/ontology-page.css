@@ -1,0 +1,26 @@
+/* The Ontology page, Datasets-style (#1719): the ontologies as a database, then one
+   ontology's detail (KPIs, tabs Types · Network · Details). The tiles and the KPI cards
+   reuse `ontology-dashboard.css`; these classes only lay the page out. */
+
+.ontology-page { display:flex; flex:1; min-height:0; min-width:0; background:var(--background-hex); color:var(--foreground-hex); font-size:13px; line-height:1.5; }
+/* The top as Datasets' (`.datasets-body`): 16px top, 24px sides. */
+.ontology-page-body { display:flex; flex:1; flex-direction:column; gap:16px; min-width:0; overflow:auto; padding:16px 24px 24px; }
+.ontology-page button { cursor:pointer; }
+.ontology-page button:focus-visible { outline:2px solid var(--workspace-accent,var(--color-primary)); outline-offset:3px; }
+.ontology-page-leading { display:flex; align-items:center; gap:8px; }
+.ontology-page-title-icon { --ontology-topic-size:28px; color:var(--workspace-accent,var(--color-primary)); }
+.ontology-page-database { display:flex; flex-direction:column; gap:16px; min-width:0; }
+.ontology-page-row-icon { --ontology-topic-size:16px; flex-shrink:0; color:var(--muted-foreground-hex); }
+.ontology-page-tile-fact { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:11px; color:var(--muted-foreground-hex); }
+/* The KPIs sit right under the header: no gap of their own below. */
+.ontology-page-kpis { display:flex; flex-direction:column; gap:8px; }
+.ontology-page-kpis .ontology-dashboard-metrics { margin-bottom:0; }
+.ontology-page-section-note { font-size:11px; color:var(--muted-foreground-hex); }
+.ontology-page-panel { display:flex; flex-direction:column; gap:12px; min-width:0; }
+.ontology-page-entry { display:flex; min-width:0; border:1px solid var(--border-hex); }
+.ontology-page-facts { display:grid; grid-template-columns:minmax(120px,max-content) minmax(0,1fr); gap:8px 24px; margin:0; max-width:880px; }
+.ontology-page-facts dt { color:var(--muted-foreground-hex); font-size:12px; }
+.ontology-page-facts dd { margin:0; overflow-wrap:anywhere; }
+.ontology-page-network { display:flex; flex:1; min-height:0; min-width:0; flex-direction:column; }
+@media(max-width:900px) { .ontology-page { flex-direction:column; } }
+@media(max-width:600px) { .ontology-page-body { padding:16px; } }

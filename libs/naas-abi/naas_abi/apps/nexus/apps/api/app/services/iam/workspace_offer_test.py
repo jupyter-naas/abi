@@ -503,6 +503,7 @@ def test_a_graph_configuration_becomes_the_graphs_sections_and_back():
     assert given_graphs.summary(fields) == {
         "read": 3,
         "write": 1,
+        "organization": 0,
         "read_all": False,
         "include_owned": False,
         "allow_create": False,

@@ -224,3 +224,43 @@ def active_reader() -> RemoteOntologyReader:
 def load_remote_graph(path: str) -> Graph:
     """Graph of remote id ``path``, parsed from the schema graph's content."""
     return parse_remote_graph(path, active_reader().read(path))
+
+# -- an ontology created in a workspace: a named graph at its IRI (#1718) --------------
+
+
+class _CreatedGraphs(Protocol):
+    def graph(self, iri: str) -> Graph: ...
+
+
+def is_created_id(path: str) -> bool:
+    """True for an IRI (``<namespace><Name>``): a created ontology's id, its named graph
+    in the engine's triple store. Never a disk path nor a remote id."""
+    return "://" in path and not is_remote_id(path)
+
+
+def is_store_id(path: str) -> bool:
+    """True for an ontology whose text is in the triple store, never a file to open."""
+    return is_remote_id(path) or is_created_id(path)
+
+
+# The store the module-level graph loaders read created ontologies from: OntologyService
+# installs its own, as it installs the remote reader.
+_created: _CreatedGraphs | None = None
+
+
+def install_created_store(store: _CreatedGraphs | None) -> None:
+    global _created
+    _created = store
+
+
+def load_created_graph(iri: str) -> Graph:
+    """The named graph of the created ontology ``iri``."""
+    if _created is None:
+        raise OntologyPathNotFoundError("Created ontologies are not available")
+    return _created.graph(iri)
+
+
+def graph_version(graph: Graph) -> tuple[int, int]:
+    """A change token for ``graph``'s triples (``content_version`` of a sorted dump)."""
+    lines = sorted(" ".join(term.n3() for term in triple) for triple in graph)
+    return content_version("\n".join(lines))
