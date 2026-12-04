@@ -17,6 +17,7 @@ import { Menu, MenuBar, type MenuEntry } from '@/components/ui/menu';
 import { Notice } from '@/components/ui/notice';
 import { PageHeader } from '@/components/ui/page-header';
 import { SearchBox } from '@/components/ui/search-box';
+import { Progress } from '@/components/ui/progress';
 import { Loading, Spinner } from '@/components/ui/spinner';
 import { ColumnResizeHandle, useColumnResize } from '@/components/ui/split-pane';
 import { Tabs } from '@/components/ui/tabs';
@@ -224,6 +225,12 @@ export default function ThemePage() {
       <Specimen id="loading" entries={sections.loading}>
         <Row label="inline"><Spinner /> <Spinner size={12} /></Row>
         <Loading label="Loading members…" className="border border-dashed border-border py-6" />
+        <Row label="progress">
+          <div className="flex w-64 flex-col gap-2">
+            <Progress value={1200} max={4800} label="Preparing archive" />
+            <Progress label="Waiting to start" />
+          </div>
+        </Row>
       </Specimen>
 
       <Specimen id="cards" entries={sections.cards}>
@@ -401,6 +408,21 @@ export default function ThemePage() {
           <Button size="sm" variant="secondary" onClick={() => toast.success('Saved', 'The workspace name is now “Acme”.')}>Success</Button>
           <Button size="sm" variant="secondary" onClick={() => toast.error('Could not delete', 'The server answered 409: the key is in use.')}>Error</Button>
           <Button size="sm" variant="secondary" onClick={() => toast({ title: 'Export started', detail: 'You will get a link by email.' })}>Info</Button>
+          <Button
+            size="sm"
+            variant="secondary"
+            onClick={() =>
+              toast({
+                tone: 'success',
+                title: 'Archive reports.zip is ready (1.2 GB)',
+                detail: 'Available until 14:30 (24 h).',
+                duration: 0,
+                action: { label: 'Download', onClick: () => toast({ title: 'Downloading reports.zip' }) },
+              })
+            }
+          >
+            With an action
+          </Button>
         </Row>
       </Specimen>
     </div>
