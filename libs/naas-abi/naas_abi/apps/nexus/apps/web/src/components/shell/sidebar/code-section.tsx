@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { useParams, usePathname, useRouter } from 'next/navigation';
 import { BookMarked, Code, Lock, Plus, Unlock } from 'lucide-react';
 import { cn } from '@/lib/utils';
-import { authFetch } from '@/stores/auth';
+import { peekCodeRepos, readCodeRepos } from '@/lib/code-repos';
 import { CollapsibleSection } from './collapsible-section';
 import { getWorkspacePath } from './utils';
 
@@ -26,14 +26,16 @@ export function CodeSection({
   const params = useParams();
   const workspaceId = typeof params?.workspaceId === 'string' ? params.workspaceId : '';
   const codeBase = getWorkspacePath(workspaceId, '/code');
-  const [repos, setRepos] = useState<Repo[]>([]);
+  // The repositories held for the workspace show at once; a fresh answer asks nothing.
+  const [repos, setRepos] = useState<Repo[]>(() => peekCodeRepos<Repo>(workspaceId)?.data ?? []);
 
   const fetchRepos = useCallback(async () => {
     if (!workspaceId) return;
+    const held = peekCodeRepos<Repo>(workspaceId);
+    setRepos(held?.data ?? []);
+    if (held?.fresh) return;
     try {
-      const res = await authFetch(
-        `/api/coding-environments/repos?workspace_id=${encodeURIComponent(workspaceId)}`,
-      );
+      const res = await readCodeRepos(workspaceId);
       if (res.ok) setRepos((await res.json()) as Repo[]);
     } catch {
       // ignore
