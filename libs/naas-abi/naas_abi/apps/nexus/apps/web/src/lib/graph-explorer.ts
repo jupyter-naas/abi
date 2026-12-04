@@ -60,17 +60,19 @@ export type ExplorerCatalog = Pick<ExplorerOverview, 'permissions' | 'graphs' | 
 export function graphMode(path: string): 'explorer' | 'composer' {
   return /\/graph\/(composer|explore-next|explore)(?:\/|$)/.test(path) ? 'composer' : 'explorer';
 }
-export type ExplorerView = 'instances' | 'network' | 'details';
+/**
+ * The `view` values that open a graph's (or the selection's) instances. `network` and `details`
+ * were tabs of that page (#1799 removed them): old links still land on the instances.
+ */
+const INSTANCE_VIEWS = ['instances', 'network', 'details'];
 export function explorerScope(query: string) {
   const p = new URLSearchParams(query);
-  const view: ExplorerView = p.get('view') === 'network' ? 'network' : p.get('view') === 'details' ? 'details' : 'instances';
   return {
-    view,
     graphs: [...new Set(p.getAll('graph'))].sort(),
     classes: [...new Set(p.getAll('classFilter'))].sort(),
     activeClass: p.get('class') || '',
     hierarchy: p.get('list') === 'hierarchy',
-    dashboard: !['instances', 'network', 'details'].includes(p.get('view') || '') && !p.get('class') && !p.has('classFilter'),
+    dashboard: !INSTANCE_VIEWS.includes(p.get('view') || '') && !p.get('class') && !p.has('classFilter'),
   };
 }
 export function explorerQuery(query: string, changes: Record<string, string | string[] | null>) {
@@ -212,7 +214,7 @@ export function pendingPollDelay(attempt: number): number {
  */
 export type KnowledgeGraphTarget = { scope: 'workspace'; workspaceId: string } | { scope: 'platform' };
 
-export type ExplorerRead = 'catalog' | 'overview' | 'instances' | 'network';
+export type ExplorerRead = 'catalog' | 'overview' | 'instances';
 
 /** The Explorer route and body of a read: a workspace names itself, the platform reads the
  *  admin routes (`/api/graph/admin/explorer/…`). */

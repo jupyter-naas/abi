@@ -6,22 +6,31 @@
  * pickers) and Platform Settings › Data › Knowledge graph (every graph of the catalog,
  * over the platform administrators' routes). The URL's query is the page's state:
  *
- *   (no view, no class)          → the graphs as a database (`graph=` narrows them)
- *   graph=<one>&view=…           → that graph: its KPIs, then Instances · Network · Details
- *   view=… with 0 or 2+ graphs   → the instances across them, without KPIs
+ *   (no view, no class)              → the graphs as a database (`graph=` narrows them)
+ *   graph=<one>&view=instances       → that graph: its header and KPIs, then its instances
+ *   view=instances with 0 or 2+ graphs → the instances across them, without KPIs
+ *   class= / classFilter=            → the instances of those classes (the sidebar's picks)
+ *
+ * The instances are a settings table (`instances-table.tsx`, as the Datasets table) the
+ * server pages; a row opens the instance's inspector beside it (the workspace only). The
+ * page had Network and Details tabs until #1799: `view=network` and `view=details` still
+ * open the instances.
  */
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { GraphStar, Plus, Search } from 'lucide-react';
+import { ArrowUpRight, GraphStar, Plus, Rows3, SearchX } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { EmptyState } from '@/components/ui/empty-state';
 import { Notice } from '@/components/ui/notice';
 import { PageHeader } from '@/components/ui/page-header';
+import { SearchBox } from '@/components/ui/search-box';
 import { Loading } from '@/components/ui/spinner';
-import { Tabs, type TabItem } from '@/components/ui/tabs';
 import { SettingsBackButton } from '@/components/settings/settings-ui';
+import { ServerTablePager, type PageSize } from '@/components/settings/users-table/table-pager';
 import { useGraphRequest } from '@/hooks/use-graph-request';
 import { computedNote } from '@/lib/computed-at';
+import { classDefinitionHref } from '@/lib/graph-instance-browser';
 import {
   explorerQuery,
   explorerRequest,
@@ -30,14 +39,12 @@ import {
   type ExplorerCatalog,
   type ExplorerKpis,
   type ExplorerOverview,
-  type ExplorerView,
   type KnowledgeGraphTarget,
 } from '@/lib/graph-explorer';
-import { IndividualsTable, type ApiDiscoveryInstance } from '../individuals-table';
+import type { ApiDiscoveryInstance } from '../individuals-table';
 import { InstanceInspector } from '../instance-inspector';
-import { preloadExplorerNetwork, ExplorerNetwork, type ExplorerNetworkData } from './explorer-network';
-import { ExplorerClassDetails } from './explorer-class-details';
 import { GraphsDatabase, formatCount, graphRecords, graphsBadge } from './graphs-database';
+import { InstancesTable } from './instances-table';
 import '../instance-browser.css';
 import './graph-explorer.css';
 
@@ -233,12 +240,7 @@ function KpiStrip({ items, label, wide }: { items: GraphKpi[]; label: string; wi
   );
 }
 
-const TAB_ITEMS: TabItem<ExplorerView>[] = [
-  { id: 'instances', label: 'Instances' },
-  { id: 'network', label: 'Network' },
-  { id: 'details', label: 'Details' },
-];
-
+/** One graph's page (or the selection's): the header, the graph's KPIs, then its instances. */
 export function GraphDetail({
   title,
   description,
@@ -246,9 +248,6 @@ export function GraphDetail({
   onBack,
   overview,
   overviewError,
-  tab,
-  onTab,
-  detailsDisabled,
   actions,
   children,
 }: {
@@ -256,13 +255,9 @@ export function GraphDetail({
   description?: ReactNode;
   badge?: ReactNode;
   onBack: () => void;
-  /** One graph's overview: its KPIs show above the tabs. None across several graphs. */
+  /** One graph's overview: its KPIs show under the header. None across several graphs. */
   overview: ExplorerOverview | null;
   overviewError?: string | null;
-  tab: ExplorerView;
-  onTab: (tab: ExplorerView) => void;
-  /** Details describe one class: off until the sidebar picks one. */
-  detailsDisabled: boolean;
   actions?: ReactNode;
   children: ReactNode;
 }) {
@@ -283,20 +278,15 @@ export function GraphDetail({
           <KpiStrip items={kpis.breakdown} label="Breakdown" wide />
         </>
       ) : null}
-      <Tabs
-        items={TAB_ITEMS.map((item) => (item.id === 'details' ? { ...item, disabled: detailsDisabled } : item))}
-        value={tab}
-        onChange={onTab}
-        label="Graph views"
-      />
-      <div className="knowledge-graph-panel" role="tabpanel" aria-label={tab}>
-        {children}
-      </div>
+      {children}
     </div>
   );
 }
 
 // ── The instances of a graph (or of several) ─────────────────────────────────
+
+/** The server's first page: 50 rows, as before the settings table. */
+const FIRST_PAGE: { page: number; size: PageSize } = { page: 0, size: 50 };
 
 export function InstancePanel({
   target,
@@ -305,7 +295,6 @@ export function InstancePanel({
   catalog,
   allClasses,
   revision,
-  view,
 }: {
   target: KnowledgeGraphTarget;
   graphs: string[];
@@ -313,172 +302,148 @@ export function InstancePanel({
   catalog: ExplorerOverview['graphs'];
   allClasses: ExplorerOverview['classes'];
   revision: number;
-  view: ExplorerView;
 }) {
   const workspaceId = target.scope === 'workspace' ? target.workspaceId : '';
-  const [page, setPage] = useState(0);
-  // Keep only presentation widths while the table remounts for paging/loading.
-  const columnWidthsRef = useRef<Record<string, number>>({});
+  // The table's pager drives the server's offset and limit: the table pages nothing itself.
+  const [paging, setPaging] = useState(FIRST_PAGE);
   const [search, setSearch] = useState('');
   const [submitted, setSubmitted] = useState('');
   const [selected, setSelected] = useState<ApiDiscoveryInstance | null>(null);
-  const read = explorerRequest(target, view === 'network' ? 'network' : 'instances', {
+  const read = explorerRequest(target, 'instances', {
     graph_uris: graphs,
     class_uris: classes,
     search: submitted,
-    offset: page * 50,
-    limit: 50,
+    offset: paging.page * paging.size,
+    limit: paging.size,
   });
-  const request = useGraphRequest<ExplorerNetworkData>(read.endpoint, read.body, view !== 'details');
-  useEffect(() => {
-    setSelected(null);
-    if (view === 'network') void preloadExplorerNetwork().catch(() => {});
-  }, [view]);
+  const request = useGraphRequest<{ items: ApiDiscoveryInstance[]; has_more: boolean }>(read.endpoint, read.body);
   // External mutations refresh the table as well as the KPIs.
   useEffect(() => {
     const refresh = () => setSelected(null);
     window.addEventListener('graph-cache-refresh', refresh);
     return () => window.removeEventListener('graph-cache-refresh', refresh);
   }, []);
-  const labels = Object.fromEntries(catalog.map((g) => [g.uri, g.label]));
+  const labels = useMemo(() => Object.fromEntries(catalog.map((g) => [g.uri, g.label])), [catalog]);
+  const onlyClass = classes.length === 1 ? allClasses.find((c) => c.uri === classes[0]) : undefined;
   const title =
     classes.length === 1
-      ? allClasses.find((c) => c.uri === classes[0])?.label || classes[0].split(/[/#]/).pop() || 'Class instances'
+      ? onlyClass?.label || classes[0].split(/[/#]/).pop() || 'Class instances'
       : classes.length
         ? `${classes.length} classes`
         : 'All instances';
   const graphLabel =
     graphs.length === 1 ? labels[graphs[0]] || 'Selected graph' : graphs.length ? `${graphs.length} graphs` : 'All graphs';
-  const items = request.data?.items || [];
+  const items = request.data?.items ?? [];
   // The inspector reads and edits through the workspace's routes: not on the platform.
   const inspect = target.scope === 'workspace';
-  if (view === 'details') {
-    return target.scope === 'workspace' && classes.length === 1 ? (
-      <ExplorerClassDetails
-        workspaceId={workspaceId}
-        classUri={classes[0]}
-        classInfo={allClasses.find((item) => item.uri === classes[0])}
-      />
-    ) : (
-      <p className="graph-explorer-message">Select one class in the sidebar to see its definition.</p>
+  const submit = (text: string) => {
+    setSubmitted(text.trim());
+    setPaging((current) => ({ ...current, page: 0 }));
+    setSelected(null);
+  };
+
+  let body: ReactNode;
+  if (request.loading) body = <Loading label="Loading instances…" />;
+  else if (request.error)
+    body = (
+      <Notice tone="error">
+        {request.error}{' '}
+        <Button variant="link" size="sm" className="h-auto" onClick={request.retry}>
+          Retry
+        </Button>
+      </Notice>
     );
-  }
+  else if (!items.length)
+    body = submitted ? (
+      <EmptyState framed icon={<SearchX size={20} />} title="No instances match this search." description={`Nothing in ${graphLabel} matches “${submitted}”.`} />
+    ) : (
+      <EmptyState framed icon={<Rows3 size={20} />} title="No instances in this selection." />
+    );
+  else
+    body = (
+      <InstancesTable
+        instances={items}
+        graphLabels={labels}
+        showGraph={graphs.length !== 1}
+        selected={selected}
+        onOpen={inspect ? setSelected : undefined}
+        exportName={`instances_${graphLabel.replace(/[^\w-]+/g, '_')}`}
+        note="one row per instance per graph"
+      />
+    );
+
   return (
-    <div className="graph-explorer-content" data-revision={revision}>
-      <main className="graph-explorer-instance-main">
-        <header className="graph-explorer-instance-heading">
-          <div>
-            <h3>{title}</h3>
-            <p>
-              {graphLabel} · {view === 'network' ? 'instances and their relationships' : inspect ? 'select an instance to inspect' : 'read only'}
-            </p>
-          </div>
-          <form
-            className="graph-explorer-search"
-            onSubmit={(e) => {
-              e.preventDefault();
-              setSubmitted(search.trim());
-              setPage(0);
-              setSelected(null);
+    <section className="knowledge-graph-instances" data-revision={revision} aria-label="Instances">
+      <div className="knowledge-graph-instances-toolbar">
+        <div className="knowledge-graph-instances-heading">
+          <h3>{title}</h3>
+          <p>
+            {graphLabel}
+            {onlyClass ? ` · ${onlyClass.count.toLocaleString()} instances in the selected graphs` : null}
+            {' · '}
+            {inspect ? 'select an instance to inspect' : 'read only'}
+            {inspect && classes.length === 1 ? (
+              <>
+                {' · '}
+                <Link href={classDefinitionHref(workspaceId, classes[0])} title={classes[0]} data-action="open-class">
+                  Open in Ontology <ArrowUpRight size={12} aria-hidden="true" />
+                </Link>
+              </>
+            ) : null}
+          </p>
+        </div>
+        <form
+          className="knowledge-graph-instances-search"
+          role="search"
+          onSubmit={(event) => {
+            event.preventDefault();
+            submit(search);
+          }}
+        >
+          <SearchBox
+            size="sm"
+            label="Search instances"
+            placeholder="Search instances, press Enter…"
+            value={search}
+            onChange={(value) => {
+              setSearch(value);
+              if (!value) submit('');
             }}
-          >
-            <Search size={14} />
-            <input
-              aria-label="Search instances"
-              placeholder="Search instances, press Enter…"
-              value={search}
-              onChange={(e) => {
-                setSearch(e.target.value);
-                if (!e.target.value) {
-                  setSubmitted('');
-                  setPage(0);
-                  setSelected(null);
-                }
+          />
+        </form>
+      </div>
+      <div className="knowledge-graph-instances-body">
+        <div className="knowledge-graph-instances-main" aria-busy={request.loading}>
+          {body}
+          {request.error ? null : (
+            <ServerTablePager
+              page={paging.page}
+              size={paging.size}
+              rows={items.length}
+              hasMore={!!request.data?.has_more}
+              busy={request.loading}
+              onChange={(next) => {
+                setPaging(next);
+                setSelected(null);
               }}
-            />
-          </form>
-        </header>
-        <div className="graph-explorer-table" aria-busy={request.loading}>
-          {request.loading ? (
-            <p className="graph-explorer-message" role="status">
-              Loading instances…
-            </p>
-          ) : request.error ? (
-            <p className="graph-explorer-message" role="alert">
-              {request.error}
-              <button onClick={request.retry}>Retry</button>
-            </p>
-          ) : !items.length ? (
-            <p className="graph-explorer-message">
-              {submitted ? 'No instances match this search.' : 'No instances in this selection.'}
-            </p>
-          ) : view === 'network' ? (
-            <ExplorerNetwork
-              data={request.data!}
-              selected={selected}
-              onSelect={setSelected}
-              scopeKey={JSON.stringify([target, graphs, classes, submitted, page])}
-            />
-          ) : (
-            <IndividualsTable
-              instances={items}
-              workspaceId={workspaceId}
-              graphUri=""
-              graphLabels={labels}
-              columnWidthsRef={columnWidthsRef}
-              onDeleted={() => request.retry()}
-              readOnly
-              onOpen={inspect ? setSelected : undefined}
             />
           )}
         </div>
-        <footer className="graph-explorer-instance-footer">
-          <span>
-            {request.loading
-              ? 'Loading…'
-              : request.error
-                ? 'Unavailable'
-                : `${items.length ? page * 50 + 1 : 0}–${page * 50 + items.length} graph memberships`}{' '}
-            {view === 'network'
-              ? `· ${request.data?.neighbors?.length || 0} related resources · ${request.data?.relations?.length || 0} relationships${request.data?.relations_truncated ? ' (first 200 shown)' : ''}`
-              : '· one row per instance per graph'}
-          </span>
-          <button
-            type="button"
-            disabled={!page || request.loading}
-            onClick={() => {
-              setPage((p) => p - 1);
-              setSelected(null);
-            }}
-          >
-            Previous
-          </button>
-          <button
-            type="button"
-            disabled={request.loading || !!request.error || !request.data?.has_more}
-            onClick={() => {
-              setPage((p) => p + 1);
-              setSelected(null);
-            }}
-          >
-            Next
-          </button>
-        </footer>
-      </main>
-      {inspect && selected?.graph_uri && (
-        <aside className="graph-instance-panel">
-          <InstanceInspector
-            key={`${selected.graph_uri}:${selected.uri}`}
-            instance={selected}
-            graphUri={selected.graph_uri}
-            graphLabel={labels[selected.graph_uri]}
-            workspaceId={workspaceId}
-            onClose={() => setSelected(null)}
-            onSelectInstance={(instance) => setSelected({ ...instance, properties: {}, graph_uri: selected.graph_uri })}
-          />
-        </aside>
-      )}
-    </div>
+        {inspect && selected?.graph_uri ? (
+          <aside className="graph-instance-panel" aria-label="Instance">
+            <InstanceInspector
+              key={`${selected.graph_uri}:${selected.uri}`}
+              instance={selected}
+              graphUri={selected.graph_uri}
+              graphLabel={labels[selected.graph_uri]}
+              workspaceId={workspaceId}
+              onClose={() => setSelected(null)}
+              onSelectInstance={(instance) => setSelected({ ...instance, properties: {}, graph_uri: selected.graph_uri })}
+            />
+          </aside>
+        ) : null}
+      </div>
+    </section>
   );
 }
 
@@ -547,7 +512,6 @@ export function KnowledgeGraphPage({
 
   const graphsCatalog = catalog.data?.graphs ?? overview.data?.graphs ?? [];
   const graph = single ? graphsCatalog.find((g) => g.uri === single) : undefined;
-  const view: ExplorerView = scope.view === 'details' && classes.length !== 1 ? 'instances' : scope.view;
   return (
     <GraphDetail
       title={single ? graph?.label || single.split(/[/#]/).pop() || single : scope.graphs.length ? `${scope.graphs.length} graphs` : 'All graphs'}
@@ -556,9 +520,6 @@ export function KnowledgeGraphPage({
       onBack={() => navigate({ graph: null, class: null, classFilter: null, view: null })}
       overview={single ? overview.data : null}
       overviewError={single ? overview.error : null}
-      tab={view}
-      onTab={(next) => navigate({ view: next })}
-      detailsDisabled={target.scope !== 'workspace' || classes.length !== 1}
       actions={actions}
     >
       <InstancePanel
@@ -569,7 +530,6 @@ export function KnowledgeGraphPage({
         catalog={graphsCatalog}
         allClasses={catalog.data?.classes ?? []}
         revision={catalog.revision}
-        view={view}
       />
     </GraphDetail>
   );

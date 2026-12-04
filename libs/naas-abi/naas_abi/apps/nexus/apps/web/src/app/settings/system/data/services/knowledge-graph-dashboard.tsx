@@ -7,7 +7,7 @@
  * changes (create a graph by IRI, replace its Turtle, delete it).
  *
  *   /settings/data/knowledge-graph                      → the graphs, as a database
- *   /settings/data/knowledge-graph?graph=…&view=…       → one graph: KPIs, Instances · Network · Details
+ *   /settings/data/knowledge-graph?graph=…&view=…       → one graph: KPIs, then its instances (read only)
  *   /settings/data/knowledge-graph?browse=1             → the browser
  *
  * The graphs' list ends with the store's snapshots (`knowledge-graph-snapshots`) and the
