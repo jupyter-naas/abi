@@ -545,7 +545,9 @@ src/app/workspace/[workspaceId]/files/
 │   ├── drive-label.ts            # Views (sources), scopes, roots, labels, old sources, Drive/View choices, breadcrumbs
 │   ├── drive-label.test.ts
 │   ├── drive-settings.ts         # "Drive settings…": Platform settings › Drives, shown to holders of nexus:ListDrives
-│   └── drive-settings.test.ts
+│   ├── drive-settings.test.ts
+│   ├── download-errors.ts        # describeDownloadError, downloadBlob: why a download failed, in a sentence
+│   └── download-errors.test.ts
 ├── components/
 │   ├── files-components.css      # Shared chrome styles (mobile, Drive/View dropdowns, All Views)
 │   ├── files-view-picker.tsx     # Drive and View pickers (sidebar; ontology picker, single choice)
@@ -604,6 +606,18 @@ The storage paths (`my-drive/`, `workspace-drive/`…) and the API scopes keep t
   - *User-mediated*: the module calls the Files API (`/api/files?scope=platform_drive`) with the user's token, so the user needs Platform Files (their workspace gives it, or a policy at the platform). Ask first with `may_use_platform_files(user_id)` (`services/files/adapters/primary/files__primary_adapter__dependencies.py`: IAM's `nexus:ListPlatformFiles` at the platform, as `GET /api/files/views` decides it); it replaces the removed `workspace_setting(..., "platform_drive_enabled")`.
 - **Staff folders.** Workspace Files, Organization Files and Platform Files get the nine staff folders and their README (`assets/staff_folders/`).
 - Tests: `lib/drive-label.test.ts` (view mapping, Drive and View choices, All Views, old sources), `lib/files-route.test.ts` (old `?source=` links), `lib/drive-settings.test.ts`, `stores/files-views.test.ts` (starred items, the open view, no synced folders), `hooks/use-file-views.test.ts`.
+
+### Folder downloads (archive)
+
+A folder downloads as a zip built while it streams: `GET /api/files/archive/{path}` (`download_folder_archive`, `services/files/adapters/primary/`), the same `read` action as a file (#1786).
+
+- **Checked before any byte.** The route authorizes, then plans the archive in a worker thread (`FilesService.plan_folder_archive`): one check that the folder exists and one recursive listing with sizes (`list_objects_recursive_summaries` of the object storage port, ADR `20261204_object_storage_listing_with_sizes`), whatever the size of the tree. The listing stops at the first object past a limit. Past `max_files` or `max_bytes` the answer is **413** with `{"detail", "code": "archive_too_large", "file_count", "total_bytes", "max_files", "max_bytes", "truncated"}`; `truncated` means the counts stop at the limit ("more than 2,000 files"). Folder markers (`.nexus_folder`) stay out of the zip; other system files are in it, as before.
+- **A few at a time.** One archive in flight per person and four for the API process (`ArchiveSlots`, `files__primary_adapter__archive.py`): past them **429** `{"detail", "code": "archive_busy", "scope": "user" | "server"}` with `Retry-After`. The slot is held by the stream (`ArchiveResponse`) and given back when it ends, fails or the client goes away, so downloads never fill the worker threads.
+- **Streamed as it is built.** `FilesService.iter_folder_archive` writes the zip into a small buffer that leaves in 64 KiB chunks (and at least every half second), reading each object a chunk at a time (`get_object_stream` past one chunk): no temp file, no object and no zip held whole. Starlette iterates it in worker threads: no storage I/O on the event loop. An object deleted since the listing is left out; any other read failure is logged with its path and ends the stream (the client sees an interrupted download).
+- **No database session while it streams.** The route reads its user with `get_current_user_released` (its own short session) and sits on a router without the request-scoped `get_current_user_required`: a `get_db` session is closed only after the response, which would hold a pooled connection for the whole download.
+- **Limits** (`files.archive` in `nexus_config`, or the `FILES` environment variable as JSON when the yaml has none, `naas_abi/apps/nexus/files_config.py`): `max_files` 2,000, `max_bytes` 500 MB, `max_concurrent` 4, `max_per_user` 1.
+- **Web.** `downloadFolderToDesktop` and `downloadFileToDesktop` (`browse/browse.tsx`) go through `downloadBlob` (`lib/download-errors.ts`), which never throws, and show `describeDownloadError`'s sentence in the page's error banner: the 413 with its numbers, the 429, a cut connection ("The download was interrupted…", never "Failed to fetch"), 401, 403, 404, 5xx. A folder shows "Preparing download…" in its row and a toast while its archive is built, and a second click waits for the first.
+- Tests: `service_archive_test.py` (one listing, limits, content, streaming, chunked reads, failures), `files__primary_adapter__archive_test.py` (413 and 429 bodies, slots, event loop, no `get_db`), `files_config_test.py`, `lib/download-errors.test.ts`.
 
 ### Responsive layout
 
