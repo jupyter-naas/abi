@@ -111,6 +111,9 @@ class MachineService(Machines):
         # machine id -> the monotonic time of its last heartbeat (this engine's)
         self._heartbeats: dict[str, float] = {}
         self._lock = threading.Lock()
+        # Called after each heartbeat of an active machine (the service checks
+        # the node's open sessions).
+        self.on_heartbeat: Callable[[Machine, NodeFacts], None] | None = None
 
     # -- who ----------------------------------------------------------------------
 
@@ -373,6 +376,18 @@ class MachineService(Machines):
         node's account publishes there (the broker). Marks the machine online
         and writes its facts, and ``last_seen_at`` at most once a minute. None
         for a token of no active machine."""
+        machine = self._record_heartbeat(token, facts)
+        hook = self.on_heartbeat
+        if machine is not None and hook is not None:
+            try:
+                hook(machine, facts)
+            except Exception:  # noqa: BLE001 - a heartbeat stays recorded
+                logger.opt(exception=True).warning(
+                    f"Machine {machine.id}: its open sessions could not be checked"
+                )
+        return machine
+
+    def _record_heartbeat(self, token: str, facts: NodeFacts) -> Machine | None:
         machine = self.store.find_by_token(token)
         if machine is None or machine.state != MachineState.ACTIVE:
             return None

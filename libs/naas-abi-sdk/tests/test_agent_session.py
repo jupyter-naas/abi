@@ -111,6 +111,30 @@ def test_start_and_answer_send_their_values():
     assert not answer.HasField("option_id")
 
 
+def test_a_start_on_a_machine_sends_the_machine_and_the_mode_asked():
+    client = AsyncMock()
+    client.start.return_value = pb.StartResponse(
+        session=pb.AgentSession(
+            id="s-1", state="starting", owner="m", machine_id="m-1", direct=False
+        )
+    )
+    sessions = FACTORIES["agent_session"](client)
+
+    async def drive():
+        hosted = await sessions.start(workspace_id="ws-1", profile_id="fake")
+        on_machine = await sessions.start(
+            workspace_id="ws-1", profile_id="fake", machine_id="m-1", direct=True
+        )
+        return hosted, on_machine
+
+    _, session = asyncio.run(drive())
+    hosted, on_machine = (call.args[0] for call in client.start.call_args_list)
+    assert not hosted.HasField("machine_id") and hosted.direct is False
+    assert on_machine.machine_id == "m-1" and on_machine.direct is True
+    # The session's real mode: jailed, though direct mode was asked.
+    assert (session.machine_id, session.direct) == ("m-1", False)
+
+
 def test_a_follow_that_fails_after_its_open_backs_off_then_gives_up():
     from naas_abi_sdk.services.errors import ProviderUnavailable
 

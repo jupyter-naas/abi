@@ -62,7 +62,9 @@ def raise_for_error(code: str, message: str, session_id: str | None) -> None:
         error.args = (message,)
         raise error
     raise_authorization_error(code, message)
-    cls = ERRORS_BY_CODE.get(code)
+    # A session on a machine refuses with the machines' codes too
+    # (``MACHINE_OFFLINE``, ``MACHINE_REMOVED``).
+    cls = ERRORS_BY_CODE.get(code) or MACHINE_ERRORS_BY_CODE.get(code)
     if cls is not None:
         raise cls(message)
     raise RuntimeError(f"agent_session NATS RPC failed ({code}): {message}")

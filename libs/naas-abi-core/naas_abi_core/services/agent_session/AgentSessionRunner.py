@@ -96,6 +96,8 @@ CLOSE_TIMEOUT = 30.0
 # agent: the caller waits longer than both.
 CALL_TIMEOUT = 3 * CLOSE_TIMEOUT
 SERVICE_ACTOR = "service"  # ``by`` of what the service closes itself
+# The status detail of a session whose machine went offline under its agent.
+MACHINE_LOST = "machine offline"
 
 
 @dataclass(frozen=True)
@@ -153,6 +155,9 @@ class _Live:
     stopping: bool = False  # the runner stops it: its exit is expected
     fenced: bool = False
     recovering: bool = False  # one recovery only, whatever failed first
+    # A new session on a machine: what its first ``status`` event says of
+    # where and how the agent runs (``direct``, ``detail``, ``direct_refused``).
+    placement: dict[str, Any] | None = None
 
 
 def _core_version() -> str:
@@ -517,12 +522,19 @@ class AcpRunner:
         return live
 
     def start_session(
-        self, session: Session, prompt: list[dict[str, Any]] | None
+        self,
+        session: Session,
+        prompt: list[dict[str, Any]] | None,
+        *,
+        placement: dict[str, Any] | None = None,
     ) -> str | None:
-        """Run a new session's agent; the first prompt's turn id, if any."""
+        """Run a new session's agent; the first prompt's turn id, if any.
+        ``placement``: for a session on a machine, what its first ``status``
+        event says of its mode."""
         self._require_loop()
         with self._lock:
             live = self._reserve(session, _current_context())
+            live.placement = placement
             turn_id = self.ids.new("turn") if prompt else None
             live.turn_id, live.turn_content = turn_id, prompt
         self._submit(live, lambda: self._run_bring_up(live, load=False))
@@ -719,12 +731,14 @@ class AcpRunner:
         live: _Live,
         state: SessionState,
         detail: str | None = None,
+        *,
+        extra: dict[str, Any] | None = None,
         **changes: Any,
     ) -> None:
         self._emit(
             live,
             EventKind.STATUS,
-            {"state": state.value, "detail": detail},
+            {"state": state.value, "detail": detail, **(extra or {})},
             turn_id=live.active_turn
             if state in (SessionState.RUNNING, SessionState.WAITING)
             else None,
@@ -999,10 +1013,20 @@ class AcpRunner:
                 )
             elif session.open_requests:
                 self._close_requests(live, SERVICE_ACTOR)
+            placement, live.placement = live.placement, None
+            extra: dict[str, Any] = {}
+            if placement is not None and not load:
+                extra = {
+                    "machine_id": session.machine_id,
+                    "direct": bool(placement.get("direct")),
+                }
+                if placement.get("direct_refused"):
+                    extra["direct_refused"] = list(placement["direct_refused"])
             self._status(
                 live,
                 SessionState.STARTING,
-                "resume" if load else None,
+                "resume" if load else (placement or {}).get("detail"),
+                extra=extra,
                 runner=self.instance_id,
             )
             profile = self.profiles.resolve(session.profile_id, session.workspace_id)
@@ -1015,6 +1039,10 @@ class AcpRunner:
                     placement=dict(profile.placement),
                     owner=session.owner,
                     session_id=session.id,
+                    workspace_id=session.workspace_id,
+                    container=session.container,
+                    machine_id=session.machine_id,
+                    direct=session.direct,
                 )
             )
             live.connection = connection
@@ -1159,6 +1187,13 @@ class AcpRunner:
                 try:
                     await self._stop_connection(live)
                     self._close_requests(live, SERVICE_ACTOR)
+                    if connection.lost:
+                        # Its machine went offline: the agent did not stop by
+                        # itself, and a prompt or a resume loads it again.
+                        self._status(
+                            live, SessionState.STOPPED, MACHINE_LOST, runner=None
+                        )
+                        return
                     self._emit(
                         live,
                         EventKind.ERROR,
@@ -1402,6 +1437,22 @@ class AcpRunner:
         if connection is not None:
             with contextlib.suppress(Exception):
                 status = await asyncio.wait_for(connection.wait(), timeout=2)
+        if connection is not None and connection.lost:
+            # Its machine went offline during the turn: not an agent exit. The
+            # turn ends ``interrupted`` and the session stays, to resume there.
+            try:
+                await self._stop_connection(live)
+                self._end_turn(
+                    live,
+                    turn_id,
+                    StopReason.INTERRUPTED,
+                    state=self._without_agent(live),
+                    detail=MACHINE_LOST,
+                    runner=None,
+                )
+            finally:
+                self._forget(live)
+            return
         stderr = connection.stderr_tail() if connection else ""
         try:
             self._emit(

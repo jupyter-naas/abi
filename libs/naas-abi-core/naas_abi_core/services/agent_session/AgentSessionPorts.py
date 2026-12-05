@@ -120,6 +120,11 @@ class Session:
     last_seq: int = 0
     runner: str | None = None  # the engine instance that runs its agent
     version: int = 0  # the store's compare-and-set version (0: not stored)
+    # The enrolled machine whose node runs its agent (None: ABI, hosted), and
+    # its real mode there: direct (as the user) or not (in a sandbox). Both
+    # are set at the start and never change.
+    machine_id: str | None = None
+    direct: bool = False
 
     def but(self, **changes: Any) -> Session:
         return replace(self, **changes)
@@ -175,7 +180,8 @@ class Profile:
 
 @dataclass(frozen=True)
 class LaunchSpec:
-    """What ``AgentTransport.open`` starts: one agent process."""
+    """What ``AgentTransport.open`` starts: one agent process. It never holds
+    a secret: no key, no token, no credential value."""
 
     command: str
     args: tuple[str, ...] = ()
@@ -184,6 +190,12 @@ class LaunchSpec:
     placement: dict[str, str] = field(default_factory=dict)
     owner: str = ""
     session_id: str = ""
+    # The session's workspace and IAM container (a sandbox policy reads them).
+    workspace_id: str = ""
+    container: str | None = None
+    # Run on this enrolled machine (its node), directly as the user or not.
+    machine_id: str | None = None
+    direct: bool = False
 
 
 # ---------------------------------------------------------------------------
@@ -337,7 +349,12 @@ class AgentSessions(ABC):
         profile_id: str,
         title: str | None = None,
         prompt: str | list[dict[str, Any]] | None = None,
-    ) -> Session: ...
+        machine_id: str | None = None,
+        direct: bool = False,
+    ) -> Session:
+        """``machine_id``: on that enrolled machine of the caller; ``direct``:
+        ask to run there as the user (see ``AGENTS.md``, "Sessions on
+        machines")."""
 
     @abstractmethod
     def prompt(self, session_id: str, content: str | list[dict[str, Any]]) -> str: ...
@@ -482,6 +499,13 @@ class AgentConnection(ABC):
     async def close(self) -> None:
         """Stop the agent process and every process that it started. Can be
         done again."""
+
+    @property
+    def lost(self) -> bool:
+        """True when the host of the agent was lost (an enrolled machine's
+        node stopped its heartbeat): the agent did not exit by itself, and a
+        turn that runs ends ``interrupted``."""
+        return False
 
 
 class AgentTransport(ABC):

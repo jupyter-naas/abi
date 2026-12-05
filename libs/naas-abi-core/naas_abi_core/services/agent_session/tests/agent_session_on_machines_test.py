@@ -1,0 +1,476 @@
+"""Sessions on enrolled machines, with the fake ACP agent on a node in this
+process and the service on its NATS primary (a real ``nats-server``).
+
+A start on a machine, a turn, a cancel; a node lost during a turn (the turn
+ends ``interrupted``), the node back, a resume with ``session/load`` in the same
+sandbox; the direct-mode rule in its 8 cases, its event and its audit; who may
+start on a machine, in process and over NATS; ``MACHINE_OFFLINE``; the node's
+``close_session``, again when the node comes back; no secret to a node; and
+machines off. Needs ``nats-server`` on ``PATH``.
+"""
+
+from __future__ import annotations
+
+import itertools
+from collections.abc import Iterator
+from contextlib import contextmanager
+from dataclasses import replace
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from naas_abi_core.engine.call_context import use_call_context
+from naas_abi_core.services.agent_session.adapters.secondary.AgentTransportInMemoryAdapter import (
+    AgentTransportInMemoryAdapter,
+)
+from naas_abi_core.services.agent_session.adapters.secondary.AgentTransportMachineAdapter import (
+    AgentTransportMachineAdapter,
+    AgentTransportRoutingAdapter,
+)
+from naas_abi_core.services.agent_session.adapters.secondary.StaticAdapters import (
+    DirectModeSwitchStaticAdapter,
+)
+from naas_abi_core.services.agent_session.AgentSessionPorts import (
+    EventKind,
+    InvalidContentError,
+    Profile,
+    SessionState,
+    StopReason,
+)
+from naas_abi_core.services.agent_session.MachinePorts import (
+    Machine,
+    MachineNotFoundError,
+    MachineOfflineError,
+    MachineRemovedError,
+)
+from naas_abi_core.services.agent_session.ontologies.modules.AgentSessionEventOntology import (
+    AgentSessionStarted,
+    AgentSessionStartedDirectly,
+)
+from naas_abi_core.services.agent_session.tests.machine_node import (
+    FAKE_AGENT_ARGS,
+    FAKE_AGENT_COMMAND,
+    MachineNode,
+)
+from naas_abi_core.services.agent_session.tests.machine_support import (
+    World,
+    enrolled,
+    for_user,
+    machine_world,
+)
+from naas_abi_core.services.agent_session.tests.nats_support import Served
+from naas_abi_core.services.agent_session.tests.support import (
+    FAKE,
+    build,
+    events,
+    of_kind,
+    wait_for,
+    wait_state,
+    wait_turn_end,
+)
+from naas_abi_core.services.iam.IAMPorts import PrincipalRecord
+from naas_abi_core.services.iam.names import anywhere
+from naas_abi_core.services.iam.tests.authorization_contract import nats_server
+from naas_abi_core.services.iam.tests.iam_harness import NEXUS, statement
+
+# The fake ACP agent as a process: what a node runs.
+AGENT = Profile(
+    id="agent",
+    command=FAKE_AGENT_COMMAND,
+    args=FAKE_AGENT_ARGS,
+    env={"AGENT_SETTING": "on"},
+    mode="default",
+    name="Fake agent",
+)
+LEAKY = Profile(
+    id="leaky",
+    command=FAKE_AGENT_COMMAND,
+    args=FAKE_AGENT_ARGS,
+    env={"ANTHROPIC_API_KEY": "an-organisation-key"},
+    name="A profile with a key",
+)
+
+
+class Rig:
+    """The service with machines on, served over NATS; Alice's machine and
+    its node; a registered workspace."""
+
+    def __init__(
+        self,
+        tmp_path: Path,
+        url: str,
+        *,
+        org_allows: bool = False,
+        allow_direct: bool = False,
+        node: bool = True,
+    ) -> None:
+        self.tmp_path, self.url = tmp_path, url
+        self.machine_transport = AgentTransportMachineAdapter(
+            check_seconds=0.05, status_seconds=0.2, call_timeout=5
+        )
+        transport = AgentTransportRoutingAdapter(
+            AgentTransportInMemoryAdapter(state_root=str(tmp_path / "hosted")),
+            self.machine_transport,
+        )
+        self.world: World = machine_world(
+            tmp_path, transport=transport, profiles=(AGENT, LEAKY, FAKE)
+        )
+        self.service = self.world.service
+        self.service.direct_switch = DirectModeSwitchStaticAdapter(org_allows)
+        iam, h = self.world.iam, self.world.h
+        iam._register_catalog(NEXUS)
+        self.ws = h.register("ws-1")
+        for user in (self.world.alice, self.world.bob, self.world.admin):
+            h.grant(
+                user.id,
+                statement(
+                    "Allow",
+                    ["agent_session:*"],
+                    anywhere(f"agent_session:session/{user.id}/*"),
+                ),
+            )
+        self.service.start_runner("engine-1")
+        self.served = Served(self.service, url)
+        self.machine: Machine = enrolled(self.world, self.world.alice).machine
+        self.node: MachineNode | None = None
+        if node:
+            self.start_node(allow_direct)
+
+    def start_node(self, allow_direct: bool = False) -> MachineNode:
+        self.node = MachineNode(
+            self.url,
+            self.machine.subject_token,
+            self.world.alice.id,
+            self.tmp_path / "node",
+            allow_direct=allow_direct,
+        ).start()
+        self.wait_online(allow_direct)
+        return self.node
+
+    def wait_online(self, direct_allowed: bool | None = None) -> None:
+        machines = self.service.machines
+
+        def ready() -> bool:
+            stored = machines.store.get_machine(self.machine.id)
+            return machines.online(self.machine.id) and (
+                direct_allowed is None or stored.direct_allowed == direct_allowed
+            )
+
+        wait_for(ready, what="the machine online")
+
+    def lose_node(self) -> None:
+        """The node stops (no heartbeat, no answer), and the engine sees no
+        heartbeat for 30 s."""
+        assert self.node is not None
+        self.node.lose()
+        self.service.machines.forget_heartbeats()
+
+    @contextmanager
+    def as_(self, user: PrincipalRecord) -> Iterator[None]:
+        """Nexus's ``api`` for ``user``, in the workspace."""
+        with use_call_context(replace(for_user(user), container=self.ws)):
+            yield
+
+    def start(self, user: PrincipalRecord | None = None, **options: Any) -> Any:
+        options.setdefault("profile_id", "agent")
+        options.setdefault("machine_id", self.machine.id)
+        with self.as_(user or self.world.alice):
+            return self.service.start(workspace_id="ws-1", **options)
+
+    def close(self) -> None:
+        self.service.stop_runner()
+        if self.node is not None:
+            self.node.close()
+        self.served.stop()
+
+
+@pytest.fixture
+def rig(tmp_path):
+    with nats_server() as url:
+        rig = Rig(tmp_path, url)
+        try:
+            yield rig
+        finally:
+            rig.close()
+
+
+def _first_status(rig: Rig, session_id: str) -> dict[str, Any]:
+    return of_kind(rig.service, session_id, EventKind.STATUS)[0].data
+
+
+# -- a session on a machine --------------------------------------------------------------
+
+
+def test_a_session_on_a_machine_runs_a_turn_and_a_cancel(rig):
+    alice = rig.world.alice
+    session = rig.start(prompt="hello there")
+    assert session.machine_id == rig.machine.id and session.direct is False
+    first_turn = session_turn(rig, session.id)
+    assert wait_turn_end(rig.service, session.id, first_turn).data["stop_reason"] == (
+        "end_turn"
+    )
+    texts = [e.data["text"] for e in of_kind(rig.service, session.id, EventKind.TEXT)]
+    assert texts == ["echo: hello there"]
+    status = _first_status(rig, session.id)
+    assert status["state"] == "starting" and status["machine_id"] == rig.machine.id
+    assert status["direct"] is False and "jailed" in status["detail"]
+    assert "direct_refused" not in status  # not asked
+    opened = rig.node.opens[-1]
+    assert opened.session_id == session.id and opened.owner == alice.id
+    assert opened.direct is False and opened.network_policy == b""  # no egress
+
+    with rig.as_(alice):
+        turn = rig.service.prompt(session.id, "wait")
+        wait_state(rig.service, session.id, "running")
+        assert rig.service.cancel(session.id) is True
+    assert wait_turn_end(rig.service, session.id, turn).data["stop_reason"] == (
+        "cancelled"
+    )
+    wait_state(rig.service, session.id, "idle")
+    # The session's own folder on the node: its sandbox.
+    assert (rig.node.folder(alice.id, session.id) / "state").is_dir()
+
+
+def session_turn(rig: Rig, session_id: str) -> str:
+    """The first turn's id, once it started."""
+    events = wait_for(
+        lambda: of_kind(rig.service, session_id, EventKind.TURN_START),
+        what="the first turn",
+    )
+    return events[0].data["turn_id"]
+
+
+def test_a_lost_node_interrupts_the_turn_and_the_session_resumes_there(rig):
+    alice = rig.world.alice
+    session = rig.start(prompt="hold")
+    turn = session_turn(rig, session.id)
+    wait_state(rig.service, session.id, "running")
+    folder = rig.node.folder(alice.id, session.id)
+
+    rig.lose_node()
+    end = wait_turn_end(rig.service, session.id, turn, timeout=30)
+    assert end.data["stop_reason"] == StopReason.INTERRUPTED.value
+    wait_state(rig.service, session.id, "stopped")
+    stopped = rig.service.store.get_session(session.id)
+    assert stopped.machine_id == rig.machine.id and stopped.runner is None
+    assert not [
+        e
+        for e in of_kind(rig.service, session.id, EventKind.ERROR)
+        if e.data.get("code") == "agent_exit"
+    ]  # a lost node is not an agent exit
+    statuses = of_kind(rig.service, session.id, EventKind.STATUS)
+    assert statuses[-1].data == {"state": "stopped", "detail": "machine offline"}
+
+    # While the machine is offline, the agent does not start again.
+    with rig.as_(alice), pytest.raises(MachineOfflineError):
+        rig.service.resume(session.id)
+    with rig.as_(alice), pytest.raises(MachineOfflineError):
+        rig.service.prompt(session.id, "anyone?")
+
+    # The node comes back: the same sandbox, the session loaded again.
+    rig.node.come_back()
+    rig.wait_online()
+    with rig.as_(alice):
+        assert rig.service.resume(session.id) == SessionState.STARTING
+    wait_state(rig.service, session.id, "idle")
+    with rig.as_(alice):
+        again = rig.service.prompt(session.id, "back again")
+    assert wait_turn_end(rig.service, session.id, again).data["stop_reason"] == (
+        "end_turn"
+    )
+    opens = [o for o in rig.node.opens if o.session_id == session.id]
+    assert len(opens) == 2
+    assert rig.node.folder(alice.id, session.id) == folder
+    texts = [e.data["text"] for e in of_kind(rig.service, session.id, EventKind.TEXT)]
+    assert texts[-1] == "echo: back again"
+    seqs = [e.seq for e in events(rig.service, session.id)]
+    assert seqs == list(range(1, len(seqs) + 1))  # session/load added no duplicate
+
+
+def test_a_prompt_on_a_stopped_session_starts_it_again_on_its_machine(rig):
+    alice = rig.world.alice
+    session = rig.start()
+    wait_state(rig.service, session.id, "idle")
+    rig.lose_node()
+    wait_state(rig.service, session.id, "stopped", timeout=30)
+    rig.node.come_back()
+    rig.wait_online()
+    with rig.as_(alice):
+        turn = rig.service.prompt(session.id, "after the stop")
+    assert wait_turn_end(rig.service, session.id, turn).data["stop_reason"] == (
+        "end_turn"
+    )
+    assert len([o for o in rig.node.opens if o.session_id == session.id]) == 2
+
+
+# -- direct mode -----------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "org_allows,node_allows,asked",
+    list(itertools.product([False, True], repeat=3)),
+)
+def test_direct_mode_needs_the_organisation_the_node_and_the_call(
+    tmp_path, org_allows, node_allows, asked
+):
+    with nats_server() as url:
+        rig = Rig(tmp_path, url, org_allows=org_allows, allow_direct=node_allows)
+        try:
+            session = rig.start(direct=asked)
+            wait_state(rig.service, session.id, "idle")
+            direct = org_allows and node_allows and asked
+            assert session.direct is direct
+            assert rig.service.store.get_session(session.id).direct is direct
+            assert rig.node.opens[-1].direct is direct
+            status = _first_status(rig, session.id)
+            assert status["direct"] is direct
+            missing = []
+            if asked and not org_allows:
+                missing.append("organisation")
+            if asked and not node_allows:
+                missing.append("machine")
+            assert status.get("direct_refused", []) == missing
+            if missing:
+                assert "runs jailed" in status["detail"]
+                if "organisation" in missing:
+                    assert "organisation does not allow" in status["detail"]
+                if "machine" in missing:
+                    assert "--allow-direct" in status["detail"]
+            audit = rig.world.events.of(AgentSessionStartedDirectly)
+            assert len(audit) == (1 if direct else 0)
+            if direct:
+                assert audit[0].session_id == session.id
+                assert audit[0].machine_id == rig.machine.id
+                assert audit[0].user == rig.world.alice.id
+                assert "directly as the user" in status["detail"]
+            assert len(rig.world.events.of(AgentSessionStarted)) == 1
+        finally:
+            rig.close()
+
+
+def test_direct_mode_needs_a_machine(rig):
+    with pytest.raises(InvalidContentError):
+        rig.start(machine_id=None, profile_id="fake", direct=True)
+
+
+# -- who starts on a machine -------------------------------------------------------------
+
+
+def test_only_the_owner_starts_on_a_machine_in_process(rig):
+    for user in (rig.world.bob, rig.world.admin):
+        with pytest.raises(MachineNotFoundError):
+            rig.start(user)
+        with pytest.raises(MachineNotFoundError):
+            rig.start(user, machine_id="no-such-machine")
+    assert rig.node.opens == []
+    with rig.as_(rig.world.bob):
+        assert rig.service.list().items == []
+
+
+def test_only_the_owner_starts_on_a_machine_over_nats(rig):
+    client = rig.served.client("api")
+    for user in (rig.world.bob, rig.world.admin):
+        with rig.as_(user), pytest.raises(MachineNotFoundError):
+            client.start(
+                workspace_id="ws-1", profile_id="agent", machine_id=rig.machine.id
+            )
+    assert rig.node.opens == []
+    with rig.as_(rig.world.alice):
+        session = client.start(
+            workspace_id="ws-1", profile_id="agent", machine_id=rig.machine.id
+        )
+        assert session.machine_id == rig.machine.id and session.direct is False
+        wait_state(rig.service, session.id, "idle")
+        assert client.get(session.id).machine_id == rig.machine.id
+
+
+def test_an_offline_or_removed_machine_is_refused(rig):
+    client = rig.served.client("api")
+    rig.lose_node()
+    with pytest.raises(MachineOfflineError):
+        rig.start()
+    with rig.as_(rig.world.alice), pytest.raises(MachineOfflineError):
+        client.start(workspace_id="ws-1", profile_id="agent", machine_id=rig.machine.id)
+    with rig.as_(rig.world.alice):
+        rig.service.machines.remove(rig.machine.id)
+    with pytest.raises(MachineRemovedError):
+        rig.start()
+
+
+def test_machines_off_refuses_a_start_on_a_machine(tmp_path):
+    service = build(tmp_path)
+    service.start_runner("engine-1")
+    try:
+        with pytest.raises(InvalidContentError, match="enrolled machines"):
+            service.start(workspace_id="ws-1", profile_id="fake", machine_id="m-1")
+    finally:
+        service.stop_runner()
+
+
+# -- the node's sandbox goes with the session --------------------------------------------------
+
+
+def test_close_removes_the_sandbox_on_the_node(rig):
+    alice = rig.world.alice
+    session = rig.start()
+    wait_state(rig.service, session.id, "idle")
+    with rig.as_(alice):
+        rig.service.close(session.id)
+    wait_for(
+        lambda: session.id in rig.node.closed_sessions, what="close_session on the node"
+    )
+    assert not rig.node.folder(alice.id, session.id).exists()
+
+
+def test_a_session_closed_while_its_node_is_away_is_closed_there_when_it_is_back(
+    rig,
+):
+    alice = rig.world.alice
+    session = rig.start()
+    wait_state(rig.service, session.id, "idle")
+    rig.lose_node()
+    wait_state(rig.service, session.id, "stopped", timeout=30)
+    with rig.as_(alice):
+        assert rig.service.close(session.id).state == SessionState.CLOSED
+    assert rig.node.folder(alice.id, session.id).exists()  # the node is away
+    rig.node.come_back()  # its heartbeat names the session
+    wait_for(
+        lambda: session.id in rig.node.closed_sessions,
+        what="close_session when the node is back",
+    )
+    assert not rig.node.folder(alice.id, session.id).exists()
+
+
+def test_a_heartbeat_closes_no_live_or_stopped_session(rig):
+    session = rig.start()
+    wait_state(rig.service, session.id, "idle")
+    rig.lose_node()
+    wait_state(rig.service, session.id, "stopped", timeout=30)
+    rig.node.come_back()
+    rig.wait_online()
+    other = rig.start()
+    wait_state(rig.service, other.id, "idle")
+    wait_for(lambda: len(rig.node.open_sessions()) == 2, what="two sandboxes")
+    rig.service._node_checks.clear()  # the next heartbeat checks again
+    wait_for(lambda: rig.machine.id in rig.service._node_checks, what="a check")
+    assert rig.node.closed_sessions == []
+
+
+# -- no secret to a machine ----------------------------------------------------------------
+
+
+def test_no_key_and_no_secret_go_to_the_node(rig):
+    session = rig.start()
+    wait_state(rig.service, session.id, "idle")
+    opened = rig.node.opens[-1]
+    assert dict(opened.env) == {"AGENT_SETTING": "on"}  # the profile's, no more
+    assert list(opened.credentials) == []
+    assert b"abi_sk_" not in opened.SerializeToString()
+
+    leaky = rig.start(profile_id="leaky")
+    wait_state(rig.service, leaky.id, "failed")
+    errors = of_kind(rig.service, leaky.id, EventKind.ERROR)
+    assert errors[-1].data["code"] == "start_failed"
+    assert "secret" in errors[-1].data["message"]
+    assert [o.session_id for o in rig.node.opens] == [session.id]

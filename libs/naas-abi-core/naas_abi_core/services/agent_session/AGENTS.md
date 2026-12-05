@@ -20,7 +20,10 @@ is one stored item of a session, with a sequence number `seq`.
 - The service is **off unless configured** (`services.agent_session`).
 - An **enrolled machine** is one of a person's computers that runs `abi-node`:
   it has its own service account and key, and its node answers the engine on
-  its own NATS subtree ("Machines" below).
+  its own NATS subtree ("Machines" below). A session runs on ABI (hosted) or,
+  when its start names one (`machine_id`), on one of its owner's enrolled
+  machines: jailed in the node's sandbox, or directly as the owner when
+  everyone allows it ("Sessions on a machine" below).
 
 ## Files
 
@@ -49,6 +52,7 @@ agent_session/
 │   ├── session_codec.py                    # documents <-> domain, with _schema
 │   ├── AgentTransportLocalProcessAdapter.py  # development only
 │   ├── AgentTransportInMemoryAdapter.py      # tests: agents as coroutines
+│   ├── AgentTransportMachineAdapter.py       # agents on enrolled machines (node/v1), and the routing
 │   ├── LivePublisherAdapters.py            # bus (default) and in memory
 │   └── StaticAdapters.py                   # no-op waits, static profiles, fake clock and ids
 ├── testing/fake_acp_agent.py   # a fake ACP agent (python -m ...)
@@ -62,6 +66,8 @@ agent_session/
     ├── agent_session__machine_store__generic_test.py   # MachineStore contract
     ├── agent_session_machines_test.py        # codes, enrolment, visibility, removal, heartbeats
     ├── agent_session_machines_nats_test.py   # the same over NATS, and the authorization contract
+    ├── agent_session_on_machines_test.py     # sessions on a machine: a node and the fake agent
+    ├── machine_node.py                       # a node/v1 node in the test process
     ├── machine_support.py                    # a real IAM, two people and a platform admin
     ├── nats_support.py                       # the service on a local nats-server
     └── support.py
@@ -74,7 +80,9 @@ id, owner (principal id), workspace id, container (the IAM container of the
 start call), profile id, title, state, ACP session id, agent info (name,
 version, protocol version, `loadSession`), mode, current turn id, open
 requests (id and kind), `last_seq`, runner (the engine instance id that runs
-its agent, or none), created, updated and last-activity times.
+its agent, or none), created, updated and last-activity times, and the
+machine it runs on (`machine_id`, none on ABI) with its mode (`direct`, the
+mode it got, not the one asked).
 
 | State | Meaning |
 |---|---|
@@ -90,7 +98,7 @@ its agent, or none), created, updated and last-activity times.
 
 | Operation | What it does |
 |---|---|
-| `start(workspace_id, profile_id, title?, prompt?)` | Checks the profile and the live-agent limit, writes the session (`starting`) and returns at once. In the background: open the transport, `initialize`, `session/new`, `session/set_mode` if the profile names a mode, then the first prompt if given. |
+| `start(workspace_id, profile_id, title?, prompt?, machine_id?, direct?)` | Checks the profile and the live-agent limit (and the machine: "Sessions on a machine"), writes the session (`starting`) and returns at once. In the background: open the transport, `initialize`, `session/new`, `session/set_mode` if the profile names a mode, then the first prompt if given. |
 | `prompt(session, content)` | Returns the turn id at once; the turn runs in the background. On `stopped`, it resumes first. A turn running: `TURN_RUNNING`. |
 | `answer(session, request_id, Answer)` | A permission takes an offered `option_id`; a question takes `action` (`accept` with `content`, `decline`, `cancel`). Not open: `REQUEST_NOT_OPEN`; an option not offered: `INVALID_ANSWER`. |
 | `cancel(session)` | Sends `session/cancel` and answers each open request with `cancelled`, as ACP requires. The turn ends with the agent's `cancelled`. A turn not sent to the agent yet ends at once with `cancelled`. No turn: nothing (returns False). |
@@ -106,7 +114,9 @@ Errors (`AgentSessionPorts.py`) carry a wire `code` and an HTTP `status`:
 that is not text blocks), `CAPACITY` 503, `PROFILE_NOT_FOUND` 404,
 `UNAVAILABLE` 503 (this engine does not run the runner), and
 `SessionNotFoundError` (a `ResourceNotFoundError`, 404). A caller who sees a
-session but cannot act on it gets `PermissionDeniedError` (403).
+session but cannot act on it gets `PermissionDeniedError` (403). On a
+machine: `MachineNotFoundError` (404), `MACHINE_REMOVED` 409 and
+`MACHINE_OFFLINE` 409 (`MachinePorts.py`).
 
 **The stream.** `EventStream` subscribes first, reads the store from
 `after_seq`, then takes live events in `seq` order and drops a `seq` it sent.
@@ -234,13 +244,15 @@ effort; the store is the truth.
 | Port | Adapters |
 |---|---|
 | `SessionStore` | `SessionStoreDocumentAdapter` (namespace `naas_abi_core.services.agent_session`, collections `sessions` and `events`; indexes `owner`, `workspace_id`, `state`, `created_at` and `session_id`, `seq`), `SessionStoreInMemoryAdapter` |
-| `AgentTransport` | `AgentTransportLocalProcessAdapter` (development), `AgentTransportInMemoryAdapter` (tests). A sandbox adapter implements the same port. |
+| `AgentTransport` | `AgentTransportLocalProcessAdapter` (development), `AgentTransportInMemoryAdapter` (tests), `AgentTransportMachineAdapter` (enrolled machines, over `node/v1`), `AgentTransportRoutingAdapter` (a launch spec with a `machine_id` to the machine adapter, else the default). A sandbox adapter implements the same port. |
 | `LivePublisher` | `LivePublisherBusAdapter` (topic `agent_session`, routing key = session id; one bus subscription per process, to `#`, fanned out locally), `LivePublisherInMemoryAdapter`. The topic carries every user's sessions, and the bus checks no subscriber: it is a **reserved topic root** (`iam/broker.py` `RESERVED_TOPIC_ROOTS`), so no module manifest can be granted it, even approved. Clients read events through `events`/`stream` (`ReadEvents`). |
 | `WaitNotifier` | `WaitNotifierNoopAdapter`; `WaitNotifierRecordingAdapter` for tests. A notification adapter uses key `agent_session/<session id>/<request id>` and links to `/workspace/<workspace id>/agent-sessions/<session id>` |
 | `ProfileResolver` | `ProfileResolverStaticAdapter` (the engine configuration's `profiles`) |
 | `Clock`, `Ids` | `SystemClock`, `RandomIds`; `FakeClock`, `SequentialIds` |
 | `MachineStore` | `MachineStoreDocumentAdapter` (the same namespace, collections `machines` (indexes `owner`, `state`, `created_at`, `subject_token`) and `machine_codes` (index `owner`)), `MachineStoreInMemoryAdapter`. Contract: `tests/agent_session__machine_store__generic_test.py` |
 | `MachineAccounts` | `MachineAccountsIAMAdapter`: the engine's IAM, as `engine` |
+| `DirectModeSwitch` | `DirectModeSwitchStaticAdapter` (default: off). Whether the organisation allows direct mode on enrolled machines |
+| `MachineNetworkPolicy` | `MachineNetworkPolicyStaticAdapter` (default: empty, no egress). The network policy of a jailed session's sandbox |
 
 `SessionStore` contract: `create_session` is create-only; `put_session` is a
 compare-and-set on `session.version`; `append_event` is create-only and its
@@ -261,7 +273,8 @@ A sandbox adapter builds to this, and runs
   wraps the stream in the ACP library's `Transport` seam (`acp_transport.py`).
 - `LaunchSpec`: command, arguments, non-secret environment values, working
   folder (relative), an opaque `placement` for the adapter (for example a
-  sandbox id), the owner and the session id. **Secrets are never in a launch
+  sandbox id), the owner and the session id, the workspace and container of
+  the session, and the machine and mode (`machine_id`, `direct`). **Secrets are never in a launch
   spec**: an adapter that needs one gets it its own way (a credential granted
   to the sandbox).
 - The same owner and session id open the same working folder each time, so
@@ -348,7 +361,8 @@ IAM; the guard is described in [`services/iam/AGENTS.md`](../iam/AGENTS.md).
   machine only.
 - Audit events go through `EventService.emit`: `AgentSessionStarted`,
   `AgentSessionPrompted`, `AgentSessionAnswered`, `AgentSessionCancelled`,
-  `AgentSessionClosed`, `MachineEnrolled`, `MachineRemoved`.
+  `AgentSessionClosed`, `MachineEnrolled`, `MachineRemoved`, and
+  `AgentSessionStartedDirectly` for each start in direct mode.
 - Nexus's `api` and the `engine` hold the service's actions for the users they
   act for (`roles.py`); the group `service:agent_session` shows on Access ›
   Services.
@@ -535,6 +549,62 @@ no expiry it gets 90 days. `ci/` keys keep the 90-day default only.
 Nexus serves the machines under `/api/machines` and the page Account ›
 Machines (the "Machines" section of `libs/naas-abi/naas_abi/apps/nexus/AGENTS.md`).
 
+### Sessions on a machine
+
+Off unless the engine configuration sets `machines: true`: then the transport
+is `AgentTransportRoutingAdapter(<transport>, AgentTransportMachineAdapter())`
+and the serving engine's NATS primary attaches its NATS connection to the
+machine adapter (`attach_nodes`). With machines off, a start that names a
+machine is `INVALID_REQUEST`, and nothing else changes.
+
+**The start** (`start(..., machine_id, direct)`, in process, over NATS and in
+Nexus). The machine must be one the caller sees (`GetMachine`) **and owns**:
+any other is `MachineNotFoundError` (404), the platform admin's too. It must
+be `active` (`MACHINE_REMOVED`) and online (`MACHINE_OFFLINE`, 409). A prompt
+or a resume of a stopped session checks the same before its agent starts
+again.
+
+**Direct mode** runs the agent as the owner, with no sandbox. A session gets
+it only when the call asks for it **and** the organisation allows it
+(`DirectModeSwitch`, off by default) **and** the machine's node runs with
+`--allow-direct` (its heartbeat's `direct_allowed`); else it runs jailed. The
+first `starting` status of a session on a machine says where it runs
+(`detail`, `machine_id`, `direct`) and, for a call that asked direct mode and
+did not get it, what was missing (`direct_refused`: `organisation`,
+`machine`). Each direct start emits `AgentSessionStartedDirectly`. Direct mode
+without a machine is `INVALID_REQUEST`.
+
+**What goes to a machine** (`node/v1` `open`): the command, arguments, the
+non-secret environment values, the working folder, the owner, the session
+id, the mode, the sandbox image (`placement["image"]`), the names of the
+credentials it may use (`placement["credentials"]`, comma separated: names
+only), and for a jailed session the network policy (`MachineNetworkPolicy`,
+JSON; empty: no egress). **Never a secret, a key or a token**: the machine
+adapter refuses a launch spec whose environment has a name or a value that
+looks like one (`check_no_secret`) before anything goes to the node. The node
+refuses a mode it does not allow (`DIRECT_NOT_ALLOWED`) and a caller that is
+not its owner.
+
+**The stream.** The node sends the agent's stdout as app.v1 frames on the
+reply inbox of `open` (`output_inbox`); the adapter writes stdin with
+`input` (256 KiB at most each), reads the exit status with `status` at the end
+of the stream, and `close()` sends `kill`.
+
+**A lost node.** The adapter checks the machine's heartbeat (online, 30 s)
+and asks `status` every 10 s: no heartbeat, or a node that no longer knows
+the process (it started again), ends the read with exit status -1 and
+`lost`. The runner then ends a running turn with `interrupted` and the
+session goes to `stopped` (`detail` `machine offline`); the session stays. A
+quiet agent is not a lost node. When the node is back, a prompt or a resume
+opens the same sandbox folder and the agent loads the session again
+(`session/load`).
+
+**Close.** `close` sends `close_session` to the node (the node removes the
+sandbox folder). When the node is away, each heartbeat of the machine
+compares its `open_sessions` with the store (at most once a minute) and
+sends `close_session` again for each session that is closed, unknown or on
+another machine. It does not close a session that is not final.
+
 ## Engine configuration
 
 Off unless `services.agent_session` is set
@@ -562,6 +632,7 @@ services:
     text_merge_bytes: 4096
     max_event_bytes: 262144
     stream_poll_seconds: 15
+    machines: false              # true: sessions may run on enrolled machines
 ```
 
 With it, the engine loads the Document Service (store `document`), the bus
@@ -649,6 +720,19 @@ uv run pytest libs/naas-abi-sdk/tests/test_agent_session.py
 - `agent_session_machines_nats_test.py`: the `AuthorizationContract` for
   `GetMachine` and `RemoveMachine` in process and over NATS, and enrolment,
   refusals, another user, the admin and a heartbeat over NATS.
+- `adapters/secondary/AgentTransportMachineAdapter_test.py`: the
+  `AgentTransport` contract for the machine adapter, over a real
+  `nats-server` with a node in the test process (`tests/machine_node.py`) and
+  the fake agent; what an `open` carries and the refusal of secrets; direct
+  mode and a node that refuses it; offline, unknown and another owner's
+  machine; a quiet agent, no heartbeat and a node that started again (lost);
+  `close_session`; the routing.
+- `agent_session_on_machines_test.py`: a session on a machine runs a turn and
+  a cancel; a lost node ends the turn `interrupted` and a resume loads the
+  session in the same folder; the 8 combinations of direct mode; another user
+  and the admin get 404 in process and over NATS; offline and removed
+  machines; machines off; close, and close when the node comes back; no key
+  or secret to a node.
 - `engine/nats_websocket_integration_test.py`: a machine's key on the real
   `nats-server` with the auth callout: its subtree only, answers to the
   engine's requests, its own key rotation, and removal cuts it off.

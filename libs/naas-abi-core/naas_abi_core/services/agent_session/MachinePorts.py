@@ -22,6 +22,7 @@ from typing import Any
 
 from naas_abi_core.services.agent_session.AgentSessionPorts import (
     AgentSessionError,
+    LaunchSpec,
 )
 from naas_abi_core.services.iam.IAMPorts import ResourceNotFoundError
 
@@ -200,6 +201,13 @@ class MachineRemovedError(AgentSessionError):
     status = 409
 
 
+class MachineOfflineError(AgentSessionError):
+    """A session on a machine whose node sent no heartbeat for 30 s."""
+
+    code = "MACHINE_OFFLINE"
+    status = 409
+
+
 class MachineBusyError(AgentSessionError):
     """A removal whose write kept losing to other writes: its account is
     already cut off; remove it again to mark it removed."""
@@ -214,6 +222,7 @@ MACHINE_ERRORS_BY_CODE: dict[str, type[AgentSessionError]] = {
         EnrolRefusedError,
         EnrolCodeLimitError,
         MachineRemovedError,
+        MachineOfflineError,
         MachineBusyError,
     )
 }
@@ -334,6 +343,26 @@ class MachineStore(ABC):
             if not page.cursor:
                 return
             cursor = page.cursor
+
+
+class DirectModeSwitch(ABC):
+    """The organisation's switch "run directly as the user" on enrolled
+    machines: off unless an admin turns it on. It is one of the three parts
+    of direct mode, with the node's ``--allow-direct`` and the start call's
+    request."""
+
+    @abstractmethod
+    def allows_direct(self, *, workspace_id: str, container: str | None) -> bool:
+        """Whether the organisation of this workspace (its IAM container)
+        allows direct mode on its people's machines."""
+
+
+class MachineNetworkPolicy(ABC):
+    """The network policy of a session's sandbox on a machine: the node's
+    ``OpenRequest.network_policy`` (UTF-8 JSON; empty bytes: no egress)."""
+
+    @abstractmethod
+    def for_session(self, spec: LaunchSpec) -> bytes: ...
 
 
 class MachineAccounts(ABC):

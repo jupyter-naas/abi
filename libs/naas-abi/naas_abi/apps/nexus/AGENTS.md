@@ -109,7 +109,7 @@ A list and a start name the workspace; the other routes read the session's own `
 
 | Route | Operation | Answer |
 |---|---|---|
-| `POST /api/agent-sessions` (`workspace_id`, `profile_id`, `title?`, `prompt?`) | start | 201, the session (`starting`); the agent starts in the background |
+| `POST /api/agent-sessions` (`workspace_id`, `profile_id`, `title?`, `prompt?`, `machine_id?`, `direct?`) | start | 201, the session (`starting`); the agent starts in the background. With `machine_id`, on that enrolled machine of the caller; `direct` asks for direct mode |
 | `GET /api/agent-sessions?workspace_id=&state=&cursor=&limit=` | list | the caller's own sessions in the workspace, newest first: `{items, cursor}` |
 | `GET /api/agent-sessions/{id}` | get | the session |
 | `POST /api/agent-sessions/{id}/prompt` (`content`: text, or text blocks) | prompt | 202, `{turn_id}`; the turn runs in the background; a `stopped` session resumes first |
@@ -121,6 +121,7 @@ A list and a start name the workspace; the other routes read the session's own `
 | `GET /api/agent-sessions/{id}/stream?after_seq=` | the events as SSE | `text/event-stream` (below) |
 
 - **Who.** A session is personal: only its owner acts on it; a platform admin reads it (and lists every session through the service). A session the caller cannot see is a 404, and so is one it may not read (the list leaves it out too); one the caller reads but may not act on is a 403. The routes declare the service's actions (`agent_session:*`); the service checks them. The owner is the signed-in user, never a request field. A start runs in the container of the workspace that its body names (not the query's), so the session is placed in that workspace.
+- **On a machine.** A start may name one of the caller's enrolled machines (`machine_id`). A machine of another user, or one that does not exist, is a 404 (the platform admin's too); a removed one is 409 `MACHINE_REMOVED` and an offline one 409 `MACHINE_OFFLINE`. Without `machines: true` in the engine's `agent_session` configuration it is 422 `INVALID_REQUEST`. `direct: true` asks to run as the user with no sandbox: the session gets it only when the organisation and the machine's node allow it, else it runs jailed and its first `status` event says what was missing. A session gives `machine_id` (null on ABI) and `direct` (the mode it got). The core service's `AGENTS.md` ("Sessions on a machine") has the rest.
 - **In a view** (`view_as`): the person's sessions are private. The list is empty and a session is a 404.
 - **Errors.** A service error keeps its code: `{"detail": {"code", "message"}}`. 409 `TURN_RUNNING`, `REQUEST_NOT_OPEN`, `RESUME_UNSUPPORTED`, `SESSION_CLOSED`; 422 `INVALID_ANSWER`, `INVALID_REQUEST` (and FastAPI's own 422 for a body or a query that is not valid, such as an empty prompt); 404 `PROFILE_NOT_FOUND`; 503 `CAPACITY` (too many live agents, or too many open streams) and `UNAVAILABLE` (a call that needs the runner, in a process that does not run it). A cancel in such a process gives `{"cancelled": false}`, not a 503.
 - **Threads.** The service is synchronous: each call runs in `run_in_threadpool`. The stream reads in a thread of its own (one at a time, for at most 1 s), never in the event loop and never in the shared pool.
@@ -180,7 +181,7 @@ curl -s -X POST -H "$H" "$API/api/agent-sessions/$S/close"
 
 The fake agent's words (`text`, `tool`, `diff`, `plan`, `permission`, `question`, `usage`, `wait`, `exit`, ...) are in the core service's `AGENTS.md`. A restart of the API during a turn ends the turn with `interrupted`; the next prompt resumes the session with `session/load`.
 
-Tests: `agent_sessions__primary_adapter__FastAPI_test.py` serves the routes with `uvicorn` on a local port (the test client cannot show a stream event by event, or a client that goes away) over the fake agent and the document store (SQLite; PostgreSQL too with `DOCUMENT_TEST_POSTGRES_DSN`): a whole session (each event kind, a permission answered, a cancel, a client that goes away and comes back with `Last-Event-ID`, an engine restart, a resume with `session/load`, close), then the 404s (feature not offered, a level without it, service off, another user), the 403 of a platform admin, the 422s, a view.
+Tests: `agent_sessions__primary_adapter__FastAPI_test.py` serves the routes with `uvicorn` on a local port (the test client cannot show a stream event by event, or a client that goes away) over the fake agent and the document store (SQLite; PostgreSQL too with `DOCUMENT_TEST_POSTGRES_DSN`): a whole session (each event kind, a permission answered, a cancel, a client that goes away and comes back with `Last-Event-ID`, an engine restart, a resume with `session/load`, close), then the 404s (feature not offered, a level without it, service off, another user), the 403 of a platform admin, the 422s, a view, and a start on a machine (another user and the admin 404, `MACHINE_OFFLINE`, machines off, the mode got).
 
 ## Machines (`/api/machines`, Account › Machines)
 

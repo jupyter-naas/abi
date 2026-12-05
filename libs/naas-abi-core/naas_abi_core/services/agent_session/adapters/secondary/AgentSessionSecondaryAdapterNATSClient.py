@@ -200,15 +200,29 @@ class AgentSessionSecondaryAdapterNATSClient(AgentSessions):
         profile_id: str,
         title: str | None = None,
         prompt: str | builtins.list[dict[str, Any]] | None = None,
+        machine_id: str | None = None,
+        direct: bool = False,
     ) -> Session:
         request = pb.StartRequest(
             workspace_id=workspace_id,
             profile_id=profile_id,
             prompt=content_to_pb(prompt) if prompt else [],
+            direct=direct,
         )
         if title is not None:
             request.title = title
-        response = self._rpc.call("start", request, pb.StartResponse, None)
+        if machine_id:
+            request.machine_id = machine_id
+            # A machine the caller cannot see: MachineNotFoundError (404).
+            response = self._rpc.call(
+                "start",
+                request,
+                pb.StartResponse,
+                machine_id,
+                raise_error=raise_for_machine_error,
+            )
+        else:
+            response = self._rpc.call("start", request, pb.StartResponse, None)
         return pb_to_session(response.session)
 
     def prompt(

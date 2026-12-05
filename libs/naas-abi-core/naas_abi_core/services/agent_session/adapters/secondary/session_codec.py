@@ -56,6 +56,8 @@ def session_to_data(session: Session) -> dict[str, Any]:
         "created_at": _utc(session.created_at),
         "updated_at": _utc(session.updated_at),
         "last_activity_at": _utc(session.last_activity_at),
+        "machine_id": session.machine_id,
+        "direct": session.direct,
     }
 
 
@@ -89,6 +91,9 @@ def session_from_data(data: dict[str, Any], version: int) -> Session:
         created_at=_utc(data["created_at"]),
         updated_at=_utc(data["updated_at"]),
         last_activity_at=_utc(data["last_activity_at"]),
+        # Absent in a session stored before machines: ABI (hosted).
+        machine_id=data.get("machine_id"),
+        direct=bool(data.get("direct")),
         version=version,
     )
 
