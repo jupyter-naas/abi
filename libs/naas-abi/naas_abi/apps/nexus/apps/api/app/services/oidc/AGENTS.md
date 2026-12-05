@@ -158,6 +158,7 @@ belongs (`auth/credentials.py`, `accepted_kinds(path)`):
 | `session` | the cookie of an identity-provider login, or a session token the engine issued (`abi:session`, ES256) | every route, and the WebSocket |
 | `api-key` | a personal API key (`abi_pk_...`), or the `abi:delegated:api-key` token it is exchanged for | `/api/*` except the session-only prefixes `/api/auth/` and `/api/iam/` |
 | `coding` | a coding environment's key (`abi_pk_...`, audience `abi:delegated:coding`) | the OpenAI gateway only, `/api/v1/*`, which also takes a session and an API key |
+| `agent-session` | an agent session's key (`abi_pk_...`, audience `abi:delegated:agent-session`), or the token it is exchanged for | ABI's MCP route of agent sessions only, `/api/agent-sessions/mcp`, which takes no other kind |
 
 - `RequestIdentityMiddleware` resolves the credential and leaves it on
   `request.state.nexus_credential`. A real credential of a kind the route does not take is
@@ -185,6 +186,12 @@ belongs (`auth/credentials.py`, `accepted_kinds(path)`):
   sidecar (`resource`; the gateway finds the exec sidecar from it and the `coding_environments`
   row, never from a claim a client supplies), narrowed to its workspace, revoked with the
   environment, a year at most.
+- **An agent session's agent** holds a personal key of the session's owner, made by the
+  engine at each start of the agent (core `agent_session` service, `McpSessionKey`):
+  audience `abi:delegated:agent-session`, bound to its session (`resource`), narrowed to the
+  session and its workspace, a day at most (8 hours by default), revoked when the agent
+  stops. The MCP route takes it only while it is the session's current key, so a revoked or
+  replaced key fails at once, also through a token it bought.
 - **Personal API keys** (`api_keys/`, `GET|POST /api/iam/api-keys`, `DELETE
   /api/iam/api-keys/{id}`, session-only; the page is `app/account/api-keys`). IAM keeps them
   hashed (`abi_pk_<id>_<secret>`, shown once), five active per user, expiry a year at most

@@ -1,9 +1,9 @@
 """Where each kind of credential is refused (its regression tests).
 
-A coding agent's key, an app-html link, a preview link and a remote app grant
-each open their own route and nothing else: every one is refused on ``/api/*``
-and on the WebSocket, and none acts as a session. A personal API key works
-where an API key belongs and nowhere else.
+A coding agent's key, an agent session's key, an app-html link, a preview link
+and a remote app grant each open their own route and nothing else: every one
+is refused on ``/api/*`` and on the WebSocket, and none acts as a session. A
+personal API key works where an API key belongs and nowhere else.
 """
 
 from __future__ import annotations
@@ -13,7 +13,7 @@ from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock
 
 import pytest
-from fastapi import Depends, FastAPI
+from fastapi import Depends, FastAPI, Request
 from fastapi.testclient import TestClient
 from jose import jwt as jose_jwt
 from naas_abi.apps.nexus.apps.api.app.services.apps import links
@@ -47,6 +47,7 @@ from naas_abi_core.engine.call_context import (
 )
 from naas_abi_core.engine.nats_auth import (
     AGENT_AUDIENCE,
+    AGENT_SESSION_AUDIENCE,
     API_KEY_AUDIENCE,
     APP_AUDIENCE,
     CODING_AUDIENCE,
@@ -55,6 +56,7 @@ from naas_abi_core.engine.nats_auth import (
 )
 from naas_abi_core.services.iam.adapters.secondary.IAMStoreMemory import IAMStoreMemory
 from naas_abi_core.services.iam.IAMPorts import (
+    TOKEN_TYPE_API_KEY,
     TOKEN_TYPE_JWT,
     TOKEN_TYPE_SESSION,
     TokenExchange,
@@ -68,6 +70,8 @@ ROUTES = {
     "gateway": "/api/v1/models",
 }
 SIDECAR = "http://coder-ada-x:8378"
+# ABI's MCP route of agent sessions: an agent session's key only.
+MCP = credentials.AGENT_SESSION_MCP_PATH
 
 
 @pytest.fixture
@@ -108,6 +112,17 @@ def client(iam, ada):
 
     for path in ROUTES.values():
         route(path)
+
+    async def mcp(request: Request) -> dict:
+        # What the MCP route reads: the credential the middleware resolved.
+        credential = getattr(request.state, "nexus_credential", None)
+        return {
+            "kind": credential.kind if credential else None,
+            "refused": getattr(request.state, "nexus_credential_refused", None),
+            "resource": credential.resource if credential else None,
+        }
+
+    app.add_api_route(MCP, mcp, methods=["GET"])
     test_client = TestClient(app)
     test_client.seen = seen  # type: ignore[attr-defined]
     return test_client
@@ -152,6 +167,14 @@ def credentials_of(iam, record) -> dict[str, str]:
             resource=SIDECAR,
             expires_at=datetime.now(UTC) + timedelta(days=30),
         ).value
+    with as_service_account("engine"):  # the runner makes it, as the engine
+        agent_session = iam.create_key(
+            record.id,
+            description="agent session s1",
+            audience=AGENT_SESSION_AUDIENCE,
+            resource="agent_session/s1/r1",
+            expires_at=datetime.now(UTC) + timedelta(hours=8),
+        ).value
     with _acting_for(record):
         app_link, _ = mint_app_html_access_token(user_id=record.id)
         preview = mint_preview_token(user_id=record.id, workspace_id="ws-1", slug="demo")
@@ -163,6 +186,8 @@ def credentials_of(iam, record) -> dict[str, str]:
         "api_key_token": _engine_token(iam, record, API_KEY_AUDIENCE),
         "coding_key": coding,
         "coding_token": _engine_token(iam, record, CODING_AUDIENCE),
+        "agent_session_key": agent_session,
+        "agent_session_token": _key_token(iam, agent_session),
         "legacy_coding_jwt": _legacy_jwt(sub=record.id, ws_base=SIDECAR, ws_secret="secret"),
         "app_html_link": app_link,
         "legacy_app_html_jwt": _legacy_jwt(
@@ -176,6 +201,12 @@ def credentials_of(iam, record) -> dict[str, str]:
         "agent_delegation": _agent_delegation(iam, record),
         "service_token": iam.issue_service_token("api").token,
     }
+
+
+def _key_token(iam, value: str) -> str:
+    """The token a key buys (its own audience)."""
+    with as_service_account("api"):
+        return iam.exchange_token(TokenExchange(value, TOKEN_TYPE_API_KEY, "")).token
 
 
 def _agent_delegation(iam, record) -> str:
@@ -199,6 +230,8 @@ NO_SESSION = [
     "legacy_session_jwt",
     "coding_key",
     "coding_token",
+    "agent_session_key",
+    "agent_session_token",
     "legacy_coding_jwt",
     "app_html_link",
     "legacy_app_html_jwt",
@@ -262,6 +295,36 @@ def test_a_coding_agent_is_refused_with_a_reason_not_a_blank_401(client, iam, ad
     response = _get(client, "api", credentials_of(iam, ada)["coding_key"])
     assert response.status_code == 403
     assert "coding" in response.json()["detail"]
+
+
+# -- an agent session's key reaches ABI's MCP route of agent sessions and nothing else --------------
+
+
+@pytest.mark.parametrize("kind", ["agent_session_key", "agent_session_token"])
+def test_an_agent_session_key_reaches_the_mcp_route_only(client, iam, ada, kind):
+    token = credentials_of(iam, ada)[kind]
+    for route in ROUTES:  # the gateway too
+        assert _get(client, route, token).status_code == 403, route
+    seen = client.get(MCP, headers={"Authorization": f"Bearer {token}"}).json()
+    assert seen == {"kind": "agent-session", "refused": None, "resource": "agent_session/s1/r1"}
+
+
+@pytest.mark.parametrize("kind", ["engine_session", "api_key", "api_key_token", "coding_key"])
+def test_the_mcp_route_takes_no_other_kind(client, iam, ada, kind):
+    seen = client.get(
+        MCP, headers={"Authorization": f"Bearer {credentials_of(iam, ada)[kind]}"}
+    ).json()
+    assert seen["kind"] is None and seen["refused"] is not None
+
+
+def test_revoking_a_users_tokens_ends_their_agent_session_keys(client, iam, ada):
+    made = credentials_of(iam, ada)
+    headers = {"Authorization": f"Bearer {made['agent_session_key']}"}
+    assert client.get(MCP, headers=headers).json()["kind"] == "agent-session"
+    assert asyncio.run(credentials.revoke_user_credentials(ada.id)) is True
+    assert client.get(MCP, headers=headers).json()["kind"] is None
+    token = {"Authorization": f"Bearer {made['agent_session_token']}"}
+    assert client.get(MCP, headers=token).json()["kind"] is None
 
 
 # -- API keys -------------------------------------------------------------------------------------

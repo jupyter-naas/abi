@@ -7,6 +7,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from naas_abi.apps.nexus.apps.api.app.services.auth import credentials
 from naas_abi.apps.nexus.apps.api.app.services.auth.credentials import (
+    AGENT_SESSION,
     API_KEY,
     CODING,
     SESSION,
@@ -92,6 +93,21 @@ def test_the_routes_take_the_kinds_they_were_made_for():
     assert accepted_kinds("/socket.io/") == {SESSION}
     assert accepted_kinds("/app-html/x") == {SESSION}
     assert accepted_kinds("/health") == {SESSION}
+    # An agent session's key reaches its MCP route, and that route takes no
+    # other kind: not a session, not an API key.
+    assert accepted_kinds("/api/agent-sessions/mcp") == {AGENT_SESSION}
+    assert accepted_kinds("/api/agent-sessions/mcp/") == {AGENT_SESSION}
+    for path in (
+        "/api/agent-sessions",
+        "/api/agent-sessions/s1",
+        "/api/agent-sessions/s1/prompt",
+        "/api/agent-sessions/mcpx",
+        "/api/agent-sessions/mcp/other",
+        "/api/v1/chat/completions",
+        "/api/auth/me",
+        "/socket.io/",
+    ):
+        assert AGENT_SESSION not in accepted_kinds(path), path
 
 
 # -- Nexus signs nothing ------------------------------------------------------------------------

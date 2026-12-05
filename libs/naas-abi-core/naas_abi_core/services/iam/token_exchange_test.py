@@ -12,6 +12,7 @@ from naas_abi_core.engine import nats_auth
 from naas_abi_core.engine.call_context import as_service_account
 from naas_abi_core.engine.nats_auth import (
     AGENT_AUDIENCE,
+    AGENT_SESSION_AUDIENCE,
     API_KEY_AUDIENCE,
     APP_AUDIENCE,
     CODING_AUDIENCE,
@@ -582,6 +583,92 @@ def test_a_coding_key_is_bound_to_its_environment_and_reaches_coding_only(h, iam
         _by_key(iam, created.value, API_KEY_AUDIENCE)
 
 
+def _session_key(h, bob, resource="agent_session/s1/r1", **fields):
+    fields.setdefault("expires_at", datetime.now(UTC) + timedelta(hours=8))
+    return _key(h, bob, audience=AGENT_SESSION_AUDIENCE, resource=resource, **fields)
+
+
+def test_an_agent_session_key_is_bound_to_its_session_and_reaches_its_audience_only(
+    h, iam, bob
+):
+    created = _session_key(h, bob, scope=READ_ONE)
+    assert created.record.kind == "personal"
+    assert created.record.audience == AGENT_SESSION_AUDIENCE
+    # Its own audience, named or not.
+    for audience in (AGENT_SESSION_AUDIENCE, ""):
+        issued = _exchange(
+            iam,
+            subject_token=created.value,
+            subject_token_type=TOKEN_TYPE_API_KEY,
+            audience=audience,
+        )
+        claims = _verify(iam, issued.token, AGENT_SESSION_AUDIENCE)
+        assert claims.subject == bob.id and claims.resource == "agent_session/s1/r1"
+        assert claims.audience == AGENT_SESSION_AUDIENCE and claims.scope == READ_ONE
+    # Never another audience: not a session, not an API key, not a kernel token.
+    for audience in (API_KEY_AUDIENCE, SESSION_AUDIENCE, AGENT_AUDIENCE):
+        with pytest.raises((PermissionDeniedError, KeyRefusedError, ValueError)):
+            _by_key(iam, created.value, audience)
+    # Its token is not exchanged further, not even for itself.
+    issued = _by_key(iam, created.value, AGENT_SESSION_AUDIENCE)
+    for audience in (AGENT_SESSION_AUDIENCE, AGENT_AUDIENCE, API_KEY_AUDIENCE):
+        with pytest.raises((PermissionDeniedError, InvalidServiceTokenError)):
+            _exchange(
+                iam,
+                subject_token=issued.token,
+                subject_token_type=TOKEN_TYPE_JWT,
+                audience=audience,
+            )
+
+
+def test_only_its_key_buys_an_agent_session_token(h, iam, bob):
+    """Neither a user a first party vouches for nor a session token becomes an
+    agent session's token: a key that the runner minted is the only way."""
+    with pytest.raises(PermissionDeniedError):
+        _vouched(iam, bob.id, AGENT_SESSION_AUDIENCE, resource="agent_session/s1/r1")
+    session = _vouched(iam, bob.id, SESSION_AUDIENCE)
+    with pytest.raises(PermissionDeniedError):
+        _exchange(
+            iam,
+            subject_token=session.token,
+            subject_token_type=TOKEN_TYPE_JWT,
+            audience=AGENT_SESSION_AUDIENCE,
+        )
+
+
+def test_an_agent_session_key_names_its_session_and_expires_within_a_day(h, iam, bob):
+    with pytest.raises(ValueError, match="resource"):
+        _key(
+            h,
+            bob,
+            audience=AGENT_SESSION_AUDIENCE,
+            expires_at=datetime.now(UTC) + timedelta(hours=1),
+        )
+    with pytest.raises(ValueError, match="expire"):
+        _key(h, bob, audience=AGENT_SESSION_AUDIENCE, resource="agent_session/s/r")
+    with pytest.raises(ValueError, match="one day"):
+        _session_key(h, bob, expires_at=datetime.now(UTC) + timedelta(days=2))
+
+
+def test_a_user_holds_at_most_fifty_agent_session_keys_apart_from_the_others(
+    h, iam, bob
+):
+    for index in range(50):
+        _session_key(h, bob, resource=f"agent_session/s{index}/r")
+    with pytest.raises(IAMConflictError):
+        _session_key(h, bob, resource="agent_session/s50/r")
+    # The other kinds keep their own count.
+    assert _key(h, bob).value
+    assert _key(h, bob, audience=CODING_AUDIENCE, resource="env-1").value
+    # A revoked one makes room.
+    first = next(
+        k for k in h.admin("list_keys", bob.id) if k.audience == AGENT_SESSION_AUDIENCE
+    )
+    with h.as_(actor="api", on_behalf_of=bob):
+        iam.revoke_key(bob.id, first.key_id)
+    assert _session_key(h, bob, resource="agent_session/s50/r").value
+
+
 def test_keys_for_other_purposes_are_not_the_personal_keys_of_a_user(h, iam, bob):
     _key(h, bob, audience=CODING_AUDIENCE, resource="env-1")
     plain = [
@@ -831,6 +918,8 @@ def test_revoked_tokens_do_not_renew(h, iam, bob, people):
 def test_revoking_tokens_also_ends_links_and_coding_keys_but_not_api_keys(h, iam, bob):
     api_key = _key(h, bob)
     coding = _key(h, bob, audience=CODING_AUDIENCE, resource="env-1")
+    session_key = _session_key(h, bob)
+    session_token = _by_key(iam, session_key.value, AGENT_SESSION_AUDIENCE).token
     grant = _key(
         h,
         bob,
@@ -841,9 +930,16 @@ def test_revoking_tokens_also_ends_links_and_coding_keys_but_not_api_keys(h, iam
     with h.as_(actor="api", on_behalf_of=bob):
         iam.revoke_tokens(bob.id)
     assert _by_key(iam, api_key.value).token
-    for gone, audience in ((coding, CODING_AUDIENCE), (grant, APP_AUDIENCE)):
+    for gone, audience in (
+        (coding, CODING_AUDIENCE),
+        (grant, APP_AUDIENCE),
+        (session_key, AGENT_SESSION_AUDIENCE),
+    ):
         with pytest.raises(KeyRefusedError):
             _by_key(iam, gone.value, audience)
+    # And a token the session key bought before is refused too.
+    with pytest.raises(InvalidServiceTokenError):
+        _verify(iam, session_token, AGENT_SESSION_AUDIENCE)
 
 
 def test_revoking_tokens_with_keys_ends_the_api_keys_too(h, iam, bob):

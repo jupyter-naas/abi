@@ -1,7 +1,8 @@
 """The audit events of ``agent_session`` (``EventService.emit``): start, prompt,
 answer, cancel and close of a session, a start directly as the user on an
 enrolled machine, the enrolment and removal of a machine, the create, update
-and delete of a workspace profile, and an offer refusal. The session's own
+and delete of a workspace profile, an offer refusal, and the mint and
+revocation of a session's MCP key (its id, never its value). The session's own
 events are in its store. No event holds a secret value."""
 
 from __future__ import annotations
@@ -42,6 +43,8 @@ def _uris(*names: str) -> dict[str, str]:
         "version": "version",
         "reason": "reason",
         "at": "refusedAt",
+        "key_id": "keyId",
+        "expires_at": "expiresAt",
     }
     base.update({name: f"{_NS}{camel[name]}" for name in names})
     return base
@@ -237,5 +240,45 @@ class AgentSessionOfferRefused(_AgentSessionEvent):
     ) = None
     at: (
         Annotated[str, Field(description="What was refused: start, prompt or resume.")]
+        | None
+    ) = None
+
+
+class AgentSessionMcpKeyMinted(_AgentSessionEvent):
+    """The runner minted a session key for an agent's ABI tools (MCP)."""
+
+    _class_uri: ClassVar[str] = f"{_NS}AgentSessionMcpKeyMinted"
+    _name: ClassVar[str] = "AgentSessionMcpKeyMinted"
+    _property_uris: ClassVar[dict] = _uris("key_id", "expires_at")
+    _object_properties: ClassVar[set[str]] = set()
+
+    key_id: (
+        Annotated[str, Field(description="The key's id (never its value).")] | None
+    ) = None
+    expires_at: (
+        Annotated[datetime.datetime, Field(description="When the key expires.")] | None
+    ) = None
+
+
+class AgentSessionMcpKeyRevoked(_AgentSessionEvent):
+    """The runner revoked a session key: its agent stopped, or it was renewed."""
+
+    _class_uri: ClassVar[str] = f"{_NS}AgentSessionMcpKeyRevoked"
+    _name: ClassVar[str] = "AgentSessionMcpKeyRevoked"
+    _property_uris: ClassVar[dict] = _uris("key_id", "reason")
+    _object_properties: ClassVar[set[str]] = set()
+
+    key_id: (
+        Annotated[str, Field(description="The key's id (never its value).")] | None
+    ) = None
+    reason: (
+        Annotated[
+            str,
+            Field(
+                description=(
+                    "agent stopped, renewed, rotation failed or engine restart."
+                )
+            ),
+        ]
         | None
     ) = None

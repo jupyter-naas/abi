@@ -576,6 +576,11 @@ class CredentialDelivery(ABC):
     No value goes to a log, an event or an error.
     """
 
+    # Whether ``rotate`` gives a live agent its new MCP key (a sandbox's
+    # provider does). False: the runner renews a key by a restart of the agent
+    # between turns (``session/load`` with the new key in its header).
+    rotates_live: bool = True
+
     @abstractmethod
     def launch(self, session: Session, profile: Profile) -> dict[str, str]: ...
 
