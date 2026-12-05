@@ -1,6 +1,8 @@
 """The work service's operations on the document adapters (SQLite and PostgreSQL), without IAM: projects, the board,
 runs and workflows, as the NATS adapter and the routes call them. The IAM checks are in `WorkService_iam_test.py`."""
 
+import asyncio
+import threading
 import time
 from collections.abc import Iterator
 
@@ -8,6 +10,9 @@ import pytest
 
 from naas_abi_core.engine.call_context import as_service_account
 from naas_abi_core.services.document.DocumentPort import IDocumentOutbox
+from naas_abi_core.services.work.board.adapters.secondary.document_task_repository import (
+    DocumentTaskRepository,
+)
 from naas_abi_core.services.work.host.history import InMemoryHistory
 from naas_abi_core.services.work.host.host import WorkHost
 from naas_abi_core.services.work.runs.adapters.secondary.refusing_runs import (
@@ -93,6 +98,35 @@ def test_a_project_with_tasks_is_not_deleted(work, project):
         work.create_task(project.id, NewTask("Fix the login"))
         with pytest.raises(WorkInvalid, match="has tasks"):
             work.delete_project(project.id)
+
+
+def test_no_task_is_added_to_a_project_between_its_check_and_its_delete(
+    work, host, project, monkeypatch
+):
+    checked = threading.Event()
+    of_project = DocumentTaskRepository.of_project
+
+    async def slowly(self, project_id):  # the delete finds no task, then waits
+        found = await of_project(self, project_id)
+        checked.set()
+        await asyncio.sleep(0.5)
+        return found
+
+    monkeypatch.setattr(DocumentTaskRepository, "of_project", slowly)
+
+    def delete() -> None:
+        with as_service_account("engine"):
+            work.delete_project(project.id)
+
+    deleting = threading.Thread(target=delete)
+    deleting.start()
+    assert checked.wait(10)
+    with as_service_account("engine"), pytest.raises(WorkNotFound):
+        work.create_task(project.id, NewTask("Late"))
+    deleting.join(10)
+
+    with as_service_account("engine"), pytest.raises(WorkNotFound):
+        work.get_project(project.id)
 
 
 def test_the_board_of_a_task_s_life(work, project):

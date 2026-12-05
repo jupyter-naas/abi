@@ -90,19 +90,39 @@ any start or resume.
 **What runs where.** `services.work` (`EngineConfiguration_WorkService.py`) builds the service in every engine that
 loads its services; it serves only once started. In NATS mode the serving engine starts it (and a standby once it
 takes over); without NATS, the API process does (`Engine.serve_work`, as `serve_agent_sessions`). A client engine has
-no work service yet. The engine stops it before its own lease goes, which releases the work lease.
+no work service yet. The engine stops it before its own lease goes, which releases the work lease. A fenced engine
+(NATS out of reach) stops it too, as the work lease is in the document store that it may still reach: the engine
+that serves now serves the work service too. A restored engine starts it again, and a lost one stops it before the
+process ends.
 
 **The work lease** (`host/lease.py`): a CAS document `work_lease/work` in the work namespace, platform partition,
-with its holder and its expiry, as the document outbox relay holds its lease. Only the holder serves: in any other
-process each call raises `WorkUnavailable`. The holder takes the lease when it is free or expired, renews it once a
-third of it is gone, and counts its time from before its write. Once it holds the lease, the host composes and adopts
-each workspace that has projects, then serves; a workspace it meets later is adopted at its first call. While it
-serves, it runs the sweep rules every `sweep_seconds`: `DocumentTaskRepository.sweep`, `DocumentTaskFileRepository
-.sweep` (with the uploads idle for `IDLE`) and `TaskBoard.sweep_history`, per project. A host that loses its lease
-stops serving and forgets its compositions. In a handover the new engine serves only after the old one released the
-lease, or after it expired. So the in-process locks, `CatalogWorkflowSource`'s cache and `still()` stay correct: one
-process writes the boards. The domains run on the host's own event loop, in a thread of its own; each operation runs
-there with the caller's `CallContext` (`WorkHost.run`).
+with its holder, how long the lease lasts, and whether it was released. Only the holder serves: in any other process
+each call raises `WorkUnavailable`. The holder renews it once a third of it is gone (a new version each time), and
+counts its time from before its write. Another process takes it when it was released, or when its version did not
+move for the lease's time since it first read that version, on its own clock: the hosts' clocks are never compared.
+Each take starts a new term.
+
+**The host** (`host/host.py`). The domains run on the host's own event loop, in a thread of its own; each operation
+runs there with the caller's `CallContext` (`WorkHost.run`). One task renews the lease, and it never waits for the
+other work: the adoption and the sweeps run in a task of their own, and stop between two workspaces when the lease
+(of the term they began in) is gone. Once it holds the lease, the host composes and adopts each workspace that has
+projects, then serves; a workspace it meets later is adopted at its first call. While it serves, it runs the sweep
+rules every `sweep_seconds`: `DocumentTaskRepository.sweep`, `DocumentTaskFileRepository.sweep` (with the uploads
+idle for `IDLE`) and `TaskBoard.sweep_history`, per project.
+- **Fenced.** A host whose renewal is refused, or whose lease runs out before a renewal (a timer, so a hung renewal
+  does not hold it back), stops serving at once: it cancels every task on its loop (the calls in flight, the
+  adoption or the sweep, the domains' background work such as `RunService`'s polls) and forgets its compositions. A
+  call that is cancelled raises `WorkUnavailable`; it may have written part of its work, so a repeat uses an
+  idempotency key. The host adopts again when it takes the lease back.
+- **Stopped.** `stop` refuses new calls, waits for the calls in flight, the adoption or the sweep, and the domains'
+  background work (at most `timeout` seconds) while it still renews the lease, then cancels what still runs, and
+  only then releases the lease. Work that does not end once cancelled keeps the lease to its expiry.
+- In a handover the new engine serves only after the old one released the lease, or after it expired. So the
+  in-process locks, `CatalogWorkflowSource`'s cache and `still()` stay correct: one process writes the boards.
+- **Projects.** A task's create and its project's delete hold the project's lock (`WorkspaceWork.project_lock`): no
+  task is added between the delete's check that the project has none and the delete. A project's IAM container is
+  deleted after its documents; when that fails, the container stays (logged). It gives access to nothing: project
+  ids come from the platform's counter and are never used again.
 
 **Change events** (`store/change_events.py`). Each write of a project's or a workspace's documents puts one `publish`
 event (`work.changed`) in the document outbox, in the batch of its writes: the workspace, the project (None for a
@@ -111,6 +131,11 @@ workspace's own documents) and each document written (collection, id, and the ve
 the batch's limits (100 entries, 2 MB). A write sent one document at a time puts the event of each partition with its
 last write there; a refused write puts none. Counters, organisations and the platform make none. The relay publishes
 it on `outbox_topic("naas_abi_core.services.work")` with the partition as the routing key.
+- **Limits of the one-at-a-time path.** When a write of a partition is refused before that partition's last write,
+  its earlier writes are committed without an event. When the last write of a partition is a delete of a document
+  that is gone already, the event has no write to go with (the port takes no batch without one): it is not sent,
+  and the earlier writes of that partition have no event either. A reader that must not miss a change also reads
+  the documents again from time to time.
 
 **The IAM catalog** (`iam_catalog.py`, service `work`, version 1, subjects `abi.svc.work.v1.<operation>`): `project`
 is a container in `nexus:workspace` that takes its workspace's roles (`parent_roles`): a Viewer of the workspace

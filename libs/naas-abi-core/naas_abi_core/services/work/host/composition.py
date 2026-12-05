@@ -16,8 +16,9 @@ The ports of later phases stay on in-memory or refusing adapters (the work servi
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
 from naas_abi_core.services.object_storage.ObjectStorageService import (
@@ -118,6 +119,12 @@ class WorkspaceWork:
     runs: RunService
     tasks: DocumentTaskRepository
     files: DocumentTaskFileRepository
+    _project_locks: dict[int, asyncio.Lock] = field(default_factory=dict)
+
+    def project_lock(self, project_id: int) -> asyncio.Lock:
+        """Held by a task's create and a project's delete: no task is added to a project between the check that it
+        has none and its delete."""
+        return self._project_locks.setdefault(project_id, asyncio.Lock())
 
     async def adopt(self) -> None:
         """Before the workspace serves: its Standard workflows are seeded once, then the stage engine adopts what a

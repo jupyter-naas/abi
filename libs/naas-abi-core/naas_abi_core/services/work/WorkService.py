@@ -25,6 +25,7 @@ activity log) after it is done.
 from __future__ import annotations
 
 import dataclasses
+import logging
 from collections.abc import Awaitable, Callable, Sequence
 from typing import TYPE_CHECKING, Any, TypeVar
 
@@ -90,6 +91,8 @@ from naas_abi_core.services.work.WorkPorts import (
 if TYPE_CHECKING:
     from naas_abi_core.engine.IEngine import IEngine
     from naas_abi_core.services.iam.IAMPorts import IIAMService
+
+log = logging.getLogger(__name__)
 
 T = TypeVar("T")
 
@@ -279,16 +282,23 @@ class WorkService(ServiceBase):
         )
 
         async def delete(work: WorkspaceWork) -> None:
-            if await work.tasks.of_project(project_id):
-                raise WorkInvalid(
-                    f"Project {project_id} has tasks: delete them first, archived ones included."
-                )
-            await work.projects.delete_project(project_id)
+            async with work.project_lock(project_id):
+                if await work.tasks.of_project(project_id):
+                    raise WorkInvalid(
+                        f"Project {project_id} has tasks: delete them first, archived ones included."
+                    )
+                await work.projects.delete_project(project_id)
 
         self._in(workspace, delete)
         iam = self._guard.iam
         if iam is not None:
-            iam.delete_container(SERVICE, PROJECT, str(project_id))
+            try:
+                iam.delete_container(SERVICE, PROJECT, str(project_id))
+            except Exception:
+                # The project is gone; its container gives access to nothing, as project ids are never used again.
+                log.exception(
+                    "work: the IAM container of deleted project %s stays", project_id
+                )
         self._record("delete_project", workspace, project=project_id)
 
     # Tasks
@@ -373,19 +383,22 @@ class WorkService(ServiceBase):
             if new.idempotency_key
             else None
         )
-        created = self._in(
-            workspace,
-            lambda work: work.board.create(
-                project_id,
-                new.title,
-                new.description,
-                new.links,
-                new.stage,
-                workflow_id=new.workflow_id,
-                owner_id=call_subject(),
-                idempotency_key=key,
-            ),
-        )
+        owner = call_subject()
+
+        async def create(work: WorkspaceWork) -> board_models.Task:
+            async with work.project_lock(project_id):
+                return await work.board.create(
+                    project_id,
+                    new.title,
+                    new.description,
+                    new.links,
+                    new.stage,
+                    workflow_id=new.workflow_id,
+                    owner_id=owner,
+                    idempotency_key=key,
+                )
+
+        created = self._in(workspace, create)
         if created.project_id != project_id:
             raise WorkConflict(
                 "The idempotency key names a task of another project: use another key."
