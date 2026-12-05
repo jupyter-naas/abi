@@ -161,11 +161,28 @@ local sandboxes. It needs Python 3.11 or later and Docker (Docker Desktop on
 macOS).
 
 ```bash
-uv tool install --python 3.12 'naas-abi-sdk[node]'
+pipx install --python python3.12 'naas-abi-sdk[node]'  # or: uv tool install --python 3.12 'naas-abi-sdk[node]'
 abi-node enrol https://<api host> --code XXXX-XXXX     # the code Nexus shows
 abi-node credential add ANTHROPIC_API_KEY              # paste the value: not shown
 abi-node up                                            # foreground; Ctrl-C stops it
 ```
+
+From a checkout of this repository (before a release of `naas-abi-sdk` has
+the `node` extra), build the two wheels and install the proto package of the
+same checkout first, so that a newer `naas-abi-proto` from PyPI does not take
+its place:
+
+```bash
+uv build --wheel --out-dir dist libs/naas-abi-proto
+uv build --wheel --out-dir dist libs/naas-abi-sdk
+pipx install --python python3.12 \
+  --preinstall "naas-abi-proto @ file://$PWD/$(ls dist/naas_abi_proto-*.whl)" \
+  "naas-abi-sdk[node] @ file://$PWD/$(ls dist/naas_abi_sdk-*.whl)"
+```
+
+A deployment whose certificate comes from a private CA (a test stack): put
+the CA in `SSL_CERT_FILE` for `enrol` and `up` (`export
+SSL_CERT_FILE=/path/to/ca.pem`).
 
 - `enrol <api url> --code XXXX-XXXX [--name NAME]` stores the machine's key
   in a file of mode 600 and never prints it. The API URL is `https://`
@@ -260,6 +277,41 @@ macOS notes:
   starts the node again when it stops with an error.
 - After a revocation (exit status 3) launchd starts the node again and it
   stops again at once: run `abi-node remove`, then enrol again.
+
+Check a Mac from end to end (Apple silicon or Intel, Docker Desktop):
+
+1. **Docker Desktop.** Version 4.34 or later. Settings > Resources >
+   Network: turn on "Enable host networking", then "Apply & restart".
+   `docker version` must answer.
+2. **Install.** `brew install pipx` (or use `uv tool install`), then
+   `pipx install --python python3.12 'naas-abi-sdk[node]'` (or from a
+   checkout, above). `abi-node --version` must answer.
+3. **A code.** In Nexus, Account > Machines > "Add a machine". The code is
+   good for 10 minutes, one time.
+4. **Enrol.** `abi-node enrol https://<api host> --code XXXX-XXXX --name
+   <a name>`. `abi-node status` shows the machine, its account and the
+   broker URL (`wss://<api host>/nats`).
+5. **A credential.** `abi-node credential add ANTHROPIC_API_KEY`, paste the
+   key, then Enter (nothing shows). `abi-node credential list` shows the
+   name only.
+6. **Up.** `abi-node up`. It starts the gateway container
+   (`abi-node-gateway`), connects, and says `Serving abi.node.<token>`. If
+   host networking is off, it stops and says how to turn it on. In Nexus the
+   machine shows online within 10 s.
+7. **A session.** Start an agent session on the machine (in Nexus, or
+   `POST /api/agent-sessions` with `machine_id`) with a profile that runs
+   Claude Code in ABI's agent image (`placement["image"]` = the index digest
+   that `.github/workflows/build_agent_sandbox_image.yml` prints, and
+   `placement["credentials"]` = `ANTHROPIC_API_KEY`). The first start pulls
+   the `linux/arm64` image of the index: it can take minutes. The session's
+   first status says that it runs jailed, in the machine's sandbox. Send a
+   prompt: the answer comes from the model with your key. `docker ps` shows
+   the sandbox and its supervisor.
+8. **Remove.** Remove the machine in Nexus: the node stops its processes and
+   exits with status 3 within seconds. Then `abi-node remove --yes`: it
+   deletes the sandboxes, the gateway, their volumes and images, and the
+   node's files. `docker ps -a` and `docker volume ls` show nothing of the
+   node.
 
 Exit statuses: 0 stopped, 1 refused or failed, 2 usage, 3 key revoked,
 4 connection lost, 5 Python too old. See `naas_abi_sdk/node/AGENTS.md`.
