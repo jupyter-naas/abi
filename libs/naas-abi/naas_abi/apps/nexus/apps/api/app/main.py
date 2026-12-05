@@ -655,19 +655,10 @@ def _start_work_changes() -> None:
         work__primary_adapter__changes as work_changes,
     )
 
-    log = logging.getLogger(__name__)
     try:
-        from naas_abi import ABIModule
-
-        services = ABIModule.get_instance().engine.services
-        if not services.work_available():
-            return
-        if not services.bus_available():
-            log.warning("No bus: the work board updates on reload only")
-            return
-        work_changes.HUB.start(services.bus)
+        work_changes.start_on_engine()
     except Exception:  # noqa: BLE001 - the rest of Nexus starts
-        log.exception("Unable to start the work board changes")
+        logging.getLogger(__name__).exception("Unable to start the work board changes")
 
 
 def _install_workspace_models() -> None:

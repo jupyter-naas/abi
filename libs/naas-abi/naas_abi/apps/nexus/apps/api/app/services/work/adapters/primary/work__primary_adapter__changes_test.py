@@ -530,3 +530,34 @@ def test_the_context_of_a_stream_is_its_callers(monkeypatch):
     rights = changes.StreamRights(caller, WS, _yes)
     asyncio.run(rights.visible(a_change(5)))
     assert seen == [caller]
+
+
+class ModuleServices:
+    """A module's engine services (``EngineProxy``): ``bus``, and no ``bus_available``."""
+
+    def __init__(self, bus: Bus | None) -> None:
+        self._bus = bus
+
+    def work_available(self) -> bool:
+        return True
+
+    @property
+    def bus(self) -> Bus:
+        assert self._bus is not None, "Bus service is not initialized"
+        return self._bus
+
+
+@pytest.mark.parametrize("has_bus", [True, False])
+def test_the_api_starts_its_hub_on_the_bus_of_its_module_engine(monkeypatch, has_bus):
+    from naas_abi import ABIModule
+
+    bus = Bus() if has_bus else None
+    engine = type("Engine", (), {"services": ModuleServices(bus)})()
+    module = type("Module", (), {"engine": engine})()
+    monkeypatch.setattr(ABIModule, "get_instance", classmethod(lambda cls: module))
+    hub = changes.ChangeHub()
+    monkeypatch.setattr(changes, "HUB", hub)
+    assert changes.start_on_engine() is has_bus
+    assert hub.live is has_bus
+    if bus is not None:
+        assert [(t, k) for t, k, _ in bus.subscribed] == [(changes.TOPIC, "#")]

@@ -380,6 +380,30 @@ class ChangeHub:
 HUB = ChangeHub()
 
 
+def start_on_engine() -> bool:
+    """Start ``HUB`` on the bus of this process's engine, when the engine has the work
+    service. False with no engine, no work service or no bus: the stream is then a 503."""
+    try:
+        from naas_abi import ABIModule  # noqa: PLC0415
+
+        services = ABIModule.get_instance().engine.services
+        if not services.work_available():
+            return False
+    except Exception:  # noqa: BLE001 - no engine (a test, standalone Nexus)
+        logger.debug("[work] no engine: no board changes", exc_info=True)
+        return False
+    # A module's engine (``EngineProxy``) has the bus, and no ``bus_available``.
+    available = getattr(services, "bus_available", None)
+    try:
+        bus = None if callable(available) and not available() else services.bus
+    except Exception:  # noqa: BLE001 - the engine has no bus
+        bus = None
+    if bus is None:
+        logger.warning("[work] no bus: the board updates on reload only")
+        return False
+    return HUB.start(bus)
+
+
 # -- what a stream may send --------------------------------------------------------
 
 
@@ -546,4 +570,5 @@ __all__ = [
     "read_change",
     "reset_message",
     "sse_message",
+    "start_on_engine",
 ]
