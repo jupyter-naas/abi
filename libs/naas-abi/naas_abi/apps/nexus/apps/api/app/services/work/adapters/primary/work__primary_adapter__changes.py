@@ -12,11 +12,14 @@ made through any API process reaches every API process.
 (``start``) and holds one bus subscription to that topic, every partition. It
 reads each envelope (``read_change``), keeps only the expected fields, and gives
 the change to the open streams of its workspace. It watches the thread of its
-subscription: when the thread ends, the hub is not live (the route answers 503),
-its open streams end, and it subscribes again, after 1 s, then up to 30 s between
-tries. ``stop`` ends every stream; the subscription ends at its next message. The
-API stops its hub when the server is told to exit (``stop_on_exit``), as uvicorn
-waits for the open responses before the shutdown of the app.
+subscription: when the thread ends (a lost bus), it logs one warning and subscribes
+again, after 1 s, then up to 30 s between tries; a try counts when its thread still
+runs ``CONFIRM_SECONDS`` later. The open streams stay open meanwhile, and get
+``reset`` when the hub subscribes again. A hub that has not started (no bus) or is
+stopped opens no stream (the route answers 503). ``stop`` ends every stream; the
+subscription ends at its next message. The API stops its hub when uvicorn is told
+to exit (``stop_on_exit``), as uvicorn waits for the open responses before the
+shutdown of the app.
 
 **A stream** (``ChangeStream``). Each SSE message is::
 
@@ -35,8 +38,9 @@ event again. There is no replay and no ``id:``: the outbox ``seq`` has gaps (the
 events of both deliveries share it), so a gap tells nothing. After each connect,
 the browser reads the board again. It opens the stream first, then reads, so
 that it hears every change after its read. ``event: reset`` says the same: this
-stream lost changes (its client was too slow, or IAM could not decide what it
-may hear), read the board again.
+stream lost changes (its client was too slow, the bus subscription was lost, or
+IAM could not decide what it may hear: once until a check succeeds again), read
+the board again.
 
 **Who hears what.** The stream opens only when the caller may use the feature
 ``work`` in a workspace IAM knows (404 otherwise, as the other routes). It sends
@@ -51,10 +55,15 @@ routes do:
   a workflow when the caller may list it (``work:ListWorkflows``), and the
   workspace's default workflow (``workspace_workflows``) when the caller may list
   its workflows. No route reads the other documents of the workspace partition
-  (settings, coordinators, Master sessions): they are not sent.
+  (settings, coordinators, Master sessions): they are not sent;
+* ``"all": true`` of a project when the caller may list the project
+  (``work:ListProjects`` on its container), whatever tasks it may list: ``all``
+  tells only that the project changed. Of the workspace, to each stream (the
+  routes check each read).
 
-One change makes one ``iam.filter`` for each action, as the caller, on a pool of
-``CHECK_THREADS`` threads that all streams share. Each decision is kept for
+One change makes one ``iam.filter`` for each action, as the caller (with the
+caller's context vars), on a pool of ``CHECK_THREADS`` threads that all streams
+share. Each decision is kept for
 ``CHECK_SECONDS`` per stream. Every ``CHECK_SECONDS`` the stream checks the
 feature again, and ends when it is refused.
 
@@ -68,6 +77,7 @@ shutdown, and when the client goes away.
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import functools
 import json
 import logging
@@ -119,6 +129,9 @@ CHECK_THREADS = 8
 WATCH_SECONDS = 1.0
 RESUBSCRIBE_SECONDS = 1.0
 MAX_RESUBSCRIBE_SECONDS = 30.0
+# A try to subscribe succeeds when its thread still runs after this many seconds (a
+# NATS adapter's thread connects after ``subscribe`` returns, and gives up in ~2 s).
+CONFIRM_SECONDS = 5.0
 
 RESET_EVENT = "reset"
 # Headers that stop proxy buffering and caching: the messages must arrive one by one.
@@ -324,7 +337,10 @@ class ChangeListener:
         if self.closed:
             return
         if item is CLOSED:
+            # The stream ends at once: what waits is not sent (nor checked).
             self.closed = True
+            while not self._queue.empty():
+                self._queue.get_nowait()
         elif self._queue.qsize() >= self._size:
             # Too slow: what waits is dropped, and the client reads the board again.
             while not self._queue.empty():
@@ -348,11 +364,14 @@ class ChangeHub:
 
     ``start`` subscribes and starts a watcher thread. Each start is a new
     generation: the callback of an older subscription ends it at its next message.
-    The watcher looks at the subscription's thread every ``watch_seconds``; when
-    the thread has ended, the open streams end and the hub subscribes again, after
-    ``resubscribe_seconds``, doubled after each failed try up to
-    ``max_resubscribe_seconds``. ``stop`` ends the streams and the watcher; a later
-    ``start`` starts the hub again."""
+    The watcher looks at the subscription's thread every ``watch_seconds``. When
+    the thread has ended (a lost bus), it logs one warning and subscribes again,
+    after ``resubscribe_seconds``, doubled after each failed try up to
+    ``max_resubscribe_seconds``. A try succeeds when its thread still runs
+    ``confirm_seconds`` later (a bus adapter's thread connects after ``subscribe``
+    returns, and ends when it cannot). The open streams stay open meanwhile; when a
+    try succeeds, each gets ``reset``: the changes in between are lost. ``stop``
+    ends the streams and the watcher; a later ``start`` starts the hub again."""
 
     def __init__(
         self,
@@ -366,6 +385,7 @@ class ChangeHub:
         watch_seconds: float = WATCH_SECONDS,
         resubscribe_seconds: float = RESUBSCRIBE_SECONDS,
         max_resubscribe_seconds: float = MAX_RESUBSCRIBE_SECONDS,
+        confirm_seconds: float = CONFIRM_SECONDS,
     ) -> None:
         self.max_streams = max_streams
         self.max_user_streams = max_user_streams
@@ -376,6 +396,7 @@ class ChangeHub:
         self.watch_seconds = watch_seconds
         self.resubscribe_seconds = resubscribe_seconds
         self.max_resubscribe_seconds = max_resubscribe_seconds
+        self.confirm_seconds = confirm_seconds
         self._lock = threading.Lock()
         self._listeners: dict[str, set[ChangeListener]] = {}
         self._users: dict[str, int] = {}
@@ -383,16 +404,24 @@ class ChangeHub:
         self._bus: Any = None
         self._generation = 0
         self._thread: Any = None
-        self._subscribed = False
         self._stopped = False
         self._wake = threading.Event()
 
     @property
     def live(self) -> bool:
-        """Subscribed to the bus, with a subscription whose thread runs, and not stopped."""
-        if not self._subscribed or self._stopped:
-            return False
+        """Started on a bus, and not stopped: streams open. While the subscription
+        is lost, they stay open, and get ``reset`` when the hub subscribes again."""
+        return self._bus is not None and not self._stopped
+
+    @property
+    def subscribed(self) -> bool:
+        """Live, with a subscription whose thread runs."""
+        return self.live and self._running()
+
+    def _running(self) -> bool:
         thread = self._thread
+        if thread is None:
+            return False
         return not isinstance(thread, threading.Thread) or thread.is_alive()
 
     @property
@@ -404,64 +433,88 @@ class ChangeHub:
         Once: a hub that runs keeps its subscription; a stopped hub starts again."""
         with self._lock:
             if self._bus is not None and not self._stopped:
-                return self.live
+                return self.subscribed
             if self._stopped:
                 logger.info("[work] board changes: the hub starts again after a stop")
             self._bus = bus
             self._stopped = False
-            self._subscribed = False
             self._thread = None
             self._generation += 1
             generation = self._generation
             self._wake = wake = threading.Event()
-        if self._subscribe(generation):
+        tried = self._subscribe(generation)
+        if tried:
             logger.info("[work] board changes: subscribed to the bus")
         threading.Thread(
             target=self._watch,
-            args=(generation, wake),
+            args=(generation, wake, tried),
             name="work-board-changes-watch",
             daemon=True,
         ).start()
-        return self.live
+        return self.subscribed
+
+    def _current(self, generation: int) -> bool:
+        """Under the lock: ``generation`` is the hub's, and it is not stopped."""
+        return generation == self._generation and not self._stopped
 
     def _subscribe(self, generation: int) -> bool:
+        """One try; False when the bus refused it or the generation is over."""
         try:
             thread = self._bus.subscribe(TOPIC, "#", functools.partial(self._heard, generation))
         except Exception:  # noqa: BLE001 - the watcher tries again
-            logger.warning("[work] board changes: the bus refused the subscription", exc_info=True)
+            logger.debug("[work] board changes: the bus refused the subscription", exc_info=True)
             return False
         with self._lock:
-            if generation != self._generation or self._stopped:
+            if not self._current(generation):
                 return False  # its callback ends it at its next message
-            self._thread, self._subscribed = thread, True
+            self._thread = thread
         return True
 
-    def _watch(self, generation: int, wake: threading.Event) -> None:
+    def _watch(self, generation: int, wake: threading.Event, tried: bool) -> None:
         """The watcher of one generation, until ``stop`` or the next ``start``."""
         delay = self.resubscribe_seconds
+        lost = False  # a loss was logged, and no try has succeeded since
+        tried_at: float | None = time.monotonic() if tried else None  # a try to confirm
         while not wake.wait(self.watch_seconds):
-            if generation != self._generation:
-                return
-            if self.live:
-                continue
             with self._lock:
-                was_subscribed, self._subscribed = self._subscribed, False
-                listeners = [listener for group in self._listeners.values() for listener in group]
-            if was_subscribed:
+                if not self._current(generation):
+                    return
+                running = self._running()
+            if running:
+                if tried_at is not None and time.monotonic() - tried_at >= self.confirm_seconds:
+                    tried_at, delay = None, self.resubscribe_seconds
+                    if lost:
+                        lost = False
+                        self._resubscribed(generation)
+                continue
+            if tried_at is not None:  # the try did not hold
+                tried_at = None
+                if lost:
+                    delay = min(delay * 2, self.max_resubscribe_seconds)
+            if not lost:
+                lost = True
                 logger.warning(
-                    "[work] board changes: the bus subscription ended; %d open streams end, "
-                    "and the hub subscribes again",
-                    len(listeners),
+                    "[work] board changes: the bus subscription ended; the hub subscribes "
+                    "again, and the open streams get a reset when it does"
                 )
-                for listener in listeners:
-                    listener.offer(CLOSED)
             if wake.wait(delay):
                 return
             if self._subscribe(generation):
-                logger.info("[work] board changes: subscribed to the bus again")
-                delay = self.resubscribe_seconds
+                tried_at = time.monotonic()
             else:
                 delay = min(delay * 2, self.max_resubscribe_seconds)
+
+    def _resubscribed(self, generation: int) -> None:
+        with self._lock:
+            if not self._current(generation):
+                return
+            listeners = [listener for group in self._listeners.values() for listener in group]
+        logger.info(
+            "[work] board changes: subscribed to the bus again; %d open streams get a reset",
+            len(listeners),
+        )
+        for listener in listeners:
+            listener.offer(RESET)
 
     def stop(self) -> None:
         """End every stream and the watcher. The subscription ends at its next message."""
@@ -554,9 +607,11 @@ def stop_on_exit(hub: ChangeHub | None = None) -> bool:
 
     uvicorn waits for the open responses to end before it runs the shutdown of the
     app, and a stream does not end by itself: so the streams must end at the signal.
-    Call it in the app's startup, in the main thread: uvicorn binds its own handler
-    before, and this one calls it after it has stopped the hub (on the event loop).
-    False when there is no handler to wrap (not the main thread, or not a server)."""
+    Call it in the app's startup, in the main thread: uvicorn binds its handler
+    (``Server.handle_exit``) before, and this one calls it after it has stopped the
+    hub (on the event loop). Only uvicorn's handler is wrapped. False when there is
+    none to wrap: not the main thread, or not served by uvicorn (another server's
+    exit then waits for the streams, at most ``MAX_STREAM_SECONDS``)."""
     hub = hub or HUB
     if threading.current_thread() is not threading.main_thread():
         return False
@@ -567,7 +622,7 @@ def stop_on_exit(hub: ChangeHub | None = None) -> bool:
     wrapped = False
     for number in (signal.SIGINT, signal.SIGTERM):
         previous = signal.getsignal(number)
-        if not callable(previous) or getattr(previous, "stops_hub", None) is hub:
+        if not _uvicorn_exit(previous):
             continue
 
         def handler(signum: int, frame: Any, previous: Callable[..., Any] = previous) -> None:
@@ -578,6 +633,17 @@ def stop_on_exit(hub: ChangeHub | None = None) -> bool:
         signal.signal(number, handler)
         wrapped = True
     return wrapped
+
+
+def _uvicorn_exit(handler: Any) -> bool:
+    """``handler`` is a uvicorn server's ``handle_exit``."""
+    try:
+        from uvicorn.server import Server  # noqa: PLC0415
+    except ImportError:  # pragma: no cover - Nexus is served by uvicorn
+        return False
+    return isinstance(getattr(handler, "__self__", None), Server) and (
+        getattr(handler, "__name__", None) == "handle_exit"
+    )
 
 
 def _stop_soon(hub: ChangeHub, loop: asyncio.AbstractEventLoop | None) -> None:
@@ -606,14 +672,22 @@ _CHECKS = ThreadPoolExecutor(max_workers=CHECK_THREADS, thread_name_prefix="work
 
 
 class CheckFailed(Exception):
-    """IAM could not decide what a stream may hear: the stream sends ``reset``."""
+    """IAM could not decide what a stream may hear. ``first``: the first failure
+    since a check succeeded; the stream sends ``reset`` then, and not again until a
+    check succeeds (each ``reset`` makes the browser read the whole board)."""
+
+    def __init__(self, message: str, *, first: bool = True) -> None:
+        super().__init__(message)
+        self.first = first
 
 
 @dataclass(frozen=True)
 class Check:
-    """One decision of IAM: ``action`` on a project's task (``task``), on any task of
-    a project (``task`` None), on a project, on a workflow (``workflow``) or on any
-    workflow of the workspace."""
+    """One decision of IAM, on one name: ``ListTasks`` on a task's own name
+    (``<project>/work:task/<task>``), ``ListProjects`` on a project's container,
+    ``ListWorkflows`` on a workflow's name (``<workspace>/work:workflow/<workflow>``),
+    or with no ``workflow`` on ``<workspace>/work:workflow/-``: may the caller list
+    some workflow of the workspace."""
 
     action: str
     project: int | None = None
@@ -662,6 +736,8 @@ class StreamRights:
         self._check_seconds = check_seconds
         self._clock = clock
         self._kept: dict[Check, tuple[bool, float]] = {}
+        # The last check failed, and none has succeeded since.
+        self.failing = False
 
     async def still_open(self) -> bool:
         try:
@@ -721,13 +797,20 @@ class StreamRights:
             else:
                 missing.append(check)
         if missing:
+            # The caller's context vars (its trace) go with the check to the pool.
+            context = contextvars.copy_context()
             try:
                 decided = await asyncio.get_running_loop().run_in_executor(
-                    _CHECKS, self._decide, missing
+                    _CHECKS, context.run, self._decide, missing
                 )
             except Exception as error:
-                logger.warning("[work] a board stream could not check its caller", exc_info=True)
-                raise CheckFailed(str(error)) from error
+                first, self.failing = not self.failing, True
+                if first:
+                    logger.warning(
+                        "[work] a board stream could not check its caller", exc_info=True
+                    )
+                raise CheckFailed(str(error), first=first) from error
+            self.failing = False
             if len(self._kept) > 4 * MAX_DOCUMENTS:
                 self._kept.clear()
             for check, allowed in decided.items():
@@ -741,7 +824,10 @@ class StreamRights:
         needs none."""
         if change.project is not None:
             if change.all:
-                return [(None, Check("ListTasks", change.project))]
+                # Every document of the project may have changed: it tells only that
+                # the project changed, so it goes to whoever may list the project,
+                # whatever tasks they may list.
+                return [(None, Check("ListProjects", change.project))]
             return [
                 (document, Check("ListTasks", change.project, task=task))
                 for document in change.documents
@@ -833,9 +919,10 @@ class ChangeStream:
                 elif isinstance(item, BoardChange):
                     try:
                         visible = await rights.visible(item)
-                    except CheckFailed:
-                        # Not known whether the caller may hear it: the client reads again.
-                        message = reset_message(listener.workspace)
+                    except CheckFailed as failed:
+                        # Not known whether the caller may hear it: the client reads
+                        # again, once while IAM fails.
+                        message = reset_message(listener.workspace) if failed.first else None
                     else:
                         message = sse_message(visible) if visible is not None else None
                 elif time.monotonic() - quiet_since >= hub.keep_alive_seconds:

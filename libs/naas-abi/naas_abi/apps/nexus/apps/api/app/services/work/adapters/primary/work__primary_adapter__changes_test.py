@@ -9,6 +9,7 @@ The people and workspaces are those of ``services/work/testing.py``.
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import signal
 import subprocess
 import sys
@@ -580,10 +581,25 @@ def test_each_task_of_a_change_is_checked_with_its_own_name_in_one_call(monkeypa
     # Only denied tasks, or nothing the board reads: nothing is sent.
     assert asyncio.run(rights.visible(a_change(5, doc("task_cards", "8")))) is None
     assert asyncio.run(rights.visible(a_change(5, doc("task_files", "12")))) is None
-    # "all" of a project: when the caller may list some task of it.
+
+
+def test_all_of_a_project_goes_to_who_may_list_the_project_whatever_tasks_they_may_list(
+    monkeypatch,
+):
+    # A grant on task 7 only: "-" (some task) is not allowed, the project is.
+    project = f"{WS}/work:project/5"
+    iam = CountingIam(denied={f"{project}/work:task/-", f"{project}/work:task/8"})
+    monkeypatch.setattr(changes, "_iam", lambda: iam)
+    rights = changes.StreamRights(ANONYMOUS, WS, _yes)
     every = changes.BoardChange("ws-1", 5, (), True)
     assert asyncio.run(rights.visible(every)) == every
-    assert ("work:ListTasks", f"{WS}/work:project/5/work:task/-") in iam.asked
+    assert iam.asked == [("work:ListProjects", project)]
+    found = asyncio.run(rights.visible(a_change(5, doc("task_cards", "7"), doc("task_cards", "8"))))
+    assert found is not None and [d.id for d in found.documents] == ["7"]
+    # Who may not list the project does not get it.
+    iam.denied.add(project)
+    hidden = changes.StreamRights(ANONYMOUS, WS, _yes)
+    assert asyncio.run(hidden.visible(every)) is None
 
 
 def test_a_project_registered_outside_the_workspace_gives_nothing(monkeypatch):
@@ -652,11 +668,13 @@ def test_a_failed_check_raises_and_keeps_nothing(monkeypatch):
     assert calls[0] == 2
 
 
-def test_a_stream_sends_a_reset_when_a_check_fails(monkeypatch):
+def test_a_stream_sends_one_reset_while_its_checks_fail(monkeypatch):
     working = [False]
+    asked = [0]
     iam = CountingIam()
 
     def maybe() -> Any:
+        asked[0] += 1
         if not working[0]:
             raise RuntimeError("IAM is not reachable")
         return iam
@@ -669,22 +687,35 @@ def test_a_stream_sends_a_reset_when_a_check_fails(monkeypatch):
         listener = hub.open("ws-1")
         assert listener is not None
         body = changes.ChangeStream(hub, listener, changes.StreamRights(ANONYMOUS, WS, _yes))
-        events = body.events()
-        sent = [await anext(events)]
-        hub.deliver(a_change(5))
-        sent.append(await anext(events))
-        # IAM answers again: the next change is checked, nothing was kept.
+        sent: list[str] = []
+
+        async def read() -> None:
+            async for message in body.events():
+                sent.append(message)
+
+        reading = asyncio.create_task(read())
+        # Three changes while IAM fails: one reset.
+        for project in (5, 6, 7):
+            hub.deliver(a_change(project))
+        await until(lambda: asked[0] == 3)
+        # IAM answers again: the next change is checked (nothing was kept).
         working[0] = True
         hub.deliver(a_change(5))
-        sent.append(await anext(events))
+        await until(lambda: len(sent) == 3)
+        # It fails again: one reset again.
+        working[0] = False
+        for project in (8, 9):
+            hub.deliver(a_change(project))
+        await until(lambda: asked[0] == 6)
         hub.stop()
-        sent += [message async for message in events]
+        await reading
         return sent
 
     sent = asyncio.run(run())
-    assert sent[1] == changes.reset_message("ws-1")
-    assert sent[2].startswith("event: work.changed\n")
-    assert len(sent) == 3
+    reset = changes.reset_message("ws-1")
+    assert sent[1] == reset
+    assert sent[2].startswith("event: work.changed\n") and '"project":5' in sent[2]
+    assert sent[3:] == [reset]
     assert iam.calls == 1
 
 
@@ -717,8 +748,10 @@ def test_the_context_of_a_stream_is_its_callers(monkeypatch):
 
     seen: list[Any] = []
     iam = CountingIam()
+    trace: contextvars.ContextVar[str] = contextvars.ContextVar("trace", default="")
 
     def filter_(action: str, resources: Any) -> Any:
+        assert trace.get() == "the request's trace"
         seen.append((current_call_context(), threading.current_thread().name))
         return type("Filtered", (), {"allowed": list(resources)})()
 
@@ -726,7 +759,12 @@ def test_the_context_of_a_stream_is_its_callers(monkeypatch):
     monkeypatch.setattr(changes, "_iam", lambda: iam)
     caller = replace(ANONYMOUS, container=WS)
     rights = changes.StreamRights(caller, WS, _yes)
-    asyncio.run(rights.visible(a_change(5)))
+
+    async def run() -> None:
+        trace.set("the request's trace")
+        await rights.visible(a_change(5))
+
+    asyncio.run(run())
     assert [context for context, _ in seen] == [caller]
     assert seen[0][1].startswith("work-board-check")
 
@@ -736,56 +774,174 @@ def test_the_context_of_a_stream_is_its_callers(monkeypatch):
 
 def quick_hub(**limits: Any) -> changes.ChangeHub:
     return changes.ChangeHub(
-        watch_seconds=0.05, resubscribe_seconds=0.1, max_resubscribe_seconds=0.4, **limits
+        watch_seconds=0.02,
+        resubscribe_seconds=0.05,
+        max_resubscribe_seconds=0.4,
+        confirm_seconds=0.15,
+        **limits,
     )
 
 
-def test_a_hub_whose_subscription_ended_is_not_live_and_subscribes_again(caplog):
+async def until(check: Callable[[], bool], timeout: float = 5.0) -> None:
+    deadline = time.monotonic() + timeout
+    while not check():
+        assert time.monotonic() < deadline, "not in time"
+        await asyncio.sleep(0.02)
+
+
+def test_a_lost_subscription_keeps_the_streams_and_resets_them_when_it_is_back(caplog):
     bus = Bus()
     hub = quick_hub()
 
     async def run() -> None:
-        assert hub.start(bus) and hub.live
+        assert hub.start(bus)
         listener = hub.open("ws-1")
         assert listener is not None
+        await until(lambda: hub.subscribed)
         bus.refuse = True
         bus.fail()  # the connection is lost, and the bus refuses for a while
-        assert await listener.next(2) is changes.CLOSED  # the open streams end
-        assert not hub.live and hub.open("ws-1") is None
-        listener.close()
-        await asyncio.sleep(0.5)
-        assert not hub.live
+        await until(lambda: not hub.subscribed)
+        await asyncio.sleep(0.3)
+        # The hub is live: its streams stay open, and a new one opens.
+        assert hub.live and await listener.next(0) is None
+        other = hub.open("ws-1")
+        assert other is not None
         bus.refuse = False
-        for _ in range(100):
-            if hub.live:
-                break
-            await asyncio.sleep(0.05)
-        assert hub.live and len(bus.subscribed) == 1
-        again = hub.open("ws-1")
-        assert again is not None
+        # Back: each stream gets a reset (the changes in between are lost).
+        assert await listener.next(5) is changes.RESET
+        assert await other.next(5) is changes.RESET
+        assert hub.subscribed and len(bus.subscribed) == 1
         bus.publish(changes.TOPIC, "project:1", envelope("project:1", GOOD_1))
-        assert isinstance(await again.next(2), changes.BoardChange)
-        again.close()
+        assert isinstance(await listener.next(2), changes.BoardChange)
+        listener.close()
+        other.close()
 
-    with caplog.at_level("WARNING", logger=changes.__name__):
+    with caplog.at_level("INFO", logger=changes.__name__):
         try:
             asyncio.run(run())
         finally:
             hub.stop()
-    assert any("subscription ended" in r.getMessage() for r in caplog.records)
-    assert any("refused the subscription" in r.getMessage() for r in caplog.records)
+    warnings = [r for r in caplog.records if r.levelname == "WARNING"]
+    assert len(warnings) == 1 and "subscription ended" in warnings[0].getMessage()
+    assert any("subscribed to the bus again" in r.getMessage() for r in caplog.records)
 
 
-def test_a_route_of_a_hub_whose_subscription_ended_answers_503(live):
-    live.hub.watch_seconds = 0.05
-    live.hub.resubscribe_seconds = 60.0
+class ShortBus(Bus):
+    """A bus whose subscription threads end soon after they start, as the NATS
+    adapter's does when it cannot connect, until ``healthy``."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.healthy = False
+        self.tries: list[float] = []
+
+    def subscribe(self, topic: str, routing_key: str, callback: Callable[[bytes], None]) -> Any:
+        self.tries.append(time.monotonic())
+        if self.healthy:
+            return super().subscribe(topic, routing_key, callback)
+        thread = threading.Thread(target=time.sleep, args=(0.05,), daemon=True)
+        thread.start()
+        return thread
+
+
+def test_a_try_that_does_not_hold_doubles_the_wait_and_logs_no_more_warnings(caplog):
+    bus = ShortBus()
+    hub = quick_hub()
+
+    async def run() -> None:
+        hub.start(bus)
+        listener = hub.open("ws-1")
+        assert listener is not None
+        await until(lambda: len(bus.tries) >= 5, timeout=10)
+        bus.healthy = True
+        assert await listener.next(10) is changes.RESET
+        listener.close()
+
+    with caplog.at_level("INFO", logger=changes.__name__):
+        try:
+            asyncio.run(run())
+        finally:
+            hub.stop()
+    waits = [b - a for a, b in zip(bus.tries, bus.tries[1:5], strict=False)]
+    # 0.05, 0.1, 0.2, 0.4 s (and the life of each try): growing, up to the longest.
+    assert all(later > earlier for earlier, later in zip(waits, waits[1:], strict=False)), waits
+    assert waits[-1] >= 0.4, waits
+    warnings = [r for r in caplog.records if r.levelname == "WARNING"]
+    assert len(warnings) == 1, [r.getMessage() for r in warnings]
+    again = [r for r in caplog.records if "subscribed to the bus again" in r.getMessage()]
+    assert len(again) == 1
+
+
+def test_an_old_watcher_does_not_touch_the_hub_of_a_new_start():
+    bus = Bus()
+    hub = quick_hub()
+
+    async def run() -> None:
+        hub.start(bus)
+        hub.stop()
+        hub.start(bus)
+        listener = hub.open("ws-1")
+        assert listener is not None
+        # The first subscription ends at its next message; the second one stays.
+        bus.publish(changes.TOPIC, "project:1", envelope("project:1", GOOD_1))
+        assert isinstance(await listener.next(2), changes.BoardChange)
+        await asyncio.sleep(0.5)  # several watch ticks of both watchers
+        assert len(bus.subscribed) == 1
+        assert await listener.next(0) is None  # no reset, no close
+        bus.publish(changes.TOPIC, "project:1", envelope("project:1", GOOD_1))
+        assert isinstance(await listener.next(2), changes.BoardChange)
+        assert await listener.next(0.1) is None  # delivered once
+        listener.close()
+
+    try:
+        asyncio.run(run())
+    finally:
+        hub.stop()
+
+
+def test_a_route_of_a_hub_that_is_not_started_or_stopped_answers_503(live):
     reader = live.reader("max")
     assert reader.status == 200
-    live.bus.fail()
+    live.bus.fail()  # lost: the hub still opens streams (a reset comes when it is back)
+    assert live.reader("ada").status == 200
+    live.hub.stop()
     wait_for(lambda: reader.ended, timeout=5, what="the end of the stream")
     answer = live.client("max").get(CHANGES)
     assert answer.status_code == 503
     assert answer.json()["detail"]["code"] == "UNAVAILABLE"
+
+
+def test_the_stream_of_a_lost_subscription_gets_a_reset_when_it_is_back(tmp_path):
+    hub = quick_hub()
+    with live_world(tmp_path, hub) as world:
+        reader = world.reader("max")
+        wait_for(lambda: reader.comments, what="the first byte")
+        world.bus.fail()
+        heard = reader.wait(lambda h: h.event == "reset", what="the reset", timeout=10)
+        assert heard.data == {"workspace": "ws-1"} and not reader.ended
+        # Changes reach it again.
+        pid = created(world.client("ada"), "/workspaces/ws-1/projects", {"name": "web"})["id"]
+        reader.wait(
+            lambda h: h.event == "work.changed" and str(pid) in names(h.data, "projects"),
+            what="the next change",
+        )
+
+
+def test_closed_goes_before_the_changes_that_wait():
+    async def run() -> list[Any]:
+        hub = changes.ChangeHub()
+        hub.start(Bus())
+        listener = hub.open("ws-1")
+        assert listener is not None
+        for _ in range(5):
+            hub.deliver(a_change())
+        hub.stop()
+        await asyncio.sleep(0)
+        found = [await listener.next(0.05) for _ in range(2)]
+        listener.close()
+        return found
+
+    assert asyncio.run(run()) == [changes.CLOSED, None]
 
 
 def test_a_stopped_hub_starts_again_with_one_subscription():
@@ -905,21 +1061,28 @@ def _answers(url: str) -> bool:
         return False
 
 
-def test_the_exit_hook_stops_the_hub_then_calls_the_handler_it_wraps(monkeypatch):
-    called: list[int] = []
+def test_the_exit_hook_wraps_only_uvicorns_handler_and_stops_the_hub_first(monkeypatch):
+    import uvicorn
+
     handlers: dict[int, Any] = {}
     monkeypatch.setattr(signal, "getsignal", lambda number: handlers.get(number))
     monkeypatch.setattr(signal, "signal", lambda number, h: handlers.__setitem__(number, h))
-    handlers[signal.SIGTERM] = lambda number, frame: called.append(number)
-    handlers[signal.SIGINT] = signal.SIG_DFL  # no server's: left as it is
+    server = uvicorn.Server(uvicorn.Config("nowhere:app"))
+    handlers[signal.SIGTERM] = server.handle_exit
+    handlers[signal.SIGINT] = signal.default_int_handler  # not uvicorn's: left as it is
     hub = quick_hub()
     hub.start(Bus())
     assert changes.stop_on_exit(hub)
-    assert handlers[signal.SIGINT] is signal.SIG_DFL
+    assert handlers[signal.SIGINT] is signal.default_int_handler
     assert not changes.stop_on_exit(hub)  # once
     handlers[signal.SIGTERM](signal.SIGTERM, None)
-    assert called == [signal.SIGTERM]
+    assert server.should_exit
     wait_for(lambda: not hub.live, timeout=5, what="the hub stopped")
+    # Outside uvicorn (no server's handler), nothing is wrapped.
+    handlers.clear()
+    handlers[signal.SIGTERM] = lambda number, frame: None
+    handlers[signal.SIGINT] = signal.default_int_handler
+    assert not changes.stop_on_exit(quick_hub())
 
 
 class ModuleServices:

@@ -149,7 +149,8 @@ it on `outbox_topic("naas_abi_core.services.work")` with the partition as the ro
   `ListWorkflows`. Other collections (coordinators, Master sessions, settings, ...) are never sent: a new collection
   that a board must hear is added to that list, with its check. So a board in a browser changes when a write is made
   through any process. Delivery is best effort (at most once to a stream; the relay may publish an event again) and
-  has no replay: a browser reads the board again after each connect, and on `event: reset`. Never use a gap in the outbox `seq` to find a lost event: the `publish` and `enqueue` events
+  has no replay: a browser reads the board again after each connect, and on `event: reset` (a slow client, a bus
+  subscription lost and back, a failed IAM check). Never use a gap in the outbox `seq` to find a lost event: the `publish` and `enqueue` events
   of a partition share it. The Nexus `AGENTS.md` ("Work") describes the stream.
 - **Limits of the one-at-a-time path.** When a write of a partition is refused before that partition's last write,
   its earlier writes are committed without an event. When the last write of a partition is a delete of a document
