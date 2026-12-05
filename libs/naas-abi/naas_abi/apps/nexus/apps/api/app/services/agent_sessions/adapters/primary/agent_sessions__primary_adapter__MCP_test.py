@@ -82,7 +82,6 @@ from naas_abi_core.services.agent_session.adapters.secondary.StaticAdapters impo
 from naas_abi_core.services.agent_session.AgentSessionPorts import (
     Answer,
     EventKind,
-    SessionState,
 )
 from naas_abi_core.services.agent_session.AgentSessionRunner import RunnerSettings
 from naas_abi_core.services.agent_session.McpKeyPorts import ASK, LIST_AGENTS
@@ -543,7 +542,7 @@ def test_a_cancel_of_the_turn_ends_the_ask_call(world: World):
     closed = world.events(session.id, EventKind.QUESTION_ANSWER)[-1]
     assert closed.data["request_id"] == question.data["request_id"]
     assert closed.data["action"] == "cancel"
-    assert world.service.store.get_session(session.id).state == SessionState.IDLE
+    world.wait_state(session.id, "idle")  # stored just after the turn's end
 
 
 def test_ask_with_no_turn_is_a_tool_error(world: World):
