@@ -18,6 +18,9 @@ from naas_abi.apps.nexus.apps.api.app.services.iam.testing import NexusIam
 from naas_abi.apps.nexus.apps.api.app.services.work.adapters.primary import (
     work__primary_adapter__FastAPI as routes,
 )
+from naas_abi.apps.nexus.apps.api.app.services.work.adapters.primary.work__primary_adapter__models import (  # noqa: E501
+    ErrorResponse,
+)
 from naas_abi.apps.nexus.apps.api.app.services.work.testing import (
     WITHOUT_FEATURE,
     Clients,
@@ -491,6 +494,8 @@ def test_a_body_names_no_workspace_project_or_owner(world):
     for path, who, body in forged:
         answer = who.post(path, json=body)
         assert answer.status_code == 422, (path, body, answer.text)
+        # The model OpenAPI gives for a 422 reads FastAPI's own list of faults.
+        assert isinstance(ErrorResponse.model_validate(answer.json()).detail, list)
     patched = max_.patch(f"/tasks/{seeded.task}", json={"project_id": seeded.project})
     assert patched.status_code == 422
     # The owner of a task is the caller.
@@ -552,6 +557,32 @@ def test_an_unavailable_service_is_a_503_to_retry_and_an_unknown_result_a_504(wo
     finally:
         unavailable.close()
         unknown.close()
+
+
+def test_a_caller_who_may_not_add_a_file_is_refused_before_the_upload_is_read(world):
+    seeded = seed(world.as_)
+    vera = world.as_("vera")  # a Viewer: GetTask, no AddFile
+    assert vera.get(f"/tasks/{seeded.task}").status_code == 200
+    answer = vera.post(
+        f"/tasks/{seeded.task}/files",
+        params={"name": "big.bin"},
+        content=b"x" * (MAX_FILE_SIZE + 1),
+    )
+    assert answer.status_code == 403, answer.text
+
+
+def test_a_repeated_keyed_create_records_one_change(world):
+    seeded = seed(world.as_)
+    max_ = world.as_("max")
+    keyed = {"title": "Nightly", "idempotency_key": "k1"}
+    first = max_.post(f"/projects/{seeded.project}/tasks", json=keyed).json()
+    again = max_.post(f"/projects/{seeded.project}/tasks", json=keyed).json()
+    assert again["id"] == first["id"]
+    resource = f"{seeded.project}/{first['id']}"
+    page = asyncio.run(
+        world.changes.page("max", "ws-1", resource_type=WORK_TASK, resource_id=resource)
+    )
+    assert [e.action for e in page.entries] == ["created"]
 
 
 def test_a_file_over_25_mb_is_refused_before_it_is_stored(world):
@@ -729,6 +760,12 @@ def test_the_routes_have_typed_request_and_response_models(world):
     workflow = paths[f"{work}/workspaces/{{workspace_id}}/workflows/{{workflow_id}}"]
     assert ref(workflow["put"]["requestBody"]) == "WorkflowChangesRequest"
     assert ref(workflow["put"]["responses"]["409"]) == "ErrorResponse"
+    # A 422 is the work service's (an object) or FastAPI's own (a list of faults).
+    assert ref(created["responses"]["422"]) == "ErrorResponse"
+    detail = schema["components"]["schemas"]["ErrorResponse"]["properties"]["detail"]["anyOf"]
+    lists = [d for d in detail if d.get("type") == "array"]
+    assert lists and lists[0]["items"]["$ref"].endswith("/ValidationIssue")
+    assert {"$ref": "#/components/schemas/ErrorDetail"} in detail
     # Every answer with a body has a model, but the file's bytes; every body a model or bytes.
     for path, operations in paths.items():
         for method, operation in operations.items():

@@ -302,5 +302,18 @@ class ErrorDetail(BaseModel):
     edits: dict[str, int] | None = None
 
 
+class ValidationIssue(BaseModel):
+    """One fault of a request of the wrong shape, as FastAPI gives it (its own 422)."""
+
+    loc: list[str | int]
+    msg: str
+    type: str
+    input: Any = None
+    ctx: dict[str, Any] | None = None
+
+
 class ErrorResponse(BaseModel):
-    detail: ErrorDetail | str
+    """``detail``: an error of the work service (``ErrorDetail``), a message (403,
+    404), or the faults of a request of the wrong shape (FastAPI's 422: a list)."""
+
+    detail: ErrorDetail | str | list[ValidationIssue]

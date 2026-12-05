@@ -281,7 +281,7 @@ def _stored_task(service: Work, task_id: int) -> Callable[[], Task]:
     return lambda: service.get_task(task_id).task
 
 
-async def _task_changed(task: Task, action: str, summary: str = "") -> None:
+async def _task_changed(task: Task, action: str, summary: str = "", *, once: bool = False) -> None:
     await record_activity(
         task.workspace_id,
         action,
@@ -289,6 +289,7 @@ async def _task_changed(task: Task, action: str, summary: str = "") -> None:
         f"{task.project_id}/{task.id}",
         summary,
         label=task.title,
+        once=once,
     )
 
 
@@ -429,12 +430,16 @@ async def create_task(
     user: User = Depends(get_current_user_required),
     service: Work = Depends(_service),
 ) -> TaskResponse:
-    """A task in the project; a repeat of an ``idempotency_key`` gives back its task."""
+    """A task in the project; a repeat of an ``idempotency_key`` gives back its task.
+
+    The ``Work`` port does not say whether the task is new. A keyed create records
+    "created" only for a task with no change in the activity yet, so a retry (after a
+    504) records nothing again."""
     await _project(service, user, project_id)
     fields = body.model_dump()
     fields["links"] = tuple(fields["links"])
     created = await _call(service.create_task, project_id, NewTask(**fields))
-    await _task_changed(created, "created", created.title)
+    await _task_changed(created, "created", created.title, once=body.idempotency_key is not None)
     return TaskResponse.model_validate(created)
 
 
@@ -660,6 +665,12 @@ async def add_file(
     larger one is refused before it is all read). A name the task has already gets
     a number."""
     detail = await _task(service, user, task_id)
+    # ``AddFile`` before a byte is read: a caller who may only read the task gets a 403,
+    # not a 25 MB upload refused at its end. A ``Work`` without this check (the NATS
+    # client) refuses in ``add_file``.
+    check = getattr(service, "check_add_file", None)
+    if check is not None:
+        await _call(check, task_id)
     data = await _file_body(request)
     added = await _call(
         service.add_file, task_id, name, _media_type(request.headers.get("content-type")), data
