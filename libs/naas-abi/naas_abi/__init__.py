@@ -218,6 +218,9 @@ FeatureKey = Literal[
     "agent_session",
     # The workspace's vector collections (the engine's vector store).
     "vectors",
+    # Work: projects, tasks and workflows (the core work service). Opt-in: not in
+    # _ALL_FEATURES.
+    "work",
 ]
 
 # Default catalog (excludes opt-in features like "code").
