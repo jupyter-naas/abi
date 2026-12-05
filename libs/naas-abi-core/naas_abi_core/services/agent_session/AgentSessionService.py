@@ -8,7 +8,6 @@ which runs on the serving engine. See ``AGENTS.md``.
 from __future__ import annotations
 
 import builtins
-import hmac
 import queue
 import threading
 import time
@@ -895,7 +894,9 @@ class AgentSessionService(ServiceBase, AgentSessions):
         failed), a key replaced or expired, a session of another user, or one
         the caller cannot read is ``McpKeyRefusedError`` (401), with one
         message. A revoked key fails here at once, also while a token bought
-        with it is still valid: the session no longer names it."""
+        with it is still valid: the session no longer names it. The key
+        before a rotation is also taken until its grace ends (``previous``
+        on the record), so that a call in flight ends."""
         parsed = parse_mcp_resource(resource)
         if parsed is None:
             raise McpKeyRefusedError()
@@ -907,10 +908,9 @@ class AgentSessionService(ServiceBase, AgentSessions):
         key = session.mcp_key
         if (
             key is None
-            or not hmac.compare_digest(key.ref, ref)
+            or key.accepts(ref, self.clock.now()) is None
             or session.state not in LIVE_STATES
             or session.runner is None
-            or key.expires_at <= self.clock.now()
             or (self._guard.enforcing and self._principal() != session.owner)
         ):
             raise McpKeyRefusedError()

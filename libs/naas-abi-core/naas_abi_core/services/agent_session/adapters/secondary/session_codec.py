@@ -68,13 +68,18 @@ def session_to_data(session: Session) -> dict[str, Any]:
         if session.profile is None
         else launch_profile_to_data(session.profile),
         # The current MCP key: its id and reference, never its value.
-        "mcp_key": None
-        if session.mcp_key is None
-        else {
-            "key_id": session.mcp_key.key_id,
-            "ref": session.mcp_key.ref,
-            "expires_at": _utc(session.mcp_key.expires_at),
-        },
+        "mcp_key": _mcp_key_to_data(session.mcp_key),
+    }
+
+
+def _mcp_key_to_data(key: McpKeyRef | None) -> dict[str, Any] | None:
+    if key is None:
+        return None
+    return {
+        "key_id": key.key_id,
+        "ref": key.ref,
+        "expires_at": _utc(key.expires_at),
+        "previous": _mcp_key_to_data(key.previous),
     }
 
 
@@ -126,6 +131,7 @@ def _mcp_key_from_data(data: Any) -> McpKeyRef | None:
         key_id=str(data["key_id"]),
         ref=str(data["ref"]),
         expires_at=_utc(data["expires_at"]),
+        previous=_mcp_key_from_data(data.get("previous")),
     )
 
 

@@ -449,7 +449,11 @@ commands with no permission request; its example program sets `default`.
 An agent whose profile has `tools` (`list_agents`, `ask_agent`, `ask`) calls
 them on ABI's MCP route (`mcp_url`, Nexus's `/api/agent-sessions/mcp`). The
 runner gives the route in `session/new` and `session/load` as one HTTP MCP
-server named `abi`, with the headers of `CredentialDelivery.mcp_headers`.
+server named `abi`, with the headers of `CredentialDelivery.mcp_headers`,
+only when the agent declares `agentCapabilities.mcpCapabilities.http` in its
+`initialize` answer. An agent that does not gets no server (`mcp_servers`
+empty) and no key: the runner revokes the key it minted before the launch
+(reason `no HTTP MCP`) and logs a warning.
 
 **The session key** (`McpKeyPorts.py`, port `McpSessionKey`) is a personal key
 of the session's owner, audience `abi:delegated:agent-session`:
@@ -460,7 +464,11 @@ of the session's owner, audience `abi:delegated:agent-session`:
   value. The MCP route takes only the session's **current** key
   (`mcp_session`): a live session, a runner, the same reference, not expired,
   the same owner, and `GetSession`. A key that is revoked or replaced fails
-  there at once, also while a token it bought is still valid.
+  there at once, also while a token it bought is still valid. One exception:
+  for a short grace after a rotation (`RunnerSettings.mcp_key_grace_seconds`,
+  60 s), the record keeps the old key as `previous` and the route takes it
+  too, so that a call in flight ends. The idle check after the grace clears
+  `previous` and revokes the old key (reason `renewed`); a stop revokes both.
 - **Narrowed.** Its `abi_scope`: the session itself (`GetSession`,
   `ReadEvents`, `AskUser`); with `list_agents` or `ask_agent`, also the
   session's workspace (its container and below it) and the platform's models
@@ -469,15 +477,29 @@ of the session's owner, audience `abi:delegated:agent-session`:
   `session/load` at a resume), for `mcp_key_seconds` (8 h; IAM allows one
   day at most). The idle check renews a key past half its life: a delivery
   that rotates (`rotates_live`) gets the new key under the live agent, and
-  the old key is revoked; a failed rotation keeps the old key and tries
-  again at the next check. A delivery that does not rotate (the local one)
-  gets a new agent: between turns only (no turn, no open request), the
-  runner stops the agent and starts it again with `session/load` (status
-  detail `key renewal`).
+  the old key is revoked after the grace. A failed rotation keeps the old
+  key, revokes the new one (reason `rotation failed`) and tries again after
+  a backoff: 60 s, doubled at each failure, 30 min at most. When the
+  rotations keep failing and less than a quarter of the key's life is left,
+  the runner uses the restart below. A delivery that does not rotate (the
+  local one) gets a new agent: between turns only (no turn, no open
+  request), the runner stops the agent and starts it again with
+  `session/load` (status detail `key renewal`). It restarts only an agent
+  that declares `loadSession` and has an ACP session id: else it logs a
+  warning once and the agent keeps its key until it expires (its tools then
+  get 401 until the next start of the agent).
+- **No key without a session that names it.** The mint is shielded from a
+  cancel: a key minted when its caller was cancelled is revoked. A key minted
+  when the agent stops or the engine is fenced is revoked (reason `agent
+  stopped`), not saved. The runner uses a key only after the session record
+  that names it is saved; a failed save restores the record, revokes the key
+  (reason `not recorded`) and counts as a failed renewal.
 - **Revoked** when the agent stops: idle stop, close, failure, agent exit,
   engine shutdown, and the cleanup of a crashed engine's session at an
-  adoption. IAM's `revoke_tokens` of the user ends these keys too. IAM caps
-  the active keys of this kind at 50 a user.
+  adoption. IAM's `revoke_tokens` of the user ends these keys too: the
+  sessions do not know it, so a live agent's tools get 401 until its next
+  renewal or start of the agent mints a new key. IAM caps the active keys of
+  this kind at 50 a user.
 - **Audit:** `AgentSessionMcpKeyMinted` (key id, expiry) and
   `AgentSessionMcpKeyRevoked` (key id, reason): never the value. A failed
   revocation is logged by error type only.
@@ -965,7 +987,9 @@ points to `programs:`: declare the program there, then set the profile's
 `python -m naas_abi_core.services.agent_session.testing.fake_acp_agent
 [--state-dir DIR]` (default `$FAKE_ACP_STATE_DIR`, else `.fake_acp_agent`).
 It keeps each session's history in `DIR`, so `session/load` works after a
-restart (`loadSession: true`). Words in the prompt choose what it does: `text`,
+restart (`loadSession: true`). It declares `loadSession` and HTTP MCP
+servers; its environment can take them away: `FAKE_ACP_NO_LOAD=1`,
+`FAKE_ACP_NO_HTTP_MCP=1` (a profile's `env`). Words in the prompt choose what it does: `text`,
 `tool`, `diff`, `plan`, `permission`, `question` (only with form elicitation),
 `usage`, `mode`, `wait` (until a cancel), `hold` (until a file `release` in
 `DIR`), `error`, `env`, `system` (the system prompt the client gave in
@@ -1026,9 +1050,14 @@ uv run pytest libs/naas-abi-sdk/tests/test_agent_session.py
   a key (the agent without tools, or an engine with no route, none); the
   key's scope and resource; the key is revoked at a close, an idle stop, an
   agent exit, a failed start, an engine shutdown and a new engine's cleanup;
-  renewal by rotation (the old key refused, the new one taken), a failed
-  rotation, and a restart between turns with no rotation; the route takes
-  only the current key of a live session; `ask` writes a question and its
+  renewal by rotation (both keys taken during the grace, then the old one
+  revoked; a stop during the grace revokes both), a failed rotation and its
+  backoff, a restart near expiry when the rotations keep failing, a restart
+  between turns with no rotation, never a restart of an agent that cannot
+  load; a close during the mint and a failed save during a renewal leave no
+  active key; an agent without HTTP MCP gets no server and no key; the route
+  takes only the current key of a live session (or the previous one in its
+  grace); `ask` writes a question and its
   answer, a cancel closes it, a question out of bounds is refused; no key
   value in a stored session, an event, an audit event or a log line.
 - `agent_session__profile_store__generic_test.py` and

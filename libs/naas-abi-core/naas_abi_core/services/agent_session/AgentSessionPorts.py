@@ -9,6 +9,7 @@ no gap). This module imports no adapter and no ACP code.
 from __future__ import annotations
 
 import builtins
+import hmac
 import uuid
 from abc import ABC, abstractmethod
 from collections.abc import Callable, Iterator
@@ -108,11 +109,26 @@ class AgentInfo:
 class McpKeyRef:
     """The session's current MCP key, as the session records it: its IAM key
     id, the reference its ``resource`` binds (a new one at each mint), and its
-    expiry. Never its value."""
+    expiry. Never its value. ``previous``: the key it replaced by a rotation,
+    still taken until its ``expires_at`` (a short grace: the agent may send
+    the old key for some seconds), then revoked."""
 
     key_id: str
     ref: str
     expires_at: datetime
+    previous: McpKeyRef | None = None
+
+    def accepts(self, ref: str, now: datetime) -> McpKeyRef | None:
+        """The key of ``ref`` when the session takes it at ``now``: the current
+        key before its expiry, or the previous one during its grace."""
+        for key in (self, self.previous):
+            if (
+                key is not None
+                and hmac.compare_digest(key.ref, ref)
+                and now < key.expires_at
+            ):
+                return key
+        return None
 
 
 @dataclass(frozen=True)

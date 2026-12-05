@@ -41,6 +41,10 @@ Words in the prompt choose what it does, in their order:
 ==============  ===========================================================
 
 With no known word, it answers ``echo: <the prompt>``.
+
+It declares ``loadSession`` and HTTP MCP servers (``mcpCapabilities.http``).
+Its environment can take them away: ``FAKE_ACP_NO_LOAD=1`` (no
+``loadSession``), ``FAKE_ACP_NO_HTTP_MCP=1`` (no HTTP MCP).
 """
 
 from __future__ import annotations
@@ -51,6 +55,7 @@ import json
 import os
 import sys
 import uuid
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, cast
 
@@ -72,6 +77,7 @@ from acp.schema import (
     Implementation,
     InitializeResponse,
     LoadSessionResponse,
+    McpCapabilities,
     NewSessionResponse,
     PermissionOption,
     PlanEntry,
@@ -107,8 +113,12 @@ class FakeAcpAgent:
         in_process: bool = False,
         stderr: Any = None,
         exit_hook: Any = None,
+        env: Mapping[str, str] | None = None,
     ):
         self.state = Path(state_dir)
+        given = os.environ if env is None else env
+        self._can_load = given.get("FAKE_ACP_NO_LOAD") != "1"
+        self._http_mcp = given.get("FAKE_ACP_NO_HTTP_MCP") != "1"
         self._exit_hook = exit_hook
         (self.state / "sessions").mkdir(parents=True, exist_ok=True)
         self.in_process = in_process
@@ -157,7 +167,10 @@ class FakeAcpAgent:
         self.capabilities = client_capabilities
         return InitializeResponse(
             protocol_version=PROTOCOL_VERSION,
-            agent_capabilities=AgentCapabilities(load_session=True),
+            agent_capabilities=AgentCapabilities(
+                load_session=self._can_load,
+                mcp_capabilities=McpCapabilities(http=self._http_mcp),
+            ),
             agent_info=Implementation(name=NAME, version=VERSION),
         )
 
@@ -544,8 +557,15 @@ async def _call_tool(
     )
 
 
-async def serve(end: Any, *, state_dir: str, in_process: bool = False) -> None:
-    """Serve ACP on an ``AgentConnection`` (the in-memory transport's agent end)."""
+async def serve(
+    end: Any,
+    *,
+    state_dir: str,
+    in_process: bool = False,
+    env: Mapping[str, str] | None = None,
+) -> None:
+    """Serve ACP on an ``AgentConnection`` (the in-memory transport's agent end);
+    ``env``: the environment of its launch (in process: not the test's)."""
     from naas_abi_core.services.agent_session.acp_transport import ByteStreamTransport
     from naas_abi_core.services.agent_session.adapters.secondary.AgentTransportInMemoryAdapter import (
         AgentExit,
@@ -562,6 +582,7 @@ async def serve(end: Any, *, state_dir: str, in_process: bool = False) -> None:
         in_process=in_process,
         stderr=getattr(end, "write_stderr", None),
         exit_hook=exit_hook if in_process else None,
+        env=env,
     )
     conn = AgentSideConnection(
         cast(Any, agent),

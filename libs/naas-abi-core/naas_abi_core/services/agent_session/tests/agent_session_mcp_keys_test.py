@@ -9,6 +9,7 @@ document, an audit event or a log line."""
 from __future__ import annotations
 
 import json
+import threading
 from dataclasses import replace
 from datetime import timedelta
 from pathlib import Path
@@ -73,6 +74,8 @@ from naas_abi_core.services.document.DocumentService import DocumentService
 
 MCP_URL = "http://mcp.test/api/agent-sessions/mcp"
 TOOLED = replace(FAKE, id="tooled", tools=(LIST_AGENTS, ASK))
+NO_HTTP = replace(TOOLED, id="no-http", env={"FAKE_ACP_NO_HTTP_MCP": "1"})
+NO_LOAD = replace(TOOLED, id="no-load", env={"FAKE_ACP_NO_LOAD": "1"})
 HOUR = 3600.0
 WS = "abi:nexus:organization/org-1/nexus:workspace/ws-1"
 
@@ -100,7 +103,7 @@ def world(
     clock = FakeClock()
     service = build(
         tmp_path,
-        profiles=(FAKE, TOOLED),
+        profiles=(FAKE, TOOLED, NO_HTTP, NO_LOAD),
         clock=clock,
         credentials=delivery,
         mcp_url=mcp_url,
@@ -386,8 +389,10 @@ def test_a_new_engine_revokes_the_key_of_a_crashed_engine(tmp_path: Path):
 
 # -- renewal -------------------------------------------------------------------------
 
+GRACE = 60.0  # RunnerSettings.mcp_key_grace_seconds
 
-def test_a_key_past_half_its_life_is_rotated_under_the_live_agent(
+
+def test_a_key_past_half_its_life_is_rotated_and_the_old_one_ends_after_its_grace(
     tmp_path: Path, logs: list[str]
 ):
     w = world(tmp_path)
@@ -401,16 +406,40 @@ def test_a_key_past_half_its_life_is_rotated_under_the_live_agent(
         assert w.service.runner.renew_keys() == [session.id]
         renewed = w.service.store.get_session(session.id)
         assert renewed.mcp_key.key_id != old.key_id
+        assert renewed.mcp_key.previous.key_id == old.key_id
         assert renewed.state == SessionState.IDLE
         assert w.delivery.rotated == [session.id]
         new_value = w.delivery.current[session.id]
         assert new_value != old_value and w.keys.active[new_value][0] == session.id
-        _revoked(w, old.key_id, "renewed")
-        with pytest.raises(McpKeyRefusedError):
+        # During its grace the agent may still send the old key: both work.
+        assert w.service.mcp_session(resource_of(session)).id == session.id
+        assert w.service.mcp_session(resource_of(renewed)).id == session.id
+        assert w.keys.is_active(old.key_id)
+        w.clock.advance(GRACE)
+        with pytest.raises(McpKeyRefusedError):  # past its grace
             w.service.mcp_session(resource_of(session))
+        assert w.service.runner.renew_keys() == []  # ends the grace
+        _revoked(w, old.key_id, "renewed")
+        assert w.service.store.get_session(session.id).mcp_key.previous is None
         assert w.service.mcp_session(resource_of(renewed)).id == session.id
         assert len(w.service.runner.transport.opened) == 1  # the same agent
         assert_no_value(w, session.id, [old_value, new_value], logs)
+    finally:
+        w.service.stop_runner()
+
+
+def test_a_stop_during_the_grace_revokes_both_keys(tmp_path: Path):
+    w = world(tmp_path)
+    w.service.start_runner("engine-1")
+    try:
+        session = started(w)
+        w.clock.advance(4 * HOUR)
+        assert w.service.runner.renew_keys() == [session.id]
+        renewed = w.service.store.get_session(session.id).mcp_key
+        w.service.close(session.id)
+        _revoked(w, session.mcp_key.key_id, "agent stopped")
+        _revoked(w, renewed.key_id, "agent stopped")
+        assert w.keys.active == {}
     finally:
         w.service.stop_runner()
 
@@ -420,7 +449,9 @@ class _RotationFails(CredentialDeliveryInMemoryAdapter):
         return False if self.rotates_live else super().rotate(session, key)
 
 
-def test_a_failed_rotation_keeps_the_old_key_and_tries_again(tmp_path: Path):
+def test_a_failed_rotation_keeps_the_old_key_and_tries_again_later_each_time(
+    tmp_path: Path,
+):
     w = world(tmp_path, delivery=_RotationFails())
     w.service.start_runner("engine-1")
     try:
@@ -432,8 +463,46 @@ def test_a_failed_rotation_keeps_the_old_key_and_tries_again(tmp_path: Path):
         assert w.keys.is_active(session.mcp_key.key_id)
         _revoked(w, w.keys.minted[1], "rotation failed")
         assert w.service.mcp_session(resource_of(session)).id == session.id
-        assert w.service.runner.renew_keys() == []  # due still: tried again
+        # No loop at each check: the next try is later, then twice as late.
+        assert w.service.runner.renew_keys() == []
+        assert len(w.keys.minted) == 2
+        w.clock.advance(60)
+        w.service.runner.renew_keys()
         assert len(w.keys.minted) == 3
+        w.clock.advance(60)
+        w.service.runner.renew_keys()
+        assert len(w.keys.minted) == 3
+        w.clock.advance(60)
+        w.service.runner.renew_keys()
+        assert len(w.keys.minted) == 4
+        assert w.keys.active.keys() == {w.delivery.current[session.id]}
+    finally:
+        w.service.stop_runner()
+
+
+def test_rotations_that_keep_failing_restart_the_agent_near_the_keys_expiry(
+    tmp_path: Path,
+):
+    w = world(tmp_path, delivery=_RotationFails())
+    w.service.start_runner("engine-1")
+    try:
+        session = started(w)
+        w.clock.advance(4 * HOUR)
+        assert w.service.runner.renew_keys() == []  # a failed rotation
+        w.clock.advance(2 * HOUR + 1)  # less than a quarter of its life left
+        assert w.service.runner.renew_keys() == [session.id]
+        wait_for(
+            lambda: len(w.service.runner.transport.opened) == 2, what="the new agent"
+        )
+        wait_for(
+            lambda: (
+                w.service.store.get_session(session.id).state == SessionState.IDLE
+                and (w.service.store.get_session(session.id).mcp_key or session.mcp_key)
+                != session.mcp_key
+            ),
+            what="the new key",
+        )
+        assert not w.keys.is_active(session.mcp_key.key_id)
     finally:
         w.service.stop_runner()
 
@@ -483,6 +552,122 @@ def test_with_no_rotation_the_agent_restarts_between_turns_with_a_new_key(
         assert json.loads(said(w.service, session.id))["mcp_servers"][0]["name"] == (
             "abi"
         )
+    finally:
+        w.service.stop_runner()
+
+
+def test_an_agent_that_cannot_load_is_never_restarted_for_its_key(tmp_path: Path):
+    w = world(tmp_path, rotates=False)
+    w.service.start_runner("engine-1")
+    try:
+        session = started(w, "no-load")
+        assert session.agent is not None and not session.agent.load_session
+        w.clock.advance(4 * HOUR)
+        assert w.service.runner.renew_keys() == []
+        w.clock.advance(60)
+        assert w.service.runner.renew_keys() == []  # no new try: it cannot
+        assert len(w.service.runner.transport.opened) == 1
+        assert w.service.store.get_session(session.id).state == SessionState.IDLE
+        assert w.keys.is_active(session.mcp_key.key_id)  # until it expires
+        turn_of(w.service, session.id, "mode")  # the agent still answers
+        assert said(w.service, session.id).startswith("mode: ")
+    finally:
+        w.service.stop_runner()
+
+
+# -- no key stays active with no session that names it ------------------------------
+
+
+class _SlowKeys(McpSessionKeyInMemoryAdapter):
+    """A mint that waits until the test lets it go."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.started = threading.Event()
+        self.release = threading.Event()
+
+    def mint(self, session: Any, **kwargs: Any) -> Any:
+        self.started.set()
+        assert self.release.wait(15)
+        return super().mint(session, **kwargs)
+
+
+def test_a_close_during_the_mint_revokes_the_key_the_mint_makes(tmp_path: Path):
+    w = world(tmp_path)
+    slow = _SlowKeys()
+    w.service.runner.mcp_keys = w.keys = slow
+    w.service.start_runner("engine-1")
+    try:
+        session = w.service.start(workspace_id="ws-1", profile_id="tooled")
+        assert slow.started.wait(15)
+        closing = threading.Thread(target=w.service.close, args=(session.id,))
+        closing.start()
+        wait_state(w.service, session.id, "closed")
+        slow.release.set()
+        closing.join(15)
+        wait_for(lambda: len(slow.minted) == 1, what="the mint")
+        wait_for(lambda: slow.active == {}, what="the revocation")
+        assert slow.revoked == slow.minted
+        assert w.service.store.get_session(session.id).mcp_key is None
+    finally:
+        slow.release.set()
+        w.service.stop_runner()
+
+
+class _FailOnce:
+    """A store whose next session write with a new key fails once."""
+
+    def __init__(self, store: Any) -> None:
+        self._store = store
+        self.armed = False
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._store, name)
+
+    def put_session(self, session: Any) -> Any:
+        if self.armed and session.mcp_key is not None and session.mcp_key.previous:
+            self.armed = False
+            raise RuntimeError("store down")
+        return self._store.put_session(session)
+
+
+def test_a_failed_write_during_a_renewal_keeps_the_old_key_and_revokes_the_new(
+    tmp_path: Path,
+):
+    from naas_abi_core.services.agent_session.adapters.secondary.SessionStoreInMemoryAdapter import (
+        SessionStoreInMemoryAdapter,
+    )
+
+    store = _FailOnce(SessionStoreInMemoryAdapter())
+    w = world(tmp_path, store=store)
+    w.service.start_runner("engine-1")
+    try:
+        session = started(w)
+        w.clock.advance(4 * HOUR)
+        store.armed = True
+        assert w.service.runner.renew_keys() == []
+        assert len(w.keys.minted) == 2
+        _revoked(w, w.keys.minted[1], "not recorded")
+        assert w.keys.is_active(session.mcp_key.key_id)
+        assert w.delivery.rotated == []  # the delivery never got it
+        assert w.service.mcp_session(resource_of(session)).id == session.id
+        w.clock.advance(60)  # the next try, soon (not in 4 hours)
+        assert w.service.runner.renew_keys() == [session.id]
+    finally:
+        w.service.stop_runner()
+
+
+def test_an_agent_without_http_mcp_gets_no_server_and_no_live_key(tmp_path: Path):
+    w = world(tmp_path)
+    w.service.start_runner("engine-1")
+    try:
+        session = started(w, "no-http")
+        assert session.mcp_key is None
+        assert len(w.keys.minted) == 1  # made before the launch, then revoked
+        _revoked(w, w.keys.minted[0], "no HTTP MCP")
+        assert w.keys.active == {}
+        turn_of(w.service, session.id, "servers")
+        assert json.loads(said(w.service, session.id)) == {"mcp_servers": []}
     finally:
         w.service.stop_runner()
 

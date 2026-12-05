@@ -153,7 +153,7 @@ def fake_agent(state_root: str) -> AgentFactory:
         )
 
         state = Path(state_root) / (spec.owner or "-") / (spec.session_id or "-")
-        await serve(end, state_dir=str(state), in_process=True)
+        await serve(end, state_dir=str(state), in_process=True, env=dict(spec.env))
 
     return run
 

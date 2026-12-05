@@ -466,13 +466,17 @@ def test_a_key_acts_on_its_own_session_only(world: World):
             world.turn_end(session.id, turn)
 
 
-def test_a_renewed_key_works_and_the_old_one_gets_401(world: World):
+def test_a_renewed_key_works_and_the_old_one_gets_401_after_the_grace(world: World):
     session = world.start()
     old = world.key(session.id)
     world.clock.advance(4 * 3600 + 1)
     assert world.service.runner.renew_keys() == [session.id]
     new = world.key(session.id)
     assert new != old
+    assert world.post(new).status_code == 200
+    assert world.post(old).status_code == 200  # a call in flight still ends
+    world.clock.advance(world.service.runner.settings.mcp_key_grace_seconds + 1)
+    world.service.runner.renew_keys()  # ends the grace: the old key is revoked
     assert world.post(old).status_code == 401
     assert world.post(new).status_code == 200
     _no_value_anywhere(world, session.id, [old, new])

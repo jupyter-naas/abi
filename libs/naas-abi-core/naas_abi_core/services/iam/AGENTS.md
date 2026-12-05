@@ -2048,7 +2048,9 @@ signing key. HS256 and `NATS_JWT_SECRET` are gone, with no dual mode.
   (`iam.verifier()`, `token_revoked`) and by the authorizer (a context whose
   `token_issued_at` is at or before it is `suspended`), and the principal's grants
   and the keys that end with its tokens (coding keys, agent session keys) are revoked
-  (their personal API keys too with `include_keys`).
+  (their personal API keys too with `include_keys`). A running agent session does
+  not learn of it: its agent's ABI tools get 401 until its next key renewal or start
+  of the agent.
   The rule: a token is refused when its issue instant (`abi_iat_us`; without it,
   `iat`) is at or before the floor of its subject or of its actor. The floor is the
   issuer's clock when the revocation ran, to the microsecond, and both are compared
