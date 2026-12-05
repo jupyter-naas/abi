@@ -568,24 +568,47 @@ class AgentTransportMachineAdapter(AgentTransport):
         opened = await self._request(
             link, machine, "open", request, pb.OpenResponse, self.open_timeout
         )
-        if opened.direct != request.direct or not opened.output_inbox:
+        refused: NodeCallError | None = None
+        if opened.direct != request.direct:
             # The mode of a session never changes: a node that answers with
             # another one is refused, and its process stopped.
-            with contextlib.suppress(Exception):
-                await self._request(
-                    link,
-                    machine,
-                    "kill",
-                    pb.KillRequest(process_id=opened.process_id),
-                    pb.KillResponse,
-                    self.call_timeout,
-                )
-            raise NodeCallError(
+            refused = NodeCallError(
                 "MODE_MISMATCH", "The node did not open the process in the mode asked"
             )
+        elif not contract.output_subject_ok(
+            machine.subject_token, opened.output_inbox, opened.process_id
+        ):
+            # The engine pulls the output with its own NATS rights: only on
+            # the node's own subtree, never on a subject the node chose
+            # elsewhere (a JetStream API subject, a KV key, another node).
+            refused = NodeCallError(
+                "BAD_OUTPUT_SUBJECT",
+                "The node gave an output subject outside "
+                f"{contract.prefix(machine.subject_token)}.{contract.OUTPUT}.<process>.<secret>",
+            )
+        if refused is not None:
+            await self._kill_refused(link, machine, opened.process_id)
+            raise refused
         reader = _OutputReader(link.nc, opened.output_inbox)
         reader.start()
         return opened, reader
+
+    async def _kill_refused(
+        self, link: _Link, machine: Machine, process_id: str
+    ) -> None:
+        """Stop a process the engine refused at open (on the node's own
+        ``kill`` subject: never on a subject from the node's answer)."""
+        if not process_id:
+            return
+        with contextlib.suppress(Exception):
+            await self._request(
+                link,
+                machine,
+                "kill",
+                pb.KillRequest(process_id=process_id),
+                pb.KillResponse,
+                self.call_timeout,
+            )
 
     # -- sessions on a node -------------------------------------------------------------
 

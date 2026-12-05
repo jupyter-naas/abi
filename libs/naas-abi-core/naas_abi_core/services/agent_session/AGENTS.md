@@ -612,6 +612,21 @@ the answer to `open`); the adapter pulls them (`FrameReader`), writes stdin
 with `input` (256 KiB at most each), reads the exit status with `status` at
 the end of the stream, and `close()` sends `kill`.
 
+**The engine refuses an output subject outside the node's subtree.** The
+adapter pulls the output with the serving engine's own NATS connection,
+which may publish on nearly every subject. So before it pulls anything, it
+checks the `output_inbox` of the node's answer with
+`naas_abi_proto.node.contract.output_subject_ok`: exactly
+`abi.node.<the machine's token>.out.<process id>.<secret>`, each part one
+token of letters, digits, `_` or `-` (no wildcard, no `.`, no space), and the
+process id is the one of the answer. Any other subject (a JetStream API
+subject such as `$JS.API.STREAM.DELETE.<stream>`, a `$KV.` key, another
+node's subtree, one of the node's own operations) fails the open with
+`BAD_OUTPUT_SUBJECT`, and the process is killed on the node's own `kill`
+subject: nothing goes on the subject the node gave. A node that answers with
+another mode than the one asked fails the same way (`MODE_MISMATCH`). The
+node builds its subject with `contract.output_subject`, the same rule.
+
 **A lost node.** The adapter checks the machine's heartbeat (30 s, from the
 heartbeat times in memory, `MachineService.heard_from`: no store read on the
 runner's loop) and asks `status` every 10 s: no heartbeat, or a node that no
@@ -753,8 +768,10 @@ uv run pytest libs/naas-abi-sdk/tests/test_agent_session.py
   `nats-server` with the real node in the test process
   (`naas_abi_sdk.node.server.NodeServer` with the fake OpenShell gateway:
   `tests/abi_node.py`) and the fake agent; what an `open` carries (the
-  node's output subject, the image, the policy, credential names) and what
-  the node refuses (an image not pinned, a bad `cwd` or env name, a missing
+  node's output subject, the image, the policy, credential names), a hostile
+  node's output subject (a JetStream API subject, a KV key, another node, a
+  wildcard, another process id: refused, the process killed, nothing sent
+  on it) and what the node refuses (an image not pinned, a bad `cwd` or env name, a missing
   credential); the refusal of secrets; direct mode and a node that refuses
   it; offline, unknown and another owner's machine; a quiet agent, no
   heartbeat and a node that started again (lost); an ended process the node

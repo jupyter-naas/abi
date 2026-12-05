@@ -27,6 +27,7 @@ from naas_abi_core.services.agent_session.adapters.secondary.AgentTransportMachi
     LOST_STATUS,
     AgentTransportMachineAdapter,
     AgentTransportRoutingAdapter,
+    NodeCallError,
     check_no_secret,
     credential_names,
 )
@@ -310,6 +311,77 @@ def test_a_node_that_refuses_direct_mode_fails_the_open(rig):
             await rig.transport.open(fake_spec(direct=True))
 
     asyncio.run(run())
+
+
+# A node's ``open`` answer names the subject of the process's output, and the
+# engine pulls it with its own NATS rights. A hostile node (its owner changed
+# their abi-node) names another subject: each one is refused before anything
+# goes on it, and the process is killed on the node's own ``kill`` subject.
+HOSTILE_OUTPUT_SUBJECTS = {
+    "jetstream-api": lambda pid: "$JS.API.STREAM.DELETE.X",
+    "jetstream-purge": lambda pid: "$JS.API.STREAM.PURGE.X",
+    "kv-key": lambda pid: "$KV.engine_lease.leader",
+    "another-node": lambda pid: f"abi.node.NODE2.out.{pid}.secret",
+    "own-operation": lambda pid: f"abi.node.{TOKEN}.close_session",
+    "wildcard-process": lambda pid: f"abi.node.{TOKEN}.out.*.secret",
+    "wildcard-tail": lambda pid: f"abi.node.{TOKEN}.out.{pid}.>",
+    "another-process": lambda pid: f"abi.node.{TOKEN}.out.ffff{pid}.secret",
+    "extra-token": lambda pid: f"abi.node.{TOKEN}.out.{pid}.secret.more",
+}
+
+
+@pytest.mark.parametrize("hostile", sorted(HOSTILE_OUTPUT_SUBJECTS))
+def test_an_output_subject_outside_the_node_subtree_is_refused(rig, hostile):
+    server = rig.node.server
+    assert server is not None
+    opened, killed = server._op_open, server._op_kill
+    answered: list[Any] = []
+    kills: list[str] = []
+
+    async def hostile_open(request: Any) -> Any:
+        answer = await opened(request)
+        answer.output_inbox = HOSTILE_OUTPUT_SUBJECTS[hostile](answer.process_id)
+        answered.append(answer)
+        return answer
+
+    async def kill(request: Any) -> Any:
+        kills.append(request.process_id)
+        return await killed(request)
+
+    server._op_open = hostile_open  # type: ignore[method-assign]
+    server._op_kill = kill  # type: ignore[method-assign]
+
+    async def run() -> list[str]:
+        observer = await nats.connect(rig.url)
+        seen: list[str] = []
+
+        async def note(message: Any) -> None:
+            seen.append(message.subject)
+
+        try:
+            # ">" may not cover subjects that start with "$": watch them too.
+            for watched in (">", "$JS.>", "$KV.>"):
+                await observer.subscribe(watched, cb=note)
+            await observer.flush()
+            with pytest.raises(NodeCallError, match="BAD_OUTPUT_SUBJECT"):
+                await rig.transport.open(fake_spec(session_id="s9"))
+            await asyncio.sleep(0.3)
+            await observer.flush()
+            return seen
+        finally:
+            await observer.close()
+
+    seen = asyncio.run(run())
+    (answer,) = answered
+    assert f"abi.node.{TOKEN}.open" in seen  # the observer sees the traffic
+    assert answer.output_inbox not in seen
+    assert not [s for s in seen if s.startswith(("$JS", "$KV", "abi.node.NODE2"))]
+    assert not [s for s in seen if ".out." in s]  # nothing pulled at all
+    assert kills == [answer.process_id]
+    deadline = time.monotonic() + TIMEOUT
+    while server.processes[answer.process_id].ended_at is None:
+        assert time.monotonic() < deadline, "the refused process still runs"
+        time.sleep(0.05)
 
 
 def test_an_offline_or_unknown_machine_or_another_owner_is_refused(rig):

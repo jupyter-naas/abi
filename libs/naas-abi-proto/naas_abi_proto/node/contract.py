@@ -18,6 +18,8 @@ OPERATIONS = ("ping", "open", "input", "kill", "resize", "status", "close_sessio
 HEARTBEAT = "heartbeat"
 # Every node's heartbeat, for the engine.
 HEARTBEATS = f"{ROOT}.*.{HEARTBEAT}"
+# A process's output goes on ``<prefix>.out.<process id>.<secret>``.
+OUTPUT = "out"
 
 # A node sends a heartbeat this often.
 HEARTBEAT_SECONDS = 10.0
@@ -29,6 +31,8 @@ UNPULLED_SECONDS = 60.0
 LAST_SEEN_SECONDS = 60.0
 
 _TOKEN = re.compile(r"[A-Za-z0-9]{1,64}")
+# A process id or a secret of an output subject: one subject token.
+_OUTPUT_PART = re.compile(r"[A-Za-z0-9_-]{1,128}")
 
 
 def check_token(token: str) -> str:
@@ -61,3 +65,35 @@ def token_of(subject_name: str) -> str | None:
     if len(parts) < 4 or parts[0] != "abi" or parts[1] != "node":
         return None
     return parts[2] if _TOKEN.fullmatch(parts[2]) else None
+
+
+def output_subject(token: str, process_id: str, secret: str) -> str:
+    """The subject of a process's output, ``<prefix>.out.<process id>.<secret>``,
+    on the node's own subtree."""
+    made = f"{prefix(token)}.{OUTPUT}.{process_id}.{secret}"
+    if not output_subject_ok(token, made, process_id):
+        raise ValueError(f"Invalid output subject {made!r}")
+    return made
+
+
+def output_subject_ok(
+    token: str, subject_name: str, process_id: str | None = None
+) -> bool:
+    """True when ``subject_name`` is an output subject of the node ``token``:
+    ``abi.node.<token>.out.<process id>.<secret>``, each part one token of
+    letters, digits, ``_`` or ``-`` (no wildcard, no space), and, when given,
+    the process id is ``process_id``.
+
+    The engine pulls a process's output on the subject the node gives in its
+    ``open`` answer, with the engine's own rights: it must refuse any other
+    subject (a JetStream API subject, a KV key, another node's subtree)."""
+    try:
+        head = f"{prefix(token)}.{OUTPUT}."
+    except ValueError:
+        return False
+    if not subject_name.startswith(head):
+        return False
+    parts = subject_name[len(head) :].split(".")
+    if len(parts) != 2 or not all(_OUTPUT_PART.fullmatch(p) for p in parts):
+        return False
+    return process_id is None or parts[0] == process_id
