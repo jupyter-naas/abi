@@ -422,8 +422,10 @@ class EngineNATSDependencies:
         for client in reversed(clients):
             try:
                 # A client whose ``close`` is a domain operation (agent sessions)
-                # names its connection teardown ``close_connection``.
-                getattr(client, "close_connection", client.close)()
+                # names its connection teardown ``close_connection``; a client
+                # with no ``close`` at all (work) too.
+                teardown = getattr(client, "close_connection", None) or client.close
+                teardown()
             except Exception as exc:  # noqa: BLE001 - close every owned transport
                 logger.warning(
                     f"Error closing domain transport {type(client).__name__}: {exc}"

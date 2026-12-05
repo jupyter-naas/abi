@@ -52,7 +52,8 @@ class WorkInvalid(WorkError, ValueError):
 
 class WorkConflict(WorkError):
     """The resource changed since it was read: read it again, then retry. `version`: the version of the resource as
-    it is stored now (`Project.version`, `Task.version`, `Workflow.version`), when the service knows it."""
+    it is stored now (`Project.version`, `Task.version`, `Workflow.version`), when the service knows it. An edit
+    conflict of `update_task` is a field's (`Task.edits`, not `Task.version`): its `version` is None."""
 
     def __init__(self, message: str = "", *, version: int | None = None) -> None:
         super().__init__(message)

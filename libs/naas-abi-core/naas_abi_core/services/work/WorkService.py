@@ -24,6 +24,7 @@ activity log) after it is done.
 
 from __future__ import annotations
 
+import contextlib
 import dataclasses
 import logging
 from collections.abc import Awaitable, Callable, Sequence
@@ -435,20 +436,19 @@ class WorkService(ServiceBase):
     def update_task(self, task_id: int, changes: TaskChanges) -> Task:
         card, workspace = self._task_place(task_id)
         self._require_task("UpdateTask", card, workspace)
-        updated = self._stored(
-            lambda: self._in(
-                workspace,
-                lambda work: work.board.edit(
-                    task_id,
-                    title=changes.title,
-                    description=changes.description,
-                    links=changes.links,
-                    summary=changes.summary,
-                    by=_actor(),
-                    versions=changes.versions,
-                ),
+        # An edit conflict is a field's (`TaskChanges.versions`, `Task.edits`), not the task's: its `version` stays
+        # None, and the caller reads the task's `edits` again.
+        updated = self._in(
+            workspace,
+            lambda work: work.board.edit(
+                task_id,
+                title=changes.title,
+                description=changes.description,
+                links=changes.links,
+                summary=changes.summary,
+                by=_actor(),
+                versions=changes.versions,
             ),
-            lambda: self._task_version(task_id),
         )
         self._record("update_task", workspace, project=card.project_id, task=task_id)
         return _task(updated, workspace)
@@ -842,10 +842,9 @@ class WorkService(ServiceBase):
             return change()
         except WorkConflict as changed:
             if changed.version is None:
-                try:
+                # The conflict stands whatever the read gives: the call did nothing.
+                with contextlib.suppress(Exception):
                     changed.version = version()
-                except WorkError:
-                    pass
             raise
 
     def _task_version(self, task_id: int) -> int:

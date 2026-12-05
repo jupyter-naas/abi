@@ -211,7 +211,7 @@ class WorkContract:
         ]
         assert {first.id, second.id} == set(ordered)
 
-    def test_an_edit_from_an_old_version_is_a_conflict_with_the_stored_version(
+    def test_an_edit_from_an_old_version_of_a_field_is_a_conflict(
         self, work: Work, service: WorkService, project: Project
     ):
         task = work.create_task(project.id, NewTask("Fix the login"))
@@ -225,7 +225,12 @@ class WorkContract:
             work.update_task(task.id, TaskChanges(title="Two", versions=read_at))
         stored = work.get_task(task.id).task
         assert stored.title == "One"
-        assert conflict.value.version == stored.version
+        # A field's conflict: no task version; the field's edit count is in `edits`.
+        assert conflict.value.version is None
+        again = work.update_task(
+            task.id, TaskChanges(title="Two", versions={"title": stored.edits["title"]})
+        )
+        assert again.title == "Two"
 
     def test_a_repeat_of_an_idempotency_key_finds_its_task(
         self, work: Work, project: Project

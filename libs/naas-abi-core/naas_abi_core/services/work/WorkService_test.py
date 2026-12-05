@@ -308,3 +308,22 @@ def test_a_host_that_does_not_serve_answers_unavailable(work_store, object_stora
     with pytest.raises(WorkUnavailable) as raised:
         WorkService(host).list_projects(WS)
     assert raised.value.retriable is True
+
+
+@pytest.mark.parametrize("fault", [WorkNotFound("gone"), RuntimeError("store down")])
+def test_a_conflict_stands_when_its_stored_version_cannot_be_read(work, fault):
+    """The call did nothing: whatever the read of the stored version gives, the caller gets the conflict."""
+
+    def change():
+        raise WorkConflict("changed since")
+
+    def version():
+        raise fault
+
+    with pytest.raises(WorkConflict, match="changed since") as conflict:
+        work._stored(change, version)
+    assert conflict.value.version is None
+
+    with pytest.raises(WorkConflict) as conflict:
+        work._stored(change, lambda: 7)
+    assert conflict.value.version == 7

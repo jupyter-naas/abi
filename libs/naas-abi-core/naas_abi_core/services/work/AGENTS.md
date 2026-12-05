@@ -183,8 +183,8 @@ frames). A workflow's `definition` is one JSON object (`JSON_OBJECT_FIELDS`): in
 |---|---|---|
 | `NOT_FOUND` | `WorkNotFound` (also what the caller may not see) | No |
 | `PERMISSION_DENIED`, `UNAUTHENTICATED` | `PermissionDeniedError` | No |
-| `INVALID_ARGUMENT`, `PAYLOAD_TOO_LARGE` | `WorkInvalid` | No |
-| `VERSION_CONFLICT` | `WorkConflict`; its `version` is the stored version, when the service knows it | No |
+| `INVALID_ARGUMENT`, `PAYLOAD_TOO_LARGE` | `WorkInvalid` (also a call that names a workspace and no container: an old SDK) | No |
+| `VERSION_CONFLICT` | `WorkConflict`; its `version` is the stored version, when the service knows it. An edit conflict of `update_task` is a field's (`Task.edits`): no version | No |
 | `UNAVAILABLE` | `WorkUnavailable`: this engine does not hold the work lease, or no engine answers. Nothing was done | Yes |
 | `RESULT_UNKNOWN`, `INTERNAL` | `WorkUnknown`: it may have been done. An `INTERNAL` reply says "internal error" only; the log has the cause | No |
 

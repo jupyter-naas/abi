@@ -1,5 +1,6 @@
-from unittest.mock import MagicMock, create_autospec
+from unittest.mock import MagicMock, create_autospec, patch
 
+from naas_abi_core import logger
 from naas_abi_core.engine.engine_configuration.EngineConfiguration import (
     NATSConfiguration,
 )
@@ -382,8 +383,15 @@ def test_a_client_engine_reaches_the_work_service_only_when_configured():
         facades = client.build_clients(
             MagicMock(), cache_tiers=[], emit_message_events=False, work=True
         )
-        assert isinstance(facades.work, WorkSecondaryAdapterNATSClient)
+        work = facades.work
+        assert isinstance(work, WorkSecondaryAdapterNATSClient)
     finally:
-        client.close()
-    # Its connection is closed with the others.
+        with (
+            patch.object(work._rpc, "close") as closed,
+            patch.object(logger, "warning") as warned,
+        ):
+            client.close()
+    # Its connection is closed with the others, with no warning.
+    closed.assert_called_once_with()
+    warned.assert_not_called()
     assert not client.clients

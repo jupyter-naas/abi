@@ -20,6 +20,7 @@ from __future__ import annotations
 
 from typing import NoReturn
 
+from naas_abi_core.engine.nats_identity import WorkspaceIdRefusedError
 from naas_abi_core.services.iam.enforcement import authorization_error_code
 from naas_abi_core.services.iam.IAMPorts import PermissionDeniedError
 from naas_abi_core.services.work.iam_catalog import SUBJECT_PREFIX, TRANSFER_PREFIX
@@ -106,7 +107,8 @@ def error_of(exc: BaseException) -> tuple[str, str, bool, int | None] | None:
         return RESULT_UNKNOWN, str(exc), False, None
     if isinstance(exc, WorkNotFound):
         return NOT_FOUND, str(exc), False, None
-    if isinstance(exc, WorkInvalid):
+    if isinstance(exc, (WorkInvalid, WorkspaceIdRefusedError)):
+        # WorkspaceIdRefusedError: an SDK that names a workspace, not a container.
         return INVALID_ARGUMENT, str(exc), False, None
     if isinstance(exc, WorkConflict):
         return VERSION_CONFLICT, str(exc), False, exc.version

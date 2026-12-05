@@ -180,6 +180,27 @@ def test_each_refusal_goes_on_the_wire_with_its_code(nats_url):
         remote.stop()
 
 
+def test_a_call_naming_a_workspace_and_no_container_is_invalid(nats_url):
+    """An SDK 0.2 envelope: refused as the request's fault, not the service's (never "result unknown")."""
+    stub = Refusing({})
+    remote = Served(stub, nats_url)
+    try:
+        client = remote.client("api")
+        with as_service_account("api"):
+            request = pb.ListProjectsRequest(workspace_id=WS)
+            request.context.CopyFrom(client._rpc._context())
+            request.context.workspace_id = WS
+            request.context.container = ""
+            answer = client._rpc._call(
+                "abi.svc.work.v1.list_projects", request, pb.ListProjectsResponse
+            )
+        assert answer.error.code == "INVALID_ARGUMENT"
+        assert "container" in answer.error.message
+        assert stub.seen == []
+    finally:
+        remote.stop()
+
+
 def test_the_client_raises_what_the_service_raised(nats_url):
     stub = Refusing({op: [exc] for op, (exc, _, _) in REFUSALS.items()})
     remote = Served(stub, nats_url)
