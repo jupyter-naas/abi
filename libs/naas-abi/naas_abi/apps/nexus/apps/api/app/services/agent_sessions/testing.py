@@ -171,10 +171,14 @@ def build_service(
     *,
     machines: bool = False,
     offers: OfferCheckStaticAdapter | None = None,
+    profiles: ProfileCatalog | None = None,
+    **mcp: Any,
 ) -> AgentSessionService:
     """The core service on the document store ``root``, wired with the test's IAM.
     ``machines``: sessions may run on enrolled machines (no node: their agents do
-    not start). ``offers``: every workspace offers every model unless given."""
+    not start). ``offers``: every workspace offers every model unless given.
+    ``mcp``: ``credentials``, ``mcp_keys``, ``mcp_url``, ``clock``, ``settings``
+    for ABI's MCP tools."""
     transport: Any = AgentTransportInMemoryAdapter(state_root=str(tmp_path / "agents"))
     if machines:
         transport = AgentTransportRoutingAdapter(transport, AgentTransportMachineAdapter())
@@ -183,10 +187,11 @@ def build_service(
         transport=transport,
         publisher=LivePublisherInMemoryAdapter(),
         waits=WaitNotifierNoopAdapter(),
-        profiles=fake_profiles(),
-        settings=RunnerSettings(idle_check_seconds=0),
+        profiles=profiles or fake_profiles(),
+        settings=mcp.pop("settings", None) or RunnerSettings(idle_check_seconds=0),
         stream_poll_seconds=0.5,
         offers=offers if offers is not None else OfferCheckStaticAdapter(),
+        **mcp,
     )
     service.set_services(IEngine.Services(iam=nexus.iam, document=root))
     return service
