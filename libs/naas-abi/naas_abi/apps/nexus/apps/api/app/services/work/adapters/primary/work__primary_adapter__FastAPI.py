@@ -66,6 +66,7 @@ The service is synchronous: each call runs in a worker thread
 
 from __future__ import annotations
 
+import json
 import re
 from collections.abc import AsyncIterator, Callable
 from typing import Any, TypeVar
@@ -935,11 +936,14 @@ async def run_events(
     user: User = Depends(get_current_user_required),
     service: Work = Depends(_service),
 ) -> StreamingResponse:
-    """The events of the run's agent session while the run had it, after
-    ``Last-Event-ID`` (else ``after_seq``, else 0) as SSE: the stored ones, then the
-    live ones. It ends after the last event of the run's stay. A run with no session
-    yet is a 404. ``Work.run_events`` reads them: the service in the process that
-    serves it, else its NATS client, from the serving engine."""
+    """The events of the run's agent session while the run had it (its current stay,
+    ``naas_abi_core.services.work.host.run_events``), after ``Last-Event-ID`` (else
+    ``after_seq``, else 0) as SSE: the stored ones, then the live ones. A run with no
+    session yet is a 404. ``Work.run_events`` reads them: the service in the process
+    that serves it, else its NATS client, from the serving engine. When the stream ends
+    (the run is not live and the turn that ran at its end ended, or it is gone), it
+    sends ``event: end``: a client stops there, and opens it again when the run is live
+    again. A stream whose read fails gets no ``end``: the client connects again."""
     detail = await _task(service, user, task_id)
     run = next((r for r in detail.runs if r.id == run_id), None)
     if run is None or run.session_id is None:
@@ -956,8 +960,18 @@ async def run_events(
         sse.OPEN_STREAMS.give_back()
         raise
     return StreamingResponse(
-        sse.SseBody(stream).events(), media_type="text/event-stream", headers=sse.SSE_HEADERS
+        sse.SseBody(stream, last=_run_end(run_id)).events(),
+        media_type="text/event-stream",
+        headers=sse.SSE_HEADERS,
     )
+
+
+def _run_end(run_id: str) -> str:
+    """The last message of a run's stream that ended: the run is not live (or is gone),
+    so a client does not connect again. It has no ``id``: a client's ``Last-Event-ID``
+    stays the last event's."""
+    data = json.dumps({"run_id": run_id}, separators=(",", ":"))
+    return f"event: end\ndata: {data}\n\n"
 
 
 # -- workflows ---------------------------------------------------------------------

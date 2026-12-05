@@ -179,13 +179,16 @@ def _started(world: World, who: str = "mia") -> tuple[int, dict[str, Any]]:
 
 
 def _ends_cancelled(reader: SseReader) -> bool:
-    """The stream's last turn end is a cancel, and only the session's state comes after it.
-    The stop cancels the turn, then ends the run: when the cancel is quick, the
-    session's ``idle`` comes before the run's end, so it is part of the run."""
-    ends = [i for i, e in enumerate(reader.events) if e.event == "turn_end"]
-    assert ends, [e.event for e in reader.events]
-    last = reader.events[ends[-1]]
-    after = [e.event for e in reader.events[ends[-1] + 1 :]]
+    """The stream's last turn end is a cancel, only the session's state comes after it,
+    and the stream's ``end`` closes it. The stop cancels the turn, then ends the run:
+    when the cancel is quick, the session's ``idle`` comes before the run's end, so it is
+    part of the run."""
+    assert [name for name, _ in reader.without_id] == ["end"]
+    events = reader.events
+    ends = [i for i, e in enumerate(events) if e.event == "turn_end"]
+    assert ends, [e.event for e in events]
+    last = events[ends[-1]]
+    after = [e.event for e in events[ends[-1] + 1 :]]
     assert last.data["data"]["stop_reason"] == "cancelled", last.data
     assert set(after) <= {"status"}, after
     return True

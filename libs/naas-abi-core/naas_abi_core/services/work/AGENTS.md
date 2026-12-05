@@ -211,15 +211,19 @@ start and resume fails with "agent sessions are not available"); `WorkHost(..., 
   checks `work:GetTask` as the caller and reads them as the `work` account (`WorkHost.session_events`,
   `AgentSessionRuns.events`), from the run's last start or resume (`Run.asked_at`, on the wire `TaskRun.asked_at`)
   to its end and the end of the turn that ran then (`host/run_events.py`, `RunEventStream`). What its owner does with
-  the session after the run ended is not given. While the run is live, the stream reads the run again as the caller
-  (before an event newer than its last read, and every 2 s when quiet); it ends when the run is gone or the caller
-  may no longer read the task (`WorkNotFound`, `PermissionDeniedError`), or when the run started a new stay. Any other
-  failure of that read (`WorkUnknown`: a late host call, or a fence at a handover; `WorkUnavailable`; a fault) is
-  raised by the stream's `read` and does not end it: the reader opens it again after the last `seq` it got. Its cost:
-  a busy run is read again for almost each live event, on the serving engine's host loop, for each open stream (of
-  every API process, up to 256). That read is light (`_run_of`: the task's card, the `GetTask` check, the task's runs;
-  not `get_task`'s notes, files, links and history), and it is not made less often: an event given without it could
-  be the owner's next turn. A stream that starts after a `seq` reads the 64 events before it
+  the session after the run ended is not given. The stream reads the run again as the caller at most once in 2 s
+  (`RUN_CHECK_SECONDS`): an event newer than its last read waits for the next read, and is given only if that read
+  shows it in the stay (an event given with no read could be the owner's next turn). So a live run's events can come
+  up to 2 s late, and each open stream (of every API process, up to 256) reads the run at most once in 2 s, on the
+  serving engine's host loop. That read is light (`_run_of`: the task's card, the `GetTask` check, the task's runs;
+  not `get_task`'s notes, files, links and history). A run being resumed (live, still with the old stay's
+  `ended_at`) is read as ended at `ended_at` until a read shows its new stay; a read that shows a new stay moves the
+  stream on to it, and the events in between are not given. The stream ends when the run is not live and the turn
+  that ran at its end ended (or after 10 s), when the run is gone or the caller may no longer read the task
+  (`WorkNotFound`, `PermissionDeniedError`), or when the run moved to another session. Any other failure of that read
+  (`WorkUnknown`: a late host call, or a fence at a handover; `WorkUnavailable`; a fault) is raised by the stream's
+  `read` and does not end it (the event waits for the next read, 2 s later): the reader opens it again after the
+  last `seq` it got. A stream that starts after a `seq` reads the 64 events before it
   again (`REPLAY_EVENTS`), for the turn in progress only, and gives none of them: a client that connects again
   during the last turn gets its end, and a start point in the owner's later use gets nothing. The `seq` of the
   events given can skip. The serving engine applies these rules for every reader: in process (Nexus's

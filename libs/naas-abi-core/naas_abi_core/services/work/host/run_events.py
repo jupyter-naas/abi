@@ -8,12 +8,21 @@ then is theirs alone. So the events of a run are those of its current stay only:
 * to when it ended (``ended_at``), and the end of the turn that ran then (a stop
   cancels the turn: its last events can come just after the run's end).
 
-A run that is live when the stream opens is read again (as the caller, who must still
-read its task) before the stream gives an event later than the last read, and every
-``RUN_CHECK_SECONDS`` while no event comes. Once the run ended, the stream ends after
-its last event. A run that started a new stay meanwhile (a resume) ends the stream at
-the last event read while the old stay was live: a client that connects again (an
-``EventSource`` does, with ``Last-Event-ID``) gets the events of the new stay.
+The stream reads the run again (as the caller, who must still read its task) at most
+once in ``RUN_CHECK_SECONDS``. An event later than the last read waits for the next
+read: it is given only when that read shows it in the stay. So, while a run is live, its
+events can come up to ``RUN_CHECK_SECONDS`` late. A read that fails with an error that
+is not "gone" or "refused" is raised by ``read``, and the event waits for the next one.
+
+* A run that is being resumed (live, its new stay not begun: it still has the old
+  stay's ``ended_at``) is read as ended at ``ended_at``. An event after that waits until
+  a read shows the new stay, which it is then of or not.
+* A read that shows a new stay (a resume) moves the stream on to it: the events between
+  the last one given and the new stay's start are not given (the end of the old stay,
+  or what the owner did between the two).
+* The stream ends once the run is not live and the turn that ran at its end ended (or
+  after ``TURN_END_SECONDS``), when the run is gone or the caller may no longer read it,
+  or when the run moved to another session.
 
 A stream that starts after a ``seq`` (a client that connects again) reads the
 ``REPLAY_EVENTS`` events before it too, for the turn in progress only: it gives none
@@ -27,6 +36,7 @@ The serving engine applies these rules, also for a reader over NATS (``run_event
 
 from __future__ import annotations
 
+import enum
 import time
 from collections.abc import Callable
 from datetime import UTC, datetime
@@ -39,7 +49,7 @@ from naas_abi_core.services.agent_session.AgentSessionPorts import (
 from naas_abi_core.services.work.runs.domain.models import RunStatus
 from naas_abi_core.services.work.WorkPorts import Run
 
-# How often a live run is read again while no event comes.
+# At most one read of the run in this time.
 RUN_CHECK_SECONDS = 2.0
 # How long the stream waits, after the run ended, for the end of the turn that ran then.
 TURN_END_SECONDS = 10.0
@@ -58,6 +68,12 @@ def stay_start(run: Run) -> datetime:
     return run.asked_at or run.started_at
 
 
+class _Stay(enum.Enum):
+    LIVE = "live"  # the stay runs: its events up to the last read
+    RESUMING = "resuming"  # live, the new stay not begun: read as ended until it begins
+    ENDED = "ended"  # the run is not live: its events up to its end, and its last turn
+
+
 class RunEventStream(SessionEventStream):
     """The events of ``run``'s current stay after ``after_seq``, from the session's
     ``stream``, which starts at most ``REPLAY_EVENTS`` events before it (``replay_from``):
@@ -72,6 +88,7 @@ class RunEventStream(SessionEventStream):
         read_run: Callable[[], Run | None],
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
         monotonic: Callable[[], float] = time.monotonic,
+        sleep: Callable[[float], None] = time.sleep,
         *,
         after_seq: int = 0,
     ) -> None:
@@ -80,18 +97,20 @@ class RunEventStream(SessionEventStream):
         self._read_run = read_run
         self._clock = clock
         self._monotonic = monotonic
+        self._sleep = sleep
+        self._session_id = run.session_id
         self._since = stay_start(run)
-        self._live = is_live(run)
-        self._until = None if self._live else run.ended_at
         self._checked_at = clock()
         self._checked_mono = monotonic()
-        self._ended_mono: float | None = None if self._live else monotonic()
+        # An event later than the last read: it waits for the next one.
+        self._held: SessionEvent | None = None
         self._turn: str | None = None  # the turn in progress, as its events show it
         self._done = False
+        self._apply(run)
 
     @property
     def ended(self) -> bool:
-        return self._done or self._stream.ended
+        return self._done or (self._held is None and self._stream.ended)
 
     @ended.setter
     def ended(self, value: bool) -> None:
@@ -99,66 +118,108 @@ class RunEventStream(SessionEventStream):
         self._done = self._done or value
 
     def read(self, timeout: float | None = None) -> SessionEvent | None:
-        if self.ended:
+        if self._done:
             return None
-        event = self._stream.read(timeout)
+        event, self._held = self._held, None
+        if event is None:
+            if self._stream.ended:
+                return None
+            event = self._stream.read(timeout)
         if event is None:
             self._quiet()
             return None
-        if event.at < self._since:
-            return None  # before this stay: an earlier stay, or what the owner did then
-        if self._live and event.at > self._checked_at:
+        while True:
+            if event.at < self._since:
+                return None  # before this stay: an earlier stay, or what the owner did then
+            if self._given(event):
+                self._follow_turn(event)
+                # A replayed one (up to the start point) is read only.
+                return event if event.seq > self._after else None
+            if self._stay is _Stay.ENDED:
+                self._done = True  # after the run's end, and not of its last turn
+                return None
+            # Later than the last read (a live stay), or after the end of a stay that a
+            # resume will follow: the next read says whether it is of the stay.
+            self._held = event  # also when the read fails: the next read tries again
+            if not self._wait_for_check(timeout):
+                return None
             self._check()
+            self._held = None
             if self._done:
                 return None
-        if not self._live and not self._of_the_stay(event):
-            self._done = True
-            return None
-        self._follow_turn(event)
-        return event if event.seq > self._after else None  # a replayed one: read only
 
     def close(self) -> None:
         self._stream.close()
 
-    def _of_the_stay(self, event: SessionEvent) -> bool:
-        """Of an ended run: up to its end, then the events of the turn that ran then."""
+    def _given(self, event: SessionEvent) -> bool:
+        """Whether ``event`` (of this stay or later) is of the stay, as the last read
+        showed it."""
+        if self._stay is _Stay.LIVE:
+            return event.at <= self._checked_at
         if self._until is not None and event.at <= self._until:
             return True
         return self._turn is not None and event.turn_id == self._turn
 
+    def _wait_for_check(self, timeout: float | None) -> bool:
+        """Waits for the time of the next read, at most ``timeout``: whether it came."""
+        wait = RUN_CHECK_SECONDS - (self._monotonic() - self._checked_mono)
+        if wait <= 0:
+            return True
+        if timeout is not None and wait > timeout:
+            self._sleep(timeout)
+            return False
+        self._sleep(wait)
+        return True
+
     def _follow_turn(self, event: SessionEvent) -> None:
         if event.kind is EventKind.TURN_END:
             self._turn = None
-            if not self._live and (self._until is None or event.at > self._until):
+            if self._stay is _Stay.ENDED and (
+                self._until is None or event.at > self._until
+            ):
                 self._done = True  # the run ended, and so did the turn that ran then
         elif event.turn_id is not None:
             self._turn = event.turn_id
 
     def _quiet(self) -> None:
-        """No event came: read a live run again from time to time; end the stream of an
-        ended run once its last turn ended, or after ``TURN_END_SECONDS``."""
+        """No event came: read a live run again in time; end the stream of an ended run
+        once its last turn ended, or after ``TURN_END_SECONDS``."""
         now = self._monotonic()
-        if self._live and now - self._checked_mono >= RUN_CHECK_SECONDS:
+        if (
+            self._stay is not _Stay.ENDED
+            and now - self._checked_mono >= RUN_CHECK_SECONDS
+        ):
             self._check()
-        if not self._live and not self._done:
-            assert self._ended_mono is not None
+        if self._stay is _Stay.ENDED and not self._done:
             if self._turn is None or now - self._ended_mono >= TURN_END_SECONDS:
                 self._done = True
 
     def _check(self) -> None:
         checked_at = self._clock()
+        self._checked_mono = self._monotonic()  # a read that fails waits its time too
         run = self._read_run()
-        self._checked_mono = self._monotonic()
-        if run is None or stay_start(run) != self._since:
-            # Gone, no longer readable, or a new stay: what came after the last read
-            # may be the owner's alone.
-            self._done = True
+        if run is None or run.session_id != self._session_id:
+            self._done = True  # gone, no longer readable, or on another session
             return
+        start = stay_start(run)
+        if start != self._since:
+            # A new stay: what came between the last event given and its start may be
+            # the owner's alone. The old stay's last turn is not followed any more.
+            self._since = start
+            self._turn = None
         self._checked_at = checked_at
+        self._apply(run)
+
+    def _apply(self, run: Run) -> None:
+        """The stay as ``run`` shows it."""
         if not is_live(run):
-            self._live = False
-            self._until = run.ended_at
-            self._ended_mono = self._checked_mono
+            self._stay, self._until = _Stay.ENDED, run.ended_at
+            self._ended_mono = self._monotonic()
+        elif run.ended_at is not None and run.ended_at >= self._since:
+            # Being resumed: it keeps the old stay's times until its new stay begins.
+            self._stay, self._until = _Stay.RESUMING, run.ended_at
+        else:
+            self._stay, self._until = _Stay.LIVE, None
 
 
 def replay_from(after_seq: int) -> int:
