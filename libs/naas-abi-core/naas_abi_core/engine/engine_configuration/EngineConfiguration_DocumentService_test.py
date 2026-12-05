@@ -80,6 +80,7 @@ services:
 
 def test_service_is_not_loaded_without_dependency():
     configuration = Mock(nats=None)  # not NATS mode, which loads every service
+    configuration.services.work = None  # the work service needs the document service
     services = EngineServiceLoader(configuration).load_services({})
     assert not services.document_available()
     configuration.services.document.load.assert_not_called()

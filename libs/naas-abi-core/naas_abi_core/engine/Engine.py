@@ -276,6 +276,7 @@ class Engine(IEngine):
         # NATS, in the process that serves (``serve_agent_sessions``).
         if claim is Claim.SERVING:
             self.__start_agent_sessions()
+            self.__start_work()
         if self.__ownership is not None and claim is Claim.SERVING:
             self.__ownership.keep(
                 on_fenced=self.__stop_serving, on_restored=self.__serve
@@ -734,6 +735,7 @@ class Engine(IEngine):
             self.__start_outbox_relay()
         self.__start_jobs()
         self.__start_agent_sessions()
+        self.__start_work()
         self.__backfill_collection_models()
 
     def serve_agent_sessions(self) -> None:
@@ -744,6 +746,36 @@ class Engine(IEngine):
         With NATS, the lease decides, and this does nothing."""
         if self.__configuration.nats is None:
             self.__start_agent_sessions()
+
+    def serve_work(self) -> None:
+        """Without NATS, the process that serves (the API) serves the work service
+        of ``services.work``, as it runs agent sessions. With NATS, the serving
+        engine does, and this does nothing. Among the processes that serve it, the
+        one that holds the work lease answers; the others answer "unavailable"."""
+        if self.__configuration.nats is None:
+            self.__start_work()
+
+    def __start_work(self) -> None:
+        """Serve the work service from this engine once it holds the work lease:
+        it adopts what a stopped process left first."""
+        work = self.__services.work if self.__services.work_available() else None
+        if work is not None and hasattr(work, "start"):
+            with as_service_account("engine"):
+                work.start(self.__instance_id)
+
+    def __stop_work(self) -> None:
+        """Before the engine's lease goes: the work lease is released, and a
+        standby serves the work service once it adopted."""
+        services = getattr(self, "_Engine__services", None)
+        if services is None or not services.work_available():
+            return
+        stop = getattr(services.work, "stop", None)
+        if stop is None:
+            return
+        try:
+            stop()
+        except Exception as exc:  # noqa: BLE001 - shutdown goes on
+            logger.warning(f"Engine.shutdown: stopping the work service failed: {exc}")
 
     def __start_agent_sessions(self) -> None:
         """Run agent sessions on this serving engine: a crashed runner's sessions
@@ -968,6 +1000,8 @@ class Engine(IEngine):
             set_default_agent_checkpointer(None)
         # Agent turns end "interrupted" while this engine still holds the lease.
         self.__stop_agent_sessions()
+        # The work lease goes with it: a standby adopts, then serves.
+        self.__stop_work()
         # Free the lease before draining: a standby takes over while this engine
         # finishes what it already received (shared backends make the overlap safe).
         ownership, self.__ownership = self.__ownership, None
