@@ -113,6 +113,9 @@ def two(request, tmp_path) -> Iterator[Two]:
                         process.hub.stop()
                         for reader in process.readers:
                             reader.close()
+                    # A stopped hub's subscription ends at its next message.
+                    relay_bus.publish(changes.TOPIC, "end", b"{}")
+                    time.sleep(0.2)
         finally:
             remote.stop()
             relay.stop()
