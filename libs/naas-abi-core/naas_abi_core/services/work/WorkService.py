@@ -18,6 +18,12 @@ the caller may not read gives no title. A move that approves a stage (over a `yo
 the first column that builds: QA to Done, on Standard) needs `ApproveStage` as well as `MoveTask`; so does a run
 start that moves the task over one.
 
+A run's agent session belongs to the person who starts the run (or moves its task), and is placed under the task's
+project: a run start also needs `agent_session:StartSession` there, as the caller, when runs start agent sessions
+(`AgentSessionRuns`); the `agent_session` service checks it again with `UseProfile` and the offer. A stop cancels
+the session's turn as the work service's account (`builtin.work`); in a process that runs no agent it is
+`WorkUnavailable`, and nothing was done.
+
 Without IAM (a service used on its own, in tests), nothing is checked. Each change is recorded in `History` (the
 activity log) after it is done.
 """
@@ -27,7 +33,7 @@ from __future__ import annotations
 import contextlib
 import dataclasses
 import logging
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from typing import TYPE_CHECKING, Any, TypeVar
 
 from naas_abi_core.engine.call_context import call_subject, current_call_context
@@ -98,6 +104,7 @@ log = logging.getLogger(__name__)
 T = TypeVar("T")
 
 WORKSPACE_SERVICE, WORKSPACE_TYPE = "nexus", "workspace"
+AGENT_SESSION = "agent_session"
 ORGANISATION_STEP = ("nexus", "organization")
 KEY_PREFIX = "project"
 
@@ -111,6 +118,8 @@ _CONFLICTS: tuple[type[BaseException], ...] = (
     run_models.RunChanged,
     VersionConflict,
 )
+# The agent session service does not serve here now: nothing was done.
+_UNAVAILABLE: tuple[type[BaseException], ...] = (run_models.SessionUnavailable,)
 _INVALID: tuple[type[BaseException], ...] = (
     board_models.TaskError,
     project_models.ProjectError,
@@ -128,14 +137,17 @@ class WorkService(ServiceBase):
         *,
         lease_seconds: float = LEASE_SECONDS,
         sweep_seconds: float = SWEEP_SECONDS,
+        profiles: Mapping[str, str] | None = None,
     ) -> None:
-        """`host`: the host it serves on; without one, `start` builds it on the engine's document service and object
-        storage. `history`: who did what; the engine's activity log once wired, when not given."""
+        """`host`: the host it serves on; without one, `start` builds it on the engine's document service, object
+        storage, `agent_session` service and bus. `history`: who did what; the engine's activity log once wired, when
+        not given. `profiles`: the `agent_session` profile of each agent provider (the provider's id when absent)."""
         super().__init__()
         self._host = host
         self._history = history
         self._lease_seconds = lease_seconds
         self._sweep_seconds = sweep_seconds
+        self._profiles = dict(profiles or {})
         self._guard = ServiceGuard.of(CATALOG, self)
 
     def set_services(self, services: IEngine.Services) -> None:
@@ -171,6 +183,8 @@ class WorkService(ServiceBase):
         return self._host
 
     def _build_host(self, owner: str | None) -> WorkHost:
+        """Runs start agent sessions of the engine's `agent_session` service, and hear their states on the bus.
+        Without the service, each start is refused (`RefusingRuns`)."""
         from naas_abi_core.services.iam.enforcement import own_storage
         from naas_abi_core.services.work.store.change_events import (
             OutboxChangeEvents,
@@ -178,14 +192,39 @@ class WorkService(ServiceBase):
         from naas_abi_core.services.work.store.documents import WorkStore
 
         services = self.services
-        return WorkHost(
+        sessions = (
+            self.agent_sessions(services.agent_session)
+            if services.agent_session_available()
+            else None
+        )
+        host = WorkHost(
             WorkStore.on(services.document, OutboxChangeEvents()),
             own_storage(services.object_storage),
+            sessions=sessions,
             organisation_of=self.organisation_of,
             owner=owner,
             lease_seconds=self._lease_seconds,
             sweep_seconds=self._sweep_seconds,
         )
+        if sessions is not None and services.bus_available():
+            from naas_abi_core.services.work.runs.adapters.secondary.agent_session_runs import (
+                AgentSessionRunEvents,
+            )
+
+            AgentSessionRunEvents(services.bus).follow(host.session_reported)
+        return host
+
+    def agent_sessions(self, sessions: Any) -> Any:
+        """`Runs` on `sessions` (`AgentSessions`): the runs' sessions placed under their projects."""
+        from naas_abi_core.services.work.runs.adapters.secondary.agent_session_runs import (
+            AgentSessionRuns,
+        )
+
+        return AgentSessionRuns(sessions, self._project_container, self._profiles)
+
+    def _project_container(self, workspace_id: str, project_id: int) -> str:
+        """The IAM container of a project of the workspace, where its runs' sessions are placed."""
+        return self._project_name(project_id, workspace_id)
 
     # Projects
 
@@ -639,6 +678,7 @@ class WorkService(ServiceBase):
     def start_run(self, task_id: int, agent: str) -> Run:
         card, workspace = self._task_place(task_id)
         self._require_task("StartRun", card, workspace)
+        self._require_session_start(card, workspace)
         approves = self._allowed(
             "ApproveStage",
             lambda: self._task_name(card.id, card.project_id, workspace),
@@ -676,6 +716,26 @@ class WorkService(ServiceBase):
             run=started.id,
         )
         return _run(started)
+
+    def _require_session_start(self, card: board_models.Task, workspace: str) -> None:
+        """When runs start agent sessions: the caller may start one under the task's project (`StartSession`), as
+        the agent session service checks it again at the start."""
+        iam = self._iam()
+        if iam is None or not self.host.runs_sessions:
+            return
+        subject = call_subject()
+        project = self._project_name(card.project_id, workspace)
+        iam.require(
+            f"{AGENT_SESSION}:StartSession",
+            resource_name(
+                AGENT_SESSION,
+                "session",
+                [subject or "anonymous", NEW_ID],
+                kind="path",
+                container=project,
+            ),
+            not_found=lambda: WorkNotFound(f"No task #{card.id}"),
+        )
 
     def stop_run(self, task_id: int, run_id: str) -> Run:
         card, workspace = self._task_place(task_id)
@@ -801,6 +861,8 @@ class WorkService(ServiceBase):
             raise WorkNotFound(str(missing)) from missing
         except _CONFLICTS as changed:
             raise WorkConflict(str(changed)) from changed
+        except _UNAVAILABLE as unavailable:
+            raise WorkUnavailable(str(unavailable)) from unavailable
         except _INVALID as refused:
             raise WorkInvalid(str(refused)) from refused
 

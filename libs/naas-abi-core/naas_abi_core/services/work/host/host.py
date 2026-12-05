@@ -12,6 +12,12 @@ each workspace that has projects and adopts what a stopped process left (`Worksp
 `RunService.adopt`, the links); only then does it serve. A workspace it meets later is composed and adopted at its
 first call. While it serves, it runs the sweep rules (`WorkspaceWork.sweep`) every `sweep_seconds`.
 
+The host follows the agent sessions of its runs (`RunEvents`): the `agent_session` service reports a change of a
+session's state (`session_reported`, from its bus topic), and the host reads that state and gives it to the stage
+engine (`RunService.session_changed`). The sessions it follows are those its workspaces' stage engines started, and
+the live ones of their runs at adoption and at each sweep, when it reads each one's state again
+(`WorkspaceWork.follow_up`): a report that comes twice gives the same result, and one the bus lost is late, not lost.
+
 A host that loses the lease (a refused renewal, or a lease that runs out before its renewal) is fenced at once: it
 stops serving, cancels every task on its loop (the calls in flight, the adoption or the sweep, and the domains'
 background work) and forgets its compositions. It adopts again when it takes the lease back. `stop` refuses new
@@ -47,6 +53,11 @@ from naas_abi_core.services.work.projects.adapters.secondary.document_project_re
 )
 from naas_abi_core.services.work.runs.adapters.secondary.refusing_runs import (
     RefusingRuns,
+)
+from naas_abi_core.services.work.runs.domain.models import (
+    SessionStart,
+    SessionStarted,
+    SessionState,
 )
 from naas_abi_core.services.work.runs.ports import Runs
 from naas_abi_core.services.work.store.documents import WorkStore
@@ -114,12 +125,19 @@ class WorkHost:
         self._job: asyncio.Task[None] | None = None  # an adoption or a sweep
         self._calls: set[asyncio.Task[object]] = set()  # the operations in flight
         self._expiry: asyncio.TimerHandle | None = None
+        # The agent sessions of runs it follows: (workspace, task) by session id.
+        self._following: dict[str, tuple[str, int]] = {}
 
     # Life
 
     @property
     def owner(self) -> str:
         return self._lease.owner
+
+    @property
+    def runs_sessions(self) -> bool:
+        """Whether its runs start agent sessions (not `RefusingRuns`)."""
+        return not isinstance(self._sessions, RefusingRuns)
 
     @property
     def serving(self) -> bool:
@@ -213,12 +231,19 @@ class WorkHost:
                     self._objects,
                     workspace,
                     organisation,
-                    self._sessions,
+                    _Followed(self._sessions, self._following, workspace),
                     _HostLabels(self),
                     self._clock,
                 )
                 await work.adopt()
-            self._workspaces[workspace] = work
+                self._workspaces[workspace] = work
+                try:
+                    await self._follow_up(workspace, work)
+                except Exception:
+                    log.exception(
+                        "work host: the sessions of workspace %s were not read",
+                        workspace,
+                    )
             return work
 
     async def task(self, task_id: int) -> Task | None:
@@ -229,6 +254,44 @@ class WorkHost:
         """The workspace a project's stored document names; None for no project."""
         stored = await self._store.get(PROJECTS, str(project_id))
         return None if stored is None else str(stored.data["workspace"])
+
+    # The agent sessions of runs (`RunEvents`)
+
+    def session_reported(self, session_id: str) -> None:
+        """The `agent_session` service reported a change of a session's state: a turn started or ended, a request
+        opened, the session stopped or failed. From any thread, at least once, in any order. Only a session of a run it
+        follows, while it serves: the stage engine reads its state now, as the engine, and acts on it."""
+        loop = self._loop
+        if loop is None or not self.serving or session_id not in self._following:
+            return
+        with as_service_account("engine"):
+            asyncio.run_coroutine_threadsafe(self._reported(session_id), loop)
+
+    async def _reported(self, session_id: str) -> None:
+        found = self._following.get(session_id)
+        if found is None or not self.serving:
+            return
+        workspace, task_id = found
+        work = self._workspaces.get(workspace)
+        if work is None:
+            return
+        try:
+            state = await self._sessions.state(session_id)
+            if state is not None:
+                await work.runs.session_changed(task_id, session_id, state)
+        except Exception:
+            log.exception(
+                "work host: the report of agent session %s failed", session_id
+            )
+
+    async def _follow_up(self, workspace: str, work: WorkspaceWork) -> None:
+        """Follows the workspace's live sessions, each one's state read again (`WorkspaceWork.follow_up`)."""
+        live = await work.follow_up()
+        for session_id, place in list(self._following.items()):
+            if place[0] == workspace and session_id not in live:
+                del self._following[session_id]
+        for session_id, task_id in live.items():
+            self._following[session_id] = (workspace, task_id)
 
     async def settled(self) -> None:
         """Waits for the work the domains started in the background (tests, `stop`)."""
@@ -295,6 +358,7 @@ class WorkHost:
             log.warning("work host %s: %s; it stops serving", self.owner, reason)
         self._ready = False
         self._workspaces = {}
+        self._following = {}
         self._composing = None
         self._job = None
         if self._expiry is not None:
@@ -325,6 +389,7 @@ class WorkHost:
         """Composes and adopts each workspace with projects, then serves. It ends early when the lease is lost. A
         workspace whose adoption fails is adopted again at its first call."""
         self._workspaces = {}
+        self._following = {}
         for workspace in await self._known_workspaces():
             if not self._holds(term):
                 return
@@ -353,6 +418,7 @@ class WorkHost:
                 return
             try:
                 await work.sweep(now)
+                await self._follow_up(workspace, work)
             except Exception:
                 log.exception("work host: the sweep of workspace %s failed", workspace)
 
@@ -391,6 +457,38 @@ class WorkHost:
             self._lease.forget()
             return
         await self._lease.release()
+
+
+class _Followed:
+    """The agent sessions of one workspace's stage engine: the host follows each session it starts."""
+
+    def __init__(
+        self, sessions: Runs, following: dict[str, tuple[str, int]], workspace: str
+    ) -> None:
+        self._sessions = sessions
+        self._following = following
+        self._workspace = workspace
+
+    async def start(self, spec: SessionStart) -> SessionStarted:
+        started = await self._sessions.start(spec)
+        if spec.task_id is not None:
+            self._following[started.session_id] = (self._workspace, spec.task_id)
+        return started
+
+    async def resume(self, session_id: str, prompt: str) -> SessionStarted:
+        return await self._sessions.resume(session_id, prompt)
+
+    async def prompt(self, session_id: str, text: str) -> None:
+        await self._sessions.prompt(session_id, text)
+
+    async def cancel(self, session_id: str) -> None:
+        await self._sessions.cancel(session_id)
+
+    async def stop(self, session_id: str) -> None:
+        await self._sessions.stop(session_id)
+
+    async def state(self, session_id: str) -> SessionState | None:
+        return await self._sessions.state(session_id)
 
 
 class _HostLabels:

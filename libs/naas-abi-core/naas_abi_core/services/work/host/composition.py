@@ -144,6 +144,15 @@ class WorkspaceWork:
             changed += await self.board.sweep_history(project_id, now)
         return changed
 
+    async def follow_up(self) -> dict[str, int]:
+        """Each live agent session of the workspace's runs, its state read again and acted on as a report
+        (`RunService.follow_up`): a report the bus lost is late, not lost. The live sessions, by id, with their task's
+        id."""
+        live: dict[str, int] = {}
+        for project_id in await self.board.project_ids():
+            live.update(await self.runs.follow_up(project_id))
+        return live
+
     async def settled(self) -> None:
         """Waits for the work the domains started in the background (tests, shutdown)."""
         await self.runs.settled()
@@ -159,7 +168,8 @@ def compose(
     labels: ProjectLabels,
     clock: Callable[[], datetime] = lambda: datetime.now(UTC),
 ) -> WorkspaceWork:
-    """`sessions`: the agent sessions runs start (`RefusingRuns` until the `agent_session` client binds them).
+    """`sessions`: the agent sessions runs start (`AgentSessionRuns`, or `RefusingRuns` without the `agent_session`
+    service).
     `labels`: the names of the projects the board's links reach, in every workspace."""
     workflow_catalog: list[
         WorkflowCatalog

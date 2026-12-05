@@ -165,12 +165,39 @@ workflows and approves stages. Tasks and schedules are placed in their project, 
 coordinators in a project, a workspace or an organisation. Kernel catalog (`kernel_catalogs.py`, the broker's
 `KERNEL_SERVICES`, `roles.py`), and a group of Nexus's Access › Services ("Work"): a workspace can cap it.
 
+**Runs on agent sessions** (`runs/adapters/secondary/agent_session_runs.py`). `WorkService._build_host` binds
+`runs.Runs` to the engine's `agent_session` service (`AgentSessionRuns`) when it has one, else `RefusingRuns` (each
+start and resume fails with "agent sessions are not available"); `WorkHost(..., sessions=...)` takes it.
+- **Who acts.** A start, a resume and a prompt are the caller's: the session belongs to the person the run acts for,
+  and is placed under the task's project (`.../nexus:workspace/W/work:project/P/agent_session:session/<owner>/<id>`).
+  `work:StartRun` also needs `agent_session:StartSession` there, as the caller (`WorkService._require_session_start`),
+  and the `agent_session` service checks it again with `UseProfile` and the workspace's offer. A cancel, a stop and a
+  read of the state are the work service's account's (`work`, policy `builtin.work`): `GetSession`, `ReadEvents` and
+  `Cancel` on the sessions under a `work:project`, and no other `agent_session` action. Only the session's owner
+  prompts it or answers its requests.
+- **A stop** cancels the turn in progress (the session stays open, and can be resumed). In a process that does not run
+  the agent (no runner) the `agent_session` service refuses the cancel: the stop is `WorkUnavailable` (`SessionUnavailable`)
+  and the run is unchanged, so the user sees the true result. With the work lease, the serving engine runs both the
+  work host and the `agent_session` runner, so a stop through the API reaches the engine that runs the agent.
+- **Profiles.** `services.work.profiles` (`EngineConfiguration_WorkService.py`) gives the `agent_session` profile of
+  each agent provider (`claude: claude-code`); a provider it does not name is a profile id itself.
+- **States.** `stopped` and `closed` are an ended session to the stage engine (`SessionState.CLOSED`), `failed` is
+  `FAILED`.
+- **RunEvents.** `AgentSessionRunEvents` subscribes once per process to the `agent_session` bus topic (every routing
+  key) and gives the session id of each `status` event to `WorkHost.session_reported`, from the bus's thread. The host
+  reads the session's state (as the engine) and calls `RunService.session_changed` for the sessions its workspaces
+  started. Delivery is at least once, in no set order, and a message can be lost, so each handler acts on the state it
+  reads then and is idempotent: a report of a state the run has already changes nothing, and a run still `starting`
+  is left to its start. `RunService._catch_up` reads the state once after a start goes live (a report before the run
+  names its session is lost), and `RunService.follow_up`, at each adoption and each sweep, reads every live run's
+  session again.
+- **The events of a run** are its session's: Nexus's `GET /api/work/tasks/{task_id}/runs/{run_id}/events` (SSE) checks
+  `work:GetTask` and reads them as the `work` account.
+
 **Not composed yet**, each with what binds it later:
 
 | Port | Now | Later |
 |---|---|---|
-| `runs.Runs` | `RefusingRuns`: each start and resume fails with "agent sessions are not available" | The `agent_session` service's client |
-| `runs.RunEvents` | None: a session's turns move nothing | The `agent_session` bus topic |
 | `board.ArchiveRules` | `InMemoryArchiveRules`: nothing lands, so a final task archives | `LandingArchiveRules` on the landing service |
 | `board.Landings`, `board.Retargets`, `runs.Lands`, `runs.Forges`, `runs.ForgeTokens`, `runs.TaskIssues` | None: no task lands, no pull request opens | Landing, on the `source_control` adapters and the secret service |
 | `workflows.RecipeCheck`, `runs.OfferedModels` | `InMemoryRecipeCheck`: known providers only | The workspace's offered models |
@@ -557,8 +584,6 @@ These ports have an in-memory adapter and no ABI binding yet:
 | `runs.ForgeTokens`, `runs.ProjectSecrets` | The secret service: a project's forge token and the values of its secrets |
 | `runs.TaskIssues` | The issue sources |
 | `runs.LandingWait` | The landing service's own wait (`InMemoryLandingWait` for tests) |
-| `runs.Runs` | The `agent_session` service's client (`InMemoryRuns` for tests; the host binds `RefusingRuns` until then) |
-| `runs.RunEvents` (primary: `RunService.session_changed`) | The `agent_session` bus topic, with the API |
 | `runs.OfferedModels` | The offered models of the workspace (the offer readers) |
 | `runs.SecretSource` | The secret service: the names of a project's secrets |
 | `runs.TaskSource`, `runs.ProjectSource`, `runs.WorkflowSource` | Already joined (`BoardTasks`, `CatalogProjects`, `CatalogRunWorkflows`); composed by the host |

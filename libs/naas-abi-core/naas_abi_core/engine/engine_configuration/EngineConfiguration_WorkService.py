@@ -5,10 +5,13 @@ services:
   work:
     lease_seconds: 30     # the work lease: one process serves
     sweep_seconds: 300    # how often the holder runs the sweep rules
+    profiles:             # the agent_session profile of each agent provider (default: the provider's id)
+      claude: claude-code
 ```
 
 Its documents are in the engine's document service (namespace ``naas_abi_core.services.work``), its file bytes in
-the engine's object storage, and who did what in the activity log. In NATS mode only the serving engine serves it;
+the engine's object storage, and who did what in the activity log. A run starts an agent session of
+``services.agent_session`` (none configured: each start is refused) and hears its states on the bus. In NATS mode only the serving engine serves it;
 without NATS, the API process (``Engine.serve_work``). Among those, the process that holds the work lease serves
 (``services/work/host/lease.py``).
 """
@@ -28,6 +31,7 @@ class WorkServiceConfiguration(BaseModel):
 
     lease_seconds: float = Field(default=30.0, ge=3.0)
     sweep_seconds: float = Field(default=300.0, gt=0)
+    profiles: dict[str, str] = Field(default_factory=dict)
 
     @model_validator(mode="after")
     def sweep_after_lease(self) -> WorkServiceConfiguration:
@@ -42,7 +46,9 @@ class WorkServiceConfiguration(BaseModel):
         from naas_abi_core.services.work.WorkService import WorkService
 
         return WorkService(
-            lease_seconds=self.lease_seconds, sweep_seconds=self.sweep_seconds
+            lease_seconds=self.lease_seconds,
+            sweep_seconds=self.sweep_seconds,
+            profiles=self.profiles,
         )
 
     def local_storage(self, *, document: str | None = None) -> str | None:

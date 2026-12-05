@@ -481,7 +481,12 @@ IAM; the guard is described in [`services/iam/AGENTS.md`](../iam/AGENTS.md).
 - The owner is the call's (`call_subject`), never a request field.
 - **Only the owner acts.** A write by anyone else, a platform admin included,
   is `PermissionDeniedError`; a platform admin lists every session and reads
-  it.
+  it. One exception: a `Cancel` by a service account named in
+  `CANCELS_FOR_OWNERS` (the work service's `work`, acting for no user) needs
+  only its IAM grant. `builtin.work` gives that account `GetSession`,
+  `ReadEvents` and `Cancel` on the sessions under a `work:project` (a run's
+  session), so the work service stops a run and gives its events to whoever
+  may read the task; it never prompts, answers, resumes or closes a session.
 - A session the caller cannot see: `SessionNotFoundError` (404); one it sees
   but cannot act on: `PermissionDeniedError` (403).
 - `machine/<owner principal id>/<machine id>` is **personal** too, at the

@@ -129,6 +129,70 @@ def test_a_container_that_takes_its_parent_roles_is_reached_from_the_parent():
     assert not any(r.startswith("${scope}/nexus:workspace/") for r in viewer)
 
 
+def test_a_part_of_one_service_holds_the_resources_of_another():
+    """A role attached at the parent reaches the resources another catalog places in a
+    part (a work project holds the agent sessions of its runs)."""
+    found = registry()
+    found.register(
+        ActionCatalog(
+            "plan",
+            1,
+            resource_types=(
+                ResourceType(
+                    "board",
+                    container=True,
+                    parents=("nexus:workspace",),
+                    parent_roles=True,
+                ),
+            ),
+            actions=(
+                ActionSpec("CreateBoard", "admin", ("board",), creates=True),
+                ActionSpec("GetBoard", "read", ("board",)),
+            ),
+        )
+    )
+    found.register(
+        ActionCatalog(
+            "chat",
+            1,
+            resource_types=(ResourceType("thread", id="path", personal=True),),
+            actions=(
+                ActionSpec("GetThread", "read", ("thread",)),
+                ActionSpec("StartThread", "write", ("thread",), creates=True),
+            ),
+        )
+    )
+    member = roles.role_policy(roles.MEMBER, found)
+    reached = {
+        r
+        for s in member.document.statements
+        if "chat:StartThread" in s.actions
+        for r in s.resources
+    }
+    assert {
+        "${scope}/chat:thread/${principal.id}",
+        "${scope}/plan:board/*/chat:thread/${principal.id}/*",
+    } <= reached
+    # Through its owner only, as at the parent.
+    assert not any(r.endswith("chat:thread/*") for r in resources_of(member))
+
+
+def test_the_work_account_reads_and_cancels_the_sessions_of_runs_only():
+    policy = roles.work_policy()
+    assert roles.SERVICE_ACCOUNTS[roles.WORK_ACCOUNT] == roles.WORK == policy.id
+    [statement] = policy.document.statements
+    assert (statement.effect, set(statement.actions), statement.resources) == (
+        "Allow",
+        {
+            "agent_session:GetSession",
+            "agent_session:ReadEvents",
+            "agent_session:Cancel",
+        },
+        ("abi:*/work:project/*/agent_session:session/*",),
+    )
+    assert roles.WORK in {p.id for p in roles.builtin_policies(registry())}
+
+
 def test_admins_grant_roles_below_owner_only():
     admin = roles.role_policy(roles.ADMIN, registry())
     sids = ("AdminGrantsRolesBelowOwner", "AdminAttachesCustomerPolicies")

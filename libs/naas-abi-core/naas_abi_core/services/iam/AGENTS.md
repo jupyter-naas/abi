@@ -925,7 +925,10 @@ service's actions or types in its roles (`roles.py`):
   parent, so a built-in role attached at the parent (or reached there through
   `${my workspaces}`) counts at it and at what it holds, as if attached there
   (`roles._role_statements` adds `${scope}/<service>:<type>/*/<service>:<held type>/*`, and
-  `${scope}/<service>:<type>/*` for the container's own actions). A role attached at the
+  `${scope}/<service>:<type>/*` for the container's own actions). What a part holds may be
+  of another service: the parts of every catalog (`roles._parts`) apply to the types of each
+  catalog (a work `project` holds the agent sessions of its runs:
+  `${scope}/work:project/*/agent_session:session/${principal.id}/*`). A role attached at the
   container itself is unchanged, and a role of another parent reaches nothing in it. Only
   the built-in roles change: a customer policy names what it reaches (the work service's
   `project`: a workspace's Viewer reads its projects' boards). On the wire,
@@ -1247,6 +1250,12 @@ attachment per scope.
   group or with an invitation). Core IAM has no feature logic; that a feature outside
   Nexus's `enabled_features` is usable by nobody, the platform admin included, is Nexus's
   rule, applied before it asks IAM (`services/iam/authz.py` there).
+- **The work service's account.** `work` holds `builtin.work`: `agent_session:GetSession`,
+  `ReadEvents` and `Cancel` on `abi:*/work:project/*/agent_session:session/*` (sid
+  `RunSessions`), and nothing else. The work service reads the agent session of a run and
+  cancels its turn as `work`, after its own check on the task (`work:GetTask`,
+  `work:StopRun`); the `agent_session` service lets it cancel a session it does not own
+  (`CANCELS_FOR_OWNERS`). It is not a first-party account: it vouches for no user.
 - **First-party accounts.** `builtin.engine`, `builtin.api` and `builtin.job` are
   enumerated: one statement per service, each with a `sid` saying what needs it. The
   engine holds IAM's administration and the kernel services; `api` holds `nexus:*`, the

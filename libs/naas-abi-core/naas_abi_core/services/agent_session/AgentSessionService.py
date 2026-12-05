@@ -19,6 +19,7 @@ from naas_abi_core.engine.call_context import (
     ANONYMOUS_PRINCIPAL,
     as_service_account,
     call_subject,
+    current_call_context,
 )
 from naas_abi_core.services.agent_session.AgentSessionPorts import (
     FINAL_STATES,
@@ -89,6 +90,7 @@ from naas_abi_core.services.agent_session.ProfileService import (
 )
 from naas_abi_core.services.iam.guard import ServiceGuard
 from naas_abi_core.services.iam.IAMPorts import PermissionDeniedError
+from naas_abi_core.services.iam.roles import WORK_ACCOUNT
 from naas_abi_core.services.ServiceBase import ServiceBase
 
 if TYPE_CHECKING:
@@ -104,6 +106,11 @@ DIRECT_MISSING = {
     "organisation": "the organisation does not allow direct mode on enrolled machines",
     "machine": "the machine's node was not started with --allow-direct",
 }
+# The service accounts that cancel the turn of a session they do not own, when IAM
+# lets them (``Cancel`` on it): the work service's, for the people who stop a run
+# through its task (``builtin.work``: sessions under a ``work:project`` only). A
+# user, a platform admin included, acts on its own sessions only.
+CANCELS_FOR_OWNERS = frozenset({WORK_ACCOUNT})
 NO_OFFER_CHECK = (
     "Agent sessions are refused: no offer check is registered on this engine "
     "(the host that knows the workspaces' offers registers it at its start; "
@@ -238,6 +245,16 @@ class EventStream(SessionEventStream):
         if not self.ended:
             self.ended = True
             self._subscription.close()
+
+
+def _cancels_for_owners() -> bool:
+    """The call is one of ``CANCELS_FOR_OWNERS``'s, in process, for no user."""
+    context = current_call_context()
+    return (
+        context.on_behalf_of is None
+        and context.principal.kind == "service_account"
+        and (context.principal.name or context.principal.id) in CANCELS_FOR_OWNERS
+    )
 
 
 class AgentSessionService(ServiceBase, AgentSessions):
@@ -460,10 +477,16 @@ class AgentSessionService(ServiceBase, AgentSessions):
         return session
 
     def _act(self, action: str, session_id: str) -> tuple[Session, str]:
-        """A write: IAM, then only the owner (a platform admin reads only)."""
+        """A write: IAM, then only the owner (a platform admin reads only). A
+        ``Cancel`` by an account of ``CANCELS_FOR_OWNERS`` for no user is IAM's
+        alone."""
         session = self._check(action, session_id)
         principal = self._principal()
-        if self._guard.enforcing and principal != session.owner:
+        if (
+            self._guard.enforcing
+            and principal != session.owner
+            and not (action == "Cancel" and _cancels_for_owners())
+        ):
             raise PermissionDeniedError(
                 CATALOG.qualified(action),
                 f"agent_session:session/{session.owner}/{session.id}",

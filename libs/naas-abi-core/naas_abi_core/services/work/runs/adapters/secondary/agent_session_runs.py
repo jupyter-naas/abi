@@ -1,0 +1,232 @@
+"""The agent sessions of runs on the `agent_session` service: `Runs` (`AgentSessionRuns`) and what reports their
+states (`AgentSessionRunEvents`, the `RunEvents` port's binding).
+
+**Who acts.**
+
+- A start, a resume and a prompt are the caller's, as its `CallContext` gives it: the session belongs to the person
+  the run acts for (the call's user), and is placed under the task's project
+  (`.../nexus:workspace/W/work:project/P/agent_session:session/<owner>/<id>`). The `agent_session` service checks
+  `StartSession`, `UseProfile` and the workspace's offer as that person. A call for no person starts nothing. Only the
+  session's owner resumes or prompts it: anyone else's call fails (`SessionFailed`).
+- A cancel, a stop and a read of the state are the work service's account's (`work`, `builtin.work`): it holds
+  `GetSession`, `ReadEvents` and `Cancel` on the sessions under a `work:project`, and no other `agent_session` action.
+  A stop cancels the turn in progress: the session stays open until the `agent_session` service stops its idle agent,
+  and it can be resumed. A stop in a process that runs no agent fails with `SessionUnavailable`: nothing was done.
+
+**Profiles.** A run's agent session starts the `agent_session` profile its agent's provider names in `profiles`
+(`claude` -> `claude-code`), else the profile whose id is the provider's. The profile chooses the model: the
+workspace's offer is checked by the `agent_session` service.
+
+**States.** `stopped` (no live agent: it stopped when idle, or the engine restarted) and `closed` are an ended session
+to the stage engine (`SessionState.CLOSED`); a resume starts its agent again.
+
+**Reports.** `AgentSessionRunEvents` subscribes once to the `agent_session` bus topic (every routing key) and gives the
+session id of each `status` event (a turn started or ended, a request opened, the session stopped or failed) to its
+callback. Delivery is at least once and in no set order, and a message can be lost: the reader acts on the state it
+reads then, not on the event's, and reads every live session again from time to time (`RunService.follow_up`).
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from collections.abc import Callable, Mapping
+from typing import Any
+
+from naas_abi_core.engine.call_context import (
+    as_service_account,
+    current_call_context,
+    inside,
+)
+from naas_abi_core.services.agent_session.adapters.secondary.LivePublisherAdapters import (
+    TOPIC,
+    decode_event,
+)
+from naas_abi_core.services.agent_session.AgentSessionPorts import (
+    AgentSessionError,
+    EventKind,
+    ServiceNotRunningError,
+    SessionNotFoundError,
+    TurnRunningError,
+)
+from naas_abi_core.services.agent_session.AgentSessionPorts import (
+    SessionState as AgentState,
+)
+from naas_abi_core.services.iam.IAMPorts import IAMError, PermissionDeniedError
+from naas_abi_core.services.iam.roles import WORK_ACCOUNT
+from naas_abi_core.services.work.runs.domain.models import (
+    SessionBlocked,
+    SessionFailed,
+    SessionStart,
+    SessionStarted,
+    SessionState,
+    SessionUnavailable,
+)
+
+log = logging.getLogger(__name__)
+
+NO_PERSON = "A run's agent session starts for a person: this call acts for none."
+NOT_THE_OWNER = (
+    "Only the person this run's agent session belongs to resumes it or prompts it."
+)
+NO_TASK = "Only the agent sessions of tasks start here."
+
+_STATES: dict[AgentState, SessionState] = {
+    AgentState.STARTING: SessionState.STARTING,
+    AgentState.IDLE: SessionState.IDLE,
+    AgentState.RUNNING: SessionState.RUNNING,
+    AgentState.WAITING: SessionState.WAITING,
+    AgentState.STOPPED: SessionState.CLOSED,
+    AgentState.CLOSED: SessionState.CLOSED,
+    AgentState.FAILED: SessionState.FAILED,
+}
+
+
+def run_state(state: AgentState) -> SessionState:
+    """An agent session's state, as the stage engine reads it."""
+    return _STATES[state]
+
+
+class AgentSessionRuns:
+    """`Runs` on the `agent_session` service (`AgentSessions`: the service in process, or its client).
+    `project_container(workspace_id, project_id)`: the IAM container of a project, where its runs' sessions are
+    placed. `profiles`: the profile of each agent provider."""
+
+    def __init__(
+        self,
+        sessions: Any,
+        project_container: Callable[[str, int], str],
+        profiles: Mapping[str, str] | None = None,
+    ) -> None:
+        self._sessions = sessions
+        self._project_container = project_container
+        self._profiles = dict(profiles or {})
+        # The session of each run started here: a repeat of a start gives it again.
+        self._by_run: dict[str, str] = {}
+
+    def profile_of(self, provider: str) -> str:
+        return self._profiles.get(provider, provider)
+
+    async def start(self, spec: SessionStart) -> SessionStarted:
+        if (known := self._by_run.get(spec.run_id)) is not None:
+            return SessionStarted(known)
+        if spec.task_id is None or spec.project_id is None or spec.workspace_id is None:
+            raise SessionFailed(NO_TASK)
+        if current_call_context().user is None:
+            raise SessionFailed(NO_PERSON)
+        workspace_id, project_id = spec.workspace_id, spec.project_id
+        profile = self.profile_of(spec.preset.provider)
+
+        def start() -> Any:
+            container = self._project_container(workspace_id, project_id)
+            with inside(container):
+                return self._sessions.start(
+                    workspace_id=workspace_id,
+                    profile_id=profile,
+                    title=spec.label,
+                    prompt=_first_prompt(spec),
+                )
+
+        session = await _as_caller(start)
+        self._by_run[spec.run_id] = session.id
+        return SessionStarted(session.id)
+
+    async def resume(self, session_id: str, prompt: str) -> SessionStarted:
+        if prompt:
+            # A prompt starts a stopped session's agent again first.
+            await self.prompt(session_id, prompt)
+            return SessionStarted(session_id)
+        state = await _as_caller(lambda: self._sessions.resume(session_id))
+        return SessionStarted(session_id, waiting=state == AgentState.WAITING)
+
+    async def prompt(self, session_id: str, text: str) -> None:
+        try:
+            await _as_caller(lambda: self._sessions.prompt(session_id, text))
+        except SessionFailed as failed:
+            if isinstance(failed.__cause__, TurnRunningError):
+                if await self.state(session_id) is SessionState.WAITING:
+                    raise SessionBlocked(
+                        "The agent waits for an answer to a request."
+                    ) from failed.__cause__
+            raise
+
+    async def cancel(self, session_id: str) -> None:
+        await _as_account(lambda: self._sessions.cancel(session_id))
+
+    async def stop(self, session_id: str) -> None:
+        state = await self.state(session_id)
+        if state is None or state.ended:
+            return  # ended already, or never seen: nothing to stop
+        await self.cancel(session_id)
+
+    async def state(self, session_id: str) -> SessionState | None:
+        try:
+            session = await _as_account(lambda: self._sessions.get(session_id))
+        except SessionFailed:
+            return None
+        return run_state(session.state)
+
+
+def _first_prompt(spec: SessionStart) -> str:
+    """The brief, after the instructions of the run's organisation, workspace and project."""
+    return f"{spec.instructions}\n\n{spec.brief}" if spec.instructions else spec.brief
+
+
+async def _as_caller(call: Callable[[], Any]) -> Any:
+    """`call` in a worker thread, with the caller's `CallContext`; its refusals as `SessionFailed`."""
+    return await asyncio.to_thread(_failing, call, caller=True)
+
+
+async def _as_account(call: Callable[[], Any]) -> Any:
+    """`call` in a worker thread, as the work service's account; its refusals as `SessionFailed`."""
+
+    def as_account() -> Any:
+        with as_service_account(WORK_ACCOUNT):
+            return call()
+
+    return await asyncio.to_thread(_failing, as_account, caller=False)
+
+
+def _failing(call: Callable[[], Any], *, caller: bool) -> Any:
+    try:
+        return call()
+    except ServiceNotRunningError as exc:
+        raise SessionUnavailable(str(exc)) from exc
+    except SessionNotFoundError as exc:
+        raise SessionFailed("There is no such agent session.") from exc
+    except PermissionDeniedError as exc:
+        raise SessionFailed(
+            NOT_THE_OWNER if caller and "owner" in str(exc) else str(exc)
+        ) from exc
+    except (AgentSessionError, IAMError) as exc:
+        raise SessionFailed(str(exc)) from exc
+
+
+class AgentSessionRunEvents:
+    """The states of agent sessions as their `status` events report them, from the `agent_session` bus topic: one
+    subscription in this process, made by `follow`."""
+
+    def __init__(self, bus: Any) -> None:
+        self._bus = bus
+        self._callback: Callable[[str], None] | None = None
+
+    def follow(self, callback: Callable[[str], None]) -> None:
+        """Gives `callback` the session id of each `status` event, from the bus's thread. Once per process: a bus
+        subscription has no end; a later call only replaces the callback."""
+        first = self._callback is None
+        self._callback = callback
+        if first:
+            self._bus.subscribe(TOPIC, "#", self._on_message)
+
+    def _on_message(self, payload: bytes) -> None:
+        try:
+            event = decode_event(payload)
+        except Exception as exc:  # noqa: BLE001 - one bad message never stops the others
+            log.warning("work: an unreadable agent session event: %s", exc)
+            return
+        callback = self._callback
+        if event.kind is EventKind.STATUS and callback is not None:
+            try:
+                callback(event.session_id)
+            except Exception:
+                log.exception("work: an agent session report failed")

@@ -13,7 +13,9 @@ full access.
 ``builtin.module_bootstrap`` is what every module's service account holds,
 approved or not: its own discovery record and its own manifest.
 ``builtin.machine`` is what every machine's service account holds: its own
-keys, to rotate them (``machines.py``).
+keys, to rotate them (``machines.py``). ``builtin.work`` is what the work
+service's account holds: it reads the agent sessions of runs and cancels their
+turns, for the people who read and stop a run through its task.
 """
 
 from __future__ import annotations
@@ -52,6 +54,9 @@ IDP = "builtin.idp"
 JOB = "builtin.job"
 MODULE_BOOTSTRAP = "builtin.module_bootstrap"
 MACHINE = "builtin.machine"
+WORK = "builtin.work"
+# The work service's own account: it reads and cancels the agent sessions of runs (``work_policy``).
+WORK_ACCOUNT = "work"
 # Managed policies an older version stored, since removed: IAM drops them (and what
 # was attached) at boot, so no grant outlives its definition.
 RETIRED_POLICIES = (
@@ -86,7 +91,12 @@ ROLE_LEVELS: dict[str, frozenset[Level]] = {
 PLATFORM_MEMBER_ROLES = frozenset({MEMBER, ADMIN, OWNER})
 
 # The built-in service accounts and the policy each holds.
-SERVICE_ACCOUNTS: dict[str, str] = {"engine": ENGINE, "api": API, "idp": IDP}
+SERVICE_ACCOUNTS: dict[str, str] = {
+    "engine": ENGINE,
+    "api": API,
+    "idp": IDP,
+    WORK_ACCOUNT: WORK,
+}
 
 _ATTACHMENT_TYPE = ("iam", "attachment")
 # Viewing as a principal is its own statement, so that the statements the roles
@@ -213,8 +223,26 @@ def _chunks(actions: Sequence[str]) -> list[tuple[str, ...]]:
     ]
 
 
-def _role_statements(role: str, catalog: ActionCatalog) -> list[Statement]:
-    """One statement per (catalog, kind of resource) for ``role``'s levels."""
+def _parts(registry: CatalogRegistry) -> list[str]:
+    """The container types that are a part of their parent (``parent_roles``), of every
+    catalog: a role attached at the parent reaches them, and what they hold of any
+    service, as if attached there (a ``work:project`` holds its tasks and the agent
+    sessions of its runs)."""
+    return [
+        f"${{scope}}/{catalog.service}:{t.name}/*/"
+        for catalog in registry.all()
+        if catalog.flags_known
+        for t in catalog.resource_types
+        if t.placement == "placed" and t.container and t.parent_roles
+    ]
+
+
+def _role_statements(
+    role: str, catalog: ActionCatalog, parts: Sequence[str] | None = None
+) -> list[Statement]:
+    """One statement per (catalog, kind of resource) for ``role``'s levels. ``parts``:
+    the containers of every catalog that are a part of their parent (``_parts``); the
+    catalog's own when not given."""
     levels = ROLE_LEVELS[role]
     if catalog.service in _ADMIN_ONLY_SERVICES and role in (VIEWER, MEMBER):
         return []
@@ -237,11 +265,12 @@ def _role_statements(role: str, catalog: ActionCatalog) -> list[Statement]:
     }
     # The container types that are a part of their parent (``parent_roles``): a role
     # attached at the parent reaches them, and what they hold, as if attached there.
-    parts = [
-        f"${{scope}}/{catalog.service}:{t.name}/*/"
-        for t in placed
-        if t.container and t.parent_roles
-    ]
+    if parts is None:
+        parts = [
+            f"${{scope}}/{catalog.service}:{t.name}/*/"
+            for t in placed
+            if t.container and t.parent_roles
+        ]
     for resource_type in placed:
         base = f"${{scope}}/{catalog.service}:{resource_type.name}/"
         inner = [f"{part}{catalog.service}:{resource_type.name}/" for part in parts]
@@ -331,12 +360,13 @@ def _admin_attachment_statements(registry: CatalogRegistry) -> list[Statement]:
 
 def role_policy(role: str, registry: CatalogRegistry) -> Policy:
     statements: list[Statement] = []
+    parts = _parts(registry)
     for catalog in registry.all():
         # A catalog whose flags are unknown (stored before they existed) holds
         # nothing for the roles until it is registered again: read as
         # unflagged, its policy-only types and owner-only actions would widen.
         if catalog.flags_known:
-            statements += _role_statements(role, catalog)
+            statements += _role_statements(role, catalog, parts)
     if role == ADMIN:
         statements += _admin_attachment_statements(registry)
     return _managed(
@@ -990,6 +1020,34 @@ def machine_policy() -> Policy:
     )
 
 
+def work_policy() -> Policy:
+    """Held by the work service's account (``work``): it reads the agent sessions of
+    runs (``GetSession``, ``ReadEvents``) and cancels their turns (``Cancel``), for the
+    people who read a run through its task (``work:GetTask``) and stop it
+    (``work:StopRun``): the work service checks those on the task first. Only on the
+    sessions placed under a ``work:project``, and no other ``agent_session`` action:
+    a run's session is personal to the person it acts for, who alone prompts it and
+    answers its requests."""
+    return _managed(
+        WORK,
+        "Work service",
+        "What the work service's account holds: it reads the agent sessions of runs, "
+        "and cancels their turns.",
+        [
+            Statement(
+                effect="Allow",
+                actions=(
+                    "agent_session:GetSession",
+                    "agent_session:ReadEvents",
+                    "agent_session:Cancel",
+                ),
+                resources=("abi:*/work:project/*/agent_session:session/*",),
+                sid="RunSessions",
+            ),
+        ],
+    )
+
+
 def builtin_policies(
     registry: CatalogRegistry,
     platform_grants: Sequence[PlatformGrant] = (),
@@ -1052,4 +1110,5 @@ def builtin_policies(
         idp_policy(),
         module_bootstrap_policy(),
         machine_policy(),
+        work_policy(),
     ]

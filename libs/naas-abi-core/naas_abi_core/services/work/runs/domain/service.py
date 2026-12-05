@@ -92,6 +92,7 @@ from naas_abi_core.services.work.runs.domain.models import (
     SessionStart,
     SessionStarted,
     SessionState,
+    SessionUnavailable,
     StageAgent,
     StageRecipe,
     Start,
@@ -898,7 +899,20 @@ class RunService:
             ),
         )
         await self._went_live(live, asked, in_column)
+        await self._catch_up(live)
         return True
+
+    async def _catch_up(self, run: Run) -> None:
+        """What the agent session service reported while the run did not name its session yet (it was starting or
+        resuming) is read now, once."""
+        assert run.session_id is not None
+        try:
+            state = await self._sessions.state(run.session_id)
+        except Exception:
+            log.exception("could not read the state of %s", run.id)
+            return
+        if state is not None:
+            await self.session_changed(run.task_id, run.session_id, state)
 
     async def _record_base(
         self,
@@ -1020,6 +1034,8 @@ class RunService:
         try:
             try:
                 await self._sessions.stop(run.session_id)
+            except SessionUnavailable:
+                raise  # nothing was done: the caller tries again
             except SessionFailed as error:
                 problem = f"Couldn't stop it: {error}"
                 await self._update(
@@ -1352,6 +1368,7 @@ class RunService:
             ),
         )
         await self._went_live(live, asked, in_column)
+        await self._catch_up(live)
         return True
 
     # Following the board
@@ -1906,14 +1923,32 @@ class RunService:
         self, task_id: int, session_id: str, state: SessionState
     ) -> None:
         """What the `agent_session` service reports about a session of the task: a request opened (it waits for you), a
-        turn started or ended (it runs), or the session ended (its run exited)."""
+        turn started or ended (it runs), or the session ended (its run exited). The same report twice gives the same
+        result. A run that starts or resumes takes its state from that call's answer, not from a report."""
         run = await self._live_in(task_id, session_id)
-        if run is None or run.id in self._stopping:
+        if run is None or run.id in self._stopping or run.status is RunStatus.STARTING:
             return
         if state.ended:
             await self._exited(run, state)
             return
         await self._update(run.id, lambda r: _as_reported(r, session_id, state))
+
+    async def follow_up(self, project_id: int) -> dict[str, int]:
+        """Reads again the state of each live session of the project's tasks, and acts on it as on a report
+        (`session_changed`): a report that never came is late, not lost. The live sessions, by id, with their task's
+        id."""
+        live: dict[str, int] = {}
+        for task_id, runs in (await self.project_sessions(project_id)).items():
+            for run in runs:
+                if not run.live or run.session_id is None:
+                    continue
+                live[run.session_id] = task_id
+                if run.status is RunStatus.STARTING:
+                    continue
+                state = await self._sessions.state(run.session_id)
+                if state is not None:
+                    await self.session_changed(task_id, run.session_id, state)
+        return live
 
     async def _exited(self, run: Run, state: SessionState) -> None:
         reason = (
