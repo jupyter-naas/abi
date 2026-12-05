@@ -209,8 +209,14 @@ start and resume fails with "agent sessions are not available"); `WorkHost(..., 
   `AgentSessionRuns.events`), from the run's last start or resume (`Run.asked_at`, on the wire `TaskRun.asked_at`)
   to its end and the end of the turn that ran then (`host/run_events.py`, `RunEventStream`). What its owner does with
   the session after the run ended is not given. While the run is live, the stream reads the run again as the caller
-  (before an event newer than its last read, and every 2 s when quiet); it ends when the caller may no longer read
-  the task, or when the run started a new stay. A stream that starts after a `seq` reads the 64 events before it
+  (before an event newer than its last read, and every 2 s when quiet); it ends when the run is gone or the caller
+  may no longer read the task (`WorkNotFound`, `PermissionDeniedError`), or when the run started a new stay. Any other
+  failure of that read (`WorkUnknown`: a late host call, or a fence at a handover; `WorkUnavailable`; a fault) is
+  raised by the stream's `read` and does not end it: the reader opens it again after the last `seq` it got. Its cost:
+  a busy run is read again for almost each live event, on the serving engine's host loop, for each open stream (of
+  every API process, up to 256). That read is light (`_run_of`: the task's card, the `GetTask` check, the task's runs;
+  not `get_task`'s notes, files, links and history), and it is not made less often: an event given without it could
+  be the owner's next turn. A stream that starts after a `seq` reads the 64 events before it
   again (`REPLAY_EVENTS`), for the turn in progress only, and gives none of them: a client that connects again
   during the last turn gets its end, and a start point in the owner's later use gets nothing. The `seq` of the
   events given can skip. The serving engine applies these rules for every reader: in process (Nexus's
@@ -248,7 +254,8 @@ frames). A workflow's `definition` is one JSON object (`JSON_OBJECT_FIELDS`): in
 The open checks `GetTask` as the caller and that the run has a session (`NOT_FOUND` else). The producer
 (`follow_frames`, shared with `agent_session`'s follows) reads `Work.run_events` as the opener on a thread of its own
 and sends `agent_session`'s `FollowFrame`: events in `seq` order, which can skip; the last frame has `end` once the
-stay's last event is sent, or the caller may no longer read the task. Its limits are those of `agent_session`'s
+stay's last event is sent, or the caller may no longer read the task. A failed read of the run that is not a refusal
+(`WorkUnknown`, a fault) fails the transfer without `end`: the client opens it again. Its limits are those of `agent_session`'s
 follows (long reads): 256 streams on the serving engine, 32 for one caller (`RUN_EVENTS_MAX_SESSIONS`,
 `RUN_EVENTS_MAX_CALLER_SESSIONS`); the file transfers keep theirs (32, 8). When the engine drains
 (`stop_accepting`), each stream ends without `end`. The client (`WorkSecondaryAdapterNATSClient.run_events`) reads
@@ -606,7 +613,8 @@ DOCUMENT_TEST_POSTGRES_DSN='postgresql://localhost/test' make test-work-core
 - A run's events: `host/run_events_test.py` (the rules of a run's stay, the replay before a start point) and
   `tests/work_run_events_test.py` (with `work_runs_test.py`'s world: in process, and over a local `nats-server` from a
   client: a reader of the task, a start point, `GetTask` refused, the owner's later use not given, a drain that moves
-  the stream to the next engine).
+  the stream to the next engine, a failed read of a live run that does not end the stream (late, fenced, a fault;
+  over NATS it is opened again) while a run gone or refused ends it).
 
 ## In-memory only
 

@@ -24,6 +24,7 @@ from naas_abi_core.services.agent_session.AgentSessionPorts import (
 from naas_abi_core.services.iam.IAMPorts import PermissionDeniedError
 from naas_abi_core.services.iam.tests.authorization_contract import nats_server
 from naas_abi_core.services.iam.tests.iam_harness import statement
+from naas_abi_core.services.work.host.host import NOT_KNOWN_FENCED, NOT_KNOWN_LATE
 from naas_abi_core.services.work.tests.nats_support import Served
 from naas_abi_core.services.work.tests.work_runs_test import (  # noqa: F401 - fixtures
     World,
@@ -33,7 +34,12 @@ from naas_abi_core.services.work.tests.work_runs_test import (  # noqa: F401 - f
     wait_for,
     world,
 )
-from naas_abi_core.services.work.WorkPorts import Work, WorkNotFound
+from naas_abi_core.services.work.WorkPorts import (
+    Work,
+    WorkNotFound,
+    WorkUnavailable,
+    WorkUnknown,
+)
 
 
 def read_until(
@@ -95,6 +101,21 @@ def as_api(world: World, who: str):  # noqa: F811 - a fixture's name
     return use_call_context(
         world.h.context(actor="api", on_behalf_of=world.people[who])
     )
+
+
+def fail_once(world: World, error: BaseException, monkeypatch) -> list[BaseException]:  # noqa: F811
+    """The next read of a run as its caller (`_run_of`) raises `error`; the ones after it read it. Returns the
+    errors not raised yet."""
+    left = [error]
+    read = world.work._run_of
+
+    def run_of(task_id: int, run_id: str) -> Any:
+        if left:
+            raise left.pop()
+        return read(task_id, run_id)
+
+    monkeypatch.setattr(world.work, "_run_of", run_of)
+    return left
 
 
 def _stop(world: World, task_id: int, run_id: str) -> None:  # noqa: F811 - a fixture's name
@@ -166,6 +187,59 @@ def test_without_get_task_or_a_run_with_a_session_there_are_no_events(
     with world.as_("sam"), pytest.raises(PermissionDeniedError):
         world.work.run_events(task_id, run.id)
     world.release(sid(run))
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        WorkUnknown(NOT_KNOWN_LATE),
+        WorkUnknown(NOT_KNOWN_FENCED),
+        WorkUnavailable("not served here"),
+        RuntimeError("a fault"),
+    ],
+    ids=["late", "fenced", "unavailable", "fault"],
+)
+def test_a_failed_read_of_a_live_run_does_not_end_its_stream(
+    world: World,  # noqa: F811 - the fixture
+    project,  # noqa: F811 - the fixture
+    monkeypatch,
+    error: BaseException,
+):
+    task_id, run = _started_task(world, project)
+    with world.as_("vera"):
+        stream = world.work.run_events(task_id, run.id)
+    with stream:
+        read_until(stream, is_kind("user_message"))
+        left = fail_once(world, error, monkeypatch)
+        world.release(sid(run))
+        # Not known now: the read raises it, and the stream does not end (the reader opens it again).
+        with pytest.raises(type(error)):
+            read_until(stream)
+        assert not left and not stream.ended
+    _stop(world, task_id, run.id)
+
+
+@pytest.mark.parametrize(
+    "error",
+    [WorkNotFound("No task"), PermissionDeniedError("work:GetTask")],
+    ids=["gone", "refused"],
+)
+def test_a_live_run_gone_or_refused_ends_its_stream(
+    world: World,  # noqa: F811 - the fixture
+    project,  # noqa: F811 - the fixture
+    monkeypatch,
+    error: BaseException,
+):
+    task_id, run = _started_task(world, project)
+    with world.as_("vera"):
+        stream = world.work.run_events(task_id, run.id)
+    with stream:
+        read_until(stream, is_kind("user_message"))
+        left = fail_once(world, error, monkeypatch)
+        world.release(sid(run))
+        read_until(stream)
+        assert not left and stream.ended
+    _stop(world, task_id, run.id)
 
 
 # -- over NATS, from a client engine ------------------------------------------------------------------
@@ -276,3 +350,39 @@ def test_over_nats_a_stream_whose_engine_drains_goes_on_from_the_next_one(
     assert cancelled(after)
     # Opened again on the next engine, after the last seq it got.
     assert len(opens) >= 2 and opens[0] == 0 and opens[1] >= before[-1].seq
+
+
+def test_over_nats_a_failed_read_of_a_live_run_opens_the_stream_again(
+    world: World,  # noqa: F811 - the fixture
+    project,  # noqa: F811 - the fixture
+    remote: Served,
+    monkeypatch,
+):
+    task_id, run = _started_task(world, project)
+    session_id = sid(run)
+    work = remote.client("api")
+    opens: list[int] = []
+    open_events = work._rpc.open_events
+
+    def counted(task: int, run_id: str, after_seq: int, stop: Any) -> Any:
+        opens.append(after_seq)
+        return open_events(task, run_id, after_seq, stop)
+
+    monkeypatch.setattr(work._rpc, "open_events", counted)
+    with as_api(world, "vera"):
+        stream = work.run_events(task_id, run.id)
+    with stream:
+        brief = read_until(stream, is_kind("user_message"))
+        # A fence at a deploy handover: the serving engine does not know the run now.
+        left = fail_once(world, WorkUnknown(NOT_KNOWN_FENCED), monkeypatch)
+        world.release(session_id)
+        turn = read_until(stream, is_kind("turn_end"))
+        assert not left and not stream.ended
+        _stop(world, task_id, run.id)
+        rest = read_until(stream)
+    assert stream.ended
+    every = [e.seq for e in brief + turn + rest]
+    assert every == sorted(set(every))  # no event twice
+    assert turn[-1].data.get("stop_reason") == "end_turn"
+    # Opened again after the last seq it got.
+    assert len(opens) >= 2 and opens[0] == 0 and opens[1] >= brief[-1].seq

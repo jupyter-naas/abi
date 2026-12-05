@@ -41,7 +41,7 @@ from typing import TYPE_CHECKING, Any, TypeVar
 from naas_abi_core.engine.call_context import call_subject, current_call_context
 from naas_abi_core.services.document.DocumentPort import VersionConflict
 from naas_abi_core.services.iam.guard import NEW_ID, ServiceGuard
-from naas_abi_core.services.iam.IAMPorts import IAMError
+from naas_abi_core.services.iam.IAMPorts import IAMError, PermissionDeniedError
 from naas_abi_core.services.iam.names import (
     container_name,
     parse_container,
@@ -764,9 +764,11 @@ class WorkService(ServiceBase):
         """The events of the run's agent session while the run had it (its current stay, `host/run_events.py`) after
         `after_seq`: stored, then live. `GetTask` as the caller; the session is read as the work service's account.
         The stream reads the run again as the caller (this call's `CallContext`) while it is live, and ends when the
-        caller may no longer read the task; a read raises `WorkUnavailable` when this process stops serving. Open
-        it, `WorkNotFound`: no such run, or it has no session yet; `WorkUnavailable`: the agent sessions of runs are
-        not read in this process."""
+        run is gone or the caller may no longer read the task (`WorkNotFound`, `PermissionDeniedError`). Any other
+        failure of that read (`WorkUnknown`: a late or fenced host call; `WorkUnavailable`: this process stops
+        serving) is raised by the stream's `read`, which does not end it: the reader opens it again after the last
+        `seq` it got (over NATS, on the next engine). Open it, `WorkNotFound`: no such run, or it has no session yet;
+        `WorkUnavailable`: the agent sessions of runs are not read in this process."""
         run = self._run_of(task_id, run_id)
         if run is None or run.session_id is None:
             raise WorkNotFound(f"No run {run_id} with a session on task #{task_id}")
@@ -783,16 +785,20 @@ class WorkService(ServiceBase):
         def read_run() -> Run | None:
             try:
                 return context.copy().run(self._run_of, task_id, run_id)
-            except WorkUnavailable:
-                raise  # not served here now: the reader opens the stream again (over NATS, on the next engine)
-            except Exception:  # noqa: BLE001 - gone or refused: the stream ends
+            except (WorkNotFound, PermissionDeniedError):
+                # Gone, or the caller may no longer read it: the stream ends. Any other error is raised: not known
+                # now, so the stream must not end (the reader opens it again).
                 return None
 
         return RunEventStream(stream, run, read_run, after_seq=after_seq)
 
     def _run_of(self, task_id: int, run_id: str) -> Run | None:
-        """The run of the task, as the caller reads it (`GetTask`)."""
-        return next((r for r in self.get_task(task_id).runs if r.id == run_id), None)
+        """The run of the task, as the caller reads it (`GetTask`, as `get_task` checks it). It reads the task's
+        runs only: a run's event stream reads it again for each live event after its last read."""
+        card, workspace = self._task_place(task_id)
+        self._require_task("GetTask", card, workspace)
+        runs = self._in(workspace, lambda work: work.runs.sessions(task_id))
+        return next((_run(r) for r in runs if r.id == run_id), None)
 
     # Workflows
 
