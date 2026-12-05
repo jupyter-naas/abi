@@ -21,11 +21,12 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import contextvars
 import json
 import math
 import threading
 from collections.abc import Awaitable, Callable, Coroutine, Iterator
-from concurrent.futures import Future
+from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, field
 from typing import Any, cast
 
@@ -90,6 +91,7 @@ from naas_abi_core.services.agent_session.AgentSessionPorts import (
     Session,
     SessionClosedError,
     SessionEvent,
+    SessionSandbox,
     SessionSandboxes,
     SessionState,
     SessionStore,
@@ -440,6 +442,9 @@ class AcpRunner:
         self._idle_task: Future[None] | None = None
         # Agents that still open (``_open``): stop() closes them too.
         self._opening: set[asyncio.Future[AgentConnection]] = set()
+        # ``SessionSandboxes.ensure`` waits up to its ready timeout: on threads
+        # of its own, so the loop's default pool stays free for short calls.
+        self._sandbox_pool: ThreadPoolExecutor | None = None
 
     # -- life of the runner ------------------------------------------------------
 
@@ -467,6 +472,11 @@ class AcpRunner:
         ready.wait(10)
         self._loop = loop
         self.instance_id = instance_id
+        if self.sandboxes is not None:
+            self._sandbox_pool = ThreadPoolExecutor(
+                max_workers=max(1, self.settings.max_live_agents),
+                thread_name_prefix="agent-session-sandbox",
+            )
         with as_service_account("engine"):
             self._call(self._adopt_leftovers(), timeout=None)
         if self.settings.idle_check_seconds > 0:
@@ -490,6 +500,10 @@ class AcpRunner:
         loop.call_soon_threadsafe(loop.stop)
         if self._thread is not None:
             self._thread.join(timeout=10)
+        if self._sandbox_pool is not None:
+            # A sandbox still being made stays; the next sweep finds it.
+            self._sandbox_pool.shutdown(wait=False, cancel_futures=True)
+            self._sandbox_pool = None
         with self._lock:
             self._lives.clear()  # a runner started again holds none of them
         self._loop = None
@@ -1263,7 +1277,24 @@ class AcpRunner:
         session = live.session
         if self.sandboxes is None or session.machine_id:
             return {}
-        sandbox = await asyncio.to_thread(self.sandboxes.ensure, session)
+        sandboxes = self.sandboxes
+        context = contextvars.copy_context()
+        ensuring = asyncio.get_running_loop().run_in_executor(
+            self._sandbox_pool, context.run, sandboxes.ensure, session
+        )
+        try:
+            sandbox = await asyncio.shield(ensuring)
+        except asyncio.CancelledError:
+            # Closed or interrupted while the sandbox was made: once made, it
+            # goes if its session is final by then (the close found none to
+            # delete), else it stays for the next start.
+            def made_late(done: asyncio.Future[SessionSandbox]) -> None:
+                if not done.cancelled() and done.exception() is None:
+                    late = session.but(environment_id=done.result().environment_id)
+                    asyncio.ensure_future(self._delete_if_final(late))
+
+            ensuring.add_done_callback(made_late)
+            raise
         if live.session.environment_id != sandbox.environment_id:
             self._save(live, environment_id=sandbox.environment_id)
         return {
@@ -1302,10 +1333,15 @@ class AcpRunner:
             )
         ]
 
+    async def _delete_if_final(self, session: Session) -> None:
+        if not await asyncio.to_thread(self._sandbox_kept, session.id):
+            await self._delete_sandbox(session)
+
     async def _delete_sandbox(self, session: Session) -> None:
-        """Delete the session's sandbox (close, a failed start). Never raised: a
-        sandbox that stays goes at the next sweep."""
-        if self.sandboxes is None or not session.environment_id:
+        """Delete the session's sandbox (close, a failed start): by its
+        recorded id, or by its name when ``ensure`` did not return. Never
+        raised: a sandbox that stays goes at the next sweep."""
+        if self.sandboxes is None or session.machine_id:
             return
         try:
             await asyncio.to_thread(self.sandboxes.delete, session)
@@ -1974,6 +2010,14 @@ class AcpRunner:
                     self._status(
                         live, final, "engine restart", runner=None, current_turn_id=None
                     )
+                if (
+                    self.credentials is not None
+                    and live.session.environment_id
+                    and not live.session.machine_id
+                ):
+                    # The crashed engine's grants are in the sandbox: no agent
+                    # runs there now.
+                    await asyncio.to_thread(self._revoke_credentials, live.session)
             except (_Fenced, StoreConflict):
                 logger.info(f"agent_session {session.id}: another engine cleaned it")
             except Exception as exc:  # noqa: BLE001 - one session never stops the start

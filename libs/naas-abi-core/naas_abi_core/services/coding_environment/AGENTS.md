@@ -42,7 +42,7 @@ reaches it only through its owner, as `environment/${principal.id}/*`.
 |---|---|
 | list | `ListTemplates`: each `template`; `ListEnvironments`: each `environment` of the user |
 | read | `GetStatus`, `GetLogs`: `environment` |
-| write | `GetAccess` (returns a credential), `Start`, `Stop`, `Delete`: `environment`; `Provision`: `environment/<the call's user>/-` (creates); `Exec` (`open_process`, `credential_placeholder`), `GrantSecret` (`grant_secret`, with `secret:Use` on the key; `grant_credential`, `rotate_credential`, `revoke_credential`): `environment`, in process only (no NATS subject) |
+| write | `GetAccess` (returns a credential), `Start`, `Stop`, `Delete`: `environment`; `Provision`: `environment/<the call's user>/-` (creates); `Exec` (`open_process`, `credential_placeholder`), `GrantSecret` (`grant_secret`, with `secret:Use` on the key; `grant_credential`, `rotate_credential`, `revoke_credential`, `credential_grants`): `environment`, in process only (no NATS subject) |
 | admin | `ListAllEnvironments`: each `environment`; `EnsureUser`: `coder_user/<principal id>` |
 
 - **Resources.** `environment/<owner principal id>/<environment id>` is personal,
@@ -174,6 +174,13 @@ coding_environment_adapter:
   stopped. A sandbox of another workspace is never adopted. The existing
   sandbox keeps its clone: a `repository` asked again is not cloned, and no
   token is minted.
+- **A purpose** (`provision(purpose=...)`, in process only: no NATS field sets
+  it) marks a sandbox that the engine makes for its own use: the label
+  `abi.purpose`, read back as `WorkspaceStatus.purpose` (`agent_session` marks
+  its sessions' sandboxes `agent-session`, and its sweep deletes only those).
+  A second provision adopts a sandbox only with the same purpose, or both
+  with none; else `WorkspaceNameConflictError`. A purpose is 1 to 40
+  lowercase letters, digits and `-`.
 - **Images.** A template is an image pinned by digest
   (`<name>@sha256:<digest>`); a reference without a digest is refused, in the
   configuration and in the constructor. ABI's agent image is
@@ -222,6 +229,11 @@ coding_environment_adapter:
     changed.
   - `revoke_credential(workspace_id, provider)`: detach and delete it
     (`GrantSecret`); safe to repeat.
+  - `credential_grants(workspace_id)`: the credentials granted to the sandbox
+    that are still attached (`grant_secret` and `grant_credential`: its
+    providers of kind `grant`), each with its provider, profile and
+    variable, never a value (`GrantSecret`). An unknown sandbox has none. An
+    engine that starts after a crash finds there what to revoke.
   - `credential_placeholder(workspace_id, env_var)`: the placeholder that the
     sandbox's processes see in `env_var` (`Exec`), read from the sandbox. A
     stable placeholder (`openshell:resolve:env:s<hex>_NAME`) is resolved only
@@ -235,7 +247,8 @@ coding_environment_adapter:
   after the clone, or makes it from the default branch when the repository
   has none of that name. The name is checked (`branch_name_ok`: segments of
   letters, digits, `.`, `_`, `-`, split by `/`, no `..`, no segment that ends
-  with `.lock` or `.`) and given after `--`. A branch needs a repository.
+  with `.lock` or `.`, not `HEAD` and not under `refs/`) and given after `--`.
+  A branch needs a repository.
 - **Git.** `git_url` is the forge's root (`http(s)://host[:port]`; a sub-path
   is refused). `provision(repository="<owner>/<name>")` needs the caller's forge
   user (Nexus calls `source_control.ensure_user` first; else
@@ -277,8 +290,9 @@ coding_environment_adapter:
   the mark. `resize` needs stdin open. A background child that keeps stdout open
   makes the gateway end the exec with code 74.
 - **In process only.** `open_process`, `grant_secret`, `grant_credential`,
-  `rotate_credential`, `revoke_credential`, `credential_placeholder` and
-  `use_mcp_endpoint` have no NATS subject:
+  `rotate_credential`, `revoke_credential`, `credential_grants`,
+  `credential_placeholder` and `use_mcp_endpoint` have no NATS subject, and
+  no NATS field sets `provision`'s `purpose`:
   the NATS client and a service on another adapter raise
   `NotImplementedError`. An agent session service runs in the engine that owns
   the adapter and speaks ACP over the `SandboxProcess` stream.

@@ -8,8 +8,10 @@ import asyncio
 import json
 import secrets
 import sys
+import threading
+import time
 from collections.abc import Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, cast
 
@@ -19,6 +21,7 @@ from naas_abi_sdk.openshell.fake_gateway import FakeState, fake_gateway
 from naas_abi_core import logger
 from naas_abi_core.services.agent_session.adapters.secondary.OpenShellSandboxAdapters import (
     MCP_KEY_ENV,
+    SANDBOX_PURPOSE,
     AgentTransportOpenShellAdapter,
     CredentialDeliveryOpenShellAdapter,
     SandboxUnavailableError,
@@ -47,6 +50,9 @@ from naas_abi_core.services.agent_session.tests.support import (
 )
 from naas_abi_core.services.coding_environment.adapters.secondary.OpenShellAdapter_test import (
     _adapter,
+)
+from naas_abi_core.services.coding_environment.CodingEnvironmentPorts import (
+    ProvisionTimeoutError,
 )
 from naas_abi_core.services.coding_environment.CodingEnvironmentService import (
     CodingEnvironmentService,
@@ -184,10 +190,16 @@ def test_the_transport_refuses_a_secret_value_a_missing_sandbox_and_a_cwd_outsid
         asyncio.run(run(LaunchSpec(**{**base.__dict__, "secret_env": {"K": "v"}})))
     with pytest.raises(SandboxUnavailableError):
         asyncio.run(run(LaunchSpec(command="agent", owner="alice", session_id="s1")))
-    with pytest.raises(ValueError, match="leaves"):
-        asyncio.run(run(LaunchSpec(**{**base.__dict__, "cwd": "../other"})))
-    with pytest.raises(SandboxUnavailableError):  # no coding_environment wired
-        asyncio.run(run(base))
+    for outside in ("../other", "a/../../b", ".."):
+        with pytest.raises(ValueError, match="leaves"):
+            asyncio.run(run(LaunchSpec(**{**base.__dict__, "cwd": outside})))
+    with pytest.raises(ValueError, match="relative"):
+        asyncio.run(run(LaunchSpec(**{**base.__dict__, "cwd": "/opt/app"})))
+    # A name that starts with two dots is a name: the cwd passes, and the open
+    # fails only for want of coding_environment.
+    for inside in ("..cache", "./src", ""):
+        with pytest.raises(SandboxUnavailableError):
+            asyncio.run(run(LaunchSpec(**{**base.__dict__, "cwd": inside})))
 
 
 # -- sessions in sandboxes, through the service -------------------------------------------
@@ -414,23 +426,160 @@ def test_an_owner_who_lost_the_right_gets_no_sandbox(world, running):
     assert not world.state.sandboxes
 
 
+def _grants(world: World, environment_id: str) -> list:
+    workspace, sandbox = _split(environment_id)
+    return [
+        p
+        for (ws, _n), p in world.state.providers.items()
+        if ws == workspace and p.metadata.labels.get("abi.sandbox") == sandbox
+    ]
+
+
 def test_the_engine_that_takes_the_lease_deletes_the_sandboxes_of_closed_and_gone_sessions(
     world, running
 ):
     alice = _owner(world)
     kept = _start(world, running, alice)
     wait_state(running.service, kept.id, "idle")
-    # A sandbox whose session is gone, and one of another prefix.
     with world.h.as_(actor="engine", on_behalf_of=alice):
-        gone = world.ce.provision(template_id="agents", name="agent-gone0").id
+        # The marked sandbox of a session that is gone.
+        gone = world.ce.provision(
+            template_id="agents", name="agent-gone0", purpose=SANDBOX_PURPOSE
+        ).id
+        # A person's own environments: one with the prefix, one without.
+        demo = world.ce.provision(template_id="agents", name="agent-demo").id
         other = world.ce.provision(template_id="agents", name="dev").id
     with world.h.as_(actor="engine"):
         deleted = running.sandboxes.sweep(running.service.runner._sandbox_kept)
     assert deleted == ["gone0"]
     assert _split(gone) not in world.state.sandboxes
+    assert _split(demo) in world.state.sandboxes
     assert _split(other) in world.state.sandboxes
     kept_env = running.service.store.get_session(kept.id).environment_id
     assert _split(kept_env) in world.state.sandboxes
+
+
+def test_a_start_whose_sandbox_is_not_ready_in_time_deletes_it(
+    world, running, monkeypatch
+):
+    alice = _owner(world)
+    provision = world.ce.provision
+
+    def not_ready_yet(**kw):
+        return replace(provision(**kw), agent_ready=False)
+
+    def too_late(**kw):
+        raise ProvisionTimeoutError("The sandbox was not ready in time")
+
+    monkeypatch.setattr(world.ce, "provision", not_ready_yet)
+    monkeypatch.setattr(world.ce, "wait_until_ready", too_late)
+    session = _start(world, running, alice)
+    wait_state(running.service, session.id, "failed")
+    # ensure did not return: no id recorded, the sandbox found by its name.
+    assert not running.service.store.get_session(session.id).environment_id
+    assert not world.state.sandboxes
+
+
+def _held(world: World, monkeypatch, method: str):
+    """Holds ``world.ce.<method>`` until ``release``: ``entered`` when it
+    waits, ``done`` when it returned."""
+    entered, release, done = threading.Event(), threading.Event(), threading.Event()
+    real = getattr(world.ce, method)
+
+    def held(**kw):
+        entered.set()
+        release.wait(30)
+        if method == "provision":
+            status = real(**kw)
+            done.set()
+            return replace(status, agent_ready=False)  # then the ready wait
+        try:
+            return real(**kw)
+        finally:
+            done.set()
+
+    monkeypatch.setattr(world.ce, method, held)
+    return entered, release, done
+
+
+def _until(check, seconds: float = 10.0) -> bool:
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        if check():
+            return True
+        time.sleep(0.05)
+    return check()
+
+
+def test_a_close_while_the_sandbox_waits_to_be_ready_deletes_it(
+    world, running, monkeypatch
+):
+    alice = _owner(world)
+    entered, release, done = _held(world, monkeypatch, "wait_until_ready")
+    monkeypatch.setattr(
+        world.ce,
+        "provision",
+        lambda _real=world.ce.provision, **kw: replace(_real(**kw), agent_ready=False),
+    )
+    session = _start(world, running, alice)
+    assert entered.wait(10)
+    assert world.state.sandboxes  # made, not ready yet
+    with world.h.as_(actor="api", on_behalf_of=alice):
+        running.service.close(session.id)
+    assert not world.state.sandboxes  # by its name: no id recorded yet
+    release.set()
+    assert done.wait(10)
+    time.sleep(0.2)  # the late check finds the session closed
+    assert not world.state.sandboxes
+    assert running.service.store.get_session(session.id).state == SessionState.CLOSED
+
+
+def test_a_close_while_the_sandbox_is_made_deletes_it_once_made(
+    world, running, monkeypatch
+):
+    alice = _owner(world)
+    entered, release, done = _held(world, monkeypatch, "provision")
+    session = _start(world, running, alice)
+    assert entered.wait(10)
+    with world.h.as_(actor="api", on_behalf_of=alice):
+        running.service.close(session.id)
+    assert not world.state.sandboxes  # not made yet
+    release.set()
+    assert done.wait(10)
+    assert _until(lambda: not world.state.sandboxes)
+    assert running.service.store.get_session(session.id).state == SessionState.CLOSED
+
+
+def test_the_engine_that_takes_the_lease_revokes_the_grants_of_a_crashed_one(
+    world, running
+):
+    alice = _owner(world)
+    session = _start(world, running, alice)
+    wait_state(running.service, session.id, "idle")
+    environment = running.service.store.get_session(session.id).environment_id
+    assert {p.type for p in _grants(world, environment)} == {
+        "abi-claude-code",
+        "abi-mcp",
+    }
+    # A crash: the engine stops with nothing interrupted and nothing revoked.
+    runner = running.service.runner
+
+    async def crashed(detail: str) -> None:
+        return None
+
+    runner._interrupt_all = crashed
+    try:
+        running.service.stop_runner()
+    finally:
+        del runner._interrupt_all
+    assert running.service.store.get_session(session.id).runner == "engine-1"
+    assert _grants(world, environment)
+    # The next engine takes the lease: the session is stopped, its sandbox
+    # stays, and it holds no grant.
+    running.service.start_runner("engine-2")
+    wait_state(running.service, session.id, "stopped")
+    assert _split(environment) in world.state.sandboxes
+    assert _grants(world, environment) == []
 
 
 def test_a_sweep_the_engine_may_not_list_deletes_nothing_and_warns(
@@ -438,7 +587,9 @@ def test_a_sweep_the_engine_may_not_list_deletes_nothing_and_warns(
 ):
     alice = _owner(world)
     with world.h.as_(actor="engine", on_behalf_of=alice):
-        gone = world.ce.provision(template_id="agents", name="agent-gone0").id
+        gone = world.ce.provision(
+            template_id="agents", name="agent-gone0", purpose=SANDBOX_PURPOSE
+        ).id
 
     def refused() -> list:
         raise PermissionDeniedError("coding_environment:ListAllEnvironments", "*")
@@ -459,6 +610,8 @@ def test_start_checks_the_repository_and_the_branch(world, running):
         {"repository": "no-slash"},
         {"repository": "a/b", "branch": "-x"},
         {"repository": "a/b", "branch": "a..b"},
+        {"repository": "a/b", "branch": "HEAD"},
+        {"repository": "a/b", "branch": "refs/heads/main"},
         {"branch": "main"},
     ):
         with pytest.raises(InvalidContentError):

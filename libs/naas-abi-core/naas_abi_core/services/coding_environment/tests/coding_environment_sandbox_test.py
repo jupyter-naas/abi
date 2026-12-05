@@ -20,6 +20,7 @@ from naas_abi_core.services.coding_environment.CodingEnvironmentPorts import (
     AccessDeniedError,
     InvalidRequestError,
     ProvisionFailedError,
+    WorkspaceNameConflictError,
     WorkspaceNotFoundError,
 )
 from naas_abi_core.services.coding_environment.CodingEnvironmentService import (
@@ -356,7 +357,14 @@ def test_a_clone_takes_the_branch_given_to_provision(world):
 
 @pytest.mark.parametrize(
     ("repository", "branch"),
-    [("acme/proj", "-x"), ("acme/proj", "a b"), ("acme/proj", "x..y"), (None, "main")],
+    [
+        ("acme/proj", "-x"),
+        ("acme/proj", "a b"),
+        ("acme/proj", "x..y"),
+        ("acme/proj", "HEAD"),
+        ("acme/proj", "refs/heads/main"),
+        (None, "main"),
+    ],
 )
 def test_a_bad_branch_or_a_branch_without_a_repository_is_refused(
     world, repository, branch
@@ -473,6 +481,71 @@ def test_a_credential_needs_write_on_the_environment(world):
     workspace, _ = env.split(".")
     provider = world.state.providers[(workspace, grant.provider)]
     assert dict(provider.credentials) == {"ANTHROPIC_API_KEY": MCP_VALUE}
+
+
+def test_the_grants_of_a_sandbox_are_read_from_it_with_write_on_the_environment(
+    world,
+):
+    alice, bob = _owner(world, "alice", "Use"), _owner(world, "bob")
+    env = _provision(world, alice)
+    other = _provision(world, bob)
+    world.ce.use_mcp_endpoint("https://api.example.com/api/agent-sessions/mcp")
+    with _engine_for(world, alice):
+        secret = world.ce.grant_secret(
+            workspace_id=env, key=KEY, profile="abi-claude-code"
+        )
+        mcp = world.ce.grant_credential(
+            workspace_id=env,
+            profile="abi-mcp",
+            env_var="ABI_MCP_KEY",
+            value=MCP_VALUE,
+            label="agent_session/s1",
+        )
+        grants = world.ce.credential_grants(workspace_id=env)
+    assert sorted((g.provider, g.profile, g.env_vars) for g in grants) == sorted(
+        [
+            (secret.provider, "abi-claude-code", ("ANTHROPIC_API_KEY",)),
+            (mcp.provider, "abi-mcp", ("ABI_MCP_KEY",)),
+        ]
+    )
+    assert all(g.workspace_id == env for g in grants)
+    with _engine_for(world, bob):
+        assert world.ce.credential_grants(workspace_id=other) == []
+        with pytest.raises(WorkspaceNotFoundError):
+            world.ce.credential_grants(workspace_id=env)
+    with _engine_for(world, alice):
+        for grant in grants:
+            world.ce.revoke_credential(workspace_id=env, provider=grant.provider)
+        assert world.ce.credential_grants(workspace_id=env) == []
+
+
+def test_a_purpose_marks_the_sandbox_and_is_adopted_only_by_the_same_purpose(world):
+    alice = _owner(world, "alice")
+    with _for(world, alice):
+        world.ce.ensure_user(email="alice@example.com", username="u")
+        marked = world.ce.provision(
+            template_id="agents", name="agent-s1", purpose="agent-session"
+        )
+        assert marked.purpose == "agent-session"
+        # The same purpose adopts it; none, or another, does not.
+        assert (
+            world.ce.provision(
+                template_id="agents", name="agent-s1", purpose="agent-session"
+            ).id
+            == marked.id
+        )
+        with pytest.raises(WorkspaceNameConflictError):
+            world.ce.provision(template_id="agents", name="agent-s1")
+        plain = world.ce.provision(template_id="agents", name="agent-demo")
+        assert plain.purpose == ""
+        with pytest.raises(WorkspaceNameConflictError):
+            world.ce.provision(
+                template_id="agents", name="agent-demo", purpose="agent-session"
+            )
+        with pytest.raises(InvalidRequestError):
+            world.ce.provision(template_id="agents", name="x", purpose="Not Valid")
+        listed = {e.name: e.purpose for e in world.ce.list_environments()}
+    assert listed == {"agent-s1": "agent-session", "agent-demo": ""}
 
 
 def test_a_service_with_no_sandbox_adapter_holds_no_credential():

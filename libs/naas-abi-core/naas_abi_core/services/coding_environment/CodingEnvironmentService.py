@@ -36,6 +36,7 @@ from naas_abi_core.services.coding_environment.CodingEnvironmentPorts import (
     WorkspaceTemplate,
     branch_name_ok,
     environment_name_ok,
+    purpose_ok,
     repository_ok,
 )
 from naas_abi_core.services.coding_environment.iam_catalog import CATALOG
@@ -80,6 +81,16 @@ def _placement() -> tuple[str, str]:
     organization = next((s.value for s in steps if s.type == "organization"), "")
     workspace = next((s.value for s in steps if s.type == "workspace"), "")
     return organization, workspace
+
+
+def _same_purpose(existing: WorkspaceStatus, purpose: str | None) -> None:
+    """An existing sandbox is adopted only for the purpose that marked it: a
+    sandbox that the engine did not mark is never taken for one of its own,
+    nor the reverse."""
+    if existing.purpose != (purpose or ""):
+        raise WorkspaceNameConflictError(
+            f"Workspace '{existing.name}' already exists for another use"
+        )
 
 
 class CodingEnvironmentService(ServiceBase):
@@ -243,6 +254,7 @@ class CodingEnvironmentService(ServiceBase):
         user_id: str | None = None,
         repository: str | None = None,
         branch: str | None = None,
+        purpose: str | None = None,
     ) -> WorkspaceStatus:
         """Provision an environment for the call's principal, placed in the
         container of the call. ``user_id`` is ignored once the service checks.
@@ -251,7 +263,13 @@ class CodingEnvironmentService(ServiceBase):
         platform's forge) into ``/sandbox/<name>`` with a git token minted for
         the principal (``source_control``), revoked when the environment is
         deleted; on ``branch`` when given (checked out, or made). An existing
-        environment of the same name keeps its clone and its branch."""
+        environment of the same name keeps its clone and its branch.
+
+        ``purpose`` (in process only: no NATS field sets it) marks a sandbox
+        that the engine makes for its own use, such as an agent session's
+        (``WorkspaceStatus.purpose``): a sweep of the engine deletes only the
+        environments that carry its mark. An existing environment of the same
+        name with another mark is ``WorkspaceNameConflictError``."""
         if not environment_name_ok(name):
             raise InvalidRequestError(
                 "An environment's name is lowercase letters, digits and '-', "
@@ -265,6 +283,12 @@ class CodingEnvironmentService(ServiceBase):
             )
         if repository is not None and not isinstance(self._adapter, ISandboxAdapter):
             raise InvalidRequestError("This adapter does not clone a repository")
+        if purpose is not None and (
+            not purpose_ok(purpose) or not isinstance(self._adapter, ISandboxAdapter)
+        ):
+            raise InvalidRequestError(
+                "A purpose is lowercase letters, digits and '-', for a sandbox"
+            )
         owner = user_id or ""
         if self._guard.enforcing:
             principal = self._principal()
@@ -285,6 +309,7 @@ class CodingEnvironmentService(ServiceBase):
                     name=name,
                     repository=repository,
                     branch=branch,
+                    purpose=purpose,
                 )
             else:
                 status = self._adapter.provision(
@@ -333,6 +358,7 @@ class CodingEnvironmentService(ServiceBase):
         name: str,
         repository: str | None,
         branch: str | None = None,
+        purpose: str | None = None,
     ) -> WorkspaceStatus:
         organization, workspace = _placement()
         request = SandboxRequest(
@@ -343,9 +369,11 @@ class CodingEnvironmentService(ServiceBase):
             name=name,
             repository=repository,
             branch=branch,
+            purpose=purpose,
         )
         existing = adapter.find_sandbox(request)
         if existing is not None:
+            _same_purpose(existing, purpose)
             # Idempotent ensure, in the call's own place: this owner's sandbox
             # of this name in this ABI workspace. It keeps its clone: a
             # repository asked now is not cloned into it.
@@ -360,6 +388,7 @@ class CodingEnvironmentService(ServiceBase):
             existing = adapter.find_sandbox(request)
             if existing is None:
                 raise
+            _same_purpose(existing, purpose)
             return self._adopt_sandbox(existing)
         except BaseException:
             # The adapter left no sandbox and no provider: the token goes too.
@@ -676,6 +705,15 @@ class CodingEnvironmentService(ServiceBase):
         adapter = self._sandbox_adapter()
         self._check("GrantSecret", workspace_id)
         adapter.revoke_credential(workspace_id=workspace_id, provider=provider)
+
+    def credential_grants(self, *, workspace_id: str) -> list[CredentialGrant]:
+        """The credentials granted to the sandbox (``grant_secret``,
+        ``grant_credential``) that are still attached: no value. Checks
+        ``GrantSecret``. In process only: the engine finds what to revoke after
+        a restart."""
+        adapter = self._sandbox_adapter()
+        self._check("GrantSecret", workspace_id)
+        return adapter.credential_grants(workspace_id=workspace_id)
 
     def credential_placeholder(self, *, workspace_id: str, env_var: str) -> str:
         """The placeholder the sandbox's processes see in ``env_var``: what a

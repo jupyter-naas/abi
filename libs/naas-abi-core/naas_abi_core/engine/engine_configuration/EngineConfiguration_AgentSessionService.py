@@ -405,12 +405,31 @@ class AgentSessionServiceConfiguration(BaseModel):
                 "services.agent_session: credentials: openshell goes with "
                 "transport.adapter: openshell (the secrets go to the session's sandbox)"
             )
+        if sandboxed:
+            self._check_slot_providers()
         if self.mcp_url is not None and not self.mcp_url.startswith(
             ("https://", "http://")
         ):
             raise ValueError("services.agent_session.mcp_url: an http(s) URL")
         self.catalog()  # each program and profile checked here, not at the first start
         return self
+
+    def _check_slot_providers(self) -> None:
+        """In a sandbox, a slot's secret is granted as its ``provider``: one of
+        ABI's OpenShell provider profiles for a program (not the forge's or the
+        MCP endpoint's). Checked at load, not at each start."""
+        from naas_abi_sdk.openshell.client import load_profiles
+
+        known = {str(profile.get("id", "")) for profile in load_profiles(None)}
+        for program in self.programs:
+            for slot in program.secrets:
+                if slot.provider not in known:
+                    raise ValueError(
+                        f"services.agent_session.programs[{program.id}].secrets"
+                        f"[{slot.name}]: provider {slot.provider!r} is not an "
+                        f"OpenShell provider profile of ABI "
+                        f"({', '.join(sorted(known))})"
+                    )
 
     def catalog(self) -> Any:
         from naas_abi_core.services.agent_session.ProfileService import ProfileCatalog

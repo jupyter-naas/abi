@@ -22,7 +22,6 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-import threading
 from collections import deque
 from collections.abc import Callable
 from typing import Any
@@ -55,6 +54,9 @@ SANDBOX_HOME = "/sandbox"
 MCP_PROFILE = "abi-mcp"
 MCP_KEY_ENV = "ABI_MCP_KEY"
 MCP_KEY_HEADER = "Authorization"
+# The mark of the sandboxes that this adapter makes (``provision(purpose=)``,
+# which no NATS call sets): the sweep deletes only those.
+SANDBOX_PURPOSE = "agent-session"
 STDERR_TAIL_BYTES = 4096
 CLOSE_GRACE_SECONDS = 5.0
 
@@ -100,7 +102,9 @@ class _CodingEnvironment:
 
 class SessionSandboxesOpenShellAdapter(_CodingEnvironment, SessionSandboxes):
     """One sandbox for each session, named ``<name_prefix><session id>``,
-    from the template ``template``."""
+    from the template ``template``, marked ``SANDBOX_PURPOSE``. Only the
+    engine marks a sandbox, so a person's own environment whose name has the
+    prefix is never taken for a session's, nor deleted by a sweep."""
 
     def __init__(
         self,
@@ -137,6 +141,7 @@ class SessionSandboxesOpenShellAdapter(_CodingEnvironment, SessionSandboxes):
                 name=self.name_of(session.id),
                 repository=session.repository,
                 branch=session.branch,
+                purpose=SANDBOX_PURPOSE,
             )
             if not getattr(status, "agent_ready", True) or status.phase != "running":
                 status = service.wait_until_ready(
@@ -146,16 +151,32 @@ class SessionSandboxesOpenShellAdapter(_CodingEnvironment, SessionSandboxes):
         return SessionSandbox(environment_id=status.id, workdir=self.workdir(session))
 
     def delete(self, session: Session) -> None:
-        if not session.environment_id:
-            return
+        """The session's sandbox: by its recorded id, or, when the session has
+        none (a start that failed or was closed before ``ensure`` returned),
+        the owner's marked sandbox of the session's name."""
+        service = self.service
         with use_call_context(acting_for(session)):
-            self.service.delete(workspace_id=session.environment_id)
+            environment_id = session.environment_id
+            if not environment_id:
+                name = self.name_of(session.id)
+                environment_id = next(
+                    (
+                        environment.id
+                        for environment in service.list_environments()
+                        if environment.name == name
+                        and environment.purpose == SANDBOX_PURPOSE
+                    ),
+                    None,
+                )
+            if environment_id:
+                service.delete(workspace_id=environment_id)
 
     def sweep(self, keep: Callable[[str], bool]) -> list[str]:
         """Lists every sandbox as the caller (the engine: ``ListAllEnvironments``),
-        and deletes each of this adapter's whose session ``keep`` refuses, for
-        its owner. A refused list or delete is a warning: the next lease tries
-        again."""
+        and deletes each of this adapter's (marked ``SANDBOX_PURPOSE``, named
+        with the prefix) whose session ``keep`` refuses, for its owner. Not
+        the template: a sandbox made before a change of it goes too. A refused
+        list or delete is a warning: the next lease tries again."""
         service = self.service
         try:
             environments = service.list_all_environments()
@@ -167,6 +188,8 @@ class SessionSandboxesOpenShellAdapter(_CodingEnvironment, SessionSandboxes):
             return []
         deleted: list[str] = []
         for environment in environments:
+            if environment.purpose != SANDBOX_PURPOSE:
+                continue  # not made by an agent session
             session_id = self.session_of(environment.name)
             if session_id is None or keep(session_id):
                 continue
@@ -204,15 +227,12 @@ class CredentialDeliveryOpenShellAdapter(_CodingEnvironment, CredentialDelivery)
       header carries the placeholder, as the sandbox's processes see it.
     * ``rotate``: a new value under the same placeholder; a process that runs
       sends the new value at its next request.
-    * ``revoke``: detach and delete the MCP provider and the secrets' grants.
-    """
+    * ``revoke``: detach and delete each credential granted to the sandbox.
 
-    def __init__(self) -> None:
-        super().__init__()
-        self._lock = threading.Lock()
-        # session id -> (environment id, provider) of each grant.
-        self._grants: dict[str, list[tuple[str, str]]] = {}
-        self._mcp: dict[str, tuple[str, str]] = {}
+    It keeps nothing in memory: the grants are read from the sandbox
+    (``credential_grants``), so an engine that takes the lease after a crash
+    revokes what the crashed one granted.
+    """
 
     @staticmethod
     def _environment(session: Session) -> str:
@@ -229,68 +249,70 @@ class CredentialDeliveryOpenShellAdapter(_CodingEnvironment, CredentialDelivery)
         service = self.service
         with use_call_context(acting_for(session)):
             for env, provider, key in profile.secrets:
-                grant = service.grant_secret(
+                service.grant_secret(
                     workspace_id=environment, key=key, profile=provider, env_var=env
                 )
-                with self._lock:
-                    self._grants.setdefault(session.id, []).append(
-                        (environment, grant.provider)
-                    )
         return {}
+
+    @staticmethod
+    def _mcp_grant(service: Any, environment: str) -> str | None:
+        """The provider of the sandbox's MCP key, when it holds one."""
+        for grant in service.credential_grants(workspace_id=environment):
+            if MCP_KEY_ENV in grant.env_vars:
+                return str(grant.provider)
+        return None
 
     def mcp_headers(self, session: Session, key: str | None) -> dict[str, str]:
         if not key:
             return {}
         environment = self._environment(session)
         service = self.service
-        with self._lock:
-            held = self._mcp.get(session.id)
         with use_call_context(acting_for(session)):
-            if held is not None and held[0] == environment:
+            held = self._mcp_grant(service, environment)
+            if held is not None:
                 service.rotate_credential(
-                    workspace_id=environment, provider=held[1], value=key
+                    workspace_id=environment, provider=held, value=key
                 )
             else:
-                grant = service.grant_credential(
+                service.grant_credential(
                     workspace_id=environment,
                     profile=MCP_PROFILE,
                     env_var=MCP_KEY_ENV,
                     value=key,
                     label=f"agent_session/{session.id}",
                 )
-                with self._lock:
-                    self._mcp[session.id] = (environment, grant.provider)
             placeholder = service.credential_placeholder(
                 workspace_id=environment, env_var=MCP_KEY_ENV
             )
         return {MCP_KEY_HEADER: f"Bearer {placeholder}"}
 
     def rotate(self, session: Session, key: str) -> bool:
-        with self._lock:
-            held = self._mcp.get(session.id)
-        if held is None:
+        if not session.environment_id:
             return False
+        service = self.service
         with use_call_context(acting_for(session)):
-            self.service.rotate_credential(
-                workspace_id=held[0], provider=held[1], value=key
+            held = self._mcp_grant(service, session.environment_id)
+            if held is None:
+                return False
+            service.rotate_credential(
+                workspace_id=session.environment_id, provider=held, value=key
             )
         return True
 
     def revoke(self, session: Session) -> None:
-        with self._lock:
-            grants = self._grants.pop(session.id, [])
-            mcp = self._mcp.pop(session.id, None)
-        if mcp is not None:
-            grants.append(mcp)
-        if not grants:
+        """Each grant of the sandbox goes. A grant that does not go stays in
+        the sandbox, so a later ``revoke`` tries it again; the last failure
+        is raised after every grant was tried."""
+        if not session.environment_id:
             return
         service = self.service
         failed: Exception | None = None
         with use_call_context(acting_for(session)):
-            for environment, provider in grants:
+            grants = service.credential_grants(workspace_id=session.environment_id)
+            for grant in grants:
                 try:
                     service.revoke_credential(
-                        workspace_id=environment, provider=provider
+                        workspace_id=session.environment_id, provider=grant.provider
                     )
                 except Exception as exc:  # noqa: BLE001 - every grant is tried
                     failed = exc
@@ -413,10 +435,14 @@ class AgentTransportOpenShellAdapter(_CodingEnvironment, AgentTransport):
             )
         workdir = spec.placement.get(PLACEMENT_WORKDIR) or SANDBOX_HOME
         if spec.cwd:
-            relative = spec.cwd.strip("/")
-            if relative.startswith("..") or "/../" in f"/{relative}/":
+            # Relative to the session's folder: no absolute path, no ``..``.
+            if spec.cwd.startswith("/"):
+                raise ValueError("The launch spec's cwd is relative to the sandbox")
+            parts = [part for part in spec.cwd.split("/") if part not in ("", ".")]
+            if ".." in parts:
                 raise ValueError("The launch spec's cwd leaves the session's folder")
-            workdir = f"{workdir.rstrip('/')}/{relative}" if relative else workdir
+            if parts:
+                workdir = f"{workdir.rstrip('/')}/{'/'.join(parts)}"
         service = self.service
         context = CallContext(
             principal=service_account("engine"),

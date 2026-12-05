@@ -37,6 +37,9 @@ class WorkspaceStatus:
     owner: str = ""
     template: str = ""
     created_at: str | None = None  # ISO 8601
+    # What made it, when the engine marked it (``provision(purpose=)``, in
+    # process only): an agent session's sandbox, for example. Empty otherwise.
+    purpose: str = ""
 
 
 @dataclass(frozen=True)
@@ -109,6 +112,16 @@ class InvalidRequestError(CodingEnvironmentError):
 _ENVIRONMENT_NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,99}")
 
 
+# A purpose: lowercase letters, digits and ``-`` (a label value).
+_PURPOSE = re.compile(r"[a-z0-9][a-z0-9-]{0,39}")
+
+
+def purpose_ok(purpose: object) -> bool:
+    """What made an environment (``provision(purpose=)``): 1 to 40 lowercase
+    letters, digits and ``-``, starting with a letter or a digit."""
+    return isinstance(purpose, str) and bool(_PURPOSE.fullmatch(purpose))
+
+
 def environment_name_ok(name: object) -> bool:
     """Lowercase letters, digits and ``-``, starting with a letter or a digit."""
     return isinstance(name, str) and bool(_ENVIRONMENT_NAME.fullmatch(name))
@@ -136,8 +149,11 @@ def branch_name_ok(branch: object) -> bool:
     """A git branch name that git and a shell take as it is: segments of
     letters, digits, ``.``, ``_`` and ``-``, split by ``/``; no segment starts
     with ``.`` or ``-`` or ends with ``.lock`` or ``.``; no ``..``; at most
-    200 characters. Stricter than ``git check-ref-format --branch``."""
+    200 characters; not ``HEAD`` and not under ``refs/`` (git reads those as
+    other refs). Stricter than ``git check-ref-format --branch``."""
     if not isinstance(branch, str) or not 0 < len(branch) <= 200 or ".." in branch:
+        return False
+    if branch == "HEAD" or branch.startswith("refs/"):
         return False
     return all(
         _BRANCH_SEGMENT.fullmatch(part) and not part.endswith((".lock", "."))
@@ -356,6 +372,8 @@ class SandboxRequest:
     repository: str | None = None
     git: GitCredential | None = None
     branch: str | None = None
+    # The engine's mark of what made it (``WorkspaceStatus.purpose``).
+    purpose: str | None = None
 
 
 @dataclass(frozen=True)
@@ -418,6 +436,11 @@ class ISandboxAdapter(ICodingEnvironmentAdapter, ISandboxProcessAdapter):
     @abstractmethod
     def revoke_credential(self, *, workspace_id: str, provider: str) -> None:
         """Detach and delete a credential of the sandbox. Safe to repeat."""
+
+    @abstractmethod
+    def credential_grants(self, *, workspace_id: str) -> list[CredentialGrant]:
+        """Each credential that ``grant_credential`` attached to the sandbox
+        and that is still there (no value). An unknown sandbox has none."""
 
     @abstractmethod
     def credential_placeholder(self, *, workspace_id: str, env_var: str) -> str:

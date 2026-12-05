@@ -297,3 +297,25 @@ def test_a_program_names_its_machine_credentials():
             transport={"adapter": "in_memory"},
             programs=[{**FAKE_PROGRAM, "machine_credentials": ["not a name"]}],
         )
+
+
+def test_in_a_sandbox_each_slot_names_an_openshell_provider_profile_of_abi():
+    from naas_abi_core.engine.engine_configuration.EngineConfiguration_AgentSessionService import (
+        CLAUDE_CODE,
+        OPENCODE,
+    )
+
+    sandboxed = {
+        "transport": {"adapter": "openshell", "config": {"template": "agents"}},
+        "credentials": "openshell",
+    }
+    AgentSessionServiceConfiguration(**sandboxed, programs=[CLAUDE_CODE, OPENCODE])
+    for provider in ("anthropic", "abi-mcp", "abi-forgejo-git"):
+        slot = {"name": "model_key", "env": "ANTHROPIC_API_KEY", "provider": provider}
+        program = {**CLAUDE_CODE, "secrets": [slot]}
+        with pytest.raises(ValueError, match="not an OpenShell provider profile"):
+            AgentSessionServiceConfiguration(**sandboxed, programs=[program])
+        # Outside a sandbox the provider is not used: no check.
+        AgentSessionServiceConfiguration(
+            transport={"adapter": "in_memory"}, programs=[program]
+        )

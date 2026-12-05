@@ -125,6 +125,7 @@ LABEL_OWNER = "abi.owner"
 LABEL_ENVIRONMENT = "abi.environment"
 LABEL_SANDBOX = "abi.sandbox"
 LABEL_KIND = "abi.kind"
+LABEL_PURPOSE = "abi.purpose"
 ANNOTATION_OWNER = "abi.owner"
 ANNOTATION_ORG = "abi.org"
 ANNOTATION_WORKSPACE = "abi.workspace"
@@ -526,6 +527,8 @@ class OpenShellAdapter(ISandboxAdapter):
             LABEL_OWNER: label_value(request.owner),
             LABEL_ENVIRONMENT: label_value(request.name),
         }
+        if request.purpose:
+            labels[LABEL_PURPOSE] = label_value(request.purpose)
         annotations = {
             ANNOTATION_OWNER: request.owner,
             ANNOTATION_ORG: request.organization,
@@ -721,6 +724,7 @@ class OpenShellAdapter(ISandboxAdapter):
             owner=annotations.get(ANNOTATION_OWNER, ""),
             template=annotations.get(ANNOTATION_TEMPLATE, ""),
             created_at=created,
+            purpose=meta.labels.get(LABEL_PURPOSE, ""),
         )
 
     def get_status(self, *, workspace_id: str) -> WorkspaceStatus:
@@ -912,6 +916,26 @@ class OpenShellAdapter(ISandboxAdapter):
             return  # gone already, with its sandbox or before
         self._detach(workspace, sandbox, provider)
         self._delete_providers(workspace, [provider])
+
+    def credential_grants(self, *, workspace_id: str) -> list[CredentialGrant]:
+        try:
+            workspace, sandbox = self._parse(workspace_id)
+            found = self._providers(workspace, sandbox, kind="grant")
+        except WorkspaceNotFoundError:
+            return []
+        grants = []
+        for provider in found:
+            annotations = provider.metadata.annotations
+            env_var = annotations.get(ANNOTATION_ENV_VAR, "")
+            grants.append(
+                CredentialGrant(
+                    workspace_id=workspace_id,
+                    provider=provider.metadata.name,
+                    profile=annotations.get(ANNOTATION_PROFILE, "") or provider.type,
+                    env_vars=(env_var,) if env_var else (),
+                )
+            )
+        return grants
 
     def credential_placeholder(self, *, workspace_id: str, env_var: str) -> str:
         workspace, sandbox = self._parse(workspace_id)

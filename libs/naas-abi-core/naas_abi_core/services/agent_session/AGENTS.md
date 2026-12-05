@@ -341,26 +341,40 @@ when the owner lost the right (no sandbox, a `start_failed` error).
   credentials**: it finds or makes the sandbox `<name_prefix><session id>`
   from the configured template (`coding_environment.provision`, which adopts
   the owner's sandbox of that name in that workspace), waits until it is
-  ready, and records its `environment_id` on the session.
+  ready, and records its `environment_id` on the session. The sandbox is
+  **marked** `agent-session` (`provision(purpose=)`, in process only: no NATS
+  call sets it). An environment of that name without the mark is never
+  adopted: the start fails.
+- `ensure` runs on threads of the runner's own (as many as
+  `max_live_agents`): its ready wait (up to `ready_timeout_seconds`) never
+  holds the loop's default pool.
 - The sandbox **stays while the session is `stopped`** (idle stop, agent
   exit, engine restart): a resume finds its files and the agent's own session
   store.
 - **A close deletes it**, and so does a **failed first start** (the session
   is `failed`). A failed resume leaves the session `stopped` and keeps it. A
   delete that fails is a warning, never a failed close.
+- **A start that ends inside `ensure`** (a close during the provision or the
+  ready wait, a ready wait that times out) has no `environment_id` yet: the
+  delete finds the owner's marked sandbox of the session's name. A sandbox
+  that `ensure` makes after a close is deleted once it is made, when the
+  session is final by then.
 - **The engine that takes the lease sweeps** (`_adopt_leftovers`, then
   `SessionSandboxes.sweep`): it lists every sandbox as `engine`
-  (`ListAllEnvironments`), and deletes, for its owner, each sandbox of this
-  prefix whose session is `closed`, `failed` or not in the store. A session
-  that cannot be read keeps its sandbox. A refused list is a warning: the next
-  lease tries again.
+  (`ListAllEnvironments`), and deletes, for its owner, each **marked**
+  sandbox of this prefix whose session is `closed`, `failed` or not in the
+  store. A person's own environment whose name has the prefix has no mark:
+  it stays. The template is not checked: a sandbox made before a change of
+  it goes too. A session that cannot be read keeps its sandbox. A refused
+  list is a warning: the next lease tries again.
 
 **The agent process** (`AgentTransportOpenShellAdapter`):
 `coding_environment.open_process` with argv `[command, *args]`, the launch
 spec's own environment written in full (the sandbox's defaults go under it,
 its credential placeholders over it; nothing of the engine's environment),
 and the working folder `/sandbox/<repository name>` (or `/sandbox`), plus the
-profile's relative `cwd`. `close` kills the process; the sandbox's wrapper
+profile's `cwd`: relative, with no `..` segment (an absolute `cwd` is
+refused, `..cache` is a name). `close` kills the process; the sandbox's wrapper
 stops every process that it left (F6). A launch spec that holds a secret
 value is refused. It passes the transport contract with the fake gateway.
 
@@ -387,6 +401,15 @@ from the sandbox (`credential_placeholder`): the agent never holds the key.
 takes no value); a process that runs sends the new value at its next request.
 At the end of the agent (idle stop, close, failure, engine shutdown) `revoke`
 detaches and deletes the MCP provider and the secrets' grants.
+
+**The grants are read from the sandbox** (`coding_environment.credential_grants`:
+its providers of kind `grant`), never kept in memory: `rotate` finds the MCP
+provider there, and `revoke` takes each grant there. A grant whose revoke
+fails stays in the sandbox and is tried again at the next `revoke`. The
+engine that takes the lease after a crash revokes the grants of each session
+that it moves to `stopped` (no agent runs there now). A revoke that fails at
+a stop is a warning; the next start of the agent replaces each grant (one
+for each variable), and the close deletes the sandbox with its providers.
 
 **Egress.** `use_mcp_endpoint(mcp_url)`: the service sets it at
 `set_services`. The host of `mcp_url` goes on the allow-list of new sandboxes
@@ -992,7 +1015,11 @@ enrolled machines and the agents' folders for deploys that hand over.
 `experimental.mcp_timeout` in `OPENCODE_CONFIG_CONTENT`, `first_prompt`, slot
 provider `abi-opencode`), and its docstring shows them in YAML.
 `credentials: openshell` and `transport.adapter: openshell` go together: the
-engine needs `coding_environment` on its OpenShell adapter. Unique ids; a profile is checked against its program at load.
+engine needs `coding_environment` on its OpenShell adapter. With them, each
+program's slot names one of ABI's OpenShell provider profiles for a program
+(`abi-claude-code`, `abi-codex`, `abi-opencode`: the SDK's
+`naas_abi_sdk/openshell/profiles`, not the forge's or the MCP endpoint's),
+checked at load. Unique ids; a profile is checked against its program at load.
 A profile in the shape of earlier versions (`command`, `args`, `cwd`,
 `placement` or `image` under `profiles:`) is refused with a message that
 points to `programs:`: declare the program there, then set the profile's
@@ -1065,9 +1092,12 @@ uv run pytest libs/naas-abi-sdk/tests/test_agent_session.py
   program slot's provider type and the MCP key in its own provider, the
   agent and the header with placeholders only, no value in a log or an
   event; a new key under the same placeholder; the sandbox stays while
-  `stopped` and goes at the close; a failed start deletes it; an owner with
-  no right gets none; the sweep of closed and gone sessions, and a refused
-  sweep; the repository and branch checks.
+  `stopped` and goes at the close; a failed start deletes it; a ready wait
+  that times out, a close during the ready wait and a close during the
+  provision delete it (by its name); an owner with no right gets none; the
+  sweep of closed and gone sessions keeps a person's `agent-demo`, and a
+  refused sweep; after a crash, the engine that takes the lease revokes the
+  grants; the repository and branch checks; the `cwd` rules.
 - `adapters/secondary/OpenShellSandboxAdapters_live_test.py`: the same with a
   real OpenShell gateway and agent image (skipped unless configured; see its
   docstring).

@@ -686,10 +686,13 @@ class SessionSandboxes(ABC):
 
     * ``ensure``: find or make the session's sandbox, with the clone of its
       repository on its branch. Safe to repeat.
-    * ``delete``: delete it (close, a failed start). Safe to repeat.
-    * ``sweep``: delete the sandboxes whose session ``keep`` refuses (a
-      session that is closed, failed or gone). The engine that takes the lease
-      calls it. Returns the session ids whose sandbox it deleted.
+    * ``delete``: delete it (close, a failed start): by the session's
+      ``environment_id``, or, when none is recorded (``ensure`` failed or was
+      cancelled), the sandbox that ``ensure`` makes for it. Safe to repeat.
+    * ``sweep``: delete the sandboxes that ``ensure`` made (never another
+      environment) whose session ``keep`` refuses (a session that is closed,
+      failed or gone). The engine that takes the lease calls it. Returns the
+      session ids whose sandbox it deleted.
     """
 
     @abstractmethod
