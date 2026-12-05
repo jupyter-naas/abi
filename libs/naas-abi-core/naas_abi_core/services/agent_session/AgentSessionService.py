@@ -50,6 +50,7 @@ from naas_abi_core.services.agent_session.AgentSessionRunner import (
 )
 from naas_abi_core.services.agent_session.iam_catalog import CATALOG
 from naas_abi_core.services.agent_session.MachinePorts import (
+    DirectModeOffError,
     DirectModeSwitch,
     Machine,
     MachineAccounts,
@@ -292,7 +293,7 @@ class AgentSessionService(ServiceBase, AgentSessions):
         if on_machines is not None:
             on_machines.bind_machines(
                 lambda machine_id: self.machines.store.get_machine(machine_id),
-                self.machines.online,
+                self.machines.heard_from,
             )
         # machine id -> (the open sessions its node named, when they were checked)
         self._node_checks: dict[str, tuple[frozenset[str], float]] = {}
@@ -464,15 +465,7 @@ class AgentSessionService(ServiceBase, AgentSessions):
             )
         )
         if machine is not None and direct:
-            self._emit(
-                AgentSessionStartedDirectly(
-                    user=principal,
-                    session_id=session.id,
-                    workspace_id=workspace_id,
-                    profile_id=profile_id,
-                    machine_id=machine.id,
-                )
-            )
+            self._audit_direct_start(principal, session, machine)
         return session
 
     def _machine_to_start_on(self, principal: str, machine_id: str) -> Machine:
@@ -531,11 +524,15 @@ class AgentSessionService(ServiceBase, AgentSessions):
             placement["direct_refused"] = list(missing)
         return placement
 
-    def _machine_ready(self, session: Session) -> None:
+    def _machine_ready(self, session: Session) -> Machine | None:
         """Before the agent of a session on a machine starts again (a prompt on
-        ``stopped``, a resume): its machine is active and online."""
+        ``stopped``, a resume): its machine is active and online, and for a
+        session in direct mode, direct mode is still allowed by the
+        organisation and by the machine's node (else ``DirectModeOffError``:
+        the mode of a session never changes). The machine when a new agent
+        process starts in direct mode, else None."""
         if session.machine_id is None or self.runner.is_live(session.id):
-            return
+            return None
         try:
             machine = self.machines.store.get_machine(session.machine_id)
         except StoredMachineNotFound:
@@ -548,6 +545,32 @@ class AgentSessionService(ServiceBase, AgentSessions):
             raise MachineOfflineError(
                 f"Machine {machine.name or machine.id} is offline: start abi-node up on it"
             )
+        if not session.direct:
+            return None
+        _, missing = self._mode(machine, True, session.workspace_id, session.container)
+        if missing:
+            raise DirectModeOffError(
+                "This session runs directly as its owner, and direct mode is now "
+                "off: "
+                + "; ".join(DIRECT_MISSING[part] for part in missing)
+                + ". Its agent does not start again in a sandbox: start a new session"
+            )
+        return machine
+
+    def _audit_direct_start(
+        self, principal: str, session: Session, machine: Machine
+    ) -> None:
+        """Each new agent process of a session in direct mode is audited (a
+        start, a prompt on ``stopped``, a resume): each one runs as the user."""
+        self._emit(
+            AgentSessionStartedDirectly(
+                user=principal,
+                session_id=session.id,
+                workspace_id=session.workspace_id,
+                profile_id=session.profile_id,
+                machine_id=machine.id,
+            )
+        )
 
     def _release_on_machine(self, session: Session) -> None:
         """A closed session's sandbox (or folder) on its machine goes: the node
@@ -600,8 +623,10 @@ class AgentSessionService(ServiceBase, AgentSessions):
         session, principal = self._act("Prompt", session_id)
         if session.state in FINAL_STATES:
             raise SessionClosedError(f"Session {session_id} is {session.state.value}")
-        self._machine_ready(session)
+        direct_on = self._machine_ready(session)
         turn_id = self.runner.prompt(session, text_content(content))
+        if direct_on is not None:
+            self._audit_direct_start(principal, session, direct_on)
         self._emit(
             AgentSessionPrompted(user=principal, session_id=session_id, turn_id=turn_id)
         )
@@ -633,10 +658,14 @@ class AgentSessionService(ServiceBase, AgentSessions):
 
     def resume(self, session_id: str) -> SessionState:
         """On ``stopped``: start the agent and load its session again."""
-        session, _ = self._act("Resume", session_id)
+        session, principal = self._act("Resume", session_id)
+        direct_on = None
         if session.state not in FINAL_STATES:
-            self._machine_ready(session)
-        return self.runner.resume(session)
+            direct_on = self._machine_ready(session)
+        state = self.runner.resume(session)
+        if direct_on is not None:
+            self._audit_direct_start(principal, session, direct_on)
+        return state
 
     def close(self, session_id: str) -> Session:
         """Stop the agent, close the waits, state ``closed``. Can be done again."""

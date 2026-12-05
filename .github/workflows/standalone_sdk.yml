@@ -114,6 +114,12 @@ jobs:
             libs/naas-abi-sdk/tests/test_node_python.py \
             libs/naas-abi-sdk/tests/test_node_units.py \
             libs/naas-abi-sdk/tests/test_node_server.py
+      # They skip without the openshell package: this environment has it.
+      - name: Agent sessions on an enrolled machine, with the real abi-node
+        run: |
+          uv run --project libs/naas-abi-core --no-sync pytest --import-mode=importlib -q \
+            libs/naas-abi-core/naas_abi_core/services/agent_session/adapters/secondary/AgentTransportMachineAdapter_test.py \
+            libs/naas-abi-core/naas_abi_core/services/agent_session/tests/agent_session_on_machines_test.py
       - name: Jobs, claim checks and handover retries on nats-server 2.14
         run: |
           uv run --project libs/naas-abi-core --no-sync pytest -q \

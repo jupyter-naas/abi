@@ -70,6 +70,7 @@ from naas_abi_core.services.agent_session.adapters.agent_session_nats_contract i
     TRANSFER_PREFIX,
     raise_for_error,
     raise_for_machine_error,
+    raise_for_start_on_machine,
 )
 from naas_abi_core.services.agent_session.AgentSessionPorts import (
     AgentSessionError,
@@ -219,7 +220,7 @@ class AgentSessionSecondaryAdapterNATSClient(AgentSessions):
                 request,
                 pb.StartResponse,
                 machine_id,
-                raise_error=raise_for_machine_error,
+                raise_error=raise_for_start_on_machine,
             )
         else:
             response = self._rpc.call("start", request, pb.StartResponse, None)

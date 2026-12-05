@@ -17,11 +17,14 @@ session's machine (``LaunchSpec.machine_id``) and gives it as an
 * ``close`` sends ``kill`` (the node stops the process tree) and stops the
   pulls. ``stderr_tail`` and the exit status come from ``status``.
 * **A lost node.** The engine watches the machine's heartbeat
-  (``online``), never the stream's quiet time: a turn has no time limit. With
-  no heartbeat for 30 s (``OFFLINE_SECONDS``), ``read`` ends, ``lost`` is
-  true and the exit status is ``LOST_STATUS``. So is a process that its node
-  no longer knows (the node started again). The sandbox stays on the
-  machine until ``close_session``: the next open of the session loads it.
+  (``online``: the heartbeat times in memory, no store read), never the
+  stream's quiet time: a turn has no time limit. With no heartbeat for 30 s
+  (``OFFLINE_SECONDS``), ``read`` ends, ``lost`` is true and the exit status
+  is ``LOST_STATUS``. So is a process that its node no longer knows (the node
+  started again) before its output ended, and so is any failure of the
+  watch itself: a connection never stays open with nobody watching it. The
+  sandbox stays on the machine until ``close_session``: the next open of the
+  session loads it.
 
 The NATS work runs on the serving engine's connection and loop
 (``attach``, by the NATS primary); a caller on another loop (the runner's)
@@ -78,14 +81,30 @@ INPUT_BYTES = 256 * 1024
 STDERR_TAIL_BYTES = 4096
 # How long ``close`` waits for the node to report the end of a killed process.
 CLOSE_WAIT_SECONDS = 10.0
+# A call on the link's loop that gets no result in this time more than its own
+# timeout fails: a stopped loop never answers.
+LINK_GRACE_SECONDS = 5.0
 
-# Environment names that hold a secret: never sent to a machine.
+# Environment names that hold a secret: never sent to a machine. The rule is
+# wide on purpose (a refused name is the safe side): a part of the name, with
+# or without an underscore before it.
 _SECRET_NAME = re.compile(
-    r"(^|_)(API_?KEY|KEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIALS?|PRIVATE_KEY)($|_)",
+    r"API_?KEY|ACCESS_?KEY|PRIVATE_?KEY|SECRET|TOKEN|PASSW(?:OR)?D|PASSPHRASE"
+    r"|CREDENTIAL|COOKIE|(?:^|_)(?:KEY|PASS|AUTH)(?:$|_)|_PWD(?:$|_)",
     re.IGNORECASE,
 )
-# Values that are ABI service keys.
-_SECRET_VALUE = re.compile(r"\babi_sk_")
+# Values (of the environment and the arguments) that hold a secret: a URL with
+# a password, ABI keys, and the common forms of provider keys.
+_SECRET_VALUE = re.compile(
+    r"[A-Za-z][A-Za-z0-9+.-]*://[^/\s:@]+:[^/\s@]+@"  # scheme://user:password@
+    r"|\babi_[sp]k_"  # ABI service and personal keys
+    r"|\bsk-[A-Za-z0-9_-]{16,}"  # OpenAI, Anthropic (sk-ant-...)
+    r"|\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_)"  # GitHub
+    r"|\b(?:AKIA|ASIA)[0-9A-Z]{16}\b"  # AWS access key ids
+    r"|\bxox[abposr]-"  # Slack
+    r"|\bAIza[0-9A-Za-z_-]{30,}"  # Google
+    r"|-----BEGIN [A-Z ]*PRIVATE KEY-----"
+)
 _CREDENTIAL_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}")
 _EXIT = re.compile(r"^exit (-?\d+)$")
 
@@ -101,16 +120,20 @@ class NodeCallError(ConnectionError):
 def check_no_secret(spec: LaunchSpec) -> None:
     """Refuse a launch spec that would carry a secret to a machine: an
     environment variable named like a key, a token or a password, or a value
-    that is an ABI key. A machine uses its own local credentials."""
+    or an argument that holds one (``_SECRET_VALUE``). A machine uses its own
+    local credentials. The message names the variable, never the value."""
     for name, value in spec.env.items():
         if _SECRET_NAME.search(name) or _SECRET_VALUE.search(value or ""):
             raise ValueError(
                 f"The environment variable {name} looks like a secret: no secret "
                 "goes to an enrolled machine (it uses its own local credentials)"
             )
-    for value in spec.args:
+    for value in (spec.command, *spec.args, spec.cwd or ""):
         if _SECRET_VALUE.search(value):
-            raise ValueError("An argument holds a key: no secret goes to a machine")
+            raise ValueError(
+                "The command or an argument holds a secret: no secret goes to an "
+                "enrolled machine"
+            )
 
 
 def credential_names(placement: dict[str, str]) -> list[str]:
@@ -130,16 +153,27 @@ class _Link:
     def __init__(self, nc: Any, loop: asyncio.AbstractEventLoop) -> None:
         self.nc, self.loop = nc, loop
 
-    async def run(self, coro: Coroutine[Any, Any, T]) -> T:
-        """``coro`` on the link's loop; the caller may be on another loop."""
+    async def run(
+        self, coro: Coroutine[Any, Any, T], timeout: float | None = None
+    ) -> T:
+        """``coro`` on the link's loop; the caller may be on another loop.
+        ``timeout``: the caller stops waiting (``TimeoutError``) and the call
+        is cancelled; a loop that stopped raises ``RuntimeError``."""
         try:
             running = asyncio.get_running_loop()
         except RuntimeError:  # pragma: no cover - always called from a loop
             running = None
         if running is self.loop:
-            return await coro
+            return await asyncio.wait_for(coro, timeout)
+        if self.loop.is_closed():
+            coro.close()
+            raise RuntimeError("The engine's NATS loop is closed")
         future = asyncio.run_coroutine_threadsafe(coro, self.loop)
-        return await asyncio.wrap_future(future)
+        try:
+            return await asyncio.wait_for(asyncio.wrap_future(future), timeout)
+        finally:
+            if not future.done():
+                future.cancel()
 
 
 class _OutputReader(FrameReader):
@@ -264,8 +298,8 @@ class MachineProcess(AgentConnection):
         self._watcher.cancel()
         await asyncio.gather(self._watcher, return_exceptions=True)
         self._finish(LOST_STATUS if self._lost else None)
-        with contextlib.suppress(Exception):
-            await self._link.run(self._reader.stop())
+        self._gone.set()
+        await self._stop_reader()
 
     # -- the node ---------------------------------------------------------------------
 
@@ -277,16 +311,25 @@ class MachineProcess(AgentConnection):
         *,
         timeout: float | None = None,
     ) -> Any:
-        return await self._link.run(
-            self._adapter._request(
-                self._link,
-                self.machine,
-                operation,
-                request,
-                response_cls,
-                timeout or self._adapter.call_timeout,
+        timeout = timeout or self._adapter.call_timeout
+        try:
+            return await self._link.run(
+                self._adapter._request(
+                    self._link,
+                    self.machine,
+                    operation,
+                    request,
+                    response_cls,
+                    timeout,
+                ),
+                timeout + LINK_GRACE_SECONDS,
             )
-        )
+        except TimeoutError:
+            raise NodeCallError(
+                "DEADLINE_EXCEEDED", "The engine's NATS loop did not answer"
+            ) from None
+        except RuntimeError as exc:  # the link's loop is closed
+            raise NodeCallError("UNAVAILABLE", str(exc)) from None
 
     def _finish(self, status: int | None) -> None:
         """The exit status is known (``status``), or never will be (None after
@@ -313,11 +356,13 @@ class MachineProcess(AgentConnection):
 
     async def _stop_reader(self) -> None:
         with contextlib.suppress(Exception):
-            await self._link.run(self._reader.stop())
+            await self._link.run(self._reader.stop(), self._adapter.call_timeout)
 
     async def _status(self) -> pb.StatusResponse | None:
         """The process's status, its stderr tail kept; None when the node does
-        not answer. A node that no longer knows the process: lost."""
+        not answer. A node that no longer knows the process: its exit from the
+        output's close frame (``exit <n>``, after ``close_session`` or the
+        node's 10 minutes), else lost (the node started again)."""
         try:
             response = await self._call(
                 "status",
@@ -326,14 +371,30 @@ class MachineProcess(AgentConnection):
             )
         except NodeCallError as exc:
             if exc.code == "NOT_FOUND":
-                self._mark_lost("it no longer knows the process (it started again)")
+                ended = _exit_of(self._reader.end)
+                if ended is not None:
+                    self._finish(ended)
+                else:
+                    self._mark_lost("it no longer knows the process (it started again)")
             return None
         self._tail = response.stderr_tail[-STDERR_TAIL_BYTES:]
         return response
 
     async def _watch(self) -> None:
-        """Until the exit is known: the machine's heartbeat, the output's end,
-        and the status (the stderr tail) now and then."""
+        """Until the exit is known. Any failure here (a store, a link that
+        stopped) ends the process as lost: a connection is never left with no
+        watch, its ``read`` and ``wait`` waiting for ever."""
+        try:
+            await self._watch_node()
+        except Exception as exc:  # noqa: BLE001 - the process ends as lost
+            logger.opt(exception=True).warning(
+                f"agent_session: process {self.process_id}: its watch failed"
+            )
+            self._mark_lost(f"its watch failed ({type(exc).__name__})")
+
+    async def _watch_node(self) -> None:
+        """The machine's heartbeat, the output's end, and the status (the
+        stderr tail) now and then."""
         adapter = self._adapter
         loop = asyncio.get_running_loop()
         ended = asyncio.ensure_future(self._link.run(self._reader.ended.wait()))
@@ -360,9 +421,9 @@ class MachineProcess(AgentConnection):
                 await asyncio.gather(ended, return_exceptions=True)
 
     async def _output_ended(self) -> None:
-        """The output ended: the process's exit status from its node. A stream
-        that ended while the process runs (its frames were lost) is a lost
-        process too: the engine cannot read it any more."""
+        """The output ended: the process's exit status from its node (or its
+        close frame). A stream that ended while the process runs (its frames
+        were lost) is a lost process too: the engine cannot read it any more."""
         end = self._reader.end
         while self._exit is None:
             status = await self._status()
@@ -431,8 +492,9 @@ class AgentTransportMachineAdapter(AgentTransport):
     def bind_machines(
         self, machine: Callable[[str], Machine], online: Callable[[str], bool]
     ) -> None:
-        """How the transport reads a machine (``StoredMachineNotFound``) and
-        whether it is online (``MachineService.online``)."""
+        """How the transport reads a machine (``StoredMachineNotFound``; run
+        in a thread) and whether it is online (``MachineService.heard_from``:
+        memory only, it runs on the caller's loop)."""
         self._machine, self._online = machine, online
 
     def attach(self, nc: Any, loop: asyncio.AbstractEventLoop) -> None:
@@ -445,6 +507,8 @@ class AgentTransportMachineAdapter(AgentTransport):
                 self._link = None
 
     def online(self, machine_id: str) -> bool:
+        """Whether a heartbeat of the machine came in the last 30 s. It runs
+        on the runner's loop: the bound check reads memory, not the store."""
         return self._online is not None and self._online(machine_id)
 
     def _require_link(self) -> _Link:
@@ -466,7 +530,8 @@ class AgentTransportMachineAdapter(AgentTransport):
         check_no_secret(spec)
         credentials = credential_names(spec.placement)
         try:
-            machine = self._machine(spec.machine_id)
+            # A store read: off the caller's loop (the runner's, every session's).
+            machine = await asyncio.to_thread(self._machine, spec.machine_id)
         except StoredMachineNotFound:
             raise ConnectionError(f"Machine {spec.machine_id} is removed") from None
         if machine.state != MachineState.ACTIVE:

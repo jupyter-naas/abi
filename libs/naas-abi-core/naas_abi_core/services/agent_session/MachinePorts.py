@@ -173,9 +173,15 @@ class MachineNotFoundError(ResourceNotFoundError):
     def __init__(self, machine_id: str = "") -> None:
         super().__init__(
             f"agent_session:machine/{machine_id}",
-            message=f"Machine {machine_id} not found",
+            message=machine_not_found_message(machine_id),
         )
         self.machine_id = machine_id
+
+
+def machine_not_found_message(machine_id: str) -> str:
+    """The message of ``MachineNotFoundError``: over NATS, it tells a missing
+    machine from another ``NOT_FOUND`` of the same call."""
+    return f"Machine {machine_id} not found"
 
 
 class EnrolRefusedError(AgentSessionError):
@@ -208,6 +214,15 @@ class MachineOfflineError(AgentSessionError):
     status = 409
 
 
+class DirectModeOffError(AgentSessionError):
+    """A session that runs directly as its owner, whose direct mode is now
+    off (the organisation, or the machine's node): its agent does not start
+    again. The mode of a session never changes: start a new session."""
+
+    code = "DIRECT_MODE_OFF"
+    status = 409
+
+
 class MachineBusyError(AgentSessionError):
     """A removal whose write kept losing to other writes: its account is
     already cut off; remove it again to mark it removed."""
@@ -223,6 +238,7 @@ MACHINE_ERRORS_BY_CODE: dict[str, type[AgentSessionError]] = {
         EnrolCodeLimitError,
         MachineRemovedError,
         MachineOfflineError,
+        DirectModeOffError,
         MachineBusyError,
     )
 }

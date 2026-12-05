@@ -66,8 +66,8 @@ agent_session/
     ├── agent_session__machine_store__generic_test.py   # MachineStore contract
     ├── agent_session_machines_test.py        # codes, enrolment, visibility, removal, heartbeats
     ├── agent_session_machines_nats_test.py   # the same over NATS, and the authorization contract
-    ├── agent_session_on_machines_test.py     # sessions on a machine: a node and the fake agent
-    ├── machine_node.py                       # a node/v1 node in the test process
+    ├── agent_session_on_machines_test.py     # sessions on a machine: the real node and the fake agent
+    ├── abi_node.py                           # the real abi-node server and the fake gateway, in the test
     ├── machine_support.py                    # a real IAM, two people and a platform admin
     ├── nats_support.py                       # the service on a local nats-server
     └── support.py
@@ -115,8 +115,8 @@ that is not text blocks), `CAPACITY` 503, `PROFILE_NOT_FOUND` 404,
 `UNAVAILABLE` 503 (this engine does not run the runner), and
 `SessionNotFoundError` (a `ResourceNotFoundError`, 404). A caller who sees a
 session but cannot act on it gets `PermissionDeniedError` (403). On a
-machine: `MachineNotFoundError` (404), `MACHINE_REMOVED` 409 and
-`MACHINE_OFFLINE` 409 (`MachinePorts.py`).
+machine: `MachineNotFoundError` (404), `MACHINE_REMOVED` 409,
+`MACHINE_OFFLINE` 409 and `DIRECT_MODE_OFF` 409 (`MachinePorts.py`).
 
 **The stream.** `EventStream` subscribes first, reads the store from
 `after_seq`, then takes live events in `seq` order and drops a `seq` it sent.
@@ -571,8 +571,16 @@ it only when the call asks for it **and** the organisation allows it
 first `starting` status of a session on a machine says where it runs
 (`detail`, `machine_id`, `direct`) and, for a call that asked direct mode and
 did not get it, what was missing (`direct_refused`: `organisation`,
-`machine`). Each direct start emits `AgentSessionStartedDirectly`. Direct mode
-without a machine is `INVALID_REQUEST`.
+`machine`). Direct mode without a machine is `INVALID_REQUEST`.
+
+The mode of a session never changes. Before each new agent process of a
+direct session (a prompt on `stopped`, a resume), the service checks the
+organisation's switch and the node's `direct_allowed` (stored from its
+heartbeat) again: when one is off, the call is `DirectModeOffError`
+(`DIRECT_MODE_OFF`, 409) and nothing starts, neither direct nor jailed; the
+owner starts a new session. Each new direct agent process (the start, and
+each restart) emits `AgentSessionStartedDirectly`: each one runs as the
+user. A prompt to a live agent starts no process and emits none.
 
 **What goes to a machine** (`node/v1` `open`): the command, arguments, the
 non-secret environment values, the working folder, the owner, the session
@@ -580,20 +588,40 @@ id, the mode, the sandbox image (`placement["image"]`), the names of the
 credentials it may use (`placement["credentials"]`, comma separated: names
 only), and for a jailed session the network policy (`MachineNetworkPolicy`,
 JSON; empty: no egress). **Never a secret, a key or a token**: the machine
-adapter refuses a launch spec whose environment has a name or a value that
-looks like one (`check_no_secret`) before anything goes to the node. The node
-refuses a mode it does not allow (`DIRECT_NOT_ALLOWED`) and a caller that is
-not its owner.
+adapter refuses a launch spec (`check_no_secret`) before anything goes to
+the node when an environment name looks like a secret (a part such as
+`API_KEY`, `TOKEN`, `SECRET`, `PASSWORD`, `PWD`, `CREDENTIAL`, with or
+without an underscore before it: `PGPASSWORD`, `MYSQL_PWD`), or when a
+value, the command or an argument holds one (a URL with a password, an ABI
+key, and the common forms of provider keys: `sk-`, `ghp_`, `AKIA`, ...). The
+rule is wide on purpose: a refused name is the safe side.
 
-**The stream.** The node sends the agent's stdout as app.v1 frames on the
-reply inbox of `open` (`output_inbox`); the adapter writes stdin with
-`input` (256 KiB at most each), reads the exit status with `status` at the end
-of the stream, and `close()` sends `kill`.
+**What the node refuses** (`abi-node`, `naas_abi_sdk/node/AGENTS.md`): a
+caller that is not its owner (`PERMISSION_DENIED`), direct mode without
+`--allow-direct` (`DIRECT_NOT_ALLOWED`), a jailed open whose image is not
+pinned by digest (`IMAGE_NOT_PINNED`), a `cwd` that is not relative or holds
+`..` and a bad environment name (`INVALID_ARGUMENT`), a credential the machine
+does not have (`CREDENTIAL_MISSING`). **So a profile for machines must set
+`placement["image"]` (`<name>@sha256:<digest>`)**: until the profiles carry
+the sandbox image, a profile without one fails every jailed start on a
+machine (`start_failed`).
 
-**A lost node.** The adapter checks the machine's heartbeat (online, 30 s)
-and asks `status` every 10 s: no heartbeat, or a node that no longer knows
-the process (it started again), ends the read with exit status -1 and
-`lost`. The runner then ends a running turn with `interrupted` and the
+**The stream.** The node holds the agent's stdout as app.v1 frames on its
+own subject `abi.node.<token>.out.<process id>.<secret>` (`output_inbox` of
+the answer to `open`); the adapter pulls them (`FrameReader`), writes stdin
+with `input` (256 KiB at most each), reads the exit status with `status` at
+the end of the stream, and `close()` sends `kill`.
+
+**A lost node.** The adapter checks the machine's heartbeat (30 s, from the
+heartbeat times in memory, `MachineService.heard_from`: no store read on the
+runner's loop) and asks `status` every 10 s: no heartbeat, or a node that no
+longer knows the process while its output runs (it started again), ends the
+read with exit status -1 and `lost`. A node that no longer knows a process
+whose output ended (`exit <n>`: after `close_session`, or 10 minutes after
+the end) gives that exit status, not a lost node. Any failure of the watch
+itself (a store, a stopped NATS loop) ends the process as lost too, and each
+call to the engine's NATS loop has a timeout: `read`, `wait` and `close`
+never wait for ever. The runner then ends a running turn with `interrupted` and the
 session goes to `stopped` (`detail` `machine offline`); the session stays. A
 quiet agent is not a lost node. When the node is back, a prompt or a resume
 opens the same sandbox folder and the agent loads the session again
@@ -722,17 +750,31 @@ uv run pytest libs/naas-abi-sdk/tests/test_agent_session.py
   refusals, another user, the admin and a heartbeat over NATS.
 - `adapters/secondary/AgentTransportMachineAdapter_test.py`: the
   `AgentTransport` contract for the machine adapter, over a real
-  `nats-server` with a node in the test process (`tests/machine_node.py`) and
-  the fake agent; what an `open` carries and the refusal of secrets; direct
-  mode and a node that refuses it; offline, unknown and another owner's
-  machine; a quiet agent, no heartbeat and a node that started again (lost);
-  `close_session`; the routing.
-- `agent_session_on_machines_test.py`: a session on a machine runs a turn and
-  a cancel; a lost node ends the turn `interrupted` and a resume loads the
-  session in the same folder; the 8 combinations of direct mode; another user
-  and the admin get 404 in process and over NATS; offline and removed
-  machines; machines off; close, and close when the node comes back; no key
-  or secret to a node.
+  `nats-server` with the real node in the test process
+  (`naas_abi_sdk.node.server.NodeServer` with the fake OpenShell gateway:
+  `tests/abi_node.py`) and the fake agent; what an `open` carries (the
+  node's output subject, the image, the policy, credential names) and what
+  the node refuses (an image not pinned, a bad `cwd` or env name, a missing
+  credential); the refusal of secrets; direct mode and a node that refuses
+  it; offline, unknown and another owner's machine; a quiet agent, no
+  heartbeat and a node that started again (lost); an ended process the node
+  forgot (its exit, not lost); a watch that fails (lost); `close` on a
+  stopped NATS loop; `close_session`; the routing.
+- `agent_session_on_machines_test.py`, on the real node: a session on a
+  machine runs a turn and a cancel; a lost node ends the turn `interrupted`
+  and a resume loads the session in the same sandbox; the 8 combinations of
+  direct mode; a direct session whose direct mode was turned off (the
+  organisation, the node) does not start again; each new direct process is
+  audited; another user and the admin get 404 in process and over NATS, and
+  a workspace the caller cannot see is not a missing machine; offline and
+  removed machines; machines off; close, and close when the node comes back;
+  no key or secret to a node.
+- These two need the `openshell` package (core's `openshell` extra) and
+  skip without it: run them in the core environment,
+  `uv sync --project libs/naas-abi-core --all-extras`, then
+  `uv run --project libs/naas-abi-core --no-sync pytest --import-mode=importlib <file>`
+  (CI: the step "Agent sessions on an enrolled machine" of
+  `.github/workflows/standalone_sdk.yml`).
 - `engine/nats_websocket_integration_test.py`: a machine's key on the real
   `nats-server` with the auth callout: its subtree only, answers to the
   engine's requests, its own key rotation, and removal cuts it off.

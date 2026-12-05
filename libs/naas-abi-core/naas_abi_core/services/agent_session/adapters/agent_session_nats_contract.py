@@ -14,6 +14,7 @@ from naas_abi_core.services.agent_session.AgentSessionPorts import (
 from naas_abi_core.services.agent_session.MachinePorts import (
     MACHINE_ERRORS_BY_CODE,
     MachineNotFoundError,
+    machine_not_found_message,
 )
 from naas_abi_core.services.iam.guard import raise_authorization_error
 
@@ -68,6 +69,21 @@ def raise_for_error(code: str, message: str, session_id: str | None) -> None:
     if cls is not None:
         raise cls(message)
     raise RuntimeError(f"agent_session NATS RPC failed ({code}): {message}")
+
+
+def raise_for_start_on_machine(code: str, message: str, machine_id: str | None) -> None:
+    """A start that names a machine: ``MachineNotFoundError`` only for the
+    machine's own ``NOT_FOUND`` (its message), not for another one of the call
+    (a workspace the caller cannot see); else as ``raise_for_error``."""
+    if (
+        code == "NOT_FOUND"
+        and machine_id
+        and message == machine_not_found_message(machine_id)
+    ):
+        error = MachineNotFoundError(machine_id)
+        error.args = (message,)
+        raise error
+    raise_for_error(code, message, None)
 
 
 def raise_for_machine_error(code: str, message: str, machine_id: str | None) -> None:

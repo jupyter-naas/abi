@@ -144,6 +144,14 @@ class MachineService(Machines):
         )
         return machine.but(online=online)
 
+    def heard_from(self, machine_id: str) -> bool:
+        """Whether a heartbeat of the machine came in the last 30 seconds, from
+        memory only (no store read): a removal forgets the machine's
+        heartbeats, and a heartbeat counts for an active machine only."""
+        with self._lock:
+            seen = self._heartbeats.get(machine_id)
+        return seen is not None and self._monotonic() - seen < contract.OFFLINE_SECONDS
+
     def online(self, machine_id: str) -> bool:
         """Whether a heartbeat of the machine came in the last 30 seconds."""
         try:
