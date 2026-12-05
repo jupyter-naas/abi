@@ -508,3 +508,33 @@ def test_a_client_engine_s_services_work_reaches_the_serving_engine_as_its_calle
             work.get_task(task.id)
     finally:
         wiring.close()
+
+
+def test_over_nats_check_add_file_refuses_as_an_upload_and_adds_nothing(world: World):
+    """A route calls `check_add_file` before it reads an upload's body: on a client engine, the NATS client opens an
+    upload and closes it unstarted, so the service's own check answers and no file is added."""
+    work = world.served.client("api")
+    with world.as_("admin"):
+        project = work.create_project(WS, NewProject("web"))
+        task = work.create_task(project.id, NewTask("Fix the login"))
+        work.check_add_file(task.id)
+    with world.as_("member"):
+        work.check_add_file(task.id)
+    with world.as_("viewer"), pytest.raises(PermissionDeniedError):
+        work.check_add_file(task.id)
+    with world.as_("stranger"), pytest.raises(WorkNotFound):
+        work.check_add_file(task.id)
+    with world.as_("admin"), pytest.raises(WorkNotFound):
+        work.check_add_file(task.id + 1000)
+
+    with as_service_account("engine"):
+        cap = world.h.iam.create_policy(
+            "Work read only",
+            {"version": "2026-10-13", "statements": cap_statements("read")},
+        )
+        world.h.iam.attach_policy(cap.id, world.people["admin"].id, world.workspace)
+    with world.as_("admin"), pytest.raises(PermissionDeniedError):
+        work.check_add_file(task.id)
+
+    with as_service_account("engine"):
+        assert world.service.get_task(task.id).files == ()

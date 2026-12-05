@@ -97,6 +97,18 @@ INTERNAL = "INTERNAL"
 # the request).
 _DID_NOTHING = frozenset({UNAVAILABLE, "RESOURCE_EXHAUSTED"})
 _REFUSED = frozenset({INVALID_ARGUMENT, "PAYLOAD_TOO_LARGE"})
+# After a transfer's start, the work service may have done the operation. Only its own refusals prove that it did
+# nothing: these codes keep their class. Any other (NOT_FOUND, which the transfer host gives too for a session that is
+# gone; CONFLICT, RESOURCE_EXHAUSTED, DEADLINE_EXCEEDED, UNAUTHENTICATED, INTERNAL...) is "result unknown".
+NOTHING_DONE_AFTER_START = frozenset(
+    {
+        PERMISSION_DENIED,
+        INVALID_ARGUMENT,
+        "PAYLOAD_TOO_LARGE",
+        VERSION_CONFLICT,
+        UNAVAILABLE,
+    }
+)
 
 
 def error_of(exc: BaseException) -> tuple[str, str, bool, int | None] | None:
@@ -134,3 +146,12 @@ def raise_for_error(
         raise WorkUnavailable(message)
     # RESULT_UNKNOWN, a fault of the service (INTERNAL), a deadline, any other: the call may have been done.
     raise WorkUnknown(message or code)
+
+
+def raise_after_start(code: str, message: str) -> NoReturn:
+    """Raise a refusal that came after a transfer's start (``NOTHING_DONE_AFTER_START``)."""
+    if code in NOTHING_DONE_AFTER_START:
+        raise_for_error(code, message)
+    raise WorkUnknown(
+        f"{message or code} (after the start: the operation may be done; read before you send it again)"
+    )

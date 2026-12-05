@@ -194,7 +194,11 @@ frames). A workflow's `definition` is one JSON object (`JSON_OBJECT_FIELDS`): in
 refuse with `UNAVAILABLE`. A client engine (an API process without the work service) gets
 `WorkSecondaryAdapterNATSClient` as its `services.work` from `EngineNATSDependencies.build_clients`. The client sends
 a call again while it is refused with `UNAVAILABLE` (0.05 s, doubled, at most 1 s, for `unavailable_seconds`,
-default its timeout), never after a timeout. A module calls it through the SDK's `services.work`
+default its timeout), never after a timeout. After an upload's start the service may have added the file: only its
+own refusals that prove it did nothing keep their class (`PERMISSION_DENIED`, `INVALID_ARGUMENT`, `PAYLOAD_TOO_LARGE`,
+`VERSION_CONFLICT`, and `UNAVAILABLE`, sent again); any other (`NOT_FOUND` too, which the transfer host gives for a
+session that is gone) is `WorkUnknown` (`NOTHING_DONE_AFTER_START`). A read's refusals keep their class. Its `check_add_file` opens an upload and closes it
+unstarted: the service's `AddFile` check, before a route reads an upload's body, and nothing added. A module calls it through the SDK's `services.work`
 (`naas_abi_sdk/services/work.py`), which does the same.
 
 ## Storage rules

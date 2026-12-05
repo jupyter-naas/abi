@@ -27,9 +27,12 @@ from collections.abc import Callable, Iterator
 from typing import Any, NoReturn, Self, TypeVar
 
 from google.protobuf.message import DecodeError, Message
+from naas_abi_proto.transfer.v1 import transfer_pb2 as transfer_pb
 from naas_abi_proto.work.v1 import work_pb2 as pb
+from naas_abi_sdk.transfer import transfer_subject
 from nats.errors import NoRespondersError
 
+from naas_abi_core import logger
 from naas_abi_core.engine.nats_auth import TokenSource
 from naas_abi_core.engine.nats_rpc import (
     NatsRPCClient,
@@ -48,6 +51,7 @@ from naas_abi_core.services.work.adapters.work_nats_contract import (
     READ_FILE,
     SUBJECT_PREFIX,
     TRANSFER_PREFIX,
+    raise_after_start,
     raise_for_error,
 )
 from naas_abi_core.services.work.board.domain import models as board_models
@@ -81,11 +85,26 @@ T = TypeVar("T")
 FIRST_DELAY_SECONDS = 0.05
 MAX_DELAY_SECONDS = 1.0
 NO_ENGINE = "No engine serves the work service"
+# The chunk size an unstarted check asks for: it sends no byte.
+CHECK_CHUNK_BYTES = 64 * 1024
 
 
-def _raise_call_error(error: Any) -> NoReturn:
-    """A transfer's refusal (a ``CallError``), as the service raises it."""
-    raise_for_error(error.code, error.message)
+class _Stream:
+    """Where a transfer is: after an upload's start, the work service may have added the file. A read changes
+    nothing: its refusals always keep their class."""
+
+    def __init__(self, upload: bool) -> None:
+        self.upload = upload
+        self.started = False
+
+    def refuse(self, code: str, message: str) -> NoReturn:
+        if self.upload and self.started:
+            raise_after_start(code, message)
+        raise_for_error(code, message)
+
+    def refused(self, error: Any) -> NoReturn:
+        """A transfer's refusal (a ``CallError``)."""
+        self.refuse(error.code, error.message)
 
 
 class _WorkRPC(NatsRPCClient):
@@ -125,26 +144,65 @@ class _WorkRPC(NatsRPCClient):
         read: Callable[[Iterator[bytes]], T],
         upload: list[bytes] | None = None,
     ) -> T:
-        """One file transfer: ``read`` takes its frames. ``WorkUnavailable`` when no engine serves."""
+        """One file transfer: ``read`` takes its frames. ``WorkUnavailable`` when no engine opens it (it did
+        nothing). After an upload's start, only the service's own refusals keep their class (``raise_after_start``)."""
+        stream = _Stream(upload is not None)
         try:
             with self._transfer_stream(
                 TRANSFER_PREFIX,
                 operation,
                 metadata.SerializeToString(),
-                _raise_call_error,
+                stream.refused,
                 upload=upload,
             ) as frames:
                 if frames is None:
                     raise WorkUnavailable(NO_ENGINE)
+                stream.started = True
                 return read(frames)
         except NatsRPCPayloadTooLargeError as exc:
             raise WorkInvalid(str(exc)) from None
         except NatsRPCError as exc:
-            raise_for_error(exc.code, str(exc))
+            stream.refuse(exc.code, str(exc))
         except (TimeoutError, NoRespondersError):
             raise WorkUnknown(
                 f"The work service did not finish {operation} in time: it may be done."
             ) from None
+
+    def check_open(self, operation: str, metadata: Message) -> None:
+        """Open a transfer, then close it unstarted: the open's check (as the caller), and nothing done."""
+        request = transfer_pb.OpenRequest(
+            operation=operation,
+            metadata=metadata.SerializeToString(),
+            chunk_bytes=CHECK_CHUNK_BYTES,
+        )
+        request.context.CopyFrom(self._context())
+        try:
+            opened = self._call(
+                transfer_subject(TRANSFER_PREFIX, "open", ""),
+                request,
+                transfer_pb.OpenResponse,
+            )
+        except NoRespondersError:
+            raise WorkUnavailable(NO_ENGINE) from None
+        except NatsRPCError as exc:
+            raise_for_error(exc.code, str(exc))
+        except TimeoutError:
+            # Nothing is done before a start: the check can be asked again.
+            raise WorkUnavailable(
+                f"No answer to the {operation} check in time"
+            ) from None
+        if opened.HasField("error"):
+            raise_for_error(opened.error.code, opened.error.message)
+        close = transfer_pb.CloseRequest(id=opened.id)
+        close.context.CopyFrom(self._context())
+        try:
+            self._call(
+                transfer_subject(TRANSFER_PREFIX, "close", opened.id),
+                close,
+                transfer_pb.CloseResponse,
+            )
+        except Exception:  # noqa: BLE001 - the host's idle expiry releases it
+            logger.debug(f"Work: an unstarted {operation} check was not closed")
 
 
 class WorkSecondaryAdapterNATSClient(Work):
@@ -320,6 +378,12 @@ class WorkSecondaryAdapterNATSClient(Work):
         return self._again(
             lambda: self._rpc.transfer(ADD_FILE, metadata, added, upload=[data])
         )
+
+    def check_add_file(self, task_id: int) -> None:
+        """Refuses as ``add_file`` does, before any byte is read: no such task (or one the caller may not see), or
+        no ``AddFile`` on it. An upload's open, closed at once: nothing is added."""
+        metadata = pb.AddFile(task_id=task_id)
+        self._again(lambda: self._rpc.check_open(ADD_FILE, metadata))
 
     def read_file(self, task_id: int, file_id: int) -> FileContent:
         metadata = pb.ReadFile(task_id=task_id, file_id=file_id)
