@@ -64,6 +64,10 @@ from naas_abi_core.services.agent_session.MachinePorts import (
     MachineState,
     StoredMachineNotFound,
 )
+from naas_abi_core.services.agent_session.ProfilePorts import (
+    SECRET_NAME,
+    SECRET_VALUE,
+)
 
 T = TypeVar("T")
 
@@ -85,26 +89,11 @@ CLOSE_WAIT_SECONDS = 10.0
 # timeout fails: a stopped loop never answers.
 LINK_GRACE_SECONDS = 5.0
 
-# Environment names that hold a secret: never sent to a machine. The rule is
-# wide on purpose (a refused name is the safe side): a part of the name, with
-# or without an underscore before it.
-_SECRET_NAME = re.compile(
-    r"API_?KEY|ACCESS_?KEY|PRIVATE_?KEY|SECRET|TOKEN|PASSW(?:OR)?D|PASSPHRASE"
-    r"|CREDENTIAL|COOKIE|(?:^|_)(?:KEY|PASS|AUTH)(?:$|_)|_PWD(?:$|_)",
-    re.IGNORECASE,
-)
-# Values (of the environment and the arguments) that hold a secret: a URL with
-# a password, ABI keys, and the common forms of provider keys.
-_SECRET_VALUE = re.compile(
-    r"[A-Za-z][A-Za-z0-9+.-]*://[^/\s:@]+:[^/\s@]+@"  # scheme://user:password@
-    r"|\babi_[sp]k_"  # ABI service and personal keys
-    r"|\bsk-[A-Za-z0-9_-]{16,}"  # OpenAI, Anthropic (sk-ant-...)
-    r"|\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_)"  # GitHub
-    r"|\b(?:AKIA|ASIA)[0-9A-Z]{16}\b"  # AWS access key ids
-    r"|\bxox[abposr]-"  # Slack
-    r"|\bAIza[0-9A-Za-z_-]{30,}"  # Google
-    r"|-----BEGIN [A-Z ]*PRIVATE KEY-----"
-)
+# Environment names and values that hold a secret: never sent to a machine.
+# The rules are the profiles' (``ProfilePorts``): wide on purpose, a refused
+# name is the safe side.
+_SECRET_NAME = SECRET_NAME
+_SECRET_VALUE = SECRET_VALUE
 _CREDENTIAL_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}")
 _EXIT = re.compile(r"^exit (-?\d+)$")
 
@@ -122,6 +111,11 @@ def check_no_secret(spec: LaunchSpec) -> None:
     environment variable named like a key, a token or a password, or a value
     or an argument that holds one (``_SECRET_VALUE``). A machine uses its own
     local credentials. The message names the variable, never the value."""
+    if spec.secret_env:
+        raise ValueError(
+            "The profile's secrets are not sent to an enrolled machine: it uses its "
+            "own local credentials"
+        )
     for name, value in spec.env.items():
         if _SECRET_NAME.search(name) or _SECRET_VALUE.search(value or ""):
             raise ValueError(

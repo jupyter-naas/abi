@@ -18,6 +18,11 @@
 //   abi.svc.agent_session.v1.list_all_machines
 //   abi.svc.agent_session.v1.get_machine
 //   abi.svc.agent_session.v1.remove_machine
+//   abi.svc.agent_session.v1.list_profiles
+//   abi.svc.agent_session.v1.get_profile
+//   abi.svc.agent_session.v1.create_profile
+//   abi.svc.agent_session.v1.update_profile
+//   abi.svc.agent_session.v1.delete_profile
 //
 // Follow (stored events after a seq, then live ones): a transfer/v1 stream on
 // abi.svc.agent_session.v1.transfer, operation "follow". Its metadata is a
@@ -28,6 +33,8 @@
 // The caller is never a field: the server reads it from the Nats-Auth-Token
 // header. A session is placed in the container of the start call
 // (context.container), which must be the workspace `workspace_id` names.
+// A profile call reads the workspace of context.container too: a
+// `workspace_id` that names another workspace is refused.
 syntax = "proto3";
 
 package abi.agent_session.v1;
@@ -354,4 +361,114 @@ message RemoveMachineRequest {
 message RemoveMachineResponse {
   abi.common.v1.CallError error = 1;
   Machine machine = 2;
+}
+
+// -- Agent profiles ---------------------------------------------------------------
+//
+// A profile picks a program of the engine configuration (its command, image and
+// model ids stay there), a model, tools, a prompt, a mode and where it runs.
+// Built-in profiles come from the engine configuration and are read-only; a
+// workspace's own profiles are made by its admins. A profile holds no secret
+// value: `secrets` maps a slot of the program to the name of a secret.
+
+message ProfileSpec {
+  string name = 1;
+  string description = 2;
+  // The id of a program of the engine configuration.
+  string program = 3;
+  // The model's canonical name; the workspace must offer it.
+  string model = 4;
+  // list_agents, ask_agent, ask.
+  repeated string tools = 5;
+  string prompt = 6;
+  optional string mode = 7;
+  // sandbox, local.
+  string runs = 8;
+  // A slot of the program -> the name of a secret (never a value).
+  map<string, string> secrets = 9;
+  // Settings the program allows a profile to set (no secret, no endpoint).
+  map<string, string> env = 10;
+}
+
+message AgentProfile {
+  string id = 1;
+  ProfileSpec spec = 2;
+  // From the engine configuration: read-only.
+  bool builtin = 3;
+  optional string workspace_id = 4;
+  // The IAM container of the call that made it.
+  optional string container = 5;
+  // The store's compare-and-set version (0: built in).
+  int64 version = 6;
+  optional string created_by = 7;
+  optional google.protobuf.Timestamp created_at = 8;
+  optional google.protobuf.Timestamp updated_at = 9;
+}
+
+// A profile as the caller sees it.
+message ProfileView {
+  AgentProfile profile = 1;
+  // The caller may start a session with it (UseProfile).
+  bool usable = 2;
+  // The workspace offers its model.
+  bool model_offered = 3;
+}
+
+message ListProfilesRequest {
+  abi.common.v1.CallContext context = 1;
+  // The workspace of context.container (empty: read from it).
+  string workspace_id = 2;
+}
+
+message ListProfilesResponse {
+  abi.common.v1.CallError error = 1;
+  repeated ProfileView items = 2;
+}
+
+message GetProfileRequest {
+  abi.common.v1.CallContext context = 1;
+  string workspace_id = 2;
+  string profile_id = 3;
+}
+
+message GetProfileResponse {
+  abi.common.v1.CallError error = 1;
+  ProfileView profile = 2;
+}
+
+message CreateProfileRequest {
+  abi.common.v1.CallContext context = 1;
+  string workspace_id = 2;
+  string profile_id = 3;
+  ProfileSpec spec = 4;
+}
+
+message CreateProfileResponse {
+  abi.common.v1.CallError error = 1;
+  AgentProfile profile = 2;
+}
+
+message UpdateProfileRequest {
+  abi.common.v1.CallContext context = 1;
+  string workspace_id = 2;
+  string profile_id = 3;
+  ProfileSpec spec = 4;
+  // Compare-and-set: the version read (none: the current one).
+  optional int64 version = 5;
+}
+
+message UpdateProfileResponse {
+  abi.common.v1.CallError error = 1;
+  AgentProfile profile = 2;
+}
+
+message DeleteProfileRequest {
+  abi.common.v1.CallContext context = 1;
+  string workspace_id = 2;
+  string profile_id = 3;
+  optional int64 version = 4;
+}
+
+message DeleteProfileResponse {
+  abi.common.v1.CallError error = 1;
 }

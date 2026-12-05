@@ -1,0 +1,98 @@
+"""``CredentialDelivery`` adapters: in memory (tests) and local (single-user
+development). A sandbox adapter gives placeholders instead: the sandbox
+resolves them at its egress, so the agent never holds a real value."""
+
+from __future__ import annotations
+
+import threading
+from collections.abc import Mapping
+from typing import Any
+
+from naas_abi_core.services.agent_session.AgentSessionPorts import Profile, Session
+from naas_abi_core.services.agent_session.ProfilePorts import CredentialDelivery
+
+SINGLE_USER_ONLY = (
+    "The local credential adapter gives the agent real secret values: it runs "
+    "only with single_user_development: true"
+)
+# The header that carries the session's MCP key.
+MCP_KEY_HEADER = "Authorization"
+
+
+def bearer(key: str | None) -> dict[str, str]:
+    return {} if not key else {MCP_KEY_HEADER: f"Bearer {key}"}
+
+
+class CredentialDeliveryInMemoryAdapter(CredentialDelivery):
+    """Records what it gives (tests). A slot gets ``values[key name]`` when
+    given, else a placeholder ``credential:<key name>``."""
+
+    def __init__(self, values: Mapping[str, str] | None = None) -> None:
+        self.values = dict(values or {})
+        self.launched: list[tuple[str, tuple[str, ...]]] = []  # (session, key names)
+        self.rotated: list[str] = []
+        self.revoked: list[str] = []
+        self._lock = threading.Lock()
+
+    def launch(self, session: Session, profile: Profile) -> dict[str, str]:
+        with self._lock:
+            self.launched.append((session.id, tuple(k for _, _, k in profile.secrets)))
+        return {
+            env: self.values.get(key, f"credential:{key}")
+            for env, _provider, key in profile.secrets
+        }
+
+    def mcp_headers(self, session: Session, key: str | None) -> dict[str, str]:
+        return bearer(key)
+
+    def rotate(self, session: Session, key: str) -> bool:
+        with self._lock:
+            self.rotated.append(session.id)
+        return True
+
+    def revoke(self, session: Session) -> None:
+        with self._lock:
+            self.revoked.append(session.id)
+
+
+class CredentialDeliveryLocalAdapter(CredentialDelivery):
+    """Single-user development only: the real values, read from the engine's
+    secret service as the session's owner (``secret:Use`` on each key), go
+    into the agent process's environment, and the real MCP key into its
+    header. It cannot change a key under a live agent (``rotate`` is False:
+    the runner restarts the agent between turns)."""
+
+    def __init__(self, *, single_user_development: bool = False) -> None:
+        if not single_user_development:
+            raise ValueError(SINGLE_USER_ONLY)
+        self._secrets: Any = None
+
+    def wire_services(self, services: Any) -> None:
+        self._secrets = services.secret if services.secret_available() else None
+
+    def launch(self, session: Session, profile: Profile) -> dict[str, str]:
+        if not profile.secrets:
+            return {}
+        if self._secrets is None:
+            raise RuntimeError(
+                "The profile needs secrets, and the engine has no secret service"
+            )
+        env: dict[str, str] = {}
+        for name, _provider, key in profile.secrets:
+            value = self._secrets.use(key)
+            if value is None:
+                # The key name only: never a value in an error.
+                raise PermissionError(
+                    f"The secret {key} is not available to this session"
+                )
+            env[name] = value
+        return env
+
+    def mcp_headers(self, session: Session, key: str | None) -> dict[str, str]:
+        return bearer(key)
+
+    def rotate(self, session: Session, key: str) -> bool:
+        return False
+
+    def revoke(self, session: Session) -> None:
+        return None

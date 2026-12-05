@@ -17,7 +17,7 @@ from naas_abi_core.services.agent_session.adapters.secondary.SessionStoreInMemor
     SessionStoreInMemoryAdapter,
 )
 from naas_abi_core.services.agent_session.adapters.secondary.StaticAdapters import (
-    ProfileResolverStaticAdapter,
+    OfferCheckStaticAdapter,
     WaitNotifierRecordingAdapter,
 )
 from naas_abi_core.services.agent_session.AgentSessionPorts import (
@@ -29,11 +29,66 @@ from naas_abi_core.services.agent_session.AgentSessionRunner import RunnerSettin
 from naas_abi_core.services.agent_session.AgentSessionService import (
     AgentSessionService,
 )
+from naas_abi_core.services.agent_session.ProfilePorts import (
+    ProfileSpec,
+    Program,
+    SecretSlot,
+)
+from naas_abi_core.services.agent_session.ProfileService import ProfileCatalog
 
 T = TypeVar("T")
 
 FAKE = Profile(id="fake", command="fake-acp-agent", mode="default", name="Fake")
 FAKE_NO_MODE = Profile(id="fake-auto", command="fake-acp-agent", name="Fake (auto)")
+# Every test program runs one model, given in this environment variable.
+FAKE_MODEL = "fake-model"
+FAKE_MODEL_ENV = "FAKE_MODEL"
+
+
+def program_of(profile: Profile, **changes: Any) -> Program:
+    """A test profile as a program of its own (its id) that runs ``FAKE_MODEL``."""
+    fields: dict[str, Any] = {
+        "id": profile.id,
+        "command": profile.command,
+        "args": profile.args,
+        "image": profile.placement.get("image"),
+        "env": dict(profile.env),
+        "model_env": FAKE_MODEL_ENV,
+        "prompt_method": profile.prompt_method,
+        "models": {FAKE_MODEL: "fake-own-model"},
+        "secrets": tuple(
+            SecretSlot(name=f"slot_{i}", env=env, provider=provider)
+            for i, (env, provider, _key) in enumerate(profile.secrets)
+        ),
+        "name": profile.name,
+    }
+    fields.update(changes)
+    return Program(**fields)
+
+
+def spec_of(profile: Profile, **changes: Any) -> ProfileSpec:
+    fields: dict[str, Any] = {
+        "name": profile.name or profile.id,
+        "program": profile.id,
+        "model": profile.model or FAKE_MODEL,
+        "tools": profile.tools,
+        "prompt": profile.prompt,
+        "mode": profile.mode,
+        "secrets": {
+            f"slot_{i}": key for i, (_e, _p, key) in enumerate(profile.secrets)
+        },
+    }
+    fields.update(changes)
+    return ProfileSpec(**fields)
+
+
+def catalog(*profiles: Profile, store: Any = None) -> ProfileCatalog:
+    """Built-in profiles from test profiles: each its own program."""
+    return ProfileCatalog(
+        programs=[program_of(p) for p in profiles],
+        builtins=[(p.id, spec_of(p)) for p in profiles],
+        store=store,
+    )
 
 
 def wait_for(check: Callable[[], T], timeout: float = 15.0, what: str = "") -> T:
@@ -57,20 +112,27 @@ def build(
     clock: Any = None,
     ids: Any = None,
     settings: RunnerSettings | None = None,
-    profiles: tuple[Profile, ...] = (FAKE, FAKE_NO_MODE),
+    profiles: tuple[Profile, ...] | ProfileCatalog = (FAKE, FAKE_NO_MODE),
     stream_poll_seconds: float = 15.0,
+    offers: Any = None,
+    credentials: Any = None,
 ) -> AgentSessionService:
+    """``offers``: every workspace offers everything unless given."""
     return AgentSessionService(
         store=store or SessionStoreInMemoryAdapter(),
         transport=transport
         or AgentTransportInMemoryAdapter(state_root=str(tmp_path / "agents")),
         publisher=publisher or LivePublisherInMemoryAdapter(),
         waits=waits or WaitNotifierRecordingAdapter(),
-        profiles=ProfileResolverStaticAdapter(profiles),
+        profiles=profiles
+        if isinstance(profiles, ProfileCatalog)
+        else catalog(*profiles),
         clock=clock,
         ids=ids,
         settings=settings or RunnerSettings(idle_check_seconds=0),
         stream_poll_seconds=stream_poll_seconds,
+        offers=offers if offers is not None else OfferCheckStaticAdapter(),
+        credentials=credentials,
     )
 
 

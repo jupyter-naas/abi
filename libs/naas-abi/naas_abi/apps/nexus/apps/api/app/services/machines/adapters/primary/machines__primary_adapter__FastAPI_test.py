@@ -22,8 +22,8 @@ from naas_abi.apps.nexus.apps.api.app.services.agent_sessions.adapters.primary.a
     get_agent_session_service,
 )
 from naas_abi.apps.nexus.apps.api.app.services.agent_sessions.testing import (
-    FAKE,
     document_root,
+    fake_profiles,
     flags,
     sessions_iam,
 )
@@ -59,7 +59,7 @@ from naas_abi_core.services.agent_session.adapters.secondary.SessionStoreDocumen
 )
 from naas_abi_core.services.agent_session.adapters.secondary.StaticAdapters import (
     FakeClock,
-    ProfileResolverStaticAdapter,
+    OfferCheckStaticAdapter,
     WaitNotifierNoopAdapter,
 )
 from naas_abi_core.services.agent_session.AgentSessionRunner import RunnerSettings
@@ -125,9 +125,10 @@ def build_service(
         transport=AgentTransportInMemoryAdapter(state_root=str(tmp_path / "agents")),
         publisher=LivePublisherInMemoryAdapter(),
         waits=WaitNotifierNoopAdapter(),
-        profiles=ProfileResolverStaticAdapter((FAKE,)),
+        profiles=fake_profiles(),
         settings=RunnerSettings(idle_check_seconds=0),
         clock=clock,
+        offers=OfferCheckStaticAdapter(),
     )
     service.set_services(IEngine.Services(iam=nexus.iam, document=root))
     return service

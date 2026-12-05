@@ -33,6 +33,9 @@ from naas_abi_core.services.agent_session.adapters.secondary.AgentTransportMachi
     AgentTransportMachineAdapter,
     AgentTransportRoutingAdapter,
 )
+from naas_abi_core.services.agent_session.adapters.secondary.CredentialDeliveryAdapters import (
+    CredentialDeliveryInMemoryAdapter,
+)
 from naas_abi_core.services.agent_session.adapters.secondary.StaticAdapters import (
     DirectModeSwitchStaticAdapter,
 )
@@ -95,13 +98,14 @@ AGENT = Profile(
     placement={"image": IMAGE},
     name="Fake agent",
 )
+# A profile with a secret slot: its key goes to no machine.
 LEAKY = Profile(
     id="leaky",
     command=FAKE_AGENT_COMMAND,
     args=FAKE_AGENT_ARGS,
-    env={"ANTHROPIC_API_KEY": "an-organisation-key"},
     placement={"image": IMAGE},
     name="A profile with a key",
+    secrets=(("ANTHROPIC_API_KEY", "anthropic", "ORGANISATION_KEY"),),
 )
 
 
@@ -127,7 +131,10 @@ class Rig:
             self.machine_transport,
         )
         self.world: World = machine_world(
-            tmp_path, transport=transport, profiles=(AGENT, LEAKY, FAKE)
+            tmp_path,
+            transport=transport,
+            profiles=(AGENT, LEAKY, FAKE),
+            credentials=CredentialDeliveryInMemoryAdapter(),
         )
         self.service = self.world.service
         self.service.direct_switch = DirectModeSwitchStaticAdapter(org_allows)
@@ -140,7 +147,10 @@ class Rig:
                 statement(
                     "Allow",
                     ["agent_session:*"],
-                    anywhere(f"agent_session:session/{user.id}/*"),
+                    [
+                        *anywhere(f"agent_session:session/{user.id}/*"),
+                        *anywhere("agent_session:profile/*"),
+                    ],
                 ),
             )
         self.service.start_runner("engine-1")
@@ -548,7 +558,8 @@ def test_no_key_and_no_secret_go_to_the_node(rig):
     session = rig.start()
     wait_state(rig.service, session.id, "idle")
     opened = rig.node.opens[-1]
-    assert dict(opened.env) == {"AGENT_SETTING": "on"}  # the profile's, no more
+    # The profile's, and its model: no more.
+    assert dict(opened.env) == {"AGENT_SETTING": "on", "FAKE_MODEL": "fake-own-model"}
     assert list(opened.credentials) == []
     assert b"abi_sk_" not in opened.SerializeToString()
 

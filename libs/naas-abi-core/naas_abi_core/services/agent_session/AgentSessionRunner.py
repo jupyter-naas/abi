@@ -65,6 +65,7 @@ from naas_abi_core.services.agent_session.AgentSessionPorts import (
     LIVE_STATES,
     AgentConnection,
     AgentInfo,
+    AgentSessionError,
     AgentTransport,
     Answer,
     CapacityError,
@@ -74,6 +75,7 @@ from naas_abi_core.services.agent_session.AgentSessionPorts import (
     InvalidAnswerError,
     LaunchSpec,
     LivePublisher,
+    Profile,
     ProfileResolver,
     RequestNotOpenError,
     ResumeUnsupportedError,
@@ -88,6 +90,10 @@ from naas_abi_core.services.agent_session.AgentSessionPorts import (
     TurnRunningError,
     WaitNotifier,
 )
+from naas_abi_core.services.agent_session.ProfilePorts import CredentialDelivery
+
+# ``(container, model) -> the refusal, or None``: the session's workspace offer.
+OfferRefusal = Callable[[str | None, str | None], AgentSessionError | None]
 
 CLIENT_NAME = "naas-abi"
 STDERR_IN_ERRORS = 2048
@@ -158,6 +164,15 @@ class _Live:
     # A new session on a machine: what its first ``status`` event says of
     # where and how the agent runs (``direct``, ``detail``, ``direct_refused``).
     placement: dict[str, Any] | None = None
+    # The turn whose offer is checked already (at the start, or at the
+    # bring-up that came with it): ``_turn`` does not ask again.
+    offer_checked_turn: str | None = None
+    # The profile's prompt goes in the next prompt sent to the agent (a
+    # program whose prompt method is ``first_prompt``, after ``session/new``).
+    prompt_pending: bool = False
+    # ``CredentialDelivery.launch`` gave this agent its credentials: they are
+    # revoked when it stops.
+    credentials_given: bool = False
 
 
 def _core_version() -> str:
@@ -382,10 +397,18 @@ class AcpRunner:
         clock: Clock,
         ids: Ids,
         settings: RunnerSettings | None = None,
+        offer_refusal: OfferRefusal | None = None,
+        credentials: CredentialDelivery | None = None,
+        audit: Callable[[object], None] | None = None,
     ) -> None:
         self.store, self.transport, self.publisher = store, transport, publisher
         self.waits, self.profiles, self.clock, self.ids = waits, profiles, clock, ids
         self.settings = settings or RunnerSettings()
+        # ``(container, model) -> refusal or None``: the offer of the session's
+        # workspace, asked before a resume and before each turn.
+        self.offer_refusal = offer_refusal
+        self.credentials = credentials
+        self.audit = audit
         self.instance_id: str | None = None
         # Guards _lives, and each live session's stopping, turn and requests.
         self._lock = threading.RLock()
@@ -537,6 +560,7 @@ class AcpRunner:
             live.placement = placement
             turn_id = self.ids.new("turn") if prompt else None
             live.turn_id, live.turn_content = turn_id, prompt
+            live.offer_checked_turn = turn_id  # the start checked the offer
         self._submit(live, lambda: self._run_bring_up(live, load=False))
         if turn_id is not None:
             self._submit(live, lambda: self._turn(live, turn_id))
@@ -997,6 +1021,15 @@ class AcpRunner:
         if session.state in FINAL_STATES:
             self._forget(live)  # closed meanwhile: nothing to start
             return False
+        if load:
+            # A resume, or a prompt on ``stopped``: the offer first. A refusal
+            # starts no agent and no turn.
+            turn = live.turn_id
+            refusal = await self._offer_refused(live, "prompt" if turn else "resume")
+            if refusal is not None:
+                self._refuse_offer(live, refusal, turn)
+                return False
+            live.offer_checked_turn = turn
         try:
             # A turn or requests that an earlier failure left open end first.
             left = session.current_turn_id
@@ -1029,7 +1062,13 @@ class AcpRunner:
                 extra=extra,
                 runner=self.instance_id,
             )
-            profile = self.profiles.resolve(session.profile_id, session.workspace_id)
+            # The session's copy of its profile, from its start: a change of
+            # the profile does not change it. A session stored before copies
+            # resolves it again.
+            profile = session.profile or self.profiles.resolve(
+                session.profile_id, session.workspace_id
+            )
+            secret_env = await self._credentials_for(live, profile)
             connection = await self._open(
                 LaunchSpec(
                     command=profile.command,
@@ -1043,6 +1082,7 @@ class AcpRunner:
                     container=session.container,
                     machine_id=session.machine_id,
                     direct=session.direct,
+                    secret_env=secret_env,
                 )
             )
             live.connection = connection
@@ -1078,6 +1118,7 @@ class AcpRunner:
                     cwd=connection.cwd,
                     session_id=session.acp_session_id,
                     mcp_servers=[],
+                    **_prompt_meta(profile),
                 )
                 await _updates_handled(client, session.acp_session_id)
                 live.replaying = False  # what comes now is new
@@ -1088,8 +1129,13 @@ class AcpRunner:
                 )
                 acp_session_id = session.acp_session_id
             else:
-                created = await client.new_session(cwd=connection.cwd, mcp_servers=[])
+                created = await client.new_session(
+                    cwd=connection.cwd, mcp_servers=[], **_prompt_meta(profile)
+                )
                 acp_session_id = created.session_id
+                live.prompt_pending = bool(
+                    profile.prompt and profile.prompt_method == "first_prompt"
+                )
                 mode = created.modes.current_mode_id if created.modes else None
                 live.session = live.session.but(acp_session_id=acp_session_id)
                 if profile.mode and profile.mode != mode:
@@ -1132,6 +1178,80 @@ class AcpRunner:
 
             opening.add_done_callback(stop_late)
             raise
+
+    async def _credentials_for(self, live: _Live, profile: Profile) -> dict[str, str]:
+        """The profile's secrets for the launch, from ``CredentialDelivery``
+        (placeholders in a sandbox, real values only from the local adapter).
+        A profile with secrets on an engine that delivers none fails its start."""
+        if self.credentials is None:
+            if profile.secrets:
+                raise RuntimeError(
+                    "The profile needs secrets, and this engine delivers no credentials"
+                )
+            return {}
+        given = await asyncio.to_thread(self.credentials.launch, live.session, profile)
+        live.credentials_given = True
+        return given
+
+    async def _offer_refused(self, live: _Live, at: str) -> AgentSessionError | None:
+        """The refusal of the session's workspace offer (the feature, the model
+        of its profile copy), or None. It reads the container of the start
+        call, stored with the session. A refusal is audited."""
+        check = self.offer_refusal
+        if check is None:
+            return None
+        session = live.session
+        model = session.profile.model if session.profile is not None else None
+        refusal = await asyncio.to_thread(check, session.container, model)
+        if refusal is not None and self.audit is not None:
+            from naas_abi_core.services.agent_session.ontologies.modules.AgentSessionEventOntology import (
+                AgentSessionOfferRefused,
+            )
+
+            self.audit(
+                AgentSessionOfferRefused(
+                    user=session.owner,
+                    session_id=session.id,
+                    workspace_id=session.workspace_id,
+                    profile_id=session.profile_id,
+                    model=model,
+                    reason=refusal.code.lower(),
+                    at=at,
+                )
+            )
+        return refusal
+
+    def _offer_error(
+        self, live: _Live, refusal: AgentSessionError, turn_id: str | None
+    ) -> None:
+        """The ``error`` event of a refused offer. The turn that the prompt
+        reserved never starts: no ``turn_start``, nothing to the agent."""
+        data: dict[str, Any] = {
+            "code": "offer_refused",
+            "reason": refusal.code,
+            "message": str(refusal),
+        }
+        if turn_id is not None:
+            data["turn_id"] = turn_id
+        try:
+            self._emit(live, EventKind.ERROR, data)
+        finally:
+            with self._lock:
+                if turn_id is not None and live.turn_id == turn_id:
+                    live.turn_id = None
+                    live.turn_content = None
+
+    def _refuse_offer(
+        self, live: _Live, refusal: AgentSessionError, turn_id: str | None
+    ) -> None:
+        """A resume or a prompt on ``stopped`` that the offer refuses: the
+        error, and no agent; the session stays ``stopped``."""
+        with self._lock:
+            live.stopping = True
+        try:
+            self._offer_error(live, refusal, turn_id)
+        finally:
+            self._forget(live)
 
     async def _fail_bring_up(
         self, live: _Live, exc: BaseException, *, load: bool
@@ -1223,9 +1343,28 @@ class AcpRunner:
             for target in (client, connection)
             if target is not None
         ]
+        if live.credentials_given and self.credentials is not None:
+            # The agent's credentials end with it: idle stop, close, failure,
+            # exit, engine shutdown. Never raised: the stop goes on.
+            live.credentials_given = False
+            closing.append(
+                asyncio.ensure_future(
+                    asyncio.to_thread(self._revoke_credentials, live.session)
+                )
+            )
         if closing:
             # A cancel of the caller does not stop the closes (no process stays).
             await asyncio.shield(asyncio.gather(*closing, return_exceptions=True))
+
+    def _revoke_credentials(self, session: Session) -> None:
+        assert self.credentials is not None
+        try:
+            self.credentials.revoke(session)
+        except Exception as exc:  # noqa: BLE001 - logged by type only: no value
+            logger.warning(
+                f"agent_session {session.id}: credential revocation failed "
+                f"({type(exc).__name__})"
+            )
 
     def _forget(self, live: _Live) -> None:
         """Drop a live session that has stopped (its writes are done)."""
@@ -1301,6 +1440,14 @@ class AcpRunner:
         await live.up.wait()  # never before the agent is up
         if not live.up_ok or live.stopping or live.turn_id != turn_id:
             return  # the bring-up failed, or the turn was cancelled or closed
+        if live.offer_checked_turn != turn_id:
+            # Each prompt to a live agent: the offer may have changed.
+            refusal = await self._offer_refused(live, "prompt")
+            if refusal is not None:
+                self._offer_error(live, refusal, turn_id)
+                return
+            if live.stopping or live.turn_id != turn_id:
+                return  # cancelled or closed while the offer was read
         content = live.turn_content or []
         live.turn_task = asyncio.current_task()  # type: ignore[assignment]
         live.active_turn = turn_id
@@ -1311,15 +1458,19 @@ class AcpRunner:
         acp_session_id = live.session.acp_session_id
         if client is None or acp_session_id is None:
             raise RuntimeError("The agent is up but has no client")
+        blocks: list[Any] = [
+            TextContentBlock(type="text", text=block.get("text", ""))
+            for block in content
+            if block.get("type", "text") == "text"
+        ]
+        profile = live.session.profile
+        if live.prompt_pending and profile is not None and profile.prompt:
+            # A program with no prompt method of its own: the profile's prompt
+            # is the first text block of the first prompt (not a user message).
+            blocks.insert(0, TextContentBlock(type="text", text=profile.prompt))
+            live.prompt_pending = False
         try:
-            response = await client.prompt(
-                session_id=acp_session_id,
-                prompt=[
-                    TextContentBlock(type="text", text=block.get("text", ""))
-                    for block in content
-                    if block.get("type", "text") == "text"
-                ],
-            )
+            response = await client.prompt(session_id=acp_session_id, prompt=blocks)
         except asyncio.CancelledError:
             raise
         except RequestError as exc:  # the agent answered with an error: it lives
@@ -1715,6 +1866,15 @@ class AcpRunner:
             finally:
                 self._forget(live)
         return [live.session.id for live in stopping]
+
+
+def _prompt_meta(profile: Profile) -> dict[str, Any]:
+    """The ``_meta`` of ``session/new`` and ``session/load`` for a program
+    whose prompt method is ``acp_meta``: ``systemPrompt`` with ``append``, so
+    the agent keeps its own system prompt and adds the profile's."""
+    if profile.prompt and profile.prompt_method == "acp_meta":
+        return {"systemPrompt": {"append": profile.prompt}}
+    return {}
 
 
 def _resolve(future: asyncio.Future[Any], value: Any) -> None:

@@ -60,7 +60,10 @@ from naas_abi_core.services.agent_session.adapters.agent_session_codec import (
     content_to_pb,
     pb_to_event,
     pb_to_machine,
+    pb_to_profile,
     pb_to_session,
+    pb_to_view,
+    spec_to_pb,
 )
 from naas_abi_core.services.agent_session.adapters.agent_session_nats_contract import (
     AUTH_HEADER,
@@ -89,6 +92,11 @@ from naas_abi_core.services.agent_session.MachinePorts import (
     Machine,
     MachinePage,
     Machines,
+)
+from naas_abi_core.services.agent_session.ProfilePorts import (
+    AgentProfile,
+    ProfileSpec,
+    ProfileView,
 )
 from naas_abi_core.services.iam.IAMPorts import (
     PermissionDeniedError,
@@ -323,6 +331,59 @@ class AgentSessionSecondaryAdapterNATSClient(AgentSessions):
         return FollowStream(
             self._rpc, session_id, max(0, after_seq), self.reconnect_seconds
         )
+
+    # -- profiles ------------------------------------------------------------------
+
+    def list_profiles(self, *, workspace_id: str) -> builtins.list[ProfileView]:
+        request = pb.ListProfilesRequest(workspace_id=workspace_id)
+        response = self._rpc.call(
+            "list_profiles", request, pb.ListProfilesResponse, None
+        )
+        return [pb_to_view(v) for v in response.items]
+
+    def get_profile(self, profile_id: str, *, workspace_id: str) -> ProfileView:
+        request = pb.GetProfileRequest(workspace_id=workspace_id, profile_id=profile_id)
+        response = self._rpc.call("get_profile", request, pb.GetProfileResponse, None)
+        return pb_to_view(response.profile)
+
+    def create_profile(
+        self, profile_id: str, spec: ProfileSpec, *, workspace_id: str
+    ) -> AgentProfile:
+        request = pb.CreateProfileRequest(
+            workspace_id=workspace_id, profile_id=profile_id, spec=spec_to_pb(spec)
+        )
+        response = self._rpc.call(
+            "create_profile", request, pb.CreateProfileResponse, None
+        )
+        return pb_to_profile(response.profile)
+
+    def update_profile(
+        self,
+        profile_id: str,
+        spec: ProfileSpec,
+        *,
+        workspace_id: str,
+        version: int | None = None,
+    ) -> AgentProfile:
+        request = pb.UpdateProfileRequest(
+            workspace_id=workspace_id, profile_id=profile_id, spec=spec_to_pb(spec)
+        )
+        if version is not None:
+            request.version = version
+        response = self._rpc.call(
+            "update_profile", request, pb.UpdateProfileResponse, None
+        )
+        return pb_to_profile(response.profile)
+
+    def delete_profile(
+        self, profile_id: str, *, workspace_id: str, version: int | None = None
+    ) -> None:
+        request = pb.DeleteProfileRequest(
+            workspace_id=workspace_id, profile_id=profile_id
+        )
+        if version is not None:
+            request.version = version
+        self._rpc.call("delete_profile", request, pb.DeleteProfileResponse, None)
 
 
 class MachinesNATSClient(Machines):
