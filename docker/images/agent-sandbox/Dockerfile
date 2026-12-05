@@ -4,8 +4,8 @@
 # versions, for linux/amd64 and linux/arm64 (Apple silicon under Docker
 # Desktop). A sandbox starts it by digest only: publish it with
 # .github/workflows/build_agent_sandbox_image.yml and put the digest it prints
-# (one multi-arch index) in the adapter's `templates` or a profile's
-# `placement["image"]`.
+# (one multi-arch index) in the adapter's `templates` or in an agent program's
+# `image` (services.agent_session.programs).
 #
 # The versions are in package.json, and package-lock.json holds the sha512 of
 # every package, the native binaries of both architectures included: `npm ci`

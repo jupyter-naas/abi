@@ -300,10 +300,11 @@ Check a Mac from end to end (Apple silicon or Intel, Docker Desktop):
    host networking is off, it stops and says how to turn it on. In Nexus the
    machine shows online within 10 s.
 7. **A session.** Start an agent session on the machine (in Nexus, or
-   `POST /api/agent-sessions` with `machine_id`) with a profile that runs
-   Claude Code in ABI's agent image (`placement["image"]` = the index digest
-   that `.github/workflows/build_agent_sandbox_image.yml` prints, and
-   `placement["credentials"]` = `ANTHROPIC_API_KEY`). The first start pulls
+   `POST /api/agent-sessions` with `machine_id`) with a profile whose
+   program runs Claude Code in ABI's agent image: the program's `image` is
+   the index digest that `.github/workflows/build_agent_sandbox_image.yml`
+   prints, and its `machine_credentials` has `ANTHROPIC_API_KEY`. The
+   workspace must offer the profile's model. The first start pulls
    the `linux/arm64` image of the index: it can take minutes. The session's
    first status says that it runs jailed, in the machine's sandbox. Send a
    prompt: the answer comes from the model with your key. `docker ps` shows
