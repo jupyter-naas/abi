@@ -1,0 +1,170 @@
+"""The work service's IAM checks, with the built-in roles of a workspace: a Viewer reads the board, a Member creates and
+moves tasks and starts runs, a Workspace Admin edits workflows, approves stages and manages projects. A project is an
+IAM container of its workspace while it exists. A caller of another workspace sees nothing."""
+
+import time
+from collections.abc import Iterator
+
+import pytest
+
+from naas_abi_core.engine.call_context import as_service_account
+from naas_abi_core.engine.IEngine import IEngine
+from naas_abi_core.services.iam.adapters.secondary.IAMStoreMemory import IAMStoreMemory
+from naas_abi_core.services.iam.IAMPorts import PermissionDeniedError
+from naas_abi_core.services.iam.IAMService import IAMService
+from naas_abi_core.services.iam.tests.iam_harness import NEXUS, IAMHarness
+from naas_abi_core.services.work.host.history import InMemoryHistory
+from naas_abi_core.services.work.host.host import WorkHost
+from naas_abi_core.services.work.iam_catalog import CATALOG
+from naas_abi_core.services.work.WorkPorts import (
+    NewProject,
+    NewTask,
+    ProjectChanges,
+    WorkNotFound,
+)
+from naas_abi_core.services.work.WorkService import WorkService
+
+WS = "ws-1"
+
+
+def wait_for(condition, seconds: float = 20.0) -> None:
+    end = time.monotonic() + seconds
+    while not condition():
+        if time.monotonic() > end:
+            raise AssertionError("timed out")
+        time.sleep(0.02)
+
+
+@pytest.fixture
+def h() -> IAMHarness:
+    iam = IAMService(IAMStoreMemory())
+    iam.bootstrap()
+    iam._register_catalog(NEXUS)
+    iam._register_catalog(CATALOG)
+    return IAMHarness(iam)
+
+
+@pytest.fixture
+def work(h, work_store, object_storage) -> Iterator[WorkService]:
+    host = WorkHost(work_store, object_storage, lease_seconds=1.0)
+    service = WorkService(host, InMemoryHistory())
+    service.set_services(IEngine.Services(iam=h.iam))
+    host.start()
+    wait_for(lambda: host.serving)
+    try:
+        yield service
+    finally:
+        host.stop()
+
+
+@pytest.fixture
+def people(h):
+    workspace = h.register(WS)
+    found = {}
+    for role in ("viewer", "member", "admin"):
+        found[role] = h.user(role)
+        h.attach(f"builtin.{role}", found[role].id, workspace)
+    other = h.register("ws-2")
+    found["stranger"] = h.user("stranger")
+    h.attach("builtin.admin", found["stranger"].id, other)
+    return found
+
+
+def test_a_project_is_a_container_of_its_workspace_while_it_exists(h, work, people):
+    with h.as_(people["admin"]):
+        project = work.create_project(WS, NewProject("web"))
+        name = h.iam.container("work", "project", str(project.id))
+        assert name is not None and name.endswith(
+            f"/nexus:workspace/{WS}/work:project/{project.id}"
+        )
+        work.delete_project(project.id)
+    assert h.iam.container("work", "project", str(project.id)) is None
+
+
+def test_a_member_creates_no_project_and_a_stranger_sees_none(h, work, people):
+    with h.as_(people["admin"]):
+        project = work.create_project(WS, NewProject("web"))
+    with h.as_(people["member"]):
+        with pytest.raises(PermissionDeniedError):
+            work.create_project(WS, NewProject("api"))
+        with pytest.raises(PermissionDeniedError):
+            work.update_project(project.id, ProjectChanges(name="site"))
+        assert [p.id for p in work.list_projects(WS)] == [project.id]
+    with h.as_(people["stranger"]):
+        assert work.list_projects(WS) == []
+        with pytest.raises(WorkNotFound):
+            work.get_project(project.id)
+
+
+def test_the_levels_of_a_workspace_on_its_board(h, work, people):
+    with h.as_(people["admin"]):
+        project = work.create_project(WS, NewProject("web"))
+        task = work.create_task(project.id, NewTask("Fix the login", stage="qa"))
+        standard = next(w for w in work.list_workflows(WS) if w.default)
+
+    with h.as_(people["viewer"]):
+        assert [t.id for t in work.board(WS).tasks] == [task.id]
+        assert work.get_task(task.id).task.id == task.id
+        assert work.get_workflow(WS, standard.id).id == standard.id
+        with pytest.raises(PermissionDeniedError):
+            work.create_task(project.id, NewTask("Write the spec"))
+        with pytest.raises(PermissionDeniedError):
+            work.add_note(task.id, "Seen.")
+
+    with h.as_(people["member"]):
+        mine = work.create_task(project.id, NewTask("Write the spec", stage="ready"))
+        # Ready to In progress starts the work: no approval.
+        assert work.move_task(mine.id, "in_progress").stage == "in_progress"
+        work.start_run(mine.id, "review")
+        # QA to Done waits for an approver.
+        with pytest.raises(PermissionDeniedError):
+            work.move_task(task.id, "done")
+        with pytest.raises(PermissionDeniedError):
+            work.approve_stage(task.id)
+        with pytest.raises(PermissionDeniedError):
+            work.update_workflow(WS, standard.id, standard.definition, standard.version)
+        with pytest.raises(PermissionDeniedError):
+            work.delete_task(mine.id)
+
+    with h.as_(people["admin"]):
+        assert work.approve_stage(task.id).stage == "done"
+        assert (
+            work.update_workflow(
+                WS, standard.id, standard.definition, standard.version
+            ).id
+            == standard.id
+        )
+
+    with h.as_(people["stranger"]):
+        with pytest.raises(WorkNotFound):
+            work.get_task(task.id)
+        assert work.board(WS).tasks == ()
+        with pytest.raises(WorkNotFound):
+            work.link_tasks(task.id, mine.id)
+
+
+def test_a_link_to_a_task_the_caller_may_not_read_has_no_title(h, work, people):
+    other_admin = h.user("other-admin")
+    h.attach("builtin.admin", other_admin.id, h.register("ws-2"))
+    with h.as_(other_admin):
+        hidden = work.create_task(
+            work.create_project("ws-2", NewProject("api")).id, NewTask("Secret")
+        )
+    with h.as_(people["admin"]):
+        task = work.create_task(
+            work.create_project(WS, NewProject("web")).id, NewTask("Fix the login")
+        )
+        with pytest.raises(WorkNotFound):
+            work.link_tasks(task.id, hidden.id)
+    # A link made by someone who reads both, as the engine does.
+    with as_service_account("engine"):
+        host = work.host
+        host.run(lambda: _link(host, task.id, hidden.id))
+    with h.as_(people["admin"]):
+        [link] = work.get_task(task.id).links
+    assert (link.other_id, link.title, link.project) == (hidden.id, None, None)
+
+
+async def _link(host: WorkHost, task_id: int, other_id: int) -> None:
+    work = await host.workspace(WS)
+    await work.order.link(task_id, other_id)

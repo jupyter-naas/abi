@@ -1,0 +1,1034 @@
+"""The work service: `Work` in the process that holds the work lease.
+
+Each operation checks the caller's `work:<Action>` (the `work` catalog, `iam_catalog.py`) with the call's
+`CallContext`, before it reads or writes, on the stored resource:
+
+- a project is the IAM container `.../nexus:workspace/W/work:project/P`, of the workspace its stored document names;
+- a task is `<its project>/work:task/T`, of the project its stored card names: a task, a file or a link read by id
+  can belong to any project, and the check is on its own;
+- a workflow is `.../nexus:workspace/W/work:workflow/F`; its ids count per workspace.
+
+A request gives ids only: never the project or the workspace of what it names. A create is checked on the new
+resource in its container (`.../work:task/-`), then placed: a project is registered as an IAM container in its
+workspace (`register_container`), and its container is deleted with it. An idempotency key is kept per project
+(`project/<id>/<key>`), and the task that comes back must be in the call's project.
+
+A list gives what the caller may list (`ListProjects`, `ListTasks`, `ListWorkflows` on each item). A link to a task
+the caller may not read gives no title. A move that approves a stage (over a `you` edge at or after
+the first column that builds: QA to Done, on Standard) needs `ApproveStage` as well as `MoveTask`; so does a run
+start that moves the task over one.
+
+Without IAM (a service used on its own, in tests), nothing is checked. Each change is recorded in `History` (the
+activity log) after it is done.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+from collections.abc import Awaitable, Callable, Sequence
+from typing import TYPE_CHECKING, Any, TypeVar
+
+from naas_abi_core.engine.call_context import call_subject, current_call_context
+from naas_abi_core.services.document.DocumentPort import VersionConflict
+from naas_abi_core.services.iam.guard import NEW_ID, ServiceGuard
+from naas_abi_core.services.iam.IAMPorts import IAMError
+from naas_abi_core.services.iam.names import (
+    container_name,
+    parse_container,
+    resource_name,
+)
+from naas_abi_core.services.ServiceBase import ServiceBase
+from naas_abi_core.services.work.actor import Actor
+from naas_abi_core.services.work.board.domain import models as board_models
+from naas_abi_core.services.work.host.composition import WorkspaceWork
+from naas_abi_core.services.work.host.host import (
+    SWEEP_SECONDS,
+    UNAVAILABLE,
+    WorkHost,
+)
+from naas_abi_core.services.work.host.lease import LEASE_SECONDS
+from naas_abi_core.services.work.iam_catalog import (
+    CATALOG,
+    PROJECT,
+    SERVICE,
+    TASK,
+    WORKFLOW,
+)
+from naas_abi_core.services.work.projects.domain import models as project_models
+from naas_abi_core.services.work.runs.domain import models as run_models
+from naas_abi_core.services.work.workflows.adapters.workflow_codec import (
+    decode,
+    encode,
+)
+from naas_abi_core.services.work.workflows.domain import models as workflow_models
+from naas_abi_core.services.work.WorkPorts import (
+    Board,
+    Event,
+    File,
+    FileContent,
+    History,
+    Link,
+    NewProject,
+    NewTask,
+    Note,
+    Project,
+    ProjectChanges,
+    Run,
+    Task,
+    TaskChanges,
+    TaskDetail,
+    WorkConflict,
+    WorkError,
+    WorkInvalid,
+    WorkNotFound,
+    WorkUnavailable,
+)
+from naas_abi_core.services.work.WorkPorts import (
+    Workflow as WorkflowModel,
+)
+
+if TYPE_CHECKING:
+    from naas_abi_core.engine.IEngine import IEngine
+    from naas_abi_core.services.iam.IAMPorts import IIAMService
+
+T = TypeVar("T")
+
+WORKSPACE_SERVICE, WORKSPACE_TYPE = "nexus", "workspace"
+ORGANISATION_STEP = ("nexus", "organization")
+KEY_PREFIX = "project"
+
+_CONFLICTS: tuple[type[BaseException], ...] = (
+    board_models.TaskChanged,
+    board_models.StaleEdit,
+    board_models.SettingsChanged,
+    project_models.ProjectChanged,
+    project_models.SettingsChanged,
+    workflow_models.WorkflowChanged,
+    run_models.RunChanged,
+    VersionConflict,
+)
+_INVALID: tuple[type[BaseException], ...] = (
+    board_models.TaskError,
+    project_models.ProjectError,
+    workflow_models.WorkflowError,
+    run_models.RunError,
+    ValueError,
+)
+
+
+class WorkService(ServiceBase):
+    def __init__(
+        self,
+        host: WorkHost | None = None,
+        history: History | None = None,
+        *,
+        lease_seconds: float = LEASE_SECONDS,
+        sweep_seconds: float = SWEEP_SECONDS,
+    ) -> None:
+        """`host`: the host it serves on; without one, `start` builds it on the engine's document service and object
+        storage. `history`: who did what; the engine's activity log once wired, when not given."""
+        super().__init__()
+        self._host = host
+        self._history = history
+        self._lease_seconds = lease_seconds
+        self._sweep_seconds = sweep_seconds
+        self._guard = ServiceGuard.of(CATALOG, self)
+
+    def set_services(self, services: IEngine.Services) -> None:
+        super().set_services(services)
+        if self._history is None and services.activity_log_available():
+            from naas_abi_core.services.work.host.history import ActivityLogHistory
+
+            self._history = ActivityLogHistory(services.activity_log)
+
+    # Life
+
+    def start(self, owner: str | None = None) -> None:
+        """Serves from this process once it holds the work lease. `owner`: this engine's instance id, in the
+        lease. Without a host, it builds one on the engine's services."""
+        if self._host is None:
+            self._host = self._build_host(owner)
+        self._host.start()
+
+    def stop(self) -> None:
+        """Stops serving and releases the lease."""
+        if self._host is not None:
+            self._host.stop()
+
+    @property
+    def serving(self) -> bool:
+        return self._host is not None and self._host.serving
+
+    @property
+    def host(self) -> WorkHost:
+        """The host; `WorkUnavailable` before `start` (a process that does not serve)."""
+        if self._host is None:
+            raise WorkUnavailable(UNAVAILABLE)
+        return self._host
+
+    def _build_host(self, owner: str | None) -> WorkHost:
+        from naas_abi_core.services.iam.enforcement import own_storage
+        from naas_abi_core.services.work.store.change_events import (
+            OutboxChangeEvents,
+        )
+        from naas_abi_core.services.work.store.documents import WorkStore
+
+        services = self.services
+        return WorkHost(
+            WorkStore.on(services.document, OutboxChangeEvents()),
+            own_storage(services.object_storage),
+            organisation_of=self.organisation_of,
+            owner=owner,
+            lease_seconds=self._lease_seconds,
+            sweep_seconds=self._sweep_seconds,
+        )
+
+    # Projects
+
+    def list_projects(self, workspace_id: str) -> list[Project]:
+        self._workspace_name(workspace_id)
+        found = self._run(lambda: self._projects_of(workspace_id))
+        return [
+            _project(p)
+            for p in self._filter(
+                "ListProjects", found, lambda p: self._project_name(p.id, workspace_id)
+            )
+        ]
+
+    def get_project(self, project_id: int) -> Project:
+        workspace = self._project_workspace(project_id)
+        self._require(
+            "GetProject",
+            lambda: self._project_name(project_id, workspace),
+            f"No project {project_id}",
+        )
+        return _project(
+            self._in(workspace, lambda work: work.projects.project(project_id))
+        )
+
+    def create_project(self, workspace_id: str, new: NewProject) -> Project:
+        self._require(
+            "CreateProject",
+            lambda: container_name(
+                SERVICE, PROJECT, NEW_ID, parent=self._workspace_name(workspace_id)
+            ),
+            f"No workspace {workspace_id}",
+        )
+        created = self._in(
+            workspace_id,
+            lambda work: work.projects.add_project(
+                new.name,
+                instructions=new.instructions,
+                setup=new.setup,
+                use_workspace=new.use_workspace,
+                use_organisation=new.use_organisation,
+                pull_requests=new.pull_requests,
+                default_branch=new.default_branch,
+            ),
+        )
+        iam = self._guard.iam
+        if iam is not None:
+            try:
+                iam.register_container(
+                    SERVICE,
+                    PROJECT,
+                    str(created.id),
+                    parent=self._workspace_name(workspace_id),
+                )
+            except BaseException:
+                self._in(
+                    workspace_id, lambda work: work.projects.delete_project(created.id)
+                )
+                raise
+        self._record("create_project", workspace_id, project=created.id)
+        return _project(created)
+
+    def update_project(self, project_id: int, changes: ProjectChanges) -> Project:
+        workspace = self._project_workspace(project_id)
+        self._require(
+            "UpdateProject",
+            lambda: self._project_name(project_id, workspace),
+            f"No project {project_id}",
+        )
+
+        async def update(work: WorkspaceWork) -> project_models.Project:
+            if changes.workflow_id is not None:
+                await work.workflows.assign(project_id, changes.workflow_id)
+            return await work.projects.update_project(
+                project_id,
+                name=changes.name,
+                instructions=changes.instructions,
+                setup=changes.setup,
+                use_workspace=changes.use_workspace,
+                use_organisation=changes.use_organisation,
+                pull_requests=changes.pull_requests,
+                issues=changes.issues,
+                default_branch=changes.default_branch,
+            )
+
+        updated = self._in(workspace, update)
+        self._record("update_project", workspace, project=project_id)
+        return _project(updated)
+
+    def delete_project(self, project_id: int) -> None:
+        workspace = self._project_workspace(project_id)
+        self._require(
+            "DeleteProject",
+            lambda: self._project_name(project_id, workspace),
+            f"No project {project_id}",
+        )
+
+        async def delete(work: WorkspaceWork) -> None:
+            if await work.tasks.of_project(project_id):
+                raise WorkInvalid(
+                    f"Project {project_id} has tasks: delete them first, archived ones included."
+                )
+            await work.projects.delete_project(project_id)
+
+        self._in(workspace, delete)
+        iam = self._guard.iam
+        if iam is not None:
+            iam.delete_container(SERVICE, PROJECT, str(project_id))
+        self._record("delete_project", workspace, project=project_id)
+
+    # Tasks
+
+    def board(
+        self,
+        workspace_id: str,
+        project_id: int | None = None,
+        stage: str | None = None,
+        archived: bool = False,
+    ) -> Board:
+        self._workspace_name(workspace_id)
+        if (
+            project_id is not None
+            and self._project_workspace(project_id) != workspace_id
+        ):
+            raise WorkNotFound(f"No project {project_id} in workspace {workspace_id}")
+
+        async def read(work: WorkspaceWork) -> list[board_models.Task]:
+            tasks = await (work.board.archived() if archived else work.board.tasks())
+            return [
+                t
+                for t in tasks
+                if (project_id is None or t.project_id == project_id)
+                and (stage is None or t.stage == stage)
+            ]
+
+        tasks = self._in(workspace_id, read)
+        seen = self._filter(
+            "ListTasks",
+            tasks,
+            lambda t: self._task_name(t.id, t.project_id, workspace_id),
+        )
+        return Board(tuple(_task(t, workspace_id) for t in seen))
+
+    def get_task(self, task_id: int) -> TaskDetail:
+        card, workspace = self._task_place(task_id)
+        self._require_task("GetTask", card, workspace)
+
+        async def read(work: WorkspaceWork) -> tuple[Any, ...]:
+            view = await work.board.view(task_id)
+            links = await work.order.links(task_id)
+            places = {
+                link.project_id: await self.host.project_workspace(link.project_id)
+                for link in links
+                if link.project_id is not None
+            }
+            return (
+                view,
+                await work.board.notes(task_id),
+                await work.board.files(task_id),
+                links,
+                places,
+                await work.board.history(task_id),
+                await work.runs.sessions(task_id),
+            )
+
+        view, notes, files, links, places, history, sessions = self._in(workspace, read)
+        return TaskDetail(
+            _task(view, workspace),
+            tuple(_note(n) for n in notes),
+            tuple(_file(f) for f in files),
+            tuple(self._link(link, places) for link in links),
+            tuple(_event(e) for e in history),
+            tuple(_run(r) for r in sessions),
+        )
+
+    def create_task(self, project_id: int, new: NewTask) -> Task:
+        workspace = self._project_workspace(project_id)
+        self._require(
+            "CreateTask",
+            lambda: resource_name(
+                SERVICE,
+                TASK,
+                NEW_ID,
+                container=self._project_name(project_id, workspace),
+            ),
+            f"No project {project_id}",
+        )
+        key = (
+            f"{KEY_PREFIX}/{project_id}/{new.idempotency_key}"
+            if new.idempotency_key
+            else None
+        )
+        created = self._in(
+            workspace,
+            lambda work: work.board.create(
+                project_id,
+                new.title,
+                new.description,
+                new.links,
+                new.stage,
+                workflow_id=new.workflow_id,
+                owner_id=call_subject(),
+                idempotency_key=key,
+            ),
+        )
+        if created.project_id != project_id:
+            raise WorkConflict(
+                "The idempotency key names a task of another project: use another key."
+            )
+        self._record("create_task", workspace, project=project_id, task=created.id)
+        return _task(created, workspace)
+
+    def update_task(self, task_id: int, changes: TaskChanges) -> Task:
+        card, workspace = self._task_place(task_id)
+        self._require_task("UpdateTask", card, workspace)
+        updated = self._in(
+            workspace,
+            lambda work: work.board.edit(
+                task_id,
+                title=changes.title,
+                description=changes.description,
+                links=changes.links,
+                summary=changes.summary,
+                by=_actor(),
+                versions=changes.versions,
+            ),
+        )
+        self._record("update_task", workspace, project=card.project_id, task=task_id)
+        return _task(updated, workspace)
+
+    def move_task(self, task_id: int, stage: str, before: int | None = None) -> Task:
+        card, workspace = self._task_place(task_id)
+        self._require_task("MoveTask", card, workspace)
+
+        async def gate(work: WorkspaceWork) -> tuple[str, bool]:
+            task = await work.board.task(task_id)
+            return task.stage, _crosses_a_gate(
+                await work.board.workflow_of(task), task.stage, stage
+            )
+
+        current, crosses = self._in(workspace, gate)
+        if crosses:
+            self._require_task("ApproveStage", card, workspace)
+        moved = self._in(
+            workspace,
+            lambda work: work.board.move(
+                task_id, stage, before, by=_actor(), expect=current
+            ),
+        )
+        self._record(
+            "move_task",
+            workspace,
+            project=card.project_id,
+            task=task_id,
+            source=current,
+            target=stage,
+        )
+        return _task(moved, workspace)
+
+    def approve_stage(self, task_id: int, stage: str | None = None) -> Task:
+        card, workspace = self._task_place(task_id)
+        self._require_task("ApproveStage", card, workspace)
+
+        async def approve(work: WorkspaceWork) -> tuple[str, board_models.Task]:
+            task = await work.board.task(task_id)
+            workflow = await work.board.workflow_of(task)
+            gates = [
+                edge
+                for edge in workflow.edges
+                if edge.source == task.stage
+                and edge.by is board_models.By.YOU
+                and (stage is None or edge.target == stage)
+            ]
+            if len(gates) != 1:
+                raise WorkInvalid(
+                    f"#{task_id} waits for no approval in {workflow.label(task.stage)}"
+                    + (f" to {workflow.label(stage)}." if stage else ".")
+                    if not gates
+                    else f"#{task_id} waits for you on {len(gates)} moves: name the stage."
+                )
+            moved = await work.board.move(
+                task_id, gates[0].target, by=_actor(), expect=task.stage
+            )
+            return task.stage, moved
+
+        source, moved = self._in(workspace, approve)
+        self._record(
+            "approve_stage",
+            workspace,
+            project=card.project_id,
+            task=task_id,
+            source=source,
+            target=moved.stage,
+        )
+        return _task(moved, workspace)
+
+    def archive_task(self, task_id: int) -> Task:
+        return self._archive(task_id, "archive_task", True)
+
+    def unarchive_task(self, task_id: int) -> Task:
+        return self._archive(task_id, "unarchive_task", False)
+
+    def _archive(self, task_id: int, action: str, archive: bool) -> Task:
+        card, workspace = self._task_place(task_id)
+        self._require_task("ArchiveTask", card, workspace)
+        done = self._in(
+            workspace,
+            lambda work: (work.board.archive if archive else work.board.unarchive)(
+                task_id, by=_actor()
+            ),
+        )
+        self._record(action, workspace, project=card.project_id, task=task_id)
+        return _task(done, workspace)
+
+    def delete_task(self, task_id: int) -> None:
+        card, workspace = self._task_place(task_id)
+        self._require_task("DeleteTask", card, workspace)
+        self._in(workspace, lambda work: work.board.delete(task_id))
+        self._record("delete_task", workspace, project=card.project_id, task=task_id)
+
+    def add_note(self, task_id: int, body: str) -> Note:
+        card, workspace = self._task_place(task_id)
+        self._require_task("AddNote", card, workspace)
+        note = self._in(
+            workspace,
+            lambda work: work.board.add_note(task_id, body, by=_actor()),
+        )
+        self._record(
+            "add_note", workspace, project=card.project_id, task=task_id, note=note.id
+        )
+        return _note(note)
+
+    def add_file(self, task_id: int, name: str, content_type: str, data: bytes) -> File:
+        card, workspace = self._task_place(task_id)
+        self._require_task("AddFile", card, workspace)
+        [added] = self._in(
+            workspace,
+            lambda work: work.board.add_files(
+                task_id, [board_models.FileUpload(name, content_type, data)]
+            ),
+        )
+        self._record(
+            "add_file", workspace, project=card.project_id, task=task_id, file=added.id
+        )
+        return _file(added)
+
+    def read_file(self, task_id: int, file_id: int) -> FileContent:
+        card, workspace = self._task_place(task_id)
+        self._require_task("GetTask", card, workspace)
+        found, data = self._in(
+            workspace, lambda work: work.board.read_file(task_id, file_id)
+        )
+        return FileContent(_file(found), data)
+
+    def link_tasks(self, task_id: int, other_id: int, kind: str = "starts") -> Link:
+        card, workspace = self._task_place(task_id)
+        self._require_task("LinkTasks", card, workspace)
+        other, other_workspace = self._task_place(other_id)
+        self._require_task("GetTask", other, other_workspace)
+        try:
+            after = board_models.AfterKind(kind)
+        except ValueError as unknown:
+            raise WorkInvalid(
+                f"A link is 'starts' or 'lands', not {kind!r}."
+            ) from unknown
+
+        async def link(work: WorkspaceWork) -> board_models.LinkView:
+            await work.order.link(task_id, other_id, after)
+            return next(
+                view
+                for view in await work.order.links(task_id)
+                if view.other_id == other_id
+            )
+
+        view = self._in(workspace, link)
+        self._record(
+            "link_tasks",
+            workspace,
+            project=card.project_id,
+            task=task_id,
+            other=other_id,
+            kind=after.value,
+        )
+        return _link(view)
+
+    def unlink_tasks(self, task_id: int, other_id: int) -> None:
+        card, workspace = self._task_place(task_id)
+        self._require_task("LinkTasks", card, workspace)
+        self._in(workspace, lambda work: work.order.remove(task_id, other_id))
+        self._record(
+            "unlink_tasks",
+            workspace,
+            project=card.project_id,
+            task=task_id,
+            other=other_id,
+        )
+
+    # Runs
+
+    def start_run(self, task_id: int, agent: str) -> Run:
+        card, workspace = self._task_place(task_id)
+        self._require_task("StartRun", card, workspace)
+
+        async def gate(work: WorkspaceWork) -> bool:
+            task = await work.board.task(task_id)
+            workflow = await work.board.workflow_of(task)
+            column = _column_of(workflow, agent)
+            return column is not None and _crosses_a_gate(workflow, task.stage, column)
+
+        # An agent of a later column moves the task there as it starts: an approval when the move is one.
+        if self._in(workspace, gate):
+            self._require_task("ApproveStage", card, workspace)
+        started = self._in(
+            workspace, lambda work: work.runs.start(task_id, agent, by=_actor())
+        )
+        self._record(
+            "start_run",
+            workspace,
+            project=card.project_id,
+            task=task_id,
+            run=started.id,
+        )
+        return _run(started)
+
+    def stop_run(self, task_id: int, run_id: str) -> Run:
+        card, workspace = self._task_place(task_id)
+        self._require_task("StopRun", card, workspace)
+
+        async def stop(work: WorkspaceWork) -> run_models.Run:
+            if await work.runs.task_of(run_id) != task_id:
+                raise WorkNotFound(f"No run {run_id} on task #{task_id}")
+            return await work.runs.stop(run_id)
+
+        stopped = self._in(workspace, stop)
+        self._record(
+            "stop_run", workspace, project=card.project_id, task=task_id, run=run_id
+        )
+        return _run(stopped)
+
+    # Workflows
+
+    def list_workflows(self, workspace_id: str) -> list[WorkflowModel]:
+        self._workspace_name(workspace_id)
+        found = self._in(workspace_id, lambda work: work.workflows.workflows())
+        return [
+            _workflow(w, workspace_id)
+            for w in self._filter(
+                "ListWorkflows",
+                found,
+                lambda w: self._workflow_name(w.id, workspace_id),
+            )
+        ]
+
+    def get_workflow(self, workspace_id: str, workflow_id: int) -> WorkflowModel:
+        self._require_workflow("GetWorkflow", workspace_id, workflow_id)
+        return _workflow(
+            self._in(workspace_id, lambda work: work.workflows.workflow(workflow_id)),
+            workspace_id,
+        )
+
+    def create_workflow(
+        self, workspace_id: str, name: str | None = None, copy_of: int | None = None
+    ) -> WorkflowModel:
+        self._require(
+            "CreateWorkflow",
+            lambda: resource_name(
+                SERVICE,
+                WORKFLOW,
+                NEW_ID,
+                container=self._workspace_name(workspace_id),
+            ),
+            f"No workspace {workspace_id}",
+        )
+        if copy_of is not None:
+            self._require_workflow("GetWorkflow", workspace_id, copy_of)
+        created = self._in(
+            workspace_id,
+            lambda work: work.workflows.create(
+                name, copy_of=copy_of, owner_id=call_subject()
+            ),
+        )
+        self._record("create_workflow", workspace_id, workflow=created.id)
+        return _workflow(created, workspace_id)
+
+    def update_workflow(
+        self,
+        workspace_id: str,
+        workflow_id: int,
+        definition: dict[str, Any],
+        version: int,
+    ) -> WorkflowModel:
+        self._require_workflow("UpdateWorkflow", workspace_id, workflow_id)
+        try:
+            changed = dataclasses.replace(
+                decode(definition, workflow_id), version=version
+            )
+        except workflow_models.InvalidWorkflow as invalid:
+            raise WorkInvalid(str(invalid)) from invalid
+        # Only an admin of the workspace updates a workflow (`UpdateWorkflow`): it may choose the default.
+        updated = self._in(
+            workspace_id,
+            lambda work: work.workflows.update(changed, chooses_default=True),
+        )
+        self._record("update_workflow", workspace_id, workflow=workflow_id)
+        return _workflow(updated, workspace_id)
+
+    def delete_workflow(self, workspace_id: str, workflow_id: int) -> None:
+        self._require_workflow("DeleteWorkflow", workspace_id, workflow_id)
+        self._in(workspace_id, lambda work: work.workflows.delete(workflow_id))
+        self._record("delete_workflow", workspace_id, workflow=workflow_id)
+
+    def set_default_workflow(
+        self, workspace_id: str, workflow_id: int
+    ) -> WorkflowModel:
+        self._require_workflow("UpdateWorkflow", workspace_id, workflow_id)
+
+        async def choose(work: WorkspaceWork) -> workflow_models.Workflow:
+            workflow = await work.workflows.workflow(workflow_id)
+            return await work.workflows.update(
+                dataclasses.replace(workflow, default=True), chooses_default=True
+            )
+
+        chosen = self._in(workspace_id, choose)
+        self._record("set_default_workflow", workspace_id, workflow=workflow_id)
+        return _workflow(chosen, workspace_id)
+
+    # The host
+
+    def _run(self, operation: Callable[[], Awaitable[T]]) -> T:
+        """Runs it on the host, with the domains' errors as the service's."""
+        try:
+            return self.host.run(operation)
+        except (WorkError, IAMError):
+            raise
+        except LookupError as missing:
+            raise WorkNotFound(str(missing)) from missing
+        except _CONFLICTS as changed:
+            raise WorkConflict(str(changed)) from changed
+        except _INVALID as refused:
+            raise WorkInvalid(str(refused)) from refused
+
+    def _in(
+        self, workspace: str, operation: Callable[[WorkspaceWork], Awaitable[T]]
+    ) -> T:
+        async def run() -> T:
+            return await operation(await self.host.workspace(workspace))
+
+        return self._run(run)
+
+    async def _projects_of(self, workspace: str) -> list[project_models.Project]:
+        return await (await self.host.workspace(workspace)).projects.projects()
+
+    def _project_workspace(self, project_id: int) -> str:
+        workspace = self._run(lambda: self.host.project_workspace(project_id))
+        if workspace is None:
+            raise WorkNotFound(f"No project {project_id}")
+        return workspace
+
+    def _task_place(self, task_id: int) -> tuple[board_models.Task, str]:
+        """The task's stored card and its project's workspace."""
+
+        async def place() -> tuple[board_models.Task | None, str | None]:
+            card = await self.host.task(task_id)
+            if card is None:
+                return None, None
+            return card, await self.host.project_workspace(card.project_id)
+
+        card, workspace = self._run(place)
+        if card is None or workspace is None:
+            raise WorkNotFound(f"No task #{task_id}")
+        return card, workspace
+
+    # IAM
+
+    def _iam(self) -> IIAMService | None:
+        return self._guard.iam
+
+    def _workspace_name(self, workspace_id: str) -> str:
+        """The workspace's IAM container. WorkNotFound for one IAM does not know."""
+        iam = self._iam()
+        if iam is None:
+            return container_name(WORKSPACE_SERVICE, WORKSPACE_TYPE, workspace_id)
+        found = iam.container(WORKSPACE_SERVICE, WORKSPACE_TYPE, workspace_id)
+        if found is None:
+            raise WorkNotFound(f"No workspace {workspace_id}")
+        return found
+
+    def organisation_of(self, workspace_id: str) -> str:
+        """The organisation of a workspace, from its IAM container's path; the workspace itself for one in none."""
+        iam = self._iam()
+        found = (
+            iam.container(WORKSPACE_SERVICE, WORKSPACE_TYPE, workspace_id)
+            if iam is not None
+            else None
+        )
+        for step in parse_container(found) if found else ():
+            if (step.service, step.type) == ORGANISATION_STEP:
+                return step.value
+        return workspace_id
+
+    def _project_name(self, project_id: int, workspace_id: str) -> str:
+        iam = self._iam()
+        found = (
+            iam.container(SERVICE, PROJECT, str(project_id))
+            if iam is not None
+            else None
+        )
+        return found or container_name(
+            SERVICE, PROJECT, str(project_id), parent=self._workspace_name(workspace_id)
+        )
+
+    def _task_name(self, task_id: int, project_id: int, workspace_id: str) -> str:
+        return resource_name(
+            SERVICE,
+            TASK,
+            str(task_id),
+            container=self._project_name(project_id, workspace_id),
+        )
+
+    def _workflow_name(self, workflow_id: int, workspace_id: str) -> str:
+        return resource_name(
+            SERVICE,
+            WORKFLOW,
+            str(workflow_id),
+            container=self._workspace_name(workspace_id),
+        )
+
+    def _require(self, action: str, name: Callable[[], str], missing: str) -> None:
+        iam = self._iam()
+        if iam is None:
+            return
+        iam.require(
+            self._guard.action(action), name(), not_found=lambda: WorkNotFound(missing)
+        )
+
+    def _require_task(
+        self, action: str, card: board_models.Task, workspace: str
+    ) -> None:
+        self._require(
+            action,
+            lambda: self._task_name(card.id, card.project_id, workspace),
+            f"No task #{card.id}",
+        )
+
+    def _require_workflow(
+        self, action: str, workspace_id: str, workflow_id: int
+    ) -> None:
+        self._require(
+            action,
+            lambda: self._workflow_name(workflow_id, workspace_id),
+            f"No workflow {workflow_id}",
+        )
+
+    def _allowed(self, action: str, name: Callable[[], str]) -> bool:
+        iam = self._iam()
+        if iam is None:
+            return True
+        return iam.authorize(self._guard.action(action), name()).allowed
+
+    def _filter(
+        self, action: str, items: Sequence[T], name: Callable[[T], str]
+    ) -> list[T]:
+        iam = self._iam()
+        if iam is None or not items:
+            return list(items)
+        names = [name(item) for item in items]
+        allowed = set(iam.filter(self._guard.action(action), names).allowed)
+        return [item for item, n in zip(items, names) if n in allowed]
+
+    def _link(
+        self, view: board_models.LinkView, places: dict[int | None, str | None]
+    ) -> Link:
+        workspace = places.get(view.project_id)
+        visible = (
+            view.project_id is not None
+            and workspace is not None
+            and self._allowed(
+                "GetTask",
+                lambda: self._task_name(view.other_id, view.project_id or 0, workspace),
+            )
+        )
+        return (
+            _link(view)
+            if visible
+            else Link(view.other_id, view.kind.value, view.landed)
+        )
+
+    def _record(self, action: str, workspace: str, **attributes: Any) -> None:
+        if self._history is not None:
+            self._history.record(action, {"workspace": workspace, **attributes})
+
+
+def _actor() -> Actor | None:
+    context = current_call_context()
+    subject = call_subject(context)
+    if subject is None:
+        return None
+    principal = context.user or context.principal
+    return Actor(subject, principal.name or subject)
+
+
+def _crosses_a_gate(workflow: board_models.Workflow, source: str, target: str) -> bool:
+    """Whether a move from `source` to `target` is an approval: it goes over an edge of `you` whose source is at or
+    after the workflow's first column that builds, forward. An edge of `you` before the build (Ready to In progress,
+    on Standard) starts the work: it approves nothing."""
+    if workflow.column(source) is None or workflow.column(target) is None:
+        return False
+    builds = [i for i, column in enumerate(workflow.columns) if column.builds]
+    first_build = builds[0] if builds else 0
+    start, end = workflow.index(source), workflow.index(target)
+    for edge in workflow.edges:
+        if (
+            edge.by is board_models.By.YOU
+            and workflow.column(edge.source) is not None
+            and workflow.column(edge.target) is not None
+        ):
+            gate_from, gate_to = (
+                workflow.index(edge.source),
+                workflow.index(edge.target),
+            )
+            if first_build <= gate_from and start <= gate_from < gate_to <= end:
+                return True
+    return False
+
+
+def _column_of(workflow: board_models.Workflow, agent: str) -> str | None:
+    """The column whose agents include `agent`, by id."""
+    return next(
+        (
+            column.id
+            for column in workflow.columns
+            if any(a.id == agent for a in column.agents)
+        ),
+        None,
+    )
+
+
+# Models
+
+
+def _project(project: project_models.Project) -> Project:
+    return Project(
+        project.id,
+        project.workspace,
+        project.name,
+        project.instructions,
+        project.setup,
+        project.use_workspace,
+        project.use_organisation,
+        project.workflow_id,
+        project.pull_requests,
+        project.issues,
+        project.default_branch,
+        project.version,
+    )
+
+
+def _task(task: board_models.Task, workspace: str) -> Task:
+    return Task(
+        id=task.id,
+        project_id=task.project_id,
+        workspace_id=workspace,
+        title=task.title,
+        description=task.description,
+        stage=task.stage,
+        rank=task.rank,
+        created_at=task.created_at,
+        updated_at=task.updated_at,
+        workflow_id=task.workflow_id,
+        parent_id=task.parent_id,
+        subtask_ids=tuple(task.subtask_ids),
+        agents=tuple(agent.session_id for agent in task.agents),
+        archived_at=task.archived_at,
+        owner_id=task.owner_id,
+        summary=task.summary,
+        links=tuple(task.links),
+        idempotency_key=task.idempotency_key,
+        version=task.version,
+        edits=dict(task.edits),
+    )
+
+
+def _note(note: board_models.TaskNote) -> Note:
+    return Note(
+        note.id,
+        note.task_id,
+        note.author,
+        str(note.kind),
+        note.body,
+        note.created_at,
+        note.by.id if note.by else None,
+        note.by.name if note.by else None,
+    )
+
+
+def _file(found: board_models.TaskFile) -> File:
+    return File(
+        found.id,
+        found.task_id,
+        found.name,
+        found.content_type,
+        found.size,
+        found.sha256,
+        found.added_at,
+        found.added_by,
+    )
+
+
+def _link(view: board_models.LinkView) -> Link:
+    return Link(view.other_id, view.kind.value, view.landed, view.title, view.project)
+
+
+def _event(event: board_models.TaskEvent) -> Event:
+    return Event(
+        event.id,
+        event.task_id,
+        str(event.kind),
+        event.author,
+        event.at,
+        event.by.id if event.by else None,
+        event.by.name if event.by else None,
+        event.source,
+        event.target,
+        event.field,
+    )
+
+
+def _run(run: run_models.Run) -> Run:
+    return Run(
+        run.id,
+        run.task_id,
+        run.agent,
+        run.column,
+        str(run.status),
+        run.started_at,
+        run.session_id,
+        run.ended_at,
+        run.error,
+    )
+
+
+def _workflow(workflow: workflow_models.Workflow, workspace: str) -> WorkflowModel:
+    return WorkflowModel(
+        workflow.id,
+        workspace,
+        workflow.name,
+        workflow.default,
+        encode(workflow),
+        workflow.owner_id,
+        workflow.version,
+    )

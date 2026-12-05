@@ -17,8 +17,8 @@ Concepts:
 | Run | One agent session of a stage on a task |
 | Sandbox | One per task, holding its checkout |
 
-Nothing is wired yet: no engine service, configuration key, feature key, IAM catalog, route, NATS subject or SDK
-client uses this folder.
+The engine serves it when `services.work` is configured (see "The service and its host"). Nexus's feature key `work`
+ships off. No route, NATS subject or SDK client calls it yet.
 
 ## Layout
 
@@ -34,6 +34,11 @@ Each domain is hexagonal:
 
 | Path | What |
 |---|---|
+| `WorkPorts.py` | The primary port `Work` (sync), its plain models and errors, and the `History` port |
+| `WorkService.py` | `Work` in the process that holds the work lease: the IAM checks, then the domains on the host |
+| `iam_catalog.py` | The `work` action catalog: its types, actions, levels and NATS subjects |
+| `host/` | The host: the composition of a workspace (`composition.py`), the work lease (`lease.py`), the loop, the adoption and the sweeps (`host.py`), `History` adapters (`history.py`) |
+| `store/change_events.py` | The change event of each write of a project's or a workspace's documents |
 | `actor.py`, `branches.py`, `sizes.py` | Shared kernel: the actor, task branch names (`work/<number>-<slug>`), file sizes |
 | `store/documents.py` | `WorkStore`: the work service's documents on the document service |
 | `store/ops.py` | Op ids of the stage-change protocol |
@@ -46,6 +51,88 @@ Each domain is hexagonal:
 | `waits/` | What waits on someone now (the inbox rules), its history and the KPI stats |
 | `master/` | The Masters: the owner's one per organisation and one per coordinator, their agent sessions (`MasterAgent`), `master.*` (`Master`), write requests that an admin approves, git through `MasterGit` |
 | `conftest.py` | Test fixtures: document roots on SQLite and PostgreSQL, object storage on the file system |
+
+## The service and its host
+
+**The service layer.** `WorkPorts.Work` is the one interface of the service: projects (list, get, create, update,
+delete), the board (read it by workspace, project and stage; a task with its notes, files, links, history and runs;
+create, update, move, archive, unarchive, delete, add a note, add a file, read a file, link, unlink, approve a stage),
+runs (start, stop) and workflows (list, get, create, update, delete, set the default). It is sync and its models hold
+plain values, so the NATS adapter, the routes and an SDK client can carry them. `WorkService` binds it.
+
+- **IAM.** Each operation checks the caller's `work:<Action>` with the call's `CallContext`, before it reads or
+  writes, on the stored resource: a project is the IAM container `.../nexus:workspace/W/work:project/P` of the
+  workspace its stored document names; a task is `<its project>/work:task/T` of the project its stored card names; a
+  workflow is `.../nexus:workspace/W/work:workflow/F`. A request gives ids only. A list gives what the caller may
+  list. A create is checked on `.../-` in its container. A project is registered as an IAM container at its create
+  (undone when that fails) and its container is deleted with it; a project with tasks is not deleted.
+- **Approvals.** A move over a `you` edge at or after the first column that builds (QA to Done, on Standard) approves
+  a stage: it needs `ApproveStage` (admin) as well as `MoveTask`, and so does a run start that moves the task over
+  one. Ready to In progress starts the work: `MoveTask` (or `StartRun`) is enough.
+- **Idempotency keys** are kept per project (`project/<id>/<key>`), and the task that comes back must be in the
+  call's project: a key never finds a task of another project.
+- **History.** Each change is recorded after it is done (`work.<operation>`, with the ids it names): the activity log
+  (`ActivityLogHistory`) once the engine wires the service.
+- **Errors.** `WorkUnavailable` (retriable: this process does not serve now), `WorkNotFound` (or the caller may not
+  see it), `WorkInvalid` (the rules refuse the request), `WorkConflict` (changed since read); IAM's
+  `PermissionDeniedError` for a refused action on something the caller sees.
+
+**The composition** (`host/composition.py`), one per workspace: the document adapters on one `WorkStore`
+(`WorkStore.on(root, OutboxChangeEvents())`: the work namespace, used as the service itself) and object storage, with
+the adapters that join two domains: `CatalogProjectDirectory`, `CatalogWorkflowSource`, `CatalogWorkflowDefaults`,
+`CatalogProjectWorkflows`, `BoardTaskPlaces`, `BoardTasks`, `CatalogProjects`, `CatalogRunWorkflows`,
+`RunsColumnSessions`, `RunsLandingStatus`, `RunsTargetRules(tasks=)`, and labels over every workspace the host
+composed. The stage engine hears the board: creates, moves, workflow changes, links, deletes, archives, halts, and the
+links that let a build start; `TaskBoard.on_stage_ops_leaving(RunService.mark_real)`. A workspace is adopted before
+it serves: its Standard workflows are seeded once, then `RunService.adopt()` and `TaskOrder.adopt()` finish before
+any start or resume.
+
+**What runs where.** `services.work` (`EngineConfiguration_WorkService.py`) builds the service in every engine that
+loads its services; it serves only once started. In NATS mode the serving engine starts it (and a standby once it
+takes over); without NATS, the API process does (`Engine.serve_work`, as `serve_agent_sessions`). A client engine has
+no work service yet. The engine stops it before its own lease goes, which releases the work lease.
+
+**The work lease** (`host/lease.py`): a CAS document `work_lease/work` in the work namespace, platform partition,
+with its holder and its expiry, as the document outbox relay holds its lease. Only the holder serves: in any other
+process each call raises `WorkUnavailable`. The holder takes the lease when it is free or expired, renews it once a
+third of it is gone, and counts its time from before its write. Once it holds the lease, the host composes and adopts
+each workspace that has projects, then serves; a workspace it meets later is adopted at its first call. While it
+serves, it runs the sweep rules every `sweep_seconds`: `DocumentTaskRepository.sweep`, `DocumentTaskFileRepository
+.sweep` (with the uploads idle for `IDLE`) and `TaskBoard.sweep_history`, per project. A host that loses its lease
+stops serving and forgets its compositions. In a handover the new engine serves only after the old one released the
+lease, or after it expired. So the in-process locks, `CatalogWorkflowSource`'s cache and `still()` stay correct: one
+process writes the boards. The domains run on the host's own event loop, in a thread of its own; each operation runs
+there with the caller's `CallContext` (`WorkHost.run`).
+
+**Change events** (`store/change_events.py`). Each write of a project's or a workspace's documents puts one `publish`
+event (`work.changed`) in the document outbox, in the batch of its writes: the workspace, the project (None for a
+workspace's own documents) and each document written (collection, id, and the version the write makes, or
+`deleted`). Ids and versions only, at most 64 KB: above, `documents` is empty and `all` is true. The event counts in
+the batch's limits (100 entries, 2 MB). A write sent one document at a time puts the event of each partition with its
+last write there; a refused write puts none. Counters, organisations and the platform make none. The relay publishes
+it on `outbox_topic("naas_abi_core.services.work")` with the partition as the routing key.
+
+**The IAM catalog** (`iam_catalog.py`, service `work`, version 1, subjects `abi.svc.work.v1.<operation>`): `project`
+is a container in `nexus:workspace` that takes its workspace's roles (`parent_roles`): a Viewer of the workspace
+reads the board, a Member creates and moves tasks and starts runs, a Workspace Admin manages projects, edits
+workflows and approves stages. Tasks and schedules are placed in their project, workflows in their workspace,
+coordinators in a project, a workspace or an organisation. Kernel catalog (`kernel_catalogs.py`, the broker's
+`KERNEL_SERVICES`, `roles.py`), and a group of Nexus's Access › Services ("Work"): a workspace can cap it.
+
+**Not composed yet**, each with what binds it later:
+
+| Port | Now | Later |
+|---|---|---|
+| `runs.Runs` | `RefusingRuns`: each start and resume fails with "agent sessions are not available" | The `agent_session` service's client |
+| `runs.RunEvents` | None: a session's turns move nothing | The `agent_session` bus topic |
+| `board.ArchiveRules` | `InMemoryArchiveRules`: nothing lands, so a final task archives | `LandingArchiveRules` on the landing service |
+| `board.Landings`, `board.Retargets`, `runs.Lands`, `runs.Forges`, `runs.ForgeTokens`, `runs.TaskIssues` | None: no task lands, no pull request opens | Landing, on the `source_control` adapters and the secret service |
+| `workflows.RecipeCheck`, `runs.OfferedModels` | `InMemoryRecipeCheck`: known providers only | The workspace's offered models |
+| `workflows.SeedSource` | `InMemorySeedSource`: the Standard defaults | Workspace settings |
+| `projects.BranchLister`, `projects.ForgeDetector` | None | `source_control` adapters |
+| `runs.SecretSource`, `board.ProjectSecrets`, `board.TaskSecrets` | None | The secret service |
+| Schedules, coordinators, waits, the Masters, the conductor of split tasks | Not composed: no operation of `Work` reaches them | Their own operations of `Work` |
+| The routes, the NATS adapter, the SDK client | None | They call `Work` |
 
 ## Storage rules
 
@@ -109,8 +196,8 @@ ids count per project.
   The board keeps the real events (`TaskEvent`), and its sweep rule (`TaskBoard.sweep_history`) marks real or deletes
   the others. An edit of a title or description carries the version of the field it started from (`Task.edits`).
 - **Access.** A task, a file or an upload is read by its id, in any project: links reach tasks of other workspaces, and
-  the board reads them to name them. The board checks that a file belongs to the task asked for; the API checks the
-  caller's `work:*` action on each task it reads or changes, and takes a workspace from the call, never from a request.
+  the board reads them to name them. The board checks that a file belongs to the task asked for; `WorkService` checks
+  the caller's `work:*` action on each task it reads or changes, on the task's own project, never on a request's.
 - **A family change is done once committed.** After the parent's CAS, each subtask is settled and each old body and
   reservation cleaned on its own; a conflict there (a subtask saved from its committed state) is left to the sweep.
   A subtask whose earlier family change is committed but not settled is staged from that change's state.
@@ -373,28 +460,28 @@ These ports have an in-memory adapter and no ABI binding yet:
 | Port | Bound by |
 |---|---|
 | `workflows.RecipeCheck` | The offered models of the workspace (the offer readers) |
-| `workflows.ProjectWorkflows` | `CatalogProjectWorkflows` joins it to the projects catalog; the composition comes with the API |
-| `workflows.TaskPlaces` | `BoardTaskPlaces` joins it to the board; its `still()` holds one process only |
-| `board.WorkflowSource` cache | `CatalogWorkflowSource` keeps the workflows it read until its own process's catalog changes them: another process's change is not seen until then, the same limit as `still()`. The API's composition shares or clears it across processes |
+| `workflows.ProjectWorkflows` | `CatalogProjectWorkflows` joins it to the projects catalog; composed by the host |
+| `workflows.TaskPlaces` | `BoardTaskPlaces` joins it to the board, composed by the host; its `still()` holds one process only: the work lease's |
+| `board.WorkflowSource` cache | `CatalogWorkflowSource` keeps the workflows it read until its own process's catalog changes them: only the holder of the work lease changes them |
 | `workflows.SchedulePlaces` | `SchedulesSchedulePlaces` joins it to the schedules; its `still()` holds one process only; the composition comes with the API |
 | `schedules.ScheduleJobs` | ABI's jobs, which fire each active schedule at its due times (at least once) |
 | `schedules.OwnerAccess` | The work service's access port, bound to IAM (`InMemoryOwnerAccess(allow_all=True)` until then) |
 | `schedules.TaskMaker` | Already joined (`BoardTaskMaker`); composed with the API |
 | `workflows.SeedSource` | Workspace settings, with the API |
 | `projects.BranchLister`, `projects.ForgeDetector` | `source_control` adapters |
-| `projects.WorkflowDefaults` | `CatalogWorkflowDefaults` joins it to the workflows catalog; the composition comes with the API |
+| `projects.WorkflowDefaults` | `CatalogWorkflowDefaults` joins it to the workflows catalog; composed by the host |
 | `runs.Landing`, `runs.BaseUpdates`, `runs.RetargetGit` | `source_control` git adapters (`InMemoryLanding`, `InMemoryBaseUpdates`, `InMemoryRetargetGit` for tests); `Lander` and `Retargeter` bind `runs.Lands` and `runs.Retargeting` over them |
 | `runs.Forges` | `source_control` GitHub and GitLab adapters (`InMemoryForges` for tests) |
 | `runs.ForgeTokens`, `runs.ProjectSecrets` | The secret service: a project's forge token and the values of its secrets |
 | `runs.TaskIssues` | The issue sources |
 | `runs.LandingWait` | The landing service's own wait (`InMemoryLandingWait` for tests) |
-| `runs.Runs` | The `agent_session` service's client (`InMemoryRuns` for tests) |
+| `runs.Runs` | The `agent_session` service's client (`InMemoryRuns` for tests; the host binds `RefusingRuns` until then) |
 | `runs.RunEvents` (primary: `RunService.session_changed`) | The `agent_session` bus topic, with the API |
 | `runs.OfferedModels` | The offered models of the workspace (the offer readers) |
 | `runs.SecretSource` | The secret service: the names of a project's secrets |
-| `runs.TaskSource`, `runs.ProjectSource`, `runs.WorkflowSource` | Already joined (`BoardTasks`, `CatalogProjects`, `CatalogRunWorkflows`); composed with the API |
-| `board.ColumnSessions`, `board.TargetRules` | Already joined to the runs (`RunsColumnSessions`, `RunsTargetRules`); composed with the API |
-| `board.ArchiveRules`, `board.LandingStatus`, `board.Landings`, `board.Retargets` | Already joined to landing (`LandingArchiveRules`, `RunsLandingStatus`, `RunsLandings`, `RunsRetargets`); composed with the API |
+| `runs.TaskSource`, `runs.ProjectSource`, `runs.WorkflowSource` | Already joined (`BoardTasks`, `CatalogProjects`, `CatalogRunWorkflows`); composed by the host |
+| `board.ColumnSessions`, `board.TargetRules` | Already joined to the runs (`RunsColumnSessions`, `RunsTargetRules`); composed by the host |
+| `board.ArchiveRules`, `board.LandingStatus`, `board.Landings`, `board.Retargets` | Already joined to landing (`LandingArchiveRules`, `RunsLandingStatus`, `RunsLandings`, `RunsRetargets`); the host composes `RunsLandingStatus`, the others come with landing |
 | `board.ProjectSecrets`, `board.TaskSecrets` | The secret service and the grants of secrets to sandboxes |
 | `board.TaskProposals` | The coordinators |
 | `board.AgentTaskServer`, `board.AgentTaskClient` | The agent sessions' tools, with the API |
@@ -412,4 +499,4 @@ These ports have an in-memory adapter and no ABI binding yet:
 | `master.MasterGit` | The `agent_session` service's sandboxes |
 | `master.MasterCoordinators`, `master.MasterEvents` | Already joined to the coordinators (`ConversationsMasterCoordinators`, `CoordinatorMasterEvents`); composed with the API |
 | `master.AgentLauncher`, `master.MasterProjects`, `master.MasterBoard` | Already joined (`RunsAgentLauncher`, `RunsMasterProjects`, `RouteMasterBoard`); composed with the API |
-| `board.ProjectLabels`, `board.ProjectDirectory`, `board.WorkflowSource` | Already joined (`CatalogProjectLabels`, `CatalogProjectDirectory`, `CatalogWorkflowSource`); composed with the API |
+| `board.ProjectLabels`, `board.ProjectDirectory`, `board.WorkflowSource` | Already joined (`CatalogProjectDirectory`, `CatalogWorkflowSource`, and the host's labels over every workspace it composed); composed by the host |

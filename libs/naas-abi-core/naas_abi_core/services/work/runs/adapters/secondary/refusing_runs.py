@@ -1,0 +1,31 @@
+"""`Runs` until the `agent_session` service's client binds it: every start and resume is refused with a clear error,
+and the stage engine records it on the run. No session exists, so there is nothing to prompt, cancel or stop."""
+
+from naas_abi_core.services.work.runs.domain.models import (
+    SessionFailed,
+    SessionStart,
+    SessionStarted,
+    SessionState,
+)
+
+NOT_AVAILABLE = "agent sessions are not available"
+
+
+class RefusingRuns:
+    async def start(self, spec: SessionStart) -> SessionStarted:
+        raise SessionFailed(NOT_AVAILABLE)
+
+    async def resume(self, session_id: str, prompt: str) -> SessionStarted:
+        raise SessionFailed(NOT_AVAILABLE)
+
+    async def prompt(self, session_id: str, text: str) -> None:
+        raise SessionFailed(NOT_AVAILABLE)
+
+    async def cancel(self, session_id: str) -> None:
+        raise SessionFailed(NOT_AVAILABLE)
+
+    async def stop(self, session_id: str) -> None:
+        """A session this adapter never started is not running: nothing to stop."""
+
+    async def state(self, session_id: str) -> SessionState | None:
+        return None
