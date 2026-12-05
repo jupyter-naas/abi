@@ -28,6 +28,7 @@ from naas_abi_core.services.agent_session.AgentSessionPorts import (
     ProfileNotFoundError,
     RequestNotOpenError,
     ResumeUnsupportedError,
+    ServiceNotRunningError,
     SessionClosedError,
     SessionNotFoundError,
     SessionState,
@@ -36,6 +37,9 @@ from naas_abi_core.services.agent_session.AgentSessionPorts import (
 from naas_abi_core.services.agent_session.AgentSessionRunner import (
     RunnerSettings,
     fit_event_data,
+)
+from naas_abi_core.services.agent_session.ontologies.modules.AgentSessionEventOntology import (
+    AgentSessionCancelled,
 )
 from naas_abi_core.services.agent_session.testing.fake_acp_agent import FakeAcpAgent
 from naas_abi_core.services.agent_session.tests.support import (
@@ -252,6 +256,35 @@ def test_cancel_ends_a_long_wait_and_does_nothing_without_a_turn(service):
     before = kinds(service, session.id)
     assert service.cancel(session.id) is False
     assert kinds(service, session.id) == before
+
+
+def test_cancel_emits_its_audit_event_only_when_a_turn_was_cancelled(
+    service, monkeypatch
+):
+    emitted: list[object] = []
+    # Over NATS the fixture is a remote facade: patch the service that emits.
+    monkeypatch.setattr(getattr(service, "_local", service), "_emit", emitted.append)
+    session = started(service)
+    assert service.cancel(session.id) is False
+    assert not [e for e in emitted if isinstance(e, AgentSessionCancelled)]
+    turn = service.prompt(session.id, "wait")
+    wait_state(service, session.id, "running")
+    assert service.cancel(session.id) is True
+    wait_turn_end(service, session.id, turn)
+    cancels = [e for e in emitted if isinstance(e, AgentSessionCancelled)]
+    assert [c.session_id for c in cancels] == [session.id]
+
+
+def test_cancel_without_the_runner_is_unavailable_and_emits_nothing(tmp_path):
+    service = build(tmp_path)
+    service.start_runner("engine-1")
+    session = started(service)
+    service.stop_runner()
+    emitted: list[object] = []
+    service._emit = emitted.append  # type: ignore[method-assign]
+    with pytest.raises(ServiceNotRunningError):
+        service.cancel(session.id)
+    assert emitted == []
 
 
 def test_an_agent_that_never_asks_for_permission_works(service):
