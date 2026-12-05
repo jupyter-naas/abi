@@ -1260,8 +1260,10 @@ attachment per scope.
   `roles.SERVICE_ACCOUNTS`. Boot adopts the stored account of a built-in name: always for
   those of the first boot (`roles.FIRST_BOOT_ACCOUNTS`: `engine`, `api`, `idp`), and for a
   later one (`work`) only when it already holds its built-in policy (an earlier boot made
-  it). An account someone made under that name before it was built in gets nothing: boot
-  logs an error, and makes the built-in account once that account is deleted.
+  it). An account someone made under that name before it was built in gets none of the
+  built-in rights: boot renames it `<name>-previous-<id>` (with its rights and keys, which
+  go by id), logs a warning, and makes the built-in account. An admin can then delete the
+  renamed account like any other.
 - **First-party accounts.** `builtin.engine`, `builtin.api` and `builtin.job` are
   enumerated: one statement per service, each with a `sid` saying what needs it. The
   engine holds IAM's administration and the kernel services; `api` holds `nexus:*`, the

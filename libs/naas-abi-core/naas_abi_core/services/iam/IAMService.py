@@ -5798,16 +5798,31 @@ class IAMService(IIAMService, PolicySource):
                 and self._find_attachment(policy_id, record.id, None) is None
             ):
                 # Someone made an account of this name before it was built in: it gets
-                # none of the built-in account's rights.
-                logger.error(
-                    f"IAM: the service account {name!r} ({record.id}) was not made by IAM: "
-                    f"{policy_id} is not attached to it. Delete it, then restart, to make "
-                    "the built-in account."
+                # none of the built-in account's rights, and gives the name up.
+                self._rename_previous(record)
+                record = self.store.create_principal(
+                    PrincipalRecord(id=new_id("sa"), kind="service_account", name=name)
                 )
-                continue
             if self._find_attachment(policy_id, record.id, None) is None:
                 self.store.attach(Attachment(new_id("att"), policy_id, record.id))
         self._changed()
+
+    def _rename_previous(self, record: PrincipalRecord) -> None:
+        """An account that holds a name before it was built in: boot renames it to
+        ``<name>-previous-<id>`` and keeps it as it was (its id, rights and keys go
+        with it). Callers that reach it by its id still do; the name is the built-in
+        account's from now on. An admin deletes the renamed account, or keeps it."""
+        base = f"{record.name}-previous-{record.id}"
+        renamed, n = base, 1
+        while self.store.find_service_account(renamed) is not None:
+            n += 1
+            renamed = f"{base}-{n}"
+        self.store.update_principal(replace(record, name=renamed))
+        logger.warning(
+            f"IAM: the service account {record.name!r} ({record.id}) was not made by "
+            f"IAM, and {record.name!r} is now a built-in account: it is renamed "
+            f"{renamed!r}, with its rights and keys, and the built-in account is made."
+        )
 
     def _retire_policies(self) -> None:
         for policy_id in roles.RETIRED_POLICIES:

@@ -11,6 +11,7 @@ import pytest
 from naas_abi_core.engine.call_context import as_service_account
 from naas_abi_core.services.iam import grants, modules, roles
 from naas_abi_core.services.iam.adapters.secondary.IAMStoreMemory import IAMStoreMemory
+from naas_abi_core.services.iam.adapters.secondary.IAMStoreSQLite import IAMStoreSQLite
 from naas_abi_core.services.iam.catalog import ActionCatalog, ActionSpec, ResourceType
 from naas_abi_core.services.iam.IAMPorts import (
     IAMConflictError,
@@ -81,22 +82,41 @@ def test_bootstrap_is_idempotent_and_seeds_the_root_of_trust():
     assert [c.service for c in store.list_catalogs()] == ["iam"]
 
 
-def test_a_built_in_account_name_is_never_taken_by_another_account():
+@pytest.mark.parametrize("kind", ["memory", "sqlite"])
+def test_a_built_in_account_name_is_never_taken_by_another_account(kind, tmp_path):
     """``work`` became a built-in account after other accounts could be named: one made
-    under that name before gets none of its rights, and no account is made under a
-    built-in name."""
-    store = IAMStoreMemory()
-    squatter = store.create_principal(
+    under that name before is renamed at boot, with its rights, the built-in account is
+    made, and no account is made under a built-in name."""
+    store = (
+        IAMStoreMemory()
+        if kind == "memory"
+        else IAMStoreSQLite(str(tmp_path / "iam.sqlite"))
+    )
+    previous = store.create_principal(
         PrincipalRecord(id="sa_0123456789abcdef", kind="service_account", name="work")
     )
     service = IAMService(store)
-    service.bootstrap()
-    assert store.find_service_account("work") == squatter
-    assert store.list_attachments(principal_id=squatter.id) == []
     with as_service_account("engine"):
+        service.bootstrap()
+        attached = service.attach_policy(roles.VIEWER, previous.id)
+    renamed = store.get_principal(previous.id)
+    assert renamed.name == f"work-previous-{previous.id}"
+    assert renamed.status == "active"
+    built_in = store.find_service_account("work")
+    assert built_in is not None and built_in.id != previous.id
+    assert [a.policy_id for a in store.list_attachments(principal_id=built_in.id)] == [
+        roles.WORK
+    ]
+    # The renamed account is an account like others: it keeps what it holds, and can
+    # be deleted.
+    assert store.list_attachments(principal_id=previous.id) == [attached]
+    with as_service_account("engine"):
+        assert service.delete_principal(previous.id).status == "deleted"
         for name in roles.SERVICE_ACCOUNTS:
             with pytest.raises(ValueError, match="built-in"):
                 service.create_service_account(name)
+    IAMService(store).bootstrap()  # a restart adopts the built-in account
+    assert store.find_service_account("work") == built_in
 
 
 def test_the_built_in_work_account_holds_its_policy_from_boot():
