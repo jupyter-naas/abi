@@ -9,7 +9,8 @@ Each operation acts for the caller of the call's `CallContext`, and checks the c
 resource. A request names a resource by its id only: the project of a task and the workspace of a project come from
 the stored documents, never from the request. A workspace id names a Nexus workspace (`nexus:workspace/<id>`).
 
-Errors: `WorkUnavailable` (retriable: this process does not serve now), `WorkNotFound`, `WorkInvalid` (the work rules
+Errors: `WorkUnavailable` (retriable: this process does not serve now, and did nothing), `WorkUnknown` (not
+retriable as is: the call began, and whether it was done is not known), `WorkNotFound`, `WorkInvalid` (the work rules
 refuse the request; the message says what to change), `WorkConflict` (the resource changed since it was read). A
 refused action raises IAM's `PermissionDeniedError`, or `WorkNotFound` when the caller may not see the resource.
 """
@@ -30,6 +31,14 @@ class WorkUnavailable(WorkError):
     try again after a short wait, or call the process that serves."""
 
     retriable = True
+
+
+class WorkUnknown(WorkError):
+    """The call began, but its result is not known: the work service did not answer in time, or stopped serving
+    while it ran. It may be done, in part or in full. Not retriable as is: read the resource to see what was done, or
+    repeat a create with the same idempotency key."""
+
+    retriable = False
 
 
 class WorkNotFound(WorkError, LookupError):

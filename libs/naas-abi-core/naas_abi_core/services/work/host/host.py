@@ -50,7 +50,7 @@ from naas_abi_core.services.work.runs.adapters.secondary.refusing_runs import (
 )
 from naas_abi_core.services.work.runs.ports import Runs
 from naas_abi_core.services.work.store.documents import WorkStore
-from naas_abi_core.services.work.WorkPorts import WorkUnavailable
+from naas_abi_core.services.work.WorkPorts import WorkUnavailable, WorkUnknown
 
 log = logging.getLogger(__name__)
 
@@ -62,6 +62,11 @@ CANCEL_SECONDS = (
     5.0  # at stop, how long cancelled work has to end before the lease goes
 )
 UNAVAILABLE = "The work service is not served by this process now: try again shortly."
+NOT_KNOWN_LATE = "The work service did not answer in time: the call may be done. Read what it changes before you try again."
+NOT_KNOWN_FENCED = (
+    "The work service stopped serving during the call: the call may be done. Read what it changes before you try "
+    "again."
+)
 
 
 class WorkHost:
@@ -161,11 +166,13 @@ class WorkHost:
 
     def run(self, operation: Callable[[], Awaitable[T]]) -> T:
         """Runs `operation` on the host's loop with the caller's `CallContext`, and gives its result. Raises
-        `WorkUnavailable` when this process does not serve now, or stops serving before the operation ends: it may
-        have written part of its work then."""
+        `WorkUnavailable` (retriable) when this process does not serve now and the operation did not begin, and
+        `WorkUnknown` (not retriable as is) when it began but did not end: no answer in time, or a fence cancelled it.
+        It may have written part of its work then."""
         loop = self._loop
         if loop is None or not self.serving:
             raise WorkUnavailable(UNAVAILABLE)
+        began = threading.Event()
 
         async def served() -> T:
             if not self.serving:
@@ -173,6 +180,7 @@ class WorkHost:
             call = asyncio.current_task()
             if call is not None:
                 self._calls.add(call)
+            began.set()
             try:
                 return await operation()
             finally:
@@ -183,10 +191,10 @@ class WorkHost:
             return future.result(self._call_seconds)
         except FutureTimeout as late:
             future.cancel()
-            raise WorkUnavailable(
-                "The work service did not answer in time: try again."
-            ) from late
+            raise WorkUnknown(NOT_KNOWN_LATE) from late
         except CancelledError as fenced:
+            if began.is_set():
+                raise WorkUnknown(NOT_KNOWN_FENCED) from fenced
             raise WorkUnavailable(UNAVAILABLE) from fenced
 
     async def workspace(self, workspace: str) -> WorkspaceWork:

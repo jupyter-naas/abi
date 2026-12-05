@@ -65,17 +65,25 @@ plain values, so the NATS adapter, the routes and an SDK client can carry them. 
   workspace its stored document names; a task is `<its project>/work:task/T` of the project its stored card names; a
   workflow is `.../nexus:workspace/W/work:workflow/F`. A request gives ids only. A list gives what the caller may
   list. A create is checked on `.../-` in its container. A project is registered as an IAM container at its create
-  (undone when that fails) and its container is deleted with it; a project with tasks is not deleted.
+  (undone when that fails: the caller gets the IAM error, even when the undo fails too, which is logged) and its
+  container is deleted with it; a project with tasks is not deleted. A change of a project's workflow is checked
+  first and assigned last: a refused change of the project stores none of it.
 - **Approvals.** A move over a `you` edge at or after the first column that builds (QA to Done, on Standard) approves
   a stage: it needs `ApproveStage` (admin) as well as `MoveTask`, and so does a run start that moves the task over
-  one. Ready to In progress starts the work: `MoveTask` (or `StartRun`) is enough.
+  one. Ready to In progress starts the work: `MoveTask` (or `StartRun`) is enough. A move leaves from the stage its
+  check read (`expect`), and so does a run start (one host operation, `RunService.start(expect_stage=)`): a task
+  that moved meanwhile gives `WorkConflict`.
 - **Idempotency keys** are kept per project (`project/<id>/<key>`), and the task that comes back must be in the
   call's project: a key never finds a task of another project.
 - **History.** Each change is recorded after it is done (`work.<operation>`, with the ids it names): the activity log
   (`ActivityLogHistory`) once the engine wires the service.
-- **Errors.** `WorkUnavailable` (retriable: this process does not serve now), `WorkNotFound` (or the caller may not
-  see it), `WorkInvalid` (the rules refuse the request), `WorkConflict` (changed since read); IAM's
-  `PermissionDeniedError` for a refused action on something the caller sees.
+- **Errors.** `WorkUnavailable` (retriable: this process does not serve now, and did nothing), `WorkUnknown` (not
+  retriable as is: the call began, but it did not answer in `CALL_SECONDS`, or a fence cancelled it; it may be done,
+  in part or in full), `WorkNotFound` (or the caller may not see it), `WorkInvalid` (the rules refuse the request),
+  `WorkConflict` (changed since read); IAM's `PermissionDeniedError` for a refused action on something the caller
+  sees. The NATS adapter, the routes and the SDK client keep `WorkUnknown` apart from `WorkUnavailable`: a client
+  that repeats a call after `WorkUnknown` reads the resource first, as `add_note`, `add_file` and `create_task`
+  without an idempotency key make a copy when they are done twice.
 
 **The composition** (`host/composition.py`), one per workspace: the document adapters on one `WorkStore`
 (`WorkStore.on(root, OutboxChangeEvents())`: the work namespace, used as the service itself) and object storage, with
@@ -112,8 +120,8 @@ idle for `IDLE`) and `TaskBoard.sweep_history`, per project.
 - **Fenced.** A host whose renewal is refused, or whose lease runs out before a renewal (a timer, so a hung renewal
   does not hold it back), stops serving at once: it cancels every task on its loop (the calls in flight, the
   adoption or the sweep, the domains' background work such as `RunService`'s polls) and forgets its compositions. A
-  call that is cancelled raises `WorkUnavailable`; it may have written part of its work, so a repeat uses an
-  idempotency key. The host adopts again when it takes the lease back.
+  call that began and is cancelled raises `WorkUnknown` (it may have written part of its work); one that did not
+  begin raises `WorkUnavailable`. The host adopts again when it takes the lease back.
 - **Stopped.** `stop` refuses new calls, waits for the calls in flight, the adoption or the sweep, and the domains'
   background work (at most `timeout` seconds) while it still renews the lease, then cancels what still runs, and
   only then releases the lease. Work that does not end once cancelled keeps the lease to its expiry.

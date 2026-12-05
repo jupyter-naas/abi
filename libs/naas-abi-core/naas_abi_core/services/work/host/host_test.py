@@ -20,6 +20,7 @@ from naas_abi_core.services.work.WorkPorts import (
     NewProject,
     NewTask,
     WorkUnavailable,
+    WorkUnknown,
 )
 from naas_abi_core.services.work.WorkService import WorkService
 
@@ -230,7 +231,7 @@ def test_a_call_longer_than_the_stop_s_timeout_is_cancelled_before_the_lease_goe
     def call() -> None:
         try:
             a.run(endlessly)
-        except WorkUnavailable as error:
+        except WorkUnknown as error:  # it began: whether it was done is not known
             refused.append(error)
 
     caller = threading.Thread(target=call)
@@ -259,7 +260,7 @@ def test_a_lost_lease_cancels_the_calls_in_flight_and_the_background_work(hosts)
     def call() -> None:
         try:
             a.run(lambda: asyncio.sleep(60))
-        except WorkUnavailable as error:
+        except WorkUnknown as error:
             refused.append(error)
 
     caller = threading.Thread(target=call)
@@ -277,3 +278,22 @@ def test_a_lost_lease_cancels_the_calls_in_flight_and_the_background_work(hosts)
     wait_for(lambda: background[0].done())
     assert background[0].cancelled()
     assert a._workspaces == {}
+
+
+def test_a_call_with_no_answer_in_time_is_not_known_and_not_retriable(
+    document_root, object_storage
+):
+    a = new_host(document_root, object_storage, "a", call_seconds=LEASE / 2)
+    try:
+        a.start()
+        wait_for(lambda: a.serving)
+        with pytest.raises(WorkUnknown, match="may be done") as late:
+            a.run(lambda: asyncio.sleep(60))
+        assert late.value.retriable is False
+        with pytest.raises(WorkUnavailable) as refused:
+            WorkService(new_host(document_root, object_storage, "b")).list_projects(
+                "ws-1"
+            )
+        assert refused.value.retriable is True
+    finally:
+        a.stop()

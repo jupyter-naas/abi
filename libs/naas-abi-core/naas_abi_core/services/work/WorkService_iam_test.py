@@ -16,6 +16,7 @@ from naas_abi_core.services.iam.tests.iam_harness import NEXUS, IAMHarness
 from naas_abi_core.services.work.host.history import InMemoryHistory
 from naas_abi_core.services.work.host.host import WorkHost
 from naas_abi_core.services.work.iam_catalog import CATALOG
+from naas_abi_core.services.work.projects.domain.catalog import ProjectCatalog
 from naas_abi_core.services.work.WorkPorts import (
     NewProject,
     NewTask,
@@ -79,6 +80,21 @@ def test_a_project_is_a_container_of_its_workspace_while_it_exists(h, work, peop
         )
         work.delete_project(project.id)
     assert h.iam.container("work", "project", str(project.id)) is None
+
+
+def test_a_failed_container_is_the_caller_s_error_even_when_its_undo_fails(
+    h, work, people, monkeypatch
+):
+    def refused(*args, **kwargs):
+        raise RuntimeError("the IAM store is down")
+
+    async def not_deleted(self, project_id):
+        raise RuntimeError("the document store is down")
+
+    monkeypatch.setattr(h.iam, "register_container", refused)
+    monkeypatch.setattr(ProjectCatalog, "delete_project", not_deleted)
+    with h.as_(people["admin"]), pytest.raises(RuntimeError, match="IAM store"):
+        work.create_project(WS, NewProject("web"))
 
 
 def test_a_member_creates_no_project_and_a_stranger_sees_none(h, work, people):
