@@ -46,6 +46,7 @@ from naas_abi_core.services.object_storage.iam_catalog import CATALOG as OBJECT_
 from naas_abi_core.services.secret.iam_catalog import CATALOG as SECRET
 from naas_abi_core.services.triple_store.iam_catalog import CATALOG as TRIPLE_STORE
 from naas_abi_core.services.vector_store.iam_catalog import CATALOG as VECTOR_STORE
+from naas_abi_core.services.work.iam_catalog import CATALOG as WORK
 
 Level = Literal["none", "read", "write", "admin"]
 Mode = Literal["cap", "grant"]
@@ -70,6 +71,7 @@ CORE_CATALOGS: tuple[ActionCatalog, ...] = (
     CACHE,
     EVENT,
     AGENT_SESSION,
+    WORK,
 )
 CORE_LABELS: dict[str, str] = {
     "triple_store": "Knowledge graph (triple store)",
@@ -82,6 +84,7 @@ CORE_LABELS: dict[str, str] = {
     "cache": "Cache",
     "event": "Events",
     "agent_session": "Agent sessions",
+    "work": "Work",
 }
 
 
@@ -162,8 +165,12 @@ def _feature_groups() -> list[LevelGroup]:
 def _service_groups() -> list[LevelGroup]:
     groups: list[LevelGroup] = []
     for catalog in CORE_CATALOGS:
+        # What a workspace holds of the service: its placed types, and its containers placed
+        # in a workspace (``work:project``), which ``${scope}/<service>:*`` names too.
         placed = {
-            t.name for t in catalog.resource_types if t.placement == "placed" and not t.container
+            t.name
+            for t in catalog.resource_types
+            if t.placement == "placed" and (not t.container or "nexus:workspace" in t.parents)
         }
         actions = tuple(
             LevelAction(catalog.qualified(a.name), a.level, f"${{scope}}/{catalog.service}:*")

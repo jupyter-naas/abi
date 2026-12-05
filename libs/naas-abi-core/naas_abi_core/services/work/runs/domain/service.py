@@ -92,6 +92,7 @@ from naas_abi_core.services.work.runs.domain.models import (
     SessionStart,
     SessionStarted,
     SessionState,
+    SessionUnavailable,
     StageAgent,
     StageRecipe,
     Start,
@@ -213,6 +214,8 @@ class RunService:
         self._pending: set[asyncio.Task] = set()
         self._task_locks: dict[int, asyncio.Lock] = {}
         self._stopping: set[str] = set()
+        # One read and change of a session's state at a time (`report`), with how many wait for it.
+        self._reading: dict[str, tuple[asyncio.Lock, int]] = {}
         self._reminding: set[str] = set()
         self._leaving: dict[
             tuple[int, str], int
@@ -263,13 +266,20 @@ class RunService:
         *,
         lift_hold: bool = True,
         by: Actor | None = None,
+        expect_stage: str | None = None,
     ) -> Run:
         """Checks the session of `agent`, an agent of the task's workflow, can work, then starts it in the background.
         Raises RunRefused. Started by you, a held task is yours again; `lift_hold=False` (a coordinator) refuses a held
         task instead, since only the owner lifts a hold. `by`: who started it, whose move it is when the task leaves a
-        column waiting for you."""
+        column waiting for you. `expect_stage`: the stage the caller decided on; RunChanged when the task is in another
+        one now (the move the start makes leaves from the stage read here)."""
         return await self._start(
-            task_id, agent, manual=True, lift_hold=lift_hold, by=by
+            task_id,
+            agent,
+            manual=True,
+            lift_hold=lift_hold,
+            by=by,
+            expect_stage=expect_stage,
         )
 
     async def _start(
@@ -282,13 +292,19 @@ class RunService:
         lift_hold: bool = True,
         by: Actor | None = None,
         in_column: str | None = None,
+        expect_stage: str | None = None,
     ) -> Run:
         """`in_column`: a start the work service decided on as the task entered that column, which it no longer does
-        once the task left it (`_LeftColumn`)."""
+        once the task left it (`_LeftColumn`). `expect_stage`: see `start`."""
         async with self._task_lock(task_id):
             c = await self._checked_start(
                 task_id, agent_id, recipe, lift_hold=lift_hold
             )
+            if expect_stage is not None and c.task.stage != expect_stage:
+                raise RunChanged(
+                    f"#{task_id} is in {c.task.workflow.label(c.task.stage)} now, not "
+                    f"{c.task.workflow.label(expect_stage)}: read it again."
+                )
             if in_column is not None and c.task.stage != in_column:
                 raise _LeftColumn(
                     f"#{task_id} left {c.task.workflow.label(in_column)} before its agent started."
@@ -885,7 +901,17 @@ class RunService:
             ),
         )
         await self._went_live(live, asked, in_column)
+        await self._catch_up(live)
         return True
+
+    async def _catch_up(self, run: Run) -> None:
+        """What the agent session service reported while the run did not name its session yet (it was starting or
+        resuming) is read now, once."""
+        assert run.session_id is not None
+        try:
+            await self.report(run.task_id, run.session_id)
+        except Exception:
+            log.exception("could not read the state of %s", run.id)
 
     async def _record_base(
         self,
@@ -911,7 +937,7 @@ class RunService:
         if run.live and run.status is not RunStatus.STARTING and run.session_id:
             try:
                 await self._stop(run_id, reason)
-            except (RunRefused, RunNotFound) as error:
+            except (RunRefused, RunNotFound, SessionUnavailable) as error:
                 # Keep the live run tracked if its session can't be stopped.
                 why = f"{reason} {error}"
                 await self._update(run_id, lambda r: dataclasses.replace(r, error=why))
@@ -1007,6 +1033,8 @@ class RunService:
         try:
             try:
                 await self._sessions.stop(run.session_id)
+            except SessionUnavailable:
+                raise  # nothing was done: the caller tries again
             except SessionFailed as error:
                 problem = f"Couldn't stop it: {error}"
                 await self._update(
@@ -1029,11 +1057,21 @@ class RunService:
         return stopped
 
     async def _stop_quietly(self, run_id: str, reason: str) -> None:
-        """Automatic stops: a refusal is kept on the session, which stays live."""
+        """Automatic stops: a refusal is kept on the session, which stays live. So is a stop that this process cannot
+        do now (no agent runs here): nothing was done, and the run says why."""
         try:
             await self._stop(run_id, reason)
         except (RunRefused, RunNotFound) as refusal:
             log.info("did not stop %s: %s", run_id, refusal)
+        except SessionUnavailable as unavailable:
+            log.warning("could not stop %s (%s): %s", run_id, reason, unavailable)
+            problem = f"Couldn't stop it: {unavailable}"
+            try:
+                await self._update(
+                    run_id, lambda r: dataclasses.replace(r, error=problem)
+                )
+            except (RunNotFound, RunChanged):
+                pass  # gone, or changed past the attempts: the log keeps it
 
     async def _unlink(self, run: Run) -> None:
         if run.session_id is None:
@@ -1315,7 +1353,9 @@ class RunService:
         asked = self._clock()
         assert run.session_id is not None
         try:
-            resumed = await self._sessions.resume(run.session_id, note)
+            resumed = await self._sessions.resume(
+                run.session_id, note, task_id=run.task_id
+            )
         except Exception as error:
             if not isinstance(error, SessionFailed):
                 log.exception("could not resume the agent session of %s", run.id)
@@ -1339,6 +1379,7 @@ class RunService:
             ),
         )
         await self._went_live(live, asked, in_column)
+        await self._catch_up(live)
         return True
 
     # Following the board
@@ -1893,14 +1934,50 @@ class RunService:
         self, task_id: int, session_id: str, state: SessionState
     ) -> None:
         """What the `agent_session` service reports about a session of the task: a request opened (it waits for you), a
-        turn started or ended (it runs), or the session ended (its run exited)."""
+        turn started or ended (it runs), or the session ended (its run exited). The same report twice gives the same
+        result. A run that starts or resumes takes its state from that call's answer, not from a report."""
         run = await self._live_in(task_id, session_id)
-        if run is None or run.id in self._stopping:
+        if run is None or run.id in self._stopping or run.status is RunStatus.STARTING:
             return
         if state.ended:
             await self._exited(run, state)
             return
         await self._update(run.id, lambda r: _as_reported(r, session_id, state))
+
+    async def report(self, task_id: int, session_id: str) -> None:
+        """The session's state changed: reads it now and acts on it (`session_changed`). One read and change of a
+        session at a time, so that a change is never made from a state older than the one the last change read."""
+        lock, waiting = self._reading.get(session_id, (asyncio.Lock(), 0))
+        self._reading[session_id] = (lock, waiting + 1)
+        try:
+            async with lock:
+                state = await self._sessions.state(session_id)
+                if state is not None:
+                    await self.session_changed(task_id, session_id, state)
+        finally:
+            lock, waiting = self._reading[session_id]
+            if waiting == 1:
+                del self._reading[session_id]
+            else:
+                self._reading[session_id] = (lock, waiting - 1)
+
+    async def follow_up(self, project_id: int) -> dict[str, int]:
+        """Reads again the state of each live session of the project's tasks, and acts on it as on a report
+        (`session_changed`): a report that never came is late, not lost. The live sessions, by id, with their task's
+        id: all of them, also when the read or the change of one failed (logged; the next one tries again)."""
+        live: dict[str, int] = {}
+        for task_id, runs in (await self.project_sessions(project_id)).items():
+            for run in runs:
+                if not run.live or run.session_id is None:
+                    continue
+                live[run.session_id] = task_id
+                if run.status is RunStatus.STARTING:
+                    continue
+                try:
+                    await self.report(task_id, run.session_id)
+                except Exception:
+                    log.exception("could not follow up the agent session of %s", run.id)
+        return live
 
     async def _exited(self, run: Run, state: SessionState) -> None:
         reason = (

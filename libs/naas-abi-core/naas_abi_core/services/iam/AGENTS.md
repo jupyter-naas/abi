@@ -868,6 +868,7 @@ resource_types:
     platform_companions: false  # true (a container type): a role attached at one brings the platform companions
     no_membership_roles: false  # true (a container type): a built-in role attached at ${my workspaces} gives nothing at one
     parents: []                 # a container type: the containers it sits in ("<service>:<type>", "-" the platform); empty: any
+    parent_roles: false         # true (a container type in containers): the built-in roles of its parent count in it
     personal: false             # true: the id starts with the owner's principal id
     policy_only: false          # true: no built-in role holds it, a policy grants it
     description: A named graph, by IRI. `default` is the default graph.
@@ -920,7 +921,18 @@ service's actions or types in its roles (`roles.py`):
   checks and the listings alike); a customer policy there still applies, within the
   container's bound (Nexus's `organization`: its people hold a view policy, its admins
   their roles attached at it). On the wire, `ResourceType.no_membership_roles` (field 12).
-  `parents` on a container type:
+  `parent_roles` on a container type whose parents are containers: it is a part of its
+  parent, so a built-in role attached at the parent (or reached there through
+  `${my workspaces}`) counts at it and at what it holds, as if attached there
+  (`roles._role_statements` adds `${scope}/<service>:<type>/*/<service>:<held type>/*`, and
+  `${scope}/<service>:<type>/*` for the container's own actions). What a part holds may be
+  of another service: the parts of every catalog (`roles._parts`) apply to the types of each
+  catalog (a work `project` holds the agent sessions of its runs:
+  `${scope}/work:project/*/agent_session:session/${principal.id}/*`). A role attached at the
+  container itself is unchanged, and a role of another parent reaches nothing in it. Only
+  the built-in roles change: a customer policy names what it reaches (the work service's
+  `project`: a workspace's Viewer reads its projects' boards). On the wire,
+  `ResourceType.parent_roles` (field 13). `parents` on a container type:
   the containers it may sit in (`<service>:<type>`, `-` for the platform; empty: any):
   registering one elsewhere is refused, and "Grant only what you hold" counts its names
   there only (`grants.universe`), so a create action granted with `*` (Nexus's
@@ -1238,6 +1250,18 @@ attachment per scope.
   group or with an invitation). Core IAM has no feature logic; that a feature outside
   Nexus's `enabled_features` is usable by nobody, the platform admin included, is Nexus's
   rule, applied before it asks IAM (`services/iam/authz.py` there).
+- **The work service's account.** `work` holds `builtin.work`: `agent_session:GetSession`,
+  `ReadEvents` and `Cancel` on `abi:*/work:project/*/agent_session:session/*` (sid
+  `RunSessions`), and nothing else. The work service reads the agent session of a run and
+  cancels its turn as `work`, after its own check on the task (`work:GetTask`,
+  `work:StopRun`); the `agent_session` service lets it cancel a session it does not own
+  (`CANCELS_FOR_OWNERS`, in process only). It is not a first-party account: it vouches for no user.
+- **Built-in account names are reserved.** `create_service_account` refuses each name of
+  `roles.SERVICE_ACCOUNTS`. Boot adopts the stored account of a built-in name: always for
+  those of the first boot (`roles.FIRST_BOOT_ACCOUNTS`: `engine`, `api`, `idp`), and for a
+  later one (`work`) only when it already holds its built-in policy (an earlier boot made
+  it). An account someone made under that name before it was built in gets nothing: boot
+  logs an error, and makes the built-in account once that account is deleted.
 - **First-party accounts.** `builtin.engine`, `builtin.api` and `builtin.job` are
   enumerated: one statement per service, each with a `sid` saying what needs it. The
   engine holds IAM's administration and the kernel services; `api` holds `nexus:*`, the
@@ -1858,7 +1882,9 @@ iam.require("triple_store:Query", name, not_found=lambda: GraphNotFound(iri))
 allowed = iam.filter("triple_store:ListGraphs", names).allowed
 iam.authorize(action, resource)  # Decision
 iam.allows_every(action, "triple_store", "graph")  # a safe shortcut: False when unsure
-iam.explain(action, resource, principal_id=...)  # needs iam:Explain on the principal; IAM's id, or a user by Nexus's (user-...)
+iam.explain(
+    action, resource, principal_id=...
+)  # needs iam:Explain on the principal; IAM's id, or a user by Nexus's (user-...)
 iam.grantable(scope)  # what the caller may grant there (needs no permission)
 iam.grantable(scope, parent=policy_id)  # ... in a sub-policy of policy_id
 iam.grantable(

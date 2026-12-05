@@ -19,6 +19,9 @@ Only the secondary adapters of the work service use this module: domain code nev
 - **The multi-document write** (`WorkStore.write`): every write of more than one document goes through it. It sends
   one batch when it can, else it writes one document at a time.
 - **Counters** (`WorkStore.next_number`): one document per partition and name, moved on by CAS.
+- **Change events** (`ChangeEvents`, `store/change_events.py`): with them, each write of a project's or a workspace's
+  documents puts one event in its batch (a write of one document is a batch of one): in the document outbox, in the
+  transaction of the writes.
 """
 
 from __future__ import annotations
@@ -52,12 +55,15 @@ from naas_abi_core.services.document.DocumentPort import (
 from naas_abi_core.services.document.DocumentPort import Delete as PortDelete
 from naas_abi_core.services.document.DocumentPort import Put as PortPut
 from naas_abi_core.services.document.DocumentService import DocumentService
+from naas_abi_core.services.work.store.change_events import Change, ChangeEvents
 
 NAMESPACE = "naas_abi_core.services.work"
 SCHEMA = "_schema"
 PARTITION = "_partition"
 STORE_FIELDS = (SCHEMA, PARTITION)
 COUNTERS = "counters"
+# The projects' collection (`DocumentProjectRepository`): a change event of a project's documents names its workspace.
+PROJECTS = "projects"
 MAX_ATTEMPTS = 20  # CAS attempts of a counter before it gives up
 
 PartitionKind = Literal["project", "workspace", "organisation", "platform"]
@@ -271,17 +277,22 @@ COUNTER = Collection(COUNTERS, None, (FieldSpec(name="value", type="int"),))
 class WorkStore:
     """The work service's documents, for its secondary adapters. `documents` is bound to the work namespace."""
 
-    def __init__(self, documents: DocumentService) -> None:
+    def __init__(
+        self, documents: DocumentService, events: ChangeEvents | None = None
+    ) -> None:
+        """`events`: the change event of each write of a partition, in the write's batch; None: no event."""
         self._documents = documents
+        self._events = events
         self._ensured: set[str] = set()
         self._ensuring = threading.Lock()
+        self._workspaces: dict[int, str] = {}  # a project's workspace never changes
 
     @classmethod
-    def on(cls, root: DocumentService) -> WorkStore:
+    def on(cls, root: DocumentService, events: ChangeEvents | None = None) -> WorkStore:
         """The store on the engine's document root: the work namespace, used as the service itself."""
         from naas_abi_core.services.iam.enforcement import own_storage
 
-        return cls(own_storage(root.for_namespace(NAMESPACE)))
+        return cls(own_storage(root.for_namespace(NAMESPACE)), events)
 
     @property
     def documents(self) -> DocumentService:
@@ -370,6 +381,8 @@ class WorkStore:
           batch, events included, committed. Data that another writer can write the same, with other events or none,
           can lose this call's events.
 
+        With change events, the change event of the writes is one more entry of the batch.
+
         Returns the new version of each put, and None for each delete, in order.
         """
         writes, events = tuple(writes), tuple(events)
@@ -439,14 +452,41 @@ class WorkStore:
     def _put(self, put: Put) -> int:
         self._ensure((put.collection,))
         data = put.collection.stored(put.partition, put.data)
-        return self._documents.put(
-            put.collection.name, put.id, data, if_version=put.if_version
-        ).version
+        event = self._change_event(put.partition, (put,))
+        if event is None:
+            return self._documents.put(
+                put.collection.name, put.id, data, if_version=put.if_version
+            ).version
+        [document] = self._documents.batch(
+            put.partition.value,
+            [PortPut(put.collection.name, put.id, data, put.if_version)],
+            events=[event],
+        )
+        assert document is not None  # a put's result
+        return document.version
 
     def _delete(
         self, collection: Collection, document_id: str, if_version: int | None
     ) -> None:
         self._ensure((collection,))
+        if self._events is not None:
+            # The event names the document's partition: read it first. One that is gone changes nothing.
+            try:
+                there = self._documents.get(collection.name, document_id)
+            except DocumentNotFound:
+                there = None
+            if there is not None:
+                partition = _stored(collection, there).partition
+                event = self._change_event(
+                    partition, (Delete(collection, document_id, partition, if_version),)
+                )
+                if event is not None:
+                    self._documents.batch(
+                        partition.value,
+                        [PortDelete(collection.name, document_id, if_version)],
+                        events=[event],
+                    )
+                    return
         self._documents.delete(collection.name, document_id, if_version=if_version)
 
     def _find(
@@ -496,6 +536,9 @@ class WorkStore:
                     "if_version, as a batch deletes a document that is gone without an error."
                 )
         operations = _operations(writes)
+        change = self._change_event(partition, writes)
+        if change is not None:
+            events = (*events, change)
         validate_batch(partition.value, operations, events)
         self._ensure(tuple(write.collection for write in writes))
         return self._send(partition, writes, operations, events)
@@ -510,21 +553,64 @@ class WorkStore:
             len(writes) > 1
             and len(partitions) == 1
             and not any(isinstance(w, Delete) and w.must_exist for w in writes)
-            and _fits(operations)
         ):
             [partition] = partitions
-            return self._send(partition, writes, operations, ())
+            event = self._change_event(partition, writes)
+            events = () if event is None else (event,)
+            if _fits(operations, events):
+                return self._send(partition, writes, operations, events)
+        # One document at a time: the event of each partition goes with its last write there.
+        last = {write.partition: position for position, write in enumerate(writes)}
+        events_at = {
+            position: self._change_event(
+                partition, [w for w in writes if w.partition == partition]
+            )
+            for partition, position in last.items()
+        }
         versions: list[int | None] = []
         for position, write in enumerate(writes):
+            event = events_at.get(position)
             try:
                 if isinstance(write, Delete):
-                    self._delete_once(write)
+                    self._delete_once(write, event)
                     versions.append(None)
                 else:
-                    versions.append(self._put_once(write))
+                    versions.append(self._put_once(write, event))
             except DocumentError as refused:
                 raise _at(refused, position)
         return versions
+
+    def _change_event(
+        self, partition: Partition, writes: Sequence[Write]
+    ) -> Event | None:
+        """The change event of `writes` in `partition`, None without change events or for writes that tell no
+        reader anything."""
+        if self._events is None:
+            return None
+        return self._events.event(
+            partition,
+            self._workspace_of(partition),
+            [_change(write) for write in writes],
+        )
+
+    def _workspace_of(self, partition: Partition) -> str | None:
+        """The workspace of a partition: its own, or its project's (read once, then kept); None for another kind, or
+        a project that is not stored."""
+        if partition.kind == "workspace":
+            return str(partition.key)
+        if partition.kind != "project" or not isinstance(partition.key, int):
+            return None
+        found = self._workspaces.get(partition.key)
+        if found is None:
+            try:
+                project = self._documents.get(PROJECTS, str(partition.key))
+            except DocumentError:
+                return None
+            workspace = project.data.get("workspace")
+            if not isinstance(workspace, str):
+                return None
+            found = self._workspaces[partition.key] = workspace
+        return found
 
     def _send(
         self,
@@ -583,12 +669,20 @@ class WorkStore:
             return _Done(there.version)
         return None
 
-    def _put_once(self, put: Put) -> int:
+    def _put_once(self, put: Put, event: Event | None = None) -> int:
         data = put.collection.stored(put.partition, put.data)
         try:
-            return self._documents.put(
-                put.collection.name, put.id, data, if_version=put.if_version
-            ).version
+            if event is None:
+                return self._documents.put(
+                    put.collection.name, put.id, data, if_version=put.if_version
+                ).version
+            [document] = self._documents.batch(
+                put.partition.value,
+                [PortPut(put.collection.name, put.id, data, put.if_version)],
+                events=[event],
+            )
+            assert document is not None  # a put's result
+            return document.version
         except VersionConflict:
             try:
                 there = self._documents.get(put.collection.name, put.id)
@@ -600,7 +694,7 @@ class WorkStore:
                 return there.version
             raise
 
-    def _delete_once(self, delete: Delete) -> None:
+    def _delete_once(self, delete: Delete, event: Event | None = None) -> None:
         """Deletes the document, as a batch would: one of another partition is refused (`PartitionMismatch`), one that
         is gone counts as done (except with `must_exist`). It reads the document first, then deletes the version
         read (or the caller's): another write in between makes it read again."""
@@ -622,9 +716,16 @@ class WorkStore:
                     f"{name} is at version {there.version}, not {delete.if_version}"
                 )
             try:
-                self._documents.delete(
-                    delete.collection.name, delete.id, if_version=there.version
-                )
+                if event is None:
+                    self._documents.delete(
+                        delete.collection.name, delete.id, if_version=there.version
+                    )
+                else:
+                    self._documents.batch(
+                        delete.partition.value,
+                        [PortDelete(delete.collection.name, delete.id, there.version)],
+                        events=[event],
+                    )
             except VersionConflict:
                 if delete.if_version is not None:
                     if delete.must_exist or self._documents.exists(
@@ -697,14 +798,23 @@ def _operations(writes: Sequence[Write]) -> tuple[BatchOperation, ...]:
     )
 
 
-def _fits(operations: Sequence[BatchOperation]) -> bool:
-    """Whether the operations fit one batch: at most `MAX_BATCH_ENTRIES`, `MAX_BATCH_BYTES` of JSON (measured as the
-    port measures it), each document once."""
-    if len(operations) > MAX_BATCH_ENTRIES:
+def _change(write: Write) -> Change:
+    """What a write changes: a delete, or a put and the version it makes when it names the one it replaces."""
+    if isinstance(write, Delete):
+        return Change(write.collection.name, write.id, deleted=True)
+    version = None if write.if_version is None else write.if_version + 1
+    return Change(write.collection.name, write.id, version)
+
+
+def _fits(operations: Sequence[BatchOperation], events: Sequence[Event] = ()) -> bool:
+    """Whether the operations and the events fit one batch: at most `MAX_BATCH_ENTRIES` entries, `MAX_BATCH_BYTES` of
+    JSON (measured as the port measures it), each document once."""
+    if len(operations) + len(events) > MAX_BATCH_ENTRIES:
         return False
     if len({(o.collection, o.id) for o in operations}) < len(operations):
         return False
-    size = 0
+    # An event counts as the port counts it: its type and the JSON of its payload.
+    size = sum(document_size(e.type, dict(e.payload)) for e in events)
     for operation in operations:
         size += len(operation.collection.encode())
         if isinstance(operation, PortPut):

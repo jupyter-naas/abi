@@ -64,9 +64,12 @@ class Runs(Protocol):
         repeat with the same `run_id` gives the same session. Raises SessionFailed."""
         ...
 
-    async def resume(self, session_id: str, prompt: str) -> SessionStarted:
+    async def resume(
+        self, session_id: str, prompt: str, task_id: int | None = None
+    ) -> SessionStarted:
         """Starts the ended session's agent again with its conversation, then prompts it with `prompt` (none when
-        empty). Raises SessionFailed."""
+        empty). `task_id`: the task of the run it resumes, so that its reports are followed again. Raises
+        SessionFailed."""
         ...
 
     async def prompt(self, session_id: str, text: str) -> None:

@@ -73,11 +73,15 @@ class WorkspaceActivityService:
         *,
         label: str = "",
         actor_id: str | None = None,
+        once: bool = False,
     ) -> None:
         """Keep one change. Never raises: a change that was made stays made.
 
         ``label`` names the resource (a task's title); a change that names none takes
-        the label of the resource's latest change, so a deletion still says what went."""
+        the label of the resource's latest change, so a deletion still says what went.
+        ``once``: keep nothing when the resource has a change already (a repeated create
+        gives back what the first one made). Two such calls at the same time can both
+        keep theirs."""
         try:
             if action not in ACTIONS or resource_type not in RESOURCE_TYPES:
                 raise InvalidActivityQuery(f"Unknown activity {action} on {resource_type}")
@@ -88,9 +92,11 @@ class WorkspaceActivityService:
             at = self._now()
             last = (
                 await self._store.latest(workspace_id, resource_type, resource_id)
-                if action == "updated" or not label
+                if action == "updated" or not label or once
                 else None
             )
+            if once and last is not None:
+                return
             label = label or (last.label if last is not None else "")
             if action == "updated":
                 if (

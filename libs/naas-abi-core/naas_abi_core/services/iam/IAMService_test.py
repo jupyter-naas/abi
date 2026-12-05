@@ -17,6 +17,7 @@ from naas_abi_core.services.iam.IAMPorts import (
     IAMNotFoundError,
     KeyRefusedError,
     PermissionDeniedError,
+    PrincipalRecord,
     ResourceNotFoundError,
     RevisionConflictError,
 )
@@ -78,6 +79,35 @@ def test_bootstrap_is_idempotent_and_seeds_the_root_of_trust():
         roles.MODULE_BOOTSTRAP,
     } <= managed
     assert [c.service for c in store.list_catalogs()] == ["iam"]
+
+
+def test_a_built_in_account_name_is_never_taken_by_another_account():
+    """``work`` became a built-in account after other accounts could be named: one made
+    under that name before gets none of its rights, and no account is made under a
+    built-in name."""
+    store = IAMStoreMemory()
+    squatter = store.create_principal(
+        PrincipalRecord(id="sa_0123456789abcdef", kind="service_account", name="work")
+    )
+    service = IAMService(store)
+    service.bootstrap()
+    assert store.find_service_account("work") == squatter
+    assert store.list_attachments(principal_id=squatter.id) == []
+    with as_service_account("engine"):
+        for name in roles.SERVICE_ACCOUNTS:
+            with pytest.raises(ValueError, match="built-in"):
+                service.create_service_account(name)
+
+
+def test_the_built_in_work_account_holds_its_policy_from_boot():
+    store = IAMStoreMemory()
+    IAMService(store).bootstrap()
+    account = store.find_service_account(roles.WORK_ACCOUNT)
+    assert account is not None
+    [attached] = store.list_attachments(principal_id=account.id)
+    assert attached.policy_id == roles.WORK
+    IAMService(store).bootstrap()  # a restart adopts it
+    assert store.list_attachments(principal_id=account.id) == [attached]
 
 
 def test_nothing_is_allowed_before_bootstrap():

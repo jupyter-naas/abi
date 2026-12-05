@@ -163,9 +163,12 @@ def test_the_api_process_serves_agent_sessions(monkeypatch):
         def serve_agent_sessions(self) -> None:
             calls.append("serve_agent_sessions")
 
+        def serve_work(self) -> None:
+            calls.append("serve_work")
+
     monkeypatch.setattr(api, "Engine", FakeEngine)
     api.LazyEngine().get()
-    assert calls == ["load", "serve_agent_sessions"]
+    assert calls == ["load", "serve_agent_sessions", "serve_work"]
 
 
 def test_the_example_programs_are_valid_and_profiles_are_checked_at_load():

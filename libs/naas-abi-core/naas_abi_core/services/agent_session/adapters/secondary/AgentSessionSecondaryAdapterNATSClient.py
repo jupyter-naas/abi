@@ -523,25 +523,45 @@ class _Outage:
         return 0.0
 
 
+def _no_engine() -> BaseException:
+    return ServiceNotRunningError("No engine serves agent sessions")
+
+
 class _Follower:
     """The reading thread of a ``FollowStream``. It holds no reference to its
     stream, so a stream dropped without ``close`` can be collected (its
-    finalizer sets ``left``)."""
+    finalizer sets ``left``).
+
+    By default it follows the session ``session_id`` (``follow``). Another
+    stream of ``FollowFrame`` (a work run's events) gives ``opener(after_seq,
+    stop)``; ``gaps``: its ``seq`` can skip; ``final(exc)``: a refusal that
+    opening it again would only repeat; ``gone()``: the error raised after an
+    outage of ``reconnect_seconds``."""
 
     def __init__(
         self,
-        rpc: _AgentSessionRPC,
+        rpc: _AgentSessionRPC | None,
         session_id: str,
         after_seq: int,
         reconnect_seconds: float,
+        *,
+        opener: Callable[[int, Callable[[], bool]], Opened] | None = None,
+        gaps: bool = False,
+        final: Callable[[BaseException], bool] = _final,
+        gone: Callable[[], BaseException] = _no_engine,
     ) -> None:
         self.rpc, self.session_id = rpc, session_id
         self.last = after_seq  # the newest seq put in the buffer
         self.items: queue.Queue[Any] = queue.Queue(maxsize=FOLLOW_BUFFER)
         self.left = threading.Event()
         self.outage = _Outage(reconnect_seconds)
+        self.opener = opener
+        self.gaps, self.final, self.gone = gaps, final, gone
 
     def open(self) -> Opened:
+        if self.opener is not None:
+            return self.opener(self.last, self.left.is_set)
+        assert self.rpc is not None
         return self.rpc.open_follow(self.session_id, self.last, self.left.is_set)
 
     def put(self, item: Any) -> None:
@@ -572,7 +592,7 @@ class _Follower:
         except _Left:
             return
         except _GiveUp as exc:
-            self.give(ServiceNotRunningError("No engine serves agent sessions"), exc)
+            self.give(self.gone(), exc)
         except BaseException as exc:  # noqa: BLE001 - the reader raises it
             self.give(exc)
 
@@ -604,7 +624,7 @@ class _Follower:
                 for raw in message.events:
                     if raw.seq <= self.last:
                         continue  # got already, before a reopen
-                    if raw.seq != self.last + 1:
+                    if raw.seq != self.last + 1 and not self.gaps:
                         raise FollowUnreadableError(
                             f"The follow skipped to seq {raw.seq}"
                         )
@@ -630,7 +650,7 @@ class _Follower:
         except Exception as exc:  # noqa: BLE001 - open it again from the last seq
             error = exc
             logger.debug(
-                f"agent_session follow of {self.session_id} failed "
+                f"The follow of {self.session_id} failed "
                 f"({type(exc).__name__}); opening it again"
             )
             return got, exc
@@ -651,7 +671,7 @@ class _Follower:
             try:
                 return self.open()
             except Exception as exc:
-                if _final(exc):
+                if self.final(exc):
                     raise
                 try:
                     wait = self.outage.failed()
@@ -666,12 +686,14 @@ class FollowStream(SessionEventStream):
 
     def __init__(
         self,
-        rpc: _AgentSessionRPC,
+        rpc: _AgentSessionRPC | None,
         session_id: str,
         after_seq: int,
         reconnect_seconds: float,
+        **options: Any,
     ) -> None:
-        follower = _Follower(rpc, session_id, after_seq, reconnect_seconds)
+        """``options``: those of ``_Follower`` (another stream of frames)."""
+        follower = _Follower(rpc, session_id, after_seq, reconnect_seconds, **options)
         opened = follower.open()  # in the call: its refusal is the caller's
         self._follower = follower
         self._read_last = after_seq  # the newest seq ``read`` returned

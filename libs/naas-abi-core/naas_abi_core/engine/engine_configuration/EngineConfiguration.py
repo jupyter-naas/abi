@@ -97,6 +97,9 @@ from naas_abi_core.engine.engine_configuration.EngineConfiguration_VectorStoreSe
     VectorStoreAdapterQdrantInMemoryConfiguration,
     VectorStoreServiceConfiguration,
 )
+from naas_abi_core.engine.engine_configuration.EngineConfiguration_WorkService import (
+    WorkServiceConfiguration,
+)
 from naas_abi_core.services.secret.Secret import Secret
 from naas_abi_core.services.secret.SecretPorts import ISecretAdapter
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -206,6 +209,8 @@ class ServicesConfiguration(BaseModel):
     )
     # Agent sessions (ACP agents): off unless configured.
     agent_session: AgentSessionServiceConfiguration | None = None
+    # The work service (projects, the board, runs, workflows): off unless configured.
+    work: WorkServiceConfiguration | None = None
     # In-app notifications, web push and delayed email; off until the
     # platform offers the feature (the gate Nexus sets).
     notification: NotificationServiceConfiguration = Field(
@@ -269,6 +274,12 @@ class ServicesConfiguration(BaseModel):
             if self.agent_session is None:
                 return None
             return self.agent_session.local_storage(
+                document=self.document.document_adapter.local_storage()
+            )
+        if name == "work":
+            if self.work is None:
+                return None
+            return self.work.local_storage(
                 document=self.document.document_adapter.local_storage()
             )
         if name == "notification":

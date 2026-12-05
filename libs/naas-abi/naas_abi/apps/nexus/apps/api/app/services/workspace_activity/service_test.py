@@ -84,6 +84,17 @@ async def test_saves_in_a_burst_are_one_change_and_others_are_not() -> None:
     assert len(store.entries) == 4
 
 
+async def test_once_keeps_nothing_for_a_resource_with_a_change_already() -> None:
+    store = InMemoryActivityStore()
+    svc = service(store, clock=Clock())
+    await svc.record("ws-1", "created", "work_task", "1/7", "Nightly", label="Nightly", once=True)
+    # A repeated create (the same idempotency key) gives back the same task: no second row.
+    await svc.record("ws-1", "created", "work_task", "1/7", "Nightly", label="Nightly", once=True)
+    await svc.record("ws-1", "updated", "work_task", "1/7", "Edited", actor_id="a")
+    await svc.record("ws-1", "created", "work_task", "1/7", "Nightly", label="Nightly", once=True)
+    assert [e.action for e in store.entries] == ["created", "updated"]
+
+
 async def test_a_change_keeps_its_resources_label_and_later_changes_inherit_it() -> None:
     store = InMemoryActivityStore()
     clock = Clock()

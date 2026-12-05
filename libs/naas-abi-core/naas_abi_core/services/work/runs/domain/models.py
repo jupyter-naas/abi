@@ -1281,6 +1281,11 @@ class SessionBlocked(SessionFailed):
     """The agent session waits for an answer to a request: it takes no prompt until someone answers it."""
 
 
+class SessionUnavailable(SessionFailed):
+    """The agent session service does not serve the call here now (this process runs no agent): nothing was done, and
+    the same call may work shortly."""
+
+
 class NoChanges(RunRefused):
     """A task has no changes to show: `kind` says why (`nothing` built yet, `landed` with its `commit`, `gone` work)."""
 

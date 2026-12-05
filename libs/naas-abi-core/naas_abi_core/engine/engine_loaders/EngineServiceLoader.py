@@ -126,6 +126,8 @@ class EngineServiceLoader:
         ]
         if self.__configuration.services.agent_session is not None:
             owned.append("agent_session")
+        if self.__configuration.services.work is not None:
+            owned.append("work")
         return self.__configuration.services.local_backends([*owned, *ALWAYS_LOADED])
 
     def _services_to_load(
@@ -159,6 +161,11 @@ class EngineServiceLoader:
             if agent_session.live == "bus":
                 services_to_load.append(BusService)
             services_to_load.append(EventService)
+        if self.__configuration.services.work is not None:
+            # Its documents, its file bytes, and who did what.
+            services_to_load.extend(
+                [DocumentService, ObjectStorageService, ActivityLogService]
+            )
         return list(set(services_to_load))
 
     def load_services(
@@ -232,6 +239,11 @@ class EngineServiceLoader:
             # Off unless configured; its runner starts when this engine serves.
             agent_session=self.__configuration.services.agent_session.load()
             if self.__configuration.services.agent_session is not None
+            else None,
+            # Off unless configured; it serves once this engine serves and holds
+            # the work lease.
+            work=self.__configuration.services.work.load()
+            if self.__configuration.services.work is not None
             else None,
         )
         self._wire_identity_exchange(services)

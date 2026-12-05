@@ -4,7 +4,8 @@
 - `document_root`: the engine's document root on SQLite (a temporary file) and on PostgreSQL
   (`DOCUMENT_TEST_POSTGRES_DSN`, a throwaway schema; skipped when the variable is not set, failed when the database
   does not answer). A test that asks for it, or for a fixture built on it, runs once on each database.
-- `work_store`: the work service's `WorkStore` on that root.
+- `work_store`: the work service's `WorkStore` on that root, with the change events of the host
+  (`OutboxChangeEvents`): each write of a project's or a workspace's documents puts its event in the outbox.
 - `object_storage`: an object storage service on the file-system adapter, in a temporary folder.
 
 To bind a contract to the document adapters, subclass it and build the adapter from `work_store`; to bind it to the
@@ -28,6 +29,7 @@ from naas_abi_core.services.object_storage.adapters.secondary.ObjectStorageSecon
 from naas_abi_core.services.object_storage.ObjectStorageService import (
     ObjectStorageService,
 )
+from naas_abi_core.services.work.store.change_events import OutboxChangeEvents
 from naas_abi_core.services.work.store.documents import NAMESPACE, WorkStore
 
 
@@ -51,7 +53,7 @@ def document_root(request, tmp_path) -> Iterator[DocumentService]:
 
 @pytest.fixture
 def work_store(document_root) -> WorkStore:
-    return WorkStore(document_root.for_namespace(NAMESPACE))
+    return WorkStore(document_root.for_namespace(NAMESPACE), OutboxChangeEvents())
 
 
 @pytest.fixture

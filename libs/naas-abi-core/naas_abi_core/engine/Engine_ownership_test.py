@@ -313,6 +313,53 @@ def test_fencing_stops_serving_and_restoring_serves_again(parts):
     engine.shutdown()
 
 
+def with_work(engine, order: list[str]) -> MagicMock:
+    """A work service on the loaded engine, recording its starts and stops."""
+    work = MagicMock()
+    work.start.side_effect = lambda owner: order.append("start_work")
+    work.stop.side_effect = lambda: order.append("stop_work")
+    engine._Engine__services._Services__work = work
+    return work
+
+
+def test_fencing_releases_the_work_lease_and_restoring_takes_it_again(parts):
+    engine = new_engine()
+    engine.load()
+    work = with_work(engine, parts.order)
+    callbacks = parts.keep.call_args.kwargs
+    parts.order.clear()
+
+    # The work lease is in the document store, which a fenced engine may still reach: it goes all the same, so
+    # that the engine that serves now serves the work service too.
+    callbacks["on_fenced"]()
+    assert parts.order == ["stop_primary", "stop_work"]
+
+    callbacks["on_restored"]()
+    assert parts.order[-1] == "start_work"
+    (owner,) = work.start.call_args.args
+    assert owner == engine.instance_id
+    engine.shutdown()
+
+
+def test_a_lost_lease_releases_the_work_lease_before_the_process_stops(
+    parts, monkeypatch
+):
+    terminate = MagicMock(side_effect=lambda: parts.order.append("terminate"))
+    monkeypatch.setattr(
+        "naas_abi_core.engine.engine_loaders.EngineOwnershipLoader._terminate_process",
+        terminate,
+    )
+    engine = new_engine()
+    engine.load()
+    with_work(engine, parts.order)
+    parts.order.clear()
+
+    engine._Engine__ownership._lost()
+
+    assert parts.order == ["stop_work", "terminate"]
+    engine.shutdown()
+
+
 def test_shutdown_releases_the_lease_after_jobs_and_before_the_primaries(parts):
     engine = new_engine()
     engine.load()

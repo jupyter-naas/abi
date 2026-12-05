@@ -42,6 +42,7 @@ from naas_abi_core.services.vector_store.VectorStoreService import VectorStoreSe
 if TYPE_CHECKING:
     from naas_abi_core.module.Module import BaseModule, ModuleDependencies
     from naas_abi_core.services.agent_session.AgentSessionPorts import AgentSessions
+    from naas_abi_core.services.work.WorkPorts import Work
 
 
 class ServicesProxy:
@@ -256,6 +257,16 @@ class ServicesProxy:
 
     def agent_session_available(self) -> bool:
         return self.__engine.services.agent_session_available()
+
+    @property
+    def work(self) -> Work:
+        # A kernel service like IAM: no dependency declaration, and it
+        # authorizes every operation for the caller's own CallContext (off
+        # unless ``services.work``).
+        return self.__engine.services.work
+
+    def work_available(self) -> bool:
+        return self.__engine.services.work_available()
 
     @property
     def document_admin(self) -> DocumentService:

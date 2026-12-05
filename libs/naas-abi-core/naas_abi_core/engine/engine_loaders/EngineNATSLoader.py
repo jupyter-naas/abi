@@ -402,6 +402,22 @@ class EngineNATSLoader:
             nats_runtime.run_coro(primary_notification.start(nc))
             started.append(primary_notification)
             logger.debug("EngineNATSLoader: exposed notification over NATS")
+        if services.work_available():
+            from naas_abi_core.services.work.adapters.primary.work__primary_adapter__NATS import (
+                WorkPrimaryAdapterNATS,
+            )
+            from naas_abi_core.services.work.adapters.secondary.WorkSecondaryAdapterNATSClient import (
+                WorkSecondaryAdapterNATSClient,
+            )
+
+            if not isinstance(services.work, WorkSecondaryAdapterNATSClient):
+                # The service itself: it checks IAM as the verified caller. Only the
+                # engine that holds the work lease answers; another answers
+                # UNAVAILABLE, which a client sends again.
+                primary_work = WorkPrimaryAdapterNATS(services.work, verifier)
+                nats_runtime.run_coro(primary_work.start(nc))
+                started.append(primary_work)
+                logger.debug("EngineNATSLoader: exposed work over NATS")
 
         if services.coding_environment_available() and not isinstance(
             services.coding_environment.adapter,

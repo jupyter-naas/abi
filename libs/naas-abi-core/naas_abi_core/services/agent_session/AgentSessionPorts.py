@@ -17,7 +17,10 @@ from datetime import UTC, datetime
 from enum import StrEnum
 from typing import TYPE_CHECKING, Any, Literal
 
-from naas_abi_core.services.iam.IAMPorts import ResourceNotFoundError
+from naas_abi_core.services.iam.IAMPorts import (
+    PermissionDeniedError,
+    ResourceNotFoundError,
+)
 
 if TYPE_CHECKING:
     from naas_abi_core.services.agent_session.MachinePorts import Machines
@@ -237,6 +240,11 @@ class LaunchSpec:
 # ---------------------------------------------------------------------------
 # Errors
 # ---------------------------------------------------------------------------
+
+
+class NotOwnerError(PermissionDeniedError):
+    """A write on a session by someone other than its owner (``PERMISSION_DENIED``:
+    over NATS, a ``PermissionDeniedError``)."""
 
 
 class AgentSessionError(Exception):
