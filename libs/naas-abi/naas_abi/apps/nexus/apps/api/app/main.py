@@ -657,6 +657,9 @@ def _start_work_changes() -> None:
 
     try:
         work_changes.start_on_engine()
+        # uvicorn waits for the open responses before the shutdown: the streams end
+        # at the exit signal.
+        work_changes.stop_on_exit()
     except Exception:  # noqa: BLE001 - the rest of Nexus starts
         logging.getLogger(__name__).exception("Unable to start the work board changes")
 

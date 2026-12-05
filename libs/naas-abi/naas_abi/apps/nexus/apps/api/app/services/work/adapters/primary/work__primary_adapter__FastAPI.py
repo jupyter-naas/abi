@@ -480,6 +480,13 @@ def get_change_hub(request: Request) -> changes.ChangeHub | None:
     return hub if hub.live else None
 
 
+def _unavailable() -> HTTPException:
+    return HTTPException(
+        status_code=503,
+        detail={"code": "UNAVAILABLE", "message": "Live board changes are off here"},
+    )
+
+
 @router.get(
     "/workspaces/{workspace_id}/changes",
     response_class=StreamingResponse,
@@ -504,16 +511,16 @@ async def board_changes(
     if container is None:
         raise _not_found()
     if hub is None:
+        raise _unavailable()
+    try:
+        listener = hub.open(workspace_id, str(user.id))
+    except changes.StreamsFull as full:
         raise HTTPException(
-            status_code=503,
-            detail={"code": "UNAVAILABLE", "message": "Live board changes are off here"},
-        )
-    listener = hub.open(workspace_id)
+            status_code=429 if full.user else 503,
+            detail={"code": "CAPACITY", "message": str(full)},
+        ) from full
     if listener is None:
-        raise HTTPException(
-            status_code=503,
-            detail={"code": "CAPACITY", "message": "Too many open event streams"},
-        )
+        raise _unavailable()
 
     async def feature() -> bool:
         return await authz.AUTHZ.allowed(

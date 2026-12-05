@@ -11,56 +11,76 @@ made through any API process reaches every API process.
 **The hub** (``ChangeHub``, ``HUB`` in each process). It starts with the API
 (``start``) and holds one bus subscription to that topic, every partition. It
 reads each envelope (``read_change``), keeps only the expected fields, and gives
-the change to the open streams of its workspace. ``stop`` (at shutdown) ends
-every stream; the subscription ends at its next message.
+the change to the open streams of its workspace. It watches the thread of its
+subscription: when the thread ends, the hub is not live (the route answers 503),
+its open streams end, and it subscribes again, after 1 s, then up to 30 s between
+tries. ``stop`` ends every stream; the subscription ends at its next message. The
+API stops its hub when the server is told to exit (``stop_on_exit``), as uvicorn
+waits for the open responses before the shutdown of the app.
 
 **A stream** (``ChangeStream``). Each SSE message is::
 
     event: work.changed
-    data: {"workspace": "...", "project": 42, "documents": [{"collection": "tasks", "id": "7", "version": 3}]}
+    data: {"workspace": "...", "project": 42, "documents": [{"collection": "task_cards", "id": "7", "version": 3}]}
 
-``project`` is null for the workspace's own documents (its projects, workflows
-and board settings). A document is named by its collection and id, with the
-version the write made, or ``"deleted": true``; a put that replaced the document
-whatever its version names no version. With ``"all": true`` and no documents,
-every document of the project (or workspace) may have changed. The data holds
-ids and versions only: the browser reads what changed through the routes, which
-check each read.
+``project`` is null for the workspace's own documents. A document is named by its
+collection and id, with the version the write made, or ``"deleted": true``; a put
+that replaced the document whatever its version names no version. With
+``"all": true`` and no documents, every document of the project (or workspace)
+may have changed. The data holds ids and versions only: the browser reads what
+changed through the routes, which check each read.
 
-There is no replay and no ``id:``: the outbox ``seq`` has gaps (the events of
-both deliveries share it), so a gap tells nothing. After each connect, the
-browser reads the board again. It opens the stream first, then reads, so that it
-hears every change after its read. ``event: reset`` says the same: this stream
-lost changes (its client was too slow), read the board again.
+Delivery is best effort: at most once to a stream, and the relay may publish an
+event again. There is no replay and no ``id:``: the outbox ``seq`` has gaps (the
+events of both deliveries share it), so a gap tells nothing. After each connect,
+the browser reads the board again. It opens the stream first, then reads, so
+that it hears every change after its read. ``event: reset`` says the same: this
+stream lost changes (its client was too slow, or IAM could not decide what it
+may hear), read the board again.
 
 **Who hears what.** The stream opens only when the caller may use the feature
 ``work`` in a workspace IAM knows (404 otherwise, as the other routes). It sends
-a change of a project only when the caller may list the project's tasks
-(``work:ListTasks``); of the workspace's documents, a project only when the
-caller may list it (``work:ListProjects``). Each decision is kept for
-``CHECK_SECONDS`` per stream and project. Every ``CHECK_SECONDS`` the stream
-checks the feature again, and ends when it is refused.
+only the documents the board reads, each when the caller may list it, as the
+routes do:
+
+* of a project (``TASK_COLLECTIONS``): a task's documents, each when the caller
+  may list that task (``work:ListTasks`` on its own name); the task is the
+  document's id, or its first part (``<task>:...``). A document whose id names no
+  task (a run with its own id, files, notes, schedules, ...) is not sent;
+* of the workspace: a project when the caller may list it (``work:ListProjects``),
+  a workflow when the caller may list it (``work:ListWorkflows``), and the
+  workspace's default workflow (``workspace_workflows``) when the caller may list
+  its workflows. No route reads the other documents of the workspace partition
+  (settings, coordinators, Master sessions): they are not sent.
+
+One change makes one ``iam.filter`` for each action, as the caller, on a pool of
+``CHECK_THREADS`` threads that all streams share. Each decision is kept for
+``CHECK_SECONDS`` per stream. Every ``CHECK_SECONDS`` the stream checks the
+feature again, and ends when it is refused.
 
 **Limits.** A comment line after ``KEEP_ALIVE_SECONDS`` with no message.
-``MAX_OPEN_STREAMS`` streams in each process (a 503 after). A stream ends after
-``MAX_STREAM_SECONDS`` (the browser connects again after ``RETRY_MS``, and so
-proves its session again), at shutdown, and when the client goes away.
+``MAX_OPEN_STREAMS`` streams in each process (a 503 after), ``MAX_USER_STREAMS``
+of one user (a 429 after). A stream ends after ``MAX_STREAM_SECONDS`` (the
+browser connects again after ``RETRY_MS``, and so proves its session again), at
+shutdown, and when the client goes away.
 """
 
 from __future__ import annotations
 
 import asyncio
+import functools
 import json
 import logging
 import re
+import signal
 import threading
 import time
 import weakref
-from collections.abc import AsyncIterator, Awaitable, Callable
-from dataclasses import dataclass
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterable
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, replace
 from typing import Any
 
-from fastapi.concurrency import run_in_threadpool
 from naas_abi_core.engine.call_context import CallContext, use_call_context
 from naas_abi_core.services.document.DocumentPort import (
     OutboxEvent,
@@ -69,7 +89,7 @@ from naas_abi_core.services.document.DocumentPort import (
 )
 from naas_abi_core.services.iam.guard import NEW_ID
 from naas_abi_core.services.iam.names import container_name, resource_name
-from naas_abi_core.services.work.iam_catalog import PROJECT, SERVICE, TASK
+from naas_abi_core.services.work.iam_catalog import PROJECT, SERVICE, TASK, WORKFLOW
 from naas_abi_core.services.work.store.change_events import EVENT_TYPE
 from naas_abi_core.services.work.store.documents import NAMESPACE, PROJECTS
 
@@ -85,12 +105,20 @@ CHECK_SECONDS = 30.0
 MAX_STREAM_SECONDS = 600.0
 # How long the browser waits before it connects again (the SSE ``retry`` field).
 RETRY_MS = 1000
-# The open streams of one process, at most.
+# The open streams of one process, at most, and of one user in one process.
 MAX_OPEN_STREAMS = 256
+MAX_USER_STREAMS = 16
 # The changes that wait for one stream, at most; past it, the stream sends ``reset``.
 QUEUE_SIZE = 256
 # The documents one change names, at most (an outbox payload is at most 64 KB).
 MAX_DOCUMENTS = 2000
+# The threads that run the checks of IAM for all streams of a process.
+CHECK_THREADS = 8
+# How often the hub looks at the thread of its subscription, and how long it waits
+# before it subscribes again (doubled after each failed try, up to the longest).
+WATCH_SECONDS = 1.0
+RESUBSCRIBE_SECONDS = 1.0
+MAX_RESUBSCRIBE_SECONDS = 30.0
 
 RESET_EVENT = "reset"
 # Headers that stop proxy buffering and caching: the messages must arrive one by one.
@@ -98,8 +126,27 @@ SSE_HEADERS = {
     "Cache-Control": "no-cache, no-transform",
     "X-Accel-Buffering": "no",
 }
+# The documents of a project's partition that the board reads; each names its task in
+# its id: the task id, or ``<task>:...``. A run named so was written with a stage
+# change of its task (``<task>:<version>:<op>:run``); a run with its own id names none.
+TASK_COLLECTIONS = frozenset(
+    {
+        "task_cards",
+        "task_bodies",
+        "task_events",
+        "task_links",
+        "task_landings",
+        "pull_requests",
+        "run_briefs",
+        "runs",
+    }
+)
+# The documents of a workspace's partition that the board reads.
+WORKFLOWS = "workflows"  # id ``<workspace>:<number>``
+WORKSPACE_WORKFLOWS = "workspace_workflows"  # id ``<workspace>``: its default workflow
 
 _COLLECTION = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
+_NUMBER = re.compile(r"[1-9][0-9]{0,18}")
 _MAX_ID_LENGTH = 200
 _MAX_VERSION = 2**63 - 1
 
@@ -248,11 +295,20 @@ CLOSED = _Marker("CLOSED")
 RESET = _Marker("RESET")
 
 
+class StreamsFull(Exception):
+    """No stream opens: the process has ``max_streams`` open, or the user
+    ``max_user_streams`` (``user``)."""
+
+    def __init__(self, user: bool) -> None:
+        super().__init__("Too many open event streams" + (" of this user" if user else ""))
+        self.user = user
+
+
 class ChangeListener:
     """The changes of one workspace for one stream, on the stream's event loop."""
 
-    def __init__(self, hub: ChangeHub, workspace: str, size: int) -> None:
-        self.hub, self.workspace, self._size = hub, workspace, size
+    def __init__(self, hub: ChangeHub, workspace: str, user: str, size: int) -> None:
+        self.hub, self.workspace, self.user, self._size = hub, workspace, user, size
         self._loop = asyncio.get_running_loop()
         self._queue: asyncio.Queue[Any] = asyncio.Queue()
         self.closed = False
@@ -288,63 +344,147 @@ class ChangeListener:
 
 
 class ChangeHub:
-    """The bus subscription of one API process, and its open streams."""
+    """The bus subscription of one API process, and its open streams.
+
+    ``start`` subscribes and starts a watcher thread. Each start is a new
+    generation: the callback of an older subscription ends it at its next message.
+    The watcher looks at the subscription's thread every ``watch_seconds``; when
+    the thread has ended, the open streams end and the hub subscribes again, after
+    ``resubscribe_seconds``, doubled after each failed try up to
+    ``max_resubscribe_seconds``. ``stop`` ends the streams and the watcher; a later
+    ``start`` starts the hub again."""
 
     def __init__(
         self,
         *,
         max_streams: int = MAX_OPEN_STREAMS,
+        max_user_streams: int = MAX_USER_STREAMS,
         queue_size: int = QUEUE_SIZE,
         keep_alive_seconds: float = KEEP_ALIVE_SECONDS,
         check_seconds: float = CHECK_SECONDS,
         max_stream_seconds: float = MAX_STREAM_SECONDS,
+        watch_seconds: float = WATCH_SECONDS,
+        resubscribe_seconds: float = RESUBSCRIBE_SECONDS,
+        max_resubscribe_seconds: float = MAX_RESUBSCRIBE_SECONDS,
     ) -> None:
         self.max_streams = max_streams
+        self.max_user_streams = max_user_streams
         self.queue_size = queue_size
         self.keep_alive_seconds = keep_alive_seconds
         self.check_seconds = check_seconds
         self.max_stream_seconds = max_stream_seconds
+        self.watch_seconds = watch_seconds
+        self.resubscribe_seconds = resubscribe_seconds
+        self.max_resubscribe_seconds = max_resubscribe_seconds
         self._lock = threading.Lock()
         self._listeners: dict[str, set[ChangeListener]] = {}
+        self._users: dict[str, int] = {}
         self._count = 0
+        self._bus: Any = None
+        self._generation = 0
+        self._thread: Any = None
         self._subscribed = False
         self._stopped = False
+        self._wake = threading.Event()
 
     @property
     def live(self) -> bool:
-        """Subscribed to the bus, and not stopped."""
-        return self._subscribed and not self._stopped
+        """Subscribed to the bus, with a subscription whose thread runs, and not stopped."""
+        if not self._subscribed or self._stopped:
+            return False
+        thread = self._thread
+        return not isinstance(thread, threading.Thread) or thread.is_alive()
 
     @property
     def open_streams(self) -> int:
         return self._count
 
     def start(self, bus: Any) -> bool:
-        """Subscribe to the work service's change events, once."""
+        """Subscribe to the work service's change events, and watch the subscription.
+        Once: a hub that runs keeps its subscription; a stopped hub starts again."""
         with self._lock:
-            if self._subscribed or self._stopped:
+            if self._bus is not None and not self._stopped:
                 return self.live
-            bus.subscribe(TOPIC, "#", self._heard)
-            self._subscribed = True
-        logger.info("[work] board changes: subscribed to the bus")
+            if self._stopped:
+                logger.info("[work] board changes: the hub starts again after a stop")
+            self._bus = bus
+            self._stopped = False
+            self._subscribed = False
+            self._thread = None
+            self._generation += 1
+            generation = self._generation
+            self._wake = wake = threading.Event()
+        if self._subscribe(generation):
+            logger.info("[work] board changes: subscribed to the bus")
+        threading.Thread(
+            target=self._watch,
+            args=(generation, wake),
+            name="work-board-changes-watch",
+            daemon=True,
+        ).start()
+        return self.live
+
+    def _subscribe(self, generation: int) -> bool:
+        try:
+            thread = self._bus.subscribe(TOPIC, "#", functools.partial(self._heard, generation))
+        except Exception:  # noqa: BLE001 - the watcher tries again
+            logger.warning("[work] board changes: the bus refused the subscription", exc_info=True)
+            return False
+        with self._lock:
+            if generation != self._generation or self._stopped:
+                return False  # its callback ends it at its next message
+            self._thread, self._subscribed = thread, True
         return True
 
+    def _watch(self, generation: int, wake: threading.Event) -> None:
+        """The watcher of one generation, until ``stop`` or the next ``start``."""
+        delay = self.resubscribe_seconds
+        while not wake.wait(self.watch_seconds):
+            if generation != self._generation:
+                return
+            if self.live:
+                continue
+            with self._lock:
+                was_subscribed, self._subscribed = self._subscribed, False
+                listeners = [listener for group in self._listeners.values() for listener in group]
+            if was_subscribed:
+                logger.warning(
+                    "[work] board changes: the bus subscription ended; %d open streams end, "
+                    "and the hub subscribes again",
+                    len(listeners),
+                )
+                for listener in listeners:
+                    listener.offer(CLOSED)
+            if wake.wait(delay):
+                return
+            if self._subscribe(generation):
+                logger.info("[work] board changes: subscribed to the bus again")
+                delay = self.resubscribe_seconds
+            else:
+                delay = min(delay * 2, self.max_resubscribe_seconds)
+
     def stop(self) -> None:
-        """End every stream. The subscription ends at its next message."""
+        """End every stream and the watcher. The subscription ends at its next message."""
         with self._lock:
             self._stopped = True
+            self._wake.set()
             listeners = [listener for group in self._listeners.values() for listener in group]
         for listener in listeners:
             listener.offer(CLOSED)
 
-    def open(self, workspace: str) -> ChangeListener | None:
-        """A listener of ``workspace`` on the running loop; None when the process
-        has ``max_streams`` open, or the hub is not live."""
+    def open(self, workspace: str, user: str = "") -> ChangeListener | None:
+        """A listener of ``workspace`` on the running loop; None when the hub is not
+        live. ``StreamsFull`` when the process, or ``user``, has its streams open."""
         with self._lock:
-            if not self.live or self._count >= self.max_streams:
+            if not self.live:
                 return None
-            listener = ChangeListener(self, workspace, self.queue_size)
+            if self._count >= self.max_streams:
+                raise StreamsFull(user=False)
+            if self._users.get(user, 0) >= self.max_user_streams:
+                raise StreamsFull(user=True)
+            listener = ChangeListener(self, workspace, user, self.queue_size)
             self._listeners.setdefault(workspace, set()).add(listener)
+            self._users[user] = self._users.get(user, 0) + 1
             self._count += 1
             return listener
 
@@ -356,6 +496,11 @@ class ChangeHub:
             group.discard(listener)
             if not group:
                 del self._listeners[listener.workspace]
+            left = self._users.get(listener.user, 1) - 1
+            if left > 0:
+                self._users[listener.user] = left
+            else:
+                self._users.pop(listener.user, None)
             self._count -= 1
 
     def deliver(self, change: BoardChange) -> int:
@@ -366,9 +511,9 @@ class ChangeHub:
             listener.offer(change)
         return len(listeners)
 
-    def _heard(self, payload: bytes) -> None:
+    def _heard(self, generation: int, payload: bytes) -> None:
         """The bus's callback, in its thread."""
-        if self._stopped:
+        if self._stopped or generation != self._generation:
             raise StopIteration  # the bus adapters end the subscription
         change = read_change(payload)
         if change is None:
@@ -404,6 +549,48 @@ def start_on_engine() -> bool:
     return HUB.start(bus)
 
 
+def stop_on_exit(hub: ChangeHub | None = None) -> bool:
+    """Stop ``hub`` (``HUB``) when the server is told to exit (SIGINT, SIGTERM).
+
+    uvicorn waits for the open responses to end before it runs the shutdown of the
+    app, and a stream does not end by itself: so the streams must end at the signal.
+    Call it in the app's startup, in the main thread: uvicorn binds its own handler
+    before, and this one calls it after it has stopped the hub (on the event loop).
+    False when there is no handler to wrap (not the main thread, or not a server)."""
+    hub = hub or HUB
+    if threading.current_thread() is not threading.main_thread():
+        return False
+    try:
+        loop: asyncio.AbstractEventLoop | None = asyncio.get_running_loop()
+    except RuntimeError:
+        loop = None
+    wrapped = False
+    for number in (signal.SIGINT, signal.SIGTERM):
+        previous = signal.getsignal(number)
+        if not callable(previous) or getattr(previous, "stops_hub", None) is hub:
+            continue
+
+        def handler(signum: int, frame: Any, previous: Callable[..., Any] = previous) -> None:
+            _stop_soon(hub, loop)
+            previous(signum, frame)
+
+        handler.stops_hub = hub  # type: ignore[attr-defined]
+        signal.signal(number, handler)
+        wrapped = True
+    return wrapped
+
+
+def _stop_soon(hub: ChangeHub, loop: asyncio.AbstractEventLoop | None) -> None:
+    """In a signal handler: the hub's lock may be held by the code it interrupts."""
+    if loop is not None and not loop.is_closed():
+        try:
+            loop.call_soon_threadsafe(hub.stop)
+            return
+        except RuntimeError:  # the loop closed meanwhile
+            pass
+    threading.Thread(target=hub.stop, name="work-board-changes-stop", daemon=True).start()
+
+
 # -- what a stream may send --------------------------------------------------------
 
 
@@ -413,14 +600,52 @@ def _iam() -> Any:
     return runtime.iam()
 
 
+# The checks of every stream of the process run on these threads, not on the pool of
+# the routes: a burst of changes waits here, and the routes keep their threads.
+_CHECKS = ThreadPoolExecutor(max_workers=CHECK_THREADS, thread_name_prefix="work-board-check")
+
+
+class CheckFailed(Exception):
+    """IAM could not decide what a stream may hear: the stream sends ``reset``."""
+
+
+@dataclass(frozen=True)
+class Check:
+    """One decision of IAM: ``action`` on a project's task (``task``), on any task of
+    a project (``task`` None), on a project, on a workflow (``workflow``) or on any
+    workflow of the workspace."""
+
+    action: str
+    project: int | None = None
+    task: int | None = None
+    workflow: int | None = None
+
+
+def _number(value: str) -> int | None:
+    return int(value) if _NUMBER.fullmatch(value) else None
+
+
+def task_of(document: ChangedDocument) -> int | None:
+    """The task a document of a project's partition names, or None for a document
+    the board does not read, or whose id names no task."""
+    if document.collection not in TASK_COLLECTIONS:
+        return None
+    head, colon, _ = document.id.partition(":")
+    if document.collection == "runs" and not colon:
+        return None
+    return _number(head)
+
+
 class StreamRights:
     """The caller's decisions for one stream, each kept ``check_seconds``.
 
     ``feature`` checks the feature again (the route's own check). The checks of
-    IAM run as the caller (``context``) in a worker thread. A project's name is
-    the container IAM registered for it, else the one it gets in the workspace
-    (a project just created is registered after its first write); a container
-    outside the stream's workspace gives nothing."""
+    IAM run as the caller (``context``), on the pool of the checks. A project's
+    name is the container IAM registered for it, else the one it gets in the
+    workspace (a project just created is registered after its first write); a
+    container outside the stream's workspace gives nothing. The names are the
+    service's: ``<project>/work:task/<id>`` for a task, ``<workspace>/work:workflow/<id>``
+    for a workflow, ``-`` for any."""
 
     def __init__(
         self,
@@ -436,7 +661,7 @@ class StreamRights:
         self._feature = feature
         self._check_seconds = check_seconds
         self._clock = clock
-        self._kept: dict[tuple[str, int], tuple[bool, float]] = {}
+        self._kept: dict[Check, tuple[bool, float]] = {}
 
     async def still_open(self) -> bool:
         try:
@@ -445,54 +670,114 @@ class StreamRights:
             logger.warning("[work] the feature check of a board stream failed", exc_info=True)
             return False
 
-    def _decide(self, action: str, project_id: int) -> bool:
+    def _project(self, iam: Any, project_id: int) -> str | None:
+        found = iam.container(SERVICE, PROJECT, str(project_id))
+        if found is None:
+            return container_name(SERVICE, PROJECT, str(project_id), parent=self._workspace)
+        return found if found.startswith(self._workspace + "/") else None
+
+    def _name(self, check: Check, projects: dict[int, str | None]) -> str | None:
+        if check.project is None:
+            item = NEW_ID if check.workflow is None else str(check.workflow)
+            return resource_name(SERVICE, WORKFLOW, item, container=self._workspace)
+        project = projects[check.project]
+        if project is None or check.action == "ListProjects":
+            return project
+        item = NEW_ID if check.task is None else str(check.task)
+        return resource_name(SERVICE, TASK, item, container=project)
+
+    def _decide(self, checks: Iterable[Check]) -> dict[Check, bool]:
+        """One ``iam.filter`` for each action, as the caller."""
+        found: dict[Check, bool] = {}
+        by_action: dict[str, dict[str, list[Check]]] = {}
         with use_call_context(self._context):
             iam = _iam()
-            project = iam.container(SERVICE, PROJECT, str(project_id))
-            if project is None:
-                project = container_name(SERVICE, PROJECT, str(project_id), parent=self._workspace)
-            elif not project.startswith(self._workspace + "/"):
-                return False
-            resource = (
-                project
-                if action == "ListProjects"
-                else resource_name(SERVICE, TASK, NEW_ID, container=project)
-            )
-            return bool(iam.authorize(f"{SERVICE}:{action}", resource).allowed)
-
-    async def allowed(self, action: str, project_id: int) -> bool:
-        key = (action, project_id)
-        now = self._clock()
-        kept = self._kept.get(key)
-        if kept is not None and kept[1] > now:
-            return kept[0]
-        try:
-            found = await run_in_threadpool(self._decide, action, project_id)
-        except Exception:  # noqa: BLE001 - not known: this change is not sent, nothing is kept
-            logger.warning("[work] a board stream could not check %s", action, exc_info=True)
-            return False
-        if len(self._kept) > 4 * MAX_DOCUMENTS:
-            self._kept.clear()
-        self._kept[key] = (found, now + self._check_seconds)
+            projects: dict[int, str | None] = {}
+            for check in checks:
+                if check.project is not None and check.project not in projects:
+                    projects[check.project] = self._project(iam, check.project)
+                name = self._name(check, projects)
+                if name is None:
+                    found[check] = False
+                else:
+                    by_action.setdefault(check.action, {}).setdefault(name, []).append(check)
+            for action, named in by_action.items():
+                allowed = set(iam.filter(f"{SERVICE}:{action}", list(named)).allowed)
+                for name, asked in named.items():
+                    for check in asked:
+                        found[check] = name in allowed
         return found
 
-    async def visible(self, change: BoardChange) -> BoardChange | None:
-        """What of ``change`` the caller may hear, or None."""
+    async def decisions(self, checks: Iterable[Check]) -> dict[Check, bool]:
+        """The decisions of ``checks``: kept ones, and the others from IAM.
+        ``CheckFailed`` when IAM could not decide; nothing is then kept."""
+        now = self._clock()
+        found: dict[Check, bool] = {}
+        missing: list[Check] = []
+        for check in set(checks):
+            kept = self._kept.get(check)
+            if kept is not None and kept[1] > now:
+                found[check] = kept[0]
+            else:
+                missing.append(check)
+        if missing:
+            try:
+                decided = await asyncio.get_running_loop().run_in_executor(
+                    _CHECKS, self._decide, missing
+                )
+            except Exception as error:
+                logger.warning("[work] a board stream could not check its caller", exc_info=True)
+                raise CheckFailed(str(error)) from error
+            if len(self._kept) > 4 * MAX_DOCUMENTS:
+                self._kept.clear()
+            for check, allowed in decided.items():
+                self._kept[check] = (allowed, now + self._check_seconds)
+            found.update(decided)
+        return found
+
+    def _plan(self, change: BoardChange) -> list[tuple[ChangedDocument | None, Check | None]]:
+        """Each document the board reads, with the check that lets it go; ``None``
+        as the document for a change of ``all``, ``None`` as the check for one that
+        needs none."""
         if change.project is not None:
-            return change if await self.allowed("ListTasks", change.project) else None
-        documents = []
+            if change.all:
+                return [(None, Check("ListTasks", change.project))]
+            return [
+                (document, Check("ListTasks", change.project, task=task))
+                for document in change.documents
+                if (task := task_of(document)) is not None
+            ]
+        if change.all:
+            # Which of the workspace's documents changed is not known: its streams
+            # read the board again, through the routes.
+            return [(None, None)]
+        planned: list[tuple[ChangedDocument | None, Check | None]] = []
+        prefix = change.workspace + ":"
         for document in change.documents:
             if document.collection == PROJECTS:
-                if not document.id.isdigit() or not await self.allowed(
-                    "ListProjects", int(document.id)
-                ):
-                    continue
-            documents.append(document)
-        if not documents and not change.all:
+                project = _number(document.id)
+                if project is not None:
+                    planned.append((document, Check("ListProjects", project)))
+            elif document.collection == WORKFLOWS and document.id.startswith(prefix):
+                workflow = _number(document.id[len(prefix) :])
+                if workflow is not None:
+                    planned.append((document, Check("ListWorkflows", workflow=workflow)))
+            elif document.collection == WORKSPACE_WORKFLOWS and document.id == change.workspace:
+                planned.append((document, Check("ListWorkflows")))
+        return planned
+
+    async def visible(self, change: BoardChange) -> BoardChange | None:
+        """What of ``change`` the caller may hear, or None. ``CheckFailed`` when IAM
+        could not decide."""
+        planned = self._plan(change)
+        decided = await self.decisions(check for _, check in planned if check is not None)
+        sent = [d for d, check in planned if check is None or decided[check]]
+        if change.all:
+            return change if sent else None
+        documents = tuple(d for d in sent if d is not None)
+        if not documents:
             return None
-        if len(documents) == len(change.documents):
-            return change
-        return BoardChange(change.workspace, None, tuple(documents), change.all)
+        return change if documents == change.documents else replace(change, documents=documents)
 
 
 # -- the SSE body ------------------------------------------------------------------
@@ -542,16 +827,21 @@ class ChangeStream:
                 item = await listener.next(wait)
                 if item is CLOSED:
                     return
+                message: str | None = None
                 if item is RESET:
-                    yield reset_message(listener.workspace)
-                    quiet_since = time.monotonic()
+                    message = reset_message(listener.workspace)
                 elif isinstance(item, BoardChange):
-                    visible = await rights.visible(item)
-                    if visible is not None:
-                        yield sse_message(visible)
-                        quiet_since = time.monotonic()
+                    try:
+                        visible = await rights.visible(item)
+                    except CheckFailed:
+                        # Not known whether the caller may hear it: the client reads again.
+                        message = reset_message(listener.workspace)
+                    else:
+                        message = sse_message(visible) if visible is not None else None
                 elif time.monotonic() - quiet_since >= hub.keep_alive_seconds:
-                    yield ": keep-alive\n\n"
+                    message = ": keep-alive\n\n"
+                if message is not None:
+                    yield message
                     quiet_since = time.monotonic()
         finally:
             self.release()
@@ -560,15 +850,21 @@ class ChangeStream:
 __all__ = [
     "HUB",
     "SSE_HEADERS",
+    "TASK_COLLECTIONS",
     "TOPIC",
     "BoardChange",
     "ChangedDocument",
     "ChangeHub",
     "ChangeListener",
     "ChangeStream",
+    "Check",
+    "CheckFailed",
     "StreamRights",
+    "StreamsFull",
     "read_change",
     "reset_message",
     "sse_message",
     "start_on_engine",
+    "stop_on_exit",
+    "task_of",
 ]

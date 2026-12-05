@@ -143,10 +143,13 @@ last write there; a refused write puts none. Counters, organisations and the pla
 it on `outbox_topic("naas_abi_core.services.work")` with the partition as the routing key.
 - **Who reads them.** Each Nexus API process: one bus subscription (the hub of
   `apps/nexus/apps/api/app/services/work/adapters/primary/work__primary_adapter__changes.py`) gives each event to the
-  SSE streams of its workspace (`GET /api/work/workspaces/{id}/changes`), each filtered by the caller's `ListTasks`
-  in the project (`ListProjects` for a project of the workspace's documents). So a board in a browser changes when a
-  write is made through any process. Delivery is at least once and has no replay: a browser reads the board again
-  after each connect. Never use a gap in the outbox `seq` to find a lost event: the `publish` and `enqueue` events
+  SSE streams of its workspace (`GET /api/work/workspaces/{id}/changes`). A stream sends only the documents the board
+  reads, each when the caller may list it: a task's documents with `ListTasks` on the task's own name (the task is
+  the document's id, or its first part `<task>:...`), a project with `ListProjects`, a workflow with
+  `ListWorkflows`. Other collections (coordinators, Master sessions, settings, ...) are never sent: a new collection
+  that a board must hear is added to that list, with its check. So a board in a browser changes when a write is made
+  through any process. Delivery is best effort (at most once to a stream; the relay may publish an event again) and
+  has no replay: a browser reads the board again after each connect, and on `event: reset`. Never use a gap in the outbox `seq` to find a lost event: the `publish` and `enqueue` events
   of a partition share it. The Nexus `AGENTS.md` ("Work") describes the stream.
 - **Limits of the one-at-a-time path.** When a write of a partition is refused before that partition's last write,
   its earlier writes are committed without an event. When the last write of a partition is a delete of a document
