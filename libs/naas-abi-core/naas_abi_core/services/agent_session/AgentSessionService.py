@@ -9,23 +9,31 @@ from __future__ import annotations
 
 import builtins
 import queue
+import threading
 import time
 from collections import deque
 from typing import TYPE_CHECKING, Any
 
-from naas_abi_core.engine.call_context import ANONYMOUS_PRINCIPAL, call_subject
+from naas_abi_core import logger
+from naas_abi_core.engine.call_context import (
+    ANONYMOUS_PRINCIPAL,
+    as_service_account,
+    call_subject,
+)
 from naas_abi_core.services.agent_session.AgentSessionPorts import (
     FINAL_STATES,
+    AgentSessionError,
     AgentSessions,
     AgentTransport,
     Answer,
     CapacityError,
     Clock,
     EventKind,
+    FeatureNotOfferedError,
     Ids,
     InvalidContentError,
     LivePublisher,
-    ProfileResolver,
+    ModelNotOfferedError,
     RandomIds,
     Session,
     SessionClosedError,
@@ -45,16 +53,39 @@ from naas_abi_core.services.agent_session.AgentSessionRunner import (
 )
 from naas_abi_core.services.agent_session.iam_catalog import CATALOG
 from naas_abi_core.services.agent_session.MachinePorts import (
+    DirectModeOffError,
+    DirectModeSwitch,
+    Machine,
     MachineAccounts,
+    MachineNotFoundError,
+    MachineOfflineError,
+    MachineRemovedError,
+    MachineState,
     MachineStore,
+    NodeFacts,
+    StoredMachineNotFound,
 )
 from naas_abi_core.services.agent_session.MachineService import MachineService
 from naas_abi_core.services.agent_session.ontologies.modules.AgentSessionEventOntology import (
     AgentSessionAnswered,
     AgentSessionCancelled,
     AgentSessionClosed,
+    AgentSessionOfferRefused,
     AgentSessionPrompted,
     AgentSessionStarted,
+    AgentSessionStartedDirectly,
+)
+from naas_abi_core.services.agent_session.ProfilePorts import (
+    AgentProfile,
+    CredentialDelivery,
+    OfferCheck,
+    ProfileSpec,
+    ProfileView,
+)
+from naas_abi_core.services.agent_session.ProfileService import (
+    ProfileCatalog,
+    ProfileService,
+    workspace_of,
 )
 from naas_abi_core.services.iam.guard import ServiceGuard
 from naas_abi_core.services.iam.IAMPorts import PermissionDeniedError
@@ -62,6 +93,22 @@ from naas_abi_core.services.ServiceBase import ServiceBase
 
 if TYPE_CHECKING:
     from naas_abi_core.engine.IEngine import IEngine
+
+# A node's list of open sessions is checked again when it changes, or after
+# this long: a session closed while its node was offline is closed there then.
+NODE_CHECK_SECONDS = 60.0
+# At most this many sessions of one heartbeat are checked.
+NODE_CHECK_SESSIONS = 256
+# Why a session that asked for direct mode runs jailed: the missing parts.
+DIRECT_MISSING = {
+    "organisation": "the organisation does not allow direct mode on enrolled machines",
+    "machine": "the machine's node was not started with --allow-direct",
+}
+NO_OFFER_CHECK = (
+    "Agent sessions are refused: no offer check is registered on this engine "
+    "(the host that knows the workspaces' offers registers it at its start; "
+    "in NATS mode the Nexus API must be the serving engine)"
+)
 
 
 def text_content(content: str | list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -209,20 +256,35 @@ class AgentSessionService(ServiceBase, AgentSessions):
         transport: AgentTransport,
         publisher: LivePublisher,
         waits: WaitNotifier,
-        profiles: ProfileResolver,
+        profiles: ProfileCatalog,
         clock: Clock | None = None,
         ids: Ids | None = None,
         settings: RunnerSettings | None = None,
         stream_poll_seconds: float = 15.0,
         machine_store: MachineStore | None = None,
         machine_accounts: MachineAccounts | None = None,
+        direct_switch: DirectModeSwitch | None = None,
+        offers: OfferCheck | None = None,
+        offer_check: bool = True,
+        credentials: CredentialDelivery | None = None,
+        mcp_url: str | None = None,
     ) -> None:
+        """``offers``: the workspaces' offer, or None until its host registers
+        one (``register_offer_check``): until then every start, prompt and
+        resume is refused. ``offer_check=False`` turns the check off: a
+        single-user development setting only. ``credentials``: how an agent
+        gets its profile's secrets and its MCP key (``CredentialDelivery``).
+        ``mcp_url``: ABI's MCP route as an agent sees it."""
         super().__init__()
         self.store, self.publisher, self.profiles = store, publisher, profiles
         self.transport, self.waits = transport, waits
         self.clock = clock or SystemClock()
         self.ids = ids or RandomIds()
         self.stream_poll_seconds = stream_poll_seconds
+        self.offers = offers
+        self.offer_check = offer_check
+        self.credentials = credentials
+        self.mcp_url = mcp_url
         self.runner = AcpRunner(
             store=store,
             transport=transport,
@@ -232,8 +294,18 @@ class AgentSessionService(ServiceBase, AgentSessions):
             clock=self.clock,
             ids=self.ids,
             settings=settings,
+            offer_refusal=self.offer_refusal,
+            credentials=credentials,
+            audit=self._emit,
         )
         self._guard = ServiceGuard.of(CATALOG, self)
+        self.profile_ops = ProfileService(
+            catalog=profiles,
+            guard=self._guard,
+            emit=self._emit,
+            clock=self.clock,
+            model_offered=self._model_offered,
+        )
         if machine_store is None:
             from naas_abi_core.services.agent_session.adapters.secondary.MachineStoreInMemoryAdapter import (
                 MachineStoreInMemoryAdapter,
@@ -254,6 +326,23 @@ class AgentSessionService(ServiceBase, AgentSessions):
             clock=self.clock,
             new_id=lambda: self.ids.new("machine"),
         )
+        if direct_switch is None:
+            from naas_abi_core.services.agent_session.adapters.secondary.StaticAdapters import (
+                DirectModeSwitchStaticAdapter,
+            )
+
+            direct_switch = DirectModeSwitchStaticAdapter(allowed=False)
+        self.direct_switch = direct_switch
+        self.machines.on_heartbeat = self._check_node_sessions
+        on_machines = self.machine_transport
+        if on_machines is not None:
+            on_machines.bind_machines(
+                lambda machine_id: self.machines.store.get_machine(machine_id),
+                self.machines.heard_from,
+            )
+        # machine id -> (the open sessions its node named, when they were checked)
+        self._node_checks: dict[str, tuple[frozenset[str], float]] = {}
+        self._node_lock = threading.Lock()
 
     def set_services(self, services: IEngine.Services) -> None:
         """Hand the engine's services to the adapters built on them (the
@@ -266,10 +355,56 @@ class AgentSessionService(ServiceBase, AgentSessions):
             self.waits,
             self.machines.store,
             self.machines.accounts,
+            self.profiles.store,
+            self.credentials,
         ):
             wire = getattr(adapter, "wire_services", None)
             if callable(wire):
                 wire(services)
+
+    # -- the offer --------------------------------------------------------------------
+
+    def register_offer_check(self, offers: OfferCheck) -> None:
+        """The host that knows the workspaces' offers (Nexus) registers its
+        adapter at its start: until then, the check refuses."""
+        self.offers = offers
+
+    def offer_refusal(
+        self, container: str | None, model: str | None
+    ) -> AgentSessionError | None:
+        """Why the workspace of ``container`` refuses a session on ``model``
+        (``FEATURE_NOT_OFFERED``, ``MODEL_NOT_OFFERED``), or None. Fails
+        closed: no adapter, or an offer that cannot be read, refuses."""
+        if not self.offer_check:
+            return None
+        offers = self.offers
+        if offers is None:
+            return FeatureNotOfferedError(NO_OFFER_CHECK)
+        try:
+            if not offers.feature_offered(container):
+                return FeatureNotOfferedError()
+            if model is not None and not offers.model_offered(container, model):
+                return ModelNotOfferedError(model)
+        except Exception as exc:  # noqa: BLE001 - refused, never let through
+            logger.warning(
+                f"agent_session: the workspace's offer could not be read ({type(exc).__name__})"
+            )
+            return FeatureNotOfferedError(
+                "The workspace's offer could not be read: try again later"
+            )
+        return None
+
+    def _model_offered(self, container: str | None, model: str) -> bool:
+        """For a list of profiles: whether the workspace offers the model."""
+        if not self.offer_check:
+            return True
+        offers = self.offers
+        if offers is None:
+            return False
+        try:
+            return bool(offers.model_offered(container, model))
+        except Exception:  # noqa: BLE001 - not offered when unreadable
+            return False
 
     # -- the runner (the serving engine) ------------------------------------------------
 
@@ -280,6 +415,26 @@ class AgentSessionService(ServiceBase, AgentSessions):
     def stop_runner(self) -> None:
         """Before the lease goes: end running turns with ``interrupted``."""
         self.runner.stop()
+
+    # -- enrolled machines: the transport to their nodes -------------------------
+
+    @property
+    def machine_transport(self) -> Any:
+        """The transport to the machines' nodes (``services.agent_session.machines``),
+        or None: this engine runs no session on a machine."""
+        return getattr(self.transport, "on_machines", None)
+
+    def attach_nodes(self, nc: Any, loop: Any) -> None:
+        """The serving engine's NATS connection, on its own loop (the NATS
+        primary, at its start): the machines' nodes are reached through it."""
+        transport = self.machine_transport
+        if transport is not None:
+            transport.attach(nc, loop)
+
+    def detach_nodes(self, nc: Any) -> None:
+        transport = self.machine_transport
+        if transport is not None:
+            transport.detach(nc)
 
     # -- who ----------------------------------------------------------------------
 
@@ -325,9 +480,18 @@ class AgentSessionService(ServiceBase, AgentSessions):
         profile_id: str,
         title: str | None = None,
         prompt: str | list[dict[str, Any]] | None = None,
+        machine_id: str | None = None,
+        direct: bool = False,
     ) -> Session:
         """Write the session (``starting``) and return at once; the agent starts
-        in the background, then takes the first prompt if given."""
+        in the background, then takes the first prompt if given.
+
+        ``machine_id``: run the agent on that enrolled machine of the caller,
+        jailed (in the machine's sandbox) unless ``direct`` is asked and both
+        the organisation and the machine's node allow it. The checks, in this
+        order: the caller sees the machine and owns it (else 404), it is
+        active (``MACHINE_REMOVED``), it is online (``MACHINE_OFFLINE``); then
+        the mode."""
         principal = self._principal()
         self._guard.create(
             "StartSession",
@@ -336,7 +500,45 @@ class AgentSessionService(ServiceBase, AgentSessions):
             not_found=lambda: SessionNotFoundError("-"),
         )
         content = text_content(prompt) if prompt else None
-        self.profiles.resolve(profile_id, workspace_id)  # PROFILE_NOT_FOUND
+        iam = self._guard.iam
+        container = iam.call_container() if iam is not None else None
+        # The workspace whose profiles and offer apply: the call's container's,
+        # never a request field (``workspace_id`` must name it).
+        workspace = workspace_of(container) if self._guard.enforcing else workspace_id
+        if (
+            self._guard.enforcing
+            and workspace is not None
+            and workspace != workspace_id
+        ):
+            raise InvalidContentError(
+                "workspace_id is not the workspace of the call's container"
+            )
+        machine: Machine | None = None
+        missing: tuple[str, ...] = ()
+        if machine_id:
+            machine = self._machine_to_start_on(principal, machine_id)
+            direct, missing = self._mode(machine, direct, workspace_id, container)
+        elif direct:
+            raise InvalidContentError(
+                "Direct mode runs a session on one of your enrolled machines: "
+                "give its machine_id"
+            )
+        self.profile_ops.require("UseProfile", container, profile_id)
+        profile = self.profiles.resolve(profile_id, workspace)  # PROFILE_NOT_FOUND
+        refusal = self.offer_refusal(container, profile.model)
+        if refusal is not None:
+            # At once: no session, no agent, no sandbox.
+            self._emit(
+                AgentSessionOfferRefused(
+                    user=principal,
+                    workspace_id=workspace,
+                    profile_id=profile_id,
+                    model=profile.model,
+                    reason=refusal.code.lower(),
+                    at="start",
+                )
+            )
+            raise refusal
         runner = self.runner
         runner._require_loop()
         if runner.live_count() >= runner.settings.max_live_agents:
@@ -344,8 +546,6 @@ class AgentSessionService(ServiceBase, AgentSessions):
                 f"This engine runs {runner.settings.max_live_agents} live agents already"
             )
         now = self.clock.now()
-        iam = self._guard.iam
-        container = iam.call_container() if iam is not None else None
         session = self.store.create_session(
             Session(
                 id=self.ids.new("session"),
@@ -359,11 +559,18 @@ class AgentSessionService(ServiceBase, AgentSessions):
                 updated_at=now,
                 last_activity_at=now,
                 runner=runner.instance_id,
+                machine_id=machine.id if machine is not None else None,
+                direct=direct,
+                profile=profile,
             )
         )
         self._guard.place_new("session", [principal, session.id], action="StartSession")
         try:
-            runner.start_session(session, content)
+            runner.start_session(
+                session,
+                content,
+                placement=None if machine is None else self._placement(direct, missing),
+            )
         except CapacityError:
             self.store.put_session(session.but(state=SessionState.FAILED, runner=None))
             raise
@@ -375,14 +582,169 @@ class AgentSessionService(ServiceBase, AgentSessions):
                 profile_id=profile_id,
             )
         )
+        if machine is not None and direct:
+            self._audit_direct_start(principal, session, machine)
         return session
+
+    def _machine_to_start_on(self, principal: str, machine_id: str) -> Machine:
+        """The caller's own machine, active and online."""
+        if self.machine_transport is None:
+            raise InvalidContentError(
+                "This deployment runs no agent session on enrolled machines"
+            )
+        machine = self.machines.get(machine_id)  # GetMachine: 404 when not seen
+        if machine.owner != principal:
+            # Personal machines: only the owner runs sessions on one. A platform
+            # admin who reads another's machine sees nothing to start on.
+            raise MachineNotFoundError(machine_id)
+        if machine.state != MachineState.ACTIVE:
+            raise MachineRemovedError(f"Machine {machine_id} is removed")
+        if not machine.online:
+            raise MachineOfflineError(
+                f"Machine {machine.name or machine_id} is offline: start abi-node up on it"
+            )
+        return machine
+
+    def _mode(
+        self,
+        machine: Machine,
+        asked: bool,
+        workspace_id: str,
+        container: str | None,
+    ) -> tuple[bool, tuple[str, ...]]:
+        """Direct mode only when the call asks for it, the organisation allows
+        it and the machine's node allows it; else jailed. The parts that were
+        missing for a call that asked."""
+        if not asked:
+            return False, ()
+        missing = []
+        if not self.direct_switch.allows_direct(
+            workspace_id=workspace_id, container=container
+        ):
+            missing.append("organisation")
+        if not machine.direct_allowed:
+            missing.append("machine")
+        return not missing, tuple(missing)
+
+    @staticmethod
+    def _placement(direct: bool, missing: tuple[str, ...]) -> dict[str, Any]:
+        """What the first ``status`` event says of where and how the agent runs."""
+        if direct:
+            detail = "runs directly as the user on the machine, with no sandbox"
+        elif missing:
+            detail = "runs jailed, in the machine's sandbox: " + "; ".join(
+                DIRECT_MISSING[part] for part in missing
+            )
+        else:
+            detail = "runs jailed, in the machine's sandbox"
+        placement: dict[str, Any] = {"direct": direct, "detail": detail}
+        if missing:
+            placement["direct_refused"] = list(missing)
+        return placement
+
+    def _machine_ready(self, session: Session) -> Machine | None:
+        """Before the agent of a session on a machine starts again (a prompt on
+        ``stopped``, a resume): its machine is active and online, and for a
+        session in direct mode, direct mode is still allowed by the
+        organisation and by the machine's node (else ``DirectModeOffError``:
+        the mode of a session never changes). The machine when a new agent
+        process starts in direct mode, else None."""
+        if session.machine_id is None or self.runner.is_live(session.id):
+            return None
+        try:
+            machine = self.machines.store.get_machine(session.machine_id)
+        except StoredMachineNotFound:
+            raise MachineRemovedError(
+                f"Machine {session.machine_id} is removed"
+            ) from None
+        if machine.state != MachineState.ACTIVE:
+            raise MachineRemovedError(f"Machine {session.machine_id} is removed")
+        if not self.machines.online(machine.id):
+            raise MachineOfflineError(
+                f"Machine {machine.name or machine.id} is offline: start abi-node up on it"
+            )
+        if not session.direct:
+            return None
+        _, missing = self._mode(machine, True, session.workspace_id, session.container)
+        if missing:
+            raise DirectModeOffError(
+                "This session runs directly as its owner, and direct mode is now "
+                "off: "
+                + "; ".join(DIRECT_MISSING[part] for part in missing)
+                + ". Its agent does not start again in a sandbox: start a new session"
+            )
+        return machine
+
+    def _audit_direct_start(
+        self, principal: str, session: Session, machine: Machine
+    ) -> None:
+        """Each new agent process of a session in direct mode is audited (a
+        start, a prompt on ``stopped``, a resume): each one runs as the user."""
+        self._emit(
+            AgentSessionStartedDirectly(
+                user=principal,
+                session_id=session.id,
+                workspace_id=session.workspace_id,
+                profile_id=session.profile_id,
+                machine_id=machine.id,
+            )
+        )
+
+    def _release_on_machine(self, session: Session) -> None:
+        """A closed session's sandbox (or folder) on its machine goes: the node
+        gets ``close_session`` now, or again when it comes back."""
+        transport = self.machine_transport
+        if session.machine_id is None or transport is None:
+            return
+        try:
+            machine = self.machines.store.get_machine(session.machine_id)
+        except StoredMachineNotFound:
+            return
+        with self._node_lock:
+            self._node_checks.pop(machine.id, None)  # its next heartbeat checks
+        transport.release(machine, session.id)
+
+    def _check_node_sessions(self, machine: Machine, facts: NodeFacts) -> None:
+        """A heartbeat: each open session the node names that is closed, of
+        another machine or unknown gets ``close_session``."""
+        transport = self.machine_transport
+        if transport is None or not facts.open_sessions:
+            return
+        named = frozenset(facts.open_sessions[:NODE_CHECK_SESSIONS])
+        now = time.monotonic()
+        with self._node_lock:
+            checked = self._node_checks.get(machine.id)
+            if (
+                checked is not None
+                and checked[0] == named
+                and now - checked[1] < NODE_CHECK_SECONDS
+            ):
+                return
+            self._node_checks[machine.id] = (named, now)
+        with as_service_account("engine"):
+            for session_id in sorted(named):
+                if self.runner.is_live(session_id):
+                    continue
+                try:
+                    session: Session | None = self.store.get_session(session_id)
+                except StoredSessionNotFound:
+                    session = None
+                if (
+                    session is None
+                    or session.machine_id != machine.id
+                    or session.state in FINAL_STATES
+                ):
+                    transport.release(machine, session_id)
 
     def prompt(self, session_id: str, content: str | list[dict[str, Any]]) -> str:
         """Start a turn; its id at once. On ``stopped``, the agent resumes first."""
         session, principal = self._act("Prompt", session_id)
         if session.state in FINAL_STATES:
             raise SessionClosedError(f"Session {session_id} is {session.state.value}")
+        direct_on = self._machine_ready(session)
         turn_id = self.runner.prompt(session, text_content(content))
+        if direct_on is not None:
+            self._audit_direct_start(principal, session, direct_on)
         self._emit(
             AgentSessionPrompted(user=principal, session_id=session_id, turn_id=turn_id)
         )
@@ -416,8 +778,14 @@ class AgentSessionService(ServiceBase, AgentSessions):
 
     def resume(self, session_id: str) -> SessionState:
         """On ``stopped``: start the agent and load its session again."""
-        session, _ = self._act("Resume", session_id)
-        return self.runner.resume(session)
+        session, principal = self._act("Resume", session_id)
+        direct_on = None
+        if session.state not in FINAL_STATES:
+            direct_on = self._machine_ready(session)
+        state = self.runner.resume(session)
+        if direct_on is not None:
+            self._audit_direct_start(principal, session, direct_on)
+        return state
 
     def close(self, session_id: str) -> Session:
         """Stop the agent, close the waits, state ``closed``. Can be done again."""
@@ -425,6 +793,7 @@ class AgentSessionService(ServiceBase, AgentSessions):
         if session.state in FINAL_STATES:
             return session
         closed = self.runner.close(session, principal)
+        self._release_on_machine(closed)
         self._emit(AgentSessionClosed(user=principal, session_id=session_id))
         return closed
 
@@ -486,3 +855,39 @@ class AgentSessionService(ServiceBase, AgentSessions):
         return EventStream(
             self.store, self.publisher, session_id, after_seq, self.stream_poll_seconds
         )
+
+    # -- profiles -------------------------------------------------------------------
+
+    def list_profiles(self, *, workspace_id: str) -> builtins.list[ProfileView]:
+        """The built-in and workspace profiles the caller may list (``ListProfiles``),
+        each with ``usable`` (``UseProfile``) and ``model_offered``."""
+        return self.profile_ops.list(workspace_id)
+
+    def get_profile(self, profile_id: str, *, workspace_id: str) -> ProfileView:
+        return self.profile_ops.get(profile_id, workspace_id)
+
+    def create_profile(
+        self, profile_id: str, spec: ProfileSpec, *, workspace_id: str
+    ) -> AgentProfile:
+        """A workspace profile (``CreateProfile``, a Workspace Admin's). Its id is
+        never a built-in id (``PROFILE_EXISTS``)."""
+        return self.profile_ops.create(profile_id, spec, workspace_id)
+
+    def update_profile(
+        self,
+        profile_id: str,
+        spec: ProfileSpec,
+        *,
+        workspace_id: str,
+        version: int | None = None,
+    ) -> AgentProfile:
+        """Replace what a workspace profile sets (``UpdateProfile``). A live
+        session keeps the copy it started with."""
+        return self.profile_ops.update(profile_id, spec, workspace_id, version)
+
+    def delete_profile(
+        self, profile_id: str, *, workspace_id: str, version: int | None = None
+    ) -> None:
+        """Delete a workspace profile (``DeleteProfile``). Its sessions keep
+        their copies."""
+        self.profile_ops.delete(profile_id, workspace_id, version)

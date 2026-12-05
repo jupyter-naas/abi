@@ -199,7 +199,9 @@ class AgentTransportLocalProcessAdapter(AgentTransport):
             if folder != cwd and folder not in cwd.parents:
                 raise ValueError("The launch spec's cwd leaves the session's folder")
             cwd.mkdir(parents=True, exist_ok=True)
-        env = allowed_environment(home=str(home), extra=spec.env)
+        # The launch's values, then the profile's secrets from the local
+        # credential adapter (development only: the real values).
+        env = allowed_environment(home=str(home), extra={**spec.env, **spec.secret_env})
         env.setdefault("TMPDIR", str(home / "tmp"))
         Path(env["TMPDIR"]).mkdir(parents=True, exist_ok=True)
         process = await asyncio.create_subprocess_exec(

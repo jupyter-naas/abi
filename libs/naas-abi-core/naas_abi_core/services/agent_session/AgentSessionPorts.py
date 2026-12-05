@@ -21,6 +21,11 @@ from naas_abi_core.services.iam.IAMPorts import ResourceNotFoundError
 
 if TYPE_CHECKING:
     from naas_abi_core.services.agent_session.MachinePorts import Machines
+    from naas_abi_core.services.agent_session.ProfilePorts import (
+        AgentProfile,
+        ProfileSpec,
+        ProfileView,
+    )
 
 SCHEMA = 1  # ``_schema`` of the stored session and event documents
 
@@ -120,6 +125,15 @@ class Session:
     last_seq: int = 0
     runner: str | None = None  # the engine instance that runs its agent
     version: int = 0  # the store's compare-and-set version (0: not stored)
+    # The enrolled machine whose node runs its agent (None: ABI, hosted), and
+    # its real mode there: direct (as the user) or not (in a sandbox). Both
+    # are set at the start and never change.
+    machine_id: str | None = None
+    direct: bool = False
+    # The profile resolved at the start: the session keeps this copy, so a
+    # change of the profile never changes a live session (None: a session
+    # stored before profiles were copied, resolved again at each start).
+    profile: Profile | None = None
 
     def but(self, **changes: Any) -> Session:
         return replace(self, **changes)
@@ -161,7 +175,10 @@ class Answer:
 
 @dataclass(frozen=True)
 class Profile:
-    """How to start one agent. Secrets are not in a profile (see ``AGENTS.md``)."""
+    """How to start one agent: a profile resolved with its program
+    (``ProfilePorts.resolve``). Secrets are not in a profile: ``secrets`` names
+    them (environment name, provider type, secret key name), and
+    ``CredentialDelivery`` gives them at the launch."""
 
     id: str
     command: str
@@ -171,11 +188,23 @@ class Profile:
     mode: str | None = None  # session/set_mode after session/new
     placement: dict[str, str] = field(default_factory=dict)  # opaque, for the transport
     name: str = ""
+    program: str = ""
+    model: str | None = None  # canonical id; None: no model to check
+    tools: tuple[str, ...] = ()
+    prompt: str = ""
+    # ``acp_meta``, ``config`` (in ``env`` already) or ``first_prompt``.
+    prompt_method: str = "first_prompt"
+    runs: str = "sandbox"
+    # (environment name, provider type, secret key name) of each filled slot.
+    secrets: tuple[tuple[str, str, str], ...] = ()
+    builtin: bool = True
+    version: int = 0  # the workspace profile's version at the start
 
 
 @dataclass(frozen=True)
 class LaunchSpec:
-    """What ``AgentTransport.open`` starts: one agent process."""
+    """What ``AgentTransport.open`` starts: one agent process. It never holds
+    a secret: no key, no token, no credential value."""
 
     command: str
     args: tuple[str, ...] = ()
@@ -184,6 +213,17 @@ class LaunchSpec:
     placement: dict[str, str] = field(default_factory=dict)
     owner: str = ""
     session_id: str = ""
+    # The session's workspace and IAM container (a sandbox policy reads them).
+    workspace_id: str = ""
+    container: str | None = None
+    # Run on this enrolled machine (its node), directly as the user or not.
+    machine_id: str | None = None
+    direct: bool = False
+    # The profile's secrets as env values, from ``CredentialDelivery``: real
+    # values only from the local adapter (development), placeholders from a
+    # sandbox's. Only the local-process transport reads it; the machine
+    # transport refuses a launch spec that holds any.
+    secret_env: dict[str, str] = field(default_factory=dict, repr=False)
 
 
 # ---------------------------------------------------------------------------
@@ -196,6 +236,11 @@ class AgentSessionError(Exception):
 
     code = "AGENT_SESSION_ERROR"
     status = 500
+
+    @classmethod
+    def from_wire(cls, message: str) -> AgentSessionError:
+        """The refusal as a client reads it back: its code and its message."""
+        return cls(message)
 
 
 class SessionNotFoundError(ResourceNotFoundError):
@@ -245,8 +290,74 @@ class CapacityError(AgentSessionError):
 
 
 class ProfileNotFoundError(AgentSessionError):
+    """A profile that does not exist, or that the caller cannot see (404)."""
+
     code = "PROFILE_NOT_FOUND"
     status = 404
+
+
+class InvalidProfileError(AgentSessionError):
+    """A profile field its program does not allow (a model it does not run,
+    an environment key it does not let a profile set, a command, an image,
+    an endpoint, a provider type)."""
+
+    code = "INVALID_PROFILE"
+    status = 422
+
+
+class ProfileExistsError(AgentSessionError):
+    """A workspace profile id that is taken, or that is a built-in id."""
+
+    code = "PROFILE_EXISTS"
+    status = 409
+
+
+class ProfileReadOnlyError(AgentSessionError):
+    """A change of a built-in profile: the engine configuration holds it."""
+
+    code = "PROFILE_READ_ONLY"
+    status = 409
+
+
+class ProfileConflictError(AgentSessionError):
+    """A change of a profile at another version than the caller read."""
+
+    code = "PROFILE_CONFLICT"
+    status = 409
+
+
+class ModelNotOfferedError(AgentSessionError):
+    """A start with a profile whose model the workspace does not offer."""
+
+    code = "MODEL_NOT_OFFERED"
+    status = 403
+
+    def __init__(self, model: str | None = None) -> None:
+        self.model = model
+        super().__init__(
+            f"The model {model or '(none)'} is not offered in this workspace: "
+            "ask the workspace's administrators to add it to the workspace's models"
+        )
+
+    @classmethod
+    def from_wire(cls, message: str) -> AgentSessionError:
+        error = cls(None)
+        error.args = (message,)
+        return error
+
+
+class FeatureNotOfferedError(AgentSessionError):
+    """A start in a workspace that does not offer agent sessions."""
+
+    code = "FEATURE_NOT_OFFERED"
+    status = 403
+
+    def __init__(self, message: str | None = None) -> None:
+        super().__init__(
+            message
+            or "Agent sessions are not offered in this workspace: ask the "
+            "workspace's administrators"
+        )
 
 
 class ServiceNotRunningError(AgentSessionError):
@@ -277,6 +388,12 @@ ERRORS_BY_CODE: dict[str, type[AgentSessionError]] = {
         ProfileNotFoundError,
         ServiceNotRunningError,
         InvalidContentError,
+        InvalidProfileError,
+        ProfileExistsError,
+        ProfileReadOnlyError,
+        ProfileConflictError,
+        ModelNotOfferedError,
+        FeatureNotOfferedError,
     )
 }
 
@@ -337,7 +454,12 @@ class AgentSessions(ABC):
         profile_id: str,
         title: str | None = None,
         prompt: str | list[dict[str, Any]] | None = None,
-    ) -> Session: ...
+        machine_id: str | None = None,
+        direct: bool = False,
+    ) -> Session:
+        """``machine_id``: on that enrolled machine of the caller; ``direct``:
+        ask to run there as the user (see ``AGENTS.md``, "Sessions on
+        machines")."""
 
     @abstractmethod
     def prompt(self, session_id: str, content: str | list[dict[str, Any]]) -> str: ...
@@ -384,6 +506,38 @@ class AgentSessions(ABC):
 
     @abstractmethod
     def stream(self, session_id: str, *, after_seq: int = 0) -> SessionEventStream: ...
+
+    # -- profiles (``ProfilePorts.py``), in the workspace of the call's container
+
+    @abstractmethod
+    def list_profiles(self, *, workspace_id: str) -> builtins.list[ProfileView]:
+        """The built-in and workspace profiles the caller may list, each with
+        ``usable`` and ``model_offered``."""
+
+    @abstractmethod
+    def get_profile(self, profile_id: str, *, workspace_id: str) -> ProfileView: ...
+
+    @abstractmethod
+    def create_profile(
+        self, profile_id: str, spec: ProfileSpec, *, workspace_id: str
+    ) -> AgentProfile: ...
+
+    @abstractmethod
+    def update_profile(
+        self,
+        profile_id: str,
+        spec: ProfileSpec,
+        *,
+        workspace_id: str,
+        version: int | None = None,
+    ) -> AgentProfile:
+        """Replace what the profile sets; at ``version`` (compare-and-set), or
+        at the version read when None."""
+
+    @abstractmethod
+    def delete_profile(
+        self, profile_id: str, *, workspace_id: str, version: int | None = None
+    ) -> None: ...
 
 
 # ---------------------------------------------------------------------------
@@ -483,6 +637,13 @@ class AgentConnection(ABC):
         """Stop the agent process and every process that it started. Can be
         done again."""
 
+    @property
+    def lost(self) -> bool:
+        """True when the host of the agent was lost (an enrolled machine's
+        node stopped its heartbeat): the agent did not exit by itself, and a
+        turn that runs ends ``interrupted``."""
+        return False
+
 
 class AgentTransport(ABC):
     """Starts agent processes (see ``AGENTS.md``, "The AgentTransport contract")."""
@@ -521,10 +682,11 @@ class WaitNotifier(ABC):
 
 
 class ProfileResolver(ABC):
-    """The profile seam: which agent a profile id starts, for a workspace."""
+    """The profile seam: which agent a profile id starts in a workspace (the
+    workspace of the call's container; None: the built-in profiles only)."""
 
     @abstractmethod
-    def resolve(self, profile_id: str, workspace_id: str) -> Profile:
+    def resolve(self, profile_id: str, workspace_id: str | None) -> Profile:
         """Raises ``ProfileNotFoundError``."""
 
 

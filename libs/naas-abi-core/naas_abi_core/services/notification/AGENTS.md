@@ -35,6 +35,8 @@ SDK facade for modules: `libs/naas-abi-sdk/naas_abi_sdk/services/notification.py
 ## The producer contract
 
 This is what `agent_session`, `work`, coordinators and modules use.
+`agent_session` sends each open permission request or question of a session
+to its owner's "Needs you" (`services/agent_session/AGENTS.md`, "Waits").
 
 ### Categories
 
@@ -75,7 +77,7 @@ notify(recipients, category, key, title, body, link,
   linked puts the item in an inbox that nobody reads.
 - `key`: the producer's stable key for this notification, at most 200
   characters, one line. Use one key per wait (for example
-  `agent_session:<session>:permission:<request>`). A new wait uses a new key.
+  `agent_session/<session>/<request>`). A new wait uses a new key.
   **Never use a key again**: the retention job removes a closed wait 90 days
   after its last change, and after that a `notify` with the same key makes a
   new open wait.

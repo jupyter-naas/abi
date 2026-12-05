@@ -24,7 +24,11 @@ every route is a 404 (only FastAPI's own 422 for a body of the wrong shape comes
 first).
 A start runs in the container of the workspace it names (never the request's
 other values), so the session is placed there and its ``workspace_id`` is that
-workspace. In a view (``view_as``), the person's sessions are private: the list
+workspace. A start may name one of the caller's enrolled machines
+(``machine_id``) and ask to run there directly as the caller (``direct``): a
+machine the caller does not own is a 404, as one that does not exist, and an
+offline one is ``MACHINE_OFFLINE`` (409). The session's ``machine_id`` and
+``direct`` (its real mode) come back with it. In a view (``view_as``), the person's sessions are private: the list
 is empty and a session is a 404.
 
 Errors of the service keep their code: ``{"detail": {"code": ..., "message":
@@ -66,6 +70,7 @@ from naas_abi_core.services.agent_session.AgentSessionPorts import (
     SessionNotFoundError,
     SessionState,
 )
+from naas_abi_core.services.agent_session.MachinePorts import MachineNotFoundError
 from naas_abi_core.services.iam.IAMPorts import PermissionDeniedError
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -115,7 +120,7 @@ async def _call(fn: Callable[..., T], *args: Any, **kwargs: Any) -> T:
     """A call of the service in a worker thread, its errors as HTTP."""
     try:
         return await run_in_threadpool(fn, *args, **kwargs)
-    except SessionNotFoundError as exc:
+    except (SessionNotFoundError, MachineNotFoundError) as exc:
         raise _not_found() from exc
     except AgentSessionError as exc:
         raise HTTPException(
@@ -173,6 +178,8 @@ def session_json(session: Session) -> dict[str, Any]:
         "created_at": session.created_at.isoformat(),
         "updated_at": session.updated_at.isoformat(),
         "last_activity_at": session.last_activity_at.isoformat(),
+        "machine_id": session.machine_id,
+        "direct": session.direct,
     }
 
 
@@ -200,6 +207,10 @@ class StartRequest(BaseModel):
     profile_id: str = Field(min_length=1, max_length=256)
     title: str | None = Field(default=None, max_length=512)
     prompt: Content | None = None
+    # One of the caller's enrolled machines; none: ABI (hosted).
+    machine_id: str | None = Field(default=None, min_length=1, max_length=256)
+    # Ask to run directly as the caller on that machine (else in its sandbox).
+    direct: bool = False
 
 
 class PromptRequest(BaseModel):
@@ -246,6 +257,8 @@ async def start_session(
                 profile_id=body.profile_id,
                 title=body.title,
                 prompt=prompt,
+                machine_id=body.machine_id,
+                direct=body.direct,
             )
 
     return session_json(await _call(start))

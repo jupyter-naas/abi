@@ -20,7 +20,15 @@ is one stored item of a session, with a sequence number `seq`.
 - The service is **off unless configured** (`services.agent_session`).
 - An **enrolled machine** is one of a person's computers that runs `abi-node`:
   it has its own service account and key, and its node answers the engine on
-  its own NATS subtree ("Machines" below).
+  its own NATS subtree ("Machines" below). A session runs on ABI (hosted) or,
+  when its start names one (`machine_id`), on one of its owner's enrolled
+  machines: jailed in the node's sandbox, or directly as the owner when
+  everyone allows it ("Sessions on a machine" below).
+- A **profile** picks a **program** of the engine configuration (Claude Code,
+  OpenCode, ...), a model, tools, a prompt, a mode and where it runs. Built-in
+  profiles come from the engine configuration; a workspace's admins make its
+  own. A session starts only with a model its workspace offers ("Programs and
+  profiles" below).
 
 ## Files
 
@@ -31,6 +39,8 @@ agent_session/
 ├── AgentSessionRunner.py       # the ACP runner: its own asyncio loop thread
 ├── MachinePorts.py             # machines: Machine, codes, errors, the Machines/MachineStore/MachineAccounts ports
 ├── MachineService.py           # codes, enrolment, list, get, remove, heartbeats
+├── ProfilePorts.py             # programs, profiles, their checks; ProfileStore, OfferCheck, CredentialDelivery
+├── ProfileService.py           # ProfileCatalog (the resolver) and the profile operations, with IAM
 ├── acp_transport.py            # ACP's Transport seam over the port's byte stream (NDJSON)
 ├── iam_catalog.py              # the agent_session:* actions
 ├── ontologies/modules/AgentSessionEventOntology.{ttl,py}   # audit events
@@ -47,13 +57,21 @@ agent_session/
 │   ├── machine_codec.py                    # machines and codes <-> documents, with _schema
 │   ├── MachineAccountsIAMAdapter.py        # the machine's service account and key, as the engine
 │   ├── session_codec.py                    # documents <-> domain, with _schema
+│   ├── ProfileStoreDocumentAdapter.py      # workspace profiles in the Document Service
+│   ├── ProfileStoreInMemoryAdapter.py
+│   ├── profile_codec.py                    # profiles, and a session's profile copy <-> documents
+│   ├── CredentialDeliveryAdapters.py       # in memory (tests), local (single-user development)
 │   ├── AgentTransportLocalProcessAdapter.py  # development only
 │   ├── AgentTransportInMemoryAdapter.py      # tests: agents as coroutines
+│   ├── AgentTransportMachineAdapter.py       # agents on enrolled machines (node/v1), and the routing
 │   ├── LivePublisherAdapters.py            # bus (default) and in memory
-│   └── StaticAdapters.py                   # no-op waits, static profiles, fake clock and ids
+│   ├── StaticAdapters.py                   # no-op waits, a static offer, fake clock and ids
+│   └── WaitNotifierNotificationAdapter.py  # waits in the owner's "Needs you" inbox
 ├── testing/fake_acp_agent.py   # a fake ACP agent (python -m ...)
 └── tests/
     ├── agent_session__session_store__generic_test.py   # SessionStore contract
+    ├── agent_session__profile_store__generic_test.py   # ProfileStore contract
+    ├── agent_session_profiles_test.py        # the offer check, the profile copy, prompts, credentials, CRUD
     ├── agent_session_transport__generic_test.py        # AgentTransport contract
     ├── AgentSessionService_test.py
     ├── agent_session_restart_test.py
@@ -62,6 +80,8 @@ agent_session/
     ├── agent_session__machine_store__generic_test.py   # MachineStore contract
     ├── agent_session_machines_test.py        # codes, enrolment, visibility, removal, heartbeats
     ├── agent_session_machines_nats_test.py   # the same over NATS, and the authorization contract
+    ├── agent_session_on_machines_test.py     # sessions on a machine: the real node and the fake agent
+    ├── abi_node.py                           # the real abi-node server and the fake gateway, in the test
     ├── machine_support.py                    # a real IAM, two people and a platform admin
     ├── nats_support.py                       # the service on a local nats-server
     └── support.py
@@ -74,7 +94,12 @@ id, owner (principal id), workspace id, container (the IAM container of the
 start call), profile id, title, state, ACP session id, agent info (name,
 version, protocol version, `loadSession`), mode, current turn id, open
 requests (id and kind), `last_seq`, runner (the engine instance id that runs
-its agent, or none), created, updated and last-activity times.
+its agent, or none), created, updated and last-activity times, and the
+machine it runs on (`machine_id`, none on ABI) with its mode (`direct`, the
+mode it got, not the one asked). It also keeps a **copy of its resolved
+profile** (`profile`: the program's command, environment, model, prompt and
+the names of its secrets, never a value): a change or a delete of the profile
+does not change a session that runs, and a resume starts the same agent.
 
 | State | Meaning |
 |---|---|
@@ -90,7 +115,7 @@ its agent, or none), created, updated and last-activity times.
 
 | Operation | What it does |
 |---|---|
-| `start(workspace_id, profile_id, title?, prompt?)` | Checks the profile and the live-agent limit, writes the session (`starting`) and returns at once. In the background: open the transport, `initialize`, `session/new`, `session/set_mode` if the profile names a mode, then the first prompt if given. |
+| `start(workspace_id, profile_id, title?, prompt?, machine_id?, direct?)` | Checks `StartSession`, the machine ("Sessions on a machine"), `UseProfile` on the profile, the profile itself and the workspace's offer (the feature and the profile's model: a refusal is a 403 at once, no session, no agent), and the live-agent limit; writes the session (`starting`) with its profile copy and returns at once. In the background: open the transport, `initialize`, `session/new`, `session/set_mode` if the profile names a mode, then the first prompt if given. |
 | `prompt(session, content)` | Returns the turn id at once; the turn runs in the background. On `stopped`, it resumes first. A turn running: `TURN_RUNNING`. |
 | `answer(session, request_id, Answer)` | A permission takes an offered `option_id`; a question takes `action` (`accept` with `content`, `decline`, `cancel`). Not open: `REQUEST_NOT_OPEN`; an option not offered: `INVALID_ANSWER`. |
 | `cancel(session)` | Sends `session/cancel` and answers each open request with `cancelled`, as ACP requires. The turn ends with the agent's `cancelled`. A turn not sent to the agent yet ends at once with `cancelled`. No turn: nothing (returns False, no audit event). A process that does not run the runner: `UNAVAILABLE`. |
@@ -99,14 +124,22 @@ its agent, or none), created, updated and last-activity times.
 | `list(workspace_id?, state?, cursor, limit)`, `list_all(...)`, `get(session)` | The caller's own sessions, newest first; `list_all` is every user's (admin). |
 | `events(session, after_seq, limit)` | A page of stored events, in `seq` order. |
 | `stream(session, after_seq)` | An `EventStream`: stored events after `after_seq`, then live ones, with no gap and no duplicate. |
+| `list_profiles(workspace_id)`, `get_profile(id, workspace_id)` | The built-in and workspace profiles the caller may list (`ProfileView`: the profile, `usable`, `model_offered`). |
+| `create_profile(id, spec, workspace_id)`, `update_profile(id, spec, workspace_id, version?)`, `delete_profile(id, workspace_id, version?)` | A workspace's own profiles (a workspace admin), with compare-and-set on `version`. A built-in profile is read-only. |
 
 Errors (`AgentSessionPorts.py`) carry a wire `code` and an HTTP `status`:
 `TURN_RUNNING` 409, `REQUEST_NOT_OPEN` 409, `RESUME_UNSUPPORTED` 409,
 `SESSION_CLOSED` 409, `INVALID_ANSWER` 422, `INVALID_REQUEST` 422 (a prompt
 that is not text blocks), `CAPACITY` 503, `PROFILE_NOT_FOUND` 404,
+`INVALID_PROFILE` 422, `PROFILE_EXISTS` 409, `PROFILE_READ_ONLY` 409 (a
+built-in profile), `PROFILE_CONFLICT` 409 (a stale `version`),
+`MODEL_NOT_OFFERED` 403 (its message names the model), `FEATURE_NOT_OFFERED`
+403,
 `UNAVAILABLE` 503 (this engine does not run the runner), and
 `SessionNotFoundError` (a `ResourceNotFoundError`, 404). A caller who sees a
-session but cannot act on it gets `PermissionDeniedError` (403).
+session but cannot act on it gets `PermissionDeniedError` (403). On a
+machine: `MachineNotFoundError` (404), `MACHINE_REMOVED` 409,
+`MACHINE_OFFLINE` 409 and `DIRECT_MODE_OFF` 409 (`MachinePorts.py`).
 
 **The stream.** `EventStream` subscribes first, reads the store from
 `after_seq`, then takes live events in `seq` order and drops a `seq` it sent.
@@ -144,7 +177,7 @@ effort; the store is the truth.
 | `usage` | `context` (`used`, `size`) and `cost` (`amount`, `currency`), or `tokens` (`input`, `output`, `total`, `thought`, `cache_read`, `cache_write`) | `usage_update`, or the prompt answer's `usage` |
 | `mode` | `mode` | `current_mode_update` |
 | `turn_start` / `turn_end` | `turn_id` / `turn_id`, `stop_reason`: ACP's `end_turn`, `max_tokens`, `max_turn_requests`, `refusal`, `cancelled`, or the service's `interrupted`, `error` | `session/prompt` and its answer |
-| `error` | `code` (`start_failed`, `resume_failed`, `agent_exit`, `acp_error`, `internal_error`), `message`, `stderr` (a short tail) | the service |
+| `error` | `code` (`start_failed`, `resume_failed`, `agent_exit`, `acp_error`, `internal_error`, `offer_refused`), `message`, `stderr` (a short tail); for `offer_refused`, `reason` (`MODEL_NOT_OFFERED`, `FEATURE_NOT_OFFERED`) and the `turn_id` refused | the service |
 
 - `by` is the principal that answered, or `service` for what the service
   closed itself (a turn's end, a restart).
@@ -234,13 +267,18 @@ effort; the store is the truth.
 | Port | Adapters |
 |---|---|
 | `SessionStore` | `SessionStoreDocumentAdapter` (namespace `naas_abi_core.services.agent_session`, collections `sessions` and `events`; indexes `owner`, `workspace_id`, `state`, `created_at` and `session_id`, `seq`), `SessionStoreInMemoryAdapter` |
-| `AgentTransport` | `AgentTransportLocalProcessAdapter` (development), `AgentTransportInMemoryAdapter` (tests). A sandbox adapter implements the same port. |
+| `AgentTransport` | `AgentTransportLocalProcessAdapter` (development), `AgentTransportInMemoryAdapter` (tests), `AgentTransportMachineAdapter` (enrolled machines, over `node/v1`), `AgentTransportRoutingAdapter` (a launch spec with a `machine_id` to the machine adapter, else the default). A sandbox adapter implements the same port. |
 | `LivePublisher` | `LivePublisherBusAdapter` (topic `agent_session`, routing key = session id; one bus subscription per process, to `#`, fanned out locally), `LivePublisherInMemoryAdapter`. The topic carries every user's sessions, and the bus checks no subscriber: it is a **reserved topic root** (`iam/broker.py` `RESERVED_TOPIC_ROOTS`), so no module manifest can be granted it, even approved. Clients read events through `events`/`stream` (`ReadEvents`). |
-| `WaitNotifier` | `WaitNotifierNoopAdapter`; `WaitNotifierRecordingAdapter` for tests. A notification adapter uses key `agent_session/<session id>/<request id>` and links to `/workspace/<workspace id>/agent-sessions/<session id>` |
-| `ProfileResolver` | `ProfileResolverStaticAdapter` (the engine configuration's `profiles`) |
+| `WaitNotifier` | `WaitNotifierNotificationAdapter` (default: the engine's notification service, see [Waits](#waits)); `WaitNotifierNoopAdapter`; `WaitNotifierRecordingAdapter` for tests |
+| `ProfileResolver` | `ProfileCatalog` (`ProfileService.py`): the engine configuration's programs and built-in profiles, and the workspace profiles of a `ProfileStore` |
+| `ProfileStore` | `ProfileStoreDocumentAdapter` (the same namespace, collection `profiles`, id `<workspace id>:<profile id>`, index `workspace_id`; compare-and-set on `version`), `ProfileStoreInMemoryAdapter`. Contract: `tests/agent_session__profile_store__generic_test.py` |
+| `OfferCheck` | Registered by the host that knows the workspaces' offers (Nexus, at its start: `register_offer_check`); `OfferCheckStaticAdapter` for tests. No adapter: every check refuses |
+| `CredentialDelivery` | How an agent gets its profile's secrets and its MCP key: `CredentialDeliveryInMemoryAdapter` (tests), `CredentialDeliveryLocalAdapter` (`single_user_development` only: the secret service's values, by name, into the local agent's environment). A sandbox adapter delivers them its own way |
 | `Clock`, `Ids` | `SystemClock`, `RandomIds`; `FakeClock`, `SequentialIds` |
 | `MachineStore` | `MachineStoreDocumentAdapter` (the same namespace, collections `machines` (indexes `owner`, `state`, `created_at`, `subject_token`) and `machine_codes` (index `owner`)), `MachineStoreInMemoryAdapter`. Contract: `tests/agent_session__machine_store__generic_test.py` |
 | `MachineAccounts` | `MachineAccountsIAMAdapter`: the engine's IAM, as `engine` |
+| `DirectModeSwitch` | `DirectModeSwitchStaticAdapter` (default: off). Whether the organisation allows direct mode on enrolled machines |
+| `MachineNetworkPolicy` | `MachineNetworkPolicyStaticAdapter` (default: empty, no egress). The network policy of a jailed session's sandbox |
 
 `SessionStore` contract: `create_session` is create-only; `put_session` is a
 compare-and-set on `session.version`; `append_event` is create-only and its
@@ -261,7 +299,8 @@ A sandbox adapter builds to this, and runs
   wraps the stream in the ACP library's `Transport` seam (`acp_transport.py`).
 - `LaunchSpec`: command, arguments, non-secret environment values, working
   folder (relative), an opaque `placement` for the adapter (for example a
-  sandbox id), the owner and the session id. **Secrets are never in a launch
+  sandbox id), the owner and the session id, the workspace and container of
+  the session, and the machine and mode (`machine_id`, `direct`). **Secrets are never in a launch
   spec**: an adapter that needs one gets it its own way (a credential granted
   to the sandbox).
 - The same owner and session id open the same working folder each time, so
@@ -280,18 +319,119 @@ never the engine's own environment or provider keys. Each agent has its own
 process group; `close` stops the group and every descendant (read from
 `/proc`), first with SIGTERM, then SIGKILL.
 
-### The profile seam
+## Programs and profiles
 
-`ProfileResolver.resolve(profile_id, workspace_id) -> Profile` (command,
-args, non-secret env, cwd, first mode, placement). `start` checks it before it
-writes anything (`PROFILE_NOT_FOUND`); the runner resolves it again at each
-start of the agent. Today: static profiles from the engine configuration, the
-same in every workspace. A real profile resolver replaces it with stored
-profiles and the offer check (the feature, the model, the profile granted in
-the workspace); a refusal is `PROFILE_NOT_FOUND` before the session exists.
+A **program** (`ProfilePorts.Program`, engine configuration `programs`) is
+what runs: its command and arguments, its sandbox image (pinned by digest),
+its non-secret environment, how it gets its model (`model_env`, or a key of
+its JSON configuration in `config_env`), how it gets a prompt
+(`prompt_method`), its first mode and the modes a profile may pick, the MCP
+timeout, the **models it runs** (canonical name -> its own id), its **secret
+slots** (a name, the environment variable, a provider) and the non-secret
+environment keys a profile may set (`allowed_env`), and the node
+credentials its agent gets on an enrolled machine (`machine_credentials`).
+Only the engine configuration sets a program.
+
+A **profile** (`ProfileSpec`) picks a program, a model of that program, tools
+(`list_agents`, `ask_agent`, `ask`), a prompt, a mode, where it runs
+(`sandbox` or `local`), the **names** of the secrets for the program's slots,
+and the environment keys the program allows. It never sets a command, an
+image, an endpoint, a provider or the program's own model id: a request that
+names one is `INVALID_PROFILE` with the field's name. A profile holds no
+secret value:
+
+- a slot takes a key of the secret service (`[A-Za-z0-9_./:-]`, so
+  `module/KEY` too), and never one that looks like a value (a known key form,
+  or a run of 32 letters and digits with no separator); an `env` value that
+  looks like a secret is refused too;
+- a refusal never repeats the value, nor a slot or `env` name that is not a
+  valid name.
+
+**Not used yet.** `tools` is stored and checked, and has no effect until the
+MCP server of a later version gives the agent ABI's tools. `runs: local`
+(the agent as a process on the engine host) is refused unless
+`single_user_development: true` (`INVALID_PROFILE`, and a built-in profile at
+load); `sandbox` is the only other value.
+
+- **Built-in profiles** come from the engine configuration (`profiles`): the
+  same in every workspace, read-only (`PROFILE_READ_ONLY`).
+- **Workspace profiles** are made by the workspace's admins (`ProfileStore`,
+  at most 200 a workspace). A workspace profile id is never a built-in id.
+  When the configuration adds a built-in with the id of a stored profile, the
+  lists and starts show the built-in only; `update` and `delete` still reach
+  the stored copy, so its admins can remove it.
+- `ProfileCatalog.resolve` gives the runner's `Profile`: the program's
+  environment, then the profile's, then the model's variable, then the
+  program's configuration JSON, then the MCP timeout. A workspace profile
+  that the configuration no longer allows (a program or a model removed) is
+  `INVALID_PROFILE` at its next start.
+- **Every profile is named in the container of the call**:
+  `<container>/agent_session:profile/<id>`, built-in or not, so a workspace's
+  roles reach its profiles. The workspace whose profiles a call reads is the
+  workspace of the call's container (its deepest `nexus:workspace` step),
+  never a request field: a `workspace_id` that names another one is
+  `INVALID_REQUEST`.
+
+**The prompt methods.** How the profile's prompt reaches the agent:
+
+| Method | What the runner does | Programs |
+|---|---|---|
+| `acp_meta` | `_meta.systemPrompt = {"append": <prompt>}` in `session/new` and `session/load`: added to the agent's own system prompt | Claude Code: `claude-agent-acp` reads it (seen in the adapter's source at 0.113.0) |
+| `config` | the program's configuration key `config_prompt_key` in `config_env` | a program whose configuration key adds to its base prompt |
+| `first_prompt` | the prompt is the first text block of the first prompt of each start of the agent; it stays pending until a prompt with it returns (a failed or cancelled first prompt gives it to the next one) | OpenCode: its configuration's prompt key replaces its base prompt, and that key changed between versions, so the example program uses `first_prompt`. Check it on the version in the image |
+
+**The offer check.** A session runs only where its workspace offers the
+feature `agent_session` and the profile's model (`OfferCheck`, asked with the
+session's container, never a request field):
+
+- at a **start**: a refusal is a 403 at once (`MODEL_NOT_OFFERED` with the
+  model's name, or `FEATURE_NOT_OFFERED`); no session is made and the
+  transport is not called;
+- at a **resume**, at a **prompt on a `stopped` session** (before the agent
+  starts again), and at **each prompt**: an `error` event with code
+  `offer_refused`, and no turn (`turn_start` is not written; the reserved
+  turn is cleared).
+- **It fails closed.** No adapter registered, or an offer that cannot be
+  read: refused. Only `offer_check: false`, which needs
+  `single_user_development: true`, turns it off.
+- **Its host registers it** (`register_offer_check`) on the in-process
+  service. Nexus does it at its start, and only Nexus can read the offers. In
+  NATS mode the **Nexus API must be the serving engine** (role `serve`), or
+  the standby of its rollout: a standby holds the owner's service from its
+  load, so the check is there when it takes the lease. A Nexus API that is a
+  NATS client of another engine refuses to start while `offer_check` is on.
+  Another serving engine (a CLI with role `auto` when no engine serves)
+  refuses every start, prompt and resume (`NO_OFFER_CHECK`): there is no
+  serving-engine adapter yet.
+- A prompt that comes while a resume reads the offer gets that resume's
+  refusal: the reserved turn is read again after the check.
+- Each refusal is audited (`AgentSessionOfferRefused`: the user, the
+  workspace, the profile, the model, the reason, and where: `start`,
+  `prompt`, `resume`).
+
+**Credentials.** A profile's secret slots, and the MCP key of a later
+version, reach the agent through `CredentialDelivery`: `launch(session,
+profile)` gives the environment values for the slots (`LaunchSpec.secret_env`,
+never in a `repr`, never written), `revoke(session)` when the agent stops.
+The local adapter reads the secret service by name, for single-user
+development only. **A shared deployment's adapter resolves each secret name
+in the session's workspace, for the session's owner**: a workspace admin
+names a secret in a profile, so a name must never reach a secret of another
+workspace or of the platform. A profile with secrets and no
+`CredentialDelivery` fails its start (`start_failed`).
+
+**On an enrolled machine** nothing is delivered (no `launch`, no
+`secret_env`; the machine adapter refuses a launch spec with one): the node
+gives its own credentials (`abi-node credential add NAME`). `resolve` names
+them in `placement["credentials"]`: the program's `machine_credentials`, then
+the variable of each filled slot (`ANTHROPIC_API_KEY`, never the secret's
+name in the workspace). A node without one refuses the open
+(`CREDENTIAL_MISSING`, with the variable's name). `mcp_url`: ABI's MCP
+route as an agent sees it (configured; used by the MCP key's delivery).
+
 A profile can set a first mode with `mode` (`session/set_mode` after
 `session/new`): Claude Code's adapter starts in mode `auto`, which runs shell
-commands with no permission request; its profile sets `default`.
+commands with no permission request; its example program sets `default`.
 
 ## Agents and their permissions
 
@@ -330,6 +470,10 @@ IAM; the guard is described in [`services/iam/AGENTS.md`](../iam/AGENTS.md).
 | read | `GetMachine` (`get_machine`): `machine` |
 | write | `EnrolMachine`: `machine/<the call's principal>/-` (creates; `create_enrol_code`, `enrol_machine`); `RemoveMachine` (`remove_machine`): `machine` |
 | admin | `ListAllMachines`: each machine (`list_all_machines`), read only |
+| list | `ListProfiles`: each profile (`list_profiles`) |
+| read | `GetProfile` (`get_profile`): `profile` |
+| write | `UseProfile`: `profile` (no subject: `start` checks it) |
+| admin | `CreateProfile` (creates, `create_profile`), `UpdateProfile` (`update_profile`), `DeleteProfile` (`delete_profile`): `profile` |
 
 - `session/<owner principal id>/<session id>` is **personal** and placed in
   the container of the start call; a role reaches it only through its owner.
@@ -346,9 +490,17 @@ IAM; the guard is described in [`services/iam/AGENTS.md`](../iam/AGENTS.md).
   `MachineNotFoundError` (404) for every operation. The platform admin lists
   every machine (`list_all`) and removes one; it makes a code for its own
   machine only.
+- `<container>/agent_session:profile/<id>` (opaque id, placed): named in the
+  container of the call, so a viewer lists and reads the workspace's
+  profiles, a member uses them, an admin creates, updates and deletes them.
+  A built-in profile is named the same way in each workspace.
 - Audit events go through `EventService.emit`: `AgentSessionStarted`,
   `AgentSessionPrompted`, `AgentSessionAnswered`, `AgentSessionCancelled`,
-  `AgentSessionClosed`, `MachineEnrolled`, `MachineRemoved`.
+  `AgentSessionClosed`, `MachineEnrolled`, `MachineRemoved`,
+  `AgentSessionStartedDirectly` for each start in direct mode,
+  `AgentSessionProfileCreated`, `AgentSessionProfileUpdated`,
+  `AgentSessionProfileDeleted` (the program, the model and the version: no
+  secret value) and `AgentSessionOfferRefused`.
   `AgentSessionCancelled` is emitted only when a turn was cancelled.
 - Nexus's `api` and the `engine` hold the service's actions for the users they
   act for (`roles.py`); the group `service:agent_session` shows on Access ›
@@ -360,7 +512,9 @@ The contract is `naas_abi_proto/agent_session/v1/agent_session.proto`. Request
 and reply on `abi.svc.agent_session.v1.<operation>`: `start`, `prompt`,
 `answer`, `cancel`, `resume`, `close`, `list`, `list_all`, `get`, `events`,
 and for machines `create_enrol_code`, `enrol_machine`, `list_machines`,
-`list_all_machines`, `get_machine`, `remove_machine`. The primary also
+`list_all_machines`, `get_machine`, `remove_machine`, and for profiles
+`list_profiles`, `get_profile`, `create_profile`, `update_profile`,
+`delete_profile`. The primary also
 subscribes to the nodes' heartbeats, `abi.node.*.heartbeat`.
 `follow` (the `stream` operation) is a `transfer/v1` stream on
 `abi.svc.agent_session.v1.transfer`. `AgentSessions` (`AgentSessionPorts.py`)
@@ -379,6 +533,10 @@ is the operations' port: the service implements it, and so does the NATS client.
   (`abi:.../nexus:workspace/<id>`); an empty `workspace_id` is read from it.
   Anything else is `INVALID_REQUEST` (422). A remote caller makes the call in
   that container (the SDK: `call_context.inside(container)`).
+- **The workspace of a profile call** is the workspace of the call's
+  container as well; a `workspace_id` that names another one, or a call
+  outside a workspace, is `INVALID_REQUEST`. A spec's fields are checked as a
+  Nexus request's are.
 - **Errors.** A refusal of the service goes as `CallError` with its `code`
   (the table in "Operations") and `status`; `CAPACITY` and `UNAVAILABLE` are
   `retryable`. A session the caller cannot see: `NOT_FOUND`; one it sees but
@@ -470,7 +628,9 @@ key `agent_session` (off until the platform offers it), with the events as
 Server-Sent Events (`GET /api/agent-sessions/{id}/stream`: `id` = `seq`,
 `event` = kind, resume from `Last-Event-ID`). The session page is
 `/workspace/<workspace id>/agent-sessions/<session id>`. See the "Agent
-sessions" section of `libs/naas-abi/naas_abi/apps/nexus/AGENTS.md`.
+sessions" section of `libs/naas-abi/naas_abi/apps/nexus/AGENTS.md`. The
+profiles are under `/api/agent-sessions/profiles` (a router mounted first, so
+`profiles` is never read as a session id).
 
 ## Machines
 
@@ -536,6 +696,146 @@ no expiry it gets 90 days. `ci/` keys keep the 90-day default only.
 Nexus serves the machines under `/api/machines` and the page Account ›
 Machines (the "Machines" section of `libs/naas-abi/naas_abi/apps/nexus/AGENTS.md`).
 
+### Sessions on a machine
+
+Off unless the engine configuration sets `machines: true`: then the transport
+is `AgentTransportRoutingAdapter(<transport>, AgentTransportMachineAdapter())`
+and the serving engine's NATS primary attaches its NATS connection to the
+machine adapter (`attach_nodes`). With machines off, a start that names a
+machine is `INVALID_REQUEST`, and nothing else changes.
+
+**The start** (`start(..., machine_id, direct)`, in process, over NATS and in
+Nexus). The machine must be one the caller sees (`GetMachine`) **and owns**:
+any other is `MachineNotFoundError` (404), the platform admin's too. It must
+be `active` (`MACHINE_REMOVED`) and online (`MACHINE_OFFLINE`, 409). A prompt
+or a resume of a stopped session checks the same before its agent starts
+again.
+
+**Direct mode** runs the agent as the owner, with no sandbox. A session gets
+it only when the call asks for it **and** the organisation allows it
+(`DirectModeSwitch`, off by default) **and** the machine's node runs with
+`--allow-direct` (its heartbeat's `direct_allowed`); else it runs jailed. The
+first `starting` status of a session on a machine says where it runs
+(`detail`, `machine_id`, `direct`) and, for a call that asked direct mode and
+did not get it, what was missing (`direct_refused`: `organisation`,
+`machine`). Direct mode without a machine is `INVALID_REQUEST`.
+
+The mode of a session never changes. Before each new agent process of a
+direct session (a prompt on `stopped`, a resume), the service checks the
+organisation's switch and the node's `direct_allowed` (stored from its
+heartbeat) again: when one is off, the call is `DirectModeOffError`
+(`DIRECT_MODE_OFF`, 409) and nothing starts, neither direct nor jailed; the
+owner starts a new session. Each new direct agent process (the start, and
+each restart) emits `AgentSessionStartedDirectly`: each one runs as the
+user. A prompt to a live agent starts no process and emits none.
+
+**What goes to a machine** (`node/v1` `open`): the command, arguments, the
+non-secret environment values, the working folder, the owner, the session
+id, the mode, the sandbox image (`placement["image"]`), the names of the
+credentials it may use (`placement["credentials"]`, comma separated: names
+only), and for a jailed session the network policy (`MachineNetworkPolicy`,
+JSON; empty: no egress). **Never a secret, a key or a token**: the machine
+adapter refuses a launch spec (`check_no_secret`) before anything goes to
+the node when an environment name looks like a secret (a part such as
+`API_KEY`, `TOKEN`, `SECRET`, `PASSWORD`, `PWD`, `CREDENTIAL`, with or
+without an underscore before it: `PGPASSWORD`, `MYSQL_PWD`), or when a
+value, the command or an argument holds one (a URL with a password, an ABI
+key, and the common forms of provider keys: `sk-`, `ghp_`, `AKIA`, ...). The
+rule is wide on purpose: a refused name is the safe side.
+
+**What the node refuses** (`abi-node`, `naas_abi_sdk/node/AGENTS.md`): a
+caller that is not its owner (`PERMISSION_DENIED`), direct mode without
+`--allow-direct` (`DIRECT_NOT_ALLOWED`), a jailed open whose image is not
+pinned by digest (`IMAGE_NOT_PINNED`), a `cwd` that is not relative or holds
+`..` and a bad environment name (`INVALID_ARGUMENT`), a credential the machine
+does not have (`CREDENTIAL_MISSING`). **So a program for machines must set
+its `image` (`<name>@sha256:<digest>`)**: a profile whose program has none
+fails every jailed start on a machine (`start_failed`).
+
+**The stream.** The node holds the agent's stdout as app.v1 frames on its
+own subject `abi.node.<token>.out.<process id>.<secret>` (`output_inbox` of
+the answer to `open`); the adapter pulls them (`FrameReader`), writes stdin
+with `input` (256 KiB at most each), reads the exit status with `status` at
+the end of the stream, and `close()` sends `kill`.
+
+**The engine refuses an output subject outside the node's subtree.** The
+adapter pulls the output with the serving engine's own NATS connection,
+which may publish on nearly every subject. So before it pulls anything, it
+checks the `output_inbox` of the node's answer with
+`naas_abi_proto.node.contract.output_subject_ok`: exactly
+`abi.node.<the machine's token>.out.<process id>.<secret>`, each part one
+token of letters, digits, `_` or `-` (no wildcard, no `.`, no space), and the
+process id is the one of the answer. Any other subject (a JetStream API
+subject such as `$JS.API.STREAM.DELETE.<stream>`, a `$KV.` key, another
+node's subtree, one of the node's own operations) fails the open with
+`BAD_OUTPUT_SUBJECT`, and the process is killed on the node's own `kill`
+subject: nothing goes on the subject the node gave. A node that answers with
+another mode than the one asked fails the same way (`MODE_MISMATCH`). The
+node builds its subject with `contract.output_subject`, the same rule.
+
+**A lost node.** The adapter checks the machine's heartbeat (30 s, from the
+heartbeat times in memory, `MachineService.heard_from`: no store read on the
+runner's loop) and asks `status` every 10 s: no heartbeat, or a node that no
+longer knows the process while its output runs (it started again), ends the
+read with exit status -1 and `lost`. A node that no longer knows a process
+whose output ended (`exit <n>`: after `close_session`, or 10 minutes after
+the end) gives that exit status, not a lost node. Any failure of the watch
+itself (a store, a stopped NATS loop) ends the process as lost too, and each
+call to the engine's NATS loop has a timeout: `read`, `wait` and `close`
+never wait for ever. The runner then ends a running turn with `interrupted` and the
+session goes to `stopped` (`detail` `machine offline`); the session stays. A
+quiet agent is not a lost node. When the node is back, a prompt or a resume
+opens the same sandbox folder and the agent loads the session again
+(`session/load`).
+
+**Close.** `close` sends `close_session` to the node (the node removes the
+sandbox folder). When the node is away, each heartbeat of the machine
+compares its `open_sessions` with the store (at most once a minute) and
+sends `close_session` again for each session that is closed, unknown or on
+another machine. It does not close a session that is not final.
+
+## Waits
+
+A wait is an open permission request or question of a turn. Each one is an
+item in the session owner's "Needs you" inbox (the notification service,
+`services/notification/AGENTS.md`), until the request ends.
+`WaitNotifierNotificationAdapter`:
+
+- **Key** `agent_session/<session id>/<request id>`, category `needs_you`,
+  recipient `session.owner`, container `session.container`, link
+  `/workspace/<workspace id>/agent-sessions/<session id>` (ids URL-quoted).
+  It calls `notify` and `close` as the engine (`as_service_account("engine")`):
+  the producer is `engine`.
+- **Fixed text, no text from the agent.** The agent writes a request's title
+  (a command line, for example), which can hold a secret value; a push shows
+  the item on a lock screen and an email sends it when it stays unread. Title:
+  `<agent name> asks for permission` or `<agent name> has a question`, where
+  the agent name is the profile's `name` (from the `ProfileResolver`), or
+  `Your agent` when the profile cannot be found or has no name. Body:
+  `Session: <session title>`, or `Open the session to answer.` when the
+  session has no title. Both are cut to the service's limits. The request's
+  own text stays in the session's events.
+- **The owner can close the item** in the inbox (`closable_by_recipient`): a
+  stale item never stays for ever. That does not answer the agent: the
+  request stays open in the session, and its answer then closes nothing.
+- **Each end closes it:** an answer, a cancel, the turn's end, an engine
+  shutdown (before the runner lets the sessions go), the cleanup of a
+  crashed runner's session, the close of the session (also of one with no
+  live agent, whose requests are cleared with no answer event), and a
+  bring-up or a cleanup that finds the turn's end stored already (the
+  requests the session still lists are cleared with no answer event). Where a
+  write clears the requests, the waits close after it, and also when its
+  outcome is unknown; a write lost to another engine closes nothing. A second
+  close does nothing.
+- **Inline, never raises.** The runner calls the adapter on its own thread,
+  so a wait opens before it closes. A failure is a warning with the session
+  id and the request id, never the text, and the turn goes on.
+- **Off without the service.** With no `services.notification` in the engine,
+  or with the feature not offered (the gate is closed), a wait sends nothing.
+  `agent_session` never makes the engine load `notification`. In NATS mode
+  the adapter gets the notification facade, which calls the owner with the
+  engine's token.
+
 ## Engine configuration
 
 Off unless `services.agent_session` is set
@@ -551,11 +851,23 @@ services:
       config:
         root: storage/agent_sessions
         single_user_development: true
-    profiles:
+    programs:                    # what runs: only the configuration sets them
       - id: fake
         command: python
         args: ["-m", "naas_abi_core.services.agent_session.testing.fake_acp_agent"]
+        model_env: FAKE_MODEL
         mode: default
+        models: {fake-model: fake-model}
+        machine_credentials: []  # on an enrolled machine: more of its node's credentials
+    profiles:                    # built-in profiles
+      - id: fake
+        name: Fake
+        program: fake
+        model: fake-model
+    offer_check: true            # false: single_user_development only
+    credentials: none            # in_memory, or local (single_user_development only)
+    mcp_url: null                # ABI's MCP route as an agent sees it
+    single_user_development: false  # true: offer_check false, credentials local, runs local
     max_live_agents: 8
     idle_stop_seconds: 1800
     idle_check_seconds: 30
@@ -563,13 +875,25 @@ services:
     text_merge_bytes: 4096
     max_event_bytes: 262144
     stream_poll_seconds: 15
+    machines: false              # true: sessions may run on enrolled machines
 ```
 
 With it, the engine loads the Document Service (store `document`), the bus
 (live `bus`) and the event service, and wires them as the activity log does
-(`set_services` → each adapter's `wire_services`). The machine store follows
+(`set_services` → each adapter's `wire_services`). Waits go to the inbox when
+the engine also has `services.notification` (see [Waits](#waits)); there is no
+key for it. The machine store follows
 `store` (document or in memory). `local_storage` reports the sessions, the
 enrolled machines and the agents' folders for deploys that hand over.
+`EngineConfiguration_AgentSessionService.py` holds two example programs,
+`CLAUDE_CODE` (`claude-agent-acp`, `acp_meta`, mode `default`,
+`DISABLE_AUTOUPDATER`, `TMPDIR`) and `OPENCODE` (`opencode acp`, its model in
+`OPENCODE_CONFIG_CONTENT`, `first_prompt`), and its docstring shows them in
+YAML. Unique ids; a profile is checked against its program at load.
+A profile in the shape of earlier versions (`command`, `args`, `cwd`,
+`placement` or `image` under `profiles:`) is refused with a message that
+points to `programs:`: declare the program there, then set the profile's
+`program` and `model`.
 
 ## The fake ACP agent
 
@@ -579,7 +903,8 @@ It keeps each session's history in `DIR`, so `session/load` works after a
 restart (`loadSession: true`). Words in the prompt choose what it does: `text`,
 `tool`, `diff`, `plan`, `permission`, `question` (only with form elicitation),
 `usage`, `mode`, `wait` (until a cancel), `hold` (until a file `release` in
-`DIR`), `error`, `env`, `stderr`, `spawn` (a child `sleep 300`), `exit`
+`DIR`), `error`, `env`, `system` (the system prompt the client gave in
+`_meta.systemPrompt`), `stderr`, `spawn` (a child `sleep 300`), `exit`
 (status 3). Modes: `auto` (first) and `default`. The in-memory transport runs
 it as a coroutine (`serve`).
 
@@ -616,6 +941,23 @@ uv run pytest libs/naas-abi-sdk/tests/test_agent_session.py
   `TURN_RUNNING`, `CAPACITY`, an agent that never asks, a turn with no event
   for more than 600 s (fake clock), the stream with lost live messages,
   truncation, waits.
+- `agent_session_waits_test.py`: waits in a real notification service's
+  inbox: the fixed text, one item per wait, each end closes it, the owner
+  closes it in the inbox, a failing service, the feature off, the engine
+  wiring with and without `notification`, the close of a session with no
+  live agent, and a write whose reply is lost.
+- `agent_session_profiles_test.py`: a start with a model the workspace does
+  not offer is refused at once (403, no session, the transport not called),
+  so is one without the feature, with no adapter, or an offer that cannot be
+  read; the development setting turns the check off; an offer removed after
+  the start refuses the next prompt, a resume and a prompt on a stopped
+  session (`offer_refused`, no turn, no agent); `acp_meta` and
+  `first_prompt`; the profile copy outlives an update and a delete; secrets
+  from `CredentialDelivery` and their revoke; a workspace admin manages
+  profiles, a member lists and uses them; the workspace is the container's.
+- `agent_session__profile_store__generic_test.py` and
+  `adapters/secondary/ProfileStoreDocumentAdapter_test.py`: the
+  `ProfileStore` contract in memory, on SQLite and on PostgreSQL documents.
 - `agent_session_restart_test.py`: shutdown → `interrupted`; a new engine
   cleans a crashed runner's session; the next prompt resumes; a fenced engine
   writes nothing.
@@ -650,6 +992,35 @@ uv run pytest libs/naas-abi-sdk/tests/test_agent_session.py
 - `agent_session_machines_nats_test.py`: the `AuthorizationContract` for
   `GetMachine` and `RemoveMachine` in process and over NATS, and enrolment,
   refusals, another user, the admin and a heartbeat over NATS.
+- `adapters/secondary/AgentTransportMachineAdapter_test.py`: the
+  `AgentTransport` contract for the machine adapter, over a real
+  `nats-server` with the real node in the test process
+  (`naas_abi_sdk.node.server.NodeServer` with the fake OpenShell gateway:
+  `tests/abi_node.py`) and the fake agent; what an `open` carries (the
+  node's output subject, the image, the policy, credential names), a hostile
+  node's output subject (a JetStream API subject, a KV key, another node, a
+  wildcard, another process id: refused, the process killed, nothing sent
+  on it) and what the node refuses (an image not pinned, a bad `cwd` or env name, a missing
+  credential); the refusal of secrets; direct mode and a node that refuses
+  it; offline, unknown and another owner's machine; a quiet agent, no
+  heartbeat and a node that started again (lost); an ended process the node
+  forgot (its exit, not lost); a watch that fails (lost); `close` on a
+  stopped NATS loop; `close_session`; the routing.
+- `agent_session_on_machines_test.py`, on the real node: a session on a
+  machine runs a turn and a cancel; a lost node ends the turn `interrupted`
+  and a resume loads the session in the same sandbox; the 8 combinations of
+  direct mode; a direct session whose direct mode was turned off (the
+  organisation, the node) does not start again; each new direct process is
+  audited; another user and the admin get 404 in process and over NATS, and
+  a workspace the caller cannot see is not a missing machine; offline and
+  removed machines; machines off; close, and close when the node comes back;
+  no key or secret to a node.
+- These two need the `openshell` package (core's `openshell` extra) and
+  skip without it: run them in the core environment,
+  `uv sync --project libs/naas-abi-core --all-extras`, then
+  `uv run --project libs/naas-abi-core --no-sync pytest --import-mode=importlib <file>`
+  (CI: the step "Agent sessions on an enrolled machine" of
+  `.github/workflows/standalone_sdk.yml`).
 - `engine/nats_websocket_integration_test.py`: a machine's key on the real
   `nats-server` with the auth callout: its subtree only, answers to the
   engine's requests, its own key rotation, and removal cuts it off.

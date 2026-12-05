@@ -47,3 +47,36 @@ def test_calls_and_placements_carry_container_names():
         assert name not in iam_pb2.DESCRIPTOR.message_types_by_name
     for name in ("RegisterContainer", "DeleteContainer", "GetContainer"):
         assert f"{name}Request" in iam_pb2.DESCRIPTOR.message_types_by_name
+
+
+def test_an_output_subject_is_on_the_node_subtree_only():
+    from naas_abi_proto.node import contract
+
+    ok = "abi.node.NODE1.out.0a1b2c.Zx_y-9"
+    assert contract.output_subject("NODE1", "0a1b2c", "Zx_y-9") == ok
+    assert contract.output_subject_ok("NODE1", ok)
+    assert contract.output_subject_ok("NODE1", ok, "0a1b2c")
+    assert not contract.output_subject_ok("NODE1", ok, "ffffff")
+    for refused in (
+        "$JS.API.STREAM.DELETE.X",
+        "$JS.API.STREAM.PURGE.X",
+        "$KV.lease.leader",
+        "abi.node.NODE2.out.0a1b2c.Zx_y-9",
+        "abi.node.NODE1.heartbeat",
+        "abi.node.NODE1.out.0a1b2c",
+        "abi.node.NODE1.out.*.Zx_y-9",
+        "abi.node.NODE1.out.0a1b2c.>",
+        "abi.node.NODE1.out.0a1b2c.a.b",
+        "abi.node.NODE1.out.0a1b2c.a b",
+        "abi.node.NODE1.out.0a1b2c.secret\n",
+        "abi.node.NODE1.out..secret",
+        "xabi.node.NODE1.out.0a1b2c.Zx_y-9",
+    ):
+        assert not contract.output_subject_ok("NODE1", refused), refused
+    assert not contract.output_subject_ok("NODE.1", "abi.node.NODE.1.out.a.b")
+    try:
+        contract.output_subject("NODE1", "0a1b2c", "a.b")
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("an output subject with a '.' in its secret")

@@ -1,11 +1,13 @@
 """Agent sessions facade: start, prompt, answer, cancel, resume, close, list,
-get, events, and ``follow`` (the events from a ``seq``, then live ones).
+get, events, and ``follow`` (the events from a ``seq``, then live ones); and the
+agent profiles of a workspace (``list_profiles``, ``get_profile``,
+``create_profile``, ``update_profile``, ``delete_profile``).
 
 The serving engine runs the agents; every call goes to it over NATS. The
 caller is the module (or the user it acts for); a session is personal to it.
 ``start`` places the session in the call's container, which must be the
 workspace it names (``call_context``'s ``container``,
-``abi:.../nexus:workspace/<id>``).
+``abi:.../nexus:workspace/<id>``). A profile call reads that workspace too.
 """
 
 from __future__ import annotations
@@ -27,9 +29,12 @@ from naas_abi_sdk.services.errors import (
     domain_error,
 )
 from naas_abi_sdk.services.models import (
+    AgentProfile,
     AgentSession,
     AgentSessionEvent,
     AgentSessionPage,
+    ProfileSpec,
+    ProfileView,
 )
 from naas_abi_sdk.transport import RPCError
 
@@ -97,9 +102,18 @@ class AgentSessionService:
         profile_id: str,
         title: str | None = None,
         prompt: Content | None = None,
+        machine_id: str | None = None,
+        direct: bool = False,
     ) -> AgentSession:
         """The session, state ``starting``, at once; the agent starts on the
-        serving engine, then takes ``prompt`` if given."""
+        serving engine, then takes ``prompt`` if given.
+
+        ``machine_id``: run the agent on that enrolled machine of the caller
+        (``MACHINE_OFFLINE`` when its node is away; not found when it is not
+        the caller's). ``direct``: ask to run there directly as the user; the
+        agent runs in the machine's sandbox unless the organisation and the
+        machine's node allow it too. The session's ``direct`` is its real
+        mode."""
         request = message(
             pb.StartRequest,
             {
@@ -107,6 +121,8 @@ class AgentSessionService:
                 "profile_id": profile_id,
                 "title": title,
                 "prompt": _blocks(prompt) if prompt else [],
+                "machine_id": machine_id,
+                "direct": direct,
             },
         )
         return decode((await self._call("start", request)).session)
@@ -191,6 +207,64 @@ class AgentSessionService:
             session_id=session_id, after_seq=after_seq, limit=limit
         )
         return [decode(e) for e in (await self._call("events", request)).events]
+
+    # -- profiles ---------------------------------------------------------------
+
+    async def list_profiles(self, *, workspace_id: str) -> builtins.list[ProfileView]:
+        """The built-in and workspace profiles the caller may list, each with
+        ``usable`` (the caller may start with it) and ``model_offered``."""
+        request = pb.ListProfilesRequest(workspace_id=workspace_id)
+        return [decode(v) for v in (await self._call("list_profiles", request)).items]
+
+    async def get_profile(self, profile_id: str, *, workspace_id: str) -> ProfileView:
+        request = pb.GetProfileRequest(workspace_id=workspace_id, profile_id=profile_id)
+        return decode((await self._call("get_profile", request)).profile)
+
+    async def create_profile(
+        self,
+        profile_id: str,
+        spec: ProfileSpec | dict[str, Any],
+        *,
+        workspace_id: str,
+    ) -> AgentProfile:
+        """A workspace profile (a workspace admin). ``spec`` names a program of
+        the engine configuration and a model the workspace offers; its
+        ``secrets`` map slots to secret names, never values."""
+        request = pb.CreateProfileRequest(
+            workspace_id=workspace_id,
+            profile_id=profile_id,
+            spec=message(pb.ProfileSpec, spec),
+        )
+        return decode((await self._call("create_profile", request)).profile)
+
+    async def update_profile(
+        self,
+        profile_id: str,
+        spec: ProfileSpec | dict[str, Any],
+        *,
+        workspace_id: str,
+        version: int | None = None,
+    ) -> AgentProfile:
+        """Replace what the profile sets; at ``version`` (``PROFILE_CONFLICT``
+        when it changed since), or at the current one."""
+        request = pb.UpdateProfileRequest(
+            workspace_id=workspace_id,
+            profile_id=profile_id,
+            spec=message(pb.ProfileSpec, spec),
+        )
+        if version is not None:
+            request.version = version
+        return decode((await self._call("update_profile", request)).profile)
+
+    async def delete_profile(
+        self, profile_id: str, *, workspace_id: str, version: int | None = None
+    ) -> None:
+        request = pb.DeleteProfileRequest(
+            workspace_id=workspace_id, profile_id=profile_id
+        )
+        if version is not None:
+            request.version = version
+        await self._call("delete_profile", request)
 
     async def follow(
         self,

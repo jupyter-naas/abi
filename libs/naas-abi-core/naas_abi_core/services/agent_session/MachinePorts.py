@@ -22,6 +22,7 @@ from typing import Any
 
 from naas_abi_core.services.agent_session.AgentSessionPorts import (
     AgentSessionError,
+    LaunchSpec,
 )
 from naas_abi_core.services.iam.IAMPorts import ResourceNotFoundError
 
@@ -172,9 +173,15 @@ class MachineNotFoundError(ResourceNotFoundError):
     def __init__(self, machine_id: str = "") -> None:
         super().__init__(
             f"agent_session:machine/{machine_id}",
-            message=f"Machine {machine_id} not found",
+            message=machine_not_found_message(machine_id),
         )
         self.machine_id = machine_id
+
+
+def machine_not_found_message(machine_id: str) -> str:
+    """The message of ``MachineNotFoundError``: over NATS, it tells a missing
+    machine from another ``NOT_FOUND`` of the same call."""
+    return f"Machine {machine_id} not found"
 
 
 class EnrolRefusedError(AgentSessionError):
@@ -200,6 +207,22 @@ class MachineRemovedError(AgentSessionError):
     status = 409
 
 
+class MachineOfflineError(AgentSessionError):
+    """A session on a machine whose node sent no heartbeat for 30 s."""
+
+    code = "MACHINE_OFFLINE"
+    status = 409
+
+
+class DirectModeOffError(AgentSessionError):
+    """A session that runs directly as its owner, whose direct mode is now
+    off (the organisation, or the machine's node): its agent does not start
+    again. The mode of a session never changes: start a new session."""
+
+    code = "DIRECT_MODE_OFF"
+    status = 409
+
+
 class MachineBusyError(AgentSessionError):
     """A removal whose write kept losing to other writes: its account is
     already cut off; remove it again to mark it removed."""
@@ -214,6 +237,8 @@ MACHINE_ERRORS_BY_CODE: dict[str, type[AgentSessionError]] = {
         EnrolRefusedError,
         EnrolCodeLimitError,
         MachineRemovedError,
+        MachineOfflineError,
+        DirectModeOffError,
         MachineBusyError,
     )
 }
@@ -334,6 +359,26 @@ class MachineStore(ABC):
             if not page.cursor:
                 return
             cursor = page.cursor
+
+
+class DirectModeSwitch(ABC):
+    """The organisation's switch "run directly as the user" on enrolled
+    machines: off unless an admin turns it on. It is one of the three parts
+    of direct mode, with the node's ``--allow-direct`` and the start call's
+    request."""
+
+    @abstractmethod
+    def allows_direct(self, *, workspace_id: str, container: str | None) -> bool:
+        """Whether the organisation of this workspace (its IAM container)
+        allows direct mode on its people's machines."""
+
+
+class MachineNetworkPolicy(ABC):
+    """The network policy of a session's sandbox on a machine: the node's
+    ``OpenRequest.network_policy`` (UTF-8 JSON; empty bytes: no egress)."""
+
+    @abstractmethod
+    def for_session(self, spec: LaunchSpec) -> bytes: ...
 
 
 class MachineAccounts(ABC):

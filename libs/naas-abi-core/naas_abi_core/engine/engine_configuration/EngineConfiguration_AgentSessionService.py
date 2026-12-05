@@ -10,14 +10,46 @@ services:
       config:
         root: storage/agent_sessions
         single_user_development: true
-    profiles:
-      - id: fake
-        command: python
-        args: ["-m", "naas_abi_core.services.agent_session.testing.fake_acp_agent"]
+    single_user_development: true   # allows offer_check: false, credentials: local and runs: local
+    offer_check: true          # false: no offer check (single-user development only)
+    credentials: local         # none, in_memory, local (single-user development only)
+    mcp_url: https://api.example.com/api/agent-sessions/mcp
+    programs:                  # the agent programs a profile may run (none by default)
+      - id: claude-code
+        command: claude-agent-acp
+        image: registry.example/abi-agent@sha256:<64 hex>
+        env: {DISABLE_AUTOUPDATER: "1", TMPDIR: /tmp, CLAUDE_CODE_EXECUTABLE: /usr/local/bin/claude}
+        model_env: ANTHROPIC_MODEL
+        prompt_method: acp_meta
         mode: default
+        mcp_timeout_env: MCP_TOOL_TIMEOUT
+        mcp_timeout_ms: 600000
+        models: {claude-sonnet-5: claude-sonnet-5}
+        secrets: [{name: model_key, env: ANTHROPIC_API_KEY, provider: anthropic}]
+        machine_credentials: []  # on an enrolled machine: more of its node's credentials
+    profiles:                  # built-in profiles (none by default)
+      - id: claude-code
+        name: Claude Code
+        program: claude-code
+        model: claude-sonnet-5
+        tools: [list_agents, ask_agent, ask]
+        secrets: {model_key: ANTHROPIC_API_KEY}
     max_live_agents: 8
     idle_stop_seconds: 1800
+    machines: false            # true: sessions may run on enrolled machines
 ```
+
+``CLAUDE_CODE`` and ``OPENCODE`` below are the example programs (see the
+service's ``AGENTS.md``, "Programs").
+
+Each open wait (a permission request, a question) goes to the owner's "Needs
+you" inbox when the engine has ``services.notification``; with no such
+service, waits send nothing. There is no key for it, and this service never
+makes the engine load ``notification``.
+
+With ``machines: true``, a session started with a ``machine_id`` runs on that
+enrolled machine's node over NATS (``AgentTransportMachineAdapter``); every
+other session uses ``transport``. It needs the engine's NATS.
 """
 
 from __future__ import annotations
@@ -27,9 +59,11 @@ from typing import TYPE_CHECKING, Any, Literal
 from naas_abi_core.engine.engine_configuration.EngineConfiguration_GenericLoader import (
     GenericLoader,
 )
-from naas_abi_core.services.agent_session.AgentSessionPorts import (
-    AgentTransport,
-    Profile,
+from naas_abi_core.services.agent_session.AgentSessionPorts import AgentTransport
+from naas_abi_core.services.agent_session.ProfilePorts import (
+    ProfileSpec,
+    Program,
+    SecretSlot,
 )
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -101,32 +135,173 @@ class AgentTransportConfiguration(GenericLoader):
         return self.custom_local_storage()
 
 
-class AgentProfileConfiguration(BaseModel):
-    """A static profile. Values in ``env`` are not secret: secrets never go in
-    a profile."""
+class SecretSlotConfiguration(BaseModel):
+    """A secret a program needs: the environment name its process reads and
+    the OpenShell provider type that may hold it."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: str
+    env: str
+    provider: str
+    required: bool = True
+
+
+class AgentProgramConfiguration(BaseModel):
+    """An agent program a profile may run (``ProfilePorts.Program``)."""
 
     model_config = ConfigDict(extra="forbid")
 
     id: str
     command: str
     args: list[str] = Field(default_factory=list)
+    image: str | None = None
     env: dict[str, str] = Field(default_factory=dict)
-    cwd: str | None = None
+    model_env: str | None = None
+    config_env: str | None = None
+    config: dict[str, Any] = Field(default_factory=dict)
+    config_model_key: str | None = None
+    config_prompt_key: str | None = None
+    prompt_method: Literal["acp_meta", "config", "first_prompt"] = "first_prompt"
     mode: str | None = None
-    placement: dict[str, str] = Field(default_factory=dict)
+    modes: list[str] = Field(default_factory=list)
+    mcp_timeout_env: str | None = None
+    mcp_timeout_ms: int | None = None
+    models: dict[str, str]
+    secrets: list[SecretSlotConfiguration] = Field(default_factory=list)
+    allowed_env: list[str] = Field(default_factory=list)
+    # On an enrolled machine: the node's credentials (``abi-node credential add
+    # NAME``) its agent gets, besides the filled secret slots' variables.
+    machine_credentials: list[str] = Field(default_factory=list)
     name: str = ""
 
-    def profile(self) -> Profile:
-        return Profile(
+    def program(self) -> Program:
+        return Program(
             id=self.id,
             command=self.command,
             args=tuple(self.args),
+            image=self.image,
             env=dict(self.env),
-            cwd=self.cwd,
+            model_env=self.model_env,
+            config_env=self.config_env,
+            config=dict(self.config),
+            config_model_key=self.config_model_key,
+            config_prompt_key=self.config_prompt_key,
+            prompt_method=self.prompt_method,
             mode=self.mode,
-            placement=dict(self.placement),
+            modes=tuple(self.modes),
+            mcp_timeout_env=self.mcp_timeout_env,
+            mcp_timeout_ms=self.mcp_timeout_ms,
+            models=dict(self.models),
+            secrets=tuple(
+                SecretSlot(
+                    name=s.name, env=s.env, provider=s.provider, required=s.required
+                )
+                for s in self.secrets
+            ),
+            allowed_env=tuple(self.allowed_env),
+            machine_credentials=tuple(self.machine_credentials),
             name=self.name or self.id,
         )
+
+
+# What a profile set before programs: a program sets them now.
+PROGRAM_FIELDS = ("command", "args", "cwd", "placement", "image")
+
+
+class AgentProfileConfiguration(BaseModel):
+    """A built-in profile: what it sets of its program. Values in ``env`` are
+    not secret; ``secrets`` names secret keys, never values."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    id: str
+    name: str = ""
+    description: str = ""
+    program: str
+    model: str
+    tools: list[str] = Field(default_factory=list)
+    prompt: str = ""
+    mode: str | None = None
+    runs: Literal["sandbox", "local"] = "sandbox"
+    secrets: dict[str, str] = Field(default_factory=dict)
+    env: dict[str, str] = Field(default_factory=dict)
+
+    @model_validator(mode="before")
+    @classmethod
+    def not_the_old_shape(cls, data: Any) -> Any:
+        """A profile before programs set its own command: the fields moved."""
+        if isinstance(data, dict):
+            old = sorted(k for k in PROGRAM_FIELDS if k in data)
+            if old:
+                raise ValueError(
+                    f"services.agent_session.profiles[{data.get('id', '?')}]: "
+                    f"{', '.join(old)} belong to a program now. Declare the program "
+                    "under services.agent_session.programs (its command, arguments, "
+                    "image, environment and models), then set the profile's program "
+                    "(its id) and model."
+                )
+        return data
+
+    def spec(self) -> tuple[str, ProfileSpec]:
+        return self.id, ProfileSpec(
+            name=self.name or self.id,
+            description=self.description,
+            program=self.program,
+            model=self.model,
+            tools=tuple(self.tools),
+            prompt=self.prompt,
+            mode=self.mode,
+            runs=self.runs,
+            secrets=dict(self.secrets),
+            env=dict(self.env),
+        )
+
+
+# Example programs (``AGENTS.md``, "Programs"): ABI's agent image puts the real
+# binaries at /usr/local/bin. Set ``image`` to that image, pinned by digest.
+CLAUDE_CODE: dict[str, Any] = {
+    "id": "claude-code",
+    "name": "Claude Code",
+    "command": "claude-agent-acp",  # the ACP adapter; it runs /usr/local/bin/claude
+    "env": {
+        "CLAUDE_CODE_EXECUTABLE": "/usr/local/bin/claude",
+        "DISABLE_AUTOUPDATER": "1",
+        # The sandbox's own temporary folder, not the engine host's.
+        "TMPDIR": "/tmp",  # nosec B108
+    },
+    "model_env": "ANTHROPIC_MODEL",
+    "prompt_method": "acp_meta",
+    "mode": "default",  # the adapter starts in "auto": no permission request
+    "modes": ["default", "acceptEdits", "plan"],
+    "mcp_timeout_env": "MCP_TOOL_TIMEOUT",
+    "mcp_timeout_ms": 600000,
+    "models": {"claude-sonnet-5": "claude-sonnet-5"},
+    "secrets": [
+        {"name": "model_key", "env": "ANTHROPIC_API_KEY", "provider": "anthropic"}
+    ],
+    "allowed_env": ["BASH_DEFAULT_TIMEOUT_MS"],
+}
+OPENCODE: dict[str, Any] = {
+    "id": "opencode",
+    "name": "OpenCode",
+    "command": "/usr/local/bin/opencode",
+    "args": ["acp"],
+    "env": {"TMPDIR": "/tmp"},  # nosec B108 - the sandbox's own temporary folder
+    "config_env": "OPENCODE_CONFIG_CONTENT",
+    "config": {
+        "$schema": "https://opencode.ai/config.json",
+        "autoupdate": False,
+        "share": "disabled",
+        "permission": {"bash": "ask", "edit": "ask"},
+    },
+    "config_model_key": "model",
+    "prompt_method": "first_prompt",
+    "models": {"claude-sonnet-5": "anthropic/claude-sonnet-5"},
+    "secrets": [
+        {"name": "model_key", "env": "ANTHROPIC_API_KEY", "provider": "anthropic"}
+    ],
+}
 
 
 class AgentSessionServiceConfiguration(BaseModel):
@@ -135,7 +310,18 @@ class AgentSessionServiceConfiguration(BaseModel):
     store: Literal["document", "in_memory"] = "document"
     live: Literal["bus", "in_memory"] = "bus"
     transport: AgentTransportConfiguration
+    programs: list[AgentProgramConfiguration] = Field(default_factory=list)
     profiles: list[AgentProfileConfiguration] = Field(default_factory=list)
+    # Single-user development: allows ``offer_check: false``, the local
+    # credential adapter (the real secret values in the agent's environment)
+    # and profiles with ``runs: local``.
+    single_user_development: bool = False
+    # The workspaces' offer, checked at each start, resume and prompt. Without
+    # the host's adapter (Nexus registers it at its start) every one is refused.
+    offer_check: bool = True
+    credentials: Literal["none", "in_memory", "local"] = "none"
+    # ABI's MCP route as an agent sees it (its sessions' ABI tools).
+    mcp_url: str | None = None
     max_live_agents: int = Field(default=8, ge=1)
     idle_stop_seconds: float = Field(default=1800.0, gt=0)
     idle_check_seconds: float = Field(default=30.0, gt=0)
@@ -143,15 +329,46 @@ class AgentSessionServiceConfiguration(BaseModel):
     text_merge_bytes: int = Field(default=4096, ge=1)
     max_event_bytes: int = Field(default=256 * 1024, ge=4096)
     stream_poll_seconds: float = Field(default=15.0, gt=0)
+    # Sessions on enrolled machines (their nodes, over NATS): off by default.
+    machines: bool = False
 
     @model_validator(mode="after")
-    def unique_profiles(self) -> AgentSessionServiceConfiguration:
+    def valid_profiles(self) -> AgentSessionServiceConfiguration:
         ids = [p.id for p in self.profiles]
         if len(ids) != len(set(ids)):
             raise ValueError("services.agent_session.profiles: each id once")
+        if not self.offer_check and not self.single_user_development:
+            raise ValueError(
+                "services.agent_session.offer_check: false needs "
+                "single_user_development: true"
+            )
+        if self.credentials == "local" and not self.single_user_development:
+            from naas_abi_core.services.agent_session.adapters.secondary.CredentialDeliveryAdapters import (
+                SINGLE_USER_ONLY,
+            )
+
+            raise ValueError(SINGLE_USER_ONLY)
+        if self.mcp_url is not None and not self.mcp_url.startswith(
+            ("https://", "http://")
+        ):
+            raise ValueError("services.agent_session.mcp_url: an http(s) URL")
+        self.catalog()  # each program and profile checked here, not at the first start
         return self
 
+    def catalog(self) -> Any:
+        from naas_abi_core.services.agent_session.ProfileService import ProfileCatalog
+
+        return ProfileCatalog(
+            programs=[p.program() for p in self.programs],
+            builtins=[p.spec() for p in self.profiles],
+            local_runs=self.single_user_development,
+        )
+
     def load(self) -> AgentSessionService:
+        from naas_abi_core.services.agent_session.adapters.secondary.CredentialDeliveryAdapters import (
+            CredentialDeliveryInMemoryAdapter,
+            CredentialDeliveryLocalAdapter,
+        )
         from naas_abi_core.services.agent_session.adapters.secondary.LivePublisherAdapters import (
             LivePublisherBusAdapter,
             LivePublisherInMemoryAdapter,
@@ -162,15 +379,20 @@ class AgentSessionServiceConfiguration(BaseModel):
         from naas_abi_core.services.agent_session.adapters.secondary.MachineStoreInMemoryAdapter import (
             MachineStoreInMemoryAdapter,
         )
+        from naas_abi_core.services.agent_session.adapters.secondary.ProfileStoreDocumentAdapter import (
+            ProfileStoreDocumentAdapter,
+        )
+        from naas_abi_core.services.agent_session.adapters.secondary.ProfileStoreInMemoryAdapter import (
+            ProfileStoreInMemoryAdapter,
+        )
         from naas_abi_core.services.agent_session.adapters.secondary.SessionStoreDocumentAdapter import (
             SessionStoreDocumentAdapter,
         )
         from naas_abi_core.services.agent_session.adapters.secondary.SessionStoreInMemoryAdapter import (
             SessionStoreInMemoryAdapter,
         )
-        from naas_abi_core.services.agent_session.adapters.secondary.StaticAdapters import (
-            ProfileResolverStaticAdapter,
-            WaitNotifierNoopAdapter,
+        from naas_abi_core.services.agent_session.adapters.secondary.WaitNotifierNotificationAdapter import (
+            WaitNotifierNotificationAdapter,
         )
         from naas_abi_core.services.agent_session.AgentSessionRunner import (
             RunnerSettings,
@@ -178,17 +400,38 @@ class AgentSessionServiceConfiguration(BaseModel):
         from naas_abi_core.services.agent_session.AgentSessionService import (
             AgentSessionService,
         )
+        from naas_abi_core.services.agent_session.ProfileService import ProfileCatalog
 
+        transport = self.transport.load()
+        profiles = ProfileCatalog(
+            programs=[p.program() for p in self.programs],
+            builtins=[p.spec() for p in self.profiles],
+            local_runs=self.single_user_development,
+            store=ProfileStoreDocumentAdapter()
+            if self.store == "document"
+            else ProfileStoreInMemoryAdapter(),
+        )
+        if self.machines:
+            from naas_abi_core.services.agent_session.adapters.secondary.AgentTransportMachineAdapter import (
+                AgentTransportMachineAdapter,
+                AgentTransportRoutingAdapter,
+            )
+
+            transport = AgentTransportRoutingAdapter(
+                transport, AgentTransportMachineAdapter()
+            )
         return AgentSessionService(
             store=SessionStoreDocumentAdapter()
             if self.store == "document"
             else SessionStoreInMemoryAdapter(),
-            transport=self.transport.load(),
+            transport=transport,
             publisher=LivePublisherBusAdapter()
             if self.live == "bus"
             else LivePublisherInMemoryAdapter(),
-            waits=WaitNotifierNoopAdapter(),
-            profiles=ProfileResolverStaticAdapter(p.profile() for p in self.profiles),
+            # The owner's "Needs you" inbox when the engine has the notification
+            # service; else the waits send nothing.
+            waits=WaitNotifierNotificationAdapter(profiles),
+            profiles=profiles,
             settings=RunnerSettings(
                 max_live_agents=self.max_live_agents,
                 idle_stop_seconds=self.idle_stop_seconds,
@@ -201,18 +444,32 @@ class AgentSessionServiceConfiguration(BaseModel):
             machine_store=MachineStoreDocumentAdapter()
             if self.store == "document"
             else MachineStoreInMemoryAdapter(),
+            offer_check=self.offer_check,
+            credentials=None
+            if self.credentials == "none"
+            else CredentialDeliveryInMemoryAdapter()
+            if self.credentials == "in_memory"
+            else CredentialDeliveryLocalAdapter(
+                single_user_development=self.single_user_development
+            ),
+            mcp_url=self.mcp_url,
         )
 
     def local_storage(self, *, document: str | None = None) -> str | None:
         """Where the sessions and the agents live (single-serving-engine ADR)."""
         reasons = []
         if self.store == "in_memory":
-            reasons.append("sessions and enrolled machines in this process")
+            reasons.append("sessions, profiles and enrolled machines in this process")
         elif document:
             reasons.append(
-                f"sessions and enrolled machines in the document service: {document}"
+                f"sessions, profiles and enrolled machines in the document service: {document}"
             )
         transport = self.transport.local_storage()
         if transport:
             reasons.append(transport)
+        if self.machines:
+            reasons.append(
+                "agents on enrolled machines, reached through this engine's NATS "
+                "connection (a turn running there ends interrupted at a handover)"
+            )
         return "; ".join(reasons) or None

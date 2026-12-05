@@ -33,6 +33,11 @@ as:AgentSessionClosed a owl:Class ;
     rdfs:label "Agent Session Closed"@en ;
     rdfs:comment "A person closed an agent session."@en .
 
+as:AgentSessionStartedDirectly a owl:Class ;
+    rdfs:subClassOf abi:LogProcess ;
+    rdfs:label "Agent Session Started Directly"@en ;
+    rdfs:comment "A person started an agent session that runs directly as them on their enrolled machine, with no sandbox: the organisation, the machine's node and the start call allowed it."@en .
+
 as:MachineEnrolled a owl:Class ;
     rdfs:subClassOf abi:LogProcess ;
     rdfs:label "Machine Enrolled"@en ;
@@ -42,6 +47,26 @@ as:MachineRemoved a owl:Class ;
     rdfs:subClassOf abi:LogProcess ;
     rdfs:label "Machine Removed"@en ;
     rdfs:comment "A machine was removed: its keys revoked, its node cut off."@en .
+
+as:AgentSessionProfileCreated a owl:Class ;
+    rdfs:subClassOf abi:LogProcess ;
+    rdfs:label "Agent Session Profile Created"@en ;
+    rdfs:comment "A Workspace Admin created a workspace agent profile."@en .
+
+as:AgentSessionProfileUpdated a owl:Class ;
+    rdfs:subClassOf abi:LogProcess ;
+    rdfs:label "Agent Session Profile Updated"@en ;
+    rdfs:comment "A Workspace Admin changed a workspace agent profile."@en .
+
+as:AgentSessionProfileDeleted a owl:Class ;
+    rdfs:subClassOf abi:LogProcess ;
+    rdfs:label "Agent Session Profile Deleted"@en ;
+    rdfs:comment "A Workspace Admin deleted a workspace agent profile."@en .
+
+as:AgentSessionOfferRefused a owl:Class ;
+    rdfs:subClassOf abi:LogProcess ;
+    rdfs:label "Agent Session Offer Refused"@en ;
+    rdfs:comment "A start, a prompt or a resume of an agent session was refused: the workspace does not offer agent sessions, or the profile's model."@en .
 
 #################################################################
 #    Data properties
@@ -57,3 +82,8 @@ as:requestKind a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "requ
 as:machineId a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "machine id"@en .
 as:owner a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "owner"@en .
 as:accountName a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "account name"@en .
+as:program a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "program"@en .
+as:model a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "model"@en .
+as:version a owl:DatatypeProperty ; rdfs:range xsd:integer ; rdfs:label "version"@en .
+as:reason a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "reason"@en .
+as:refusedAt a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "refused at"@en .

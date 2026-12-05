@@ -80,8 +80,9 @@ used (`images.json` in the state folder), when no other container uses them.
   `TMPDIR=/tmp` and `DISABLE_AUTOUPDATER=1` and the call's env (an exec does
   not get the image's ENV). A tool's permission mode is the engine's business.
 - Output: stdout as app.v1 frames (`FrameSource`) on
-  `<prefix>.out.<process id>.<secret>`, which the engine pulls with
-  `FrameReader`. It is on the node's own subtree, not a connection inbox, so
+  `<prefix>.out.<process id>.<secret>` (`contract.output_subject`), which
+  the engine pulls with `FrameReader`. The engine refuses any other subject
+  (`contract.output_subject_ok`): it pulls with its own NATS rights. It is on the node's own subtree, not a connection inbox, so
   it outlives a key rotation; it is in the queue group too. stderr: a 4 KiB
   tail for `status`. The end: a close frame `1000 exit <n>` (1011 when the
   stream was lost). The source releases itself `LINGER_SECONDS` after the

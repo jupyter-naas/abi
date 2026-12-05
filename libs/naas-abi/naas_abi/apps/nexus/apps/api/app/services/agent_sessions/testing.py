@@ -5,7 +5,8 @@ event stream arrives event by event and a client can go away during a turn.
 
 Workspaces ``ws-1`` and ``ws-2`` of ``org-1``. ``alice`` and ``bob`` are members of
 ``ws-1``, ``carol`` a member of ``ws-2``, ``dave`` a member of ``ws-1`` whose level
-does not use the feature, ``root`` a platform admin. The header ``X-Test-User``
+does not use the feature, ``ada`` an admin of ``ws-1``, ``root`` a platform admin.
+The header ``X-Test-User``
 names who signs in.
 """
 
@@ -34,6 +35,9 @@ from naas_abi.apps.nexus.apps.api.app.core.feature_flags import KNOWN_FEATURE_KE
 from naas_abi.apps.nexus.apps.api.app.services.agent_sessions.adapters.primary import (
     agent_sessions__primary_adapter__FastAPI as routes,
 )
+from naas_abi.apps.nexus.apps.api.app.services.agent_sessions.adapters.primary import (
+    agent_sessions__primary_adapter__FastAPI_profiles as profile_routes,
+)
 from naas_abi.apps.nexus.apps.api.app.services.coding_environment.testing import principal_of
 from naas_abi.apps.nexus.apps.api.app.services.iam.names import SERVICE, WORKSPACE
 from naas_abi.apps.nexus.apps.api.app.services.iam.testing import NexusIam
@@ -42,25 +46,56 @@ from naas_abi_core.engine.IEngine import IEngine
 from naas_abi_core.services.agent_session.adapters.secondary.AgentTransportInMemoryAdapter import (  # noqa: E501
     AgentTransportInMemoryAdapter,
 )
+from naas_abi_core.services.agent_session.adapters.secondary.AgentTransportMachineAdapter import (  # noqa: E501
+    AgentTransportMachineAdapter,
+    AgentTransportRoutingAdapter,
+)
 from naas_abi_core.services.agent_session.adapters.secondary.LivePublisherAdapters import (
     LivePublisherInMemoryAdapter,
+)
+from naas_abi_core.services.agent_session.adapters.secondary.ProfileStoreDocumentAdapter import (  # noqa: E501
+    ProfileStoreDocumentAdapter,
 )
 from naas_abi_core.services.agent_session.adapters.secondary.SessionStoreDocumentAdapter import (  # noqa: E501
     SessionStoreDocumentAdapter,
 )
 from naas_abi_core.services.agent_session.adapters.secondary.StaticAdapters import (
-    ProfileResolverStaticAdapter,
+    OfferCheckStaticAdapter,
     WaitNotifierNoopAdapter,
 )
-from naas_abi_core.services.agent_session.AgentSessionPorts import Profile
 from naas_abi_core.services.agent_session.AgentSessionRunner import RunnerSettings
 from naas_abi_core.services.agent_session.AgentSessionService import AgentSessionService
+from naas_abi_core.services.agent_session.ProfilePorts import ProfileSpec, Program
+from naas_abi_core.services.agent_session.ProfileService import ProfileCatalog
 from naas_abi_core.services.document.adapters.secondary.DocumentSecondaryAdapterSQLite import (  # noqa: E501
     DocumentSecondaryAdapterSQLite,
 )
 from naas_abi_core.services.document.DocumentService import DocumentService
 
-FAKE = Profile(id="fake", command="fake-acp-agent", mode="default", name="Fake")
+# The fake ACP agent as a program, which runs one model; the built-in profile ``fake``.
+FAKE_MODEL = "fake-model"
+OTHER_MODEL = "other-model"
+FAKE_PROGRAM = Program(
+    id="fake",
+    command="fake-acp-agent",
+    mode="default",
+    model_env="FAKE_MODEL",
+    models={FAKE_MODEL: "fake-own-model", OTHER_MODEL: "other-own-model"},
+    name="Fake",
+)
+FAKE_SPEC = ProfileSpec(name="Fake", program="fake", model=FAKE_MODEL, mode="default")
+
+
+def fake_profiles() -> ProfileCatalog:
+    """The fake program, and the built-in profile ``fake``; workspace profiles in the
+    document store."""
+    return ProfileCatalog(
+        programs=[FAKE_PROGRAM],
+        builtins=[("fake", FAKE_SPEC)],
+        store=ProfileStoreDocumentAdapter(),
+    )
+
+
 ROLES = ("owner", "admin", "member", "viewer")
 WITHOUT_FEATURE = "dave"
 
@@ -92,6 +127,7 @@ def sessions_iam(*, offered: bool = True) -> Iterator[NexusIam]:
     for name in ("alice", "bob"):
         nexus.grant(name, "member", one)
     nexus.grant("carol", "member", two)
+    nexus.grant("ada", "admin", one)
     nexus.features_with_roles = False
     nexus.grant(WITHOUT_FEATURE, "member", one)
     nexus.give_features(
@@ -128,16 +164,29 @@ def document_root(tmp_path: Path, kind: str = "sqlite") -> Iterator[DocumentServ
         adapter.close()
 
 
-def build_service(tmp_path: Path, nexus: NexusIam, root: DocumentService) -> AgentSessionService:
-    """The core service on the document store ``root``, wired with the test's IAM."""
+def build_service(
+    tmp_path: Path,
+    nexus: NexusIam,
+    root: DocumentService,
+    *,
+    machines: bool = False,
+    offers: OfferCheckStaticAdapter | None = None,
+) -> AgentSessionService:
+    """The core service on the document store ``root``, wired with the test's IAM.
+    ``machines``: sessions may run on enrolled machines (no node: their agents do
+    not start). ``offers``: every workspace offers every model unless given."""
+    transport: Any = AgentTransportInMemoryAdapter(state_root=str(tmp_path / "agents"))
+    if machines:
+        transport = AgentTransportRoutingAdapter(transport, AgentTransportMachineAdapter())
     service = AgentSessionService(
         store=SessionStoreDocumentAdapter(),
-        transport=AgentTransportInMemoryAdapter(state_root=str(tmp_path / "agents")),
+        transport=transport,
         publisher=LivePublisherInMemoryAdapter(),
         waits=WaitNotifierNoopAdapter(),
-        profiles=ProfileResolverStaticAdapter((FAKE,)),
+        profiles=fake_profiles(),
         settings=RunnerSettings(idle_check_seconds=0),
         stream_poll_seconds=0.5,
+        offers=offers if offers is not None else OfferCheckStaticAdapter(),
     )
     service.set_services(IEngine.Services(iam=nexus.iam, document=root))
     return service
@@ -172,6 +221,7 @@ class AsHeaderUser:
 
 def build_app(nexus: NexusIam, service: AgentSessionService | None) -> FastAPI:
     app = FastAPI()
+    app.include_router(profile_routes.router, prefix="/api/agent-sessions")
     app.include_router(routes.router, prefix="/api/agent-sessions")
     app.add_middleware(AsHeaderUser, nexus=nexus)
 

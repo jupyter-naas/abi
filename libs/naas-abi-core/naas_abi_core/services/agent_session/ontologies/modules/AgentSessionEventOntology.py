@@ -1,6 +1,8 @@
 """The audit events of ``agent_session`` (``EventService.emit``): start, prompt,
-answer, cancel and close of a session, and the enrolment and removal of a
-machine. The session's own events are in its store."""
+answer, cancel and close of a session, a start directly as the user on an
+enrolled machine, the enrolment and removal of a machine, the create, update
+and delete of a workspace profile, and an offer refusal. The session's own
+events are in its store. No event holds a secret value."""
 
 from __future__ import annotations
 
@@ -35,6 +37,11 @@ def _uris(*names: str) -> dict[str, str]:
         "machine_id": "machineId",
         "owner": "owner",
         "account_name": "accountName",
+        "program": "program",
+        "model": "model",
+        "version": "version",
+        "reason": "reason",
+        "at": "refusedAt",
     }
     base.update({name: f"{_NS}{camel[name]}" for name in names})
     return base
@@ -119,6 +126,23 @@ class AgentSessionClosed(_AgentSessionEvent):
     _object_properties: ClassVar[set[str]] = set()
 
 
+class AgentSessionStartedDirectly(_AgentSessionEvent):
+    """A person started a session that runs directly as them on their enrolled
+    machine, with no sandbox (the organisation, the node and the call allowed
+    it). Emitted with ``AgentSessionStarted``."""
+
+    _class_uri: ClassVar[str] = f"{_NS}AgentSessionStartedDirectly"
+    _name: ClassVar[str] = "AgentSessionStartedDirectly"
+    _property_uris: ClassVar[dict] = _uris("workspace_id", "profile_id", "machine_id")
+    _object_properties: ClassVar[set[str]] = set()
+
+    workspace_id: (
+        Annotated[str, Field(description="The workspace of the session.")] | None
+    ) = None
+    profile_id: Annotated[str, Field(description="The agent profile.")] | None = None
+    machine_id: Annotated[str, Field(description="The machine.")] | None = None
+
+
 class MachineEnrolled(_AgentSessionEvent):
     """A person enrolled a machine with a one-time code: its account and its
     first key were made."""
@@ -146,4 +170,72 @@ class MachineRemoved(_AgentSessionEvent):
     owner: Annotated[str, Field(description="The machine's owner.")] | None = None
     account_name: (
         Annotated[str, Field(description="The machine's service account.")] | None
+    ) = None
+
+
+class _ProfileEvent(_AgentSessionEvent):
+    _property_uris: ClassVar[dict] = _uris(
+        "workspace_id", "profile_id", "program", "model", "version"
+    )
+    _object_properties: ClassVar[set[str]] = set()
+
+    workspace_id: (
+        Annotated[str, Field(description="The workspace of the profile.")] | None
+    ) = None
+    profile_id: Annotated[str, Field(description="The agent profile.")] | None = None
+    program: Annotated[str, Field(description="The profile's program.")] | None = None
+    model: (
+        Annotated[str, Field(description="The profile's model (canonical id).")] | None
+    ) = None
+    version: (
+        Annotated[int, Field(description="The profile's stored version.")] | None
+    ) = None
+
+
+class AgentSessionProfileCreated(_ProfileEvent):
+    """A Workspace Admin created a workspace profile."""
+
+    _class_uri: ClassVar[str] = f"{_NS}AgentSessionProfileCreated"
+    _name: ClassVar[str] = "AgentSessionProfileCreated"
+
+
+class AgentSessionProfileUpdated(_ProfileEvent):
+    """A Workspace Admin changed a workspace profile."""
+
+    _class_uri: ClassVar[str] = f"{_NS}AgentSessionProfileUpdated"
+    _name: ClassVar[str] = "AgentSessionProfileUpdated"
+
+
+class AgentSessionProfileDeleted(_ProfileEvent):
+    """A Workspace Admin deleted a workspace profile."""
+
+    _class_uri: ClassVar[str] = f"{_NS}AgentSessionProfileDeleted"
+    _name: ClassVar[str] = "AgentSessionProfileDeleted"
+
+
+class AgentSessionOfferRefused(_AgentSessionEvent):
+    """A start, a prompt or a resume refused: the workspace does not offer
+    agent sessions, or the profile's model."""
+
+    _class_uri: ClassVar[str] = f"{_NS}AgentSessionOfferRefused"
+    _name: ClassVar[str] = "AgentSessionOfferRefused"
+    _property_uris: ClassVar[dict] = _uris(
+        "workspace_id", "profile_id", "model", "reason", "at"
+    )
+    _object_properties: ClassVar[set[str]] = set()
+
+    workspace_id: (
+        Annotated[str, Field(description="The workspace of the session.")] | None
+    ) = None
+    profile_id: Annotated[str, Field(description="The agent profile.")] | None = None
+    model: (
+        Annotated[str, Field(description="The profile's model (canonical id).")] | None
+    ) = None
+    reason: (
+        Annotated[str, Field(description="model_not_offered or feature_not_offered.")]
+        | None
+    ) = None
+    at: (
+        Annotated[str, Field(description="What was refused: start, prompt or resume.")]
+        | None
     ) = None

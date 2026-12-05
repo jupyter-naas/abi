@@ -1,0 +1,609 @@
+"""Agent profiles: the programs of the engine configuration, the profiles that
+run them, their checks, and the ports of the offer and the credentials.
+
+A **program** is one agent binary that the engine configuration allows: its
+command, its image, its environment defaults, how it gets its model and its
+prompt, its models (canonical id -> the program's own id), its secret slots
+and the non-secret environment keys that a profile may set.
+
+A **profile** picks a program and sets only what the program lets it set: a
+model of its list, the tools, a prompt, a first mode, where it runs, the
+secret key names of its slots and the allowed environment values. It never
+sets a command, an image, the program's model id, an endpoint or a secret's
+provider type. Built-in profiles come from the engine configuration; workspace
+profiles are documents of the ``agent_session`` store.
+
+``resolve`` merges a profile with its program into the ``Profile`` that the
+runner starts: a session keeps that copy from its start. This module imports
+no adapter.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from abc import ABC, abstractmethod
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field, replace
+from datetime import datetime
+from typing import Any, Literal
+
+from naas_abi_core.services.agent_session.AgentSessionPorts import (
+    InvalidProfileError,
+    Profile,
+    Session,
+)
+
+PROFILE_SCHEMA = 1  # ``_schema`` of a stored workspace profile
+
+# The ABI tools a profile may give its agent (over MCP, with its session key).
+TOOLS = ("list_agents", "ask_agent", "ask")
+# Where a profile's agent runs: an OpenShell sandbox, or a local process
+# (development only).
+RUNS = ("sandbox", "local")
+Runs = Literal["sandbox", "local"]
+# How a program gets the profile's prompt: ACP ``_meta.systemPrompt`` with
+# ``append`` in ``session/new`` and ``session/load``; a key of its JSON
+# configuration; else the first text block of the session's first prompt.
+PROMPT_METHODS = ("acp_meta", "config", "first_prompt")
+PromptMethod = Literal["acp_meta", "config", "first_prompt"]
+
+PROFILE_ID = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
+# A secret's key, as the secret service accepts it (``module/KEY`` too).
+SECRET_KEY = re.compile(r"[A-Za-z0-9_./:-]{1,256}")
+# A long run of letters and digits with no separator: a token, not a name.
+_TOKEN_RUN = re.compile(r"[A-Za-z0-9]{32,}")
+# A credential name on an enrolled machine (``abi-node credential add NAME``).
+MACHINE_CREDENTIAL = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}")
+ENV_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,127}")
+SLOT_NAME = re.compile(r"[a-z][a-z0-9_]{0,63}")
+PROVIDER_TYPE = re.compile(r"[a-z0-9][a-z0-9_.-]{0,63}")
+IMAGE_PINNED = re.compile(r"[^\s@]+@sha256:[0-9a-f]{64}")
+CONFIG_PATH = re.compile(r"[A-Za-z_$][A-Za-z0-9_$-]*(?:\.[A-Za-z_$][A-Za-z0-9_$-]*)*")
+
+MAX_NAME = 128
+MAX_DESCRIPTION = 2048
+MAX_PROMPT = 32 * 1024
+MAX_ENV_VALUE = 4096
+MAX_ENV = 32
+
+# Environment names that hold a secret. The rule is wide on purpose (a refused
+# name is the safe side): a part of the name, with or without an underscore.
+SECRET_NAME = re.compile(
+    r"API_?KEY|ACCESS_?KEY|PRIVATE_?KEY|SECRET|TOKEN|PASSW(?:OR)?D|PASSPHRASE"
+    r"|CREDENTIAL|COOKIE|(?:^|_)(?:KEY|PASS|AUTH)(?:$|_)|_PWD(?:$|_)",
+    re.IGNORECASE,
+)
+# Values that hold a secret: a URL with a password, ABI keys, and the common
+# forms of provider keys.
+SECRET_VALUE = re.compile(
+    r"[A-Za-z][A-Za-z0-9+.-]*://[^/\s:@]+:[^/\s@]+@"  # scheme://user:password@
+    r"|\babi_[sp]k_"  # ABI service and personal keys
+    r"|\bsk-[A-Za-z0-9_-]{16,}"  # OpenAI, Anthropic (sk-ant-...)
+    r"|\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_)"  # GitHub
+    r"|\b(?:AKIA|ASIA)[0-9A-Z]{16}\b"  # AWS access key ids
+    r"|\bxox[abposr]-"  # Slack
+    r"|\bAIza[0-9A-Za-z_-]{30,}"  # Google
+    r"|-----BEGIN [A-Z ]*PRIVATE KEY-----"
+)
+# Parts of an environment name that set the model, an endpoint, the MCP
+# configuration or how a process loads code: never a key a profile may set.
+_NOT_SETTABLE_PART = re.compile(
+    r"(?:^|_)(?:MODELS?|MCP|URL|URI|ENDPOINT|BASE|HOST|PROXY|SERVER|CONFIG|PROVIDER"
+    r"|EXECUTABLE|PATH|PRELOAD)(?:$|_)",
+    re.IGNORECASE,
+)
+_NOT_SETTABLE = frozenset(
+    {"HOME", "SHELL", "ENV", "BASH_ENV", "NODE_OPTIONS", "PYTHONSTARTUP", "TMPDIR"}
+)
+
+
+def settable_env_name(name: str) -> bool:
+    """Whether a program may list ``name`` as a key that a profile sets: never
+    a secret, the model, an endpoint, the MCP configuration or a loader key."""
+    upper = name.upper()
+    return (
+        bool(ENV_NAME.fullmatch(name))
+        and not SECRET_NAME.search(name)
+        and not _NOT_SETTABLE_PART.search(name)
+        and upper not in _NOT_SETTABLE
+        and not upper.startswith(("LD_", "DYLD_"))
+    )
+
+
+# ---------------------------------------------------------------------------
+# Programs
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class SecretSlot:
+    """A secret a program needs: the environment name its process reads, and
+    the OpenShell provider type that may hold it (so a model key goes only to
+    its vendor's hosts). A profile fills a slot with a secret key name."""
+
+    name: str
+    env: str
+    provider: str
+    required: bool = True
+
+
+@dataclass(frozen=True)
+class Program:
+    id: str
+    command: str
+    args: tuple[str, ...] = ()
+    # The agent image, pinned by digest (``<name>@sha256:<64 hex>``).
+    image: str | None = None
+    env: Mapping[str, str] = field(default_factory=dict)  # non-secret defaults
+    # The model: an environment name that gets the program's model id
+    # (``ANTHROPIC_MODEL``), and/or a key of the JSON configuration.
+    model_env: str | None = None
+    # A JSON configuration in one environment variable
+    # (``OPENCODE_CONFIG_CONTENT``): its base, and the keys (dotted paths)
+    # that get the model and the prompt.
+    config_env: str | None = None
+    config: Mapping[str, Any] = field(default_factory=dict)
+    config_model_key: str | None = None
+    config_prompt_key: str | None = None
+    prompt_method: PromptMethod = "first_prompt"
+    mode: str | None = None  # the first mode (``session/set_mode``)
+    modes: tuple[str, ...] = ()  # the modes a profile may pick (empty: any)
+    # How long an MCP tool call may take: the program's own setting.
+    mcp_timeout_env: str | None = None
+    mcp_timeout_ms: int | None = None
+    models: Mapping[str, str] = field(default_factory=dict)  # canonical -> own id
+    secrets: tuple[SecretSlot, ...] = ()
+    allowed_env: tuple[str, ...] = ()  # non-secret keys a profile may set
+    name: str = ""
+    # On an enrolled machine the node gives its own local credentials, by name
+    # (``abi-node credential add NAME``): these, and the variable of each
+    # secret slot the profile fills. No secret value goes to a machine.
+    machine_credentials: tuple[str, ...] = ()
+
+    def slot(self, name: str) -> SecretSlot | None:
+        return next((s for s in self.secrets if s.name == name), None)
+
+
+def check_program(program: Program) -> None:
+    """Raise ``ValueError`` for a program the configuration cannot hold."""
+    where = f"program {program.id!r}"
+    if not PROFILE_ID.fullmatch(program.id):
+        raise ValueError(f"{where}: an id of lower-case letters, digits, - and _")
+    if not program.command:
+        raise ValueError(f"{where}: a command")
+    if program.image is not None and not IMAGE_PINNED.fullmatch(program.image):
+        raise ValueError(f"{where}: an image pinned by digest (<name>@sha256:<hex>)")
+    if not program.models:
+        raise ValueError(f"{where}: at least one model")
+    if program.model_env is None and program.config_model_key is None:
+        raise ValueError(f"{where}: model_env or config_model_key gives the model")
+    if (
+        program.config_model_key or program.config_prompt_key
+    ) and not program.config_env:
+        raise ValueError(f"{where}: a configuration key needs config_env")
+    if program.prompt_method == "config" and not program.config_prompt_key:
+        raise ValueError(f"{where}: prompt_method config needs config_prompt_key")
+    for key in (program.config_model_key, program.config_prompt_key):
+        if key is not None and not CONFIG_PATH.fullmatch(key):
+            raise ValueError(f"{where}: {key!r} is not a dotted configuration key")
+    named = [program.model_env, program.config_env, program.mcp_timeout_env]
+    for name in [*named, *program.env, *(s.env for s in program.secrets)]:
+        if name is not None and not ENV_NAME.fullmatch(name):
+            raise ValueError(f"{where}: {name!r} is not an environment name")
+    for name, value in program.env.items():
+        if SECRET_NAME.search(name) or SECRET_VALUE.search(value):
+            raise ValueError(f"{where}: the default {name} looks like a secret")
+    slots = [s.name for s in program.secrets]
+    if len(slots) != len(set(slots)):
+        raise ValueError(f"{where}: each secret slot once")
+    for name in program.machine_credentials:
+        if not MACHINE_CREDENTIAL.fullmatch(name):
+            raise ValueError(f"{where}: {name!r} is not a machine credential name")
+    for slot in program.secrets:
+        if not SLOT_NAME.fullmatch(slot.name):
+            raise ValueError(f"{where}: secret slot {slot.name!r}: a lower-case name")
+        if not PROVIDER_TYPE.fullmatch(slot.provider):
+            raise ValueError(f"{where}: secret slot {slot.name!r}: a provider type")
+    reserved = {n for n in named if n} | {s.env for s in program.secrets}
+    for name in program.allowed_env:
+        if name in reserved or not settable_env_name(name):
+            raise ValueError(
+                f"{where}: {name} cannot be set by a profile (a secret, the model, "
+                "an endpoint, the MCP configuration or a loader key)"
+            )
+    for canonical, own in program.models.items():
+        if not canonical or not own:
+            raise ValueError(f"{where}: a model needs a canonical id and its own id")
+    if program.mode is not None and program.modes and program.mode not in program.modes:
+        raise ValueError(f"{where}: its mode {program.mode!r} is not in its modes")
+    if program.mcp_timeout_ms is not None and program.mcp_timeout_ms < 1:
+        raise ValueError(f"{where}: mcp_timeout_ms is positive")
+
+
+# ---------------------------------------------------------------------------
+# Profiles
+# ---------------------------------------------------------------------------
+
+# The fields a profile sets: anything else in an input is refused by name.
+SPEC_FIELDS = (
+    "name",
+    "description",
+    "program",
+    "model",
+    "tools",
+    "prompt",
+    "mode",
+    "runs",
+    "secrets",
+    "env",
+)
+# What a workspace profile never sets, and why (the refusal says it).
+_NOT_A_PROFILE_FIELD = {
+    "command": "a command",
+    "args": "a command",
+    "image": "an image",
+    "endpoint": "an endpoint",
+    "base_url": "an endpoint",
+    "url": "an endpoint",
+    "model_id": "the program's model id",
+    "provider": "a secret's provider type",
+    "providers": "a secret's provider type",
+    "placement": "a placement",
+}
+
+
+@dataclass(frozen=True)
+class ProfileSpec:
+    """What a profile sets (a create, or the whole of an update)."""
+
+    name: str
+    program: str
+    model: str
+    description: str = ""
+    tools: tuple[str, ...] = ()
+    prompt: str = ""
+    mode: str | None = None
+    runs: Runs = "sandbox"
+    secrets: Mapping[str, str] = field(default_factory=dict)  # slot -> key name
+    env: Mapping[str, str] = field(default_factory=dict)
+
+
+def spec_from_input(data: Mapping[str, Any]) -> ProfileSpec:
+    """A spec from a request's fields. A field a profile never sets (a
+    command, an image, an endpoint, the program's model id, a provider type)
+    or does not know is refused by name."""
+    for key in data:
+        if key in _NOT_A_PROFILE_FIELD:
+            raise InvalidProfileError(
+                f"A profile does not set {_NOT_A_PROFILE_FIELD[key]} ({key}): "
+                "its program does"
+            )
+        if key not in SPEC_FIELDS:
+            raise InvalidProfileError(f"A profile has no field {key!r}")
+    try:
+        return ProfileSpec(
+            name=str(data.get("name") or ""),
+            description=str(data.get("description") or ""),
+            program=str(data.get("program") or ""),
+            model=str(data.get("model") or ""),
+            tools=tuple(str(t) for t in data.get("tools") or ()),
+            prompt=str(data.get("prompt") or ""),
+            mode=None if data.get("mode") in (None, "") else str(data["mode"]),
+            runs=data.get("runs") or "sandbox",
+            secrets={
+                str(k): str(v) for k, v in dict(data.get("secrets") or {}).items()
+            },
+            env={str(k): str(v) for k, v in dict(data.get("env") or {}).items()},
+        )
+    except (TypeError, ValueError, AttributeError) as exc:
+        raise InvalidProfileError(f"A profile's fields are not valid: {exc}") from None
+
+
+@dataclass(frozen=True)
+class AgentProfile:
+    """A built-in profile (``builtin``, no workspace) or a workspace profile."""
+
+    id: str
+    spec: ProfileSpec
+    builtin: bool = False
+    workspace_id: str | None = None
+    # The IAM container of the call that created it (a workspace's).
+    container: str | None = None
+    version: int = 0  # the store's compare-and-set version (0: not stored)
+    created_by: str | None = None
+    created_at: datetime | None = None
+    updated_at: datetime | None = None
+
+    def but(self, **changes: Any) -> AgentProfile:
+        return replace(self, **changes)
+
+
+@dataclass(frozen=True)
+class ProfileView:
+    """A profile as a caller lists it: ``usable`` (the caller may start it,
+    ``UseProfile``) and ``model_offered`` (the workspace offers its model)."""
+
+    profile: AgentProfile
+    usable: bool
+    model_offered: bool
+
+
+def check_profile_id(profile_id: str) -> None:
+    if not PROFILE_ID.fullmatch(profile_id or ""):
+        raise InvalidProfileError(
+            "A profile id is 1 to 64 lower-case letters, digits, - and _, "
+            "starting with a letter or a digit"
+        )
+
+
+def secret_key_name(key: str) -> bool:
+    """Whether ``key`` is a secret's key name, and not a value pasted in its
+    place: the secret service's form, and no known token form (``sk-...``,
+    ``ghp_...``) or long run of letters and digits."""
+    return (
+        bool(SECRET_KEY.fullmatch(key or ""))
+        and not SECRET_VALUE.search(key)
+        and not _TOKEN_RUN.search(key)
+    )
+
+
+def _said(name: str, pattern: re.Pattern[str]) -> str:
+    """A name a message may repeat: one of ``pattern`` that is not a value."""
+    if (
+        pattern.fullmatch(name)
+        and not SECRET_VALUE.search(name)
+        and not _TOKEN_RUN.search(name)
+    ):
+        return repr(name)
+    return "(a name that is not valid: not repeated)"
+
+
+def check_spec(
+    spec: ProfileSpec,
+    programs: Mapping[str, Program],
+    *,
+    local_runs: bool = False,
+) -> Program:
+    """Each field of ``spec`` against its program; the program.
+    ``local_runs``: the deployment lets a profile run as a local process
+    (``single_user_development``); else ``runs: local`` is refused."""
+    if not spec.name.strip() or len(spec.name) > MAX_NAME:
+        raise InvalidProfileError(f"A profile has a name of 1 to {MAX_NAME} characters")
+    if len(spec.description) > MAX_DESCRIPTION:
+        raise InvalidProfileError(
+            f"A profile's description has at most {MAX_DESCRIPTION} characters"
+        )
+    program = programs.get(spec.program)
+    if program is None:
+        raise InvalidProfileError(f"There is no program {spec.program!r}")
+    if spec.model not in program.models:
+        raise InvalidProfileError(
+            f"The program {program.id} does not run the model {spec.model!r}: "
+            f"one of {sorted(program.models)}"
+        )
+    unknown = [t for t in spec.tools if t not in TOOLS]
+    if unknown or len(set(spec.tools)) != len(spec.tools):
+        raise InvalidProfileError(
+            f"A profile's tools are some of {list(TOOLS)}, once each"
+        )
+    if len(spec.prompt) > MAX_PROMPT or "\x00" in spec.prompt:
+        raise InvalidProfileError(
+            f"A profile's prompt has at most {MAX_PROMPT} characters"
+        )
+    if spec.mode is not None and program.modes and spec.mode not in program.modes:
+        raise InvalidProfileError(
+            f"The program {program.id} has no mode {spec.mode!r}: one of {list(program.modes)}"
+        )
+    if spec.runs not in RUNS:
+        raise InvalidProfileError(f"A profile runs in one of {list(RUNS)}")
+    if spec.runs == "local" and not local_runs:
+        raise InvalidProfileError(
+            "A profile runs as a local process only in single-user development"
+        )
+    for slot_name, key in spec.secrets.items():
+        if program.slot(slot_name) is None:
+            raise InvalidProfileError(
+                f"The program {program.id} has no secret slot {_said(slot_name, SLOT_NAME)}"
+            )
+        if not secret_key_name(key):
+            # The message never repeats the value: it may be a real key.
+            raise InvalidProfileError(
+                f"The secret slot {slot_name} takes a secret's key name, not a value"
+            )
+    for slot in program.secrets:
+        if slot.required and slot.name not in spec.secrets:
+            raise InvalidProfileError(
+                f"The program {program.id} needs its secret slot {slot.name!r}"
+            )
+    if len(spec.env) > MAX_ENV:
+        raise InvalidProfileError(f"A profile sets at most {MAX_ENV} environment keys")
+    for name, value in spec.env.items():
+        if name not in program.allowed_env:
+            raise InvalidProfileError(
+                f"The program {program.id} does not let a profile set "
+                f"{_said(name, ENV_NAME)}"
+            )
+        if len(value) > MAX_ENV_VALUE or "\x00" in value or SECRET_VALUE.search(value):
+            raise InvalidProfileError(
+                f"The value of {name} is not allowed: no secret value and at most "
+                f"{MAX_ENV_VALUE} characters (a secret goes in a secret slot)"
+            )
+    return program
+
+
+# ---------------------------------------------------------------------------
+# Resolution: a profile and its program -> what the runner starts
+# ---------------------------------------------------------------------------
+
+
+def _set_key(config: dict[str, Any], path: str, value: Any) -> None:
+    *parents, last = path.split(".")
+    node = config
+    for part in parents:
+        child = node.get(part)
+        if not isinstance(child, dict):
+            child = node[part] = {}
+        node = child
+    node[last] = value
+
+
+def resolve(profile: AgentProfile, program: Program) -> Profile:
+    """The ``Profile`` the runner starts: the program's command and image, its
+    environment defaults, then the profile's allowed values, then the model
+    (and the prompt, for a program that takes it in its configuration). The
+    secret slots carry key names only: ``CredentialDelivery`` gives values."""
+    spec = profile.spec
+    own_model = program.models[spec.model]
+    env = dict(program.env)
+    env.update(spec.env)
+    if program.model_env:
+        env[program.model_env] = own_model
+    if program.config_env:
+        config = json.loads(json.dumps(program.config))  # a deep copy
+        if program.config_model_key:
+            _set_key(config, program.config_model_key, own_model)
+        if (
+            program.config_prompt_key
+            and spec.prompt
+            and program.prompt_method == "config"
+        ):
+            _set_key(config, program.config_prompt_key, spec.prompt)
+        env[program.config_env] = json.dumps(config, separators=(",", ":"))
+    if program.mcp_timeout_env and program.mcp_timeout_ms:
+        env[program.mcp_timeout_env] = str(program.mcp_timeout_ms)
+    placement: dict[str, str] = {}
+    if program.image:
+        placement["image"] = program.image
+    credentials = list(program.machine_credentials)
+    credentials += [s.env for s in program.secrets if s.name in spec.secrets]
+    if credentials:
+        # Names only, for an enrolled machine's node (its own local values).
+        placement["credentials"] = ",".join(dict.fromkeys(credentials))
+    return Profile(
+        id=profile.id,
+        command=program.command,
+        args=tuple(program.args),
+        env=env,
+        mode=spec.mode or program.mode,
+        placement=placement,
+        name=spec.name,
+        program=program.id,
+        model=spec.model,
+        tools=tuple(spec.tools),
+        prompt=spec.prompt,
+        prompt_method=program.prompt_method,
+        runs=spec.runs,
+        secrets=tuple(
+            (slot.env, slot.provider, spec.secrets[slot.name])
+            for slot in program.secrets
+            if slot.name in spec.secrets
+        ),
+        builtin=profile.builtin,
+        version=profile.version,
+    )
+
+
+# ---------------------------------------------------------------------------
+# Ports
+# ---------------------------------------------------------------------------
+
+
+class StoredProfileNotFound(KeyError):
+    pass
+
+
+class ProfileStore(ABC):
+    """Workspace profiles. ``create`` is create-only; ``put`` replaces the
+    profile at ``profile.version`` (compare-and-set) and returns it at its new
+    version; ``delete`` removes it at ``version``. A lost compare-and-set
+    raises ``StoreConflict``."""
+
+    @abstractmethod
+    def create(self, profile: AgentProfile) -> AgentProfile: ...
+
+    @abstractmethod
+    def put(self, profile: AgentProfile) -> AgentProfile: ...
+
+    @abstractmethod
+    def get(self, workspace_id: str, profile_id: str) -> AgentProfile: ...
+
+    @abstractmethod
+    def delete(self, workspace_id: str, profile_id: str, version: int) -> None: ...
+
+    @abstractmethod
+    def list(self, workspace_id: str) -> list[AgentProfile]:
+        """Every profile of the workspace, by id (at most ``MAX_PROFILES``)."""
+
+
+# The most profiles one workspace holds.
+MAX_PROFILES = 200
+
+
+class OfferCheck(ABC):
+    """What the workspace of a session offers. It reads the IAM container of
+    the session's start call (bound to the caller), never a request field.
+    The host that knows the offers (Nexus) registers its adapter at start."""
+
+    @abstractmethod
+    def feature_offered(self, container: str | None) -> bool:
+        """Whether the workspace of ``container`` offers agent sessions."""
+
+    @abstractmethod
+    def model_offered(self, container: str | None, model: str) -> bool:
+        """Whether the workspace of ``container`` offers the model (canonical id)."""
+
+    @abstractmethod
+    def default_model(self, container: str | None) -> str | None:
+        """The workspace's default model (no profile switches to it in this
+        version: a model that is not offered is refused)."""
+
+
+class CredentialDelivery(ABC):
+    """The credentials of a session's agent process.
+
+    * ``launch``: the environment of the profile's secret slots, for the
+      launch. A sandbox adapter gives placeholders (the sandbox resolves them
+      at its egress); only the local adapter (development) gives real values.
+    * ``mcp_headers``: the headers of ABI's MCP server in ``session/new`` and
+      ``session/load``, with the session's key as the agent sees it.
+    * ``rotate``: a new MCP key for a live agent; False when the adapter
+      cannot change it under a live agent (the runner then restarts it
+      between turns).
+    * ``revoke``: the session's credentials end (idle stop, close, failure,
+      engine shutdown). It can be done again.
+
+    No value goes to a log, an event or an error.
+    """
+
+    @abstractmethod
+    def launch(self, session: Session, profile: Profile) -> dict[str, str]: ...
+
+    @abstractmethod
+    def mcp_headers(self, session: Session, key: str | None) -> dict[str, str]: ...
+
+    @abstractmethod
+    def rotate(self, session: Session, key: str) -> bool: ...
+
+    @abstractmethod
+    def revoke(self, session: Session) -> None: ...
+
+
+def builtin_profiles(
+    entries: Sequence[tuple[str, ProfileSpec]],
+    programs: Mapping[str, Program],
+    *,
+    local_runs: bool = False,
+) -> dict[str, AgentProfile]:
+    """The built-in profiles of the configuration, each checked (``ValueError``)."""
+    profiles: dict[str, AgentProfile] = {}
+    for profile_id, spec in entries:
+        try:
+            check_profile_id(profile_id)
+            check_spec(spec, programs, local_runs=local_runs)
+        except InvalidProfileError as exc:
+            raise ValueError(f"profile {profile_id!r}: {exc}") from None
+        if profile_id in profiles:
+            raise ValueError(f"profile {profile_id!r}: each id once")
+        profiles[profile_id] = AgentProfile(id=profile_id, spec=spec, builtin=True)
+    return profiles

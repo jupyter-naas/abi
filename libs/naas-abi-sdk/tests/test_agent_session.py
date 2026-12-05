@@ -111,6 +111,85 @@ def test_start_and_answer_send_their_values():
     assert not answer.HasField("option_id")
 
 
+def test_profile_calls_send_their_values_and_read_the_views():
+    client = AsyncMock()
+    stored = pb.AgentProfile(
+        id="reviewer",
+        version=1,
+        workspace_id="ws-1",
+        spec=pb.ProfileSpec(
+            name="Reviewer",
+            program="claude-code",
+            model="claude-sonnet-5",
+            tools=["ask"],
+            runs="sandbox",
+            secrets={"model_key": "WORKSPACE_MODEL_KEY"},
+        ),
+    )
+    client.list_profiles.return_value = pb.ListProfilesResponse(
+        items=[pb.ProfileView(profile=stored, usable=True, model_offered=False)]
+    )
+    client.create_profile.return_value = pb.CreateProfileResponse(profile=stored)
+    client.update_profile.return_value = pb.UpdateProfileResponse(profile=stored)
+    client.delete_profile.return_value = pb.DeleteProfileResponse()
+    sessions = FACTORIES["agent_session"](client)
+
+    async def drive():
+        views = await sessions.list_profiles(workspace_id="ws-1")
+        created = await sessions.create_profile(
+            "reviewer",
+            {
+                "name": "Reviewer",
+                "program": "claude-code",
+                "model": "claude-sonnet-5",
+                "secrets": {"model_key": "WORKSPACE_MODEL_KEY"},
+            },
+            workspace_id="ws-1",
+        )
+        await sessions.update_profile(
+            "reviewer",
+            {"name": "R", "program": "p", "model": "m"},
+            workspace_id="ws-1",
+            version=1,
+        )
+        await sessions.delete_profile("reviewer", workspace_id="ws-1")
+        return views, created
+
+    views, created = asyncio.run(drive())
+    assert (views[0].usable, views[0].model_offered) == (True, False)
+    assert views[0].profile.spec.secrets == {"model_key": "WORKSPACE_MODEL_KEY"}
+    assert (created.id, created.version, created.spec.tools) == ("reviewer", 1, ["ask"])
+    sent = client.create_profile.call_args.args[0]
+    assert (sent.workspace_id, sent.profile_id) == ("ws-1", "reviewer")
+    assert dict(sent.spec.secrets) == {"model_key": "WORKSPACE_MODEL_KEY"}
+    assert client.update_profile.call_args.args[0].version == 1
+    assert not client.delete_profile.call_args.args[0].HasField("version")
+
+
+def test_a_start_on_a_machine_sends_the_machine_and_the_mode_asked():
+    client = AsyncMock()
+    client.start.return_value = pb.StartResponse(
+        session=pb.AgentSession(
+            id="s-1", state="starting", owner="m", machine_id="m-1", direct=False
+        )
+    )
+    sessions = FACTORIES["agent_session"](client)
+
+    async def drive():
+        hosted = await sessions.start(workspace_id="ws-1", profile_id="fake")
+        on_machine = await sessions.start(
+            workspace_id="ws-1", profile_id="fake", machine_id="m-1", direct=True
+        )
+        return hosted, on_machine
+
+    _, session = asyncio.run(drive())
+    hosted, on_machine = (call.args[0] for call in client.start.call_args_list)
+    assert not hosted.HasField("machine_id") and hosted.direct is False
+    assert on_machine.machine_id == "m-1" and on_machine.direct is True
+    # The session's real mode: jailed, though direct mode was asked.
+    assert (session.machine_id, session.direct) == ("m-1", False)
+
+
 def test_a_follow_that_fails_after_its_open_backs_off_then_gives_up():
     from naas_abi_sdk.services.errors import ProviderUnavailable
 

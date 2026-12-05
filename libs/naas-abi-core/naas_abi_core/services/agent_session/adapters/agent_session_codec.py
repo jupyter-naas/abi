@@ -23,6 +23,11 @@ from naas_abi_core.services.agent_session.AgentSessionPorts import (
     SessionState,
 )
 from naas_abi_core.services.agent_session.MachinePorts import Machine, MachineState
+from naas_abi_core.services.agent_session.ProfilePorts import (
+    AgentProfile,
+    ProfileSpec,
+    ProfileView,
+)
 
 # A follow frame closes once its events reach this size, or this count.
 FRAME_BYTES = 512 * 1024
@@ -46,11 +51,19 @@ def session_to_pb(session: Session) -> pb.AgentSession:
         ],
         last_seq=session.last_seq,
         version=session.version,
+        direct=session.direct,
     )
     message.created_at.FromDatetime(session.created_at)
     message.updated_at.FromDatetime(session.updated_at)
     message.last_activity_at.FromDatetime(session.last_activity_at)
-    for name in ("container", "acp_session_id", "mode", "current_turn_id", "runner"):
+    for name in (
+        "container",
+        "acp_session_id",
+        "mode",
+        "current_turn_id",
+        "runner",
+        "machine_id",
+    ):
         value = getattr(session, name)
         if value is not None:
             setattr(message, name, value)
@@ -98,6 +111,8 @@ def pb_to_session(message: pb.AgentSession) -> Session:
         last_seq=message.last_seq,
         runner=_optional(message, "runner"),
         version=message.version,
+        machine_id=_optional(message, "machine_id"),
+        direct=message.direct,
     )
 
 
@@ -226,4 +241,109 @@ def pb_to_machine(message: pb.Machine) -> Machine:
         created_at=message.created_at.ToDatetime(tzinfo=UTC),
         last_seen_at=at("last_seen_at"),
         removed_at=at("removed_at"),
+    )
+
+
+# -- profiles ---------------------------------------------------------------------------
+
+
+def spec_to_pb(spec: ProfileSpec) -> pb.ProfileSpec:
+    message = pb.ProfileSpec(
+        name=spec.name,
+        description=spec.description,
+        program=spec.program,
+        model=spec.model,
+        tools=list(spec.tools),
+        prompt=spec.prompt,
+        runs=spec.runs,
+    )
+    if spec.mode is not None:
+        message.mode = spec.mode
+    message.secrets.update(spec.secrets)
+    message.env.update(spec.env)
+    return message
+
+
+def pb_to_spec_input(message: pb.ProfileSpec) -> dict[str, Any]:
+    """The request fields of a spec, for ``spec_from_input`` (which checks them)."""
+    return {
+        "name": message.name,
+        "description": message.description,
+        "program": message.program,
+        "model": message.model,
+        "tools": list(message.tools),
+        "prompt": message.prompt,
+        "mode": _optional(message, "mode"),
+        "runs": message.runs or "sandbox",
+        "secrets": dict(message.secrets),
+        "env": dict(message.env),
+    }
+
+
+def pb_to_spec(message: pb.ProfileSpec) -> ProfileSpec:
+    data = pb_to_spec_input(message)
+    return ProfileSpec(
+        name=data["name"],
+        description=data["description"],
+        program=data["program"],
+        model=data["model"],
+        tools=tuple(data["tools"]),
+        prompt=data["prompt"],
+        mode=data["mode"],
+        runs=data["runs"],
+        secrets=data["secrets"],
+        env=data["env"],
+    )
+
+
+def profile_to_pb(profile: AgentProfile) -> pb.AgentProfile:
+    message = pb.AgentProfile(
+        id=profile.id,
+        spec=spec_to_pb(profile.spec),
+        builtin=profile.builtin,
+        version=profile.version,
+    )
+    for name in ("workspace_id", "container", "created_by"):
+        value = getattr(profile, name)
+        if value is not None:
+            setattr(message, name, value)
+    for name in ("created_at", "updated_at"):
+        value = getattr(profile, name)
+        if value is not None:
+            getattr(message, name).FromDatetime(value)
+    return message
+
+
+def pb_to_profile(message: pb.AgentProfile) -> AgentProfile:
+    def at(name: str) -> Any:
+        if not message.HasField(name):
+            return None
+        return getattr(message, name).ToDatetime(tzinfo=UTC)
+
+    return AgentProfile(
+        id=message.id,
+        spec=pb_to_spec(message.spec),
+        builtin=message.builtin,
+        workspace_id=_optional(message, "workspace_id"),
+        container=_optional(message, "container"),
+        version=message.version,
+        created_by=_optional(message, "created_by"),
+        created_at=at("created_at"),
+        updated_at=at("updated_at"),
+    )
+
+
+def view_to_pb(view: ProfileView) -> pb.ProfileView:
+    return pb.ProfileView(
+        profile=profile_to_pb(view.profile),
+        usable=view.usable,
+        model_offered=view.model_offered,
+    )
+
+
+def pb_to_view(message: pb.ProfileView) -> ProfileView:
+    return ProfileView(
+        profile=pb_to_profile(message.profile),
+        usable=message.usable,
+        model_offered=message.model_offered,
     )
