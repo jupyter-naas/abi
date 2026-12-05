@@ -1,0 +1,765 @@
+"""Agents in an OpenShell sandbox, with the fake gateway: the transport
+contract, one sandbox for each session, the profile's secrets and the MCP key
+as the sandbox's credentials, and the sweep of an engine that takes the lease."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import secrets
+import sys
+import threading
+import time
+from collections.abc import Iterator
+from dataclasses import dataclass, replace
+from pathlib import Path
+from typing import Any, cast
+
+import pytest
+from naas_abi_sdk.openshell.fake_gateway import FakeState, fake_gateway
+
+from naas_abi_core import logger
+from naas_abi_core.services.agent_session.adapters.secondary.McpSessionKeyAdapters import (
+    McpSessionKeyInMemoryAdapter,
+)
+from naas_abi_core.services.agent_session.adapters.secondary.OpenShellSandboxAdapters import (
+    MCP_KEY_ENV,
+    SANDBOX_PURPOSE,
+    AgentTransportOpenShellAdapter,
+    CredentialDeliveryOpenShellAdapter,
+    SandboxUnavailableError,
+    SessionSandboxesOpenShellAdapter,
+)
+from naas_abi_core.services.agent_session.adapters.secondary.StaticAdapters import (
+    FakeClock,
+)
+from naas_abi_core.services.agent_session.AgentSessionPorts import (
+    PLACEMENT_ENVIRONMENT,
+    PLACEMENT_WORKDIR,
+    EventKind,
+    InvalidContentError,
+    LaunchSpec,
+    Profile,
+    SessionState,
+)
+from naas_abi_core.services.agent_session.AgentSessionRunner import RunnerSettings
+from naas_abi_core.services.agent_session.McpKeyPorts import mcp_resource
+from naas_abi_core.services.agent_session.tests.agent_session_transport__generic_test import (
+    GenericAgentTransportTest,
+    Rpc,
+)
+from naas_abi_core.services.agent_session.tests.support import (
+    build,
+    catalog,
+    of_kind,
+    wait_state,
+    wait_turn_end,
+)
+from naas_abi_core.services.coding_environment.adapters.secondary.OpenShellAdapter_test import (
+    _adapter,
+)
+from naas_abi_core.services.coding_environment.CodingEnvironmentPorts import (
+    ProvisionTimeoutError,
+)
+from naas_abi_core.services.coding_environment.CodingEnvironmentService import (
+    CodingEnvironmentService,
+)
+from naas_abi_core.services.iam.IAMPorts import PermissionDeniedError
+from naas_abi_core.services.iam.names import anywhere
+from naas_abi_core.services.iam.tests.authorization_contract import contract_iam, wire
+from naas_abi_core.services.iam.tests.iam_harness import NEXUS, IAMHarness, statement
+from naas_abi_core.services.secret.Secret import Secret
+from naas_abi_core.services.secret.Secret_authorization_test import MemorySecrets
+
+FAKE_AGENT = (
+    "-m",
+    "naas_abi_core.services.agent_session.testing.fake_acp_agent",
+    "--state-dir",
+    "state",
+)
+KEY = "MODEL_API_KEY"
+MCP_URL = "https://api.example.com/api/agent-sessions/mcp"
+
+
+class _Services:
+    """The engine's services, as ``set_services`` hands them to an adapter."""
+
+    def __init__(self, coding_environment: Any) -> None:
+        self._ce = coding_environment
+
+    def coding_environment_available(self) -> bool:
+        return self._ce is not None
+
+    @property
+    def coding_environment(self) -> Any:
+        return self._ce
+
+
+def _split(environment_id: str) -> tuple[str, str]:
+    workspace, sandbox = environment_id.split(".")
+    return workspace, sandbox
+
+
+# -- the transport contract -----------------------------------------------------------
+
+
+class TestOpenShellTransport(GenericAgentTransportTest):
+    """The agent runs in a sandbox of the fake gateway (a local process whose
+    folder is the sandbox's root)."""
+
+    HAS_PROCESSES = True
+
+    @pytest.fixture
+    def transport(self, tmp_path: Path) -> Iterator[AgentTransportOpenShellAdapter]:
+        with fake_gateway() as (address, state):
+            self.ce = CodingEnvironmentService(_adapter(address))
+            self.state = state
+            self.environments: dict[str, str] = {}
+            adapter = AgentTransportOpenShellAdapter()
+            adapter.wire_services(_Services(self.ce))
+            yield adapter
+
+    def _environment(self, owner: str, session_id: str) -> str:
+        if session_id not in self.environments:
+            self.environments[session_id] = self.ce.provision(
+                template_id="agents", name=f"agent-{session_id}", user_id=owner
+            ).id
+        return self.environments[session_id]
+
+    def spec(self, owner: str = "alice", session_id: str = "s1") -> LaunchSpec:
+        return LaunchSpec(
+            command=sys.executable,
+            args=FAKE_AGENT,
+            env={"AGENT_SETTING": "on"},
+            owner=owner,
+            session_id=session_id,
+            placement={
+                PLACEMENT_ENVIRONMENT: self._environment(owner, session_id),
+                PLACEMENT_WORKDIR: "/sandbox",
+            },
+        )
+
+    def state_dir(self, transport, owner, session_id):
+        return Path(self.state.roots[_split(self.environments[session_id])]) / "state"
+
+
+def test_the_transport_runs_the_command_with_the_launch_env_only(monkeypatch):
+    monkeypatch.setenv("ENGINE_ONLY_SETTING", "of-the-engine")
+    with fake_gateway() as (address, _state):
+        ce = CodingEnvironmentService(_adapter(address))
+        transport = AgentTransportOpenShellAdapter()
+        transport.wire_services(_Services(ce))
+        env = ce.provision(template_id="agents", name="agent-s1", user_id="alice").id
+
+        async def run() -> dict:
+            connection = await transport.open(
+                LaunchSpec(
+                    command=sys.executable,
+                    args=FAKE_AGENT,
+                    env={"AGENT_SETTING": "on"},
+                    owner="alice",
+                    session_id="s1",
+                    placement={
+                        PLACEMENT_ENVIRONMENT: env,
+                        PLACEMENT_WORKDIR: "/sandbox/proj",
+                    },
+                    cwd="sub",
+                )
+            )
+            try:
+                assert connection.cwd == "/sandbox/proj/sub"
+                rpc = Rpc(connection)
+                session_id = await rpc.open_session()
+                await rpc.prompt(session_id, "env")
+                return json.loads(rpc.said()[-1])
+            finally:
+                await connection.close()
+
+        said = asyncio.run(run())
+        assert "AGENT_SETTING" in said["env"]
+        # The sandbox's defaults, and nothing of the engine's environment.
+        assert "TMPDIR" in said["env"] and "ENGINE_ONLY_SETTING" not in said["env"]
+
+
+def test_the_transport_refuses_a_secret_value_a_missing_sandbox_and_a_cwd_outside():
+    transport = AgentTransportOpenShellAdapter()
+
+    async def run(spec: LaunchSpec) -> None:
+        await transport.open(spec)
+
+    base = LaunchSpec(
+        command="agent",
+        owner="alice",
+        session_id="s1",
+        placement={PLACEMENT_ENVIRONMENT: "w.e"},
+    )
+    with pytest.raises(ValueError, match="placeholders"):
+        asyncio.run(run(LaunchSpec(**{**base.__dict__, "secret_env": {"K": "v"}})))
+    with pytest.raises(SandboxUnavailableError):
+        asyncio.run(run(LaunchSpec(command="agent", owner="alice", session_id="s1")))
+    for outside in ("../other", "a/../../b", ".."):
+        with pytest.raises(ValueError, match="leaves"):
+            asyncio.run(run(LaunchSpec(**{**base.__dict__, "cwd": outside})))
+    with pytest.raises(ValueError, match="relative"):
+        asyncio.run(run(LaunchSpec(**{**base.__dict__, "cwd": "/opt/app"})))
+    # A name that starts with two dots is a name: the cwd passes, and the open
+    # fails only for want of coding_environment.
+    for inside in ("..cache", "./src", ""):
+        with pytest.raises(SandboxUnavailableError):
+            asyncio.run(run(LaunchSpec(**{**base.__dict__, "cwd": inside})))
+
+
+# -- sessions in sandboxes, through the service -------------------------------------------
+
+
+@dataclass
+class World:
+    ce: CodingEnvironmentService
+    h: IAMHarness
+    state: FakeState
+    memory: MemorySecrets
+    value: str
+
+
+@pytest.fixture
+def world() -> Iterator[World]:
+    with fake_gateway() as (address, state):
+        iam = contract_iam()
+        iam._register_catalog(NEXUS)
+        memory = MemorySecrets()
+        # Made at run time: no token-like value in the source.
+        value = "fake-model-key-" + secrets.token_hex(8)
+        memory.values[KEY] = value
+        secret = wire(Secret([memory]), iam)
+        ce = wire(CodingEnvironmentService(_adapter(address)), iam, secret=secret)
+        yield World(ce, IAMHarness(iam), state, memory, value)
+
+
+def _owner(world: World, name: str = "alice"):
+    user = world.h.user(name)
+    world.h.grant(
+        user.id,
+        statement(
+            "Allow",
+            ["coding_environment:*"],
+            anywhere(f"coding_environment:environment/{user.id}/*"),
+        ),
+        statement("Allow", ["secret:Use"], [f"abi:secret:secret/{KEY}"]),
+    )
+    return user
+
+
+AGENT = Profile(
+    id="sandboxed",
+    command=sys.executable,
+    args=FAKE_AGENT,
+    name="Sandboxed",
+    secrets=(("ANTHROPIC_API_KEY", "abi-claude-code", KEY),),
+    tools=("list_agents",),
+)
+HOUR = 3600.0
+
+
+class _Keys(McpSessionKeyInMemoryAdapter):
+    """Session keys in memory, with each value minted (the test's own)."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.values: list[str] = []
+
+    def mint(self, session, **kwargs):
+        key = super().mint(session, **kwargs)
+        self.values.append(key.value)
+        return key
+
+
+@dataclass
+class Running:
+    service: Any
+    sandboxes: SessionSandboxesOpenShellAdapter
+    credentials: CredentialDeliveryOpenShellAdapter
+    keys: list[str]
+    mcp_keys: _Keys
+    clock: FakeClock
+
+
+@pytest.fixture
+def running(world: World, tmp_path: Path) -> Iterator[Running]:
+    sandboxes = SessionSandboxesOpenShellAdapter(
+        template="agents", name_prefix="agent-", ready_timeout_seconds=5
+    )
+    credentials = CredentialDeliveryOpenShellAdapter()
+    mcp_keys, clock = _Keys(), FakeClock()
+    service = build(
+        tmp_path,
+        # Idle at once: the test stops the agents when it calls the check.
+        settings=RunnerSettings(idle_check_seconds=0, idle_stop_seconds=0),
+        transport=AgentTransportOpenShellAdapter(),
+        profiles=catalog(AGENT),
+        credentials=credentials,
+        sandboxes=sandboxes,
+        mcp_url=MCP_URL,
+        mcp_keys=mcp_keys,
+        clock=clock,
+    )
+    service.set_services(cast(Any, _EngineServices(world.ce)))
+    service.start_runner("engine-1")
+    yield Running(service, sandboxes, credentials, mcp_keys.values, mcp_keys, clock)
+    service.stop_runner()
+
+
+class _EngineServices(_Services):
+    def secret_available(self) -> bool:
+        return False
+
+    def events_available(self) -> bool:
+        return False
+
+    def notification_available(self) -> bool:
+        return False
+
+    def __getattr__(self, name: str) -> Any:
+        if name.endswith("_available"):
+            return lambda: False
+        raise AttributeError(name)
+
+
+def _start(world: World, running: Running, user, **kw):
+    with world.h.as_(actor="api", on_behalf_of=user):
+        return running.service.start(workspace_id="ws-1", profile_id="sandboxed", **kw)
+
+
+def _said(service, session_id: str, word: str) -> dict:
+    turn = service.prompt(session_id, word)
+    wait_turn_end(service, session_id, turn)
+    texts = [e.data["text"] for e in of_kind(service, session_id, EventKind.TEXT)]
+    return json.loads(texts[-1])
+
+
+def test_a_session_runs_in_its_own_sandbox_with_placeholders_only(
+    world, running, caplog_lines
+):
+    alice = _owner(world)
+    session = _start(world, running, alice)
+    wait_state(running.service, session.id, "idle")
+    stored = running.service.store.get_session(session.id)
+    assert stored.environment_id
+    workspace, sandbox = _split(stored.environment_id)
+    assert (workspace, sandbox) in world.state.sandboxes
+    # The model key: a grant of the program slot's provider type.
+    grants = [
+        p
+        for (ws, _name), p in world.state.providers.items()
+        if ws == workspace and p.type == "abi-claude-code"
+    ]
+    assert [dict(g.credentials) for g in grants] == [{"ANTHROPIC_API_KEY": world.value}]
+    # The MCP key: its own provider, attached to this sandbox only.
+    mcp = [
+        p
+        for (ws, _name), p in world.state.providers.items()
+        if ws == workspace and p.type == "abi-mcp"
+    ]
+    assert [dict(p.credentials) for p in mcp] == [{MCP_KEY_ENV: running.keys[-1]}]
+    assert {p.metadata.name for p in grants + mcp} <= set(
+        world.state.attached[(workspace, sandbox)]
+    )
+    # The agent sees names, and the header holds the placeholder.
+    said = _said(running.service, session.id, "env")
+    assert {"ANTHROPIC_API_KEY", MCP_KEY_ENV} <= set(said["env"])
+    servers = _said(running.service, session.id, "mcp")["mcp"]
+    assert [s["name"] for s in servers] == ["abi"] and servers[0]["url"] == MCP_URL
+    header = servers[0]["headers"]["Authorization"]
+    assert header.startswith("Bearer openshell:resolve:env:")
+    assert running.keys[-1] not in header
+    # No value in a log line or an event.
+    texts = json.dumps([e.data for e in running.service.store.read_events(session.id)])
+    for value in (world.value, *running.keys):
+        assert value not in texts
+        assert not any(value in line for line in caplog_lines)
+
+
+def test_a_new_key_reaches_the_sandbox_under_the_same_placeholder(world, running):
+    alice = _owner(world)
+    session = _start(world, running, alice)
+    wait_state(running.service, session.id, "idle")
+    stored = running.service.store.get_session(session.id)
+    with world.h.as_(actor="engine", on_behalf_of=alice):
+        before = world.ce.credential_placeholder(
+            workspace_id=stored.environment_id, env_var=MCP_KEY_ENV
+        )
+    new_key = "fake-mcp-key-" + secrets.token_hex(8)
+    assert running.credentials.rotate(stored, new_key) is True
+    workspace, _ = _split(stored.environment_id)
+    mcp = [
+        p
+        for (ws, _n), p in world.state.providers.items()
+        if ws == workspace and p.type == "abi-mcp"
+    ]
+    assert [dict(p.credentials) for p in mcp] == [{MCP_KEY_ENV: new_key}]
+    with world.h.as_(actor="engine", on_behalf_of=alice):
+        assert (
+            world.ce.credential_placeholder(
+                workspace_id=stored.environment_id, env_var=MCP_KEY_ENV
+            )
+            == before
+        )
+
+
+def _mcp_values(world: World, environment_id: str) -> list[dict[str, str]]:
+    workspace, _ = _split(environment_id)
+    return [
+        dict(p.credentials)
+        for (ws, _n), p in world.state.providers.items()
+        if ws == workspace and p.type == "abi-mcp"
+    ]
+
+
+def test_the_runner_rotates_the_key_in_the_sandbox_and_ends_the_old_one_after_its_grace(
+    world, running
+):
+    """``rotates_live``: the new key goes to the sandbox's MCP provider under
+    the live agent; the old key works for the grace (the agent sends the new
+    value at its next request), then it is revoked."""
+    assert running.credentials.rotates_live is True
+    alice = _owner(world)
+    session = _start(world, running, alice)
+    wait_state(running.service, session.id, "idle")
+    runner, keys = running.service.runner, running.mcp_keys
+    first = running.service.store.get_session(session.id)
+    assert _mcp_values(world, first.environment_id) == [{MCP_KEY_ENV: keys.values[-1]}]
+    running.clock.advance(4 * HOUR + 1)
+    assert runner.renew_keys() == [session.id]
+    renewed = running.service.store.get_session(session.id)
+    assert renewed.mcp_key.previous.key_id == first.mcp_key.key_id
+    assert _mcp_values(world, renewed.environment_id) == [
+        {MCP_KEY_ENV: keys.values[-1]}
+    ]
+    starts = [
+        e
+        for e in of_kind(running.service, session.id, EventKind.STATUS)
+        if e.data["state"] == "starting"
+    ]
+    assert len(starts) == 1  # the same agent: no restart
+    with world.h.as_(actor="api", on_behalf_of=alice):
+        for each in (first, renewed):  # both during the grace
+            ref = each.mcp_key.ref
+            assert running.service.mcp_session(mcp_resource(session.id, ref))
+    running.clock.advance(runner.settings.mcp_key_grace_seconds)
+    assert runner.renew_keys() == []  # ends the grace
+    assert not keys.is_active(first.mcp_key.key_id)
+    assert keys.is_active(renewed.mcp_key.key_id)
+    assert running.service.store.get_session(session.id).mcp_key.previous is None
+
+
+def test_a_sandbox_with_no_mcp_grant_backs_off_and_mints_no_key_at_each_check(
+    world, running
+):
+    """``rotate`` is false when the sandbox holds no MCP grant: the agent keeps
+    its key, the new one is revoked, and the next try waits (60 s, then twice
+    as long), not each idle check."""
+    alice = _owner(world)
+    session = _start(world, running, alice)
+    wait_state(running.service, session.id, "idle")
+    runner, keys = running.service.runner, running.mcp_keys
+    first = running.service.store.get_session(session.id)
+    workspace, _ = _split(first.environment_id)
+    for name in [
+        n
+        for (ws, n), p in world.state.providers.items()
+        if ws == workspace and p.type == "abi-mcp"
+    ]:
+        del world.state.providers[(workspace, name)]
+    running.clock.advance(4 * HOUR + 1)
+    assert runner.renew_keys() == []
+    assert len(keys.minted) == 2 and keys.revoked == [keys.minted[1]]
+    assert running.service.store.get_session(session.id).mcp_key == first.mcp_key
+    for _ in range(3):  # idle checks before the backoff ends: no mint
+        running.clock.advance(15)
+        assert runner.renew_keys() == []
+    assert len(keys.minted) == 2
+    running.clock.advance(15)  # 60 s after the failure: one more try
+    assert runner.renew_keys() == []
+    assert len(keys.minted) == 3
+    running.clock.advance(60)  # now 120 s: no try yet
+    assert runner.renew_keys() == []
+    assert len(keys.minted) == 3
+    assert running.service.store.get_session(session.id).state == SessionState.IDLE
+
+
+def test_the_sandbox_stays_while_stopped_and_goes_at_the_close(world, running):
+    alice = _owner(world)
+    session = _start(world, running, alice)
+    wait_state(running.service, session.id, "idle")
+    environment = running.service.store.get_session(session.id).environment_id
+    workspace, sandbox = _split(environment)
+    running.service.runner._call(running.service.runner._stop_idle())
+    wait_state(running.service, session.id, "stopped")
+    assert (workspace, sandbox) in world.state.sandboxes
+    # The agent's credentials end with it; the sandbox stays.
+    assert not [p for (ws, _n), p in world.state.providers.items() if ws == workspace]
+    with world.h.as_(actor="api", on_behalf_of=alice):
+        running.service.resume(session.id)
+    wait_state(running.service, session.id, "idle")
+    assert running.service.store.get_session(session.id).environment_id == environment
+    with world.h.as_(actor="api", on_behalf_of=alice):
+        running.service.close(session.id)
+    assert (workspace, sandbox) not in world.state.sandboxes
+    assert not [p for (ws, _n), p in world.state.providers.items() if ws == workspace]
+
+
+def test_a_failed_start_deletes_its_sandbox(world, running):
+    alice = _owner(world)
+    world.memory.values.pop(KEY)  # the grant fails: no secret to give
+    session = _start(world, running, alice)
+    wait_state(running.service, session.id, "failed")
+    environment = running.service.store.get_session(session.id).environment_id
+    assert environment
+    assert _split(environment) not in world.state.sandboxes
+    error = of_kind(running.service, session.id, EventKind.ERROR)[-1]
+    assert error.data["code"] == "start_failed"
+
+
+def test_an_owner_who_lost_the_right_gets_no_sandbox(world, running):
+    bob = world.h.user("bob")  # no right on environments
+    session = _start(world, running, bob)
+    wait_state(running.service, session.id, "failed")
+    assert not world.state.sandboxes
+
+
+def _grants(world: World, environment_id: str) -> list:
+    workspace, sandbox = _split(environment_id)
+    return [
+        p
+        for (ws, _n), p in world.state.providers.items()
+        if ws == workspace and p.metadata.labels.get("abi.sandbox") == sandbox
+    ]
+
+
+def test_the_engine_that_takes_the_lease_deletes_the_sandboxes_of_closed_and_gone_sessions(
+    world, running
+):
+    alice = _owner(world)
+    kept = _start(world, running, alice)
+    wait_state(running.service, kept.id, "idle")
+    with world.h.as_(actor="engine", on_behalf_of=alice):
+        # The marked sandbox of a session that is gone.
+        gone = world.ce.provision(
+            template_id="agents", name="agent-gone0", purpose=SANDBOX_PURPOSE
+        ).id
+        # A person's own environments: one with the prefix, one without.
+        demo = world.ce.provision(template_id="agents", name="agent-demo").id
+        other = world.ce.provision(template_id="agents", name="dev").id
+    with world.h.as_(actor="engine"):
+        deleted = running.sandboxes.sweep(running.service.runner._sandbox_kept)
+    assert deleted == ["gone0"]
+    assert _split(gone) not in world.state.sandboxes
+    assert _split(demo) in world.state.sandboxes
+    assert _split(other) in world.state.sandboxes
+    kept_env = running.service.store.get_session(kept.id).environment_id
+    assert _split(kept_env) in world.state.sandboxes
+
+
+def test_a_start_whose_sandbox_is_not_ready_in_time_deletes_it(
+    world, running, monkeypatch
+):
+    alice = _owner(world)
+    provision = world.ce.provision
+
+    def not_ready_yet(**kw):
+        return replace(provision(**kw), agent_ready=False)
+
+    def too_late(**kw):
+        raise ProvisionTimeoutError("The sandbox was not ready in time")
+
+    monkeypatch.setattr(world.ce, "provision", not_ready_yet)
+    monkeypatch.setattr(world.ce, "wait_until_ready", too_late)
+    session = _start(world, running, alice)
+    wait_state(running.service, session.id, "failed")
+    # ensure did not return: no id recorded, the sandbox found by its name.
+    assert not running.service.store.get_session(session.id).environment_id
+    assert not world.state.sandboxes
+
+
+def _held(world: World, monkeypatch, method: str):
+    """Holds ``world.ce.<method>`` until ``release``: ``entered`` when it
+    waits, ``done`` when it returned."""
+    entered, release, done = threading.Event(), threading.Event(), threading.Event()
+    real = getattr(world.ce, method)
+
+    def held(**kw):
+        entered.set()
+        release.wait(30)
+        if method == "provision":
+            status = real(**kw)
+            done.set()
+            return replace(status, agent_ready=False)  # then the ready wait
+        try:
+            return real(**kw)
+        finally:
+            done.set()
+
+    monkeypatch.setattr(world.ce, method, held)
+    return entered, release, done
+
+
+def _until(check, seconds: float = 10.0) -> bool:
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        if check():
+            return True
+        time.sleep(0.05)
+    return check()
+
+
+def test_a_close_while_the_sandbox_waits_to_be_ready_deletes_it(
+    world, running, monkeypatch
+):
+    alice = _owner(world)
+    entered, release, done = _held(world, monkeypatch, "wait_until_ready")
+    monkeypatch.setattr(
+        world.ce,
+        "provision",
+        lambda _real=world.ce.provision, **kw: replace(_real(**kw), agent_ready=False),
+    )
+    session = _start(world, running, alice)
+    assert entered.wait(10)
+    assert world.state.sandboxes  # made, not ready yet
+    with world.h.as_(actor="api", on_behalf_of=alice):
+        running.service.close(session.id)
+    assert not world.state.sandboxes  # by its name: no id recorded yet
+    release.set()
+    assert done.wait(10)
+    time.sleep(0.2)  # the late check finds the session closed
+    assert not world.state.sandboxes
+    assert running.service.store.get_session(session.id).state == SessionState.CLOSED
+
+
+def test_a_close_while_the_sandbox_is_made_deletes_it_once_made(
+    world, running, monkeypatch
+):
+    alice = _owner(world)
+    entered, release, done = _held(world, monkeypatch, "provision")
+    session = _start(world, running, alice)
+    assert entered.wait(10)
+    with world.h.as_(actor="api", on_behalf_of=alice):
+        running.service.close(session.id)
+    assert not world.state.sandboxes  # not made yet
+    release.set()
+    assert done.wait(10)
+    assert _until(lambda: not world.state.sandboxes)
+    assert running.service.store.get_session(session.id).state == SessionState.CLOSED
+
+
+def test_the_engine_that_takes_the_lease_revokes_the_grants_of_a_crashed_one(
+    world, running
+):
+    alice = _owner(world)
+    session = _start(world, running, alice)
+    wait_state(running.service, session.id, "idle")
+    environment = running.service.store.get_session(session.id).environment_id
+    assert {p.type for p in _grants(world, environment)} == {
+        "abi-claude-code",
+        "abi-mcp",
+    }
+    # A crash: the engine stops with nothing interrupted and nothing revoked.
+    runner = running.service.runner
+
+    async def crashed(detail: str) -> None:
+        return None
+
+    runner._interrupt_all = crashed
+    try:
+        running.service.stop_runner()
+    finally:
+        del runner._interrupt_all
+    assert running.service.store.get_session(session.id).runner == "engine-1"
+    assert _grants(world, environment)
+    # The next engine takes the lease: the session is stopped, its sandbox
+    # stays, and it holds no grant.
+    running.service.start_runner("engine-2")
+    wait_state(running.service, session.id, "stopped")
+    assert _split(environment) in world.state.sandboxes
+    assert _grants(world, environment) == []
+
+
+def test_a_sweep_the_engine_may_not_list_deletes_nothing_and_warns(
+    world, running, caplog_lines, monkeypatch
+):
+    alice = _owner(world)
+    with world.h.as_(actor="engine", on_behalf_of=alice):
+        gone = world.ce.provision(
+            template_id="agents", name="agent-gone0", purpose=SANDBOX_PURPOSE
+        ).id
+
+    def refused() -> list:
+        raise PermissionDeniedError("coding_environment:ListAllEnvironments", "*")
+
+    monkeypatch.setattr(world.ce, "list_all_environments", refused)
+    with world.h.as_(actor="engine"):
+        assert running.sandboxes.sweep(lambda _id: False) == []
+    assert _split(gone) in world.state.sandboxes
+    assert any("were not listed" in line for line in caplog_lines)
+
+
+# -- start with a repository and a branch -------------------------------------------------
+
+
+def test_start_checks_the_repository_and_the_branch(world, running):
+    alice = _owner(world)
+    for kw in (
+        {"repository": "no-slash"},
+        {"repository": "a/b", "branch": "-x"},
+        {"repository": "a/b", "branch": "a..b"},
+        {"repository": "a/b", "branch": "HEAD"},
+        {"repository": "a/b", "branch": "refs/heads/main"},
+        {"branch": "main"},
+    ):
+        with pytest.raises(InvalidContentError):
+            _start(world, running, alice, **kw)
+
+
+def test_a_repository_needs_sandboxes(tmp_path):
+    service = build(tmp_path)
+    service.start_runner("engine-1")
+    try:
+        with pytest.raises(InvalidContentError, match="no sandbox"):
+            service.start(workspace_id="ws-1", profile_id="fake", repository="a/b")
+    finally:
+        service.stop_runner()
+
+
+def test_the_sandbox_name_and_the_workdir(world):
+    sandboxes = SessionSandboxesOpenShellAdapter(template="agents", name_prefix="t-")
+    assert sandboxes.name_of("abc") == "t-abc"
+    assert sandboxes.session_of("t-abc") == "abc"
+    assert sandboxes.session_of("x-abc") is None
+    session = _session(repository="org/proj")
+    assert sandboxes.workdir(session) == "/sandbox/proj"
+    assert sandboxes.workdir(_session()) == "/sandbox"
+
+
+def _session(**kw):
+    from datetime import UTC, datetime
+
+    from naas_abi_core.services.agent_session.AgentSessionPorts import Session
+
+    now = datetime.now(UTC)
+    return Session(
+        id="s1",
+        owner="alice",
+        workspace_id="ws-1",
+        profile_id="p",
+        state=SessionState.STARTING,
+        created_at=now,
+        updated_at=now,
+        last_activity_at=now,
+        **kw,
+    )
+
+
+@pytest.fixture
+def caplog_lines() -> Iterator[list[str]]:
+    lines: list[str] = []
+    handler = logger.add(lambda message: lines.append(str(message)), level="DEBUG")
+    yield lines
+    logger.remove(handler)

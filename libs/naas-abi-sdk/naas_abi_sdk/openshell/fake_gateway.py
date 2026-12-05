@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import asyncio
 import fcntl
+import hashlib
 import os
 import pty
 import struct
@@ -60,6 +61,8 @@ class FakeState:
     fail_ready: bool = False
     fail_next_attach: bool = False
     calls: list[str] = field(default_factory=list)
+    # The providers whose values ``UpdateProvider`` changed, in order.
+    updates: list[str] = field(default_factory=list)
     # The adapter's roles, as GetCurrentUser gives them: ["operator"] stands
     # for an mTLS operator on a gateway with OIDC.
     roles: list[str] = field(default_factory=list)
@@ -162,6 +165,24 @@ class FakeOpenShell(pb_grpc.OpenShellServicer):
         # The answer of a gateway never holds a credential's value.
         shown = d.Provider()
         shown.CopyFrom(provider)
+        shown.ClearField("credentials")
+        return pb.ProviderResponse(provider=shown)
+
+    async def UpdateProvider(self, request, context):
+        ws = _ws(request.workspace_scope)
+        key = (ws, request.provider.metadata.name)
+        found = self.s.providers.get(key)
+        if found is None:
+            await context.abort(grpc.StatusCode.NOT_FOUND, "provider not found")
+        if request.provider.type and request.provider.type != found.type:
+            await context.abort(
+                grpc.StatusCode.INVALID_ARGUMENT, "a provider's type does not change"
+            )
+        for name, value in request.provider.credentials.items():
+            found.credentials[name] = value
+        self.s.updates.append(request.provider.metadata.name)
+        shown = d.Provider()
+        shown.CopyFrom(found)
         shown.ClearField("credentials")
         return pb.ProviderResponse(provider=shown)
 
@@ -305,8 +326,21 @@ class FakeOpenShell(pb_grpc.OpenShellServicer):
             "HOME": self.s.roots[(ws, sandbox)],
         }
         for name in self.s.attached.get((ws, sandbox), []):
-            for key in self.s.providers[(ws, name)].credentials:
-                env[key] = f"openshell:resolve:env:v1_{key}"
+            provider = self.s.providers[(ws, name)]
+            profile = self.s.profiles.get((ws, provider.type))
+            stable = {
+                var
+                for c in (profile.credentials if profile is not None else ())
+                if c.stable_placeholder
+                for var in c.env_vars
+            }
+            for key in provider.credentials:
+                if key in stable:
+                    # One opaque handle for the provider's whole life.
+                    handle = hashlib.sha256(f"{ws}/{name}/{key}".encode()).hexdigest()
+                    env[key] = f"openshell:resolve:env:s{handle}_{key}"
+                else:
+                    env[key] = f"openshell:resolve:env:v1_{key}"
         env.update(request.environment)
         return env
 

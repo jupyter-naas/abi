@@ -42,7 +42,7 @@ reaches it only through its owner, as `environment/${principal.id}/*`.
 |---|---|
 | list | `ListTemplates`: each `template`; `ListEnvironments`: each `environment` of the user |
 | read | `GetStatus`, `GetLogs`: `environment` |
-| write | `GetAccess` (returns a credential), `Start`, `Stop`, `Delete`: `environment`; `Provision`: `environment/<the call's user>/-` (creates); `Exec` (`open_process`), `GrantSecret` (`grant_secret`, with `secret:Use` on the key): `environment`, in process only (no NATS subject) |
+| write | `GetAccess` (returns a credential), `Start`, `Stop`, `Delete`: `environment`; `Provision`: `environment/<the call's user>/-` (creates); `Exec` (`open_process`, `credential_placeholder`), `GrantSecret` (`grant_secret`, with `secret:Use` on the key; `grant_credential`, `rotate_credential`, `revoke_credential`, `credential_grants`): `environment`, in process only (no NATS subject) |
 | admin | `ListAllEnvironments`: each `environment`; `EnsureUser`: `coder_user/<principal id>` |
 
 - **Resources.** `environment/<owner principal id>/<environment id>` is personal,
@@ -174,11 +174,24 @@ coding_environment_adapter:
   stopped. A sandbox of another workspace is never adopted. The existing
   sandbox keeps its clone: a `repository` asked again is not cloned, and no
   token is minted.
+- **A purpose** (`provision(purpose=...)`, in process only: no NATS field sets
+  it) marks a sandbox that the engine makes for its own use: the label
+  `abi.purpose`, read back as `WorkspaceStatus.purpose` (`agent_session` marks
+  its sessions' sandboxes `agent-session`, and its sweep deletes only those).
+  A second provision adopts a sandbox only with the same purpose, or both
+  with none; else `WorkspaceNameConflictError`. A purpose is 1 to 40
+  lowercase letters, digits and `-`.
 - **Images.** A template is an image pinned by digest
   (`<name>@sha256:<digest>`); a reference without a digest is refused, in the
   configuration and in the constructor. ABI's agent image is
-  `docker/images/agent-sandbox`, published by
-  `.github/workflows/build_agent_sandbox_image.yml`, which prints its digest.
+  `docker/images/agent-sandbox`, for `linux/amd64` and `linux/arm64`,
+  published by `.github/workflows/build_agent_sandbox_image.yml`: each
+  platform builds on a runner of its own architecture and its CLIs must start
+  (`--version`, ACP `initialize`); then one multi-arch index joins them, and
+  the workflow prints the index digest. Use that digest: the runtime pulls the
+  platform of its host. The CLI versions are in the image folder's
+  `package.json`, with the sha512 of each package (both architectures'
+  binaries too) in its `package-lock.json`, which `npm ci` checks.
 - **Policy.** The adapter writes the whole policy at create: files read-write
   on `/sandbox` and `/tmp` only (not `/var/tmp`), the network denied except the
   `egress` hosts (by host, port and binary), the forge for `/usr/bin/git`, and
@@ -188,7 +201,9 @@ coding_environment_adapter:
   into each workspace (updated when they exist): `abi-claude-code`, `abi-codex`
   (an API key; with a `websocket` endpoint for `/v1/responses`, else Codex falls
   back to HTTPS), `abi-opencode` (OpenRouter, Anthropic or OpenAI key) and
-  `abi-forgejo-git`. A profile names binaries by their real path: OpenShell
+  `abi-forgejo-git`, and `abi-mcp` (ABI's MCP route: a bearer credential
+  `ABI_MCP_KEY` with a **stable placeholder**, its endpoint the host of the
+  MCP URL; imported once `use_mcp_endpoint` sets it). A profile names binaries by their real path: OpenShell
   checks the kernel path of the process, not a link, so the image puts the real
   `claude`, `codex` and `opencode` binaries at `/usr/local/bin`.
 - **Grants (`grant_secret`).** The service checks `GrantSecret` on the
@@ -199,6 +214,41 @@ coding_environment_adapter:
   `openshell:resolve:env:...`; the proxy puts the value in at the profile's
   endpoints only. A second grant of the same variable replaces the first. The
   value is never returned, logged or in an error (gRPC error texts are scrubbed).
+- **A caller's own credential** (in process only, for the engine's
+  `agent_session`; see its `AGENTS.md`, "Sandboxes"):
+  - `grant_credential(workspace_id, profile, env_var, value, label)`: a value
+    that the caller made (an agent session's MCP key), not a secret of the
+    secret service, in a provider of `profile` attached to this one sandbox
+    (`GrantSecret`). `label` says where it comes from, never the value.
+  - `rotate_credential(workspace_id, provider, value)`: a new value of that
+    provider (`GrantSecret`), with OpenShell's `UpdateProvider`.
+    `RotateProviderCredential` is not used: it takes no value (it starts a
+    refresh that the gateway owns). A credential with a stable placeholder
+    keeps it, and a process that runs sends the new value at its next request
+    (checked live: about 8 seconds). A provider of another sandbox is never
+    changed.
+  - `revoke_credential(workspace_id, provider)`: detach and delete it
+    (`GrantSecret`); safe to repeat.
+  - `credential_grants(workspace_id)`: the credentials granted to the sandbox
+    that are still attached (`grant_secret` and `grant_credential`: its
+    providers of kind `grant`), each with its provider, profile and
+    variable, never a value (`GrantSecret`). An unknown sandbox has none. An
+    engine that starts after a crash finds there what to revoke.
+  - `credential_placeholder(workspace_id, env_var)`: the placeholder that the
+    sandbox's processes see in `env_var` (`Exec`), read from the sandbox. A
+    stable placeholder (`openshell:resolve:env:s<hex>_NAME`) is resolved only
+    in that form: give that text to a process (a header), not the bare
+    `openshell:resolve:env:NAME`. The text is checked to be a placeholder; an
+    error never shows it.
+  - `use_mcp_endpoint(url)`: ABI's MCP route as a sandbox reaches it. Its host
+    goes on the allow-list of new sandboxes for the agent binaries, and the
+    `abi-mcp` profile's endpoint becomes that host and port.
+- **Branches.** `provision(repository=..., branch=...)` checks out `branch`
+  after the clone, or makes it from the default branch when the repository
+  has none of that name. The name is checked (`branch_name_ok`: segments of
+  letters, digits, `.`, `_`, `-`, split by `/`, no `..`, no segment that ends
+  with `.lock` or `.`, not `HEAD` and not under `refs/`) and given after `--`.
+  A branch needs a repository.
 - **Git.** `git_url` is the forge's root (`http(s)://host[:port]`; a sub-path
   is refused). `provision(repository="<owner>/<name>")` needs the caller's forge
   user (Nexus calls `source_control.ensure_user` first; else
@@ -239,7 +289,10 @@ coding_environment_adapter:
   goes too, in all three cases. A command that clears its environment escapes
   the mark. `resize` needs stdin open. A background child that keeps stdout open
   makes the gateway end the exec with code 74.
-- **In process only.** `open_process` and `grant_secret` have no NATS subject:
+- **In process only.** `open_process`, `grant_secret`, `grant_credential`,
+  `rotate_credential`, `revoke_credential`, `credential_grants`,
+  `credential_placeholder` and `use_mcp_endpoint` have no NATS subject, and
+  no NATS field sets `provision`'s `purpose`:
   the NATS client and a service on another adapter raise
   `NotImplementedError`. An agent session service runs in the engine that owns
   the adapter and speaks ACP over the `SandboxProcess` stream.

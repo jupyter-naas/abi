@@ -28,7 +28,10 @@ workspace. A start may name one of the caller's enrolled machines
 (``machine_id``) and ask to run there directly as the caller (``direct``): a
 machine the caller does not own is a 404, as one that does not exist, and an
 offline one is ``MACHINE_OFFLINE`` (409). The session's ``machine_id`` and
-``direct`` (its real mode) come back with it. In a view (``view_as``), the person's sessions are private: the list
+``direct`` (its real mode) come back with it. A start on ABI may name a
+``repository`` of the platform's forge and a ``branch``: they are cloned into
+the session's sandbox (``INVALID_REQUEST`` for a bad name, or where agents run
+in no sandbox). In a view (``view_as``), the person's sessions are private: the list
 is empty and a session is a 404.
 
 Errors of the service keep their code: ``{"detail": {"code": ..., "message":
@@ -180,6 +183,9 @@ def session_json(session: Session) -> dict[str, Any]:
         "last_activity_at": session.last_activity_at.isoformat(),
         "machine_id": session.machine_id,
         "direct": session.direct,
+        "environment_id": session.environment_id,
+        "repository": session.repository,
+        "branch": session.branch,
     }
 
 
@@ -211,6 +217,11 @@ class StartRequest(BaseModel):
     machine_id: str | None = Field(default=None, min_length=1, max_length=256)
     # Ask to run directly as the caller on that machine (else in its sandbox).
     direct: bool = False
+    # Clone this repository (<owner>/<name> of the platform's forge) into the
+    # session's sandbox, on this branch (checked out, or made). The service
+    # checks both names.
+    repository: str | None = Field(default=None, min_length=3, max_length=201)
+    branch: str | None = Field(default=None, min_length=1, max_length=200)
 
 
 class PromptRequest(BaseModel):
@@ -259,6 +270,8 @@ async def start_session(
                 prompt=prompt,
                 machine_id=body.machine_id,
                 direct=body.direct,
+                repository=body.repository,
+                branch=body.branch,
             )
 
     return session_json(await _call(start))

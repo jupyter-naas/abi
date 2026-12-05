@@ -63,6 +63,9 @@ def session_to_data(session: Session) -> dict[str, Any]:
         "last_activity_at": _utc(session.last_activity_at),
         "machine_id": session.machine_id,
         "direct": session.direct,
+        "environment_id": session.environment_id,
+        "repository": session.repository,
+        "branch": session.branch,
         # The profile resolved at the start: names of secrets, never values.
         "profile": None
         if session.profile is None
@@ -116,6 +119,10 @@ def session_from_data(data: dict[str, Any], version: int) -> Session:
         # Absent in a session stored before machines: ABI (hosted).
         machine_id=data.get("machine_id"),
         direct=bool(data.get("direct")),
+        # Absent in a session stored before sandboxes: none.
+        environment_id=data.get("environment_id"),
+        repository=data.get("repository"),
+        branch=data.get("branch"),
         # Absent in a session stored before profile copies: resolved again.
         profile=launch_profile_from_data(data.get("profile")),
         # Absent in a session stored before MCP keys: none.

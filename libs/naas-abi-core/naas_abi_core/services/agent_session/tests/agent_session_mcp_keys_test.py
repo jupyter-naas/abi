@@ -657,6 +657,44 @@ def test_a_failed_write_during_a_renewal_keeps_the_old_key_and_revokes_the_new(
         w.service.stop_runner()
 
 
+class _FailPutBack(_FailOnce):
+    """A store whose write of a key with no previous one fails once."""
+
+    def put_session(self, session: Any) -> Any:
+        key = session.mcp_key
+        if self.armed and key is not None and key.previous is None:
+            self.armed = False
+            raise RuntimeError("store down")
+        return self._store.put_session(session)
+
+
+def test_a_failed_rotation_whose_write_back_fails_keeps_the_agents_key(
+    tmp_path: Path,
+):
+    """One failure is counted, and the grace's end never revokes the key that
+    the agent holds."""
+    from naas_abi_core.services.agent_session.adapters.secondary.SessionStoreInMemoryAdapter import (
+        SessionStoreInMemoryAdapter,
+    )
+
+    store = _FailPutBack(SessionStoreInMemoryAdapter())
+    w = world(tmp_path, store=store, delivery=_RotationFails())
+    w.service.start_runner("engine-1")
+    try:
+        session = started(w)
+        w.clock.advance(4 * HOUR)
+        store.armed = True
+        assert w.service.runner.renew_keys() == []
+        _revoked(w, w.keys.minted[1], "rotation failed")
+        assert w.service.runner._lives[session.id].mcp_failures == 1
+        w.clock.advance(GRACE + 1)
+        w.service.runner.renew_keys()  # no grace to end: the agent's key stays
+        assert w.keys.is_active(session.mcp_key.key_id)
+        assert w.service.mcp_session(resource_of(session)).id == session.id
+    finally:
+        w.service.stop_runner()
+
+
 def test_an_agent_without_http_mcp_gets_no_server_and_no_live_key(tmp_path: Path):
     w = world(tmp_path)
     w.service.start_runner("engine-1")

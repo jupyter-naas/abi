@@ -116,6 +116,7 @@ def build(
     stream_poll_seconds: float = 15.0,
     offers: Any = None,
     credentials: Any = None,
+    sandboxes: Any = None,
     mcp_url: str | None = None,
     mcp_keys: Any = None,
 ) -> AgentSessionService:
@@ -135,6 +136,7 @@ def build(
         stream_poll_seconds=stream_poll_seconds,
         offers=offers if offers is not None else OfferCheckStaticAdapter(),
         credentials=credentials,
+        sandboxes=sandboxes,
         mcp_url=mcp_url,
         mcp_keys=mcp_keys,
     )

@@ -43,6 +43,7 @@ from naas_abi_core.services.agent_session.AgentSessionPorts import (
     SessionEventStream,
     SessionNotFoundError,
     SessionPage,
+    SessionSandboxes,
     SessionState,
     SessionStore,
     StoredSessionNotFound,
@@ -92,6 +93,10 @@ from naas_abi_core.services.agent_session.ProfileService import (
     ProfileCatalog,
     ProfileService,
     workspace_of,
+)
+from naas_abi_core.services.coding_environment.CodingEnvironmentPorts import (
+    branch_name_ok,
+    repository_ok,
 )
 from naas_abi_core.services.iam.guard import ServiceGuard
 from naas_abi_core.services.iam.IAMPorts import PermissionDeniedError
@@ -289,6 +294,7 @@ class AgentSessionService(ServiceBase, AgentSessions):
         offer_check: bool = True,
         credentials: CredentialDelivery | None = None,
         mcp_url: str | None = None,
+        sandboxes: SessionSandboxes | None = None,
         mcp_keys: McpSessionKey | None = None,
     ) -> None:
         """``offers``: the workspaces' offer, or None until its host registers
@@ -296,10 +302,11 @@ class AgentSessionService(ServiceBase, AgentSessions):
         resume is refused. ``offer_check=False`` turns the check off: a
         single-user development setting only. ``credentials``: how an agent
         gets its profile's secrets and its MCP key (``CredentialDelivery``).
-        ``mcp_url``: ABI's MCP route as an agent sees it. ``mcp_keys``: the
-        session keys of the agents' ABI tools (``McpSessionKey``); with no
-        ``mcp_url``, ``mcp_keys`` or ``credentials``, an agent gets no ABI
-        tools."""
+        ``mcp_url``: ABI's MCP route as an agent sees it. ``sandboxes``: one
+        sandbox for each session that runs on ABI (``SessionSandboxes``).
+        ``mcp_keys``: the session keys of the agents' ABI tools
+        (``McpSessionKey``); with no ``mcp_url``, ``mcp_keys`` or
+        ``credentials``, an agent gets no ABI tools."""
         super().__init__()
         self.store, self.publisher, self.profiles = store, publisher, profiles
         self.transport, self.waits = transport, waits
@@ -310,6 +317,7 @@ class AgentSessionService(ServiceBase, AgentSessions):
         self.offer_check = offer_check
         self.credentials = credentials
         self.mcp_url = mcp_url
+        self.sandboxes = sandboxes
         self.mcp_keys = mcp_keys
         self.runner = AcpRunner(
             store=store,
@@ -323,6 +331,7 @@ class AgentSessionService(ServiceBase, AgentSessions):
             offer_refusal=self.offer_refusal,
             credentials=credentials,
             audit=self._emit,
+            sandboxes=sandboxes,
             mcp_keys=mcp_keys,
             mcp_url=mcp_url,
         )
@@ -385,11 +394,24 @@ class AgentSessionService(ServiceBase, AgentSessions):
             self.machines.accounts,
             self.profiles.store,
             self.credentials,
+            self.sandboxes,
             self.mcp_keys,
         ):
             wire = getattr(adapter, "wire_services", None)
             if callable(wire):
                 wire(services)
+        if (
+            self.sandboxes is not None
+            and self.mcp_url
+            and services.coding_environment_available()
+        ):
+            # ABI's MCP route on the sandboxes' allow-list, with its provider.
+            try:
+                services.coding_environment.use_mcp_endpoint(self.mcp_url)
+            except Exception as exc:  # noqa: BLE001 - the agents run with no MCP
+                logger.warning(
+                    f"agent_session: the sandboxes do not reach mcp_url ({exc})"
+                )
 
     # -- the offer --------------------------------------------------------------------
 
@@ -511,9 +533,15 @@ class AgentSessionService(ServiceBase, AgentSessions):
         prompt: str | list[dict[str, Any]] | None = None,
         machine_id: str | None = None,
         direct: bool = False,
+        repository: str | None = None,
+        branch: str | None = None,
     ) -> Session:
         """Write the session (``starting``) and return at once; the agent starts
         in the background, then takes the first prompt if given.
+
+        ``repository`` (``<owner>/<name>``) is cloned into the session's
+        sandbox, on ``branch`` when given (checked out, or made). Both need
+        sandboxes and no ``machine_id``; a branch needs a repository.
 
         ``machine_id``: run the agent on that enrolled machine of the caller,
         jailed (in the machine's sandbox) unless ``direct`` is asked and both
@@ -552,6 +580,8 @@ class AgentSessionService(ServiceBase, AgentSessions):
                 "Direct mode runs a session on one of your enrolled machines: "
                 "give its machine_id"
             )
+        repository, branch = repository or None, branch or None
+        self._check_clone(repository, branch, machine_id)
         self.profile_ops.require("UseProfile", container, profile_id)
         profile = self.profiles.resolve(profile_id, workspace)  # PROFILE_NOT_FOUND
         refusal = self.offer_refusal(container, profile.model)
@@ -591,6 +621,8 @@ class AgentSessionService(ServiceBase, AgentSessions):
                 machine_id=machine.id if machine is not None else None,
                 direct=direct,
                 profile=profile,
+                repository=repository,
+                branch=branch,
             )
         )
         self._guard.place_new("session", [principal, session.id], action="StartSession")
@@ -614,6 +646,27 @@ class AgentSessionService(ServiceBase, AgentSessions):
         if machine is not None and direct:
             self._audit_direct_start(principal, session, machine)
         return session
+
+    def _check_clone(
+        self, repository: str | None, branch: str | None, machine_id: str | None
+    ) -> None:
+        """A repository and a branch of a start: valid names, for a sandbox."""
+        if repository is None and branch is None:
+            return
+        if self.sandboxes is None:
+            raise InvalidContentError(
+                "This deployment runs its agents in no sandbox: it clones no repository"
+            )
+        if machine_id:
+            raise InvalidContentError(
+                "A repository is cloned into a sandbox of ABI, not on a machine"
+            )
+        if repository is None or not repository_ok(repository):
+            raise InvalidContentError("A repository is <owner>/<name>")
+        if branch is not None and not branch_name_ok(branch):
+            raise InvalidContentError(
+                "A branch is letters, digits, '.', '_', '-' and '/'"
+            )
 
     def _machine_to_start_on(self, principal: str, machine_id: str) -> Machine:
         """The caller's own machine, active and online."""

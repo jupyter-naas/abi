@@ -28,6 +28,7 @@ Words in the prompt choose what it does, in their order:
 ``error``       answers the prompt with a JSON-RPC error
 ``env``         says the names of its environment variables, and its folder
 ``system``      says the system prompt the client gave in ``_meta`` (``systemPrompt``)
+``mcp``         says the MCP servers of the session's new or load (name, URL, headers)
 ``stderr``      writes a line to stderr
 ``spawn``       starts a child ``sleep 300``, its pid in ``child.pid``
 ``exit``        stops with exit status 3
@@ -105,6 +106,25 @@ def _text(value: str) -> TextContentBlock:
     return TextContentBlock(type="text", text=value)
 
 
+def _servers(given: Any) -> list[dict[str, Any]]:
+    servers = []
+    for server in given or ():
+        data = (
+            server.model_dump(mode="json", by_alias=True)
+            if hasattr(server, "model_dump")
+            else dict(server)
+        )
+        headers = data.get("headers") or []
+        servers.append(
+            {
+                "name": data.get("name"),
+                "url": data.get("url"),
+                "headers": {h["name"]: h["value"] for h in headers},
+            }
+        )
+    return servers
+
+
 class FakeAcpAgent:
     def __init__(
         self,
@@ -129,8 +149,8 @@ class FakeAcpAgent:
         self._modes: dict[str, str] = {}
         # The ``_meta.systemPrompt`` of each session's new or load, as given.
         self._system: dict[str, Any] = {}
-        # The MCP servers of each session's new or load: (name, URL, headers).
-        self._mcp: dict[str, list[tuple[str, str, dict[str, str]]]] = {}
+        # The MCP servers of each session's new or load, as given.
+        self._mcp: dict[str, list[dict[str, Any]]] = {}
         self._tools = 0
 
     def on_connect(self, conn: AgentSideConnection) -> None:
@@ -443,6 +463,10 @@ class FakeAcpAgent:
             session_id, json.dumps({"system_prompt": self._system.get(session_id)})
         )
 
+    async def _do_mcp(self, session_id: str, cancelled: asyncio.Event) -> None:
+        """Say the MCP servers of this session's new or load."""
+        await self._say(session_id, json.dumps({"mcp": self._mcp.get(session_id, [])}))
+
     async def _do_stderr(self, session_id: str, cancelled: asyncio.Event) -> None:
         line = "fake-acp-agent: a line on stderr\n"
         if self._stderr is not None:
@@ -464,8 +488,12 @@ class FakeAcpAgent:
             json.dumps(
                 {
                     "mcp_servers": [
-                        {"name": name, "url": url, "headers": sorted(headers)}
-                        for name, url, headers in self._mcp.get(session_id, [])
+                        {
+                            "name": server["name"],
+                            "url": server["url"],
+                            "headers": sorted(server["headers"]),
+                        }
+                        for server in self._mcp.get(session_id, [])
                     ]
                 }
             ),
@@ -492,11 +520,20 @@ class FakeAcpAgent:
         """Call a tool of the MCP server ``abi`` with the headers the client
         gave, and say its answer; ``cancelled`` when the turn is cancelled
         first."""
-        server = next((s for s in self._mcp.get(session_id, []) if s[0] == "abi"), None)
+        server = next(
+            (
+                s
+                for s in self._mcp.get(session_id, [])
+                if s["name"] == "abi" and s["url"]
+            ),
+            None,
+        )
         if server is None:
             await self._say(session_id, f"{name}: no MCP server abi")
             return None
-        call = asyncio.ensure_future(_call_tool(server[1], server[2], name, arguments))
+        call = asyncio.ensure_future(
+            _call_tool(server["url"], server["headers"], name, arguments)
+        )
         stop = asyncio.ensure_future(cancelled.wait())
         try:
             await asyncio.wait({call, stop}, return_when=asyncio.FIRST_COMPLETED)
@@ -514,18 +551,6 @@ class FakeAcpAgent:
             await asyncio.Event().wait()  # stopped from outside
         sys.stderr.flush()
         os._exit(3)
-
-
-def _servers(given: Any) -> list[tuple[str, str, dict[str, str]]]:
-    """The HTTP MCP servers of a ``session/new`` or ``session/load``."""
-    found = []
-    for server in given or ():
-        data = server if isinstance(server, dict) else server.model_dump()
-        if data.get("type") != "http" or not data.get("url"):
-            continue
-        headers = {h["name"]: h["value"] for h in data.get("headers") or ()}
-        found.append((str(data.get("name") or ""), str(data["url"]), headers))
-    return found
 
 
 async def _call_tool(
