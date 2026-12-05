@@ -21,11 +21,12 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import contextvars
 import json
 import math
 import threading
 from collections.abc import Awaitable, Callable, Coroutine, Iterator
-from concurrent.futures import Future
+from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, field
 from typing import Any, cast
 
@@ -33,6 +34,7 @@ from acp import PROTOCOL_VERSION, RequestError
 from acp.client.connection import ClientSideConnection
 from acp.schema import (
     AcceptElicitationResponse,
+    AcpMcpServer,
     AgentMessageChunk,
     AgentPlanUpdate,
     AgentThoughtChunk,
@@ -45,8 +47,12 @@ from acp.schema import (
     ElicitationCapabilities,
     ElicitationFormCapabilities,
     FileSystemCapabilities,
+    HttpHeader,
+    HttpMcpServer,
     Implementation,
+    McpServerStdio,
     RequestPermissionResponse,
+    SseMcpServer,
     TextContentBlock,
     ToolCallProgress,
     ToolCallStart,
@@ -63,6 +69,8 @@ from naas_abi_core.services.agent_session.acp_transport import ByteStreamTranspo
 from naas_abi_core.services.agent_session.AgentSessionPorts import (
     FINAL_STATES,
     LIVE_STATES,
+    PLACEMENT_ENVIRONMENT,
+    PLACEMENT_WORKDIR,
     AgentConnection,
     AgentInfo,
     AgentSessionError,
@@ -83,10 +91,13 @@ from naas_abi_core.services.agent_session.AgentSessionPorts import (
     Session,
     SessionClosedError,
     SessionEvent,
+    SessionSandbox,
+    SessionSandboxes,
     SessionState,
     SessionStore,
     StopReason,
     StoreConflict,
+    StoredSessionNotFound,
     TurnRunningError,
     WaitNotifier,
 )
@@ -94,6 +105,11 @@ from naas_abi_core.services.agent_session.ProfilePorts import CredentialDelivery
 
 # ``(container, model) -> the refusal, or None``: the session's workspace offer.
 OfferRefusal = Callable[[str | None, str | None], AgentSessionError | None]
+# The session's MCP key, made for its agent (None: the agent gets no MCP server).
+McpKey = Callable[[Session], str | None]
+# The name of ABI's MCP server in ``session/new`` and ``session/load``.
+MCP_SERVER_NAME = "abi"
+McpServer = HttpMcpServer | SseMcpServer | AcpMcpServer | McpServerStdio
 
 CLIENT_NAME = "naas-abi"
 STDERR_IN_ERRORS = 2048
@@ -400,6 +416,9 @@ class AcpRunner:
         offer_refusal: OfferRefusal | None = None,
         credentials: CredentialDelivery | None = None,
         audit: Callable[[object], None] | None = None,
+        sandboxes: SessionSandboxes | None = None,
+        mcp_url: str | None = None,
+        mcp_key: McpKey | None = None,
     ) -> None:
         self.store, self.transport, self.publisher = store, transport, publisher
         self.waits, self.profiles, self.clock, self.ids = waits, profiles, clock, ids
@@ -409,6 +428,11 @@ class AcpRunner:
         self.offer_refusal = offer_refusal
         self.credentials = credentials
         self.audit = audit
+        # One sandbox for each session that runs on ABI (not on a machine).
+        self.sandboxes = sandboxes
+        # ABI's MCP route, and the key of a session's agent there.
+        self.mcp_url = mcp_url
+        self.mcp_key = mcp_key
         self.instance_id: str | None = None
         # Guards _lives, and each live session's stopping, turn and requests.
         self._lock = threading.RLock()
@@ -418,6 +442,9 @@ class AcpRunner:
         self._idle_task: Future[None] | None = None
         # Agents that still open (``_open``): stop() closes them too.
         self._opening: set[asyncio.Future[AgentConnection]] = set()
+        # ``SessionSandboxes.ensure`` waits up to its ready timeout: on threads
+        # of its own, so the loop's default pool stays free for short calls.
+        self._sandbox_pool: ThreadPoolExecutor | None = None
 
     # -- life of the runner ------------------------------------------------------
 
@@ -445,6 +472,11 @@ class AcpRunner:
         ready.wait(10)
         self._loop = loop
         self.instance_id = instance_id
+        if self.sandboxes is not None:
+            self._sandbox_pool = ThreadPoolExecutor(
+                max_workers=max(1, self.settings.max_live_agents),
+                thread_name_prefix="agent-session-sandbox",
+            )
         with as_service_account("engine"):
             self._call(self._adopt_leftovers(), timeout=None)
         if self.settings.idle_check_seconds > 0:
@@ -468,6 +500,10 @@ class AcpRunner:
         loop.call_soon_threadsafe(loop.stop)
         if self._thread is not None:
             self._thread.join(timeout=10)
+        if self._sandbox_pool is not None:
+            # A sandbox still being made stays; the next sweep finds it.
+            self._sandbox_pool.shutdown(wait=False, cancel_futures=True)
+            self._sandbox_pool = None
         with self._lock:
             self._lives.clear()  # a runner started again holds none of them
         self._loop = None
@@ -1098,14 +1134,18 @@ class AcpRunner:
             profile = session.profile or self.profiles.resolve(
                 session.profile_id, session.workspace_id
             )
+            # The session's sandbox first: its credentials go to it.
+            launch_placement = dict(profile.placement)
+            launch_placement.update(await self._sandbox_for(live))
             secret_env = await self._credentials_for(live, profile)
+            mcp_servers = await self._mcp_servers_for(live)
             connection = await self._open(
                 LaunchSpec(
                     command=profile.command,
                     args=profile.args,
                     env=dict(profile.env),
                     cwd=profile.cwd,
-                    placement=dict(profile.placement),
+                    placement=launch_placement,
                     owner=session.owner,
                     session_id=session.id,
                     workspace_id=session.workspace_id,
@@ -1147,7 +1187,7 @@ class AcpRunner:
                 loaded = await client.load_session(
                     cwd=connection.cwd,
                     session_id=session.acp_session_id,
-                    mcp_servers=[],
+                    mcp_servers=mcp_servers,
                     **_prompt_meta(profile),
                 )
                 await _updates_handled(client, session.acp_session_id)
@@ -1160,7 +1200,7 @@ class AcpRunner:
                 acp_session_id = session.acp_session_id
             else:
                 created = await client.new_session(
-                    cwd=connection.cwd, mcp_servers=[], **_prompt_meta(profile)
+                    cwd=connection.cwd, mcp_servers=mcp_servers, **_prompt_meta(profile)
                 )
                 acp_session_id = created.session_id
                 live.prompt_pending = bool(
@@ -1226,9 +1266,100 @@ class AcpRunner:
                     "The profile needs secrets, and this engine delivers no credentials"
                 )
             return {}
-        given = await asyncio.to_thread(self.credentials.launch, live.session, profile)
+        # Before the call: a launch that fails after a grant is revoked too.
         live.credentials_given = True
-        return given
+        return await asyncio.to_thread(self.credentials.launch, live.session, profile)
+
+    async def _sandbox_for(self, live: _Live) -> dict[str, str]:
+        """The session's sandbox (``SessionSandboxes.ensure``), found or made for
+        its owner, and recorded on the session: the launch placement of its
+        agent. None for a session on an enrolled machine, or with no sandboxes."""
+        session = live.session
+        if self.sandboxes is None or session.machine_id:
+            return {}
+        sandboxes = self.sandboxes
+        context = contextvars.copy_context()
+        ensuring = asyncio.get_running_loop().run_in_executor(
+            self._sandbox_pool, context.run, sandboxes.ensure, session
+        )
+        try:
+            sandbox = await asyncio.shield(ensuring)
+        except asyncio.CancelledError:
+            # Closed or interrupted while the sandbox was made: once made, it
+            # goes if its session is final by then (the close found none to
+            # delete), else it stays for the next start.
+            def made_late(done: asyncio.Future[SessionSandbox]) -> None:
+                if not done.cancelled() and done.exception() is None:
+                    late = session.but(environment_id=done.result().environment_id)
+                    asyncio.ensure_future(self._delete_if_final(late))
+
+            ensuring.add_done_callback(made_late)
+            raise
+        if live.session.environment_id != sandbox.environment_id:
+            self._save(live, environment_id=sandbox.environment_id)
+        return {
+            PLACEMENT_ENVIRONMENT: sandbox.environment_id,
+            PLACEMENT_WORKDIR: sandbox.workdir,
+        }
+
+    async def _mcp_servers_for(self, live: _Live) -> list[McpServer]:
+        """ABI's MCP server for ``session/new`` and ``session/load``: the
+        session's key (``mcp_key``) as the agent sees it
+        (``CredentialDelivery.mcp_headers``: a placeholder in a sandbox). None
+        without an MCP route, a key, a credential adapter, or on a machine."""
+        session = live.session
+        if (
+            not self.mcp_url
+            or self.mcp_key is None
+            or self.credentials is None
+            or session.machine_id
+        ):
+            return []
+        mcp_key, credentials = self.mcp_key, self.credentials
+
+        def headers() -> dict[str, str]:
+            key = mcp_key(session)
+            return credentials.mcp_headers(session, key) if key else {}
+
+        live.credentials_given = True  # before the call, as at the launch
+        given = await asyncio.to_thread(headers)
+        if not given:
+            return []
+        return [
+            HttpMcpServer(
+                name=MCP_SERVER_NAME,
+                url=self.mcp_url,
+                headers=[HttpHeader(name=k, value=v) for k, v in given.items()],
+            )
+        ]
+
+    async def _delete_if_final(self, session: Session) -> None:
+        if not await asyncio.to_thread(self._sandbox_kept, session.id):
+            await self._delete_sandbox(session)
+
+    async def _delete_sandbox(self, session: Session) -> None:
+        """Delete the session's sandbox (close, a failed start): by its
+        recorded id, or by its name when ``ensure`` did not return. Never
+        raised: a sandbox that stays goes at the next sweep."""
+        if self.sandboxes is None or session.machine_id:
+            return
+        try:
+            await asyncio.to_thread(self.sandboxes.delete, session)
+        except Exception as exc:  # noqa: BLE001 - logged by type only
+            logger.warning(
+                f"agent_session {session.id}: its sandbox was not deleted "
+                f"({type(exc).__name__}): the next sweep deletes it"
+            )
+
+    def _sandbox_kept(self, session_id: str) -> bool:
+        """For the sweep: a sandbox stays while its session is not final. One
+        whose session cannot be read now stays too."""
+        try:
+            return self.store.get_session(session_id).state not in FINAL_STATES
+        except StoredSessionNotFound:
+            return False
+        except Exception:  # noqa: BLE001 - in doubt, keep it
+            return True
 
     async def _offer_refused(self, live: _Live, at: str) -> AgentSessionError | None:
         """The refusal of the session's workspace offer (the feature, the model
@@ -1308,11 +1439,15 @@ class AcpRunner:
                 },
             )
             self._end_unstarted_turn(live, StopReason.ERROR)
-            # A session that never had an agent session is failed (read only);
-            # one that had stays stopped and readable.
+            # A session that never had an agent session is failed (read only):
+            # its sandbox goes. One that had stays stopped and readable, and
+            # keeps its sandbox.
+            final = self._without_agent(live)
+            if final in FINAL_STATES:
+                await self._delete_sandbox(live.session)
             self._status(
                 live,
-                self._without_agent(live),
+                final,
                 "start failed",
                 runner=None,
                 current_turn_id=None,
@@ -1722,11 +1857,14 @@ class AcpRunner:
 
     async def _close(self, session: Session, by: str) -> Session:
         try:
-            return await self._close_session(session, by)
+            closed = await self._close_session(session, by)
         except _Fenced:
             raise SessionClosedError(
                 f"Session {session.id} is closed, or held by another engine"
             ) from None
+        if closed.state in FINAL_STATES:
+            await self._delete_sandbox(closed)  # a close done again tries again
+        return closed
 
     async def _close_session(self, session: Session, by: str) -> Session:
         with self._lock:
@@ -1872,10 +2010,27 @@ class AcpRunner:
                     self._status(
                         live, final, "engine restart", runner=None, current_turn_id=None
                     )
+                if (
+                    self.credentials is not None
+                    and live.session.environment_id
+                    and not live.session.machine_id
+                ):
+                    # The crashed engine's grants are in the sandbox: no agent
+                    # runs there now.
+                    await asyncio.to_thread(self._revoke_credentials, live.session)
             except (_Fenced, StoreConflict):
                 logger.info(f"agent_session {session.id}: another engine cleaned it")
             except Exception as exc:  # noqa: BLE001 - one session never stops the start
                 logger.warning(f"agent_session {session.id}: cleanup failed: {exc}")
+        if self.sandboxes is not None:
+            # The sandboxes of sessions that are closed, failed or gone (a close
+            # or a failed start whose delete did not happen).
+            try:
+                await asyncio.to_thread(self.sandboxes.sweep, self._sandbox_kept)
+            except Exception as exc:  # noqa: BLE001 - the start goes on
+                logger.warning(
+                    f"agent_session: the sandbox sweep failed ({type(exc).__name__})"
+                )
 
     async def _idle_loop(self) -> None:
         while True:

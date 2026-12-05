@@ -1,0 +1,28 @@
+# ABI's MCP endpoint (the agent_session service's MCP route), with the key of
+# one agent session. The adapter puts the endpoint's host and port in place of
+# ${MCP_HOST} and ${MCP_PORT}; without an endpoint the profile is not imported.
+# The agent sends "Authorization: Bearer <placeholder>" (the header of its MCP
+# server in session/new); the sandbox proxy puts the key in its place, for this
+# endpoint only. The placeholder is stable: a renewal of the key changes the
+# provider's value (UpdateProvider), and the agent that runs keeps its header.
+id: abi-mcp
+display_name: ABI MCP
+description: ABI's tools over MCP, with the key of one agent session
+category: other
+credentials:
+  - name: session_key
+    description: The agent session's MCP key
+    env_vars: [ABI_MCP_KEY]
+    required: true
+    auth_style: bearer
+    header_name: authorization
+    stable_placeholder: true
+discovery:
+  credentials: [session_key]
+endpoints:
+  - host: ${MCP_HOST}
+    port: ${MCP_PORT}
+    protocol: rest
+    access: read-write
+    enforcement: enforce
+binaries: [/usr/local/bin/claude, /usr/local/bin/codex, /usr/local/bin/opencode]

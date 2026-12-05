@@ -197,11 +197,19 @@ def test_the_example_programs_are_valid_and_profiles_are_checked_at_load():
     claude = catalog.resolve("claude-code", None)
     assert claude.env["ANTHROPIC_MODEL"] == "claude-sonnet-5"
     assert claude.env["DISABLE_AUTOUPDATER"] == "1" and claude.mode == "default"
-    assert claude.secrets == (("ANTHROPIC_API_KEY", "anthropic", "ANTHROPIC_API_KEY"),)
+    assert claude.secrets == (
+        ("ANTHROPIC_API_KEY", "abi-claude-code", "ANTHROPIC_API_KEY"),
+    )
+    assert claude.env["MCP_TOOL_TIMEOUT"] == "600000"
+    assert claude.env["CLAUDE_CODE_EXECUTABLE"] == "/usr/local/bin/claude"
     assert "ANTHROPIC_API_KEY" not in claude.env  # a name, never a value in env
     opencode = catalog.resolve("opencode", None)
     assert (
         '"model":"anthropic/claude-sonnet-5"' in opencode.env["OPENCODE_CONFIG_CONTENT"]
+    )
+    assert '"mcp_timeout":600000' in opencode.env["OPENCODE_CONFIG_CONTENT"]
+    assert opencode.secrets == (
+        ("ANTHROPIC_API_KEY", "abi-opencode", "ANTHROPIC_API_KEY"),
     )
     # A profile whose model its program does not run: refused at load.
     with pytest.raises(ValueError, match="does not run the model"):
@@ -288,4 +296,26 @@ def test_a_program_names_its_machine_credentials():
         AgentSessionServiceConfiguration(
             transport={"adapter": "in_memory"},
             programs=[{**FAKE_PROGRAM, "machine_credentials": ["not a name"]}],
+        )
+
+
+def test_in_a_sandbox_each_slot_names_an_openshell_provider_profile_of_abi():
+    from naas_abi_core.engine.engine_configuration.EngineConfiguration_AgentSessionService import (
+        CLAUDE_CODE,
+        OPENCODE,
+    )
+
+    sandboxed = {
+        "transport": {"adapter": "openshell", "config": {"template": "agents"}},
+        "credentials": "openshell",
+    }
+    AgentSessionServiceConfiguration(**sandboxed, programs=[CLAUDE_CODE, OPENCODE])
+    for provider in ("anthropic", "abi-mcp", "abi-forgejo-git"):
+        slot = {"name": "model_key", "env": "ANTHROPIC_API_KEY", "provider": provider}
+        program = {**CLAUDE_CODE, "secrets": [slot]}
+        with pytest.raises(ValueError, match="not an OpenShell provider profile"):
+            AgentSessionServiceConfiguration(**sandboxed, programs=[program])
+        # Outside a sandbox the provider is not used: no check.
+        AgentSessionServiceConfiguration(
+            transport={"adapter": "in_memory"}, programs=[program]
         )

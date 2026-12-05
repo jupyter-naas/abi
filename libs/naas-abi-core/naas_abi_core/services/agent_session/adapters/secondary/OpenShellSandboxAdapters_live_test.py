@@ -1,0 +1,447 @@
+"""Agent sessions in real OpenShell sandboxes: Claude Code and OpenCode.
+
+Skipped unless ``AGENT_SANDBOX_LIVE_TEST=1``. It needs an OpenShell gateway
+with the Docker driver on this host and ABI's agent image (pinned by digest).
+Settings, by environment variable:
+
+- ``OPENSHELL_LIVE_GATEWAY``: ``host:port`` of the gateway;
+- ``OPENSHELL_LIVE_TLS_DIR``: its client bundle (``ca.crt``,
+  ``client/tls.crt``, ``client/tls.key``);
+- ``OPENSHELL_LIVE_IMAGE``: ``<name>@sha256:<digest>``;
+- ``OPENSHELL_LIVE_DOTENV`` and ``OPENSHELL_LIVE_MODEL_KEY``: a dotenv file and
+  the name of an Anthropic API key in it (granted to each sandbox);
+- ``AGENT_SANDBOX_LIVE_MODEL``: the model's id (default ``claude-haiku-4-5``);
+- ``AGENT_SANDBOX_LIVE_PREFIX``: the sandboxes' name prefix (default ``live-``);
+- ``AGENT_SANDBOX_LIVE_MCP_PORT``: the port of the test MCP server (default
+  18461), which the sandboxes reach as ``host.openshell.internal``.
+
+What it checks:
+
+- each agent answers one prompt in a sandbox of its own session;
+- Claude Code calls ``list_agents`` of a test MCP server over the sandbox's
+  proxy: the server gets the real key, the agent holds only the placeholder;
+- ``env`` in each sandbox shows placeholders only, for the model key and the
+  MCP key;
+- a close deletes each sandbox.
+
+It prints what it checked, never a value.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import os
+import secrets
+import socket
+import threading
+import time
+from pathlib import Path
+from typing import Any, Self, cast
+
+import pytest
+
+LIVE = os.environ.get("AGENT_SANDBOX_LIVE_TEST") == "1"
+pytestmark = pytest.mark.skipif(not LIVE, reason="AGENT_SANDBOX_LIVE_TEST is not 1")
+
+TLS_KEYS = {
+    "OPENSHELL_CA_CERT": "ca.crt",
+    "OPENSHELL_CLIENT_CERT": "client/tls.crt",
+    "OPENSHELL_CLIENT_KEY": "client/tls.key",
+}
+AGENT_NAMES = ["live-agent-alpha", "live-agent-beta"]
+TURN_SECONDS = 300
+
+
+def _say(what: str) -> None:
+    print(f"[live] {what}", flush=True)
+
+
+class _McpServer:
+    """A test MCP server with one tool, ``list_agents``. Each request must
+    carry ``Authorization: Bearer <key>``; it records what it got, as labels
+    (``key``, ``placeholder``, ``other``, ``none``), never a value."""
+
+    def __init__(self, port: int, key: str) -> None:
+        import uvicorn
+        from mcp.server.fastmcp import FastMCP
+        from mcp.server.transport_security import TransportSecuritySettings
+
+        self.key = key
+        self.seen: list[str] = []
+        self.calls = 0
+        mcp = FastMCP(
+            "abi-live",
+            stateless_http=True,
+            json_response=True,
+            transport_security=TransportSecuritySettings(
+                enable_dns_rebinding_protection=False
+            ),
+        )
+
+        @mcp.tool()
+        def list_agents() -> list[str]:
+            """The agents of this ABI platform."""
+            self.calls += 1
+            return AGENT_NAMES
+
+        app = mcp.streamable_http_app()
+
+        async def checked(scope: Any, receive: Any, send: Any) -> None:
+            if scope["type"] == "http":
+                headers = dict(scope.get("headers") or [])
+                got = headers.get(b"authorization", b"").decode()
+                label = (
+                    "key"
+                    if got == f"Bearer {self.key}"
+                    else "placeholder"
+                    if "openshell:resolve" in got
+                    else "none"
+                    if not got
+                    else "other"
+                )
+                self.seen.append(label)
+                if label != "key":
+                    await send(
+                        {"type": "http.response.start", "status": 401, "headers": []}
+                    )
+                    await send({"type": "http.response.body", "body": b"no"})
+                    return
+            await app(scope, receive, send)
+
+        config = uvicorn.Config(
+            checked, host="127.0.0.1", port=port, log_level="warning", lifespan="on"
+        )
+        self.server = uvicorn.Server(config)
+        self.thread = threading.Thread(target=self.server.run, daemon=True)
+
+    def __enter__(self) -> Self:
+        self.thread.start()
+        deadline = time.monotonic() + 15
+        while not self.server.started:
+            assert time.monotonic() < deadline, "the test MCP server did not start"
+            time.sleep(0.05)
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        self.server.should_exit = True
+        self.thread.join(timeout=10)
+
+
+def _free(port: int) -> int:
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", port))
+    return port
+
+
+class _Services:
+    """What ``set_services`` hands the agent session's adapters."""
+
+    def __init__(self, coding_environment: Any) -> None:
+        self.coding_environment = coding_environment
+
+    def coding_environment_available(self) -> bool:
+        return True
+
+    def __getattr__(self, name: str) -> Any:
+        if name.endswith("_available"):
+            return lambda: False
+        raise AttributeError(name)
+
+
+def _wait_turn(service: Any, session_id: str, turn_id: str) -> Any:
+    """Wait for the turn's end; allow each permission it asks."""
+    from naas_abi_core.services.agent_session.AgentSessionPorts import (
+        Answer,
+        EventKind,
+    )
+
+    answered: set[str] = set()
+    deadline = time.monotonic() + TURN_SECONDS
+    while time.monotonic() < deadline:
+        events = service.store.read_events(session_id, limit=1000)
+        for event in events:
+            if (
+                event.kind == EventKind.TURN_END
+                and event.data.get("turn_id") == turn_id
+            ):
+                return event
+            if event.kind == EventKind.PERMISSION:
+                request_id = event.data["request_id"]
+                if request_id in answered:
+                    continue
+                allow = [
+                    o["id"]
+                    for o in event.data["options"]
+                    if str(o.get("kind", "")).startswith("allow")
+                ]
+                _say(
+                    f"permission asked: {event.data.get('title', '')[:60]}; allowed once"
+                )
+                service.answer(session_id, request_id, Answer(option_id=allow[0]))
+                answered.add(request_id)
+        time.sleep(0.5)
+    raise AssertionError(f"turn {turn_id} did not end in {TURN_SECONDS} s")
+
+
+def _text(service: Any, session_id: str) -> str:
+    from naas_abi_core.services.agent_session.AgentSessionPorts import EventKind
+
+    return "".join(
+        e.data.get("text", "")
+        for e in service.store.read_events(session_id, limit=1000)
+        if e.kind == EventKind.TEXT and e.data.get("role", "agent") == "agent"
+    )
+
+
+def _errors(service: Any, session_id: str) -> str:
+    """The session's error events: code, message and the agent's stderr tail."""
+    from naas_abi_core.services.agent_session.AgentSessionPorts import EventKind
+
+    return "; ".join(
+        f"{e.data.get('code')}: {str(e.data.get('message'))[:400]} "
+        f"(stderr: {str(e.data.get('stderr', ''))[-400:]})"
+        for e in service.store.read_events(session_id, limit=1000)
+        if e.kind == EventKind.ERROR
+    )
+
+
+async def _env_of(ce: Any, environment_id: str) -> str:
+    process = await ce.open_process(workspace_id=environment_id, argv=["env"])
+    out = b""
+    while (item := await process.read()) is not None:
+        if item.stream == "stdout":
+            out += item.data
+    return out.decode(errors="replace")
+
+
+def test_live_claude_code_and_opencode_in_sandboxes() -> None:
+    from naas_abi_core.engine.call_context import use_call_context
+    from naas_abi_core.engine.engine_configuration.EngineConfiguration_AgentSessionService import (
+        CLAUDE_CODE,
+        OPENCODE,
+        AgentProgramConfiguration,
+    )
+    from naas_abi_core.services.agent_session.adapters.secondary.LivePublisherAdapters import (
+        LivePublisherInMemoryAdapter,
+    )
+    from naas_abi_core.services.agent_session.adapters.secondary.OpenShellSandboxAdapters import (
+        MCP_KEY_ENV,
+        AgentTransportOpenShellAdapter,
+        CredentialDeliveryOpenShellAdapter,
+        SessionSandboxesOpenShellAdapter,
+    )
+    from naas_abi_core.services.agent_session.adapters.secondary.SessionStoreInMemoryAdapter import (
+        SessionStoreInMemoryAdapter,
+    )
+    from naas_abi_core.services.agent_session.adapters.secondary.StaticAdapters import (
+        OfferCheckStaticAdapter,
+        WaitNotifierRecordingAdapter,
+    )
+    from naas_abi_core.services.agent_session.AgentSessionRunner import RunnerSettings
+    from naas_abi_core.services.agent_session.AgentSessionService import (
+        AgentSessionService,
+    )
+    from naas_abi_core.services.agent_session.ProfilePorts import ProfileSpec
+    from naas_abi_core.services.agent_session.ProfileService import ProfileCatalog
+    from naas_abi_core.services.coding_environment.adapters.secondary.OpenShellAdapter import (
+        OpenShellAdapter,
+    )
+    from naas_abi_core.services.coding_environment.CodingEnvironmentService import (
+        CodingEnvironmentService,
+    )
+    from naas_abi_core.services.iam.names import anywhere
+    from naas_abi_core.services.iam.tests.authorization_contract import (
+        contract_iam,
+        wire,
+    )
+    from naas_abi_core.services.iam.tests.iam_harness import IAMHarness, statement
+    from naas_abi_core.services.secret.adaptors.secondary.dotenv_secret_secondaryadaptor import (
+        DotenvSecretSecondaryAdaptor,
+    )
+    from naas_abi_core.services.secret.Secret import Secret
+    from naas_abi_core.services.secret.Secret_authorization_test import MemorySecrets
+
+    env = os.environ
+    model_key = env["OPENSHELL_LIVE_MODEL_KEY"]
+    model = env.get("AGENT_SANDBOX_LIVE_MODEL", "claude-haiku-4-5")
+    prefix = env.get("AGENT_SANDBOX_LIVE_PREFIX", "live-")
+    port = _free(int(env.get("AGENT_SANDBOX_LIVE_MCP_PORT", "18461")))
+    tls_dir = Path(env["OPENSHELL_LIVE_TLS_DIR"])
+    image = env["OPENSHELL_LIVE_IMAGE"]
+
+    # -- services, as an engine wires them ----------------------------------------
+    iam = contract_iam()
+    h = IAMHarness(iam)
+    tls = MemorySecrets()
+    for key, path in TLS_KEYS.items():
+        tls.values[key] = (tls_dir / path).read_text()
+    dotenv = DotenvSecretSecondaryAdaptor(
+        path=env["OPENSHELL_LIVE_DOTENV"], read_only=True
+    )
+    model_value = str(dotenv.get(model_key) or "")
+    # Checks that touch a value assert a bool with a fixed message: a failure
+    # never shows the value.
+    found = bool(model_value)
+    assert found, f"{model_key} is not in the dotenv file"
+    secret = wire(Secret([tls, dotenv]), iam)
+    adapter = OpenShellAdapter(
+        gateway=env["OPENSHELL_LIVE_GATEWAY"],
+        ca_cert_secret="OPENSHELL_CA_CERT",
+        client_cert_secret="OPENSHELL_CLIENT_CERT",
+        client_key_secret="OPENSHELL_CLIENT_KEY",
+        server_name="127.0.0.1",
+        templates=[{"id": "agents", "image": image}],
+    )
+    ce = wire(CodingEnvironmentService(adapter), iam, secret=secret)
+
+    def program(example: dict[str, Any], own_model: str) -> Any:
+        return AgentProgramConfiguration(
+            **{**example, "image": image, "models": {"live-model": own_model}}
+        ).program()
+
+    catalog = ProfileCatalog(
+        programs=[
+            program(CLAUDE_CODE, model),
+            program(OPENCODE, f"anthropic/{model}"),
+        ],
+        builtins=[
+            (
+                pid,
+                ProfileSpec(
+                    name=pid,
+                    program=pid,
+                    model="live-model",
+                    secrets={"model_key": model_key},
+                ),
+            )
+            for pid in ("claude-code", "opencode")
+        ],
+    )
+    mcp_value = "live-mcp-key-" + secrets.token_hex(16)  # made here, never printed
+    mcp_url = f"http://host.openshell.internal:{port}/mcp"
+    sandboxes = SessionSandboxesOpenShellAdapter(template="agents", name_prefix=prefix)
+    service = AgentSessionService(
+        store=SessionStoreInMemoryAdapter(),
+        transport=AgentTransportOpenShellAdapter(),
+        publisher=LivePublisherInMemoryAdapter(),
+        waits=WaitNotifierRecordingAdapter(),
+        profiles=catalog,
+        settings=RunnerSettings(idle_check_seconds=0),
+        offers=OfferCheckStaticAdapter(),
+        credentials=CredentialDeliveryOpenShellAdapter(),
+        sandboxes=sandboxes,
+        mcp_url=mcp_url,
+        mcp_key=lambda _session: mcp_value,
+    )
+    service.set_services(cast(Any, _Services(ce)))
+
+    alice = h.user("alice-live")
+    h.grant(
+        alice.id,
+        statement(
+            "Allow",
+            ["coding_environment:*"],
+            anywhere(f"coding_environment:environment/{alice.id}/*"),
+        ),
+        statement("Allow", ["secret:Use"], [f"abi:secret:secret/{model_key}"]),
+    )
+    as_alice = h.context(actor="api", on_behalf_of=alice)
+    as_engine_for_alice = h.context(actor="engine", on_behalf_of=alice)
+
+    service.start_runner("live-engine")
+    sessions: dict[str, Any] = {}
+    environments: list[str] = []
+    try:
+        with _McpServer(port, mcp_value) as mcp_server:
+            for profile_id in ("claude-code", "opencode"):
+                with use_call_context(as_alice):
+                    session = service.start(workspace_id="ws-1", profile_id=profile_id)
+                sessions[profile_id] = session
+                deadline = time.monotonic() + TURN_SECONDS
+                while service.store.get_session(session.id).state.value == "starting":
+                    assert time.monotonic() < deadline, f"{profile_id} did not start"
+                    time.sleep(1)
+                stored = service.store.get_session(session.id)
+                assert stored.state.value == "idle", _errors(service, session.id)
+                assert stored.environment_id
+                environments.append(stored.environment_id)
+                _say(
+                    f"{profile_id}: session {session.id[:8]} idle in sandbox "
+                    f"{stored.environment_id} ({stored.agent.name if stored.agent else '?'} "
+                    f"{stored.agent.version if stored.agent else ''})"
+                )
+
+            # -- one prompt each ------------------------------------------------------
+            with use_call_context(as_alice):
+                turn = service.prompt(
+                    sessions["opencode"].id,
+                    "Reply with the single word: pong",
+                )
+            end = _wait_turn(service, sessions["opencode"].id, turn)
+            reply = _text(service, sessions["opencode"].id)
+            _say(
+                f"opencode: turn ended {end.data.get('stop_reason')}; said {reply[-80:]!r}"
+            )
+            assert "pong" in reply.lower()
+
+            with use_call_context(as_alice):
+                turn = service.prompt(
+                    sessions["claude-code"].id,
+                    "Call the list_agents tool of the MCP server named abi, then "
+                    "reply with the agent names it gives, one per line.",
+                )
+            end = _wait_turn(service, sessions["claude-code"].id, turn)
+            reply = _text(service, sessions["claude-code"].id)
+            _say(
+                f"claude-code: turn ended {end.data.get('stop_reason')}; said "
+                f"{reply[-120:]!r}"
+            )
+            _say(
+                f"test MCP server: {mcp_server.calls} list_agents call(s); "
+                f"Authorization seen as {sorted(set(mcp_server.seen))}"
+            )
+            assert mcp_server.calls >= 1
+            assert set(mcp_server.seen) == {"key"}  # the proxy put the key in
+            assert all(name in reply for name in AGENT_NAMES)
+
+            # -- env in each sandbox: placeholders only ------------------------------
+            for environment_id in environments:
+                with use_call_context(as_engine_for_alice):
+                    shown = asyncio.run(_env_of(ce, environment_id))
+                values = dict(
+                    line.split("=", 1) for line in shown.splitlines() if "=" in line
+                )
+                placeholders = all(
+                    values.get(name, "").startswith("openshell:resolve:env:")
+                    for name in ("ANTHROPIC_API_KEY", MCP_KEY_ENV)
+                )
+                assert placeholders, "a credential variable is not a placeholder"
+                leaked = model_value in shown or mcp_value in shown
+                assert not leaked, "a key value is in the sandbox's env"
+                _say(
+                    f"{environment_id}: env shows ANTHROPIC_API_KEY and {MCP_KEY_ENV} "
+                    "as placeholders only; no key value"
+                )
+            texts = "".join(
+                str(e.data)
+                for s in sessions.values()
+                for e in service.store.read_events(s.id, limit=1000)
+            )
+            leaked = model_value in texts or mcp_value in texts
+            assert not leaked, "a key value is in a session event"
+            _say("no key value in any session event")
+    finally:
+        for session in sessions.values():
+            with use_call_context(as_alice):
+                try:
+                    service.close(session.id)
+                except Exception as exc:  # noqa: BLE001 - the others still close
+                    _say(f"close of {session.id[:8]} failed: {type(exc).__name__}")
+        service.stop_runner()
+        with use_call_context(as_engine_for_alice):
+            left = [e.id for e in ce.list_environments() if e.name.startswith(prefix)]
+        _say(f"sandboxes left after the close: {left}")
+        for environment_id in left:
+            with use_call_context(as_engine_for_alice):
+                ce.delete(workspace_id=environment_id)
+    assert not left

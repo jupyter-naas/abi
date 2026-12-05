@@ -410,6 +410,8 @@ class AgentSessionPrimaryAdapterNATS(ServiceWithTransfers):
             prompt=pb_to_content(req.prompt) or None,
             machine_id=req.machine_id if req.HasField("machine_id") else None,
             direct=req.direct,
+            repository=req.repository if req.HasField("repository") else None,
+            branch=req.branch if req.HasField("branch") else None,
         )
         return pb.StartResponse(session=session_to_pb(session))
 
