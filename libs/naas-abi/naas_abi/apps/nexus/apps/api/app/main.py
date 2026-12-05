@@ -647,6 +647,29 @@ def _start_notifications() -> None:
         log.exception("Unable to start the notification live relay")
 
 
+def _start_work_changes() -> None:
+    """Subscribe this process's work hub to the board changes on the bus, for the SSE
+    streams of ``/api/work/workspaces/{id}/changes``. With no work service or no bus,
+    nothing to do: the stream answers 503 and the board updates on reload only."""
+    from naas_abi.apps.nexus.apps.api.app.services.work.adapters.primary import (
+        work__primary_adapter__changes as work_changes,
+    )
+
+    log = logging.getLogger(__name__)
+    try:
+        from naas_abi import ABIModule
+
+        services = ABIModule.get_instance().engine.services
+        if not services.work_available():
+            return
+        if not services.bus_available():
+            log.warning("No bus: the work board updates on reload only")
+            return
+        work_changes.HUB.start(services.bus)
+    except Exception:  # noqa: BLE001 - the rest of Nexus starts
+        log.exception("Unable to start the work board changes")
+
+
 def _install_workspace_models() -> None:
     """The engine asks Nexus which chat model a remote module's turn uses in the
     workspace it runs in (its offer's Models section, ``iam/workspace_models``). Read on
@@ -874,6 +897,7 @@ async def _startup(app: FastAPI) -> None:
     # web app's base URL for its email links, and the relay of its live changes to each
     # person's Socket.IO room (services/notifications).
     _start_notifications()
+    _start_work_changes()
 
     # Pre-populate the agent class registry in the background so the first
     # GET /agents/ request returns instantly from cache instead of waiting
@@ -929,6 +953,11 @@ async def _shutdown(app: FastAPI) -> None:
     from naas_abi.apps.nexus.apps.api.app.services.analytics.jobs import stop_analytics_jobs
 
     stop_analytics_jobs()
+    from naas_abi.apps.nexus.apps.api.app.services.work.adapters.primary import (
+        work__primary_adapter__changes as work_changes,
+    )
+
+    work_changes.HUB.stop()
 
 
 @asynccontextmanager

@@ -16,6 +16,8 @@ Paths (under ``/api/work``):
   ``/files/{file_id}``), ``/links`` (and ``/links/{other_id}``), ``/history``,
   ``/runs`` (and ``/runs/{run_id}/stop``), ``/move``, ``/archive``, ``/unarchive``
   and ``/approve``;
+* ``/workspaces/{workspace_id}/changes``: the board's changes, live, as Server-Sent
+  Events (``work__primary_adapter__changes``);
 * ``/workspaces/{workspace_id}/workflows`` (list, create) and
   ``/workspaces/{workspace_id}/workflows/{workflow_id}`` (read, replace, delete),
   with ``/default``. A workflow's id counts per workspace, so its path names the
@@ -70,6 +72,9 @@ from naas_abi.apps.nexus.apps.api.app.services.coding_environment.adapters.prima
 )
 from naas_abi.apps.nexus.apps.api.app.services.iam import authz
 from naas_abi.apps.nexus.apps.api.app.services.iam.guards import declares
+from naas_abi.apps.nexus.apps.api.app.services.work.adapters.primary import (
+    work__primary_adapter__changes as changes,
+)
 from naas_abi.apps.nexus.apps.api.app.services.work.adapters.primary.work__primary_adapter__models import (  # noqa: E501
     MAX_ID,
     SHORT,
@@ -463,6 +468,65 @@ async def board(
     await _require_feature(user, workspace_id)
     found = await _call(service.board, workspace_id, project_id, stage, archived)
     return BoardResponse.model_validate(found)
+
+
+# -- live changes ------------------------------------------------------------------
+
+
+def get_change_hub(request: Request) -> changes.ChangeHub | None:
+    """The hub of this process (``app.state.work_changes`` in tests), or None when it
+    is not live (no bus, or stopped)."""
+    hub = getattr(request.app.state, "work_changes", None) or changes.HUB
+    return hub if hub.live else None
+
+
+@router.get(
+    "/workspaces/{workspace_id}/changes",
+    response_class=StreamingResponse,
+    dependencies=[declares("work:ListTasks"), Depends(_service)],
+    responses={
+        200: {
+            "description": "The board's changes, as Server-Sent Events",
+            "content": {"text/event-stream": {"schema": {"type": "string"}}},
+        }
+    },
+)
+async def board_changes(
+    workspace_id: str = WorkspaceId,
+    user: User = Depends(get_current_user_required),
+    hub: changes.ChangeHub | None = Depends(get_change_hub),
+) -> StreamingResponse:
+    """The changes of the workspace's board that the caller may hear, made through any
+    API process, as Server-Sent Events (``work__primary_adapter__changes``). No replay:
+    after each connect, read the board again."""
+    await _require_feature(user, workspace_id)
+    container = await authz.AUTHZ.container_of(workspace_id)
+    if container is None:
+        raise _not_found()
+    if hub is None:
+        raise HTTPException(
+            status_code=503,
+            detail={"code": "UNAVAILABLE", "message": "Live board changes are off here"},
+        )
+    listener = hub.open(workspace_id)
+    if listener is None:
+        raise HTTPException(
+            status_code=503,
+            detail={"code": "CAPACITY", "message": "Too many open event streams"},
+        )
+
+    async def feature() -> bool:
+        return await authz.AUTHZ.allowed(
+            "UseFeature", user=user, workspace=workspace_id, id=FEATURE
+        )
+
+    rights = changes.StreamRights(
+        authz.AUTHZ.context(user), container, feature, check_seconds=hub.check_seconds
+    )
+    body = changes.ChangeStream(hub, listener, rights)
+    return StreamingResponse(
+        body.events(), media_type="text/event-stream", headers=changes.SSE_HEADERS
+    )
 
 
 # -- a task ------------------------------------------------------------------------

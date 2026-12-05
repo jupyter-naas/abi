@@ -344,6 +344,11 @@ READS: list[str] = [
     "/workspaces/{workspace_id}/workflows",
     "/workspaces/{workspace_id}/workflows/{workflow_id}",
 ]
+# Reads that stream until the client goes away (``..._changes_test.py`` reads them
+# with a real client): here, their refusals only.
+STREAMS: list[str] = [
+    "/workspaces/{workspace_id}/changes",
+]
 
 
 def _ids(seeded: Seeded, workspace: str = "ws-1") -> dict[str, Any]:
@@ -384,7 +389,9 @@ def test_the_tables_name_every_work_route():
         if isinstance(route, APIRoute)
         for method in route.methods
     }
-    listed = {(m, p) for m, p, _ in WRITES} | {("GET", p) for p in READS}
+    listed = (
+        {(m, p) for m, p, _ in WRITES} | {("GET", p) for p in READS} | {("GET", p) for p in STREAMS}
+    )
     assert found == listed
 
 
@@ -454,14 +461,14 @@ def test_an_id_of_another_workspace_is_not_found_or_refused(world):
     carol, max_ = world.as_("carol"), world.as_("max")
 
     # Carol, an admin of ws-2, reaches nothing of ws-1 by its ids.
-    for path in READS:
+    for path in READS + STREAMS:
         answer = carol.get(_fill(path, _ids(ours)))
         assert answer.status_code in (403, 404), (path, answer.text)
     for write in WRITES:
         answer = _write(carol, write, _ids(ours))
         assert answer.status_code in (403, 404), (write[:2], answer.text)
     # Nor does Max reach ws-2's.
-    for path in READS:
+    for path in READS + STREAMS:
         assert max_.get(_fill(path, _ids(theirs, "ws-2"))).status_code in (403, 404), path
 
     # A file of another task, read through a task of one's own, is not found.
@@ -506,7 +513,7 @@ def test_a_body_names_no_workspace_project_or_owner(world):
 def test_with_the_feature_off_every_route_is_not_found(world):
     seeded = seed(world.as_)
     dave = world.as_(WITHOUT_FEATURE)
-    for path in READS:
+    for path in READS + STREAMS:
         answer = dave.get(_fill(path, _ids(seeded)))
         assert answer.status_code == 404, (path, answer.text)
     for write in WRITES:
@@ -770,7 +777,9 @@ def test_the_routes_have_typed_request_and_response_models(world):
     for path, operations in paths.items():
         for method, operation in operations.items():
             ok = next(code for code in operation["responses"] if code.startswith("2"))
-            if ok != "204" and not path.endswith("/files/{file_id}"):
+            if path.endswith("/changes"):
+                assert list(operation["responses"][ok]["content"]) == ["text/event-stream"]
+            elif ok != "204" and not path.endswith("/files/{file_id}"):
                 assert ref(operation["responses"][ok]), (method, path)
             body = operation.get("requestBody")
             if body is not None and not path.endswith("/files"):

@@ -141,6 +141,13 @@ workspace's own documents) and each document written (collection, id, and the ve
 the batch's limits (100 entries, 2 MB). A write sent one document at a time puts the event of each partition with its
 last write there; a refused write puts none. Counters, organisations and the platform make none. The relay publishes
 it on `outbox_topic("naas_abi_core.services.work")` with the partition as the routing key.
+- **Who reads them.** Each Nexus API process: one bus subscription (the hub of
+  `apps/nexus/apps/api/app/services/work/adapters/primary/work__primary_adapter__changes.py`) gives each event to the
+  SSE streams of its workspace (`GET /api/work/workspaces/{id}/changes`), each filtered by the caller's `ListTasks`
+  in the project (`ListProjects` for a project of the workspace's documents). So a board in a browser changes when a
+  write is made through any process. Delivery is at least once and has no replay: a browser reads the board again
+  after each connect. Never use a gap in the outbox `seq` to find a lost event: the `publish` and `enqueue` events
+  of a partition share it. The Nexus `AGENTS.md` ("Work") describes the stream.
 - **Limits of the one-at-a-time path.** When a write of a partition is refused before that partition's last write,
   its earlier writes are committed without an event. When the last write of a partition is a delete of a document
   that is gone already, the event has no write to go with (the port takes no batch without one): it is not sent,

@@ -15,15 +15,18 @@ policy (where Access › Services writes its levels) and its people in groups.
 from __future__ import annotations
 
 import asyncio
+import json
 import os
+import threading
 import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
+import httpx
 import pytest
 from fastapi import FastAPI, Request
 from fastapi.testclient import TestClient
@@ -197,8 +200,11 @@ def activity() -> Iterator[WorkspaceActivityService]:
         yield service
 
 
-def build_app(nexus: NexusIam, service: Any) -> FastAPI:
+def build_app(nexus: NexusIam, service: Any, hub: Any = None) -> FastAPI:
+    """The work routes for ``service``; ``hub``: the process's ``ChangeHub``."""
     app = FastAPI()
+    if hub is not None:
+        app.state.work_changes = hub
     app.include_router(routes.router, prefix=PREFIX)
     app.add_middleware(AsHeaderUser, nexus=nexus)
 
@@ -209,6 +215,88 @@ def build_app(nexus: NexusIam, service: Any) -> FastAPI:
     app.dependency_overrides[get_current_user_required] = signed_in
     app.dependency_overrides[routes.get_work_service] = lambda: service
     return app
+
+
+@dataclass
+class Heard:
+    """One SSE message a ``ChangeReader`` got, and when (``time.monotonic``)."""
+
+    event: str
+    data: dict[str, Any]
+    at: float
+
+
+@dataclass
+class ChangeReader:
+    """An SSE client of ``/workspaces/{id}/changes`` in a thread, as a browser: it
+    reads until the server ends the stream, or until ``close``."""
+
+    url: str
+    user: str = "ada"
+    heard: list[Heard] = field(default_factory=list)
+    comments: list[str] = field(default_factory=list)
+    status: int | None = None
+    headers: dict[str, str] = field(default_factory=dict)
+    ended: bool = False
+    error: BaseException | None = None
+
+    def __post_init__(self) -> None:
+        self._client = httpx.Client(timeout=httpx.Timeout(30.0))
+        self._thread = threading.Thread(target=self._run, daemon=True)
+
+    def start(self) -> ChangeReader:
+        self._thread.start()
+        wait_for(lambda: self.status is not None or self.error is not None, what="the stream")
+        return self
+
+    def close(self) -> None:
+        self._client.close()
+        self._thread.join(10)
+
+    def _run(self) -> None:
+        try:
+            with self._client.stream("GET", self.url, headers={"X-Test-User": self.user}) as answer:
+                self.headers = dict(answer.headers)
+                self.status = answer.status_code
+                if answer.status_code != 200:
+                    answer.read()
+                    return
+                message: dict[str, str] = {}
+                for line in answer.iter_lines():
+                    if line.startswith(":"):
+                        self.comments.append(line)
+                    elif line:
+                        name, _, value = line.partition(": ")
+                        message[name] = value
+                    elif "event" in message:
+                        self.heard.append(
+                            Heard(message["event"], json.loads(message["data"]), time.monotonic())
+                        )
+                        message = {}
+                    else:
+                        message = {}
+                self.ended = True
+        except BaseException as exc:  # noqa: BLE001 - read by the test; a closed client too
+            self.error = exc
+
+    def changes(self, project: int | None = None) -> list[dict[str, Any]]:
+        return [
+            h.data
+            for h in list(self.heard)
+            if h.event == "work.changed" and (project is None or h.data["project"] == project)
+        ]
+
+    def wait(self, check: Callable[[Heard], bool], what: str = "", timeout: float = 20.0) -> Heard:
+        return wait_for(
+            lambda: next((h for h in list(self.heard) if check(h)), None),
+            timeout=timeout,
+            what=what,
+        )
+
+
+def names(data: dict[str, Any], collection: str) -> set[str]:
+    """The ids of ``collection`` that a change names."""
+    return {d["id"] for d in data["documents"] if d["collection"] == collection}
 
 
 class Clients:
