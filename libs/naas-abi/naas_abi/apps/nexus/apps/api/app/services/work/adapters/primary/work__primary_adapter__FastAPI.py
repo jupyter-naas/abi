@@ -50,14 +50,15 @@ Each write records one change in the workspace's activity (``work_project``,
 fails a write.
 
 A run's events (``/runs/{run_id}/events``) are its agent session's while the run had
-it (its current stay: ``work__primary_adapter__run_events``), as SSE (the format of
-``/api/agent-sessions/{session_id}/stream``). Whoever may read the task (``GetTask``)
-reads them: the route reads them as the work service's account (``work``), which may
-read the sessions under a project. Only the session's owner prompts it or answers its
-requests, through the agent session routes; what the owner does with it after the run
-ended is not the run's. The events are read in the process that runs the
-``agent_session`` service: elsewhere (a client engine) the route is a 503
-``NOT_SERVED_HERE``, with no ``Retry-After``.
+it (its current stay: ``naas_abi_core.services.work.host.run_events``), as SSE (the
+format of ``/api/agent-sessions/{session_id}/stream``). Whoever may read the task
+(``GetTask``) reads them: ``Work.run_events`` reads them as the work service's
+account (``work``), which may read the sessions under a project. Only the session's
+owner prompts it or answers its requests, through the agent session routes; what the
+owner does with it after the run ended is not the run's. Every API process serves
+them: the one that serves the work service reads them itself, a client engine through
+the work service's NATS client (a ``run_events`` stream from the serving engine, which
+keeps only the events of the stay).
 
 The service is synchronous: each call runs in a worker thread
 (``run_in_threadpool``).
@@ -65,7 +66,6 @@ The service is synchronous: each call runs in a worker thread
 
 from __future__ import annotations
 
-import contextvars
 import re
 from collections.abc import AsyncIterator, Callable
 from typing import Any, TypeVar
@@ -90,9 +90,6 @@ from naas_abi.apps.nexus.apps.api.app.api.endpoints.auth import (
 from naas_abi.apps.nexus.apps.api.app.core.user_content import user_content_headers
 from naas_abi.apps.nexus.apps.api.app.services.agent_sessions.adapters.primary import (
     agent_sessions__primary_adapter__streaming as sse,
-)
-from naas_abi.apps.nexus.apps.api.app.services.agent_sessions.adapters.primary.agent_sessions__primary_adapter__FastAPI import (  # noqa: E501
-    get_agent_session_service,
 )
 from naas_abi.apps.nexus.apps.api.app.services.coding_environment.adapters.primary.coding_environment__primary_adapter__guard import (  # noqa: E501
     KernelRoute,
@@ -135,9 +132,6 @@ from naas_abi.apps.nexus.apps.api.app.services.work.adapters.primary.work__prima
     WorkflowList,
     WorkflowResponse,
 )
-from naas_abi.apps.nexus.apps.api.app.services.work.adapters.primary.work__primary_adapter__run_events import (  # noqa: E501
-    RunEventStream,
-)
 from naas_abi.apps.nexus.apps.api.app.services.workspace_activity.port import (
     WORK_PROJECT,
     WORK_TASK,
@@ -147,16 +141,7 @@ from naas_abi.apps.nexus.apps.api.app.services.workspace_activity.recorder impor
     record_activity,
     settings_summary,
 )
-from naas_abi_core.engine.call_context import as_service_account
-from naas_abi_core.services.agent_session.AgentSessionPorts import (
-    AgentSessionError,
-    AgentSessions,
-    SessionEventStream,
-    SessionNotFoundError,
-)
-from naas_abi_core.services.agent_session.AgentSessionService import AgentSessionService
 from naas_abi_core.services.iam.IAMPorts import PermissionDeniedError
-from naas_abi_core.services.iam.roles import WORK_ACCOUNT
 from naas_abi_core.services.work.board.domain.files import MAX_FILE_SIZE
 from naas_abi_core.services.work.sizes import human_size
 from naas_abi_core.services.work.WorkPorts import (
@@ -164,7 +149,6 @@ from naas_abi_core.services.work.WorkPorts import (
     NewTask,
     Project,
     ProjectChanges,
-    Run,
     Task,
     TaskChanges,
     TaskDetail,
@@ -950,26 +934,16 @@ async def run_events(
     last_event_id: str | None = Header(default=None, alias="Last-Event-ID", max_length=32),
     user: User = Depends(get_current_user_required),
     service: Work = Depends(_service),
-    sessions: AgentSessions | None = Depends(get_agent_session_service),
 ) -> StreamingResponse:
-    """The events of the run's agent session after ``Last-Event-ID`` (else
-    ``after_seq``, else 0) as SSE: the stored ones, then the live ones. It ends after
-    the last event of a closed session. A run with no session yet is a 404."""
+    """The events of the run's agent session while the run had it, after
+    ``Last-Event-ID`` (else ``after_seq``, else 0) as SSE: the stored ones, then the
+    live ones. It ends after the last event of the run's stay. A run with no session
+    yet is a 404. ``Work.run_events`` reads them: the service in the process that
+    serves it, else its NATS client, from the serving engine."""
     detail = await _task(service, user, task_id)
     run = next((r for r in detail.runs if r.id == run_id), None)
     if run is None or run.session_id is None:
         raise _not_found()
-    if not isinstance(sessions, AgentSessionService):
-        # Only the process that runs the service reads as the work service's account
-        # (a client engine never does): no Retry-After, as a retry here fails again.
-        raise HTTPException(
-            status_code=503,
-            detail={
-                "code": "NOT_SERVED_HERE",
-                "message": "This API process does not serve the events of runs: "
-                "the one that runs the agent session service does.",
-            },
-        )
     start = sse.start_seq(last_event_id, after_seq)
     if not sse.OPEN_STREAMS.take(sse.MAX_OPEN_STREAMS):
         raise HTTPException(
@@ -977,49 +951,13 @@ async def run_events(
             detail={"code": "CAPACITY", "message": "Too many open event streams"},
         )
     try:
-        stream = await _run_stream(sessions, run.session_id, start)
+        stream = await _call(service.run_events, task_id, run_id, start)
     except BaseException:
         sse.OPEN_STREAMS.give_back()
         raise
-    of_the_run = RunEventStream(stream, run, _run_reader(service, task_id, run_id))
     return StreamingResponse(
-        sse.SseBody(of_the_run).events(), media_type="text/event-stream", headers=sse.SSE_HEADERS
+        sse.SseBody(stream).events(), media_type="text/event-stream", headers=sse.SSE_HEADERS
     )
-
-
-def _run_reader(service: Work, task_id: int, run_id: str) -> Callable[[], Run | None]:
-    """The run as stored now, read as the caller of the route (from the stream's worker
-    thread): None when it is gone or the caller may no longer read its task."""
-    context = contextvars.copy_context()
-
-    def read() -> Run | None:
-        try:
-            detail = context.copy().run(service.get_task, task_id)
-        except Exception:  # noqa: BLE001 - gone, refused or unreachable: the stream ends
-            return None
-        return next((r for r in detail.runs if r.id == run_id), None)
-
-    return read
-
-
-async def _run_stream(
-    sessions: AgentSessionService, session_id: str, after_seq: int
-) -> SessionEventStream:
-    """The session's event stream, opened as the work service's account; its errors
-    as HTTP."""
-
-    def opened() -> SessionEventStream:
-        with as_service_account(WORK_ACCOUNT):
-            return sessions.stream(session_id, after_seq=after_seq)
-
-    try:
-        return await run_in_threadpool(opened)
-    except (SessionNotFoundError, PermissionDeniedError) as exc:
-        raise _not_found() from exc
-    except AgentSessionError as exc:
-        raise HTTPException(
-            status_code=exc.status, detail={"code": exc.code, "message": str(exc)}
-        ) from exc
 
 
 # -- workflows ---------------------------------------------------------------------

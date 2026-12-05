@@ -291,11 +291,11 @@ def test_without_the_task_or_the_service_the_events_are_not_given(world):
     ada = world.client("ada")
     assert ada.get(f"{PREFIX}/tasks/{task_id}/runs/no-such-run/events").status_code == 404
     assert ada.get(f"{PREFIX}/tasks/999999/runs/{run['id']}/events").status_code == 404
-    # A process that does not run the agent session service does not give them.
-    elsewhere = Served(build_app(world.nexus, world.work, object()))
-    with elsewhere:
-        answer = elsewhere.client("ada").get(url)
-    # Never served by this process: a retry here fails again, so no Retry-After.
-    assert answer.status_code == 503 and "retry-after" not in answer.headers
-    assert answer.json()["detail"]["code"] == "NOT_SERVED_HERE"
+    # The route needs no agent session service in its process: the work service reads
+    # them (a client engine's, over NATS: work__primary_adapter__run_events_two_processes_test).
+    with Served(build_app(world.nexus, world.work, None)) as elsewhere:
+        reader = SseReader(
+            f"{elsewhere.url}{url}", user="ada", stop_when=lambda e: e.event == "user_message"
+        ).start()
+        assert reader.join().stopped and reader.status == 200
     world.release(run["session_id"])
