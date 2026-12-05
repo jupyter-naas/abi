@@ -32,3 +32,17 @@ outage; a follow that gives an event or stays up 5 s ends the outage. A
 refusal at the open, an unreadable frame or event, and a gap
 (`FollowUnreadable`) are raised at once, after the readable events before
 them. A module must know the event kinds of its engine: update modules first. Close it with `aclosing` when you stop early. Core's `services/agent_session/AGENTS.md`, "NATS", has the contract.
+
+`WorkService` (`work.py`, hand-written; DTOs `Project`, `Task`, `TaskNote`,
+`TaskFile`, `TaskLink`, `TaskEvent`, `TaskRun`, `TaskDetail`, `BoardWorkflow`
+generated, `TaskFileContent` written in the generator) calls the serving
+engine's work service: projects, the board and its tasks, notes, links, stage
+approvals, runs and workflows, with the core names and defaults (a model's
+fields are keyword arguments). `update_task(links=[])` clears the links; None
+keeps a field. `add_file` and `read_file` send a file's bytes (at most 25 MB)
+on the `abi.svc.work.v1.transfer` stream. Errors: `NotFound`,
+`PermissionDenied`, `WorkInvalid`, `WorkConflict` (`version`: the stored
+version), `WorkResultUnknown` (it may have been done: never sent again) and
+`WorkUnavailable`, sent again (0.05 s, doubled, at most 1 s) for
+`unavailable_seconds` (10 s) first: no engine held the work, nothing was done.
+Core's `services/work/AGENTS.md`, "NATS", has the contract.

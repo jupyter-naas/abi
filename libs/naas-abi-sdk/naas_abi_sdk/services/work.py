@@ -1,0 +1,504 @@
+"""Work facade: the projects, tasks and workflows of a workspace's boards.
+
+The serving engine holds the work; every call goes to it over NATS, as the
+caller (the module, or the user it acts for). The service finds the workspace
+of a project or a task from what it stores, never from the call; ``workspace_id``
+names one only where nothing is stored yet (a list, a new project) or for a
+workflow.
+
+Errors: ``NotFound`` (also for what the caller may not see), ``PermissionDenied``,
+``WorkInvalid``, ``WorkConflict`` (with the stored ``version`` when the engine
+knows it), ``WorkUnavailable`` (no engine holds the work: the call did nothing,
+it is sent again for up to ``unavailable_seconds`` first) and ``WorkResultUnknown``
+(the call may have been done: read before you send it again).
+
+A file's bytes (at most 25 MB) travel on the transfer stream
+``abi.svc.work.v1.transfer``, never in one message.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import builtins
+from collections.abc import Awaitable, Callable
+from typing import Any, TypeVar
+
+from google.protobuf.message import DecodeError
+from naas_abi_proto.work.v1 import work_pb2 as pb
+from nats.errors import NoRespondersError
+
+from naas_abi_sdk.services._codec import decode, message
+from naas_abi_sdk.services._streams import open_stream
+from naas_abi_sdk.services.errors import (
+    ProviderUnavailable,
+    ServiceError,
+    VersionConflict,
+    domain_error,
+)
+from naas_abi_sdk.services.models import (
+    BoardWorkflow,
+    Project,
+    Task,
+    TaskDetail,
+    TaskFile,
+    TaskFileContent,
+    TaskLink,
+    TaskNote,
+    TaskRun,
+)
+from naas_abi_sdk.transport import RPCError
+
+TRANSFER_PREFIX = "abi.svc.work.v1.transfer"
+ADD_FILE = "add_file"
+READ_FILE = "read_file"
+# The largest file of a task.
+MAX_FILE_SIZE = 25 * 1024 * 1024
+
+_FIRST_DELAY = 0.05
+_MAX_DELAY = 1.0
+
+T = TypeVar("T")
+
+
+class WorkInvalid(ServiceError, ValueError):
+    """The request is not valid (a field, a stage, a workflow, a file too large)."""
+
+
+class WorkConflict(VersionConflict):
+    """The resource changed since it was read. ``version``: its stored version,
+    when the engine knows it; read it again before you change it."""
+
+    def __init__(
+        self,
+        code: str,
+        message: str,
+        *,
+        response: Any = None,
+        version: int | None = None,
+    ) -> None:
+        super().__init__(code, message, response=response)
+        self.version = version
+
+
+class WorkUnavailable(ProviderUnavailable):
+    """No engine holds the work now. The call did nothing: send it again."""
+
+
+class WorkResultUnknown(ServiceError):
+    """The call may have been done or not (a timeout, a lost engine)."""
+
+
+def _error(exc: RPCError) -> ServiceError:
+    """The work class of a refusal."""
+    if exc.code == "VERSION_CONFLICT":
+        response = exc.response
+        version = None
+        if response is not None and response.HasField("conflict_detail"):
+            detail = response.conflict_detail
+            if detail.HasField("stored_version"):
+                version = detail.stored_version
+        return WorkConflict(
+            exc.code, exc.message, response=exc.response, version=version
+        )
+    if exc.code in ("INVALID_ARGUMENT", "PAYLOAD_TOO_LARGE"):
+        return WorkInvalid(exc.code, exc.message, response=exc.response)
+    if exc.code in ("UNAVAILABLE", "RESOURCE_EXHAUSTED"):
+        return WorkUnavailable(exc.code, exc.message, response=exc.response)
+    if exc.code in ("RESULT_UNKNOWN", "DEADLINE_EXCEEDED", "INTERNAL", "UNKNOWN"):
+        return WorkResultUnknown(exc.code, exc.message, response=exc.response)
+    return domain_error(exc)
+
+
+def _unavailable() -> WorkUnavailable:
+    return WorkUnavailable("UNAVAILABLE", "No engine serves the work service")
+
+
+def _task_changes(
+    title: str | None,
+    description: str | None,
+    links: builtins.list[str] | None,
+    summary: str | None,
+    versions: dict[str, int] | None,
+) -> pb.TaskChanges:
+    changes = message(
+        pb.TaskChanges, {"title": title, "description": description, "summary": summary}
+    )
+    # Set even when empty: an empty list clears the links, None keeps them.
+    if links is not None:
+        changes.links.SetInParent()
+        changes.links.urls.extend(links)
+    if versions is not None:
+        changes.versions.SetInParent()
+        changes.versions.fields.update(versions)
+    return changes
+
+
+class WorkService:
+    """``client``: the engine's ``WorkClient`` (``ABIClient.work``).
+
+    ``unavailable_seconds``: how long a call refused with "no engine holds the
+    work" (or with no engine at all) is sent again before ``WorkUnavailable``."""
+
+    def __init__(self, client: Any, *, unavailable_seconds: float = 10.0) -> None:
+        self._client = client
+        self._unavailable_seconds = unavailable_seconds
+
+    async def _again(self, attempt: Callable[[], Awaitable[T]]) -> T:
+        """``attempt``, sent again while no engine holds the work, which did nothing."""
+        loop = asyncio.get_running_loop()
+        give_up = loop.time() + self._unavailable_seconds
+        delay = _FIRST_DELAY
+        while True:
+            try:
+                return await attempt()
+            except WorkUnavailable:
+                remaining = give_up - loop.time()
+                if remaining <= 0:
+                    raise
+                await asyncio.sleep(min(delay, remaining))
+                delay = min(delay * 2, _MAX_DELAY)
+
+    async def _call(self, operation: str, values: dict[str, Any]) -> Any:
+        cls = getattr(pb, "".join(p.title() for p in operation.split("_")) + "Request")
+        request = message(cls, values)
+
+        async def attempt() -> Any:
+            try:
+                return await getattr(self._client, operation)(request)
+            except NoRespondersError as exc:
+                raise _unavailable() from exc
+            except asyncio.TimeoutError as exc:
+                raise WorkResultUnknown(
+                    "RESULT_UNKNOWN", f"No answer to {operation} in time"
+                ) from exc
+            except RPCError as exc:
+                raise _error(exc) from exc
+
+        return await self._again(attempt)
+
+    # Projects.
+
+    async def list_projects(self, workspace_id: str) -> builtins.list[Project]:
+        response = await self._call("list_projects", {"workspace_id": workspace_id})
+        return [decode(p) for p in response.projects]
+
+    async def get_project(self, project_id: int) -> Project:
+        response = await self._call("get_project", {"project_id": project_id})
+        return decode(response.project)
+
+    async def create_project(
+        self,
+        workspace_id: str,
+        name: str,
+        *,
+        instructions: str = "",
+        setup: str = "",
+        use_workspace: bool = True,
+        use_organisation: bool = True,
+        pull_requests: bool = True,
+        default_branch: str | None = None,
+    ) -> Project:
+        new = {
+            "name": name,
+            "instructions": instructions,
+            "setup": setup,
+            "use_workspace": use_workspace,
+            "use_organisation": use_organisation,
+            "pull_requests": pull_requests,
+            "default_branch": default_branch,
+        }
+        response = await self._call(
+            "create_project", {"workspace_id": workspace_id, "project": new}
+        )
+        return decode(response.project)
+
+    async def update_project(
+        self,
+        project_id: int,
+        *,
+        name: str | None = None,
+        instructions: str | None = None,
+        setup: str | None = None,
+        use_workspace: bool | None = None,
+        use_organisation: bool | None = None,
+        workflow_id: int | None = None,
+        pull_requests: bool | None = None,
+        issues: bool | None = None,
+        default_branch: str | None = None,
+    ) -> Project:
+        """Change the fields given (None keeps a field)."""
+        changes = {
+            "name": name,
+            "instructions": instructions,
+            "setup": setup,
+            "use_workspace": use_workspace,
+            "use_organisation": use_organisation,
+            "workflow_id": workflow_id,
+            "pull_requests": pull_requests,
+            "issues": issues,
+            "default_branch": default_branch,
+        }
+        response = await self._call(
+            "update_project", {"project_id": project_id, "changes": changes}
+        )
+        return decode(response.project)
+
+    async def delete_project(self, project_id: int) -> None:
+        """Delete a project with no task (archived ones count)."""
+        await self._call("delete_project", {"project_id": project_id})
+
+    # Tasks.
+
+    async def board(
+        self,
+        workspace_id: str,
+        *,
+        project_id: int | None = None,
+        stage: str | None = None,
+        archived: bool = False,
+    ) -> builtins.list[Task]:
+        """The tasks the caller may see, in column then in-column order
+        (archived ones newest first)."""
+        response = await self._call(
+            "board",
+            {
+                "workspace_id": workspace_id,
+                "project_id": project_id,
+                "stage": stage,
+                "archived": archived,
+            },
+        )
+        return [decode(t) for t in response.tasks]
+
+    async def get_task(self, task_id: int) -> TaskDetail:
+        """A task with its notes, files, links, history and runs."""
+        response = await self._call("get_task", {"task_id": task_id})
+        return decode(response.detail)
+
+    async def create_task(
+        self,
+        project_id: int,
+        title: str,
+        *,
+        description: str = "",
+        stage: str | None = None,
+        links: builtins.list[str] | None = None,
+        workflow_id: int | None = None,
+        idempotency_key: str | None = None,
+    ) -> Task:
+        """``stage``: None for the workflow's first column. ``idempotency_key``:
+        the same key in the same project gives the same task again."""
+        new = {
+            "title": title,
+            "description": description,
+            "stage": stage,
+            "links": links or [],
+            "workflow_id": workflow_id,
+            "idempotency_key": idempotency_key,
+        }
+        response = await self._call(
+            "create_task", {"project_id": project_id, "task": new}
+        )
+        return decode(response.task)
+
+    async def update_task(
+        self,
+        task_id: int,
+        *,
+        title: str | None = None,
+        description: str | None = None,
+        links: builtins.list[str] | None = None,
+        summary: str | None = None,
+        versions: dict[str, int] | None = None,
+    ) -> Task:
+        """Change the fields given (None keeps a field; ``links=[]`` clears the
+        links). ``versions``: the version of each field as it was read
+        (``Task.edits``): ``WorkConflict`` when another caller changed it since."""
+        changes = _task_changes(title, description, links, summary, versions)
+        response = await self._call(
+            "update_task", {"task_id": task_id, "changes": changes}
+        )
+        return decode(response.task)
+
+    async def move_task(
+        self, task_id: int, stage: str, *, before: int | None = None
+    ) -> Task:
+        """Move a task to ``stage``, before the task ``before`` (None: last)."""
+        response = await self._call(
+            "move_task", {"task_id": task_id, "stage": stage, "before": before}
+        )
+        return decode(response.task)
+
+    async def archive_task(self, task_id: int) -> Task:
+        return decode((await self._call("archive_task", {"task_id": task_id})).task)
+
+    async def unarchive_task(self, task_id: int) -> Task:
+        return decode((await self._call("unarchive_task", {"task_id": task_id})).task)
+
+    async def delete_task(self, task_id: int) -> None:
+        await self._call("delete_task", {"task_id": task_id})
+
+    async def add_note(self, task_id: int, body: str) -> TaskNote:
+        response = await self._call("add_note", {"task_id": task_id, "body": body})
+        return decode(response.note)
+
+    async def link_tasks(
+        self, task_id: int, other_id: int, kind: str = "starts"
+    ) -> TaskLink:
+        """``kind``: ``starts`` (the other task starts when this one lands) or
+        ``lands`` (this one lands with the other)."""
+        response = await self._call(
+            "link_tasks", {"task_id": task_id, "other_id": other_id, "kind": kind}
+        )
+        return decode(response.link)
+
+    async def unlink_tasks(self, task_id: int, other_id: int) -> None:
+        await self._call("unlink_tasks", {"task_id": task_id, "other_id": other_id})
+
+    async def approve_stage(self, task_id: int, stage: str | None = None) -> Task:
+        """Approve the task's stage (``stage``: the stage it must be in), which
+        moves it on."""
+        response = await self._call(
+            "approve_stage", {"task_id": task_id, "stage": stage}
+        )
+        return decode(response.task)
+
+    async def start_run(self, task_id: int, agent: str) -> TaskRun:
+        response = await self._call("start_run", {"task_id": task_id, "agent": agent})
+        return decode(response.run)
+
+    async def stop_run(self, task_id: int, run_id: str) -> TaskRun:
+        response = await self._call("stop_run", {"task_id": task_id, "run_id": run_id})
+        return decode(response.run)
+
+    # Files.
+
+    async def add_file(
+        self, task_id: int, name: str, data: bytes, content_type: str = ""
+    ) -> TaskFile:
+        """Attach ``data`` (at most 25 MB) to a task."""
+        if len(data) > MAX_FILE_SIZE:
+            raise WorkInvalid("INVALID_ARGUMENT", "A file is at most 25 MB")
+        metadata = pb.AddFile(
+            task_id=task_id, name=name, content_type=content_type, size=len(data)
+        ).SerializeToString()
+
+        async def attempt() -> TaskFile:
+            frames = await self._transfer(ADD_FILE, metadata, upload=[data])
+            if not frames:
+                raise WorkResultUnknown(
+                    "RESULT_UNKNOWN", "The engine ended the upload without a file"
+                )
+            return self._file(frames[0])
+
+        return await self._again(attempt)
+
+    async def read_file(self, task_id: int, file_id: int) -> TaskFileContent:
+        """A file of a task with its bytes."""
+        metadata = pb.ReadFile(task_id=task_id, file_id=file_id).SerializeToString()
+
+        async def attempt() -> TaskFileContent:
+            frames = await self._transfer(READ_FILE, metadata)
+            if not frames:
+                raise WorkResultUnknown("RESULT_UNKNOWN", "The engine sent no file")
+            file = self._file(frames[0])
+            data = b"".join(frames[1:])
+            if len(data) != file.size:
+                raise WorkResultUnknown(
+                    "RESULT_UNKNOWN",
+                    f"The engine sent {len(data)} bytes of a {file.size}-byte file",
+                )
+            return TaskFileContent(file=file, data=data)
+
+        return await self._again(attempt)
+
+    async def _transfer(
+        self, operation: str, metadata: bytes, upload: Any = None
+    ) -> builtins.list[bytes]:
+        try:
+            async with open_stream(
+                self._client, TRANSFER_PREFIX, operation, metadata, upload=upload
+            ) as frames:
+                if frames is None:
+                    raise _unavailable()
+                return [frame async for frame in frames]
+        except NoRespondersError as exc:
+            raise _unavailable() from exc
+        except asyncio.TimeoutError as exc:
+            raise WorkResultUnknown(
+                "RESULT_UNKNOWN", f"No answer to {operation} in time"
+            ) from exc
+        except RPCError as exc:
+            if isinstance(exc, (WorkInvalid, WorkConflict, WorkUnavailable)):
+                raise
+            raise _error(exc) from exc
+
+    @staticmethod
+    def _file(frame: bytes) -> TaskFile:
+        try:
+            return decode(pb.TaskFile.FromString(frame))
+        except DecodeError as exc:
+            raise WorkResultUnknown(
+                "RESULT_UNKNOWN", "The engine sent a file this client cannot read"
+            ) from exc
+
+    # Workflows.
+
+    async def list_workflows(self, workspace_id: str) -> builtins.list[BoardWorkflow]:
+        response = await self._call("list_workflows", {"workspace_id": workspace_id})
+        return [decode(w) for w in response.workflows]
+
+    async def get_workflow(self, workspace_id: str, workflow_id: int) -> BoardWorkflow:
+        response = await self._call(
+            "get_workflow", {"workspace_id": workspace_id, "workflow_id": workflow_id}
+        )
+        return decode(response.workflow)
+
+    async def create_workflow(
+        self,
+        workspace_id: str,
+        *,
+        name: str | None = None,
+        copy_of: int | None = None,
+    ) -> BoardWorkflow:
+        """A new workflow: a copy of ``copy_of``, else of the default one."""
+        response = await self._call(
+            "create_workflow",
+            {"workspace_id": workspace_id, "name": name, "copy_of": copy_of},
+        )
+        return decode(response.workflow)
+
+    async def update_workflow(
+        self,
+        workspace_id: str,
+        workflow_id: int,
+        definition: dict[str, Any],
+        version: int,
+    ) -> BoardWorkflow:
+        """Replace the workflow's definition. ``version``: the version it was
+        read at (``WorkConflict`` when it changed since)."""
+        response = await self._call(
+            "update_workflow",
+            {
+                "workspace_id": workspace_id,
+                "workflow_id": workflow_id,
+                "definition": definition,  # one JSON object on the wire
+                "version": version,
+            },
+        )
+        return decode(response.workflow)
+
+    async def delete_workflow(self, workspace_id: str, workflow_id: int) -> None:
+        await self._call(
+            "delete_workflow",
+            {"workspace_id": workspace_id, "workflow_id": workflow_id},
+        )
+
+    async def set_default_workflow(
+        self, workspace_id: str, workflow_id: int
+    ) -> BoardWorkflow:
+        response = await self._call(
+            "set_default_workflow",
+            {"workspace_id": workspace_id, "workflow_id": workflow_id},
+        )
+        return decode(response.workflow)

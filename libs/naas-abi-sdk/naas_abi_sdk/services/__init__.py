@@ -18,6 +18,7 @@ from naas_abi_sdk.services.object_storage import ObjectStorageService
 from naas_abi_sdk.services.secret import SecretService
 from naas_abi_sdk.services.triple_store import TripleStoreService
 from naas_abi_sdk.services.vector_store import VectorStoreService
+from naas_abi_sdk.services.work import WorkService
 
 FACTORIES = {
     "model_registry": ModelRegistryService,
@@ -37,6 +38,7 @@ FACTORIES = {
     "iam": IAMService,
     "identity": IdentityService,
     "notification": NotificationService,
+    "work": WorkService,
 }
 
 

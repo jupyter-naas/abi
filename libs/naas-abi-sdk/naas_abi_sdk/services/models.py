@@ -405,6 +405,127 @@ class ProfileView:
 
 
 @dataclass
+class Project:
+    id: int = 0
+    workspace_id: str = ""
+    name: str = ""
+    instructions: str = ""
+    setup: str = ""
+    use_workspace: bool = False
+    use_organisation: bool = False
+    workflow_id: int | None = None
+    pull_requests: bool = False
+    issues: bool = False
+    default_branch: str | None = None
+    version: int = 0
+
+
+@dataclass
+class Task:
+    id: int = 0
+    project_id: int = 0
+    workspace_id: str = ""
+    title: str = ""
+    description: str = ""
+    stage: str = ""
+    rank: float = 0.0
+    created_at: datetime | None = None
+    updated_at: datetime | None = None
+    workflow_id: int | None = None
+    parent_id: int | None = None
+    subtask_ids: list[int] = field(default_factory=list)
+    agents: list[str] = field(default_factory=list)
+    archived_at: datetime | None = None
+    owner_id: str | None = None
+    summary: str = ""
+    links: list[str] = field(default_factory=list)
+    idempotency_key: str | None = None
+    version: int = 0
+    edits: dict[str, int] = field(default_factory=dict)
+
+
+@dataclass
+class TaskNote:
+    id: int = 0
+    task_id: int = 0
+    author: str = ""
+    kind: str = ""
+    body: str = ""
+    created_at: datetime | None = None
+    by_id: str | None = None
+    by_name: str | None = None
+
+
+@dataclass
+class TaskFile:
+    id: int = 0
+    task_id: int = 0
+    name: str = ""
+    content_type: str = ""
+    size: int = 0
+    sha256: str = ""
+    added_at: datetime | None = None
+    added_by: str = ""
+
+
+@dataclass
+class TaskLink:
+    other_id: int = 0
+    kind: str = ""
+    landed: bool = False
+    title: str | None = None
+    project: str | None = None
+
+
+@dataclass
+class TaskEvent:
+    id: str = ""
+    task_id: int = 0
+    kind: str = ""
+    author: str = ""
+    at: datetime | None = None
+    by_id: str | None = None
+    by_name: str | None = None
+    source: str | None = None
+    target: str | None = None
+    field: str | None = None
+
+
+@dataclass
+class TaskRun:
+    id: str = ""
+    task_id: int = 0
+    agent: str = ""
+    column: str = ""
+    status: str = ""
+    started_at: datetime | None = None
+    session_id: str | None = None
+    ended_at: datetime | None = None
+    error: str | None = None
+
+
+@dataclass
+class TaskDetail:
+    task: Task | None = None
+    notes: list[TaskNote] = field(default_factory=list)
+    files: list[TaskFile] = field(default_factory=list)
+    links: list[TaskLink] = field(default_factory=list)
+    history: list[TaskEvent] = field(default_factory=list)
+    runs: list[TaskRun] = field(default_factory=list)
+
+
+@dataclass
+class BoardWorkflow:
+    id: int = 0
+    workspace_id: str = ""
+    name: str = ""
+    default: bool = False
+    definition: dict[str, Any] = field(default_factory=dict)
+    owner_id: str | None = None
+    version: int = 0
+
+
+@dataclass
 class FileWrite:
     path: str
     content: str | bytes
@@ -485,6 +606,13 @@ class AgentSessionPage:
     cursor: str | None = None
 
 
+@dataclass
+class TaskFileContent:
+    # A file of a task with its bytes (services.work.read_file).
+    file: TaskFile
+    data: bytes
+
+
 DTO_TYPES = {
     "abi.object_storage.v1.ObjectMetaData": ObjectMetaData,
     "abi.activity_log.v1.ActivityEvent": ActivityEvent,
@@ -528,4 +656,13 @@ DTO_TYPES = {
     "abi.agent_session.v1.ProfileSpec": ProfileSpec,
     "abi.agent_session.v1.AgentProfile": AgentProfile,
     "abi.agent_session.v1.ProfileView": ProfileView,
+    "abi.work.v1.Project": Project,
+    "abi.work.v1.Task": Task,
+    "abi.work.v1.TaskNote": TaskNote,
+    "abi.work.v1.TaskFile": TaskFile,
+    "abi.work.v1.TaskLink": TaskLink,
+    "abi.work.v1.TaskEvent": TaskEvent,
+    "abi.work.v1.TaskRun": TaskRun,
+    "abi.work.v1.TaskDetail": TaskDetail,
+    "abi.work.v1.BoardWorkflow": BoardWorkflow,
 }
