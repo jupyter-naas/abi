@@ -54,6 +54,19 @@ READ_FILE = "read_file"
 # The largest file of a task.
 MAX_FILE_SIZE = 25 * 1024 * 1024
 
+# The work service's own refusals: the operation was not done. After a
+# transfer's start, any other refusal leaves it unknown.
+_REFUSED = frozenset(
+    {
+        "NOT_FOUND",
+        "PERMISSION_DENIED",
+        "UNAUTHENTICATED",
+        "INVALID_ARGUMENT",
+        "PAYLOAD_TOO_LARGE",
+        "VERSION_CONFLICT",
+    }
+)
+
 _FIRST_DELAY = 0.05
 _MAX_DELAY = 1.0
 
@@ -374,9 +387,11 @@ class WorkService:
     # Files.
 
     async def add_file(
-        self, task_id: int, name: str, data: bytes, content_type: str = ""
+        self, task_id: int, name: str, content_type: str, data: bytes
     ) -> TaskFile:
-        """Attach ``data`` (at most 25 MB) to a task."""
+        """Attach ``data`` (at most 25 MB) to a task. Sent again only while no
+        engine opens the upload; once it has started, a lost engine is
+        ``WorkResultUnknown``: read the task before you add the file again."""
         if len(data) > MAX_FILE_SIZE:
             raise WorkInvalid("INVALID_ARGUMENT", "A file is at most 25 MB")
         metadata = pb.AddFile(
@@ -415,23 +430,31 @@ class WorkService:
     async def _transfer(
         self, operation: str, metadata: bytes, upload: Any = None
     ) -> builtins.list[bytes]:
+        """The frames of a transfer. Before its start, nothing is done: no
+        engine (``WorkUnavailable``) or a refusal. After its start, the engine
+        may have done the operation: a lost engine, a timeout or a broken
+        stream is ``WorkResultUnknown``, never sent again, as is a refusal
+        that is not the work service's own (``_REFUSED``)."""
+        started = False
         try:
             async with open_stream(
                 self._client, TRANSFER_PREFIX, operation, metadata, upload=upload
             ) as frames:
-                if frames is None:
+                if frames is None:  # no engine answered the open
                     raise _unavailable()
+                started = True
                 return [frame async for frame in frames]
-        except NoRespondersError as exc:
-            raise _unavailable() from exc
-        except asyncio.TimeoutError as exc:
-            raise WorkResultUnknown(
-                "RESULT_UNKNOWN", f"No answer to {operation} in time"
-            ) from exc
-        except RPCError as exc:
-            if isinstance(exc, (WorkInvalid, WorkConflict, WorkUnavailable)):
-                raise
+        except RPCError as exc:  # a refusal (the SDK's errors are RPCErrors too)
+            if started and exc.code not in _REFUSED:
+                raise WorkResultUnknown(
+                    "RESULT_UNKNOWN", exc.message, response=exc.response
+                ) from exc
             raise _error(exc) from exc
+        except (NoRespondersError, asyncio.TimeoutError, ValueError) as exc:
+            # A lost engine, no answer in time, a broken frame sequence.
+            raise WorkResultUnknown(
+                "RESULT_UNKNOWN", f"The {operation} stream broke: {exc!r}"
+            ) from exc
 
     @staticmethod
     def _file(frame: bytes) -> TaskFile:

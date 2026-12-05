@@ -47,11 +47,14 @@ class Engine:
 
 
 class Streams:
-    """A transfer/v1 host: ``frames`` for each start, ``refuse`` at open."""
+    """A transfer/v1 host: ``frames`` for each start, ``refuse`` at open,
+    ``fail`` at the first read after the start (an exception, or "sequence"
+    for a frame out of sequence)."""
 
     def __init__(self):
         self.frames: list[bytes] = []
         self.refuse: BaseException | None = None
+        self.fail: BaseException | str | None = None
         self.opened: list[tuple[str, bytes]] = []
         self.uploaded = b""
         self._left: list[bytes] = []
@@ -74,6 +77,12 @@ class Streams:
             return response_type()
         if operation == "close":
             return response_type()
+        if self.fail == "sequence":
+            return response_type(
+                data=b"x", frame_end=True, sequence=request.sequence + 5
+            )
+        if isinstance(self.fail, BaseException):
+            raise self.fail
         if not self._left:
             return response_type(done=True, sequence=request.sequence)
         return response_type(
@@ -229,7 +238,7 @@ def test_a_file_s_bytes_travel_on_the_transfer_stream():
     engine = Engine()
     data = bytes(range(256)) * 600  # more than one chunk
     engine._transport.frames = [_file(len(data))]
-    added = asyncio.run(_work(engine).add_file(7, "a.bin", data, "x/y"))
+    added = asyncio.run(_work(engine).add_file(7, "a.bin", "x/y", data))
     assert added.id == 5 and engine._transport.uploaded == data
     operation, metadata = engine._transport.opened[0]
     assert operation == "add_file"
@@ -253,7 +262,7 @@ def test_a_file_short_of_its_size_is_an_unknown_result():
 def test_a_file_over_25_mb_is_refused_before_it_is_sent():
     engine = Engine()
     with pytest.raises(WorkInvalid, match="25 MB"):
-        asyncio.run(_work(engine).add_file(7, "big", b"\0" * (MAX_FILE_SIZE + 1)))
+        asyncio.run(_work(engine).add_file(7, "big", "", b"\0" * (MAX_FILE_SIZE + 1)))
     assert engine._transport.opened == []
 
 
@@ -281,3 +290,47 @@ def test_a_default_grant_never_approves_a_gate():
         "work:ApproveStage",
         "work:LandTask",
     ]
+
+
+@pytest.mark.parametrize(
+    "fail",
+    [
+        NoRespondersError(),  # the engine that stored it stopped
+        asyncio.TimeoutError(),
+        RPCError("UNAVAILABLE", "draining"),
+        RPCError("CONFLICT", "Transfer already started; do not replay"),
+        "sequence",
+    ],
+)
+def test_an_upload_that_breaks_after_its_start_is_never_sent_again(fail):
+    """The engine may have stored the file: sending it again could add it twice."""
+    engine = Engine()
+    engine._transport.frames = [_file(3)]
+    engine._transport.fail = fail
+    with pytest.raises(WorkResultUnknown):
+        asyncio.run(_work(engine).add_file(7, "a.bin", "", b"abc"))
+    assert len(engine._transport.opened) == 1
+
+
+def test_the_work_service_s_refusal_after_the_start_keeps_its_class():
+    engine = Engine()
+    engine._transport.fail = RPCError("NOT_FOUND", "no task")
+    with pytest.raises(NotFound):
+        asyncio.run(_work(engine).add_file(7, "a.bin", "", b"abc"))
+    engine._transport.fail = RPCError("INVALID_ARGUMENT", "size")
+    with pytest.raises(WorkInvalid):
+        asyncio.run(_work(engine).add_file(7, "a.bin", "", b"abc"))
+
+
+def test_an_upload_no_engine_opens_is_sent_again():
+    engine = Engine()
+    engine._transport.refuse = NoRespondersError()
+    with pytest.raises(WorkUnavailable):
+        asyncio.run(_work(engine, unavailable_seconds=0.2).add_file(7, "a", "", b"a"))
+    # open_stream gives None for no responders: the transport saw no open.
+    assert engine._transport.opened == []
+
+    engine = Engine()
+    engine._transport.refuse = RPCError("UNAVAILABLE", "not the holder")
+    with pytest.raises(WorkUnavailable):
+        asyncio.run(_work(engine, unavailable_seconds=0.2).add_file(7, "a", "", b"a"))

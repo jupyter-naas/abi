@@ -55,7 +55,7 @@ async def _drive(url: str) -> None:
 
         note = await work.add_note(task.id, "Started.")
         data = bytes(range(256)) * 8193  # 2 MB and more: many frames
-        added = await work.add_file(task.id, "a.bin", data, "application/octet-stream")
+        added = await work.add_file(task.id, "a.bin", "application/octet-stream", data)
         assert added.size == len(data)
         content = await work.read_file(task.id, added.id)
         assert content.data == data and content.file.id == added.id

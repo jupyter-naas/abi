@@ -39,8 +39,11 @@ generated, `TaskFileContent` written in the generator) calls the serving
 engine's work service: projects, the board and its tasks, notes, links, stage
 approvals, runs and workflows, with the core names and defaults (a model's
 fields are keyword arguments). `update_task(links=[])` clears the links; None
-keeps a field. `add_file` and `read_file` send a file's bytes (at most 25 MB)
-on the `abi.svc.work.v1.transfer` stream. Errors: `NotFound`,
+keeps a field. `add_file(task_id, name, content_type, data)` and `read_file`
+send a file's bytes (at most 25 MB) on the `abi.svc.work.v1.transfer` stream.
+A transfer is sent again only while no engine opens it; after its start, a
+lost engine, a timeout, a broken frame sequence or a refusal that is not the
+work service's own is `WorkResultUnknown`. Errors: `NotFound`,
 `PermissionDenied`, `WorkInvalid`, `WorkConflict` (`version`: the stored
 version), `WorkResultUnknown` (it may have been done: never sent again) and
 `WorkUnavailable`, sent again (0.05 s, doubled, at most 1 s) for
