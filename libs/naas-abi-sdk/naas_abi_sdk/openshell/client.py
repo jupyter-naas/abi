@@ -300,20 +300,27 @@ def sandbox_policy(
 
 
 def load_profiles(
-    git: tuple[str, int] | None, directory: Path = PROFILES_DIR
+    git: tuple[str, int] | None,
+    directory: Path = PROFILES_DIR,
+    *,
+    mcp: tuple[str, int] | None = None,
 ) -> list[dict[str, Any]]:
-    """The provider profiles of ``directory`` (YAML), the forge's with its host
-    and port. The forge's profile is left out without a forge."""
+    """The provider profiles of ``directory`` (YAML), the forge's and ABI's MCP
+    endpoint's with their host and port. Each of the two is left out without
+    its host."""
     profiles = []
     for path in sorted(directory.glob("*.yaml")):
         text = path.read_text()
-        if "${GIT_HOST}" in text:
-            if git is None:
+        for marker, target in (("GIT", git), ("MCP", mcp)):
+            if "${" + marker + "_HOST}" not in text:
                 continue
-            text = text.replace("${GIT_HOST}", git[0]).replace(
-                "${GIT_PORT}", str(git[1])
+            if target is None:
+                break
+            text = text.replace("${" + marker + "_HOST}", target[0]).replace(
+                "${" + marker + "_PORT}", str(target[1])
             )
-        profiles.append(yaml.safe_load(text))
+        else:
+            profiles.append(yaml.safe_load(text))
     return profiles
 
 
@@ -328,6 +335,10 @@ def profile_message(pb: Any, spb: Any, data: Mapping[str, Any]) -> Any:
             auth_style=c.get("auth_style", ""),
             header_name=c.get("header_name", ""),
             query_param=c.get("query_param", ""),
+            # One placeholder for the credential's whole life: a value changed
+            # with ``UpdateProvider`` reaches the processes that run, under the
+            # placeholder they hold already.
+            stable_placeholder=bool(c.get("stable_placeholder", False)),
         )
         for c in data.get("credentials") or ()
     ]
@@ -540,6 +551,12 @@ class OpenShellClient:
         with self._workspaces.lock:
             self._workspaces.ready.add(name)
         return name
+
+    def forget_workspaces(self) -> None:
+        """Make each workspace ready again at its next use (the provider
+        profiles changed)."""
+        with self._workspaces.lock:
+            self._workspaces.ready.clear()
 
     def import_profiles(
         self, workspace: str, profiles: Sequence[Mapping[str, Any]]
@@ -762,6 +779,35 @@ class OpenShellClient:
                     metadata=d.ObjectMeta(
                         name=name, labels=labels, annotations=annotations or {}
                     ),
+                    type=profile,
+                    profile_workspace=workspace,
+                    credentials=credentials,
+                ),
+            ),
+            scrub=scrub,
+        )
+
+    def update_provider(
+        self,
+        workspace: str,
+        name: str,
+        *,
+        profile: str,
+        credentials: dict[str, str],
+        scrub: str,
+    ) -> None:
+        """New values of a provider's credentials (``UpdateProvider``). A
+        sandbox that holds the provider applies them in a few seconds; a
+        credential with a stable placeholder keeps its placeholder, so its
+        processes that run get the new value. ``RotateProviderCredential``
+        takes no value: it starts a refresh that the gateway owns."""
+        pb, d = stubs()[1], stubs()[3]
+        self.rpc(
+            "UpdateProvider",
+            pb.UpdateProviderRequest(
+                workspace_scope=self.selector(workspace),
+                provider=d.Provider(
+                    metadata=d.ObjectMeta(name=name),
                     type=profile,
                     profile_workspace=workspace,
                     credentials=credentials,

@@ -34,7 +34,9 @@ from naas_abi_core.services.coding_environment.CodingEnvironmentPorts import (
     WorkspaceNotFoundError,
     WorkspaceStatus,
     WorkspaceTemplate,
+    branch_name_ok,
     environment_name_ok,
+    repository_ok,
 )
 from naas_abi_core.services.coding_environment.iam_catalog import CATALOG
 from naas_abi_core.services.coding_environment.ontologies.modules.CodingEnvironmentEventOntology import (
@@ -63,18 +65,6 @@ UNKNOWN_OWNER = "-"
 
 def _missing(workspace_id: str):
     return lambda: WorkspaceNotFoundError(f"Workspace {workspace_id} not found")
-
-
-def _repository_ok(repository: object) -> bool:
-    """``<owner>/<name>``: two segments of letters, digits, ``.``, ``_``, ``-``."""
-    if not isinstance(repository, str) or repository.count("/") != 1:
-        return False
-    return all(
-        part
-        and not part.startswith(".")
-        and all(c.isalnum() or c in "._-" for c in part)
-        for part in repository.split("/")
-    )
 
 
 def _placement() -> tuple[str, str]:
@@ -252,6 +242,7 @@ class CodingEnvironmentService(ServiceBase):
         params: dict[str, str] | None = None,
         user_id: str | None = None,
         repository: str | None = None,
+        branch: str | None = None,
     ) -> WorkspaceStatus:
         """Provision an environment for the call's principal, placed in the
         container of the call. ``user_id`` is ignored once the service checks.
@@ -259,14 +250,19 @@ class CodingEnvironmentService(ServiceBase):
         A sandbox adapter clones ``repository`` (``<owner>/<name>`` of the
         platform's forge) into ``/sandbox/<name>`` with a git token minted for
         the principal (``source_control``), revoked when the environment is
-        deleted."""
+        deleted; on ``branch`` when given (checked out, or made). An existing
+        environment of the same name keeps its clone and its branch."""
         if not environment_name_ok(name):
             raise InvalidRequestError(
                 "An environment's name is lowercase letters, digits and '-', "
                 "starting with a letter or a digit"
             )
-        if repository is not None and not _repository_ok(repository):
+        if repository is not None and not repository_ok(repository):
             raise InvalidRequestError("A repository is <owner>/<name>")
+        if branch is not None and (repository is None or not branch_name_ok(branch)):
+            raise InvalidRequestError(
+                "A branch is letters, digits, '.', '_', '-' and '/', with a repository"
+            )
         if repository is not None and not isinstance(self._adapter, ISandboxAdapter):
             raise InvalidRequestError("This adapter does not clone a repository")
         owner = user_id or ""
@@ -288,6 +284,7 @@ class CodingEnvironmentService(ServiceBase):
                     template_id=template_id,
                     name=name,
                     repository=repository,
+                    branch=branch,
                 )
             else:
                 status = self._adapter.provision(
@@ -335,6 +332,7 @@ class CodingEnvironmentService(ServiceBase):
         template_id: str,
         name: str,
         repository: str | None,
+        branch: str | None = None,
     ) -> WorkspaceStatus:
         organization, workspace = _placement()
         request = SandboxRequest(
@@ -344,6 +342,7 @@ class CodingEnvironmentService(ServiceBase):
             template_id=template_id,
             name=name,
             repository=repository,
+            branch=branch,
         )
         existing = adapter.find_sandbox(request)
         if existing is not None:
@@ -626,6 +625,74 @@ class CodingEnvironmentService(ServiceBase):
             )
         finally:
             del value
+
+    def grant_credential(
+        self,
+        *,
+        workspace_id: str,
+        profile: str,
+        env_var: str,
+        value: str,
+        label: str,
+    ) -> CredentialGrant:
+        """Give the caller's own credential ``value`` (not a secret of the
+        secret service: a key that the caller made, such as an agent session's
+        MCP key) to the one sandbox ``workspace_id``, as ``env_var`` of the
+        provider profile ``profile``: its processes see only a placeholder.
+        ``label`` says where the value comes from, never the value. Checks
+        ``GrantSecret`` on the environment. In process only: no NATS subject."""
+        adapter = self._sandbox_adapter()
+        self._check("GrantSecret", workspace_id)
+        try:
+            return adapter.grant_credential(
+                workspace_id=workspace_id,
+                profile=profile,
+                value=value,
+                label=label,
+                env_var=env_var,
+            )
+        finally:
+            del value
+
+    def rotate_credential(
+        self, *, workspace_id: str, provider: str, value: str
+    ) -> None:
+        """A new value of a credential the sandbox holds (``CredentialGrant.provider``).
+        A credential with a stable placeholder (``abi-mcp``) reaches the
+        processes that run, under the placeholder they hold. Checks
+        ``GrantSecret``. In process only."""
+        adapter = self._sandbox_adapter()
+        self._check("GrantSecret", workspace_id)
+        try:
+            adapter.update_credential(
+                workspace_id=workspace_id, provider=provider, value=value
+            )
+        finally:
+            del value
+
+    def revoke_credential(self, *, workspace_id: str, provider: str) -> None:
+        """Detach and delete a credential of the sandbox. Checks
+        ``GrantSecret``. Safe to repeat. In process only."""
+        adapter = self._sandbox_adapter()
+        self._check("GrantSecret", workspace_id)
+        adapter.revoke_credential(workspace_id=workspace_id, provider=provider)
+
+    def credential_placeholder(self, *, workspace_id: str, env_var: str) -> str:
+        """The placeholder the sandbox's processes see in ``env_var``: what a
+        caller gives a process where the credential goes (a header). Checks
+        ``Exec``. In process only."""
+        adapter = self._sandbox_adapter()
+        self._check("Exec", workspace_id)
+        return adapter.credential_placeholder(
+            workspace_id=workspace_id, env_var=env_var
+        )
+
+    def use_mcp_endpoint(self, url: str) -> None:
+        """ABI's MCP endpoint as a sandbox reaches it: on the allow-list of new
+        sandboxes, for the agent binaries, with its provider profile
+        (``abi-mcp``). The engine's ``agent_session`` sets it from its
+        ``mcp_url``. In process only, for the engine's own wiring."""
+        self._sandbox_adapter().use_mcp_endpoint(url)
 
     def wait_until_ready(
         self,

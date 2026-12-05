@@ -252,7 +252,7 @@ def test_a_clone_uses_a_minted_token_that_delete_revokes(world):
     (token,) = world.forge.git_token_names("alice")
     assert world.ce.adapter.git_token_names(workspace_id=env) == [token]  # type: ignore[attr-defined]
     (clone,) = world.state.clones
-    assert clone[-1] == "/sandbox/proj"
+    assert clone[-2:] == ["/sandbox/proj", ""]
     with _for(world, alice):
         world.ce.delete(workspace_id=env)
     assert world.forge.git_token_names("alice") == []
@@ -344,3 +344,142 @@ def test_a_second_provision_adopts_only_in_its_own_workspace(world):
     assert provision_in(ws_1, repository="acme/other") == first
     assert len(world.state.clones) == 1
     assert world.forge.git_token_names("alice") == tokens
+
+
+def test_a_clone_takes_the_branch_given_to_provision(world):
+    alice = _owner(world, "alice")
+    _forge_user(world, alice)
+    _provision(world, alice, repository="acme/proj", branch="feat/one")
+    (clone,) = world.state.clones
+    assert clone[-2:] == ["/sandbox/proj", "feat/one"]
+
+
+@pytest.mark.parametrize(
+    ("repository", "branch"),
+    [("acme/proj", "-x"), ("acme/proj", "a b"), ("acme/proj", "x..y"), (None, "main")],
+)
+def test_a_bad_branch_or_a_branch_without_a_repository_is_refused(
+    world, repository, branch
+):
+    alice = _owner(world, "alice")
+    _forge_user(world, alice)
+    with pytest.raises(InvalidRequestError):
+        _provision(world, alice, repository=repository, branch=branch)
+    assert world.state.sandboxes == {}
+    assert world.forge.git_token_names("alice") == []  # nothing minted
+
+
+@pytest.mark.parametrize("repository", ["-o/x", "acme/-x", "acme", "a/b/c", "acme/.x"])
+def test_a_bad_repository_is_refused(world, repository):
+    alice = _owner(world, "alice")
+    _forge_user(world, alice)
+    with pytest.raises(InvalidRequestError):
+        _provision(world, alice, repository=repository)
+    assert world.state.sandboxes == {}
+
+
+# -- the caller's own credential (an agent session's MCP key) ---------------------------
+
+MCP_VALUE = "mcp-session-key-that-must-stay-hidden"
+
+
+def _engine_for(world: World, user):
+    return world.h.as_(actor="engine", on_behalf_of=user)
+
+
+def test_the_owner_gives_its_own_credential_changes_it_and_takes_it_back(
+    world, log_lines
+):
+    alice = _owner(world, "alice")
+    env = _provision(world, alice)
+    world.ce.use_mcp_endpoint("https://api.example.com/api/agent-sessions/mcp")
+    with _engine_for(world, alice):
+        grant = world.ce.grant_credential(
+            workspace_id=env,
+            profile="abi-mcp",
+            env_var="ABI_MCP_KEY",
+            value=MCP_VALUE,
+            label="agent_session/s1",
+        )
+        placeholder = world.ce.credential_placeholder(
+            workspace_id=env, env_var="ABI_MCP_KEY"
+        )
+        world.ce.rotate_credential(
+            workspace_id=env, provider=grant.provider, value="a-new-session-key"
+        )
+        assert (
+            world.ce.credential_placeholder(workspace_id=env, env_var="ABI_MCP_KEY")
+            == placeholder
+        )
+    assert (
+        placeholder.startswith("openshell:resolve:env:")
+        and MCP_VALUE not in placeholder
+    )
+    workspace, sandbox = env.split(".")
+    provider = world.state.providers[(workspace, grant.provider)]
+    assert dict(provider.credentials) == {"ABI_MCP_KEY": "a-new-session-key"}
+    with _engine_for(world, alice):
+        world.ce.revoke_credential(workspace_id=env, provider=grant.provider)
+    assert (workspace, grant.provider) not in world.state.providers
+    assert world.state.attached[(workspace, sandbox)] == []
+    assert not any(
+        MCP_VALUE in line or "a-new-session-key" in line for line in log_lines
+    )
+
+
+def test_a_credential_needs_write_on_the_environment(world):
+    alice, bob = _owner(world, "alice"), _owner(world, "bob")
+    reader = world.h.user("reader")
+    world.h.grant(
+        reader.id,
+        statement(
+            "Allow",
+            ["coding_environment:GetStatus"],
+            anywhere(f"coding_environment:environment/{alice.id}/*"),
+        ),
+    )
+    env = _provision(world, alice)
+    with _engine_for(world, alice):
+        grant = world.ce.grant_credential(
+            workspace_id=env,
+            profile="abi-claude-code",
+            env_var="ANTHROPIC_API_KEY",
+            value=MCP_VALUE,
+            label="test",
+        )
+    for user, refusal in (
+        (reader, PermissionDeniedError),
+        (bob, WorkspaceNotFoundError),
+    ):
+        with _engine_for(world, user):
+            with pytest.raises(refusal):
+                world.ce.grant_credential(
+                    workspace_id=env,
+                    profile="abi-claude-code",
+                    env_var="ANTHROPIC_API_KEY",
+                    value="x",
+                    label="test",
+                )
+            with pytest.raises(refusal):
+                world.ce.rotate_credential(
+                    workspace_id=env, provider=grant.provider, value="x"
+                )
+            with pytest.raises(refusal):
+                world.ce.revoke_credential(workspace_id=env, provider=grant.provider)
+            with pytest.raises(refusal):
+                world.ce.credential_placeholder(
+                    workspace_id=env, env_var="ANTHROPIC_API_KEY"
+                )
+    workspace, _ = env.split(".")
+    provider = world.state.providers[(workspace, grant.provider)]
+    assert dict(provider.credentials) == {"ANTHROPIC_API_KEY": MCP_VALUE}
+
+
+def test_a_service_with_no_sandbox_adapter_holds_no_credential():
+    ce = CodingEnvironmentService(InMemoryAdapter())
+    with pytest.raises(NotImplementedError):
+        ce.grant_credential(
+            workspace_id="x", profile="abi-mcp", env_var="K", value="v", label="l"
+        )
+    with pytest.raises(NotImplementedError):
+        ce.use_mcp_endpoint("https://api.example.com/mcp")
