@@ -12,9 +12,9 @@ written as the caller, and IAM decides every call.
 | File | Role |
 |---|---|
 | `port.py` | `FeatureChange`, `CHOICES`, `FeaturePolicyStore` (the "Feature · X" policies an older version wrote, for the marks on Access › Policies) |
-| `service.py` | `FeatureAccessService.read / save / read_offer / save_offer / save_search_sources / set_files / set_ontologies / save_ontologies / set_graphs / read_datasets / set_datasets / managed_among`; the pure checks `offered`, `holds`, `names_feature`, `check_changes`, `check_offer_changes`; the offer's rows `file_rows`, `ontology_rows`, `dataset_rows` |
+| `service.py` | `FeatureAccessService.read / save / read_offer / save_offer / save_search_sources / set_files / set_ontologies / save_ontologies / set_graphs / read_datasets / set_datasets / read_vectors / set_vectors / managed_among`; the pure checks `offered`, `holds`, `names_feature`, `check_changes`, `check_offer_changes`; the offer's rows `file_rows`, `ontology_rows`, `dataset_rows`, `vector_rows` |
 | `adapters/secondary/postgres.py` | `SqlFeaturePolicyStore`, table `workspace_feature_policies` (migration `0074_workspace_feature_policies.sql`): read only now |
-| `adapters/primary/feature_access__primary_adapter__FastAPI.py` | `GET` / `PUT /api/workspaces/{workspace_id}/feature-access`, `GET` / `PUT /api/workspaces/{workspace_id}/offer`, `PUT .../offer/search-sources`, `PUT .../offer/files`, `PUT .../offer/ontologies`, `GET` / `PUT .../offer/datasets` (and the organization's) |
+| `adapters/primary/feature_access__primary_adapter__FastAPI.py` | `GET` / `PUT /api/workspaces/{workspace_id}/feature-access`, `GET` / `PUT /api/workspaces/{workspace_id}/offer`, `PUT .../offer/search-sources`, `PUT .../offer/files`, `PUT .../offer/ontologies`, `GET` / `PUT .../offer/datasets`, `GET` / `PUT .../offer/vectors` (and the organization's) |
 | `runtime.py` | The service on the engine's IAM (`iam_admin`'s `EngineIamGateway`), `AUTHZ.container_of`, `CONTAINER_DEFAULTS.record_of`, the audit log, the ontology catalog (`workspaces/.../resource_access.offer_ontology_catalog`, Settings › Ontologies' own), the dataset catalog (the engine's datasets as the caller lists them); `configure` for tests |
 
 ## Rules
@@ -49,6 +49,11 @@ written as the caller, and IAM decides every call.
   reopens (takes out, any spelling) as the caller: reopening lifts a Deny of the bound, the platform admin's
   alone (IAM, 403); a namespace "<O> access" closes is refused on a workspace (422). Nexus applies the closure
   (`datasets/access.py`), since IAM decides datasets on their platform names.
+- **Vectors** (`OfferVectorsDeny`, `iam/given_vectors.py`, ADR `20261202_vector_collections_in_workspaces`):
+  `read_vectors` answers the collections the caller lists that are placed in no workspace (and any closed one it
+  lost), `available`, `offered`, `closed_above`, `editable`, `reason`; `set_vectors` (`PUT .../offer/vectors`,
+  `{changes: {collection: offered}}`) closes or reopens as the caller, as for datasets. A workspace's own
+  collections are never rows: no offer closes them. Nexus applies the closure (`vectors/access.py`).
 
 ## Tests
 

@@ -93,14 +93,23 @@ def message_size(payload: bytes, headers: dict[str, str] | None) -> int:
     return len(payload) + len(f"NATS/1.0\r\n{block}\r\n".encode())
 
 
-async def reply(msg: Any, data: bytes, headers: dict[str, str] | None = None) -> None:
+async def reply(
+    msg: Any,
+    data: bytes,
+    headers: dict[str, str] | None = None,
+    *,
+    client: Any = None,
+) -> None:
     """Answer ``msg`` with ``data`` and only ``headers``; ``MaxPayloadError``
-    when the message would exceed the connection's limit (nothing is sent)."""
+    when the message would exceed the connection's limit (nothing is sent).
+    ``client``: the connection to answer on, when it is not the one that
+    received ``msg`` (the node of an enrolled machine moves to a new
+    connection at a key rotation)."""
     if not msg.reply:
         raise ValueError("no reply subject available")
     if not reply_allowed(msg.reply):
         raise ReplyRefused(f"not answering on {msg.reply!r}: replies go to inboxes")
-    client = msg._client
+    client = client or msg._client
     if message_size(data, headers) > client.max_payload:
         raise MaxPayloadError()
     await client.publish(msg.reply, data, headers=headers)

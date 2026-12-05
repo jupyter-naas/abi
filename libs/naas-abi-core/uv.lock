@@ -2641,7 +2641,7 @@ wheels = [
 
 [[package]]
 name = "naas-abi-core"
-version = "6.7.0"
+version = "6.8.0"
 source = { editable = "." }
 dependencies = [
     { name = "agent-client-protocol" },
@@ -2718,7 +2718,7 @@ openrouter = [
     { name = "langchain-openai" },
 ]
 openshell = [
-    { name = "openshell" },
+    { name = "naas-abi-sdk", extra = ["openshell"] },
 ]
 otel = [
     { name = "naas-abi-sdk", extra = ["otel"] },
@@ -2784,9 +2784,9 @@ requires-dist = [
     { name = "naas-abi-core", extras = ["ssh"], marker = "extra == 'all'" },
     { name = "naas-abi-proto", marker = "extra == 'nats'", editable = "../naas-abi-proto" },
     { name = "naas-abi-sdk", extras = ["models"], marker = "extra == 'nats'", editable = "../naas-abi-sdk" },
+    { name = "naas-abi-sdk", extras = ["openshell"], marker = "extra == 'openshell'", editable = "../naas-abi-sdk" },
     { name = "naas-abi-sdk", extras = ["otel"], marker = "extra == 'otel'", editable = "../naas-abi-sdk" },
     { name = "nats-py", marker = "extra == 'nats'", specifier = ">=2.16.0" },
-    { name = "openshell", marker = "extra == 'openshell'", specifier = "==0.1.10" },
     { name = "pandas", specifier = ">=2.3.3" },
     { name = "pandas-stubs", specifier = ">=2.3.2.250926" },
     { name = "paramiko", marker = "extra == 'ssh'", specifier = ">=3.5.1,<4.0.0" },
@@ -2831,7 +2831,7 @@ dev = [
 
 [[package]]
 name = "naas-abi-proto"
-version = "0.7.0"
+version = "0.8.0"
 source = { editable = "../naas-abi-proto" }
 dependencies = [
     { name = "protobuf" },
@@ -2848,7 +2848,7 @@ dev = [
 
 [[package]]
 name = "naas-abi-sdk"
-version = "0.10.0"
+version = "0.11.0"
 source = { editable = "../naas-abi-sdk" }
 dependencies = [
     { name = "naas-abi-proto" },
@@ -2858,6 +2858,10 @@ dependencies = [
 [package.optional-dependencies]
 models = [
     { name = "langchain-core" },
+]
+openshell = [
+    { name = "openshell" },
+    { name = "pyyaml" },
 ]
 otel = [
     { name = "opentelemetry-api" },
@@ -2878,14 +2882,19 @@ requires-dist = [
     { name = "langgraph-checkpoint", marker = "extra == 'langgraph'", specifier = ">=3.0.1,<4" },
     { name = "naas-abi-proto", editable = "../naas-abi-proto" },
     { name = "nats-py", specifier = ">=2.16.0,<3" },
+    { name = "nats-py", extras = ["aiohttp"], marker = "extra == 'node'", specifier = ">=2.16.0,<3" },
     { name = "nats-py", extras = ["aiohttp"], marker = "extra == 'websocket'", specifier = ">=2.16.0,<3" },
+    { name = "openshell", marker = "python_full_version >= '3.11' and extra == 'node'", specifier = "==0.1.10" },
+    { name = "openshell", marker = "python_full_version >= '3.11' and extra == 'openshell'", specifier = "==0.1.10" },
     { name = "opentelemetry-api", marker = "extra == 'otel'", specifier = ">=1.27,<2" },
     { name = "opentelemetry-exporter-otlp-proto-http", marker = "extra == 'otel'", specifier = ">=1.27,<2" },
     { name = "opentelemetry-sdk", marker = "extra == 'otel'", specifier = ">=1.27,<2" },
     { name = "pydantic", marker = "extra == 'workflows'", specifier = ">=2,<3" },
+    { name = "pyyaml", marker = "extra == 'node'", specifier = ">=6,<7" },
+    { name = "pyyaml", marker = "extra == 'openshell'", specifier = ">=6,<7" },
     { name = "rdflib", marker = "extra == 'rdf'", specifier = ">=7,<8" },
 ]
-provides-extras = ["models", "agents", "rdf", "workflows", "langgraph", "agent", "websocket", "otel"]
+provides-extras = ["models", "agents", "rdf", "workflows", "langgraph", "agent", "websocket", "openshell", "node", "otel"]
 
 [package.metadata.requires-dev]
 dev = [

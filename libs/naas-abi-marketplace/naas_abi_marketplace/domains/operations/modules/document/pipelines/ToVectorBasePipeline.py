@@ -44,8 +44,8 @@ class ChunkInfo:
     """A single chunk produced by a subclass.
 
     ``text`` is what gets embedded and stored as the chunk content.
-    ``extra_metadata`` is attached to the vector store payload alongside the
-    standard metadata (file_iri, file_path, chunk_index, collection_name) and
+    ``extra_metadata`` is attached to the vector's metadata alongside the
+    standard keys (content, file_iri, file_path, chunk_index, collection_name) and
     can carry any subclass-specific fields (e.g. ``page_number`` for HTML).
     """
 
@@ -211,6 +211,26 @@ class ToVectorBasePipeline(Pipeline):
         results = list(self.module.engine.services.triple_store.query(query))
         return len(results) > 0
 
+    def _ensure_collection(self, vector_store: Any) -> None:
+        """The collection, recording ``model_id``: the model every vector of it
+        comes from (docs/adr/20261203_vector_collection_model_in_core.md).
+
+        An empty collection takes it; one holding vectors of another model raises
+        ``EmbeddingModelLockedError`` before anything is embedded (vectors of two
+        models are not comparable). One older than the record, holding vectors, is
+        written as before: their model is unknown."""
+        cfg = self._configuration
+        vector_store.ensure_collection(
+            collection_name=cfg.collection_name,
+            dimension=cfg.dimension,
+            distance_metric="cosine",
+            embedding_model=cfg.model_id,
+        )
+        info = vector_store.get_collection_info(cfg.collection_name)
+        if info.embedding_model is None and info.size > 0:
+            return
+        vector_store.set_collection_embedding_model(cfg.collection_name, cfg.model_id)
+
     # ------------------------------------------------------------------
     # Main run
     # ------------------------------------------------------------------
@@ -227,11 +247,7 @@ class ToVectorBasePipeline(Pipeline):
         )
 
         vector_store = self.module.engine.services.vector_store
-        vector_store.ensure_collection(
-            collection_name=cfg.collection_name,
-            dimension=cfg.dimension,
-            distance_metric="cosine",
-        )
+        self._ensure_collection(vector_store)
 
         embeddings_model = OpenAIEmbeddings(
             model=cfg.model_id, dimensions=cfg.dimension, api_key=SecretStr(cfg.api_key)
@@ -284,13 +300,13 @@ class ToVectorBasePipeline(Pipeline):
 
             ids: list[str] = []
             metadata_list: list[dict] = []
-            payload_list: list[dict] = []
 
             for idx, (chunk_info, vector) in enumerate(zip(chunk_infos, vectors)):
                 chunk_id = str(uuid.uuid4())
                 ids.append(chunk_id)
 
                 metadata: dict[str, Any] = {
+                    "content": chunk_info.text,
                     "file_iri": file_iri,
                     "file_path": file_path_val,
                     "chunk_index": idx,
@@ -298,8 +314,6 @@ class ToVectorBasePipeline(Pipeline):
                 }
                 metadata.update(chunk_info.extra_metadata)
                 metadata_list.append(metadata)
-
-                payload_list.append({"content": chunk_info.text})
 
                 # Build RDF for this chunk
                 chunk_entity = Chunk(
@@ -323,7 +337,6 @@ class ToVectorBasePipeline(Pipeline):
                 ids=ids,
                 vectors=vectors,
                 metadata=metadata_list,
-                payloads=payload_list,
             )
 
             logger.info(

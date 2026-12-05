@@ -106,6 +106,13 @@ READS_BY_POST: tuple[ReadByPost, ...] = (
         BODY,
     ),
     ReadByPost(
+        "/api/vectors/{collection}/search",
+        "a nearest-neighbour search: the body carries the query vector, id or text",
+        "allowed",
+        "a read of the workspace's vector collections, as the person",
+        QUERY,
+    ),
+    ReadByPost(
         "/api/search/private",
         "a search of the workspace's sources: the body carries the query",
         "allowed",

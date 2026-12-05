@@ -7,8 +7,8 @@ turned it on. A feature listed here is turned on in those offers at the first st
 knows it, once (``iam_migrations``): an admin who turns it off later keeps it off.
 
 Who uses it stays the levels' (``levels.level_features``): a workspace admin uses every
-feature, a Member and a Viewer those of their level, which leave these out unless the
-deployment's ``level_features`` names them.
+feature, a Member and a Viewer those of their level (``orchestrations`` is in neither,
+``vectors`` in both) unless the deployment's ``level_features`` says otherwise.
 """
 
 from __future__ import annotations
@@ -33,7 +33,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 _log = logging.getLogger(__name__)
 
 # Each feature introduced, and the migration that offers it once.
-INTRODUCED: dict[str, str] = {"orchestrations": "feature_orchestrations_offered_v1"}
+INTRODUCED: dict[str, str] = {
+    "orchestrations": "feature_orchestrations_offered_v1",
+    "vectors": "feature_vectors_offered_v1",
+}
 
 
 def offers_features(document: Any) -> bool:

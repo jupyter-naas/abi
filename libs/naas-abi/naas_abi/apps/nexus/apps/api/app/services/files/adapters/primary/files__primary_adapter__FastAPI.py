@@ -61,6 +61,9 @@ from naas_abi.apps.nexus.apps.api.app.services.iam import authz
 from naas_abi.apps.nexus.apps.api.app.services.iam.guards import declares
 from naas_abi.apps.nexus.apps.api.app.services.iam.names import org_of
 from naas_abi.apps.nexus.apps.api.app.services.view_as.active import viewing
+from naas_abi.apps.nexus.apps.api.app.services.workspace_activity.recorder import (
+    record_activity,
+)
 from naas_abi_core.engine.call_context import as_service_account
 
 router = APIRouter(dependencies=[Depends(get_current_user_required)])
@@ -141,6 +144,17 @@ def _reject_system_path(*paths: str) -> None:
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail='System files (names starting with ".") are read-only',
             )
+
+
+async def _record_file(scope: str, storage_path: str, action: str, summary: str = "") -> None:
+    """A change in Workspace Files, in its workspace's activity, by its path in the
+    drive. The other drives belong to no workspace: nothing is recorded."""
+    if scope != SCOPE_WORKSPACE:
+        return
+    rest = storage_path.removeprefix(f"{WORKSPACE_DRIVE_ROOT}/")
+    workspace_id, _, path = rest.partition("/")
+    if rest != storage_path and path:
+        await record_activity(workspace_id, action, "file", path, summary)
 
 
 def _to_file_info_schema(value: FileInfoData) -> FileInfo:
@@ -645,13 +659,13 @@ async def create_file(
         "write",
         files_service=files_service,
     )
-    return _to_file_info_schema(
-        files_service.create_file(
-            path=scoped_path,
-            content=payload.content,
-            content_type=payload.content_type,
-        )
+    info = files_service.create_file(
+        path=scoped_path,
+        content=payload.content,
+        content_type=payload.content_type,
     )
+    await _record_file(payload.scope, info.path, "created")
+    return _to_file_info_schema(info)
 
 
 @router.post("/folder", response_model=FileInfo, dependencies=_declares("write"))
@@ -669,7 +683,9 @@ async def create_folder(
         "write",
         files_service=files_service,
     )
-    return _to_file_info_schema(files_service.create_folder(path=scoped_path))
+    info = files_service.create_folder(path=scoped_path)
+    await _record_file(payload.scope, info.path, "created", "New folder")
+    return _to_file_info_schema(info)
 
 
 @router.post("/rename", response_model=FileInfo, dependencies=_declares("write"))
@@ -712,9 +728,10 @@ async def rename_file(
             detail="Cannot move files across workspaces",
         )
 
-    return _to_file_info_schema(
-        files_service.rename(old_path=scoped_old_path, new_path=scoped_new_path)
-    )
+    info = files_service.rename(old_path=scoped_old_path, new_path=scoped_new_path)
+    moved_from = scoped_old_path.split("/", 3)[-1]
+    await _record_file(payload.scope, info.path, "updated", f"Renamed from {moved_from}")
+    return _to_file_info_schema(info)
 
 
 @router.post("/upload", response_model=FileInfo, dependencies=_declares("write"))
@@ -731,14 +748,14 @@ async def upload_file(
         current_user, path, workspace_id, scope, "write", files_service=files_service
     )
     content = await read_upload(file, files_service.max_upload_size)
-    return _to_file_info_schema(
-        files_service.upload_file(
-            filename=file.filename or "untitled",
-            path=scoped_path,
-            content=content,
-            content_type=file.content_type,
-        )
+    info = files_service.upload_file(
+        filename=file.filename or "untitled",
+        path=scoped_path,
+        content=content,
+        content_type=file.content_type,
     )
+    await _record_file(scope, info.path, "created", "Uploaded")
+    return _to_file_info_schema(info)
 
 
 @router.get("/preview/pdf/{path:path}", dependencies=_declares("read"))
@@ -797,6 +814,7 @@ async def extract_archive(
     extracted = await _ARCHIVE_EXTRACT.run(
         current_user.id, files_service.extract_archive, path=scoped_path
     )
+    await _record_file(scope, extracted.path, "created", f"Extracted from {path}")
     return _to_file_info_schema(extracted)
 
 
@@ -848,13 +866,13 @@ async def update_file(
     scoped_path = await _authorize_path(
         current_user, path, effective_workspace_id, scope, "write", files_service=files_service
     )
-    return _to_file_info_schema(
-        files_service.update_file(
-            path=scoped_path,
-            content=payload.content,
-            content_type=payload.content_type,
-        )
+    info = files_service.update_file(
+        path=scoped_path,
+        content=payload.content,
+        content_type=payload.content_type,
     )
+    await _record_file(scope, info.path, "updated", "Edited")
+    return _to_file_info_schema(info)
 
 
 @router.delete("/{path:path}", dependencies=_declares("delete"))
@@ -869,4 +887,6 @@ async def delete_file(
     scoped_path = await _authorize_path(
         current_user, path, workspace_id, scope, "delete", files_service=files_service
     )
-    return files_service.delete_path(path=scoped_path)
+    deleted = files_service.delete_path(path=scoped_path)
+    await _record_file(scope, scoped_path, "deleted")
+    return deleted

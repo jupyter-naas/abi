@@ -3,8 +3,8 @@
 // the ISourceControlAdapter surface.
 //
 // Scope of this v1 contract: every ISourceControlAdapter method is plain
-// request/response (no streaming/callback members on this port), so all 28
-// methods are included here.
+// request/response (no streaming/callback members on this port), so every
+// method is included here.
 //
 // A primary adapter serving this contract wraps the SourceControlService
 // domain object (not a bare ISourceControlAdapter), so create_proposal,
@@ -43,6 +43,8 @@
 //   abi.svc.source_control.v1.mint_git_token
 //   abi.svc.source_control.v1.mint_revocable_git_token
 //   abi.svc.source_control.v1.revoke_git_token
+//   abi.svc.source_control.v1.mint_repo_token
+//   abi.svc.source_control.v1.revoke_repo_token
 syntax = "proto3";
 
 package abi.source_control.v1;
@@ -161,6 +163,8 @@ message Proposal {
   bool mergeable = 9;
   int32 approvals = 10;
   string html_url = 11;
+  // The head commit of the source branch, when the forge says it.
+  optional string head_sha = 12;
 }
 
 // A CI/CD workflow run (Forgejo/Gitea Actions, GitHub Actions, ...). status
@@ -185,6 +189,15 @@ message MergeResult {
   bool merged = 1;
   optional string sha = 2;
   optional string message = 3;
+}
+
+// A short git token for one repository. It goes only in the reply to the
+// caller that asked for it: never log it.
+message RepoToken {
+  string token = 1;
+  string username = 2;  // the git user name to send with the token over HTTPS
+  optional string expires_at = 3;  // ISO 8601, UTC
+  string permission = 4;  // read | write
 }
 
 // Repeated-DTO wrappers -- oneof arms can't carry `repeated` directly.
@@ -664,6 +677,9 @@ message MergeRequest {
   string repo_id = 2;
   int32 number = 3;
   string method = 4;
+  // Merge only while the proposal's head is this commit; else the error
+  // PROPOSAL_HEAD_CHANGED, and nothing merges.
+  optional string head_sha = 5;
 }
 message MergeResponse {
   oneof result {
@@ -731,5 +747,35 @@ message RevokeGitTokenRequest {
   string name = 2;
 }
 message RevokeGitTokenResponse {
+  optional abi.common.v1.CallError error = 1;
+}
+
+// ---------------------------------------------------------------------------
+// mint_repo_token: a short git token for one repository (MintRepoToken)
+// ---------------------------------------------------------------------------
+
+message MintRepoTokenRequest {
+  abi.common.v1.CallContext context = 1;
+  string repo_id = 2;
+  optional string permission = 3;  // read | write; unset is write
+  optional int32 ttl_seconds = 4;  // 60 to 86400; unset is 3600
+}
+message MintRepoTokenResponse {
+  oneof result {
+    RepoToken repo_token = 1;
+    abi.common.v1.CallError error = 2;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// revoke_repo_token: a token revoked or expired already is no error
+// ---------------------------------------------------------------------------
+
+message RevokeRepoTokenRequest {
+  abi.common.v1.CallContext context = 1;
+  string repo_id = 2;
+  string token = 3;
+}
+message RevokeRepoTokenResponse {
   optional abi.common.v1.CallError error = 1;
 }

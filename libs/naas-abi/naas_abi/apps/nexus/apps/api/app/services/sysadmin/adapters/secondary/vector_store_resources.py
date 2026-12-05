@@ -5,17 +5,18 @@ Collections are containers (deleting one drops it with its documents) and
 documents are items with ids ``<collection>/<document id>``, split on the first
 ``/``; a collection whose own name contains ``/`` cannot be addressed.
 
-A document is written as a JSON object ``{"vector": [...], "metadata": {...},
-"payload": {...}}``. Writing into a collection that does not exist creates it
-with the vector's length as dimension and ``distance_metric`` (default
-``cosine``). Replacing a document replaces its metadata and payload; without
-``"vector"`` the stored vector is kept. Reading shows the dimension and the
-first components only; a download carries the whole vector.
+A document is written as a JSON object ``{"vector": [...], "metadata": {...}}``;
+a ``"payload"`` object, which older downloads carry, is merged into the metadata
+(its keys win). Writing into a collection that does not exist creates it with
+the vector's length as dimension and ``distance_metric`` (default ``cosine``).
+Replacing a document replaces its metadata; without ``"vector"`` the stored
+vector is kept. Reading shows the dimension and the first components only; a
+download carries the whole vector.
 
 Listing costs: a collection page reads each collection's info and one sample
-vector (for a sparkline); a document page reads the page's metadata and
-payloads, never their vectors. Entries carry a one-line ``summary`` (text-like
-payload fields first); a read carries a ``vector`` view.
+vector (for a sparkline); a document page reads the page's metadata, never
+their vectors. Entries carry a one-line ``summary`` (text-like metadata fields
+first); a read carries a ``vector`` view.
 """
 
 from __future__ import annotations
@@ -45,7 +46,7 @@ VECTOR_HEAD = 8
 VIEW_COMPONENTS = 96
 SAMPLE_COMPONENTS = 32
 SUMMARY_LENGTH = 140
-# Payload or metadata fields that usually hold what a vector embeds, best first.
+# Metadata fields that usually hold what a vector embeds, best first.
 TEXT_FIELDS = (
     "title",
     "name",
@@ -59,9 +60,10 @@ TEXT_FIELDS = (
     "source",
 )
 METRICS = ("cosine", "euclidean", "l2", "dot", "l1")
+# "payload": an older download's nested payload, merged into the metadata.
 FIELDS = {"vector", "metadata", "payload", "distance_metric"}
 WRITE_FORMAT = (
-    'JSON object: {"vector": [numbers], "metadata": {...}, "payload": {...}}. '
+    'JSON object: {"vector": [numbers], "metadata": {...}}. '
     'A new collection takes the vector length as dimension and "distance_metric" '
     '(default cosine); without "vector" a replace keeps the stored one.'
 )
@@ -84,23 +86,20 @@ def _clip(text: str, limit: int = SUMMARY_LENGTH) -> str:
     return text if len(text) <= limit else text[: limit - 1] + "…"
 
 
-def _summary(payload: dict[str, Any] | None, metadata: dict[str, Any] | None) -> str:
+def _summary(metadata: dict[str, Any] | None) -> str:
     """One line describing what a vector embeds: text-like fields first, else keys."""
-    sources = [s for s in (payload, metadata) if isinstance(s, dict) and s]
+    if not isinstance(metadata, dict) or not metadata:
+        return ""
     for field in TEXT_FIELDS:
-        for source in sources:
-            value = source.get(field)
-            if isinstance(value, str) and value.strip():
-                return _clip(value)
-    for source in sources:
-        scalars = [f"{k}: {v}" for k, v in source.items() if isinstance(v, (str, int, float, bool))]
-        if scalars:
-            return _clip(" · ".join(scalars[:3]))
-    return ""
+        value = metadata.get(field)
+        if isinstance(value, str) and value.strip():
+            return _clip(value)
+    scalars = [f"{k}: {v}" for k, v in metadata.items() if isinstance(v, (str, int, float, bool))]
+    return _clip(" · ".join(scalars[:3])) if scalars else ""
 
 
-def _parse(content: bytes) -> tuple[np.ndarray | None, dict[str, Any], dict[str, Any] | None, str]:
-    """(vector or None, metadata, payload, distance metric) from a written value."""
+def _parse(content: bytes) -> tuple[np.ndarray | None, dict[str, Any], str]:
+    """(vector or None, metadata, distance metric) from a written value."""
     try:
         body = json.loads(content.decode("utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError):
@@ -129,7 +128,7 @@ def _parse(content: bytes) -> tuple[np.ndarray | None, dict[str, Any], dict[str,
     metric = body.get("distance_metric", "cosine")
     if metric not in METRICS:
         raise _invalid(f'"distance_metric" must be one of {list(METRICS)}')
-    return vector, metadata, payload, metric
+    return vector, {**(payload or {}), **metadata}, metric
 
 
 class VectorStoreResources:
@@ -179,10 +178,10 @@ class VectorStoreResources:
     def _document_entry(collection: str, document_id: str, document: Any = None) -> ResourceEntry:
         attributes: dict[str, str] = {}
         if document is not None:
-            summary = _summary(document.payload, document.metadata)
+            summary = _summary(document.metadata)
             if summary:
                 attributes["summary"] = summary
-            keys = sorted({*(document.payload or {}), *(document.metadata or {})})
+            keys = sorted(document.metadata or {})
             if keys:
                 attributes["fields"] = ", ".join(keys[:8])
         return ResourceEntry(
@@ -238,7 +237,6 @@ class VectorStoreResources:
             "dimension": len(vector),
             "vector_head": [round(float(v), 6) for v in vector[:VECTOR_HEAD]],
             "metadata": document.metadata or {},
-            "payload": document.payload,
         }
         raw = json.dumps(body, indent=2, ensure_ascii=False, default=str).encode()
         view = {
@@ -248,7 +246,6 @@ class VectorStoreResources:
             "norm": round(float(np.linalg.norm(array)), 6) if array.size else None,
             # Round-trip through JSON so numpy or datetime values become plain JSON.
             "metadata": json.loads(json.dumps(document.metadata or {}, default=str)),
-            "payload": json.loads(json.dumps(document.payload or {}, default=str)),
         }
         return ResourceDetail(
             self._document_entry(collection, document_id, document), text_preview(raw), view
@@ -261,7 +258,6 @@ class VectorStoreResources:
             "collection": collection,
             "vector": [float(v) for v in np.asarray(document.vector, dtype=np.float32)],
             "metadata": document.metadata or {},
-            "payload": document.payload,
         }
         data = json.dumps(body, ensure_ascii=False, default=str).encode()
         if len(data) > max_bytes:
@@ -272,7 +268,7 @@ class VectorStoreResources:
         collection, document_id = _split(resource_id)
         if not document_id:
             raise _invalid("write documents as <collection>/<document id>")
-        vector, metadata, payload, metric = _parse(content)
+        vector, metadata, metric = _parse(content)
         exists = self._has_collection(collection)
         if vector is None:
             existing = (
@@ -299,7 +295,6 @@ class VectorStoreResources:
             [document_id],
             [vector],
             metadata=[metadata],
-            payloads=[payload] if payload is not None else None,
         )
         return self._document_entry(collection, document_id)
 

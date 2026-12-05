@@ -1,5 +1,6 @@
 """Platform-admin operations through the real client and primary over a local
-nats-server (no Docker): what the System app relies on."""
+nats-server (no Docker): what the System app relies on. The landing scenario
+also runs here, over the wire, on an in-memory forge."""
 
 import shutil
 import socket
@@ -21,6 +22,9 @@ from naas_abi_core.services.source_control.adapters.secondary.SourceControlSecon
 from naas_abi_core.services.source_control.SourceControlPorts import (
     FileWrite,
     RepoNotFoundError,
+)
+from naas_abi_core.services.source_control.tests.source_control__secondary_adapter__generic_test import (
+    GenericSourceControlSecondaryAdapterTest,
 )
 
 pytestmark = pytest.mark.integration
@@ -101,3 +105,34 @@ def test_deleting_a_file_commits_the_removal(remote):
 
     paths = [e.path for e in client.list_contents(repo_id="alice/proj")]
     assert "a.txt" not in paths and "b.txt" in paths
+
+
+class TestLandingOverNATS(GenericSourceControlSecondaryAdapterTest):
+    """The landing scenario through the client and the primary: head_sha,
+    PROPOSAL_HEAD_CHANGED and the repository tokens cross the wire."""
+
+    @pytest.fixture
+    def adapter_class(self):
+        return SourceControlSecondaryAdapterNATSClient
+
+    @pytest.fixture
+    def adapter(self, remote):
+        return remote[0]
+
+    @pytest.fixture
+    def scratch_repo(self, remote):
+        repo = remote[0].ensure_repo(owner="landing", name="scratch")
+        return f"{repo.owner}/{repo.name}"
+
+    def test_a_repo_token_crosses_the_wire_and_is_revoked(self, remote):
+        client, wrapped = remote
+        client.ensure_repo(owner="alice", name="proj")
+        token = client.mint_repo_token(
+            repo_id="alice/proj", permission="read", ttl_seconds=600
+        )
+        assert token.permission == "read"
+        assert token.expires_at is not None
+        assert token.token not in repr(token)
+        assert wrapped.repo_token_active(repo_id="alice/proj", token=token.token)
+        client.revoke_repo_token(repo_id="alice/proj", token=token.token)
+        assert not wrapped.repo_token_active(repo_id="alice/proj", token=token.token)

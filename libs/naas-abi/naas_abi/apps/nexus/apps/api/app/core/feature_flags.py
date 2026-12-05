@@ -50,6 +50,8 @@ KNOWN_FEATURE_KEYS: tuple[str, ...] = (
     # not in the default enabled_features; the platform admin offers it in Platform
     # settings › Access › Features.
     "agent_session",
+    # The workspace's vector collections: list, inspect, search; owners and admins write.
+    "vectors",
 )
 
 # Settings always stayed reachable: the workspace feature sets an override made

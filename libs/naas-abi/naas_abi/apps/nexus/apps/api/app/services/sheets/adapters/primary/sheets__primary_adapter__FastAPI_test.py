@@ -1309,3 +1309,29 @@ def test_evaluate_local_draft_preserves_formula_and_requires_workspace(monkeypat
         client.post("/sheets/evaluate", json={"workspace_id": "other", "html": html}).status_code
         == 403
     )
+
+
+def test_a_workbooks_changes_are_the_workspaces_activity(monkeypatch, workspace_activity) -> None:
+    client = _slides_client(monkeypatch, SourceControlService(InMemoryAdapter()))
+    created = client.post(
+        "/sheets/projects",
+        json={
+            "workspace_id": "ws-test",
+            "title": "Budget",
+            "slug": "budget",
+            "template_id": "grid-light-v1",
+        },
+    )
+    assert created.status_code == 200, created.text
+    archived = client.patch(
+        "/sheets/projects/budget", json={"workspace_id": "ws-test", "archived": True}
+    )
+    assert archived.status_code == 200, archived.text
+
+    assert [
+        (e.workspace_id, e.action, e.resource_type, e.resource_id, e.summary)
+        for e in workspace_activity.entries
+    ] == [
+        ("ws-test", "created", "sheets", "budget", "Budget"),
+        ("ws-test", "updated", "sheets", "budget", "Archived"),
+    ]

@@ -2,7 +2,7 @@
 
 /**
  * What the data explorer adds to the kit (`components/ui`): a status pill, a keyboard key,
- * a tooltip, a copy button, relative times, an avatar and a property row. Badges, notices,
+ * a tooltip, a copy button, relative times, an avatar, a history row and a property row. Badges, notices,
  * empty states, dialogs and toasts come from the kit.
  */
 import { useEffect, useState, type ReactNode } from 'react';
@@ -102,6 +102,23 @@ export function Avatar({ name }: { name: string }) {
     <span className="data-avatar" aria-hidden="true" title={name}>
       {initials(name)}
     </span>
+  );
+}
+
+/**
+ * One row of a change history (``<ol className="data-history">``): the actor's avatar, what
+ * they did, and where and when under it. Platform Settings' Recent changes and the
+ * workspace's Activity panel draw their rows with it.
+ */
+export function HistoryItem({ actor, line, meta }: { actor: string; line: ReactNode; meta: ReactNode }) {
+  return (
+    <li className="data-history-item">
+      <Avatar name={actor} />
+      <div className="data-history-body">
+        <p className="data-history-line">{line}</p>
+        <p className="data-history-meta">{meta}</p>
+      </div>
+    </li>
   );
 }
 

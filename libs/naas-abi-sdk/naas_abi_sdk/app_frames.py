@@ -134,6 +134,12 @@ class FrameSource:
     error at once. ``gone`` is set when the reader cancelled or stopped pulling
     for ``idle_seconds``; ``done`` when it took the end. ``stop()`` releases
     the inbox.
+
+    ``inbox``: a subject the caller names in place of a stream inbox of
+    ``nc`` (the node of an enrolled machine holds its output on its own
+    subtree, ending with a secret, so that it outlives a key rotation);
+    ``queue`` subscribes in that queue group, and ``rebind(nc)`` moves the
+    subscription to another connection of the same identity with no gap.
     """
 
     def __init__(
@@ -142,10 +148,13 @@ class FrameSource:
         *,
         idle_seconds: float | None = None,
         queue_bytes: int = QUEUE_BYTES,
+        inbox: str | None = None,
+        queue: str = "",
     ) -> None:
         self.nc = nc
         # A stream inbox: no one but the reader can name it.
-        self.inbox = stream_inbox(nc)
+        self.inbox = inbox or stream_inbox(nc)
+        self._queue_group = queue
         self.idle_seconds = IDLE_SECONDS if idle_seconds is None else idle_seconds
         self.queue_bytes = queue_bytes
         self.gone = asyncio.Event()
@@ -175,10 +184,45 @@ class FrameSource:
         only at ``watch()`` (Nexus's source waits for the app's accept, which
         may take longer than the idle time)."""
         self.touch()
-        self._subscription = await self.nc.subscribe(self.inbox, cb=self._on_pull)
+        self._subscription = await self.nc.subscribe(
+            self.inbox, queue=self._queue_group, cb=self._on_pull
+        )
         await flush_to_broker(self.nc)
         if watch:
             self.watch()
+
+    async def rebind(self, nc: Any) -> None:
+        """Answer pulls on ``nc`` from now on: it subscribes there first, then
+        leaves the old connection (a queue group keeps one answer per pull)."""
+        subscription = await self.subscribe_on(nc)
+        if subscription is not None:
+            await flush_to_broker(nc)
+        old = self.switch(nc, subscription)
+        if old is not None:
+            with contextlib.suppress(Exception):
+                await old.unsubscribe()
+
+    async def subscribe_on(self, nc: Any) -> Any:
+        """The first half of a move to ``nc``: a subscription there, in the
+        same queue group, next to the current one (which stays). None when the
+        source is released. Flush ``nc`` before ``switch``; on a failed move,
+        unsubscribe what this returned and the source stays as it was."""
+        if self.gone.is_set() or self._subscription is None:
+            return None
+        return await nc.subscribe(self.inbox, queue=self._queue_group, cb=self._on_pull)
+
+    def switch(self, nc: Any, subscription: Any) -> Any:
+        """The second half: answer on ``nc`` with ``subscription`` (from
+        ``subscribe_on``) from now on. It returns the subscription to leave,
+        the old one (or the new one, when the source was released in between),
+        for the caller to unsubscribe."""
+        self.nc = nc
+        if subscription is None:
+            return None
+        if self.gone.is_set() or self._subscription is None:
+            return subscription
+        old, self._subscription = self._subscription, subscription
+        return old
 
     def watch(self) -> None:
         """Start the idle clock now: the reader is gone after ``idle_seconds``
@@ -414,7 +458,9 @@ class FrameSource:
     async def _answer(self, msg: Any, batch: pb.FrameBatch) -> None:
         if msg.reply:
             try:
-                await reply(msg, batch.SerializeToString())
+                # On the connection it holds now: one of the same identity
+                # after a ``rebind``, when the pull came on the old one.
+                await reply(msg, batch.SerializeToString(), client=self.nc)
             except Exception:
                 # Kept as the last batch: the reader's retry gets it again.
                 logger.debug("Could not answer a frame pull", exc_info=True)

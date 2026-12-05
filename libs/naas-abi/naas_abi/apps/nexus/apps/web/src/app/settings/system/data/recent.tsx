@@ -9,7 +9,7 @@ import { Dialog } from '@/components/ui/dialog';
 import { EmptyState } from '@/components/ui/empty-state';
 import { Notice } from '@/components/ui/notice';
 import { Loading } from '@/components/ui/spinner';
-import { Avatar, RelativeTime, StatusPill } from './data-ui';
+import { HistoryItem, RelativeTime, StatusPill } from './data-ui';
 import { groupHistory } from './inspector';
 import { SERVICE_ICONS } from '../../lib/nav';
 import { SERVICE_PAGES } from '../../lib/service-pages';
@@ -65,10 +65,11 @@ export function RecentChanges({
             const view = serviceIdentity(e.service);
             const Icon = view.icon;
             return (
-              <li key={`${e.at}-${i}`} className="data-history-item">
-                <Avatar name={e.actor || e.actor_id} />
-                <div className="data-history-body">
-                  <p className="data-history-line">
+              <HistoryItem
+                key={`${e.at}-${i}`}
+                actor={e.actor || e.actor_id}
+                line={
+                  <>
                     <strong>{e.actor || e.actor_id}</strong> {VERBS[e.operation] ?? e.operation}{' '}
                     <button
                       type="button"
@@ -78,12 +79,14 @@ export function RecentChanges({
                       {e.resource_id}
                     </button>
                     {e.outcome === 'failed' && <StatusPill tone="destructive" label="failed" />}
-                  </p>
-                  <p className="data-history-meta">
+                  </>
+                }
+                meta={
+                  <>
                     <Icon size={12} aria-hidden="true" /> {view.label} · <RelativeTime iso={e.at} />
-                  </p>
-                </div>
-              </li>
+                  </>
+                }
+              />
             );
           })}
         </ol>

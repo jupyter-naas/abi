@@ -23,6 +23,11 @@ class CollectionNotFound(ServiceError):
     pass
 
 
+class EmbeddingModelLocked(ServiceError):
+    """A collection holding vectors keeps its embedding model: re-embed into a new
+    collection to change it."""
+
+
 class VersionConflict(ServiceError):
     pass
 
@@ -112,6 +117,7 @@ ERRORS = {
     "OBJECT_ALREADY_EXISTS": ObjectAlreadyExists,
     "DOCUMENT_NOT_FOUND": DocumentNotFound,
     "COLLECTION_NOT_FOUND": CollectionNotFound,
+    "EMBEDDING_MODEL_LOCKED": EmbeddingModelLocked,
     "VERSION_CONFLICT": VersionConflict,
     "UNIQUE_VIOLATION": UniqueViolation,
     "PARTITION_MISMATCH": PartitionMismatch,

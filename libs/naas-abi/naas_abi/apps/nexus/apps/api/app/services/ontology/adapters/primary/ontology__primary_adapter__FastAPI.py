@@ -54,6 +54,9 @@ from naas_abi.apps.nexus.apps.api.app.services.ontology.service import (
     remember_listing,
     remember_listings,
 )
+from naas_abi.apps.nexus.apps.api.app.services.workspace_activity.recorder import (
+    record_activity,
+)
 from pydantic import BaseModel, Field
 
 router = APIRouter(dependencies=[Depends(get_current_user_required)])
@@ -483,6 +486,7 @@ async def create_entity(
         description=data.description,
         base_class=data.base_class,
     )
+    await record_activity(workspace_id, "created", "ontology", item.id, data.name)
     return _item_to_schema(item)
 
 
@@ -498,6 +502,7 @@ async def create_relationship(
         description=data.description,
         base_property=data.base_property,
     )
+    await record_activity(workspace_id, "created", "ontology", item.id, data.name)
     return _item_to_schema(item)
 
 
@@ -509,6 +514,7 @@ async def delete_item(
 ) -> dict:
     """Delete an ontology item."""
     await ontology_service.delete_item(item_id=item_id)
+    await record_activity(workspace_id, "deleted", "ontology", item_id)
     return {"success": True}
 
 
@@ -526,6 +532,7 @@ async def import_reference_ontology(
         )
     except OntologyParseError as exc:
         raise HTTPException(status_code=500, detail="Failed to parse ontology file") from exc
+    await record_activity(workspace_id, "created", "ontology", ontology.file_path, ontology.name)
     return ReferenceOntology(
         id=ontology.id,
         name=ontology.name,

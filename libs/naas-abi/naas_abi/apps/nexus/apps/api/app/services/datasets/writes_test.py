@@ -136,6 +136,22 @@ def test_an_owner_or_admin_creates_uploads_and_drops(world, user) -> None:
     assert gone.status_code == 404
 
 
+def test_writes_are_the_workspaces_activity_and_refusals_are_not(world, workspace_activity) -> None:
+    owner = _http(world, "owner")
+    _create(owner, "sales", "orders")
+    _upload(owner, "sales", "orders", b"id,label\n3,three\n", "append")
+    _create(_http(world, "member"), "sales", "other")  # refused
+    owner.delete("/datasets/sales/orders", params={"workspace_id": WS})
+    assert [
+        (e.workspace_id, e.actor_id, e.action, e.resource_type, e.resource_id, e.summary)
+        for e in workspace_activity.entries
+    ] == [
+        (WS, "owner", "created", "dataset", "sales/orders", "From CSV"),
+        (WS, "owner", "updated", "dataset", "sales/orders", "Rows added from CSV"),
+        (WS, "owner", "deleted", "dataset", "sales/orders", ""),
+    ]
+
+
 @pytest.mark.parametrize("user", ["member", "viewer"])
 def test_a_member_or_viewer_may_not_write(world, user) -> None:
     _create(_http(world, "owner"), "sales", "orders")

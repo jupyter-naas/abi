@@ -17,7 +17,7 @@ _API = "naas_abi/apps/nexus/apps/api/app"
 
 DATASETS_CODE_MAP = f"""Web:
 - {_WEB}/app/workspace/[workspaceId]/datasets/datasets.tsx: datasets catalog page.
-- {_WEB}/app/workspace/[workspaceId]/datasets/[namespace]/[name]/table.tsx: one dataset (schema, preview grid, SQL).
+- {_WEB}/app/workspace/[workspaceId]/datasets/[namespace]/[name]/dataset-table.tsx: one dataset, over {_WEB}/components/datasets/dataset-table-page.tsx (the shared table page: Table, Schema and SQL tabs).
 - {_WEB}/app/workspace/[workspaceId]/datasets/lib/datasets-route.ts and components/datasets-section.tsx: routes and sidebar.
 - {_WEB}/stores/datasets.ts: fetches to /api/datasets.
 API:

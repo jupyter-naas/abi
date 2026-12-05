@@ -13,10 +13,6 @@ from naas_abi_core.engine.call_context import use_call_context
 from naas_abi_core.services.coding_environment.adapters.secondary.InMemoryAdapter import (
     InMemoryAdapter,
 )
-from naas_abi_core.services.coding_environment.adapters.secondary.openshell_fake_gateway import (
-    FakeState,
-    fake_gateway,
-)
 from naas_abi_core.services.coding_environment.adapters.secondary.OpenShellAdapter_test import (
     _adapter,
 )
@@ -41,6 +37,7 @@ from naas_abi_core.services.source_control.adapters.secondary.InMemoryAdapter im
 from naas_abi_core.services.source_control.SourceControlService import (
     SourceControlService,
 )
+from naas_abi_sdk.openshell.fake_gateway import FakeState, fake_gateway
 
 KEY = "MODEL_API_KEY"
 VALUE = "sk-model-key-that-must-stay-hidden"
