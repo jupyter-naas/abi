@@ -249,7 +249,7 @@ def test_the_board_and_the_task_panel_through_the_routes(world):
     restored = max_.post(f"/tasks/{tid}/unarchive")
     assert restored.status_code == 200 and restored.json()["archived_at"] is None
 
-    # Runs: refused by the agent sessions until they are bound, and recorded as such.
+    # Runs: refused here (this world has no agent sessions), and recorded as such.
     started = max_.post(f"/tasks/{oid}/runs", json={"agent": "build"})
     assert started.status_code == 201, started.text
     run = started.json()
@@ -345,9 +345,11 @@ READS: list[str] = [
     "/workspaces/{workspace_id}/workflows/{workflow_id}",
 ]
 # Reads that stream until the client goes away (``..._changes_test.py`` reads them
-# with a real client): here, their refusals only.
+# with a real client; ``..._runs_test.py`` a run's events): here, their refusals only.
+# A run's events are not found for a run with no session, as each run of these tests is.
 STREAMS: list[str] = [
     "/workspaces/{workspace_id}/changes",
+    "/tasks/{task_id}/runs/{run_id}/events",
 ]
 
 
@@ -773,11 +775,14 @@ def test_the_routes_have_typed_request_and_response_models(world):
     lists = [d for d in detail if d.get("type") == "array"]
     assert lists and lists[0]["items"]["$ref"].endswith("/ValidationIssue")
     assert {"$ref": "#/components/schemas/ErrorDetail"} in detail
-    # Every answer with a body has a model, but the file's bytes; every body a model or bytes.
+    # Every answer with a body has a model, but the file's bytes and a run's events;
+    # every body a model or bytes.
+    events = paths[f"{work}/tasks/{{task_id}}/runs/{{run_id}}/events"]["get"]
+    assert "text/event-stream" in events["responses"]["200"]["content"]
     for path, operations in paths.items():
         for method, operation in operations.items():
             ok = next(code for code in operation["responses"] if code.startswith("2"))
-            if path.endswith("/changes"):
+            if path.endswith(("/changes", "/events")):
                 assert list(operation["responses"][ok]["content"]) == ["text/event-stream"]
             elif ok != "204" and not path.endswith("/files/{file_id}"):
                 assert ref(operation["responses"][ok]), (method, path)
