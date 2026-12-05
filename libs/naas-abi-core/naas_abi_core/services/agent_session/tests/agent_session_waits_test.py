@@ -30,9 +30,6 @@ from naas_abi_core.services.agent_session.adapters.secondary.AgentTransportInMem
 from naas_abi_core.services.agent_session.adapters.secondary.SessionStoreInMemoryAdapter import (
     SessionStoreInMemoryAdapter,
 )
-from naas_abi_core.services.agent_session.adapters.secondary.StaticAdapters import (
-    ProfileResolverStaticAdapter,
-)
 from naas_abi_core.services.agent_session.adapters.secondary.WaitNotifierNotificationAdapter import (
     NO_SESSION_TITLE,
     UNKNOWN_AGENT,
@@ -54,6 +51,7 @@ from naas_abi_core.services.agent_session.tests.support import (
     FAKE,
     FAKE_NO_MODE,
     build,
+    catalog,
     of_kind,
     wait_for,
     wait_request,
@@ -141,10 +139,10 @@ def recent(notifications: NotificationService, who: str = OWNER) -> list[Notific
 
 def wired(tmp_path: Path, notifications: Any, **values: Any) -> AgentSessionService:
     """The service with the notification adapter, wired as the engine does."""
-    profiles = values.pop("profiles", (FAKE, FAKE_NO_MODE))
+    profiles = catalog(*values.pop("profiles", (FAKE, FAKE_NO_MODE)))
     service = build(
         tmp_path,
-        waits=WaitNotifierNotificationAdapter(ProfileResolverStaticAdapter(profiles)),
+        waits=WaitNotifierNotificationAdapter(profiles),
         profiles=profiles,
         **values,
     )
@@ -176,6 +174,21 @@ def key(session_id: str, request: SessionEvent) -> str:
     return f"agent_session/{session_id}/{request.data['request_id']}"
 
 
+def wait_open_items(
+    notifications: NotificationService, count: int = 1
+) -> list[Notification]:
+    """The owner's open items, once there are ``count``: the runner opens a
+    wait just after it stores the request and the ``waiting`` status."""
+
+    def found() -> list[Notification] | None:
+        items = needs_you(notifications)
+        return items if len(items) == count else None
+
+    items = wait_for(found, what=f"{count} open item(s)")
+    assert items is not None
+    return items
+
+
 def wait_closed(notifications: NotificationService, item_key: str) -> Notification:
     def closed() -> Notification | None:
         items = [i for i in recent(notifications) if i.key == item_key]
@@ -193,7 +206,7 @@ def test_a_permission_request_is_one_item_with_the_fixed_text(service, notificat
     session = start(service, "permission")
     request = wait_request(service, session.id, EventKind.PERMISSION)
     assert AGENT_TEXT in json.dumps(request.data)  # the session page has it
-    [item] = needs_you(notifications)
+    [item] = wait_open_items(notifications)
     assert item.category == NEEDS_YOU and item.recipient == OWNER
     assert item.title == "Fake asks for permission"
     assert item.body == "Session: Fix the build"
@@ -212,7 +225,7 @@ def test_a_permission_request_is_one_item_with_the_fixed_text(service, notificat
 def test_a_question_is_an_item_too(service, notifications):
     session = start(service, "question", title="")
     question = wait_request(service, session.id, EventKind.QUESTION)
-    [item] = needs_you(notifications)
+    [item] = wait_open_items(notifications)
     assert item.title == "Fake has a question"
     assert item.body == NO_SESSION_TITLE
     assert item.key == key(session.id, question)
@@ -231,6 +244,7 @@ def test_a_second_open_of_a_wait_keeps_one_item_and_sends_no_push(
 ):
     session = start(service, "permission")
     request = wait_request(service, session.id, EventKind.PERMISSION)
+    wait_open_items(notifications)
     service.waits.open(
         service.get(session.id),
         request.data["request_id"],
@@ -245,7 +259,7 @@ def test_a_second_open_of_a_wait_keeps_one_item_and_sends_no_push(
 def test_only_the_owner_sees_the_item(service, notifications):
     session = start(service, "permission")
     wait_request(service, session.id, EventKind.PERMISSION)
-    assert len(needs_you(notifications)) == 1
+    wait_open_items(notifications)
     assert needs_you(notifications, OTHER) == []
     assert recent(notifications, OTHER) == []
     with as_user(OTHER):
@@ -320,7 +334,7 @@ def test_the_turn_s_end_closes_the_item(tmp_path, notifications):
     try:
         session = start(service, "abandon")
         request = wait_request(service, session.id, EventKind.PERMISSION)
-        assert len(needs_you(notifications)) == 1
+        wait_open_items(notifications)
         (agents / OWNER / session.id / "release").write_text("")
         end = wait_turn_end(service, session.id, request.turn_id)
         assert end.data["stop_reason"] == "end_turn"
@@ -348,8 +362,8 @@ def crashed_with_a_wait(tmp_path: Path, notifications: NotificationService):
     session = start(first, "permission")
     request = wait_request(first, session.id, EventKind.PERMISSION)
     wait_state(first, session.id, "waiting")
+    wait_open_items(notifications)
     crash(first)
-    assert len(needs_you(notifications)) == 1
     return store, session, request
 
 
@@ -471,6 +485,7 @@ def test_a_write_with_an_unknown_outcome_still_closes_the_item(tmp_path, notific
     session = start(first, "permission")
     request = wait_request(first, session.id, EventKind.PERMISSION)
     wait_state(first, session.id, "waiting")
+    wait_open_items(notifications)
     crash(first)
     left_stopped_with_a_wait(store, session.id)
     second = wired(tmp_path, notifications, store=store)
@@ -491,7 +506,7 @@ def test_a_write_with_an_unknown_outcome_still_closes_the_item(tmp_path, notific
 def test_the_owner_closes_the_item_and_the_request_stays_open(service, notifications):
     session = start(service, "permission")
     request = wait_request(service, session.id, EventKind.PERMISSION)
-    [item] = needs_you(notifications)
+    [item] = wait_open_items(notifications)
     with as_user(OWNER):
         notifications.close_wait(item.id)
     assert needs_you(notifications) == []
@@ -564,9 +579,19 @@ def configured(tmp_path: Path) -> AgentSessionService:
                 "adapter": "in_memory",
                 "config": {"state_root": str(tmp_path / "agents")},
             },
-            "profiles": [
-                {"id": "fake", "command": "fake-acp-agent", "mode": "default"}
+            # No offer check (Nexus registers it): the development setting.
+            "single_user_development": True,
+            "offer_check": False,
+            "programs": [
+                {
+                    "id": "fake",
+                    "command": "fake-acp-agent",
+                    "model_env": "FAKE_MODEL",
+                    "mode": "default",
+                    "models": {"fake-model": "fake-own-model"},
+                }
             ],
+            "profiles": [{"id": "fake", "program": "fake", "model": "fake-model"}],
         }
     ).load()
 
@@ -600,7 +625,7 @@ def test_an_engine_with_both_services_sends_the_waits_to_the_inbox(tmp_path):
     try:
         session = start(service, "permission")
         request = wait_request(service, session.id, EventKind.PERMISSION)
-        [item] = needs_you(notifications)
+        [item] = wait_open_items(notifications)
         # The profile has no name: its id is its name.
         assert item.title == "fake asks for permission"
         service.answer(
@@ -641,8 +666,26 @@ class _Recording:
         return ["id"]
 
 
-def sent(profiles: tuple[Profile, ...], session: Session, kind=EventKind.PERMISSION):
-    adapter = WaitNotifierNotificationAdapter(ProfileResolverStaticAdapter(profiles))
+class _OneProfile:
+    """A resolver that gives one profile as it is, with no check of its
+    fields (a catalog refuses an empty or a long name), or none at all."""
+
+    def __init__(self, profile: Profile | None) -> None:
+        self.profile = profile
+
+    def resolve(self, profile_id: str, workspace_id: str | None) -> Profile:
+        if self.profile is None:
+            raise LookupError(profile_id)
+        return self.profile
+
+
+def sent(
+    profiles: tuple[Profile, ...] | _OneProfile,
+    session: Session,
+    kind=EventKind.PERMISSION,
+):
+    resolver = profiles if isinstance(profiles, _OneProfile) else catalog(*profiles)
+    adapter = WaitNotifierNotificationAdapter(cast(Any, resolver))
     recording = _Recording()
     adapter.wire_services(IEngine.Services(notification=cast(Any, recording)))
     adapter.open(session, "r1", kind, f"Run {AGENT_TEXT} /")
@@ -658,18 +701,28 @@ def test_the_item_carries_the_container_and_the_closable_flag():
     assert values["key"] == "agent_session/s1/r1"
 
 
+def test_the_profile_name_is_the_agent_name():
+    assert sent((FAKE,), a_session())["title"] == "Fake asks for permission"
+
+
 def test_an_unknown_profile_or_a_profile_with_no_name_is_your_agent():
     assert sent((), a_session())["title"] == f"{UNKNOWN_AGENT} asks for permission"
+    assert (
+        sent(_OneProfile(None), a_session())["title"]
+        == f"{UNKNOWN_AGENT} asks for permission"
+    )
     nameless = replace(FAKE, name="  ")
     assert (
-        sent((nameless,), a_session(), EventKind.QUESTION)["title"]
+        sent(_OneProfile(nameless), a_session(), EventKind.QUESTION)["title"]
         == f"{UNKNOWN_AGENT} has a question"
     )
 
 
 def test_long_text_is_cut_to_the_limits():
     long_name = replace(FAKE, name="Agent " * 100)
-    values = sent((long_name,), a_session(title="Line one\nline two " + "x" * 2000))
+    values = sent(
+        _OneProfile(long_name), a_session(title="Line one\nline two " + "x" * 2000)
+    )
     assert len(values["title"]) <= MAX_TITLE
     assert values["title"].endswith("… asks for permission")
     assert len(values["body"]) <= MAX_BODY

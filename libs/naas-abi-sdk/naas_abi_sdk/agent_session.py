@@ -101,3 +101,36 @@ class AgentSessionClient:
         return await self._transport.call(
             "abi.svc.agent_session.v1.remove_machine", request, pb.RemoveMachineResponse
         )
+
+    async def list_profiles(
+        self, request: pb.ListProfilesRequest
+    ) -> pb.ListProfilesResponse:
+        return await self._transport.call(
+            "abi.svc.agent_session.v1.list_profiles", request, pb.ListProfilesResponse
+        )
+
+    async def get_profile(self, request: pb.GetProfileRequest) -> pb.GetProfileResponse:
+        return await self._transport.call(
+            "abi.svc.agent_session.v1.get_profile", request, pb.GetProfileResponse
+        )
+
+    async def create_profile(
+        self, request: pb.CreateProfileRequest
+    ) -> pb.CreateProfileResponse:
+        return await self._transport.call(
+            "abi.svc.agent_session.v1.create_profile", request, pb.CreateProfileResponse
+        )
+
+    async def update_profile(
+        self, request: pb.UpdateProfileRequest
+    ) -> pb.UpdateProfileResponse:
+        return await self._transport.call(
+            "abi.svc.agent_session.v1.update_profile", request, pb.UpdateProfileResponse
+        )
+
+    async def delete_profile(
+        self, request: pb.DeleteProfileRequest
+    ) -> pb.DeleteProfileResponse:
+        return await self._transport.call(
+            "abi.svc.agent_session.v1.delete_profile", request, pb.DeleteProfileResponse
+        )

@@ -27,6 +27,7 @@ Words in the prompt choose what it does, in their order:
                 a cancel
 ``error``       answers the prompt with a JSON-RPC error
 ``env``         says the names of its environment variables, and its folder
+``system``      says the system prompt the client gave in ``_meta`` (``systemPrompt``)
 ``stderr``      writes a line to stderr
 ``spawn``       starts a child ``sleep 300``, its pid in ``child.pid``
 ``exit``        stops with exit status 3
@@ -109,6 +110,8 @@ class FakeAcpAgent:
         self.capabilities: ClientCapabilities | None = None
         self._cancelled: dict[str, asyncio.Event] = {}
         self._modes: dict[str, str] = {}
+        # The ``_meta.systemPrompt`` of each session's new or load, as given.
+        self._system: dict[str, Any] = {}
         self._tools = 0
 
     def on_connect(self, conn: AgentSideConnection) -> None:
@@ -158,6 +161,7 @@ class FakeAcpAgent:
     async def new_session(self, cwd: str, **kwargs: Any) -> NewSessionResponse:
         session_id = uuid.uuid4().hex
         self._history(session_id).touch()
+        self._system[session_id] = kwargs.get("systemPrompt")
         return NewSessionResponse(
             session_id=session_id, modes=self._mode_state(session_id)
         )
@@ -170,6 +174,7 @@ class FakeAcpAgent:
             raise RequestError.invalid_params(
                 {"sessionId": session_id, "reason": "unknown"}
             )
+        self._system[session_id] = kwargs.get("systemPrompt")
         for line in history.read_text().splitlines():
             if not line.strip():
                 continue
@@ -407,6 +412,12 @@ class FakeAcpAgent:
     async def _do_env(self, session_id: str, cancelled: asyncio.Event) -> None:
         names = sorted(os.environ) if not self.in_process else []
         await self._say(session_id, json.dumps({"env": names, "cwd": os.getcwd()}))
+
+    async def _do_system(self, session_id: str, cancelled: asyncio.Event) -> None:
+        """Say the ``_meta.systemPrompt`` of this session's new or load."""
+        await self._say(
+            session_id, json.dumps({"system_prompt": self._system.get(session_id)})
+        )
 
     async def _do_stderr(self, session_id: str, cancelled: asyncio.Event) -> None:
         line = "fake-acp-agent: a line on stderr\n"

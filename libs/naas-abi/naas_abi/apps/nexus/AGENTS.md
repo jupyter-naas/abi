@@ -98,14 +98,14 @@ Event types: `token | thinking | tool_call | link | file | error | done`. See `d
 
 ## Agent sessions (`/api/agent-sessions`)
 
-The routes of the core `agent_session` service (ABI's one agent system: agents that speak the Agent Client Protocol, turns with no time limit, typed events stored in the document store). The service, its events, its states and its errors: `libs/naas-abi-core/naas_abi_core/services/agent_session/AGENTS.md`. The routes: `apps/api/app/services/agent_sessions/adapters/primary/` (`..._FastAPI.py` for the routes, `..._streaming.py` for SSE).
+The routes of the core `agent_session` service (ABI's one agent system: agents that speak the Agent Client Protocol, turns with no time limit, typed events stored in the document store). The service, its events, its states and its errors: `libs/naas-abi-core/naas_abi_core/services/agent_session/AGENTS.md`. The routes: `apps/api/app/services/agent_sessions/adapters/primary/` (`..._FastAPI.py` for the routes, `..._FastAPI_profiles.py` for the profiles, `..._streaming.py` for SSE). The workspace offer check: `apps/api/app/services/agent_sessions/offer_check.py`.
 
 **Off by default.** Every route is a 404 (the same body as a session that does not exist) unless both are true. The routes check this before the values of a body (only FastAPI's own 422 for a body of the wrong shape comes first):
 
 - the engine has the service: `services.agent_session` is configured (the API process runs its runner). Nexus reads it from its module's engine services (`EngineProxy`: `agent_session`, `agent_session_available()`). In NATS mode, a module gets each service as a NATS client (`EngineNATSDependencies`), so the routes need the service's NATS client there;
 - the caller may use the feature `agent_session` in the session's workspace (`nexus:UseFeature`). The key is in `KNOWN_FEATURE_KEYS` and not in the default `enabled_features`: the platform admin offers it in Platform settings › Access › Features, then the organization and the workspace offer it, as any feature. A workspace admin then uses it; a Member or a Viewer uses it only when the deployment's `level_features` names it (or a policy grants it).
 
-A list and a start name the workspace; the other routes read the session's own `workspace_id`.
+A list and a start name the workspace; the other routes read the session's own `workspace_id`. The profile routes name it in the query (`workspace_id`).
 
 | Route | Operation | Answer |
 |---|---|---|
@@ -119,11 +119,18 @@ A list and a start name the workspace; the other routes read the session's own `
 | `POST /api/agent-sessions/{id}/close` | close | the session (`closed`); can be done again |
 | `GET /api/agent-sessions/{id}/events?after_seq=&limit=` | a page of stored events | `{items}`, in `seq` order |
 | `GET /api/agent-sessions/{id}/stream?after_seq=` | the events as SSE | `text/event-stream` (below) |
+| `GET /api/agent-sessions/profiles?workspace_id=` | list profiles | `{items}`: the built-in and workspace profiles the caller may list, each with `usable` (the caller may start with it) and `model_offered` (the workspace offers its model) |
+| `GET /api/agent-sessions/profiles/{id}?workspace_id=` | get a profile | the profile, with `usable` and `model_offered` |
+| `POST /api/agent-sessions/profiles/{id}?workspace_id=` (`name`, `program`, `model`, `description?`, `tools?`, `prompt?`, `mode?`, `runs?`, `secrets?`, `env?`) | create a profile (a workspace admin) | 201, the profile (`version` 1) |
+| `PATCH /api/agent-sessions/profiles/{id}?workspace_id=` (the fields that change, `version?`) | update a profile (a workspace admin) | the profile at its next `version`; the fields not given stay |
+| `DELETE /api/agent-sessions/profiles/{id}?workspace_id=&version=` | delete a profile (a workspace admin) | 204 |
 
 - **Who.** A session is personal: only its owner acts on it; a platform admin reads it (and lists every session through the service). A session the caller cannot see is a 404, and so is one it may not read (the list leaves it out too); one the caller reads but may not act on is a 403. The routes declare the service's actions (`agent_session:*`); the service checks them. The owner is the signed-in user, never a request field. A start runs in the container of the workspace that its body names (not the query's), so the session is placed in that workspace.
 - **On a machine.** A start may name one of the caller's enrolled machines (`machine_id`). A machine of another user, or one that does not exist, is a 404 (the platform admin's too); a removed one is 409 `MACHINE_REMOVED` and an offline one 409 `MACHINE_OFFLINE`. A prompt or a resume of a stopped direct session whose direct mode is now off is 409 `DIRECT_MODE_OFF` (the mode of a session never changes). Without `machines: true` in the engine's `agent_session` configuration it is 422 `INVALID_REQUEST`. `direct: true` asks to run as the user with no sandbox: the session gets it only when the organisation and the machine's node allow it, else it runs jailed and its first `status` event says what was missing. A session gives `machine_id` (null on ABI) and `direct` (the mode it got). The core service's `AGENTS.md` ("Sessions on a machine") has the rest.
+- **Profiles.** The profile router is mounted before the sessions' router, so `/profiles` is never read as a session id. Each profile call runs in the container of the workspace its query names: the service reads the workspace from that container. A Viewer lists and reads the workspace's profiles, a Member uses them (`UseProfile`, checked at a start), a workspace Admin creates, updates and deletes them (else 403). A built-in profile (the engine configuration's) is read-only: 409 `PROFILE_READ_ONLY`. A body never sets what a program sets (`command`, `args`, `image`, `endpoint`, `base_url`, `url`, `model_id`, `provider`...): 422 `INVALID_PROFILE` with the field's name. `secrets` maps a slot of the program to the **name** of a secret (a key of the secret service: `module/KEY` too); a value that looks like a secret is refused, and the 422 never repeats it. `runs: local` is a 422 unless the deployment sets `single_user_development`. `tools` is stored and has no effect yet (no MCP server gives the agent ABI's tools in this version). When the configuration adds a built-in with the id of a workspace profile, the list shows the built-in; `PATCH` and `DELETE` still reach the stored copy. `PATCH` with a stale `version` is 409 `PROFILE_CONFLICT`. A running session keeps the copy of the profile it started with.
+- **The workspace offer.** Nexus registers the core service's `OfferCheck` at its start (`offer_check.WorkspaceOfferCheck`, `main._install_agent_session_offer_check`): the feature `agent_session` is offered when the deployment enables it and the workspace's offer ("<W> access") names it, or the workspace has no allow-list yet; a model is offered when the offer's Models section names it or names every model. It reads the offer on Nexus's loop from the service's thread; an offer it cannot read raises, and the service refuses. A start with a model the workspace does not offer is 403 `MODEL_NOT_OFFERED` (the message names the model), with no session; without the feature in the offer, 403 `FEATURE_NOT_OFFERED`. An offer removed after the start refuses the next prompt and a resume: an `error` event with code `offer_refused`, and no turn. The routes check the caller's own use of the feature (`nexus:UseFeature`) on top of this. On the loop's own thread it reads only an unexpired cached offer (else it refuses). **In NATS mode the Nexus API must be the serving engine** (role `serve`, or its rollout's standby, which holds the service from its load): only Nexus reads the offers. A Nexus API that is a NATS client of another engine refuses to start while `services.agent_session` has `offer_check` on (`offer_check.NOT_SERVING`).
 - **In a view** (`view_as`): the person's sessions are private. The list is empty and a session is a 404.
-- **Errors.** A service error keeps its code: `{"detail": {"code", "message"}}`. 409 `TURN_RUNNING`, `REQUEST_NOT_OPEN`, `RESUME_UNSUPPORTED`, `SESSION_CLOSED`; 422 `INVALID_ANSWER`, `INVALID_REQUEST` (and FastAPI's own 422 for a body or a query that is not valid, such as an empty prompt); 404 `PROFILE_NOT_FOUND`; 503 `CAPACITY` (too many live agents, or too many open streams) and `UNAVAILABLE` (a call that needs the runner, in a process that does not run it). A cancel in such a process gives `{"cancelled": false}`, not a 503.
+- **Errors.** A service error keeps its code: `{"detail": {"code", "message"}}`. 409 `TURN_RUNNING`, `REQUEST_NOT_OPEN`, `RESUME_UNSUPPORTED`, `SESSION_CLOSED`; 422 `INVALID_ANSWER`, `INVALID_REQUEST` (and FastAPI's own 422 for a body or a query that is not valid, such as an empty prompt); 404 `PROFILE_NOT_FOUND`; 403 `MODEL_NOT_OFFERED`, `FEATURE_NOT_OFFERED`; 409 `PROFILE_EXISTS`, `PROFILE_READ_ONLY`, `PROFILE_CONFLICT`; 422 `INVALID_PROFILE`; 503 `CAPACITY` (too many live agents, or too many open streams) and `UNAVAILABLE` (a call that needs the runner, in a process that does not run it). A cancel in such a process gives `{"cancelled": false}`, not a 503.
 - **Threads.** The service is synchronous: each call runs in `run_in_threadpool`. The stream reads in a thread of its own (one at a time, for at most 1 s), never in the event loop and never in the shared pool.
 - **Activity log.** No route keeps its body: a prompt is not recorded.
 
@@ -154,12 +161,21 @@ services:
       config:
         root: storage/agent_sessions
         single_user_development: true
-    profiles:
+    programs:
       - id: fake
         command: python
         args: ["-m", "naas_abi_core.services.agent_session.testing.fake_acp_agent"]
+        model_env: FAKE_MODEL
         mode: default
+        models: {fake-model: fake-model}
+    profiles:
+      - id: fake
+        name: Fake
+        program: fake
+        model: fake-model
 ```
+
+The workspace must offer the model `fake-model` (its Models section, or every model).
 
 Start the stack, sign in as the platform admin, offer "Agent sessions" in Platform settings › Access › Features (and in the organization's and the workspace's features), and make an API key. Then, with `API=https://api.localhost`, `KEY` the key and `WS` a workspace id:
 

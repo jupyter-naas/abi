@@ -166,7 +166,11 @@ class TestStartSession(AgentSessionContract):
             [self.ACTION],
             [f"{workspace_container('ws-1')}/agent_session:session/{self.who}/*"],
         )
-        h.grant(caller.id, *statements, *([own] if self.over_nats else []))
+        # A start uses a profile: the built-in ``fake``, in the call's container.
+        use = statement(
+            "Allow", ["agent_session:UseProfile"], anywhere("agent_session:profile/*")
+        )
+        h.grant(caller.id, *statements, use, *([own] if self.over_nats else []))
 
 
 class TestCancel(AgentSessionContract):
@@ -203,7 +207,10 @@ def _own_sessions(h: IAMHarness, principal_id: str) -> None:
         statement(
             "Allow",
             ["agent_session:*"],
-            anywhere(f"agent_session:session/{principal_id}/*"),
+            [
+                *anywhere(f"agent_session:session/{principal_id}/*"),
+                *anywhere("agent_session:profile/*"),
+            ],
         ),
     )
 
