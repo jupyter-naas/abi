@@ -107,7 +107,7 @@ does not change a session that runs, and a resume starts the same agent.
 | `idle` | agent live, no turn |
 | `running` | a turn runs |
 | `waiting` | a turn waits for a permission or a question |
-| `stopped` | no live agent (idle stop, engine restart, agent exit); a prompt or a resume starts it again. `get` reads `starting` from the resume or prompt on: the store says `stopped` until the agent comes up, and the session has not ended |
+| `stopped` | no live agent (idle stop, engine restart, agent exit); a prompt or a resume starts it again. `get` reads `starting` from the resume or prompt on, in the engine that brings the agent up: the store says `stopped` until the agent comes up, and the session has not ended. Only `get` does it: `list`, `list_all` (whose `state` filter is the stored state) and the events give the stored `stopped` |
 | `closed` | read only |
 | `failed` | the first start failed; read only, with an `error` event |
 

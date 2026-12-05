@@ -320,6 +320,9 @@ class Run:
     reminded_at: datetime | None = (
         None  # when it was last reminded to move or approve its task; cleared on resume
     )
+    # Why the work service stops it, when that automatic stop could not be done (no agent ran where it was asked):
+    # the follow-up tries it again. Cleared by a stop or a resume.
+    stop_due: str | None = None
     op: str | None = None  # the stage change it was written with, if any
     task_version: int | None = (
         None  # the task card's version that change was written on

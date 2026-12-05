@@ -35,6 +35,8 @@ from naas_abi_core.services.agent_session.adapters.secondary.StaticAdapters impo
 from naas_abi_core.services.agent_session.AgentSessionPorts import (
     Answer,
     EventKind,
+    NotOwnerError,
+    ServiceNotRunningError,
     SessionNotFoundError,
 )
 from naas_abi_core.services.agent_session.AgentSessionRunner import RunnerSettings
@@ -55,9 +57,12 @@ from naas_abi_core.services.work.host.history import InMemoryHistory
 from naas_abi_core.services.work.host.host import WorkHost
 from naas_abi_core.services.work.iam_catalog import CATALOG
 from naas_abi_core.services.work.runs.adapters.secondary.agent_session_runs import (
+    NOT_THE_OWNER,
     AgentSessionRunEvents,
     AgentSessionRuns,
+    _failing,
 )
+from naas_abi_core.services.work.runs.domain.models import SessionFailed
 from naas_abi_core.services.work.WorkPorts import (
     NewProject,
     NewTask,
@@ -426,6 +431,23 @@ def test_a_stop_where_no_agent_runs_is_unavailable_and_changes_nothing(
     run = world.run_of(task_id)
     assert run.status in ("running", "needs_you") and run.error is None
     assert "turn_end" not in world.kinds(sid(started))
+    # A service this process cannot reach at all (a client engine whose serving engine is away): not even the
+    # session's state is read, and that is never "nothing to stop".
+    monkeypatch.setattr(world.runs, "_sessions", Unreachable())
+    with world.as_("max"), pytest.raises(WorkUnavailable):
+        world.work.stop_run(task_id, started.id)
+    assert world.run_of(task_id).status in ("running", "needs_you")
+    world.release(sid(started))
+
+
+class Unreachable:
+    """An agent session service that does not answer: each call fails."""
+
+    def __getattr__(self, name: str) -> Callable[..., Any]:
+        def call(*args: Any, **kwargs: Any) -> Any:
+            raise ServiceNotRunningError("the agent session service does not answer")
+
+        return call
 
 
 def test_a_start_needs_start_session_as_the_caller(world: World, project):
@@ -577,6 +599,11 @@ def test_an_automatic_stop_where_no_agent_runs_keeps_the_run_and_says_why(
     wait_for(lambda: world.turn_ends(sid(started)) == ["end_turn"], what="the turn end")
     world.work.host.run_settled()
     assert world.run_of(task_id).status in ("running", "needs_you")
+    # Once an agent runs where it is asked again, the next follow-up stops it.
+    monkeypatch.undo()
+    _sweep(world)
+    run = world.run_of(task_id)
+    assert (run.status, run.error) == ("stopped", None)
 
 
 def test_one_run_that_cannot_be_read_does_not_stop_the_follow_up(
@@ -616,3 +643,22 @@ def test_only_the_built_in_work_account_in_process_cancels_for_owners():
     )
     with use_call_context(named_work):
         assert not _cancels_for_owners()
+
+
+def test_a_refusal_to_a_non_owner_names_the_run_only_for_the_callers_own_calls():
+    """A resume or a prompt as the caller says whose session it is; a call as the work service's account gives the
+    service's own text (so does each refusal over NATS, where it is a plain `PermissionDeniedError`)."""
+
+    def refused() -> None:
+        raise NotOwnerError(
+            "agent_session:Cancel",
+            "agent_session:session/u/s",
+            message="Only the owner of a session acts on it",
+        )
+
+    with pytest.raises(SessionFailed) as as_caller:
+        _failing(refused, NOT_THE_OWNER)
+    assert str(as_caller.value) == NOT_THE_OWNER
+    with pytest.raises(SessionFailed) as as_account:
+        _failing(refused)
+    assert "Only the owner of a session acts on it" in str(as_account.value)

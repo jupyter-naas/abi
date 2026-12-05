@@ -87,7 +87,8 @@ class Runs(Protocol):
         ...
 
     async def state(self, session_id: str) -> SessionState | None:
-        """The session's state as last reported; None for a session it doesn't know."""
+        """The session's state as last reported; None for a session it doesn't know. Raises SessionUnavailable when it
+        cannot tell (the service does not answer)."""
         ...
 
 

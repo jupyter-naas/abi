@@ -67,6 +67,7 @@ def run_data(run: Run) -> dict[str, Value]:
         "base_remote": run.base_remote,
         "asked_at": run.asked_at,
         "reminded_at": run.reminded_at,
+        "stop_due": run.stop_due,
         "op": run.op,
         "task_version": run.task_version,
         "real": run.real,
@@ -95,6 +96,7 @@ def run_of(stored: Stored) -> Run:
         base_remote=data["base_remote"],
         asked_at=data["asked_at"],
         reminded_at=data["reminded_at"],
+        stop_due=data.get("stop_due"),  # none in a run stored before it
         op=data["op"],
         task_version=data["task_version"],
         real=data["real"],

@@ -49,6 +49,7 @@ ENDED = run(
     base_remote="origin/main",
     asked_at=T0 + timedelta(minutes=30),
     reminded_at=T0 + timedelta(minutes=58),
+    stop_due="the task was archived",
 )
 
 

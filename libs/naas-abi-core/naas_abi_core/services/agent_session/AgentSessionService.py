@@ -868,7 +868,8 @@ class AgentSessionService(ServiceBase, AgentSessions):
     def get(self, session_id: str) -> Session:
         """The session. One whose agent this engine brings up again (a resume, or a
         prompt on ``stopped``) reads ``starting``: the store says ``stopped`` until
-        the agent is up, and the session has not ended."""
+        the agent is up, and the session has not ended. Only ``get`` does it: ``list``
+        and ``list_all`` give the stored state, which their ``state`` filter reads."""
         session = self._check("GetSession", session_id)
         if session.state == SessionState.STOPPED and self.runner.is_live(session.id):
             return session.but(state=SessionState.STARTING)

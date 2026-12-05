@@ -181,10 +181,13 @@ start and resume fails with "agent sessions are not available"); `WorkHost(..., 
   the person's to make; the run says why its agent did not start.
 - **A stop** cancels the turn in progress (the session stays open, and can be resumed). In a process that does not run
   the agent (no runner) the `agent_session` service refuses the cancel: the stop is `WorkUnavailable` (`SessionUnavailable`)
-  and the run is unchanged, so the user sees the true result. With the work lease, the serving engine runs both the
-  work host and the `agent_session` runner, so a stop through the API reaches the engine that runs the agent. An
-  automatic stop (a task that leaves a column, is archived or deleted, a base refused) that this process cannot do
-  keeps the run live, with `error` "Couldn't stop it: ..." (logged); the next one tries again.
+  and the run is unchanged, so the user sees the true result. So is a stop where the session's state cannot be read
+  (a service that does not answer): `state` raises `SessionUnavailable`, never "nothing to stop". With the work lease,
+  the serving engine runs both the work host and the `agent_session` runner, so a stop through the API reaches the
+  engine that runs the agent. An automatic stop (a task that leaves a column, is archived or deleted, a base refused)
+  that this process cannot do keeps the run live, with `error` "Couldn't stop it: ..." (logged) and `stop_due` (the
+  stop's reason). Each follow-up (each adoption and sweep, `RunService.follow_up`) tries that stop again, before it
+  reads the session's state; a stop or a resume clears it.
 - **Profiles.** `services.work.profiles` (`EngineConfiguration_WorkService.py`) gives the `agent_session` profile of
   each agent provider (`claude: claude-code`); a provider it does not name is a profile id itself.
 - **States.** `stopped` and `closed` are an ended session to the stage engine (`SessionState.CLOSED`), `failed` is

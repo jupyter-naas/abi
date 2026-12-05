@@ -11,7 +11,10 @@ states (`AgentSessionRunEvents`, the `RunEvents` port's binding).
 - A cancel, a stop, a read of the state and a read of the events (`events`) are the work service's account's (`work`, `builtin.work`): it holds
   `GetSession`, `ReadEvents` and `Cancel` on the sessions under a `work:project`, and no other `agent_session` action.
   A stop cancels the turn in progress: the session stays open until the `agent_session` service stops its idle agent,
-  and it can be resumed. A stop in a process that runs no agent fails with `SessionUnavailable`: nothing was done.
+  and it can be resumed. A stop in a process that runs no agent fails with `SessionUnavailable`: nothing was done. So
+  does a read of the state that does not reach the service: it is never "nothing to stop".
+- A refusal to a person who does not own the session says so (`NOT_THE_OWNER`) for the caller's own calls. A call as
+  the account, and each refusal over NATS (a plain `PermissionDeniedError`), gives the service's own text.
 
 **Profiles.** A run's agent session starts the `agent_session` profile its agent's provider names in `profiles`
 (`claude` -> `claude-code`), else the profile whose id is the provider's. The profile chooses the model: the
@@ -171,6 +174,8 @@ class AgentSessionRuns:
     async def state(self, session_id: str) -> SessionState | None:
         try:
             session = await _as_account(lambda: self._sessions.get(session_id))
+        except SessionUnavailable:
+            raise  # no telling: never read as "nothing to stop"
         except SessionFailed:
             return None
         return run_state(session.state)
@@ -194,8 +199,10 @@ def _first_prompt(spec: SessionStart) -> str:
 
 
 async def _as_caller(call: Callable[[], Any]) -> Any:
-    """`call` in a worker thread, with the caller's `CallContext`; its refusals as `SessionFailed`."""
-    return await asyncio.to_thread(_failing, call)
+    """`call` in a worker thread, with the caller's `CallContext`; its refusals as `SessionFailed`. A refusal to a
+    person who does not own the session says so (`NOT_THE_OWNER`). Over NATS that refusal comes as a plain
+    `PermissionDeniedError`, with the service's own text ("Only the owner of a session acts on it")."""
+    return await asyncio.to_thread(_failing, call, NOT_THE_OWNER)
 
 
 async def _as_account(call: Callable[[], Any]) -> Any:
@@ -208,7 +215,8 @@ async def _as_account(call: Callable[[], Any]) -> Any:
     return await asyncio.to_thread(_failing, as_account)
 
 
-def _failing(call: Callable[[], Any]) -> Any:
+def _failing(call: Callable[[], Any], not_the_owner: str | None = None) -> Any:
+    """`not_the_owner`: what a refusal to a non-owner says (else the service's own text)."""
     try:
         return call()
     except ServiceNotRunningError as exc:
@@ -216,7 +224,7 @@ def _failing(call: Callable[[], Any]) -> Any:
     except SessionNotFoundError as exc:
         raise SessionFailed("There is no such agent session.") from exc
     except NotOwnerError as exc:
-        raise SessionFailed(NOT_THE_OWNER) from exc
+        raise SessionFailed(not_the_owner or str(exc)) from exc
     except PermissionDeniedError as exc:
         raise SessionFailed(str(exc)) from exc
     except (AgentSessionError, IAMError) as exc:

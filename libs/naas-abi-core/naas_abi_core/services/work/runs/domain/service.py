@@ -938,9 +938,16 @@ class RunService:
             try:
                 await self._stop(run_id, reason)
             except (RunRefused, RunNotFound, SessionUnavailable) as error:
-                # Keep the live run tracked if its session can't be stopped.
+                # Keep the live run tracked if its session can't be stopped; one that no agent here could stop is
+                # stopped again by the follow-up.
                 why = f"{reason} {error}"
-                await self._update(run_id, lambda r: dataclasses.replace(r, error=why))
+                due = reason if isinstance(error, SessionUnavailable) else None
+                await self._update(
+                    run_id,
+                    lambda r: dataclasses.replace(
+                        r, error=why, stop_due=due or r.stop_due
+                    ),
+                )
                 return
         await self._update(
             run_id,
@@ -1049,6 +1056,7 @@ class RunService:
                     ended_at=self._clock(),
                     end_reason=reason,
                     error=None,
+                    stop_due=None,
                 ),
             )
         finally:
@@ -1058,7 +1066,8 @@ class RunService:
 
     async def _stop_quietly(self, run_id: str, reason: str) -> None:
         """Automatic stops: a refusal is kept on the session, which stays live. So is a stop that this process cannot
-        do now (no agent runs here): nothing was done, and the run says why."""
+        do now (no agent runs here): nothing was done, the run says why, and the follow-up tries it again
+        (`stop_due`)."""
         try:
             await self._stop(run_id, reason)
         except (RunRefused, RunNotFound) as refusal:
@@ -1068,7 +1077,8 @@ class RunService:
             problem = f"Couldn't stop it: {unavailable}"
             try:
                 await self._update(
-                    run_id, lambda r: dataclasses.replace(r, error=problem)
+                    run_id,
+                    lambda r: dataclasses.replace(r, error=problem, stop_due=reason),
                 )
             except (RunNotFound, RunChanged):
                 pass  # gone, or changed past the attempts: the log keeps it
@@ -1278,6 +1288,7 @@ class RunService:
                     end_reason=None,
                     error=None,
                     reminded_at=None,
+                    stop_due=None,
                 ),
             )
             if manual:
@@ -1637,7 +1648,10 @@ class RunService:
             current = await self._runs.get(run.id)
             if current is None or not current.live:
                 return
-            state = await self._sessions.state(run.session_id)
+            try:
+                state = await self._sessions.state(run.session_id)
+            except SessionUnavailable:
+                return  # no telling how it goes: it goes on as it is
             if state in (SessionState.RUNNING, SessionState.WAITING):
                 took_it = True
             elif took_it or loop.time() >= asked + self._wake_wait:
@@ -1691,7 +1705,10 @@ class RunService:
     async def _busy(self, run: Run) -> bool:
         if run.status is RunStatus.STARTING or run.session_id is None:
             return True
-        return await self._sessions.state(run.session_id) in BUSY
+        try:
+            return await self._sessions.state(run.session_id) in BUSY
+        except SessionUnavailable:
+            return False  # no telling: the stop is tried, and says why if it cannot be done
 
     def _back_note(
         self, stage: str, previous: str, since: datetime | None
@@ -1963,19 +1980,27 @@ class RunService:
 
     async def follow_up(self, project_id: int) -> dict[str, int]:
         """Reads again the state of each live session of the project's tasks, and acts on it as on a report
-        (`session_changed`): a report that never came is late, not lost. The live sessions, by id, with their task's
-        id: all of them, also when the read or the change of one failed (logged; the next one tries again)."""
+        (`session_changed`): a report that never came is late, not lost. An automatic stop that could not be done
+        (`stop_due`) is tried again first. The live sessions, by id, with their task's id: all of them, also when the
+        read or the change of one failed (logged; the next one tries again)."""
         live: dict[str, int] = {}
         for task_id, runs in (await self.project_sessions(project_id)).items():
             for run in runs:
                 if not run.live or run.session_id is None:
                     continue
-                live[run.session_id] = task_id
                 if run.status is RunStatus.STARTING:
+                    live[run.session_id] = task_id
                     continue
                 try:
+                    if run.stop_due is not None:
+                        await self._stop_quietly(run.id, run.stop_due)
+                        stopped = await self._runs.get(run.id)
+                        if stopped is None or not stopped.live:
+                            continue
+                    live[run.session_id] = task_id
                     await self.report(task_id, run.session_id)
                 except Exception:
+                    live[run.session_id] = task_id
                     log.exception("could not follow up the agent session of %s", run.id)
         return live
 
