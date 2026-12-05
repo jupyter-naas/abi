@@ -278,7 +278,7 @@ def test_live_claude_code_and_opencode_in_sandboxes() -> None:
     dotenv = DotenvSecretSecondaryAdaptor(
         path=env["OPENSHELL_LIVE_DOTENV"], read_only=True
     )
-    model_value = dotenv.get(model_key)
+    model_value = str(dotenv.get(model_key) or "")
     # Checks that touch a value assert a bool with a fixed message: a failure
     # never shows the value.
     found = bool(model_value)
@@ -363,6 +363,7 @@ def test_live_claude_code_and_opencode_in_sandboxes() -> None:
                     time.sleep(1)
                 stored = service.store.get_session(session.id)
                 assert stored.state.value == "idle", _errors(service, session.id)
+                assert stored.environment_id
                 environments.append(stored.environment_id)
                 _say(
                     f"{profile_id}: session {session.id[:8]} idle in sandbox "
