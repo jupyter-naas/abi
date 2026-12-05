@@ -1,8 +1,19 @@
 # The agent image of ABI's OpenShell sandboxes (coding_environment, adapter
-# `openshell`). It holds the agent CLIs and their Agent Client Protocol (ACP)
-# adapters, at exact versions. A sandbox starts it by digest only: publish it
-# with .github/workflows/build_agent_sandbox_image.yml and put the digest it
-# prints in the adapter's `templates`.
+# `openshell`, and the sandboxes of `abi-node` on enrolled machines). It holds
+# the agent CLIs and their Agent Client Protocol (ACP) adapters, at exact
+# versions, for linux/amd64 and linux/arm64 (Apple silicon under Docker
+# Desktop). A sandbox starts it by digest only: publish it with
+# .github/workflows/build_agent_sandbox_image.yml and put the digest it prints
+# (one multi-arch index) in the adapter's `templates` or a profile's
+# `placement["image"]`.
+#
+# The versions are in package.json, and package-lock.json holds the sha512 of
+# every package, the native binaries of both architectures included: `npm ci`
+# refuses a download that does not match. To move a version, change
+# package.json, then run `npm install --package-lock-only --ignore-scripts`
+# in this folder and commit both files. No install script runs: the two that
+# the packages ship (claude-code, opencode-ai) only copy the native binary,
+# which this file does itself.
 #
 # OpenShell gives a credential to a process only when the kernel path of the
 # process (/proc/<pid>/exe) is a binary that the provider profile names. So
@@ -17,44 +28,48 @@
 # itself.
 FROM node:22-bookworm-slim@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb
 
-ARG CLAUDE_CODE_VERSION=2.1.333
-ARG CLAUDE_AGENT_ACP_VERSION=0.113.0
-ARG CODEX_ACP_VERSION=2.12.1
-ARG OPENCODE_VERSION=1.19.6
+# Set by BuildKit for each platform of the build: amd64 or arm64.
+ARG TARGETARCH
+
+COPY package.json package-lock.json /usr/local/lib/abi-agents/
 
 RUN set -eux; \
+    case "$TARGETARCH" in \
+        amd64) NPM_ARCH=x64; TRIPLE=x86_64-unknown-linux-musl ;; \
+        arm64) NPM_ARCH=arm64; TRIPLE=aarch64-unknown-linux-musl ;; \
+        *) echo "Unsupported TARGETARCH: '$TARGETARCH' (amd64 or arm64)" >&2; exit 1 ;; \
+    esac; \
     apt-get update -qq; \
     DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
         git curl ca-certificates procps python3 ripgrep; \
-    npm install -g --no-fund --no-audit \
-        "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" \
-        "@agentclientprotocol/claude-agent-acp@${CLAUDE_AGENT_ACP_VERSION}" \
-        "@agentclientprotocol/codex-acp@${CODEX_ACP_VERSION}" \
-        "opencode-ai@${OPENCODE_VERSION}"; \
-    M=/usr/local/lib/node_modules; \
+    cd /usr/local/lib/abi-agents; \
+    npm ci --omit=dev --ignore-scripts --no-fund --no-audit; \
+    M=/usr/local/lib/abi-agents/node_modules; \
+    # The ACP adapters, on PATH.
+    ln -s "$M/.bin/claude-agent-acp" /usr/local/bin/claude-agent-acp; \
+    ln -s "$M/.bin/codex-acp" /usr/local/bin/codex-acp; \
     # Claude Code: the native binary at /usr/local/bin/claude. The ACP adapter
     # runs it through CLAUDE_CODE_EXECUTABLE, not the Agent SDK's own copy.
-    rm -f /usr/local/bin/claude /usr/local/bin/opencode; \
-    cp "$M/@anthropic-ai/claude-code/bin/claude.exe" /usr/local/bin/claude; \
-    chmod 0755 /usr/local/bin/claude; \
-    rm -rf "$M/@anthropic-ai/claude-code"; \
-    rm -f "$M/@agentclientprotocol/claude-agent-acp/node_modules/@anthropic-ai/claude-agent-sdk-linux-x64/claude"; \
-    # Codex: the binary that codex-acp bundles, moved to /usr/local/bin/codex.
-    CODEX=$(find "$M/@agentclientprotocol/codex-acp" -path '*x86_64-unknown-linux-musl/bin/codex' -type f | head -1); \
-    test -n "$CODEX"; \
-    V=$(dirname "$(dirname "$CODEX")"); \
+    mv "$M/@anthropic-ai/claude-code-linux-$NPM_ARCH/claude" /usr/local/bin/claude; \
+    rm -rf "$M/@anthropic-ai/claude-code" "$M"/@anthropic-ai/claude-code-linux-*; \
+    rm -f "$M"/@anthropic-ai/claude-agent-sdk-linux-*/claude; \
+    # Codex: the binary of the platform package, moved to /usr/local/bin/codex.
+    # It finds its resources next to its own folder: links in /usr/local.
+    V="$M/@openai/codex-linux-$NPM_ARCH/vendor/$TRIPLE"; \
+    test -f "$V/bin/codex"; \
     mv "$V/bin/codex" /usr/local/bin/codex; \
     ln -s /usr/local/bin/codex "$V/bin/codex"; \
     ln -s "$V/bin/codex-code-mode-host" /usr/local/bin/codex-code-mode-host; \
     ln -s "$V/codex-resources" /usr/local/codex-resources; \
     ln -s "$V/codex-path" /usr/local/codex-path; \
     ln -s "$V/codex-package.json" /usr/local/codex-package.json; \
-    # OpenCode: the linux-x64 binary at /usr/local/bin/opencode.
-    mv "$M/opencode-ai/node_modules/opencode-linux-x64/bin/opencode" /usr/local/bin/opencode; \
-    rm -rf "$M"/opencode-ai/node_modules/opencode-linux-x64-baseline* \
-        "$M"/opencode-ai/node_modules/*musl* "$M/opencode-ai/bin/opencode.exe"; \
+    # OpenCode: the binary of the platform package at /usr/local/bin/opencode.
+    mv "$M/opencode-linux-$NPM_ARCH/bin/opencode" /usr/local/bin/opencode; \
+    rm -rf "$M"/opencode-linux-*; \
+    rm -f "$M/opencode-ai/bin/opencode.exe"; \
     ln -s /usr/local/bin/opencode "$M/opencode-ai/bin/opencode.exe"; \
-    # Check: three files, not links, and each one runs.
+    # Check: three files, not links, each one built for this platform, and each
+    # one runs. The workflow runs the same --version checks on each platform.
     for b in claude codex opencode; do \
         test -f "/usr/local/bin/$b" && test ! -L "/usr/local/bin/$b"; \
     done; \
