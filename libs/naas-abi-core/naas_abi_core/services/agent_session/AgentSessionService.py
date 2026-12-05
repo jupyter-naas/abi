@@ -35,6 +35,7 @@ from naas_abi_core.services.agent_session.AgentSessionPorts import (
     InvalidContentError,
     LivePublisher,
     ModelNotOfferedError,
+    NotOwnerError,
     RandomIds,
     Session,
     SessionClosedError,
@@ -89,7 +90,6 @@ from naas_abi_core.services.agent_session.ProfileService import (
     workspace_of,
 )
 from naas_abi_core.services.iam.guard import ServiceGuard
-from naas_abi_core.services.iam.IAMPorts import PermissionDeniedError
 from naas_abi_core.services.iam.roles import WORK_ACCOUNT
 from naas_abi_core.services.ServiceBase import ServiceBase
 
@@ -248,12 +248,15 @@ class EventStream(SessionEventStream):
 
 
 def _cancels_for_owners() -> bool:
-    """The call is one of ``CANCELS_FOR_OWNERS``'s, in process, for no user."""
+    """The call is one of ``CANCELS_FOR_OWNERS``'s, in process, for no user. In process,
+    a built-in account's principal id is its name (``as_service_account``); a token
+    carries the stored account's id (``sa_...``), so an account that only has the name,
+    or a remote caller, is not one of them."""
     context = current_call_context()
     return (
         context.on_behalf_of is None
         and context.principal.kind == "service_account"
-        and (context.principal.name or context.principal.id) in CANCELS_FOR_OWNERS
+        and context.principal.id in CANCELS_FOR_OWNERS
     )
 
 
@@ -487,7 +490,7 @@ class AgentSessionService(ServiceBase, AgentSessions):
             and principal != session.owner
             and not (action == "Cancel" and _cancels_for_owners())
         ):
-            raise PermissionDeniedError(
+            raise NotOwnerError(
                 CATALOG.qualified(action),
                 f"agent_session:session/{session.owner}/{session.id}",
                 message="Only the owner of a session acts on it",
@@ -863,7 +866,13 @@ class AgentSessionService(ServiceBase, AgentSessions):
         )
 
     def get(self, session_id: str) -> Session:
-        return self._check("GetSession", session_id)
+        """The session. One whose agent this engine brings up again (a resume, or a
+        prompt on ``stopped``) reads ``starting``: the store says ``stopped`` until
+        the agent is up, and the session has not ended."""
+        session = self._check("GetSession", session_id)
+        if session.state == SessionState.STOPPED and self.runner.is_live(session.id):
+            return session.but(state=SessionState.STARTING)
+        return session
 
     def events(
         self, session_id: str, *, after_seq: int = 0, limit: int = 100

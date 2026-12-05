@@ -5793,6 +5793,18 @@ class IAMService(IIAMService, PolicySource):
                 record = self.store.create_principal(
                     PrincipalRecord(id=new_id("sa"), kind="service_account", name=name)
                 )
+            elif (
+                name not in roles.FIRST_BOOT_ACCOUNTS
+                and self._find_attachment(policy_id, record.id, None) is None
+            ):
+                # Someone made an account of this name before it was built in: it gets
+                # none of the built-in account's rights.
+                logger.error(
+                    f"IAM: the service account {name!r} ({record.id}) was not made by IAM: "
+                    f"{policy_id} is not attached to it. Delete it, then restart, to make "
+                    "the built-in account."
+                )
+                continue
             if self._find_attachment(policy_id, record.id, None) is None:
                 self.store.attach(Attachment(new_id("att"), policy_id, record.id))
         self._changed()
@@ -6395,6 +6407,8 @@ def _call_principal(record: PrincipalRecord) -> CallPrincipal:
 def _check_service_account_name(name: str) -> None:
     if not name or len(name) > 255 or name != name.strip():
         raise ValueError(f"Invalid service account name {name!r}")
+    if name in roles.SERVICE_ACCOUNTS:
+        raise ValueError(f"{name!r} is the name of a built-in service account")
     if _PRINCIPAL_ID.match(name) or any(
         name.startswith(prefix + "_") for prefix in KIND_PREFIXES.values()
     ):

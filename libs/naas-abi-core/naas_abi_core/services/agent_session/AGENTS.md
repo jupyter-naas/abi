@@ -107,7 +107,7 @@ does not change a session that runs, and a resume starts the same agent.
 | `idle` | agent live, no turn |
 | `running` | a turn runs |
 | `waiting` | a turn waits for a permission or a question |
-| `stopped` | no live agent (idle stop, engine restart, agent exit); a prompt or a resume starts it again |
+| `stopped` | no live agent (idle stop, engine restart, agent exit); a prompt or a resume starts it again. `get` reads `starting` from the resume or prompt on: the store says `stopped` until the agent comes up, and the session has not ended |
 | `closed` | read only |
 | `failed` | the first start failed; read only, with an `error` event |
 
@@ -480,10 +480,13 @@ IAM; the guard is described in [`services/iam/AGENTS.md`](../iam/AGENTS.md).
   `service/-` is the platform singleton.
 - The owner is the call's (`call_subject`), never a request field.
 - **Only the owner acts.** A write by anyone else, a platform admin included,
-  is `PermissionDeniedError`; a platform admin lists every session and reads
-  it. One exception: a `Cancel` by a service account named in
-  `CANCELS_FOR_OWNERS` (the work service's `work`, acting for no user) needs
-  only its IAM grant. `builtin.work` gives that account `GetSession`,
+  is `NotOwnerError` (a `PermissionDeniedError`; over NATS, a
+  `PermissionDeniedError`); a platform admin lists every session and reads
+  it. One exception: a `Cancel` by a built-in account of `CANCELS_FOR_OWNERS`
+  (the work service's `work`), in process and for no user, needs only its IAM
+  grant. In process, a built-in account's principal id is its name
+  (`as_service_account`); a token carries the stored account's id, so a
+  remote caller, or an account that only has the name, is not one of them. `builtin.work` gives that account `GetSession`,
   `ReadEvents` and `Cancel` on the sessions under a `work:project` (a run's
   session), so the work service stops a run and gives its events to whoever
   may read the task; it never prompts, answers, resumes or closes a session.

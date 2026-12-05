@@ -97,6 +97,10 @@ SERVICE_ACCOUNTS: dict[str, str] = {
     "idp": IDP,
     WORK_ACCOUNT: WORK,
 }
+# The built-in accounts the first boot made, before anyone could name an account: boot
+# adopts the stored one. A later built-in name may already belong to an account someone
+# made: boot adopts it only once it holds its built-in policy (boot made it).
+FIRST_BOOT_ACCOUNTS = frozenset({"engine", "api", "idp"})
 
 _ATTACHMENT_TYPE = ("iam", "attachment")
 # Viewing as a principal is its own statement, so that the statements the roles

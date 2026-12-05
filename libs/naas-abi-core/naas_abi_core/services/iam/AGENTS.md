@@ -1255,7 +1255,13 @@ attachment per scope.
   `RunSessions`), and nothing else. The work service reads the agent session of a run and
   cancels its turn as `work`, after its own check on the task (`work:GetTask`,
   `work:StopRun`); the `agent_session` service lets it cancel a session it does not own
-  (`CANCELS_FOR_OWNERS`). It is not a first-party account: it vouches for no user.
+  (`CANCELS_FOR_OWNERS`, in process only). It is not a first-party account: it vouches for no user.
+- **Built-in account names are reserved.** `create_service_account` refuses each name of
+  `roles.SERVICE_ACCOUNTS`. Boot adopts the stored account of a built-in name: always for
+  those of the first boot (`roles.FIRST_BOOT_ACCOUNTS`: `engine`, `api`, `idp`), and for a
+  later one (`work`) only when it already holds its built-in policy (an earlier boot made
+  it). An account someone made under that name before it was built in gets nothing: boot
+  logs an error, and makes the built-in account once that account is deleted.
 - **First-party accounts.** `builtin.engine`, `builtin.api` and `builtin.job` are
   enumerated: one statement per service, each with a `sid` saying what needs it. The
   engine holds IAM's administration and the kernel services; `api` holds `nexus:*`, the
@@ -1876,7 +1882,9 @@ iam.require("triple_store:Query", name, not_found=lambda: GraphNotFound(iri))
 allowed = iam.filter("triple_store:ListGraphs", names).allowed
 iam.authorize(action, resource)  # Decision
 iam.allows_every(action, "triple_store", "graph")  # a safe shortcut: False when unsure
-iam.explain(action, resource, principal_id=...)  # needs iam:Explain on the principal; IAM's id, or a user by Nexus's (user-...)
+iam.explain(
+    action, resource, principal_id=...
+)  # needs iam:Explain on the principal; IAM's id, or a user by Nexus's (user-...)
 iam.grantable(scope)  # what the caller may grant there (needs no permission)
 iam.grantable(scope, parent=policy_id)  # ... in a sub-policy of policy_id
 iam.grantable(
