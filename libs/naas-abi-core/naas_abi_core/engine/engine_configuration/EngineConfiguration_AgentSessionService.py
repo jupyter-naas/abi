@@ -10,7 +10,7 @@ services:
       config:
         root: storage/agent_sessions
         single_user_development: true
-    single_user_development: true   # allows offer_check: false and credentials: local
+    single_user_development: true   # allows offer_check: false, credentials: local and runs: local
     offer_check: true          # false: no offer check (single-user development only)
     credentials: local         # none, in_memory, local (single-user development only)
     mcp_url: https://api.example.com/api/agent-sessions/mcp
@@ -26,6 +26,7 @@ services:
         mcp_timeout_ms: 600000
         models: {claude-sonnet-5: claude-sonnet-5}
         secrets: [{name: model_key, env: ANTHROPIC_API_KEY, provider: anthropic}]
+        machine_credentials: []  # on an enrolled machine: more of its node's credentials
     profiles:                  # built-in profiles (none by default)
       - id: claude-code
         name: Claude Code
@@ -164,6 +165,9 @@ class AgentProgramConfiguration(BaseModel):
     models: dict[str, str]
     secrets: list[SecretSlotConfiguration] = Field(default_factory=list)
     allowed_env: list[str] = Field(default_factory=list)
+    # On an enrolled machine: the node's credentials (``abi-node credential add
+    # NAME``) its agent gets, besides the filled secret slots' variables.
+    machine_credentials: list[str] = Field(default_factory=list)
     name: str = ""
 
     def program(self) -> Program:
@@ -191,8 +195,13 @@ class AgentProgramConfiguration(BaseModel):
                 for s in self.secrets
             ),
             allowed_env=tuple(self.allowed_env),
+            machine_credentials=tuple(self.machine_credentials),
             name=self.name or self.id,
         )
+
+
+# What a profile set before programs: a program sets them now.
+PROGRAM_FIELDS = ("command", "args", "cwd", "placement", "image")
 
 
 class AgentProfileConfiguration(BaseModel):
@@ -212,6 +221,22 @@ class AgentProfileConfiguration(BaseModel):
     runs: Literal["sandbox", "local"] = "sandbox"
     secrets: dict[str, str] = Field(default_factory=dict)
     env: dict[str, str] = Field(default_factory=dict)
+
+    @model_validator(mode="before")
+    @classmethod
+    def not_the_old_shape(cls, data: Any) -> Any:
+        """A profile before programs set its own command: the fields moved."""
+        if isinstance(data, dict):
+            old = sorted(k for k in PROGRAM_FIELDS if k in data)
+            if old:
+                raise ValueError(
+                    f"services.agent_session.profiles[{data.get('id', '?')}]: "
+                    f"{', '.join(old)} belong to a program now. Declare the program "
+                    "under services.agent_session.programs (its command, arguments, "
+                    "image, environment and models), then set the profile's program "
+                    "(its id) and model."
+                )
+        return data
 
     def spec(self) -> tuple[str, ProfileSpec]:
         return self.id, ProfileSpec(
@@ -282,8 +307,9 @@ class AgentSessionServiceConfiguration(BaseModel):
     transport: AgentTransportConfiguration
     programs: list[AgentProgramConfiguration] = Field(default_factory=list)
     profiles: list[AgentProfileConfiguration] = Field(default_factory=list)
-    # Single-user development: allows ``offer_check: false`` and the local
-    # credential adapter (the real secret values in the agent's environment).
+    # Single-user development: allows ``offer_check: false``, the local
+    # credential adapter (the real secret values in the agent's environment)
+    # and profiles with ``runs: local``.
     single_user_development: bool = False
     # The workspaces' offer, checked at each start, resume and prompt. Without
     # the host's adapter (Nexus registers it at its start) every one is refused.
@@ -330,6 +356,7 @@ class AgentSessionServiceConfiguration(BaseModel):
         return ProfileCatalog(
             programs=[p.program() for p in self.programs],
             builtins=[p.spec() for p in self.profiles],
+            local_runs=self.single_user_development,
         )
 
     def load(self) -> AgentSessionService:
@@ -392,6 +419,7 @@ class AgentSessionServiceConfiguration(BaseModel):
             profiles=ProfileCatalog(
                 programs=[p.program() for p in self.programs],
                 builtins=[p.spec() for p in self.profiles],
+                local_runs=self.single_user_development,
                 store=ProfileStoreDocumentAdapter()
                 if self.store == "document"
                 else ProfileStoreInMemoryAdapter(),

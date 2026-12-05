@@ -4,6 +4,7 @@ of a profile; and the workspace profiles' operations with a real IAM."""
 
 from __future__ import annotations
 
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -41,13 +42,22 @@ from naas_abi_core.services.agent_session.ontologies.modules.AgentSessionEventOn
     AgentSessionProfileDeleted,
     AgentSessionProfileUpdated,
 )
-from naas_abi_core.services.agent_session.ProfilePorts import spec_from_input
+from naas_abi_core.services.agent_session.ProfilePorts import (
+    ProfileSpec,
+    Program,
+    SecretSlot,
+    check_spec,
+    secret_key_name,
+    spec_from_input,
+)
+from naas_abi_core.services.agent_session.ProfileService import ProfileCatalog
 from naas_abi_core.services.agent_session.tests.support import (
     FAKE,
     FAKE_MODEL,
     build,
     catalog,
     of_kind,
+    program_of,
     spec_of,
     wait_for,
     wait_state,
@@ -250,6 +260,53 @@ def test_an_offer_removed_refuses_a_resume_and_a_prompt_on_a_stopped_session(
         service.stop_runner()
 
 
+class _GatedOffers(OfferCheckStaticAdapter):
+    """Its answers wait while ``gate`` is clear: a prompt comes meanwhile."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.gate = threading.Event()
+        self.gate.set()
+        self.waiting = threading.Event()
+
+    def feature_offered(self, container: str | None) -> bool:
+        if not self.gate.is_set():
+            self.waiting.set()
+            assert self.gate.wait(10)
+        return super().feature_offered(container)
+
+
+def test_a_prompt_during_a_refused_resume_gets_the_refusal(tmp_path: Path):
+    offers = _GatedOffers()
+    service = build(tmp_path, offers=offers)
+    service.start_runner("engine-1")
+    try:
+        session = service.start(workspace_id="ws-1", profile_id="fake", prompt="exit")
+        wait_state(service, session.id, "stopped")
+        opened = len(_opened(service))
+        offers.feature = False
+        offers.gate.clear()
+        service.resume(session.id)
+        assert offers.waiting.wait(10)  # the resume reads the offer
+        turn = service.prompt(session.id, "text")  # reserved meanwhile
+        offers.gate.set()
+        error = wait_for(lambda: _offer_errors(service, session.id), what="refusal")[0]
+        # The refusal is the reserved turn's: it ends there, with no turn_start.
+        assert error.get("turn_id") == turn
+        assert error["reason"] == "FEATURE_NOT_OFFERED"
+        assert of_kind(service, session.id, EventKind.TURN_START)[-1].turn_id != turn
+        wait_state(service, session.id, "stopped")
+        assert len(_opened(service)) == opened
+        # The session takes a prompt again once the feature is offered.
+        offers.feature = True
+        again = service.prompt(session.id, "text")
+        assert (
+            wait_turn_end(service, session.id, again).data["stop_reason"] == "end_turn"
+        )
+    finally:
+        service.stop_runner()
+
+
 # -- the profile copy, the prompt methods, the credentials -------------------------------
 
 
@@ -296,6 +353,25 @@ def test_first_prompt_puts_the_prompt_before_the_first_prompt_only(tmp_path: Pat
         said = [e.data["text"] for e in of_kind(service, session.id, EventKind.TEXT)]
         assert said[0].startswith("echo: Answer in French.") and "hello" in said[0]
         assert said[-1] == "echo: again"
+    finally:
+        service.stop_runner()
+
+
+def test_first_prompt_stays_pending_when_the_first_prompt_fails(tmp_path: Path):
+    profile = _with_prompt("Answer in French.", "first_prompt")
+    service = build(tmp_path, profiles=(profile,))
+    service.start_runner("engine-1")
+    try:
+        session = service.start(
+            workspace_id="ws-1", profile_id="prompted", prompt="error"
+        )
+        first = _first_turn(service, session.id)
+        assert wait_turn_end(service, session.id, first).data["stop_reason"] == "error"
+        turn = service.prompt(session.id, "again")
+        wait_turn_end(service, session.id, turn)
+        said = [e.data["text"] for e in of_kind(service, session.id, EventKind.TEXT)]
+        # The agent never took the first prompt: the next one has the profile's.
+        assert said[-1] == "echo: Answer in French. again"
     finally:
         service.stop_runner()
 
@@ -365,6 +441,37 @@ def test_a_profile_with_secrets_and_no_delivery_fails_its_start(tmp_path: Path):
         service.stop_runner()
 
 
+def test_on_an_enrolled_machine_the_slots_name_the_nodes_credentials():
+    program = Program(
+        id="coder",
+        command="coder-acp",
+        model_env="CODER_MODEL",
+        models={FAKE_MODEL: "own"},
+        secrets=(
+            SecretSlot(name="model_key", env="ANTHROPIC_API_KEY", provider="anthropic"),
+            SecretSlot(name="git", env="GH_TOKEN", provider="github", required=False),
+        ),
+        machine_credentials=("GH_HOST",),
+    )
+    filled = ProfileCatalog(
+        programs=[program],
+        builtins=[
+            (
+                "coder",
+                ProfileSpec(
+                    name="Coder",
+                    program="coder",
+                    model=FAKE_MODEL,
+                    secrets={"model_key": "ORGANISATION_KEY"},
+                ),
+            )
+        ],
+    ).resolve("coder", None)
+    # The node gives these by name; no secret name or value of the workspace.
+    assert filled.placement["credentials"] == "GH_HOST,ANTHROPIC_API_KEY"
+    assert "ORGANISATION_KEY" not in filled.placement["credentials"]
+
+
 def test_the_local_delivery_is_for_single_user_development_only():
     with pytest.raises(ValueError):
         CredentialDeliveryLocalAdapter(single_user_development=False)
@@ -427,6 +534,97 @@ def test_a_profile_with_a_model_its_program_does_not_run_is_invalid(tmp_path: Pa
         service.create_profile(
             "mine", spec_of(FAKE, program="unknown"), workspace_id="ws-1"
         )
+
+
+def _joined(*parts: str) -> str:
+    return "".join(parts)
+
+
+def _a_token() -> str:
+    """A key-like value, built here: no key is written in the source."""
+    return _joined("sk", "-", "ant", "-", "api03", "-", "Ab3" * 16)
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        _a_token(),
+        _joined("gh", "p_", "a1B2" * 9),
+        "A" * 20 + "b9" * 10,  # a long run with no separator
+        "a value, not a name",
+    ],
+)
+def test_a_secret_slot_takes_a_name_never_a_value(tmp_path: Path, value: str):
+    service = build(tmp_path, profiles=catalog(FAKE))
+    keyed = Profile(id="keyed", command=FAKE.command, secrets=(("K", "p", "N"),))
+    programs = {"keyed": program_of(keyed)}
+    spec = spec_of(keyed, secrets={"slot_0": value})
+    with pytest.raises(InvalidProfileError) as refused:
+        check_spec(spec, programs)
+    assert value not in str(refused.value)  # the message never repeats it
+    assert not secret_key_name(value)
+    with pytest.raises(InvalidProfileError):
+        service.create_profile(
+            "mine", spec_of(FAKE, secrets={"x": value}), workspace_id="ws-1"
+        )
+
+
+@pytest.mark.parametrize(
+    "name", ["ANTHROPIC_API_KEY", "module.name/ANTHROPIC_API_KEY", "team:model-key"]
+)
+def test_a_secret_slot_takes_the_secret_services_names(name: str):
+    keyed = Profile(id="keyed", command=FAKE.command, secrets=(("K", "p", "N"),))
+    spec = spec_of(keyed, secrets={"slot_0": name})
+    assert secret_key_name(name)
+    assert check_spec(spec, {"keyed": program_of(keyed)}) is not None
+
+
+def test_runs_local_needs_single_user_development(tmp_path: Path):
+    local = spec_of(FAKE, runs="local")
+    with pytest.raises(InvalidProfileError, match="single-user development"):
+        build(tmp_path).create_profile("mine", local, workspace_id="ws-1")
+    with pytest.raises(ValueError, match="single-user development"):  # at load
+        ProfileCatalog(programs=[program_of(FAKE)], builtins=[("here", local)])
+    developing = ProfileCatalog(
+        programs=[program_of(FAKE)], builtins=[("here", local)], local_runs=True
+    )
+    assert developing.resolve("here", None).id == "here"
+
+
+def test_a_builtin_added_later_hides_a_stored_profile_that_stays_reachable(
+    tmp_path: Path,
+):
+    before = build(tmp_path, profiles=catalog(FAKE))
+    before.create_profile("mine", spec_of(FAKE, prompt="Stored."), workspace_id="ws-1")
+    store = before.profiles.store
+    # The configuration adds a built-in "mine" later.
+    mine = Profile(id="mine", command=FAKE.command, name="Built-in")
+    after = build(
+        tmp_path / "after",
+        profiles=ProfileCatalog(
+            programs=[program_of(FAKE), program_of(mine)],
+            builtins=[("fake", spec_of(FAKE)), ("mine", spec_of(mine))],
+            store=store,
+        ),
+    )
+    views = after.list_profiles(workspace_id="ws-1")
+    assert [(v.profile.id, v.profile.builtin) for v in views] == [
+        ("fake", True),
+        ("mine", True),
+    ]
+    # Its admin still changes and deletes the stored copy.
+    updated = after.update_profile(
+        "mine", spec_of(FAKE, prompt="Changed."), workspace_id="ws-1", version=1
+    )
+    assert (updated.builtin, updated.version, updated.spec.prompt) == (
+        False,
+        2,
+        "Changed.",
+    )
+    after.delete_profile("mine", workspace_id="ws-1", version=2)
+    with pytest.raises(ProfileReadOnlyError):
+        after.delete_profile("mine", workspace_id="ws-1")
+    assert after.get_profile("mine", workspace_id="ws-1").profile.builtin is True
 
 
 @pytest.mark.parametrize(

@@ -679,13 +679,20 @@ def _install_agent_session_offer_check() -> None:
     try:
         from naas_abi import ABIModule
 
-        services = ABIModule.get_instance().engine.services
+        engine = ABIModule.get_instance().engine
+        services = engine.services
         if not services.agent_session_available():
             return
         service = services.agent_session
+        configured = engine.configuration.services.agent_session
     except Exception:  # noqa: BLE001 - no engine here: no agent sessions either
         return
-    offer_check.install(service, asyncio.get_running_loop())
+    # A NATS client of another engine with the offer check on: refused (NOT_SERVING).
+    offer_check.install(
+        service,
+        asyncio.get_running_loop(),
+        offer_check=configured is None or configured.offer_check,
+    )
 
 
 async def _offer_moves() -> None:

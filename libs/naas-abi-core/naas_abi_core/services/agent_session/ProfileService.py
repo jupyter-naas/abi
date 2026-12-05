@@ -87,7 +87,10 @@ class ProfileCatalog(ProfileResolver):
         programs: Iterable[Program] = (),
         builtins: Sequence[tuple[str, ProfileSpec]] = (),
         store: ProfileStore | None = None,
+        local_runs: bool = False,
     ) -> None:
+        # ``runs: local`` is allowed only in single-user development.
+        self.local_runs = local_runs
         self.programs: dict[str, Program] = {}
         for program in programs:
             check_program(program)
@@ -95,7 +98,7 @@ class ProfileCatalog(ProfileResolver):
                 raise ValueError(f"program {program.id!r}: each id once")
             self.programs[program.id] = program
         self.builtins: dict[str, AgentProfile] = builtin_profiles(
-            builtins, self.programs
+            builtins, self.programs, local_runs=local_runs
         )
         if store is None:
             from naas_abi_core.services.agent_session.adapters.secondary.ProfileStoreInMemoryAdapter import (
@@ -118,11 +121,18 @@ class ProfileCatalog(ProfileResolver):
         raise ProfileNotFoundError(f"Profile {profile_id!r} not found")
 
     def profiles(self, workspace_id: str | None) -> list[AgentProfile]:
-        """The built-in profiles, then the workspace's, each by id."""
+        """The built-in profiles, then the workspace's, each by id. A workspace
+        profile whose id a built-in profile took later is hidden (the built-in
+        one is used): its admins can still update or delete it."""
         found = [self.builtins[k] for k in sorted(self.builtins)]
         if workspace_id:
-            found.extend(self.store.list(workspace_id))
+            found.extend(
+                p for p in self.store.list(workspace_id) if p.id not in self.builtins
+            )
         return found
+
+    def check(self, spec: ProfileSpec) -> Program:
+        return check_spec(spec, self.programs, local_runs=self.local_runs)
 
     def resolved(self, profile: AgentProfile) -> Profile:
         """The profile with its program, as the runner starts it. A workspace
@@ -134,7 +144,7 @@ class ProfileCatalog(ProfileResolver):
                 f"Profile {profile.id!r}: the program {profile.spec.program!r} "
                 "is no longer configured"
             )
-        check_spec(profile.spec, self.programs)
+        self.check(profile.spec)
         return resolve(profile, program)
 
     def resolve(self, profile_id: str, workspace_id: str | None) -> Profile:
@@ -237,16 +247,18 @@ class ProfileService:
         return self._view(self.catalog.profile(profile_id, workspace), container)
 
     def _stored(self, profile_id: str, workspace: str | None) -> AgentProfile:
+        """The workspace's stored profile, also one that a built-in profile
+        added later hides; a built-in profile alone is read-only."""
+        if workspace is not None:
+            try:
+                return self.catalog.store.get(workspace, profile_id)
+            except StoredProfileNotFound:
+                pass
         if profile_id in self.catalog.builtins:
             raise ProfileReadOnlyError(
                 f"Profile {profile_id!r} is built in: the engine configuration holds it"
             )
-        if workspace is None:
-            raise ProfileNotFoundError(f"Profile {profile_id!r} not found")
-        try:
-            return self.catalog.store.get(workspace, profile_id)
-        except StoredProfileNotFound:
-            raise ProfileNotFoundError(f"Profile {profile_id!r} not found") from None
+        raise ProfileNotFoundError(f"Profile {profile_id!r} not found")
 
     def create(
         self, profile_id: str, spec: ProfileSpec, workspace_id: str
@@ -258,7 +270,7 @@ class ProfileService:
             raise InvalidContentError("A workspace profile needs a workspace")
         if profile_id in self.catalog.builtins:
             raise ProfileExistsError(f"Profile {profile_id!r} is a built-in profile")
-        check_spec(spec, self.catalog.programs)
+        self.catalog.check(spec)
         if len(self.catalog.store.list(workspace)) >= MAX_PROFILES:
             raise InvalidProfileError(
                 f"A workspace holds at most {MAX_PROFILES} profiles"
@@ -296,7 +308,7 @@ class ProfileService:
             raise ProfileConflictError(
                 f"Profile {profile_id!r} is at version {current.version}, not {version}"
             )
-        check_spec(spec, self.catalog.programs)
+        self.catalog.check(spec)
         try:
             updated = self.catalog.store.put(
                 current.but(spec=spec, updated_at=self._clock.now())

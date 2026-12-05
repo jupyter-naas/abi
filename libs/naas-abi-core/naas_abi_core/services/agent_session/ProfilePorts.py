@@ -49,7 +49,12 @@ PROMPT_METHODS = ("acp_meta", "config", "first_prompt")
 PromptMethod = Literal["acp_meta", "config", "first_prompt"]
 
 PROFILE_ID = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
-SECRET_KEY = re.compile(r"[A-Za-z_][A-Za-z0-9_.-]{0,127}")
+# A secret's key, as the secret service accepts it (``module/KEY`` too).
+SECRET_KEY = re.compile(r"[A-Za-z0-9_./:-]{1,256}")
+# A long run of letters and digits with no separator: a token, not a name.
+_TOKEN_RUN = re.compile(r"[A-Za-z0-9]{32,}")
+# A credential name on an enrolled machine (``abi-node credential add NAME``).
+MACHINE_CREDENTIAL = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}")
 ENV_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,127}")
 SLOT_NAME = re.compile(r"[a-z][a-z0-9_]{0,63}")
 PROVIDER_TYPE = re.compile(r"[a-z0-9][a-z0-9_.-]{0,63}")
@@ -151,6 +156,10 @@ class Program:
     secrets: tuple[SecretSlot, ...] = ()
     allowed_env: tuple[str, ...] = ()  # non-secret keys a profile may set
     name: str = ""
+    # On an enrolled machine the node gives its own local credentials, by name
+    # (``abi-node credential add NAME``): these, and the variable of each
+    # secret slot the profile fills. No secret value goes to a machine.
+    machine_credentials: tuple[str, ...] = ()
 
     def slot(self, name: str) -> SecretSlot | None:
         return next((s for s in self.secrets if s.name == name), None)
@@ -188,6 +197,9 @@ def check_program(program: Program) -> None:
     slots = [s.name for s in program.secrets]
     if len(slots) != len(set(slots)):
         raise ValueError(f"{where}: each secret slot once")
+    for name in program.machine_credentials:
+        if not MACHINE_CREDENTIAL.fullmatch(name):
+            raise ValueError(f"{where}: {name!r} is not a machine credential name")
     for slot in program.secrets:
         if not SLOT_NAME.fullmatch(slot.name):
             raise ValueError(f"{where}: secret slot {slot.name!r}: a lower-case name")
@@ -325,8 +337,37 @@ def check_profile_id(profile_id: str) -> None:
         )
 
 
-def check_spec(spec: ProfileSpec, programs: Mapping[str, Program]) -> Program:
-    """Each field of ``spec`` against its program; the program."""
+def secret_key_name(key: str) -> bool:
+    """Whether ``key`` is a secret's key name, and not a value pasted in its
+    place: the secret service's form, and no known token form (``sk-...``,
+    ``ghp_...``) or long run of letters and digits."""
+    return (
+        bool(SECRET_KEY.fullmatch(key or ""))
+        and not SECRET_VALUE.search(key)
+        and not _TOKEN_RUN.search(key)
+    )
+
+
+def _said(name: str, pattern: re.Pattern[str]) -> str:
+    """A name a message may repeat: one of ``pattern`` that is not a value."""
+    if (
+        pattern.fullmatch(name)
+        and not SECRET_VALUE.search(name)
+        and not _TOKEN_RUN.search(name)
+    ):
+        return repr(name)
+    return "(a name that is not valid: not repeated)"
+
+
+def check_spec(
+    spec: ProfileSpec,
+    programs: Mapping[str, Program],
+    *,
+    local_runs: bool = False,
+) -> Program:
+    """Each field of ``spec`` against its program; the program.
+    ``local_runs``: the deployment lets a profile run as a local process
+    (``single_user_development``); else ``runs: local`` is refused."""
     if not spec.name.strip() or len(spec.name) > MAX_NAME:
         raise InvalidProfileError(f"A profile has a name of 1 to {MAX_NAME} characters")
     if len(spec.description) > MAX_DESCRIPTION:
@@ -356,12 +397,17 @@ def check_spec(spec: ProfileSpec, programs: Mapping[str, Program]) -> Program:
         )
     if spec.runs not in RUNS:
         raise InvalidProfileError(f"A profile runs in one of {list(RUNS)}")
+    if spec.runs == "local" and not local_runs:
+        raise InvalidProfileError(
+            "A profile runs as a local process only in single-user development"
+        )
     for slot_name, key in spec.secrets.items():
         if program.slot(slot_name) is None:
             raise InvalidProfileError(
-                f"The program {program.id} has no secret slot {slot_name!r}"
+                f"The program {program.id} has no secret slot {_said(slot_name, SLOT_NAME)}"
             )
-        if not SECRET_KEY.fullmatch(key):
+        if not secret_key_name(key):
+            # The message never repeats the value: it may be a real key.
             raise InvalidProfileError(
                 f"The secret slot {slot_name} takes a secret's key name, not a value"
             )
@@ -375,7 +421,8 @@ def check_spec(spec: ProfileSpec, programs: Mapping[str, Program]) -> Program:
     for name, value in spec.env.items():
         if name not in program.allowed_env:
             raise InvalidProfileError(
-                f"The program {program.id} does not let a profile set {name}"
+                f"The program {program.id} does not let a profile set "
+                f"{_said(name, ENV_NAME)}"
             )
         if len(value) > MAX_ENV_VALUE or "\x00" in value or SECRET_VALUE.search(value):
             raise InvalidProfileError(
@@ -428,6 +475,11 @@ def resolve(profile: AgentProfile, program: Program) -> Profile:
     placement: dict[str, str] = {}
     if program.image:
         placement["image"] = program.image
+    credentials = list(program.machine_credentials)
+    credentials += [s.env for s in program.secrets if s.name in spec.secrets]
+    if credentials:
+        # Names only, for an enrolled machine's node (its own local values).
+        placement["credentials"] = ",".join(dict.fromkeys(credentials))
     return Profile(
         id=profile.id,
         command=program.command,
@@ -538,14 +590,17 @@ class CredentialDelivery(ABC):
 
 
 def builtin_profiles(
-    entries: Sequence[tuple[str, ProfileSpec]], programs: Mapping[str, Program]
+    entries: Sequence[tuple[str, ProfileSpec]],
+    programs: Mapping[str, Program],
+    *,
+    local_runs: bool = False,
 ) -> dict[str, AgentProfile]:
     """The built-in profiles of the configuration, each checked (``ValueError``)."""
     profiles: dict[str, AgentProfile] = {}
     for profile_id, spec in entries:
         try:
             check_profile_id(profile_id)
-            check_spec(spec, programs)
+            check_spec(spec, programs, local_runs=local_runs)
         except InvalidProfileError as exc:
             raise ValueError(f"profile {profile_id!r}: {exc}") from None
         if profile_id in profiles:

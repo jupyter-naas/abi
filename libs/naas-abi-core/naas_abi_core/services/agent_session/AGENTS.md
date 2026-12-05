@@ -327,8 +327,9 @@ its JSON configuration in `config_env`), how it gets a prompt
 (`prompt_method`), its first mode and the modes a profile may pick, the MCP
 timeout, the **models it runs** (canonical name -> its own id), its **secret
 slots** (a name, the environment variable, a provider) and the non-secret
-environment keys a profile may set (`allowed_env`). Only the engine
-configuration sets a program.
+environment keys a profile may set (`allowed_env`), and the node
+credentials its agent gets on an enrolled machine (`machine_credentials`).
+Only the engine configuration sets a program.
 
 A **profile** (`ProfileSpec`) picks a program, a model of that program, tools
 (`list_agents`, `ask_agent`, `ask`), a prompt, a mode, where it runs
@@ -336,12 +337,28 @@ A **profile** (`ProfileSpec`) picks a program, a model of that program, tools
 and the environment keys the program allows. It never sets a command, an
 image, an endpoint, a provider or the program's own model id: a request that
 names one is `INVALID_PROFILE` with the field's name. A profile holds no
-secret value, and a value that looks like a secret is refused.
+secret value:
+
+- a slot takes a key of the secret service (`[A-Za-z0-9_./:-]`, so
+  `module/KEY` too), and never one that looks like a value (a known key form,
+  or a run of 32 letters and digits with no separator); an `env` value that
+  looks like a secret is refused too;
+- a refusal never repeats the value, nor a slot or `env` name that is not a
+  valid name.
+
+**Not used yet.** `tools` is stored and checked, and has no effect until the
+MCP server of a later version gives the agent ABI's tools. `runs: local`
+(the agent as a process on the engine host) is refused unless
+`single_user_development: true` (`INVALID_PROFILE`, and a built-in profile at
+load); `sandbox` is the only other value.
 
 - **Built-in profiles** come from the engine configuration (`profiles`): the
   same in every workspace, read-only (`PROFILE_READ_ONLY`).
 - **Workspace profiles** are made by the workspace's admins (`ProfileStore`,
   at most 200 a workspace). A workspace profile id is never a built-in id.
+  When the configuration adds a built-in with the id of a stored profile, the
+  lists and starts show the built-in only; `update` and `delete` still reach
+  the stored copy, so its admins can remove it.
 - `ProfileCatalog.resolve` gives the runner's `Profile`: the program's
   environment, then the profile's, then the model's variable, then the
   program's configuration JSON, then the MCP timeout. A workspace profile
@@ -360,7 +377,7 @@ secret value, and a value that looks like a secret is refused.
 |---|---|---|
 | `acp_meta` | `_meta.systemPrompt = {"append": <prompt>}` in `session/new` and `session/load`: added to the agent's own system prompt | Claude Code: `claude-agent-acp` reads it (seen in the adapter's source at 0.113.0) |
 | `config` | the program's configuration key `config_prompt_key` in `config_env` | a program whose configuration key adds to its base prompt |
-| `first_prompt` | the prompt is the first text block of the first prompt of each start of the agent | OpenCode: its configuration's prompt key replaces its base prompt, and that key changed between versions, so the example program uses `first_prompt`. Check it on the version in the image |
+| `first_prompt` | the prompt is the first text block of the first prompt of each start of the agent; it stays pending until a prompt with it returns (a failed or cancelled first prompt gives it to the next one) | OpenCode: its configuration's prompt key replaces its base prompt, and that key changed between versions, so the example program uses `first_prompt`. Check it on the version in the image |
 
 **The offer check.** A session runs only where its workspace offers the
 feature `agent_session` and the profile's model (`OfferCheck`, asked with the
@@ -376,6 +393,17 @@ session's container, never a request field):
 - **It fails closed.** No adapter registered, or an offer that cannot be
   read: refused. Only `offer_check: false`, which needs
   `single_user_development: true`, turns it off.
+- **Its host registers it** (`register_offer_check`) on the in-process
+  service. Nexus does it at its start, and only Nexus can read the offers. In
+  NATS mode the **Nexus API must be the serving engine** (role `serve`), or
+  the standby of its rollout: a standby holds the owner's service from its
+  load, so the check is there when it takes the lease. A Nexus API that is a
+  NATS client of another engine refuses to start while `offer_check` is on.
+  Another serving engine (a CLI with role `auto` when no engine serves)
+  refuses every start, prompt and resume (`NO_OFFER_CHECK`): there is no
+  serving-engine adapter yet.
+- A prompt that comes while a resume reads the offer gets that resume's
+  refusal: the reserved turn is read again after the check.
 - Each refusal is audited (`AgentSessionOfferRefused`: the user, the
   workspace, the profile, the model, the reason, and where: `start`,
   `prompt`, `resume`).
@@ -388,9 +416,16 @@ The local adapter reads the secret service by name, for single-user
 development only. **A shared deployment's adapter resolves each secret name
 in the session's workspace, for the session's owner**: a workspace admin
 names a secret in a profile, so a name must never reach a secret of another
-workspace or of the platform. The machine adapter refuses a launch spec with
-`secret_env`: no secret goes to a node. A profile with secrets and no
-`CredentialDelivery` fails its start (`start_failed`). `mcp_url`: ABI's MCP
+workspace or of the platform. A profile with secrets and no
+`CredentialDelivery` fails its start (`start_failed`).
+
+**On an enrolled machine** nothing is delivered (no `launch`, no
+`secret_env`; the machine adapter refuses a launch spec with one): the node
+gives its own credentials (`abi-node credential add NAME`). `resolve` names
+them in `placement["credentials"]`: the program's `machine_credentials`, then
+the variable of each filled slot (`ANTHROPIC_API_KEY`, never the secret's
+name in the workspace). A node without one refuses the open
+(`CREDENTIAL_MISSING`, with the variable's name). `mcp_url`: ABI's MCP
 route as an agent sees it (configured; used by the MCP key's delivery).
 
 A profile can set a first mode with `mode` (`session/set_mode` after
@@ -779,6 +814,7 @@ services:
         model_env: FAKE_MODEL
         mode: default
         models: {fake-model: fake-model}
+        machine_credentials: []  # on an enrolled machine: more of its node's credentials
     profiles:                    # built-in profiles
       - id: fake
         name: Fake
@@ -787,7 +823,7 @@ services:
     offer_check: true            # false: single_user_development only
     credentials: none            # in_memory, or local (single_user_development only)
     mcp_url: null                # ABI's MCP route as an agent sees it
-    single_user_development: false
+    single_user_development: false  # true: offer_check false, credentials local, runs local
     max_live_agents: 8
     idle_stop_seconds: 1800
     idle_check_seconds: 30
@@ -808,6 +844,10 @@ enrolled machines and the agents' folders for deploys that hand over.
 `DISABLE_AUTOUPDATER`, `TMPDIR`) and `OPENCODE` (`opencode acp`, its model in
 `OPENCODE_CONFIG_CONTENT`, `first_prompt`), and its docstring shows them in
 YAML. Unique ids; a profile is checked against its program at load.
+A profile in the shape of earlier versions (`command`, `args`, `cwd`,
+`placement` or `image` under `profiles:`) is refused with a message that
+points to `programs:`: declare the program there, then set the profile's
+`program` and `model`.
 
 ## The fake ACP agent
 

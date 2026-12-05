@@ -21,6 +21,7 @@ service then refuses (it fails closed).
 from __future__ import annotations
 
 import asyncio
+import time
 from typing import Any
 
 from naas_abi.apps.nexus.apps.api.app.services.iam import authz
@@ -50,8 +51,9 @@ class WorkspaceOfferCheck(OfferCheck):
             running = None
         if running is self._loop:
             # On the loop's own thread a wait would block it: the cached offer only.
+            # An expired entry is not read: the offer may have changed since.
             cached = authz.AUTHZ._offers.get(container)
-            if cached is None:
+            if cached is None or cached[1] <= time.monotonic():
                 raise OfferNotReadError(f"The offer of {container} is not read yet")
             return cached[0]
         future = asyncio.run_coroutine_threadsafe(authz.AUTHZ.offer_of(container), self._loop)
@@ -78,12 +80,28 @@ class WorkspaceOfferCheck(OfferCheck):
         return models_of(self._offer(container or "")).default
 
 
-def install(service: Any, loop: asyncio.AbstractEventLoop) -> None:
-    """Register the check with the in-process ``agent_session`` service. A
-    service over NATS (another process) has its own host."""
+NOT_SERVING = (
+    "services.agent_session needs the Nexus API to be the serving engine in NATS "
+    "mode (nats.engine.role: serve, or ABI_ENGINE_ROLE=serve): the serving engine "
+    "checks each workspace's offer, and only Nexus can read it. This API is a NATS "
+    "client of another engine. Make the API the serving engine, or remove "
+    "services.agent_session."
+)
+
+
+def install(service: Any, loop: asyncio.AbstractEventLoop, *, offer_check: bool = True) -> None:
+    """Register the check with the in-process ``agent_session`` service: the
+    serving engine's, or a standby's (it holds the owner's service from its load,
+    so the check is there when it takes the lease).
+
+    A service over NATS means this API is a client of another engine, which
+    cannot read the offers: with the offer check on, Nexus refuses to start
+    (``NOT_SERVING``) rather than serve sessions that are all refused."""
     register = getattr(service, "register_offer_check", None)
     if callable(register):
         register(WorkspaceOfferCheck(loop))
+    elif offer_check:
+        raise RuntimeError(NOT_SERVING)
 
 
-__all__ = ["FEATURE", "OfferNotReadError", "WorkspaceOfferCheck", "install"]
+__all__ = ["FEATURE", "NOT_SERVING", "OfferNotReadError", "WorkspaceOfferCheck", "install"]

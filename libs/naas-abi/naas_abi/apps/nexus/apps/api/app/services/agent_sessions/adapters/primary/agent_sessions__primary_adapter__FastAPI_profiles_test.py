@@ -179,6 +179,34 @@ def test_invalid_profiles_are_a_422(world):
         assert answer.status_code == 422, (body, answer.text)
 
 
+def _joined(*parts: str) -> str:
+    return "".join(parts)
+
+
+def _a_token() -> str:
+    """A key-like value, built here: no key is written in the source."""
+    return _joined("sk", "-", "ant", "-", "api03", "-", "Ab3" * 16)
+
+
+def test_a_secret_value_is_refused_and_never_repeated(world):
+    nexus, service, _offers = world
+    client = TestClient(build_app(nexus, service))
+    token = _a_token()
+    for slots in ({"model_key": token}, {token: "MODEL_KEY"}):
+        answer = _send(client, "ada", "POST", f"{PROFILES}/mine{WS}", _mine(secrets=slots))
+        assert answer.status_code == 422, answer.text
+        assert token not in answer.text
+    assert _send(client, "ada", "GET", f"{PROFILES}/mine{WS}").status_code == 404
+
+
+def test_runs_local_is_refused_outside_single_user_development(world):
+    nexus, service, _offers = world
+    client = TestClient(build_app(nexus, service))
+    answer = _send(client, "ada", "POST", f"{PROFILES}/mine{WS}", _mine(runs="local"))
+    assert answer.status_code == 422, answer.text
+    assert "single-user development" in answer.json()["detail"]["message"]
+
+
 def test_the_profile_routes_are_a_404_without_the_feature(world, monkeypatch):
     nexus, service, _offers = world
     client = TestClient(build_app(nexus, service))

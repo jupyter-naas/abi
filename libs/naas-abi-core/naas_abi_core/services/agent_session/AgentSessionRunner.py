@@ -1024,8 +1024,16 @@ class AcpRunner:
         if load:
             # A resume, or a prompt on ``stopped``: the offer first. A refusal
             # starts no agent and no turn.
-            turn = live.turn_id
-            refusal = await self._offer_refused(live, "prompt" if turn else "resume")
+            refusal = await self._offer_refused(
+                live, "prompt" if live.turn_id else "resume"
+            )
+            with self._lock:
+                # A prompt may have reserved a turn while the offer was read:
+                # the refusal (or the check) is that turn's. ``stopping`` in the
+                # same hold: no prompt reserves one after it.
+                turn = live.turn_id
+                if refusal is not None:
+                    live.stopping = True
             if refusal is not None:
                 self._refuse_offer(live, refusal, turn)
                 return False
@@ -1182,7 +1190,14 @@ class AcpRunner:
     async def _credentials_for(self, live: _Live, profile: Profile) -> dict[str, str]:
         """The profile's secrets for the launch, from ``CredentialDelivery``
         (placeholders in a sandbox, real values only from the local adapter).
-        A profile with secrets on an engine that delivers none fails its start."""
+        A profile with secrets on an engine that delivers none fails its start.
+
+        On an enrolled machine nothing is delivered: its node gives the
+        credentials its placement names (``placement["credentials"]``, set by
+        ``resolve`` from the filled slots and the program's
+        ``machine_credentials``), from its own store."""
+        if live.session.machine_id:
+            return {}
         if self.credentials is None:
             if profile.secrets:
                 raise RuntimeError(
@@ -1464,13 +1479,19 @@ class AcpRunner:
             if block.get("type", "text") == "text"
         ]
         profile = live.session.profile
-        if live.prompt_pending and profile is not None and profile.prompt:
+        with_prompt = (
+            live.prompt_pending and profile is not None and bool(profile.prompt)
+        )
+        if with_prompt and profile is not None:
             # A program with no prompt method of its own: the profile's prompt
             # is the first text block of the first prompt (not a user message).
+            # It stays pending until a prompt with it returns: a turn that
+            # fails, is cancelled or loses its agent gives it to the next one.
             blocks.insert(0, TextContentBlock(type="text", text=profile.prompt))
-            live.prompt_pending = False
         try:
             response = await client.prompt(session_id=acp_session_id, prompt=blocks)
+            if with_prompt:
+                live.prompt_pending = False
         except asyncio.CancelledError:
             raise
         except RequestError as exc:  # the agent answered with an error: it lives

@@ -106,7 +106,8 @@ DIRECT_MISSING = {
 }
 NO_OFFER_CHECK = (
     "Agent sessions are refused: no offer check is registered on this engine "
-    "(the host that knows the workspaces' offers registers it at its start)"
+    "(the host that knows the workspaces' offers registers it at its start; "
+    "in NATS mode the Nexus API must be the serving engine)"
 )
 
 

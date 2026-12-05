@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import asyncio
 import threading
+import time
 from collections.abc import Iterator
 from typing import Any
 
@@ -101,6 +102,24 @@ def test_on_the_loops_own_thread_only_a_cached_offer_is_read(loop, offers):
     assert isinstance(found, offer_check.OfferNotReadError)
 
 
+def test_on_the_loops_own_thread_an_expired_offer_is_not_read(loop, offers, monkeypatch):
+    check = WorkspaceOfferCheck(loop)
+    allows = Offer(features=frozenset({FEATURE}), models=frozenset({"m-1"}))
+    cache: dict[str, Any] = {WS: (allows, time.monotonic() + 60)}
+    monkeypatch.setattr(authz.AUTHZ, "_offers", cache)
+
+    async def on_the_loop() -> Any:
+        try:
+            return check.model_offered(WS, "m-1")
+        except offer_check.OfferNotReadError as exc:
+            return exc
+
+    assert asyncio.run_coroutine_threadsafe(on_the_loop(), loop).result(5) is True
+    cache[WS] = (allows, time.monotonic() - 1)  # expired: it may have changed since
+    found = asyncio.run_coroutine_threadsafe(on_the_loop(), loop).result(5)
+    assert isinstance(found, offer_check.OfferNotReadError)
+
+
 def test_install_registers_the_check_with_an_in_process_service(loop):
     class Service:
         offers = None
@@ -111,4 +130,11 @@ def test_install_registers_the_check_with_an_in_process_service(loop):
     service = Service()
     offer_check.install(service, loop)
     assert isinstance(service.offers, WorkspaceOfferCheck)
-    offer_check.install(object(), loop)  # a client of a remote engine: nothing to do
+
+
+def test_a_nexus_that_is_a_nats_client_refuses_to_start_with_the_check_on(loop):
+    # Its service is a NATS client: the serving engine is another process,
+    # which cannot read the offers.
+    with pytest.raises(RuntimeError, match="serving engine"):
+        offer_check.install(object(), loop)
+    offer_check.install(object(), loop, offer_check=False)  # development: nothing to do

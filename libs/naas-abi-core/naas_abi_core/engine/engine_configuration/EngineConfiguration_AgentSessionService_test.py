@@ -241,3 +241,46 @@ def test_development_settings_need_single_user_development():
     ).load()
     assert service.offer_refusal("abi:", "any-model") is None
     assert service.mcp_url.endswith("/api/agent-sessions/mcp")
+
+
+def test_a_profile_runs_locally_only_in_single_user_development():
+    local = {"id": "here", "program": "fake", "model": "fake-model", "runs": "local"}
+    with pytest.raises(ValueError, match="single-user development"):
+        AgentSessionServiceConfiguration(
+            transport={"adapter": "in_memory"},
+            programs=[FAKE_PROGRAM],
+            profiles=[local],
+        )
+    configuration = AgentSessionServiceConfiguration(
+        transport={"adapter": "in_memory"},
+        programs=[FAKE_PROGRAM],
+        profiles=[local],
+        single_user_development=True,
+    )
+    assert configuration.catalog().resolve("here", None).id == "here"
+
+
+def test_the_old_profile_shape_points_to_programs():
+    for old in ({"command": "claude-agent-acp"}, {"placement": {"credentials": "x"}}):
+        with pytest.raises(ValueError, match="belong to a program now") as raised:
+            AgentSessionServiceConfiguration(
+                transport={"adapter": "in_memory"},
+                profiles=[{"id": "claude", "program": "x", "model": "m", **old}],
+            )
+        assert "services.agent_session.programs" in str(raised.value)
+
+
+def test_a_program_names_its_machine_credentials():
+    program = {**FAKE_PROGRAM, "machine_credentials": ["GH_TOKEN"]}
+    configuration = AgentSessionServiceConfiguration(
+        transport={"adapter": "in_memory"},
+        programs=[program],
+        profiles=[{"id": "fake", "program": "fake", "model": "fake-model"}],
+    )
+    profile = configuration.catalog().resolve("fake", None)
+    assert profile.placement["credentials"] == "GH_TOKEN"
+    with pytest.raises(ValueError, match="machine credential"):
+        AgentSessionServiceConfiguration(
+            transport={"adapter": "in_memory"},
+            programs=[{**FAKE_PROGRAM, "machine_credentials": ["not a name"]}],
+        )

@@ -98,7 +98,8 @@ AGENT = Profile(
     placement={"image": IMAGE},
     name="Fake agent",
 )
-# A profile with a secret slot: its key goes to no machine.
+# A profile with a secret slot: on a machine, its node's own credential of
+# that variable (``abi-node credential add``), never the workspace's secret.
 LEAKY = Profile(
     id="leaky",
     command=FAKE_AGENT_COMMAND,
@@ -563,9 +564,18 @@ def test_no_key_and_no_secret_go_to_the_node(rig):
     assert list(opened.credentials) == []
     assert b"abi_sk_" not in opened.SerializeToString()
 
+    # A filled slot names the node's credential: without it, the node refuses.
     leaky = rig.start(profile_id="leaky")
     wait_state(rig.service, leaky.id, "failed")
     errors = of_kind(rig.service, leaky.id, EventKind.ERROR)
     assert errors[-1].data["code"] == "start_failed"
-    assert "secret" in errors[-1].data["message"]
-    assert [o.session_id for o in rig.node.opens] == [session.id]
+    assert "ANTHROPIC_API_KEY" in errors[-1].data["message"]
+    rig.node.add_credential("ANTHROPIC_API_KEY", "abi-claude-code")
+    keyed = rig.start(profile_id="leaky")
+    wait_state(rig.service, keyed.id, "idle")
+    opened = rig.node.opens[-1]
+    assert opened.session_id == keyed.id
+    assert list(opened.credentials) == ["ANTHROPIC_API_KEY"]
+    assert "ANTHROPIC_API_KEY" not in dict(opened.env)
+    # Nothing is delivered from the workspace's secrets.
+    assert rig.service.runner.credentials.launched == []
