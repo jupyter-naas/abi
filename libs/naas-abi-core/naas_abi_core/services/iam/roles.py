@@ -235,8 +235,16 @@ def _role_statements(role: str, catalog: ActionCatalog) -> list[Statement]:
     groups: dict[str, tuple[list[str], list[str]]] = {
         kind: ([], []) for kind in ("", "personal", "container", "creates", "view_as")
     }
+    # The container types that are a part of their parent (``parent_roles``): a role
+    # attached at the parent reaches them, and what they hold, as if attached there.
+    parts = [
+        f"${{scope}}/{catalog.service}:{t.name}/*/"
+        for t in placed
+        if t.container and t.parent_roles
+    ]
     for resource_type in placed:
         base = f"${{scope}}/{catalog.service}:{resource_type.name}/"
+        inner = [f"{part}{catalog.service}:{resource_type.name}/" for part in parts]
         for action in catalog.actions:
             if (
                 action.level not in levels
@@ -254,16 +262,23 @@ def _role_statements(role: str, catalog: ActionCatalog) -> list[Statement]:
             if resource_type.container:
                 kind = "creates" if action.creates else "container"
                 patterns = [f"{base}*"] if action.creates else ["${scope}"]
+                if resource_type.parent_roles and not action.creates:
+                    # The container in the parent the role is attached at.
+                    patterns.append(f"{base}*")
             elif resource_type.personal:
                 kind = "personal"
-                patterns = [f"{base}${{principal.id}}", f"{base}${{principal.id}}/*"]
+                patterns = [
+                    f"{prefix}${{principal.id}}{rest}"
+                    for prefix in (base, *inner)
+                    for rest in ("", "/*")
+                ]
             else:
                 kind = (
                     "view_as"
                     if (catalog.service, resource_type.name) == _VIEW_AS_TYPE
                     else ""
                 )
-                patterns = [f"{base}*"]
+                patterns = [f"{prefix}*" for prefix in (base, *inner)]
             actions, resources = groups[kind]
             if qualified not in actions:
                 actions.append(qualified)
@@ -572,6 +587,7 @@ _API_FOR_USERS = (
         "notification",
         "each user's inbox, and the notifications Nexus sends as itself",
     ),
+    ("Work", "work", "projects, tasks and workflows of the work service"),
 )
 # What the engine does while it boots, runs modules' jobs and schedulers.
 _ENGINE_SERVICES = (
@@ -594,6 +610,9 @@ _ENGINE_SERVICES = (
     ("Identity", "identity"),
     # Core services notify and close waits as the engine.
     ("Notification", "notification"),
+    # The work service registers and deletes its projects' containers, and runs its
+    # stage engine and sweeps, as the engine.
+    ("Work", "work"),
 )
 
 

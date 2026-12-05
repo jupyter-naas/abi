@@ -409,6 +409,7 @@ def catalog_to_pb(catalog: ActionCatalog) -> pb.ActionCatalog:
                 platform_companions=t.platform_companions,
                 no_membership_roles=t.no_membership_roles,
                 parents=list(t.parents),
+                parent_roles=t.parent_roles,
             )
             for t in catalog.resource_types
         ],
@@ -460,6 +461,7 @@ def catalog_from_pb(message: pb.ActionCatalog) -> ActionCatalog:
                 platform_companions=t.platform_companions,
                 no_membership_roles=t.no_membership_roles,
                 parents=tuple(t.parents),
+                parent_roles=t.parent_roles,
             )
             for t in message.resource_types
         ),

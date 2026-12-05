@@ -868,6 +868,7 @@ resource_types:
     platform_companions: false  # true (a container type): a role attached at one brings the platform companions
     no_membership_roles: false  # true (a container type): a built-in role attached at ${my workspaces} gives nothing at one
     parents: []                 # a container type: the containers it sits in ("<service>:<type>", "-" the platform); empty: any
+    parent_roles: false         # true (a container type in containers): the built-in roles of its parent count in it
     personal: false             # true: the id starts with the owner's principal id
     policy_only: false          # true: no built-in role holds it, a policy grants it
     description: A named graph, by IRI. `default` is the default graph.
@@ -920,7 +921,15 @@ service's actions or types in its roles (`roles.py`):
   checks and the listings alike); a customer policy there still applies, within the
   container's bound (Nexus's `organization`: its people hold a view policy, its admins
   their roles attached at it). On the wire, `ResourceType.no_membership_roles` (field 12).
-  `parents` on a container type:
+  `parent_roles` on a container type whose parents are containers: it is a part of its
+  parent, so a built-in role attached at the parent (or reached there through
+  `${my workspaces}`) counts at it and at what it holds, as if attached there
+  (`roles._role_statements` adds `${scope}/<service>:<type>/*/<service>:<held type>/*`, and
+  `${scope}/<service>:<type>/*` for the container's own actions). A role attached at the
+  container itself is unchanged, and a role of another parent reaches nothing in it. Only
+  the built-in roles change: a customer policy names what it reaches (the work service's
+  `project`: a workspace's Viewer reads its projects' boards). On the wire,
+  `ResourceType.parent_roles` (field 13). `parents` on a container type:
   the containers it may sit in (`<service>:<type>`, `-` for the platform; empty: any):
   registering one elsewhere is refused, and "Grant only what you hold" counts its names
   there only (`grants.universe`), so a create action granted with `*` (Nexus's

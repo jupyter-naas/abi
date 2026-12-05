@@ -92,6 +92,43 @@ def test_personal_types_are_reached_through_their_owner():
     assert "${scope}/nexus:conversation/*" not in resources_of(viewer)
 
 
+def test_a_container_that_takes_its_parent_roles_is_reached_from_the_parent():
+    found = registry()
+    found.register(
+        ActionCatalog(
+            "plan",
+            1,
+            resource_types=(
+                ResourceType(
+                    "board",
+                    container=True,
+                    parents=("nexus:workspace",),
+                    parent_roles=True,
+                ),
+                ResourceType("card"),
+                ResourceType("draft", id="path", personal=True),
+            ),
+            actions=(
+                ActionSpec("CreateBoard", "admin", ("board",), creates=True),
+                ActionSpec("GetBoard", "read", ("board",)),
+                ActionSpec("GetCard", "read", ("card",)),
+                ActionSpec("GetDraft", "read", ("draft",)),
+            ),
+        )
+    )
+    viewer = resources_of(roles.role_policy(roles.VIEWER, found))
+    assert {
+        "${scope}",
+        "${scope}/plan:board/*",
+        "${scope}/plan:card/*",
+        "${scope}/plan:board/*/plan:card/*",
+        "${scope}/plan:draft/${principal.id}",
+        "${scope}/plan:board/*/plan:draft/${principal.id}/*",
+    } <= viewer
+    # Nexus's own containers take nothing of it.
+    assert not any(r.startswith("${scope}/nexus:workspace/") for r in viewer)
+
+
 def test_admins_grant_roles_below_owner_only():
     admin = roles.role_policy(roles.ADMIN, registry())
     sids = ("AdminGrantsRolesBelowOwner", "AdminAttachesCustomerPolicies")
