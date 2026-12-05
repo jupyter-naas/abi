@@ -75,6 +75,33 @@ class ProjectRepositoryContract:
         with pytest.raises(ProjectNotFound):
             await repository.update_project(dataclasses.replace(other, workspace="w1"))
 
+    async def test_a_deleted_project_is_gone_and_frees_its_name(self, repository):
+        project = await repository.add_project("web")
+        kept = await repository.add_project("api")
+
+        await repository.delete_project(project)
+
+        assert await repository.project(project.id) is None
+        assert await repository.projects() == [kept]
+        again = await repository.add_project("Web")
+        assert again.id != project.id
+
+    async def test_a_project_saved_since_it_was_read_is_not_deleted(
+        self, repository, repository_of
+    ):
+        read = await repository.add_project("web")
+        saved = await repository.update_project(
+            dataclasses.replace(read, instructions="First.")
+        )
+        other = await repository_of("w2").add_project("api")
+
+        with pytest.raises(ProjectChanged):
+            await repository.delete_project(read)
+        with pytest.raises(ProjectNotFound):
+            await repository.delete_project(other)
+        assert await repository.project(saved.id) == saved
+        assert await repository_of("w2").project(other.id) == other
+
     async def test_names_are_unique_in_a_workspace_ignoring_case(
         self, repository, repository_of
     ):

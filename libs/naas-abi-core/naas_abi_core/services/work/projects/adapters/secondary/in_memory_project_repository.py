@@ -97,6 +97,16 @@ class InMemoryProjectRepository:
         self._storage.projects[project.id] = stored
         return stored
 
+    async def delete_project(self, project: Project) -> None:
+        there = self._storage.projects.get(project.id)
+        if there is None or there.workspace != self._workspace:
+            raise ProjectNotFound(project.id)
+        if project.version and project.version != there.version:
+            raise ProjectChanged(
+                f"{project.name} was saved since it was read: read it again."
+            )
+        del self._storage.projects[project.id]
+
     async def project(self, project_id: int) -> Project | None:
         project = self._storage.projects.get(project_id)
         return (
