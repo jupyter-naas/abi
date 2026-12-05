@@ -278,14 +278,12 @@ class Engine(IEngine):
             self.__start_agent_sessions()
             self.__start_work()
         if self.__ownership is not None and claim is Claim.SERVING:
-            self.__ownership.keep(
-                on_fenced=self.__stop_serving, on_restored=self.__serve
-            )
+            self.__ownership.keep(on_fenced=self.__fence, on_restored=self.__restore)
         elif self.__ownership is not None and claim is Claim.STANDBY:
             self.__ownership.take_over_in_background(
                 self.__serve_after_handover,
-                on_fenced=self.__stop_serving,
-                on_restored=self.__serve,
+                on_fenced=self.__fence,
+                on_restored=self.__restore,
             )
 
     def __claim_ownership(
@@ -308,6 +306,7 @@ class Engine(IEngine):
                 module_dependencies
             ),
             instance_id=self.__instance_id,
+            on_lost=self.__lost,
         )
         try:
             claim = ownership.claim()
@@ -727,6 +726,30 @@ class Engine(IEngine):
                     else None,
                 )
             return self.__job_loader
+
+    def __fence(self) -> None:
+        """This engine may no longer hold the lease (NATS is out of reach): it
+        stops serving the kernel services, and it releases the work lease, which
+        lives in the document store, so that the engine that serves now serves
+        the work service too."""
+        self.__stop_serving()
+        self.__stop_work()
+
+    def __lost(self) -> None:
+        """Another engine holds the lease: the work lease goes at once, then the
+        process stops as an orchestrator would stop it."""
+        from naas_abi_core.engine.engine_loaders.EngineOwnershipLoader import (
+            _terminate_process,
+        )
+
+        self.__stop_work()
+        _terminate_process()
+
+    def __restore(self) -> None:
+        """The lease is this engine's again: it serves, and it takes the work
+        lease back once it is free (it adopts first)."""
+        self.__serve()
+        self.__start_work()
 
     def __serve_after_handover(self) -> None:
         """A standby took the lease: serve, then host the jobs."""
