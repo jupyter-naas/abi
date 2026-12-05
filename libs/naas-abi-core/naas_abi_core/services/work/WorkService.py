@@ -22,7 +22,8 @@ A run's agent session belongs to the person who starts the run (or moves its tas
 project: a run start also needs `agent_session:StartSession` there, as the caller, when runs start agent sessions
 (`AgentSessionRuns`); the `agent_session` service checks it again with `UseProfile` and the offer. A stop cancels
 the session's turn as the work service's account (`builtin.work`); in a process that runs no agent it is
-`WorkUnavailable`, and nothing was done.
+`WorkUnavailable`, and nothing was done. A run's events (`run_events`) are those of its session while the run had it,
+read as that account for whoever may read the task (`GetTask`).
 
 Without IAM (a service used on its own, in tests), nothing is checked. Each change is recorded in `History` (the
 activity log) after it is done.
@@ -31,6 +32,7 @@ activity log) after it is done.
 from __future__ import annotations
 
 import contextlib
+import contextvars
 import dataclasses
 import logging
 from collections.abc import Awaitable, Callable, Mapping, Sequence
@@ -55,6 +57,7 @@ from naas_abi_core.services.work.host.host import (
     WorkHost,
 )
 from naas_abi_core.services.work.host.lease import LEASE_SECONDS
+from naas_abi_core.services.work.host.run_events import RunEventStream, replay_from
 from naas_abi_core.services.work.iam_catalog import (
     CATALOG,
     PROJECT,
@@ -97,6 +100,9 @@ from naas_abi_core.services.work.WorkPorts import (
 
 if TYPE_CHECKING:
     from naas_abi_core.engine.IEngine import IEngine
+    from naas_abi_core.services.agent_session.AgentSessionPorts import (
+        SessionEventStream,
+    )
     from naas_abi_core.services.iam.IAMPorts import IIAMService
 
 log = logging.getLogger(__name__)
@@ -751,6 +757,42 @@ class WorkService(ServiceBase):
             "stop_run", workspace, project=card.project_id, task=task_id, run=run_id
         )
         return _run(stopped)
+
+    def run_events(
+        self, task_id: int, run_id: str, after_seq: int = 0
+    ) -> SessionEventStream:
+        """The events of the run's agent session while the run had it (its current stay, `host/run_events.py`) after
+        `after_seq`: stored, then live. `GetTask` as the caller; the session is read as the work service's account.
+        The stream reads the run again as the caller (this call's `CallContext`) while it is live, and ends when the
+        caller may no longer read the task; a read raises `WorkUnavailable` when this process stops serving. Open
+        it, `WorkNotFound`: no such run, or it has no session yet; `WorkUnavailable`: the agent sessions of runs are
+        not read in this process."""
+        run = self._run_of(task_id, run_id)
+        if run is None or run.session_id is None:
+            raise WorkNotFound(f"No run {run_id} with a session on task #{task_id}")
+        try:
+            stream = self.host.session_events(run.session_id, replay_from(after_seq))
+        except run_models.SessionUnavailable as exc:
+            raise WorkUnavailable(str(exc)) from exc
+        except run_models.SessionFailed as exc:
+            raise WorkNotFound(
+                f"No session for run {run_id} on task #{task_id}"
+            ) from exc
+        context = contextvars.copy_context()
+
+        def read_run() -> Run | None:
+            try:
+                return context.copy().run(self._run_of, task_id, run_id)
+            except WorkUnavailable:
+                raise  # not served here now: the reader opens the stream again (over NATS, on the next engine)
+            except Exception:  # noqa: BLE001 - gone or refused: the stream ends
+                return None
+
+        return RunEventStream(stream, run, read_run, after_seq=after_seq)
+
+    def _run_of(self, task_id: int, run_id: str) -> Run | None:
+        """The run of the task, as the caller reads it (`GetTask`)."""
+        return next((r for r in self.get_task(task_id).runs if r.id == run_id), None)
 
     # Workflows
 

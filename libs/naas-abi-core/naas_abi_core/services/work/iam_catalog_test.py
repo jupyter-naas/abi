@@ -11,6 +11,7 @@ from naas_abi_core.services.iam.kernel_catalogs import kernel_catalogs
 from naas_abi_core.services.iam.tests.iam_harness import NEXUS, IAMHarness
 from naas_abi_core.services.work.iam_catalog import (
     CATALOG,
+    EVENTS_PREFIX,
     SUBJECT_PREFIX,
     TRANSFER_PREFIX,
 )
@@ -63,19 +64,43 @@ def test_each_action_names_its_subjects_under_the_prefix():
     assert all(a.subjects for a in CATALOG.actions)
     assert all(s.startswith(f"{SUBJECT_PREFIX}.") for s in subjects)
     # One action for each operation; the transfer stream is shared by the file operations.
-    operations = [s for s in subjects if not s.startswith(f"{TRANSFER_PREFIX}.")]
+    operations = [
+        s
+        for s in subjects
+        if not s.startswith((f"{TRANSFER_PREFIX}.", f"{EVENTS_PREFIX}."))
+    ]
     assert len(operations) == len(set(operations))
 
 
 def test_a_file_s_bytes_travel_on_the_transfer_stream():
-    """`AddFile` uploads (its `write` included); `GetTask` reads a file, and never uploads."""
+    """`AddFile` uploads (its `write` included); `GetTask` reads a file and a run's events, and never uploads."""
     actions = {a.name: set(a.subjects) for a in CATALOG.actions}
     stream = {
         f"{TRANSFER_PREFIX}.open",
         *(f"{TRANSFER_PREFIX}.*.{step}" for step in ("start", "read", "close")),
     }
     assert actions["AddFile"] == stream | {f"{TRANSFER_PREFIX}.*.write"}
-    assert actions["GetTask"] == stream | {f"{SUBJECT_PREFIX}.get_task"}
+    events = {
+        f"{EVENTS_PREFIX}.open",
+        *(f"{EVENTS_PREFIX}.*.{step}" for step in ("start", "read", "close")),
+    }
+    assert actions["GetTask"] == stream | events | {f"{SUBJECT_PREFIX}.get_task"}
+
+
+def test_a_run_s_events_travel_on_their_own_stream_that_only_get_task_names():
+    """A reader of the task reads its runs' events; no action uploads on that stream."""
+    named = {
+        a.name
+        for a in CATALOG.actions
+        for s in a.subjects
+        if s.startswith(EVENTS_PREFIX)
+    }
+    assert named == {"GetTask"}
+    assert not any(
+        s.startswith(EVENTS_PREFIX) and s.endswith(".write")
+        for a in CATALOG.actions
+        for s in a.subjects
+    )
 
 
 def test_a_project_is_a_container_of_a_workspace_and_a_part_of_it():

@@ -36,7 +36,7 @@ from collections.abc import Awaitable, Callable, Coroutine
 from concurrent.futures import CancelledError, Future
 from concurrent.futures import TimeoutError as FutureTimeout
 from datetime import UTC, datetime
-from typing import TypeVar
+from typing import Any, TypeVar
 
 from naas_abi_core.engine.call_context import as_service_account
 from naas_abi_core.services.object_storage.ObjectStorageService import (
@@ -58,6 +58,7 @@ from naas_abi_core.services.work.runs.domain.models import (
     SessionStart,
     SessionStarted,
     SessionState,
+    SessionUnavailable,
 )
 from naas_abi_core.services.work.runs.ports import Runs
 from naas_abi_core.services.work.store.documents import WorkStore
@@ -138,6 +139,15 @@ class WorkHost:
     def runs_sessions(self) -> bool:
         """Whether its runs start agent sessions (not `RefusingRuns`)."""
         return not isinstance(self._sessions, RefusingRuns)
+
+    def session_events(self, session_id: str, after_seq: int = 0) -> Any:
+        """The `SessionEventStream` of a run's agent session after `after_seq`, every event of it, read as the work
+        service's account (`AgentSessionRuns.events`). `SessionUnavailable` when its runs start no agent session
+        here. The caller checks the run, and keeps only the events of its stay (`run_events.RunEventStream`)."""
+        events = getattr(self._sessions, "events", None)
+        if not callable(events):
+            raise SessionUnavailable("The agent sessions of runs are not read here.")
+        return events(session_id, after_seq)
 
     @property
     def serving(self) -> bool:

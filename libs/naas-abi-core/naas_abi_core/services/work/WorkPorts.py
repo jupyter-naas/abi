@@ -20,7 +20,12 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Any, Protocol
+from typing import TYPE_CHECKING, Any, Protocol
+
+if TYPE_CHECKING:
+    from naas_abi_core.services.agent_session.AgentSessionPorts import (
+        SessionEventStream,
+    )
 
 
 class WorkError(Exception):
@@ -314,6 +319,12 @@ class Work(Protocol):
     # Runs
     def start_run(self, task_id: int, agent: str) -> Run: ...
     def stop_run(self, task_id: int, run_id: str) -> Run: ...
+    def run_events(
+        self, task_id: int, run_id: str, after_seq: int = 0
+    ) -> SessionEventStream:
+        """The events of the run's agent session while the run had it, after `after_seq` (`GetTask`): stored, then
+        live; their `seq` can skip. Close the stream after use."""
+        ...
 
     # Workflows
     def list_workflows(self, workspace_id: str) -> list[Workflow]: ...

@@ -16,6 +16,14 @@ raises ``WorkUnknown``.
 them back in frames (``read_file``). A file over 25 MB is refused here, as the board refuses it, before a byte is
 sent.
 
+**A run's events.** ``run_events`` follows the ``run_events`` transfer stream (``EVENTS_PREFIX``) as ``agent_session``'s
+client follows a session (its ``FollowStream``: a reading thread, a bounded buffer, the same backoff): the events of
+the run's current stay, which the serving engine keeps, and whose ``seq`` can skip. The first ``open`` is made in the
+call, sent again on "unavailable" as a call is, so its refusal (``WorkNotFound``: no such run, or the caller may not
+read the task) is raised there. When the stream ends without its last frame (the serving engine drained, a transfer
+expired), it is opened again after the last ``seq`` it got; a refusal then (the task was deleted, the caller may no
+longer read it) is raised to the reader. After ``reconnect_seconds`` with no engine: ``WorkUnavailable``.
+
 ``close_connection()`` closes the client's NATS connection (the engine does it at shutdown).
 """
 
@@ -39,6 +47,12 @@ from naas_abi_core.engine.nats_rpc import (
     NatsRPCError,
     NatsRPCPayloadTooLargeError,
 )
+from naas_abi_core.services.agent_session.adapters.secondary.AgentSessionSecondaryAdapterNATSClient import (
+    FollowStream,
+    Opened,
+)
+from naas_abi_core.services.agent_session.AgentSessionPorts import SessionEventStream
+from naas_abi_core.services.iam.IAMPorts import PermissionDeniedError
 from naas_abi_core.services.work.adapters.work_codec import (
     definition_bytes,
     file_from_pb,
@@ -48,7 +62,9 @@ from naas_abi_core.services.work.adapters.work_codec import (
 from naas_abi_core.services.work.adapters.work_nats_contract import (
     ADD_FILE,
     AUTH_HEADER,
+    EVENTS_PREFIX,
     READ_FILE,
+    RUN_EVENTS,
     SUBJECT_PREFIX,
     TRANSFER_PREFIX,
     raise_after_start,
@@ -71,8 +87,10 @@ from naas_abi_core.services.work.WorkPorts import (
     TaskChanges,
     TaskDetail,
     Work,
+    WorkConflict,
     Workflow,
     WorkInvalid,
+    WorkNotFound,
     WorkUnavailable,
     WorkUnknown,
 )
@@ -87,6 +105,13 @@ MAX_DELAY_SECONDS = 1.0
 NO_ENGINE = "No engine serves the work service"
 # The chunk size an unstarted check asks for: it sends no byte.
 CHECK_CHUNK_BYTES = 64 * 1024
+
+
+def _final(exc: BaseException) -> bool:
+    """A refusal of a run's events that opening the stream again would only repeat."""
+    return isinstance(
+        exc, (WorkNotFound, WorkInvalid, WorkConflict, PermissionDeniedError)
+    )
 
 
 class _Stream:
@@ -168,6 +193,34 @@ class _WorkRPC(NatsRPCClient):
                 f"The work service did not finish {operation} in time: it may be done."
             ) from None
 
+    def open_events(
+        self, task_id: int, run_id: str, after_seq: int, stop: Callable[[], bool]
+    ) -> Opened:
+        """One ``run_events`` transfer, opened and started: its context (leaving it closes the transfer), its frames,
+        and when it opened. Refusals raise; ``WorkUnavailable`` when no engine opens it (nothing is done by a read)."""
+        metadata = pb.ReadRunEvents(
+            task_id=task_id, run_id=run_id, after_seq=after_seq
+        ).SerializeToString()
+        stream = self._transfer_stream(
+            EVENTS_PREFIX,
+            RUN_EVENTS,
+            metadata,
+            lambda error: raise_for_error(error.code, error.message),
+            stop=stop,
+        )
+        try:
+            frames = stream.__enter__()
+        except NatsRPCError as exc:
+            raise_for_error(exc.code, str(exc))
+        except (TimeoutError, NoRespondersError):
+            raise WorkUnavailable(
+                f"No answer to the open of run {run_id}'s events in time"
+            ) from None
+        if frames is None:
+            stream.__exit__(None, None, None)
+            raise WorkUnavailable(NO_ENGINE)
+        return stream, frames, time.monotonic()
+
     def check_open(self, operation: str, metadata: Message) -> None:
         """Open a transfer, then close it unstarted: the open's check (as the caller), and nothing done."""
         request = transfer_pb.OpenRequest(
@@ -215,13 +268,17 @@ class WorkSecondaryAdapterNATSClient(Work):
         timeout_seconds: float = 10.0,
         *,
         unavailable_seconds: float | None = None,
+        reconnect_seconds: float = 60.0,
     ) -> None:
+        """``unavailable_seconds``: how long a call is sent again while no engine serves (the call's timeout by
+        default). ``reconnect_seconds``: how long a run's events stream waits for an engine before it fails."""
         self._rpc = _WorkRPC(
             nats_url, credentials, timeout_seconds, auth_header=AUTH_HEADER
         )
         self.unavailable_seconds = (
             timeout_seconds if unavailable_seconds is None else unavailable_seconds
         )
+        self.reconnect_seconds = reconnect_seconds
 
     def close_connection(self) -> None:
         """Close this client's NATS connection."""
@@ -428,6 +485,25 @@ class WorkSecondaryAdapterNATSClient(Work):
     def stop_run(self, task_id: int, run_id: str) -> Run:
         request = pb.StopRunRequest(task_id=task_id, run_id=run_id)
         return from_pb(self._call("stop_run", request, pb.StopRunResponse).run)
+
+    def run_events(
+        self, task_id: int, run_id: str, after_seq: int = 0
+    ) -> SessionEventStream:
+        def opener(last: int, stop: Callable[[], bool]) -> Opened:
+            return self._rpc.open_events(task_id, run_id, last, stop)
+
+        return self._again(
+            lambda: FollowStream(
+                None,
+                f"run {run_id}",
+                max(0, after_seq),
+                self.reconnect_seconds,
+                opener=opener,
+                gaps=True,
+                final=_final,
+                gone=lambda: WorkUnavailable(NO_ENGINE),
+            )
+        )
 
     # -- workflows -----------------------------------------------------------------------
 

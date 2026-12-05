@@ -15,11 +15,21 @@ stream: its ``open`` checks ``AddFile`` on the task (``check_add_file``) before 
 adds the file, and its one frame is the ``File``. ``read_file`` gives the ``File``, then the bytes in frames of
 ``FILE_FRAME_BYTES``. The transfers belong to this engine (``nats_sessions.owned_by``): at a handover ``open`` goes
 to the next engine and the open transfers finish here.
+
+**A run's events.** ``run_events`` is a transfer on a stream of its own (``EVENTS_PREFIX``), with the limits of
+``agent_session``'s follows (they are long reads): ``RUN_EVENTS_MAX_SESSIONS`` on this engine, and
+``RUN_EVENTS_MAX_CALLER_SESSIONS`` for one caller. Its ``open`` checks ``GetTask`` as the caller, and that the run has a
+session. Its producer (``follow_frames``) reads ``Work.run_events`` as the opener: the events of the run's current
+stay only, the session read as the work service's account, on a thread of its own. Its frames are ``agent_session``'s
+``FollowFrame``; the last one has ``end`` once the stay's last event is sent, or once the caller may no longer read
+the task. When the engine drains (``stop_accepting``), each stream ends without ``end``: the client opens it again,
+after the last ``seq`` it got, on the next serving engine.
 """
 
 from __future__ import annotations
 
 import asyncio
+import threading
 from collections.abc import AsyncIterator, Callable
 from functools import partial
 from typing import Any
@@ -41,6 +51,9 @@ from naas_abi_core.engine.nats_rpc import (
 from naas_abi_core.engine.nats_tracing import TracedService, add_traced_service
 from naas_abi_core.engine.nats_transfer import ServiceWithTransfers, TransferHost
 from naas_abi_core.proto.common.v1 import common_pb2
+from naas_abi_core.services.agent_session.adapters.primary.agent_session__primary_adapter__NATS import (
+    follow_frames,
+)
 from naas_abi_core.services.work.adapters.work_codec import (
     from_pb,
     to_pb,
@@ -48,9 +61,11 @@ from naas_abi_core.services.work.adapters.work_codec import (
 )
 from naas_abi_core.services.work.adapters.work_nats_contract import (
     ADD_FILE,
+    EVENTS_PREFIX,
     INTERNAL,
     OPERATIONS,
     READ_FILE,
+    RUN_EVENTS,
     SERVICE_NAME,
     SERVICE_VERSION,
     SUBJECT_PREFIX,
@@ -58,7 +73,7 @@ from naas_abi_core.services.work.adapters.work_nats_contract import (
     error_of,
 )
 from naas_abi_core.services.work.board.domain.files import MAX_FILE_SIZE
-from naas_abi_core.services.work.WorkPorts import Work, WorkInvalid
+from naas_abi_core.services.work.WorkPorts import Work, WorkInvalid, WorkNotFound
 
 __all__ = ["WorkPrimaryAdapterNATS"]
 
@@ -67,6 +82,9 @@ FILE_FRAME_BYTES = 1024 * 1024
 # Transfers at once: on the host, and for one caller (an actor acting for one user).
 FILE_MAX_SESSIONS = 32
 FILE_MAX_CALLER_SESSIONS = 8
+# The streams of runs' events at once (long reads, as agent_session's follows): on the host, and for one caller.
+RUN_EVENTS_MAX_SESSIONS = 256
+RUN_EVENTS_MAX_CALLER_SESSIONS = 32
 
 
 def _transfer_error(exc: Exception) -> tuple[str, str] | None:
@@ -93,6 +111,20 @@ class WorkPrimaryAdapterNATS(ServiceWithTransfers):
             max_sessions=FILE_MAX_SESSIONS,
             max_caller_sessions=FILE_MAX_CALLER_SESSIONS,
             max_upload_bytes=MAX_FILE_SIZE,
+            error_mapper=_transfer_error,
+        )
+        # Set when the engine drains or stops: every stream of a run's events ends.
+        self._draining = threading.Event()
+        self._events = TransferHost(
+            EVENTS_PREFIX,
+            verifier,
+            self._event_frames,
+            operations=(RUN_EVENTS,),
+            checked=(RUN_EVENTS,),
+            authorize=self._authorize_run_events,
+            chunk_bytes=1024 * 1024,
+            max_sessions=RUN_EVENTS_MAX_SESSIONS,
+            max_caller_sessions=RUN_EVENTS_MAX_CALLER_SESSIONS,
             error_mapper=_transfer_error,
         )
         self._calls: dict[str, tuple[Any, Any, Callable[[Any], Any]]] = {
@@ -218,6 +250,23 @@ class WorkPrimaryAdapterNATS(ServiceWithTransfers):
             )
         self._service = service
         await self._transfer.start(nc)
+        await self._events.start(nc)
+
+    async def stop_accepting(self) -> None:
+        """New calls and streams go to the next engine; the streams of runs' events end (their clients open them
+        again there), the calls received and the file transfers finish here."""
+        await self._events.stop_accepting()
+        await super().stop_accepting()
+        self._draining.set()
+
+    async def sessions_finished(self) -> None:
+        await super().sessions_finished()
+        await self._events.sessions_finished()
+
+    async def stop(self) -> None:
+        self._draining.set()
+        await self._events.stop()
+        await super().stop()
 
     # -- request and reply -------------------------------------------------------------
 
@@ -457,3 +506,27 @@ class WorkPrimaryAdapterNATS(ServiceWithTransfers):
         data = content.data
         for offset in range(0, len(data), FILE_FRAME_BYTES):
             yield data[offset : offset + FILE_FRAME_BYTES]
+
+    # -- a run's events (transfer/v1 on EVENTS_PREFIX) ------------------------------------
+
+    def _authorize_run_events(self, operation: str, metadata: bytes) -> None:
+        """At the ``open``, as the caller: ``GetTask``, and the run has a session."""
+        request = pb.ReadRunEvents.FromString(metadata)
+        detail = self._work.get_task(request.task_id)
+        run = next((r for r in detail.runs if r.id == request.run_id), None)
+        if run is None or run.session_id is None:
+            raise WorkNotFound(
+                f"No run {request.run_id} with a session on task #{request.task_id}"
+            )
+
+    def _event_frames(
+        self, operation: str, metadata: bytes, source: Any
+    ) -> AsyncIterator[bytes]:
+        request = pb.ReadRunEvents.FromString(metadata)
+        return follow_frames(
+            lambda: self._work.run_events(
+                request.task_id, request.run_id, max(0, request.after_seq)
+            ),
+            self._draining,
+            "work-run-events",
+        )

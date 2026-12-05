@@ -1,4 +1,4 @@
-"""The events of a run: the events of its agent session while the run had it.
+"""The events of a run: the events of its agent session while the run had it (`WorkService.run_events`).
 
 A run's session belongs to the person the run acts for. When the run ends (a stop, or
 its column's stay is over), the session stays theirs and open: what they do with it
@@ -14,6 +14,15 @@ read its task) before the stream gives an event later than the last read, and ev
 its last event. A run that started a new stay meanwhile (a resume) ends the stream at
 the last event read while the old stay was live: a client that connects again (an
 ``EventSource`` does, with ``Last-Event-ID``) gets the events of the new stay.
+
+A stream that starts after a ``seq`` (a client that connects again) reads the
+``REPLAY_EVENTS`` events before it too, for the turn in progress only: it gives none
+of them. So a stream that starts after the run's end, during the turn that ran then,
+gives the rest of that turn; a start point in what the owner did later gives nothing.
+A start point more than ``REPLAY_EVENTS`` events after the run's end gives nothing.
+
+The serving engine applies these rules, also for a reader over NATS (``run_events`` on the work transfer stream
+``abi.svc.work.v1.events``): no caller gets the session's other events. The ``seq`` of the events given can skip.
 """
 
 from __future__ import annotations
@@ -34,6 +43,8 @@ from naas_abi_core.services.work.WorkPorts import Run
 RUN_CHECK_SECONDS = 2.0
 # How long the stream waits, after the run ended, for the end of the turn that ran then.
 TURN_END_SECONDS = 10.0
+# The events before a stream's start point it reads again, for the turn in progress only.
+REPLAY_EVENTS = 64
 # The statuses of a live run (``RunStatus.live``).
 LIVE = frozenset(status.value for status in RunStatus if status.live)
 
@@ -48,7 +59,9 @@ def stay_start(run: Run) -> datetime:
 
 
 class RunEventStream(SessionEventStream):
-    """The events of ``run``'s current stay, from the session's ``stream``.
+    """The events of ``run``'s current stay after ``after_seq``, from the session's
+    ``stream``, which starts at most ``REPLAY_EVENTS`` events before it (``replay_from``):
+    the events up to ``after_seq`` are read for the turn in progress, never given.
     ``read_run``: the run as stored now; None when it is gone, or the caller may no
     longer read it (the stream then ends)."""
 
@@ -59,8 +72,11 @@ class RunEventStream(SessionEventStream):
         read_run: Callable[[], Run | None],
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
         monotonic: Callable[[], float] = time.monotonic,
+        *,
+        after_seq: int = 0,
     ) -> None:
         self._stream = stream
+        self._after = after_seq
         self._read_run = read_run
         self._clock = clock
         self._monotonic = monotonic
@@ -76,6 +92,11 @@ class RunEventStream(SessionEventStream):
     @property
     def ended(self) -> bool:
         return self._done or self._stream.ended
+
+    @ended.setter
+    def ended(self, value: bool) -> None:
+        """The port's ``ended`` is writable: true ends the stream here."""
+        self._done = self._done or value
 
     def read(self, timeout: float | None = None) -> SessionEvent | None:
         if self.ended:
@@ -94,7 +115,7 @@ class RunEventStream(SessionEventStream):
             self._done = True
             return None
         self._follow_turn(event)
-        return event
+        return event if event.seq > self._after else None  # a replayed one: read only
 
     def close(self) -> None:
         self._stream.close()
@@ -108,8 +129,8 @@ class RunEventStream(SessionEventStream):
     def _follow_turn(self, event: SessionEvent) -> None:
         if event.kind is EventKind.TURN_END:
             self._turn = None
-            if not self._live:
-                self._done = True  # the run ended, and so did its last turn
+            if not self._live and (self._until is None or event.at > self._until):
+                self._done = True  # the run ended, and so did the turn that ran then
         elif event.turn_id is not None:
             self._turn = event.turn_id
 
@@ -138,3 +159,8 @@ class RunEventStream(SessionEventStream):
             self._live = False
             self._until = run.ended_at
             self._ended_mono = self._checked_mono
+
+
+def replay_from(after_seq: int) -> int:
+    """Where the session's stream of a ``RunEventStream`` after ``after_seq`` starts."""
+    return max(0, after_seq - REPLAY_EVENTS)

@@ -1,5 +1,5 @@
 """The NATS contract of ``work`` that its primary and its client share: subjects, the auth header, the file
-transfers, and how each refusal goes on the wire.
+transfers, the stream of a run's events, and how each refusal goes on the wire.
 
 Its own module, as ``agent_session_nats_contract`` is: neither adapter imports the other. The messages are
 ``naas_abi_proto/work/v1/work.proto``.
@@ -23,7 +23,11 @@ from typing import NoReturn
 from naas_abi_core.engine.nats_identity import WorkspaceIdRefusedError
 from naas_abi_core.services.iam.enforcement import authorization_error_code
 from naas_abi_core.services.iam.IAMPorts import PermissionDeniedError
-from naas_abi_core.services.work.iam_catalog import SUBJECT_PREFIX, TRANSFER_PREFIX
+from naas_abi_core.services.work.iam_catalog import (
+    EVENTS_PREFIX,
+    SUBJECT_PREFIX,
+    TRANSFER_PREFIX,
+)
 from naas_abi_core.services.work.WorkPorts import (
     WorkConflict,
     WorkInvalid,
@@ -35,8 +39,10 @@ from naas_abi_core.services.work.WorkPorts import (
 __all__ = [
     "ADD_FILE",
     "AUTH_HEADER",
+    "EVENTS_PREFIX",
     "OPERATIONS",
     "READ_FILE",
+    "RUN_EVENTS",
     "SERVICE_NAME",
     "SERVICE_VERSION",
     "SUBJECT_PREFIX",
@@ -52,8 +58,12 @@ SERVICE_VERSION = "1.0.0"
 ADD_FILE = "add_file"  # an upload; metadata ``AddFile``; one frame back, the ``File``
 READ_FILE = "read_file"  # metadata ``ReadFile``; frames: the ``File``, then its bytes
 
+# A run's events: a transfer/v1 operation on ``EVENTS_PREFIX``, metadata ``ReadRunEvents``; frames: agent_session's
+# ``FollowFrame`` (events in ``seq`` order, which can skip; ``end`` after the last one of the run's stay).
+RUN_EVENTS = "run_events"
+
 # The request and reply operations, each on ``<SUBJECT_PREFIX>.<operation>``: every ``Work`` operation but the file
-# ones.
+# ones and the run's events.
 OPERATIONS = (
     "list_projects",
     "get_project",

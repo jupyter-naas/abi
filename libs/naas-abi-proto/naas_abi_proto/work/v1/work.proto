@@ -5,6 +5,9 @@
 // travel on the transfer/v1 stream abi.svc.work.v1.transfer, operations
 // "add_file" (an upload; metadata AddFile, one frame back: the TaskFile) and
 // "read_file" (metadata ReadFile; frames: the TaskFile, then the bytes in order).
+// A run's events travel on the transfer/v1 stream abi.svc.work.v1.events,
+// operation "run_events" (metadata ReadRunEvents; frames: agent_session's
+// FollowFrame).
 //
 // Who calls is the verified token, never a field. A request names a resource
 // by its id: the project of a task and the workspace of a project come from
@@ -533,4 +536,19 @@ message AddFile {
 message ReadFile {
   int64 task_id = 1;
   int64 file_id = 2;
+}
+
+// -- A run's events (transfer/v1, abi.svc.work.v1.events) -------------------------
+
+// The metadata of a "run_events" transfer: the events of the run's agent
+// session while the run had it (its current stay), after after_seq. The open
+// checks GetTask on the task. Each frame is an abi.agent_session.v1.FollowFrame:
+// events in seq order, where seq can skip (an event of the session outside the
+// stay is never sent); end is set after the last event of the stay. The frames
+// of a stream that ends without end (the engine drains) go on from the last
+// seq, on the next serving engine.
+message ReadRunEvents {
+  int64 task_id = 1;
+  string run_id = 2;
+  int64 after_seq = 3;
 }

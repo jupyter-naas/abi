@@ -8,7 +8,7 @@ states (`AgentSessionRunEvents`, the `RunEvents` port's binding).
   (`.../nexus:workspace/W/work:project/P/agent_session:session/<owner>/<id>`). The `agent_session` service checks
   `StartSession`, `UseProfile` and the workspace's offer as that person. A call for no person starts nothing. Only the
   session's owner resumes or prompts it: anyone else's call fails (`SessionFailed`).
-- A cancel, a stop and a read of the state are the work service's account's (`work`, `builtin.work`): it holds
+- A cancel, a stop, a read of the state and a read of the events (`events`) are the work service's account's (`work`, `builtin.work`): it holds
   `GetSession`, `ReadEvents` and `Cancel` on the sessions under a `work:project`, and no other `agent_session` action.
   A stop cancels the turn in progress: the session stays open until the `agent_session` service stops its idle agent,
   and it can be resumed. A stop in a process that runs no agent fails with `SessionUnavailable`: nothing was done.
@@ -48,6 +48,7 @@ from naas_abi_core.services.agent_session.AgentSessionPorts import (
     EventKind,
     NotOwnerError,
     ServiceNotRunningError,
+    SessionEventStream,
     SessionNotFoundError,
     TurnRunningError,
 )
@@ -173,6 +174,18 @@ class AgentSessionRuns:
         except SessionFailed:
             return None
         return run_state(session.state)
+
+    def events(self, session_id: str, after_seq: int = 0) -> SessionEventStream:
+        """The session's events after `after_seq`, stored then live, opened as the work service's account (a
+        blocking stream: read it in a thread of its own). `SessionFailed` for a session it may not read or that is
+        gone; `SessionUnavailable` when the service does not run here. The caller checks the run first: the stream
+        gives every event of the session (`host/run_events.py` keeps those of the run)."""
+
+        def opened() -> SessionEventStream:
+            with as_service_account(WORK_ACCOUNT):
+                return self._sessions.stream(session_id, after_seq=after_seq)
+
+        return _failing(opened)
 
 
 def _first_prompt(spec: SessionStart) -> str:

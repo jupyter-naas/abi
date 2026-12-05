@@ -11,7 +11,8 @@ and a project by the workspace of its stored document (``WorkService``).
 
 Each action names the NATS subjects of its operations (``abi.svc.work.v1.<operation>``). A file's bytes travel on the
 transfer stream ``abi.svc.work.v1.transfer`` (operations ``add_file`` and ``read_file``): ``AddFile`` names its
-subjects with the upload's ``write``, ``GetTask`` without it. The schedules, coordinators, landing and import subjects
+subjects with the upload's ``write``, ``GetTask`` without it. A run's events travel on the transfer stream
+``abi.svc.work.v1.events`` (operation ``run_events``), which ``GetTask`` names too. The schedules, coordinators, landing and import subjects
 are named now; their operations come with the tasks that serve them.
 """
 
@@ -30,6 +31,13 @@ SUBJECT_PREFIX = "abi.svc.work.v1"
 TRANSFER_PREFIX = f"{SUBJECT_PREFIX}.transfer"
 UPLOAD = stream_subjects(TRANSFER_PREFIX)
 DOWNLOAD = tuple(subject for subject in UPLOAD if not subject.endswith(".write"))
+# The transfer/v1 stream of a run's events (run_events): long reads, with limits of their own.
+EVENTS_PREFIX = f"{SUBJECT_PREFIX}.events"
+EVENTS = tuple(
+    subject
+    for subject in stream_subjects(EVENTS_PREFIX)
+    if not subject.endswith(".write")
+)
 
 PROJECT = "project"
 TASK = "task"
@@ -113,8 +121,8 @@ CATALOG = ActionCatalog(
             "read",
             TASK,
             "get_task",
-            streams=DOWNLOAD,
-            description="Read a task with its notes, files, links, history and runs.",
+            streams=(*DOWNLOAD, *EVENTS),
+            description="Read a task with its notes, files, links, history and runs, and the events of its runs.",
         ),
         _action("CreateTask", "write", TASK, "create_task", creates=True),
         _action("UpdateTask", "write", TASK, "update_task"),

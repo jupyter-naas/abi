@@ -204,10 +204,18 @@ start and resume fails with "agent sessions are not available"); `WorkHost(..., 
   go on, and a project that fails is logged too. The host then forgets the sessions it followed before that read
   whose runs ended, and only after a read of every project: a session started or resumed during the read stays
   followed.
-- **The events of a run** are its session's while the run had it: Nexus's
-  `GET /api/work/tasks/{task_id}/runs/{run_id}/events` (SSE) checks `work:GetTask` and reads them as the `work`
-  account, from the run's last start or resume (`Run.asked_at`, on the wire `TaskRun.asked_at`) to its end and the
-  end of the turn that ran then. What its owner does with the session after the run ended is not given.
+- **The events of a run** are its session's while the run had it: `Work.run_events(task_id, run_id, after_seq)`
+  checks `work:GetTask` as the caller and reads them as the `work` account (`WorkHost.session_events`,
+  `AgentSessionRuns.events`), from the run's last start or resume (`Run.asked_at`, on the wire `TaskRun.asked_at`)
+  to its end and the end of the turn that ran then (`host/run_events.py`, `RunEventStream`). What its owner does with
+  the session after the run ended is not given. While the run is live, the stream reads the run again as the caller
+  (before an event newer than its last read, and every 2 s when quiet); it ends when the caller may no longer read
+  the task, or when the run started a new stay. A stream that starts after a `seq` reads the 64 events before it
+  again (`REPLAY_EVENTS`), for the turn in progress only, and gives none of them: a client that connects again
+  during the last turn gets its end, and a start point in the owner's later use gets nothing. The `seq` of the
+  events given can skip. The serving engine applies these rules for every reader: in process (Nexus's
+  `GET /api/work/tasks/{task_id}/runs/{run_id}/events` on the serving engine) and over NATS (`run_events`, see
+  "NATS"), so a client engine's route gives the same events.
 - **Not used yet.** `AgentSessionRuns.start` starts the session in the agent's own working folder: it does not use
   the task's sandbox (`SessionStart.branch`, `base`, `new_branch`, `setup`) and gives no base, so a build records no
   base (`_record_base`). It comes with landing (see "Not composed yet").
@@ -234,6 +242,21 @@ start and resume fails with "agent sessions are not available"); `WorkHost(..., 
 (at most 25 MB) travel on the transfer stream `abi.svc.work.v1.transfer`, operations `add_file` (an upload; the
 service checks `AddFile` at the open, before a byte is spooled) and `read_file` (the file, then its bytes in 1 MB
 frames). A workflow's `definition` is one JSON object (`JSON_OBJECT_FIELDS`): integers stay exact.
+
+**A run's events** travel on a transfer stream of their own, `abi.svc.work.v1.events` (`EVENTS_PREFIX`), operation
+`run_events` (metadata `ReadRunEvents`: the task, the run, `after_seq`). `GetTask` names its subjects (no `write`).
+The open checks `GetTask` as the caller and that the run has a session (`NOT_FOUND` else). The producer
+(`follow_frames`, shared with `agent_session`'s follows) reads `Work.run_events` as the opener on a thread of its own
+and sends `agent_session`'s `FollowFrame`: events in `seq` order, which can skip; the last frame has `end` once the
+stay's last event is sent, or the caller may no longer read the task. Its limits are those of `agent_session`'s
+follows (long reads): 256 streams on the serving engine, 32 for one caller (`RUN_EVENTS_MAX_SESSIONS`,
+`RUN_EVENTS_MAX_CALLER_SESSIONS`); the file transfers keep theirs (32, 8). When the engine drains
+(`stop_accepting`), each stream ends without `end`. The client (`WorkSecondaryAdapterNATSClient.run_events`) reads
+it as `agent_session`'s client follows a session (`FollowStream`, with `gaps=True`): a reading thread and a bounded
+buffer; the first open in the call, sent again on `UNAVAILABLE` as a call is, so `WorkNotFound` or
+`PermissionDeniedError` is raised there; a stream that ends without `end` (a drain, an expired transfer) is opened
+again after the last `seq` it got, on the next serving engine; a refusal then is raised to the reader, and after
+`reconnect_seconds` (60) with no engine, `WorkUnavailable`. The SDK's `services.work` has no `run_events` yet.
 
 **Errors.** Each reply has `error` (a `CallError`) and, for a conflict, `conflict_detail.stored_version`:
 
@@ -580,6 +603,10 @@ DOCUMENT_TEST_POSTGRES_DSN='postgresql://localhost/test' make test-work-core
   service in process and to the NATS client over a local `nats-server` (skipped without one; CI's job "Kernel services
   and their NATS clients over a real broker" runs it, and fails a skip). `tests/work_nats_test.py` checks the error
   codes, the caller, IAM and a workspace's cap over NATS; `tests/work_sdk_test.py` the SDK's `services.work`.
+- A run's events: `host/run_events_test.py` (the rules of a run's stay, the replay before a start point) and
+  `tests/work_run_events_test.py` (with `work_runs_test.py`'s world: in process, and over a local `nats-server` from a
+  client: a reader of the task, a start point, `GetTask` refused, the owner's later use not given, a drain that moves
+  the stream to the next engine).
 
 ## In-memory only
 

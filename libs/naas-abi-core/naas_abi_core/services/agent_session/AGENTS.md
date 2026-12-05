@@ -628,6 +628,11 @@ the client:
 - `ReadEvents` grants the follow's transfer subjects
   (`abi.svc.agent_session.v1.transfer.open`, `*.start`, `*.read`, `*.close`).
 - A follow is one transfer span for as long as it lasts.
+- **Shared with the work service.** The producer is `follow_frames(open_events, draining)` (the primary's module):
+  the work service's `run_events` stream (a run's events, on its own transfer prefix) sends its frames with it. The
+  client's `FollowStream` takes options for such a stream (`opener`, `gaps`, `final`, `gone`): the work client opens
+  its own transfer, accepts a `seq` that skips (the serving engine keeps only the run's events), and raises the work
+  service's errors. A session's follow keeps the defaults: no gap.
 
 ## Nexus routes
 

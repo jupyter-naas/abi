@@ -829,3 +829,13 @@ class ReadFile(_message.Message):
     task_id: int
     file_id: int
     def __init__(self, task_id: _Optional[int] = ..., file_id: _Optional[int] = ...) -> None: ...
+
+class ReadRunEvents(_message.Message):
+    __slots__ = ("task_id", "run_id", "after_seq")
+    TASK_ID_FIELD_NUMBER: _ClassVar[int]
+    RUN_ID_FIELD_NUMBER: _ClassVar[int]
+    AFTER_SEQ_FIELD_NUMBER: _ClassVar[int]
+    task_id: int
+    run_id: str
+    after_seq: int
+    def __init__(self, task_id: _Optional[int] = ..., run_id: _Optional[str] = ..., after_seq: _Optional[int] = ...) -> None: ...

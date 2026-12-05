@@ -5,13 +5,17 @@ from __future__ import annotations
 import dataclasses
 from datetime import UTC, datetime, timedelta
 
-from naas_abi.apps.nexus.apps.api.app.services.work.adapters.primary.work__primary_adapter__run_events import (  # noqa: E501
-    RunEventStream,
-)
+import pytest
+
 from naas_abi_core.services.agent_session.AgentSessionPorts import (
     EventKind,
     SessionEvent,
     SessionEventStream,
+)
+from naas_abi_core.services.work.host.run_events import (
+    REPLAY_EVENTS,
+    RunEventStream,
+    replay_from,
 )
 from naas_abi_core.services.work.WorkPorts import Run
 
@@ -22,7 +26,9 @@ def at(seconds: float) -> datetime:
     return T0 + timedelta(seconds=seconds)
 
 
-def event(seq: int, seconds: float, kind=EventKind.TEXT, turn: str | None = "t1") -> SessionEvent:
+def event(
+    seq: int, seconds: float, kind=EventKind.TEXT, turn: str | None = "t1"
+) -> SessionEvent:
     return SessionEvent("s1", seq, at(seconds), kind, {}, turn)
 
 
@@ -110,7 +116,9 @@ def test_a_run_that_ended_meanwhile_gives_its_last_turn_then_nothing():
 def test_an_ended_run_gives_nothing_after_its_end_but_its_last_turn():
     ended = dataclasses.replace(RUN, status="exited", ended_at=at(30))
     stream = RunEventStream(
-        Events(event(1, 12, turn=None), event(2, 50, EventKind.USER_MESSAGE, turn="t2")),
+        Events(
+            event(1, 12, turn=None), event(2, 50, EventKind.USER_MESSAGE, turn="t2")
+        ),
         ended,
         Stored(ended),
     )
@@ -131,3 +139,58 @@ def test_a_new_stay_or_a_run_the_caller_no_longer_reads_ends_the_stream():
         # 2 may be what the owner did between the two stays: it is not given.
         assert read_all(stream) == [1]
         assert stream.ended
+
+
+def test_an_ended_run_gives_every_turn_of_its_stay():
+    """A turn that ended before the run's end does not end the stream: only the turn that ran at its end does."""
+    ended = dataclasses.replace(RUN, status="stopped", ended_at=at(30))
+    stream = RunEventStream(
+        Events(
+            event(1, 12, EventKind.TURN_START),
+            event(2, 13, EventKind.TURN_END),
+            event(3, 20, EventKind.TURN_START, turn="t2"),
+            event(4, 29, turn="t2"),
+            event(5, 31, EventKind.TURN_END, turn="t2"),  # cancelled by the stop
+            event(6, 50, EventKind.TURN_START, turn="t3"),  # its owner's own turn
+        ),
+        ended,
+        Stored(ended),
+    )
+    assert read_all(stream) == [1, 2, 3, 4, 5]
+    assert stream.ended
+
+
+def _tail() -> Events:
+    """A stay whose last turn ran at the run's end (30), then its owner's own turn."""
+    return Events(
+        event(1, 12, EventKind.TURN_START),
+        event(2, 29),
+        event(3, 31),  # the turn that ran at the end, after it
+        event(4, 32, EventKind.TURN_END),
+        event(5, 50, EventKind.TURN_START, turn="t2"),
+        event(6, 51, EventKind.TEXT, turn="t2"),
+        event(7, 52, EventKind.TURN_END, turn="t2"),
+    )
+
+
+def test_a_stream_that_starts_after_the_run_s_end_gives_the_rest_of_its_last_turn():
+    """A client that connects again after the run's end (`Last-Event-ID`): the events before its start point are read
+    again for the turn in progress, and not given."""
+    ended = dataclasses.replace(RUN, status="stopped", ended_at=at(30))
+    stream = RunEventStream(_tail(), ended, Stored(ended), after_seq=3)
+    assert read_all(stream) == [4]
+    assert stream.ended
+
+
+@pytest.mark.parametrize("after_seq", [4, 5, 6])
+def test_a_start_point_in_what_the_owner_did_later_gives_nothing(after_seq):
+    ended = dataclasses.replace(RUN, status="stopped", ended_at=at(30))
+    stream = RunEventStream(_tail(), ended, Stored(ended), after_seq=after_seq)
+    assert read_all(stream) == []
+    assert stream.ended
+
+
+def test_the_replay_starts_at_most_replay_events_before_the_start_point():
+    assert replay_from(0) == 0
+    assert replay_from(10) == 0
+    assert replay_from(REPLAY_EVENTS + 5) == 5
