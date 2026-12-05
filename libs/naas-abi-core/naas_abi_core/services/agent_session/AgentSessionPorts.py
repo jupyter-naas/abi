@@ -134,6 +134,14 @@ class Session:
     # change of the profile never changes a live session (None: a session
     # stored before profiles were copied, resolved again at each start).
     profile: Profile | None = None
+    # The sandbox of the session (``SessionSandboxes``): its environment id,
+    # set at the first start. The sandbox stays while the session is
+    # ``stopped`` and goes at its close or its failed start; the id stays as a
+    # record. ``repository`` (``<owner>/<name>``) and ``branch`` are cloned
+    # into it; both are set at the start and never change.
+    environment_id: str | None = None
+    repository: str | None = None
+    branch: str | None = None
 
     def but(self, **changes: Any) -> Session:
         return replace(self, **changes)
@@ -456,10 +464,14 @@ class AgentSessions(ABC):
         prompt: str | list[dict[str, Any]] | None = None,
         machine_id: str | None = None,
         direct: bool = False,
+        repository: str | None = None,
+        branch: str | None = None,
     ) -> Session:
         """``machine_id``: on that enrolled machine of the caller; ``direct``:
         ask to run there as the user (see ``AGENTS.md``, "Sessions on
-        machines")."""
+        machines"). ``repository`` (``<owner>/<name>`` of the platform's
+        forge) is cloned into the session's sandbox, on ``branch`` when given
+        (checked out, or made): see ``AGENTS.md``, "Sandboxes"."""
 
     @abstractmethod
     def prompt(self, session_id: str, content: str | list[dict[str, Any]]) -> str: ...
@@ -650,6 +662,44 @@ class AgentTransport(ABC):
 
     @abstractmethod
     async def open(self, spec: LaunchSpec) -> AgentConnection: ...
+
+
+# The launch spec's placement keys of a session's sandbox (the runner sets
+# them for a transport that starts agents in it).
+PLACEMENT_ENVIRONMENT = "environment_id"
+PLACEMENT_WORKDIR = "workdir"
+
+
+@dataclass(frozen=True)
+class SessionSandbox:
+    """The sandbox of one session: its environment id and the working folder
+    of its agent (the clone of the repository, else the sandbox's home)."""
+
+    environment_id: str
+    workdir: str
+
+
+class SessionSandboxes(ABC):
+    """One sandbox for each session (see ``AGENTS.md``, "Sandboxes").
+
+    Each call acts for the session's owner: one that lost the right fails.
+
+    * ``ensure``: find or make the session's sandbox, with the clone of its
+      repository on its branch. Safe to repeat.
+    * ``delete``: delete it (close, a failed start). Safe to repeat.
+    * ``sweep``: delete the sandboxes whose session ``keep`` refuses (a
+      session that is closed, failed or gone). The engine that takes the lease
+      calls it. Returns the session ids whose sandbox it deleted.
+    """
+
+    @abstractmethod
+    def ensure(self, session: Session) -> SessionSandbox: ...
+
+    @abstractmethod
+    def delete(self, session: Session) -> None: ...
+
+    @abstractmethod
+    def sweep(self, keep: Callable[[str], bool]) -> list[str]: ...
 
 
 class Subscription(ABC):

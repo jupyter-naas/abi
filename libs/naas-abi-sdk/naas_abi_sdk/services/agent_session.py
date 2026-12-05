@@ -104,6 +104,8 @@ class AgentSessionService:
         prompt: Content | None = None,
         machine_id: str | None = None,
         direct: bool = False,
+        repository: str | None = None,
+        branch: str | None = None,
     ) -> AgentSession:
         """The session, state ``starting``, at once; the agent starts on the
         serving engine, then takes ``prompt`` if given.
@@ -113,7 +115,9 @@ class AgentSessionService:
         the caller's). ``direct``: ask to run there directly as the user; the
         agent runs in the machine's sandbox unless the organisation and the
         machine's node allow it too. The session's ``direct`` is its real
-        mode."""
+        mode. ``repository`` (``<owner>/<name>`` of the platform's forge) is
+        cloned into the session's sandbox, on ``branch`` when given (checked
+        out, or made)."""
         request = message(
             pb.StartRequest,
             {
@@ -123,6 +127,8 @@ class AgentSessionService:
                 "prompt": _blocks(prompt) if prompt else [],
                 "machine_id": machine_id,
                 "direct": direct,
+                "repository": repository,
+                "branch": branch,
             },
         )
         return decode((await self._call("start", request)).session)

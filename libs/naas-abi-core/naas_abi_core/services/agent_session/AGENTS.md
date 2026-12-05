@@ -61,6 +61,7 @@ agent_session/
 │   ├── ProfileStoreInMemoryAdapter.py
 │   ├── profile_codec.py                    # profiles, and a session's profile copy <-> documents
 │   ├── CredentialDeliveryAdapters.py       # in memory (tests), local (single-user development)
+│   ├── OpenShellSandboxAdapters.py         # one OpenShell sandbox per session: transport, sandboxes, credentials
 │   ├── AgentTransportLocalProcessAdapter.py  # development only
 │   ├── AgentTransportInMemoryAdapter.py      # tests: agents as coroutines
 │   ├── AgentTransportMachineAdapter.py       # agents on enrolled machines (node/v1), and the routing
@@ -96,7 +97,10 @@ version, protocol version, `loadSession`), mode, current turn id, open
 requests (id and kind), `last_seq`, runner (the engine instance id that runs
 its agent, or none), created, updated and last-activity times, and the
 machine it runs on (`machine_id`, none on ABI) with its mode (`direct`, the
-mode it got, not the one asked). It also keeps a **copy of its resolved
+mode it got, not the one asked), its sandbox (`environment_id`, an
+environment of `coding_environment`, set at its first start and kept as a
+record after the sandbox goes), and the `repository` and `branch` cloned into
+that sandbox. It also keeps a **copy of its resolved
 profile** (`profile`: the program's command, environment, model, prompt and
 the names of its secrets, never a value): a change or a delete of the profile
 does not change a session that runs, and a resume starts the same agent.
@@ -115,7 +119,7 @@ does not change a session that runs, and a resume starts the same agent.
 
 | Operation | What it does |
 |---|---|
-| `start(workspace_id, profile_id, title?, prompt?, machine_id?, direct?)` | Checks `StartSession`, the machine ("Sessions on a machine"), `UseProfile` on the profile, the profile itself and the workspace's offer (the feature and the profile's model: a refusal is a 403 at once, no session, no agent), and the live-agent limit; writes the session (`starting`) with its profile copy and returns at once. In the background: open the transport, `initialize`, `session/new`, `session/set_mode` if the profile names a mode, then the first prompt if given. |
+| `start(workspace_id, profile_id, title?, prompt?, machine_id?, direct?, repository?, branch?)` | Checks `StartSession`, the machine ("Sessions on a machine"), the `repository` and `branch` names ([Sandboxes](#sandboxes); `INVALID_REQUEST`), `UseProfile` on the profile, the profile itself and the workspace's offer (the feature and the profile's model: a refusal is a 403 at once, no session, no agent), and the live-agent limit; writes the session (`starting`) with its profile copy and returns at once. In the background: open the transport, `initialize`, `session/new`, `session/set_mode` if the profile names a mode, then the first prompt if given. |
 | `prompt(session, content)` | Returns the turn id at once; the turn runs in the background. On `stopped`, it resumes first. A turn running: `TURN_RUNNING`. |
 | `answer(session, request_id, Answer)` | A permission takes an offered `option_id`; a question takes `action` (`accept` with `content`, `decline`, `cancel`). Not open: `REQUEST_NOT_OPEN`; an option not offered: `INVALID_ANSWER`. |
 | `cancel(session)` | Sends `session/cancel` and answers each open request with `cancelled`, as ACP requires. The turn ends with the agent's `cancelled`. A turn not sent to the agent yet ends at once with `cancelled`. No turn: nothing (returns False, no audit event). A process that does not run the runner: `UNAVAILABLE`. |
@@ -267,13 +271,14 @@ effort; the store is the truth.
 | Port | Adapters |
 |---|---|
 | `SessionStore` | `SessionStoreDocumentAdapter` (namespace `naas_abi_core.services.agent_session`, collections `sessions` and `events`; indexes `owner`, `workspace_id`, `state`, `created_at` and `session_id`, `seq`), `SessionStoreInMemoryAdapter` |
-| `AgentTransport` | `AgentTransportLocalProcessAdapter` (development), `AgentTransportInMemoryAdapter` (tests), `AgentTransportMachineAdapter` (enrolled machines, over `node/v1`), `AgentTransportRoutingAdapter` (a launch spec with a `machine_id` to the machine adapter, else the default). A sandbox adapter implements the same port. |
+| `AgentTransport` | `AgentTransportLocalProcessAdapter` (development), `AgentTransportInMemoryAdapter` (tests), `AgentTransportMachineAdapter` (enrolled machines, over `node/v1`), `AgentTransportRoutingAdapter` (a launch spec with a `machine_id` to the machine adapter, else the default), `AgentTransportOpenShellAdapter` (the session's OpenShell sandbox, see [Sandboxes](#sandboxes)). |
 | `LivePublisher` | `LivePublisherBusAdapter` (topic `agent_session`, routing key = session id; one bus subscription per process, to `#`, fanned out locally), `LivePublisherInMemoryAdapter`. The topic carries every user's sessions, and the bus checks no subscriber: it is a **reserved topic root** (`iam/broker.py` `RESERVED_TOPIC_ROOTS`), so no module manifest can be granted it, even approved. Clients read events through `events`/`stream` (`ReadEvents`). |
 | `WaitNotifier` | `WaitNotifierNotificationAdapter` (default: the engine's notification service, see [Waits](#waits)); `WaitNotifierNoopAdapter`; `WaitNotifierRecordingAdapter` for tests |
 | `ProfileResolver` | `ProfileCatalog` (`ProfileService.py`): the engine configuration's programs and built-in profiles, and the workspace profiles of a `ProfileStore` |
 | `ProfileStore` | `ProfileStoreDocumentAdapter` (the same namespace, collection `profiles`, id `<workspace id>:<profile id>`, index `workspace_id`; compare-and-set on `version`), `ProfileStoreInMemoryAdapter`. Contract: `tests/agent_session__profile_store__generic_test.py` |
 | `OfferCheck` | Registered by the host that knows the workspaces' offers (Nexus, at its start: `register_offer_check`); `OfferCheckStaticAdapter` for tests. No adapter: every check refuses |
-| `CredentialDelivery` | How an agent gets its profile's secrets and its MCP key: `CredentialDeliveryInMemoryAdapter` (tests), `CredentialDeliveryLocalAdapter` (`single_user_development` only: the secret service's values, by name, into the local agent's environment). A sandbox adapter delivers them its own way |
+| `CredentialDelivery` | How an agent gets its profile's secrets and its MCP key: `CredentialDeliveryInMemoryAdapter` (tests), `CredentialDeliveryLocalAdapter` (`single_user_development` only: the secret service's values, by name, into the local agent's environment), `CredentialDeliveryOpenShellAdapter` (credentials of the session's sandbox: placeholders only, see [Sandboxes](#sandboxes)) |
+| `SessionSandboxes` | `SessionSandboxesOpenShellAdapter`: one sandbox for each session, through `coding_environment` ([Sandboxes](#sandboxes)). None: no sandbox |
 | `Clock`, `Ids` | `SystemClock`, `RandomIds`; `FakeClock`, `SequentialIds` |
 | `MachineStore` | `MachineStoreDocumentAdapter` (the same namespace, collections `machines` (indexes `owner`, `state`, `created_at`, `subject_token`) and `machine_codes` (index `owner`)), `MachineStoreInMemoryAdapter`. Contract: `tests/agent_session__machine_store__generic_test.py` |
 | `MachineAccounts` | `MachineAccountsIAMAdapter`: the engine's IAM, as `engine` |
@@ -318,6 +323,93 @@ environment (`utils/process_environment.py`) plus the launch spec's values:
 never the engine's own environment or provider keys. Each agent has its own
 process group; `close` stops the group and every descendant (read from
 `/proc`), first with SIGTERM, then SIGKILL.
+
+## Sandboxes
+
+With `transport.adapter: openshell` and `credentials: openshell`, each
+session that runs on ABI (not on a machine) has **one OpenShell sandbox** of
+its own. Three adapters of `adapters/secondary/OpenShellSandboxAdapters.py`
+share it, over the engine's `coding_environment` (its OpenShell adapter).
+**Each call acts for the session's owner**: the `engine` service account on
+behalf of the owner, in the container of the session's start. A call fails
+when the owner lost the right (no sandbox, a `start_failed` error).
+
+**Its life.**
+
+- At each start of the agent (the first start, a resume, a prompt on
+  `stopped`), the runner calls `SessionSandboxes.ensure` **before the
+  credentials**: it finds or makes the sandbox `<name_prefix><session id>`
+  from the configured template (`coding_environment.provision`, which adopts
+  the owner's sandbox of that name in that workspace), waits until it is
+  ready, and records its `environment_id` on the session.
+- The sandbox **stays while the session is `stopped`** (idle stop, agent
+  exit, engine restart): a resume finds its files and the agent's own session
+  store.
+- **A close deletes it**, and so does a **failed first start** (the session
+  is `failed`). A failed resume leaves the session `stopped` and keeps it. A
+  delete that fails is a warning, never a failed close.
+- **The engine that takes the lease sweeps** (`_adopt_leftovers`, then
+  `SessionSandboxes.sweep`): it lists every sandbox as `engine`
+  (`ListAllEnvironments`), and deletes, for its owner, each sandbox of this
+  prefix whose session is `closed`, `failed` or not in the store. A session
+  that cannot be read keeps its sandbox. A refused list is a warning: the next
+  lease tries again.
+
+**The agent process** (`AgentTransportOpenShellAdapter`):
+`coding_environment.open_process` with argv `[command, *args]`, the launch
+spec's own environment written in full (the sandbox's defaults go under it,
+its credential placeholders over it; nothing of the engine's environment),
+and the working folder `/sandbox/<repository name>` (or `/sandbox`), plus the
+profile's relative `cwd`. `close` kills the process; the sandbox's wrapper
+stops every process that it left (F6). A launch spec that holds a secret
+value is refused. It passes the transport contract with the fake gateway.
+
+**The secrets** (`CredentialDeliveryOpenShellAdapter.launch`): each filled
+slot's secret goes to this one sandbox with `coding_environment.grant_secret`
+(`GrantSecret` on the environment, `secret:Use` on the key, for the owner),
+as the **provider type that the program's slot names** (`abi-claude-code`,
+`abi-opencode`), never a type of a request or of a workspace profile. The
+agent's environment holds a placeholder (`openshell:resolve:env:...`); the
+sandbox's proxy puts the value in place at the provider's endpoints only, for
+its binaries only. `launch` returns no value.
+
+**The MCP key** (`mcp_headers`, `rotate`, `revoke`): the runner gets the
+session's key from `mcp_key` (a callable of the service; none: no MCP server)
+and gives it to the adapter in process. The key goes in **its own provider**
+(profile `abi-mcp`, variable `ABI_MCP_KEY`, a bearer credential with a
+stable placeholder), attached to this sandbox only
+(`coding_environment.grant_credential`). The header of `session/new` and
+`session/load` (server `abi`, `mcp_url`) carries the **placeholder**, read
+from the sandbox (`credential_placeholder`): the agent never holds the key.
+`rotate` gives a new value under the same placeholder
+(`coding_environment.rotate_credential`: OpenShell's `UpdateProvider`, not
+`RotateProviderCredential`, which starts a refresh that the gateway owns and
+takes no value); a process that runs sends the new value at its next request.
+At the end of the agent (idle stop, close, failure, engine shutdown) `revoke`
+detaches and deletes the MCP provider and the secrets' grants.
+
+**Egress.** `use_mcp_endpoint(mcp_url)`: the service sets it at
+`set_services`. The host of `mcp_url` goes on the allow-list of new sandboxes
+for the agent binaries (`/usr/local/bin/claude`, `codex`, `opencode`), with
+the `abi-mcp` profile's endpoint. Set `mcp_url` to the route as a sandbox
+reaches it.
+
+**A repository and a branch** (`start(..., repository, branch)`, the NATS
+contract, the SDK client, the Nexus route): `repository` is `<owner>/<name>`
+of the platform's forge and goes to `provision`, which clones it with a git
+token minted for the owner (`source_control`; the owner's forge user must
+exist). `branch` is checked out, or made from the default branch when the
+repository has none of that name. Both names are checked
+(`repository_ok`, `branch_name_ok`) and given after `--` in the clone script.
+A start refuses them (`INVALID_REQUEST`) where no sandbox runs, with a
+`machine_id`, or a branch with no repository. An existing sandbox keeps its
+clone.
+
+**Launch settings** (the example programs, the env written out): Claude
+Code: mode `default` (its adapter starts in `auto`), `ANTHROPIC_MODEL`,
+`CLAUDE_CODE_EXECUTABLE=/usr/local/bin/claude` (the proxy checks the binary's
+path), `MCP_TOOL_TIMEOUT`. OpenCode: `OPENCODE_CONFIG_CONTENT` with its model
+and `experimental.mcp_timeout`.
 
 ## Programs and profiles
 
@@ -378,7 +470,7 @@ load); `sandbox` is the only other value.
 |---|---|---|
 | `acp_meta` | `_meta.systemPrompt = {"append": <prompt>}` in `session/new` and `session/load`: added to the agent's own system prompt | Claude Code: `claude-agent-acp` reads it (seen in the adapter's source at 0.113.0) |
 | `config` | the program's configuration key `config_prompt_key` in `config_env` | a program whose configuration key adds to its base prompt |
-| `first_prompt` | the prompt is the first text block of the first prompt of each start of the agent; it stays pending until a prompt with it returns (a failed or cancelled first prompt gives it to the next one) | OpenCode: its configuration's prompt key replaces its base prompt, and that key changed between versions, so the example program uses `first_prompt`. Check it on the version in the image |
+| `first_prompt` | the prompt is the first text block of the first prompt of each start of the agent; it stays pending until a prompt with it returns (a failed or cancelled first prompt gives it to the next one) | OpenCode: its configuration's prompt key replaces its base prompt, and that key changed between versions; its `instructions` key takes files or paths only, not text (checked live). So the example program uses `first_prompt`. Check it on the version in the image |
 
 **The offer check.** A session runs only where its workspace offers the
 feature `agent_session` and the profile's model (`OfferCheck`, asked with the
@@ -418,7 +510,9 @@ development only. **A shared deployment's adapter resolves each secret name
 in the session's workspace, for the session's owner**: a workspace admin
 names a secret in a profile, so a name must never reach a secret of another
 workspace or of the platform. A profile with secrets and no
-`CredentialDelivery` fails its start (`start_failed`).
+`CredentialDelivery` fails its start (`start_failed`). In a sandbox, each
+secret is granted as the provider type of the program's slot
+([Sandboxes](#sandboxes)).
 
 **On an enrolled machine** nothing is delivered (no `launch`, no
 `secret_env`; the machine adapter refuses a launch spec with one): the node
@@ -427,7 +521,8 @@ them in `placement["credentials"]`: the program's `machine_credentials`, then
 the variable of each filled slot (`ANTHROPIC_API_KEY`, never the secret's
 name in the workspace). A node without one refuses the open
 (`CREDENTIAL_MISSING`, with the variable's name). `mcp_url`: ABI's MCP
-route as an agent sees it (configured; used by the MCP key's delivery).
+route as an agent sees it (configured; the MCP server of `session/new` when
+the service has an `mcp_key`, and the sandboxes' egress).
 
 A profile can set a first mode with `mode` (`session/set_mode` after
 `session/new`): Claude Code's adapter starts in mode `auto`, which runs shell
@@ -850,10 +945,12 @@ services:
     store: document              # or in_memory
     live: bus                    # or in_memory
     transport:
-      adapter: local_process     # or in_memory, custom
+      adapter: local_process     # or in_memory, openshell, custom
       config:
         root: storage/agent_sessions
         single_user_development: true
+      # openshell: one sandbox per session, through coding_environment
+      # config: {template: agents, name_prefix: agent-, ready_timeout_seconds: 300}
     programs:                    # what runs: only the configuration sets them
       - id: fake
         command: python
@@ -868,7 +965,7 @@ services:
         program: fake
         model: fake-model
     offer_check: true            # false: single_user_development only
-    credentials: none            # in_memory, or local (single_user_development only)
+    credentials: none            # in_memory, openshell (with transport openshell), or local (single_user_development only)
     mcp_url: null                # ABI's MCP route as an agent sees it
     single_user_development: false  # true: offer_check false, credentials local, runs local
     max_live_agents: 8
@@ -890,9 +987,12 @@ key for it. The machine store follows
 enrolled machines and the agents' folders for deploys that hand over.
 `EngineConfiguration_AgentSessionService.py` holds two example programs,
 `CLAUDE_CODE` (`claude-agent-acp`, `acp_meta`, mode `default`,
-`DISABLE_AUTOUPDATER`, `TMPDIR`) and `OPENCODE` (`opencode acp`, its model in
-`OPENCODE_CONFIG_CONTENT`, `first_prompt`), and its docstring shows them in
-YAML. Unique ids; a profile is checked against its program at load.
+`DISABLE_AUTOUPDATER`, `TMPDIR`, `MCP_TOOL_TIMEOUT`, slot provider
+`abi-claude-code`) and `OPENCODE` (`opencode acp`, its model and
+`experimental.mcp_timeout` in `OPENCODE_CONFIG_CONTENT`, `first_prompt`, slot
+provider `abi-opencode`), and its docstring shows them in YAML.
+`credentials: openshell` and `transport.adapter: openshell` go together: the
+engine needs `coding_environment` on its OpenShell adapter. Unique ids; a profile is checked against its program at load.
 A profile in the shape of earlier versions (`command`, `args`, `cwd`,
 `placement` or `image` under `profiles:`) is refused with a message that
 points to `programs:`: declare the program there, then set the profile's
@@ -907,7 +1007,8 @@ restart (`loadSession: true`). Words in the prompt choose what it does: `text`,
 `tool`, `diff`, `plan`, `permission`, `question` (only with form elicitation),
 `usage`, `mode`, `wait` (until a cancel), `hold` (until a file `release` in
 `DIR`), `error`, `env`, `system` (the system prompt the client gave in
-`_meta.systemPrompt`), `stderr`, `spawn` (a child `sleep 300`), `exit`
+`_meta.systemPrompt`), `mcp` (the MCP servers of the session's new or load:
+name, URL, headers), `stderr`, `spawn` (a child `sleep 300`), `exit`
 (status 3). Modes: `auto` (first) and `default`. The in-memory transport runs
 it as a coroutine (`serve`).
 
@@ -958,6 +1059,18 @@ uv run pytest libs/naas-abi-sdk/tests/test_agent_session.py
   `first_prompt`; the profile copy outlives an update and a delete; secrets
   from `CredentialDelivery` and their revoke; a workspace admin manages
   profiles, a member lists and uses them; the workspace is the container's.
+- `adapters/secondary/OpenShellSandboxAdapters_test.py` (the fake OpenShell
+  gateway): the `AgentTransport` contract in a sandbox; the launch env only;
+  one sandbox per session, recorded on it; the model key granted as the
+  program slot's provider type and the MCP key in its own provider, the
+  agent and the header with placeholders only, no value in a log or an
+  event; a new key under the same placeholder; the sandbox stays while
+  `stopped` and goes at the close; a failed start deletes it; an owner with
+  no right gets none; the sweep of closed and gone sessions, and a refused
+  sweep; the repository and branch checks.
+- `adapters/secondary/OpenShellSandboxAdapters_live_test.py`: the same with a
+  real OpenShell gateway and agent image (skipped unless configured; see its
+  docstring).
 - `agent_session__profile_store__generic_test.py` and
   `adapters/secondary/ProfileStoreDocumentAdapter_test.py`: the
   `ProfileStore` contract in memory, on SQLite and on PostgreSQL documents.
