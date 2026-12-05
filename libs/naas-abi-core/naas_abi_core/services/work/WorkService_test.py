@@ -281,7 +281,15 @@ def test_workflows_are_listed_copied_changed_made_default_and_deleted(work):
         with pytest.raises(WorkConflict):
             work.update_workflow(WS, copy.id, definition, copy.version)
 
-        assert work.set_default_workflow(WS, copy.id).default is True
+        # What an update gives back is what is stored: its version is the next update's.
+        assert changed == work.get_workflow(WS, copy.id)
+        again = work.update_workflow(
+            WS, copy.id, {**definition, "name": "Lightest"}, changed.version
+        )
+        assert again.version > changed.version
+
+        chosen = work.set_default_workflow(WS, copy.id)
+        assert chosen.default is True and chosen == work.get_workflow(WS, copy.id)
         work.set_default_workflow(WS, standard.id)
         work.delete_workflow(WS, copy.id)
         assert copy.id not in [w.id for w in work.list_workflows(WS)]
