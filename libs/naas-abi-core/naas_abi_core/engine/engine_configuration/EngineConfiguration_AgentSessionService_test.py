@@ -248,6 +248,35 @@ def test_development_settings_need_single_user_development():
     assert service.mcp_url.endswith("/api/agent-sessions/mcp")
 
 
+def test_session_keys_come_from_the_engines_iam_and_live_eight_hours_by_default():
+    from naas_abi_core.services.agent_session.adapters.secondary.McpSessionKeyAdapters import (
+        McpSessionKeyIAMAdapter,
+        McpSessionKeyInMemoryAdapter,
+    )
+
+    base = {
+        "store": "in_memory",
+        "live": "in_memory",
+        "transport": {"adapter": "in_memory"},
+    }
+    service = AgentSessionServiceConfiguration(**base).load()
+    assert isinstance(service.mcp_keys, McpSessionKeyIAMAdapter)
+    assert service.runner.settings.mcp_key_seconds == 8 * 3600
+    service = AgentSessionServiceConfiguration(
+        **base, mcp_keys="in_memory", mcp_key_seconds=3600
+    ).load()
+    assert isinstance(service.mcp_keys, McpSessionKeyInMemoryAdapter)
+    assert service.runner.settings.mcp_key_seconds == 3600
+    assert (
+        AgentSessionServiceConfiguration(**base, mcp_keys="none").load().mcp_keys
+        is None
+    )
+    # IAM allows a day at most; less than ten minutes would renew all the time.
+    for seconds in (599, 86401):
+        with pytest.raises(ValueError):
+            AgentSessionServiceConfiguration(**base, mcp_key_seconds=seconds)
+
+
 def test_a_profile_runs_locally_only_in_single_user_development():
     local = {"id": "here", "program": "fake", "model": "fake-model", "runs": "local"}
     with pytest.raises(ValueError, match="single-user development"):

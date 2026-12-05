@@ -31,6 +31,13 @@ Words in the prompt choose what it does, in their order:
 ``stderr``      writes a line to stderr
 ``spawn``       starts a child ``sleep 300``, its pid in ``child.pid``
 ``exit``        stops with exit status 3
+``servers``     says the MCP servers of its ``session/new`` or ``session/load``:
+                name, URL and the names of their headers (never a value)
+``agents``      calls the tool ``list_agents`` of the MCP server ``abi`` and
+                says its answer
+``ask``         calls the tool ``ask`` of the MCP server ``abi`` (``Which
+                colour?``, red or blue) and says its answer; a cancel of the
+                turn stops the call
 ==============  ===========================================================
 
 With no known word, it answers ``echo: <the prompt>``.
@@ -112,6 +119,8 @@ class FakeAcpAgent:
         self._modes: dict[str, str] = {}
         # The ``_meta.systemPrompt`` of each session's new or load, as given.
         self._system: dict[str, Any] = {}
+        # The MCP servers of each session's new or load: (name, URL, headers).
+        self._mcp: dict[str, list[tuple[str, str, dict[str, str]]]] = {}
         self._tools = 0
 
     def on_connect(self, conn: AgentSideConnection) -> None:
@@ -162,6 +171,7 @@ class FakeAcpAgent:
         session_id = uuid.uuid4().hex
         self._history(session_id).touch()
         self._system[session_id] = kwargs.get("systemPrompt")
+        self._mcp[session_id] = _servers(kwargs.get("mcp_servers"))
         return NewSessionResponse(
             session_id=session_id, modes=self._mode_state(session_id)
         )
@@ -175,6 +185,7 @@ class FakeAcpAgent:
                 {"sessionId": session_id, "reason": "unknown"}
             )
         self._system[session_id] = kwargs.get("systemPrompt")
+        self._mcp[session_id] = _servers(kwargs.get("mcp_servers"))
         for line in history.read_text().splitlines():
             if not line.strip():
                 continue
@@ -433,12 +444,104 @@ class FakeAcpAgent:
         child = await asyncio.create_subprocess_exec("sleep", "300")  # a test child
         (self.state / "child.pid").write_text(str(child.pid))
 
+    async def _do_servers(self, session_id: str, cancelled: asyncio.Event) -> None:
+        """Say the MCP servers it got: never a header's value."""
+        await self._say(
+            session_id,
+            json.dumps(
+                {
+                    "mcp_servers": [
+                        {"name": name, "url": url, "headers": sorted(headers)}
+                        for name, url, headers in self._mcp.get(session_id, [])
+                    ]
+                }
+            ),
+        )
+
+    async def _do_agents(self, session_id: str, cancelled: asyncio.Event) -> str | None:
+        return await self._tool(session_id, cancelled, "list_agents", {})
+
+    async def _do_ask(self, session_id: str, cancelled: asyncio.Event) -> str | None:
+        return await self._tool(
+            session_id,
+            cancelled,
+            "ask",
+            {"question": "Which colour?", "choices": ["red", "blue"]},
+        )
+
+    async def _tool(
+        self,
+        session_id: str,
+        cancelled: asyncio.Event,
+        name: str,
+        arguments: dict[str, Any],
+    ) -> str | None:
+        """Call a tool of the MCP server ``abi`` with the headers the client
+        gave, and say its answer; ``cancelled`` when the turn is cancelled
+        first."""
+        server = next((s for s in self._mcp.get(session_id, []) if s[0] == "abi"), None)
+        if server is None:
+            await self._say(session_id, f"{name}: no MCP server abi")
+            return None
+        call = asyncio.ensure_future(_call_tool(server[1], server[2], name, arguments))
+        stop = asyncio.ensure_future(cancelled.wait())
+        try:
+            await asyncio.wait({call, stop}, return_when=asyncio.FIRST_COMPLETED)
+        finally:
+            stop.cancel()
+        if not call.done():
+            call.cancel()
+            return "cancelled"
+        await self._say(session_id, f"{name}: {call.result()}")
+        return None
+
     async def _do_exit(self, session_id: str, cancelled: asyncio.Event) -> None:
         if self._exit_hook is not None:
             self._exit_hook(3)
             await asyncio.Event().wait()  # stopped from outside
         sys.stderr.flush()
         os._exit(3)
+
+
+def _servers(given: Any) -> list[tuple[str, str, dict[str, str]]]:
+    """The HTTP MCP servers of a ``session/new`` or ``session/load``."""
+    found = []
+    for server in given or ():
+        data = server if isinstance(server, dict) else server.model_dump()
+        if data.get("type") != "http" or not data.get("url"):
+            continue
+        headers = {h["name"]: h["value"] for h in data.get("headers") or ()}
+        found.append((str(data.get("name") or ""), str(data["url"]), headers))
+    return found
+
+
+async def _call_tool(
+    url: str, headers: dict[str, str], name: str, arguments: dict[str, Any]
+) -> str:
+    """One MCP tool call over streamable HTTP: its text and structured content,
+    or what failed (the error's type and HTTP status, never a header)."""
+    from fastmcp import Client
+    from fastmcp.client.transports import StreamableHttpTransport
+
+    try:
+        async with Client(StreamableHttpTransport(url, headers=headers)) as client:
+            result = await client.call_tool(name, arguments, raise_on_error=False)
+    except Exception as exc:  # noqa: BLE001 - said to the client, as a fact
+        status = getattr(getattr(exc, "response", None), "status_code", None)
+        for inner in getattr(exc, "exceptions", ()) or ():
+            status = status or getattr(
+                getattr(inner, "response", None), "status_code", None
+            )
+        return json.dumps({"error": type(exc).__name__, "status": status})
+    text = "".join(getattr(block, "text", "") for block in result.content)
+    return json.dumps(
+        {
+            "is_error": result.is_error,
+            "text": text,
+            "data": getattr(result, "structured_content", None),
+        },
+        default=str,
+    )
 
 
 async def serve(end: Any, *, state_dir: str, in_process: bool = False) -> None:

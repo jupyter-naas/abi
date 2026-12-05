@@ -15,6 +15,11 @@ the library refuses that method unless ``use_unstable_protocol`` is on).
 
 No turn deadline and no "no event" limit. An idle agent (no turn, no open
 request) stops after ``idle_stop_seconds``.
+
+ABI tools: an agent whose profile has tools gets ABI's MCP server in
+``session/new`` and ``session/load``, with a session key minted at each start
+of the agent (``McpSessionKey``), renewed at half its life and revoked when
+the agent stops.
 """
 
 from __future__ import annotations
@@ -27,6 +32,7 @@ import threading
 from collections.abc import Awaitable, Callable, Coroutine, Iterator
 from concurrent.futures import Future
 from dataclasses import dataclass, field
+from datetime import datetime, timedelta
 from typing import Any, cast
 
 from acp import PROTOCOL_VERSION, RequestError
@@ -45,6 +51,8 @@ from acp.schema import (
     ElicitationCapabilities,
     ElicitationFormCapabilities,
     FileSystemCapabilities,
+    HttpHeader,
+    HttpMcpServer,
     Implementation,
     RequestPermissionResponse,
     TextContentBlock,
@@ -75,6 +83,7 @@ from naas_abi_core.services.agent_session.AgentSessionPorts import (
     InvalidAnswerError,
     LaunchSpec,
     LivePublisher,
+    NoTurnError,
     Profile,
     ProfileResolver,
     RequestNotOpenError,
@@ -89,6 +98,11 @@ from naas_abi_core.services.agent_session.AgentSessionPorts import (
     StoreConflict,
     TurnRunningError,
     WaitNotifier,
+)
+from naas_abi_core.services.agent_session.McpKeyPorts import (
+    MCP_SERVER_NAME,
+    McpKey,
+    McpSessionKey,
 )
 from naas_abi_core.services.agent_session.ProfilePorts import CredentialDelivery
 
@@ -114,6 +128,8 @@ class RunnerSettings:
     text_merge_seconds: float = 0.25
     text_merge_bytes: int = 4096
     max_event_bytes: int = 256 * 1024
+    # A session key's life (IAM allows a day at most): renewed at half of it.
+    mcp_key_seconds: float = 8 * 3600.0
 
 
 class _Fenced(Exception):
@@ -173,6 +189,14 @@ class _Live:
     # ``CredentialDelivery.launch`` gave this agent its credentials: they are
     # revoked when it stops.
     credentials_given: bool = False
+    # The session key of this agent's ABI tools (None: no tools), when it was
+    # minted (renewed at half its life), and a renewal in progress.
+    mcp_key: McpKey | None = None
+    mcp_key_minted_at: datetime | None = None
+    renewing: bool = False
+    # The detail of the ``starting`` status of a bring-up that loads the
+    # session (None: ``resume``).
+    bring_up_detail: str | None = None
 
 
 def _core_version() -> str:
@@ -400,6 +424,8 @@ class AcpRunner:
         offer_refusal: OfferRefusal | None = None,
         credentials: CredentialDelivery | None = None,
         audit: Callable[[object], None] | None = None,
+        mcp_keys: McpSessionKey | None = None,
+        mcp_url: str | None = None,
     ) -> None:
         self.store, self.transport, self.publisher = store, transport, publisher
         self.waits, self.profiles, self.clock, self.ids = waits, profiles, clock, ids
@@ -409,6 +435,9 @@ class AcpRunner:
         self.offer_refusal = offer_refusal
         self.credentials = credentials
         self.audit = audit
+        # ABI's MCP route, and the keys an agent calls it with.
+        self.mcp_keys = mcp_keys
+        self.mcp_url = mcp_url
         self.instance_id: str | None = None
         # Guards _lives, and each live session's stopping, turn and requests.
         self._lock = threading.RLock()
@@ -648,6 +677,22 @@ class AcpRunner:
         """Stop the idle agents now (the periodic check does it too); their ids."""
         return self._call(self._stop_idle())
 
+    def renew_keys(self) -> list[str]:
+        """Renew the session keys past half their life now (the periodic check
+        does it too); the ids of the sessions whose key was renewed."""
+        return self._call(self._renew_keys())
+
+    def open_question(self, session_id: str, data: dict[str, Any]) -> str:
+        """A question of the agent through ABI's MCP tool ``ask``: the
+        ``question`` event and its wait, as ``elicitation/create`` writes them;
+        its request id at once. The answer (``answer``) writes
+        ``question_answer``; the MCP route follows the events until it."""
+        with self._lock:
+            live = self._usable(session_id)
+            if live is None or not live.ready or live.turn_id is None:
+                raise NoTurnError(f"No turn runs in session {session_id}")
+        return str(self._call(self._question(live, data)))
+
     # -- writes (loop thread) -------------------------------------------------------
 
     def _emit(
@@ -723,6 +768,10 @@ class AcpRunner:
         return bool(stored) and stored[0] == event
 
     def _save(self, live: _Live, **changes: Any) -> None:
+        state = changes.get("state")
+        if state is not None and state not in LIVE_STATES:
+            # No live agent: no key the MCP route takes (it is revoked too).
+            changes.setdefault("mcp_key", None)
         session = live.session.but(**changes)
         try:
             live.session = self.store.put_session(session)
@@ -929,6 +978,58 @@ class AcpRunner:
         title: str,
     ) -> tuple[Answer | None, str]:
         """Open a request, wait for its answer (no limit), write the answer."""
+        request_id, future = self._request_now(
+            live, kind, data, option_ids=option_ids, title=title
+        )
+        answer, by = await future  # cancelled with the turn or the connection
+        self._answered(live, request_id, kind, answer, by)
+        return answer, by
+
+    async def _question(self, live: _Live, data: dict[str, Any]) -> str:
+        """The question of the MCP tool ``ask``: written and waiting now; its
+        answer is written when it comes, by a task of the live session (a
+        close or an interruption cancels it, and the requests close then)."""
+        if live.stopping or live.turn_id is None:
+            raise NoTurnError(f"No turn runs in session {live.session.id}")
+        try:
+            request_id, future = self._request_now(
+                live,
+                EventKind.QUESTION,
+                data,
+                title=str(data.get("message") or "Question"),
+            )
+        except _Fenced:
+            asyncio.ensure_future(self._drop(live))
+            raise SessionClosedError(
+                f"Session {live.session.id} is closed, or held by another engine"
+            ) from None
+
+        async def answered() -> None:
+            try:
+                answer, by = await future
+            except asyncio.CancelledError:
+                return  # closed with the turn: ``_close_requests`` wrote it
+            try:
+                self._answered(live, request_id, EventKind.QUESTION, answer, by)
+            except _Fenced:
+                await self._drop(live)
+            except Exception as exc:  # noqa: BLE001 - the turn ends, never stuck
+                self._fail_soon(live, exc)
+
+        self._spawn(live, answered())
+        return request_id
+
+    def _request_now(
+        self,
+        live: _Live,
+        kind: EventKind,
+        data: dict[str, Any],
+        *,
+        option_ids: tuple[str, ...] = (),
+        title: str,
+    ) -> tuple[str, asyncio.Future[tuple[Answer | None, str]]]:
+        """Write a request's event, move the session to ``waiting`` and open
+        its wait; the request id and the future of its answer."""
         request_id = self.ids.new("request")
         future: asyncio.Future[tuple[Answer | None, str]] = (
             asyncio.get_running_loop().create_future()
@@ -952,9 +1053,7 @@ class AcpRunner:
                 live.requests.pop(request_id, None)
             raise
         self.waits.open(live.session, request_id, kind, title)
-        answer, by = await future  # cancelled with the turn or the connection
-        self._answered(live, request_id, kind, answer, by)
-        return answer, by
+        return request_id, future
 
     def _answered(
         self,
@@ -1088,7 +1187,9 @@ class AcpRunner:
             self._status(
                 live,
                 SessionState.STARTING,
-                "resume" if load else (placement or {}).get("detail"),
+                (live.bring_up_detail or "resume")
+                if load
+                else (placement or {}).get("detail"),
                 extra=extra,
                 runner=self.instance_id,
             )
@@ -1099,6 +1200,7 @@ class AcpRunner:
                 session.profile_id, session.workspace_id
             )
             secret_env = await self._credentials_for(live, profile)
+            mcp_servers = await self._mcp_servers(live, profile)
             connection = await self._open(
                 LaunchSpec(
                     command=profile.command,
@@ -1147,7 +1249,7 @@ class AcpRunner:
                 loaded = await client.load_session(
                     cwd=connection.cwd,
                     session_id=session.acp_session_id,
-                    mcp_servers=[],
+                    mcp_servers=mcp_servers,
                     **_prompt_meta(profile),
                 )
                 await _updates_handled(client, session.acp_session_id)
@@ -1160,7 +1262,9 @@ class AcpRunner:
                 acp_session_id = session.acp_session_id
             else:
                 created = await client.new_session(
-                    cwd=connection.cwd, mcp_servers=[], **_prompt_meta(profile)
+                    cwd=connection.cwd,
+                    mcp_servers=mcp_servers,
+                    **_prompt_meta(profile),
                 )
                 acp_session_id = created.session_id
                 live.prompt_pending = bool(
@@ -1229,6 +1333,107 @@ class AcpRunner:
         given = await asyncio.to_thread(self.credentials.launch, live.session, profile)
         live.credentials_given = True
         return given
+
+    async def _mcp_servers(self, live: _Live, profile: Profile) -> list[Any]:
+        """ABI's MCP server for an agent whose profile has tools: a new
+        session key (its id and reference on the session), in the header that
+        ``CredentialDelivery`` gives (the real key from the local adapter, a
+        placeholder from a sandbox's). None for a profile without tools, a
+        session on an enrolled machine (no ABI tools there yet), or an engine
+        with no MCP route, key adapter or credential delivery."""
+        if not profile.tools or live.session.machine_id:
+            return []
+        if self.mcp_url is None or self.mcp_keys is None or self.credentials is None:
+            logger.warning(
+                f"agent_session {live.session.id}: the profile has ABI tools, and "
+                "this engine gives no MCP server (mcp_url, credentials)"
+            )
+            return []
+        key = await self._mint_key(live, profile.tools)
+        headers = await asyncio.to_thread(
+            self.credentials.mcp_headers, live.session, key.value
+        )
+        return [
+            HttpMcpServer(
+                type="http",
+                name=MCP_SERVER_NAME,
+                url=self.mcp_url,
+                headers=[HttpHeader(name=k, value=v) for k, v in headers.items()],
+            )
+        ]
+
+    async def _mint_key(self, live: _Live, tools: tuple[str, ...]) -> McpKey:
+        """A new session key for ``live``'s agent; the session records its id
+        and reference (the MCP route takes only it)."""
+        assert self.mcp_keys is not None
+        now = self.clock.now()
+        key = await asyncio.to_thread(
+            self.mcp_keys.mint,
+            live.session,
+            ref=self.ids.new("mcp_key"),
+            tools=tools,
+            expires_at=now + timedelta(seconds=self.settings.mcp_key_seconds),
+        )
+        live.mcp_key, live.mcp_key_minted_at = key, now
+        self._audit_key("minted", live.session, key.key_id, key.expires_at)
+        self._save(live, mcp_key=key.record)
+        return key
+
+    def _audit_key(
+        self,
+        what: str,
+        session: Session,
+        key_id: str,
+        expires_at: datetime | None = None,
+        reason: str | None = None,
+    ) -> None:
+        """The audit event of a key's mint or revocation: its id, never its value."""
+        if self.audit is None:
+            return
+        from naas_abi_core.services.agent_session.ontologies.modules.AgentSessionEventOntology import (
+            AgentSessionMcpKeyMinted,
+            AgentSessionMcpKeyRevoked,
+        )
+
+        try:
+            if what == "minted":
+                self.audit(
+                    AgentSessionMcpKeyMinted(
+                        user=session.owner,
+                        session_id=session.id,
+                        key_id=key_id,
+                        expires_at=expires_at,
+                    )
+                )
+            else:
+                self.audit(
+                    AgentSessionMcpKeyRevoked(
+                        user=session.owner,
+                        session_id=session.id,
+                        key_id=key_id,
+                        reason=reason,
+                    )
+                )
+        except Exception as exc:  # noqa: BLE001 - an audit never stops an agent
+            logger.warning(
+                f"agent_session {session.id}: key audit failed ({type(exc).__name__})"
+            )
+
+    def _revoke_key(self, session: Session, key_id: str, reason: str) -> None:
+        """Revoke a session key (any thread). Never raised: a key that cannot
+        be revoked still expires, and the MCP route refuses it once the
+        session no longer names it."""
+        if self.mcp_keys is None:
+            return
+        try:
+            self.mcp_keys.revoke(session, key_id)
+        except Exception as exc:  # noqa: BLE001 - logged by type only: no value
+            logger.warning(
+                f"agent_session {session.id}: key revocation failed "
+                f"({type(exc).__name__})"
+            )
+            return
+        self._audit_key("revoked", session, key_id, reason=reason)
 
     async def _offer_refused(self, live: _Live, at: str) -> AgentSessionError | None:
         """The refusal of the session's workspace offer (the feature, the model
@@ -1387,6 +1592,16 @@ class AcpRunner:
             closing.append(
                 asyncio.ensure_future(
                     asyncio.to_thread(self._revoke_credentials, live.session)
+                )
+            )
+        key, live.mcp_key = live.mcp_key, None
+        if key is not None:
+            # Its session key too, at once: the MCP route refuses it from now.
+            closing.append(
+                asyncio.ensure_future(
+                    asyncio.to_thread(
+                        self._revoke_key, live.session, key.key_id, "agent stopped"
+                    )
                 )
             )
         if closing:
@@ -1839,6 +2054,9 @@ class AcpRunner:
                 # Claim it first: the runner it names, if it still runs, is
                 # fenced at its next write, before this one writes events.
                 claimed = self.store.put_session(session.but(runner=self.instance_id))
+                if claimed.mcp_key is not None:
+                    # The crashed agent's session key ends with it.
+                    self._revoke_key(claimed, claimed.mcp_key.key_id, "engine restart")
                 newest = self.store.newest_seq(claimed)
                 live = _Live(
                     session=claimed.but(last_seq=newest), context=_current_context()
@@ -1885,6 +2103,13 @@ class AcpRunner:
                     await self._stop_idle()
             except Exception as exc:  # noqa: BLE001
                 logger.warning(f"agent_session: idle check failed: {exc}")
+            try:
+                with as_service_account("engine"):
+                    await self._renew_keys()
+            except Exception as exc:  # noqa: BLE001
+                logger.warning(
+                    f"agent_session: key renewal failed ({type(exc).__name__})"
+                )
 
     async def _stop_idle(self) -> list[str]:
         now = self.clock.now()
@@ -1913,6 +2138,95 @@ class AcpRunner:
             finally:
                 self._forget(live)
         return [live.session.id for live in stopping]
+
+    # -- session keys ----------------------------------------------------------------
+
+    async def _renew_keys(self) -> list[str]:
+        """Renew each session key past half its life. A delivery that rotates
+        the key under a live agent (a sandbox's provider) gets the new key at
+        once; else the agent is stopped and started again with
+        ``session/load`` (a new key in its header), only when no turn runs and
+        no request is open. The old key is revoked."""
+        now = self.clock.now()
+        half = timedelta(seconds=self.settings.mcp_key_seconds / 2)
+        due: list[_Live] = []
+        with self._lock:
+            for live in self._lives.values():
+                minted = live.mcp_key_minted_at
+                if (
+                    live.mcp_key is None
+                    or minted is None
+                    or live.stopping
+                    or not live.ready
+                    or live.renewing
+                    or now - minted < half
+                ):
+                    continue
+                live.renewing = True
+                due.append(live)
+        renewed: list[str] = []
+        for live in due:
+            try:
+                with use_call_context(live.context):
+                    if await self._renew_key(live):
+                        renewed.append(live.session.id)
+            except _Fenced:
+                await self._drop(live)
+            except Exception as exc:  # noqa: BLE001 - the other keys still renew
+                logger.warning(
+                    f"agent_session {live.session.id}: key renewal failed "
+                    f"({type(exc).__name__})"
+                )
+            finally:
+                live.renewing = False
+        return renewed
+
+    async def _renew_key(self, live: _Live) -> bool:
+        old, old_minted_at = live.mcp_key, live.mcp_key_minted_at
+        profile = live.session.profile
+        delivery = self.credentials
+        if old is None or profile is None or delivery is None:
+            return False
+        if delivery.rotates_live:
+            key = await self._mint_key(live, profile.tools)
+            try:
+                rotated = await asyncio.to_thread(
+                    delivery.rotate, live.session, key.value
+                )
+            except Exception as exc:  # noqa: BLE001 - by type only: no value
+                logger.warning(
+                    f"agent_session {live.session.id}: key rotation failed "
+                    f"({type(exc).__name__})"
+                )
+                rotated = False
+            if not rotated:
+                # The agent keeps the old key: the session names it again, and
+                # the next check tries once more.
+                live.mcp_key, live.mcp_key_minted_at = old, old_minted_at
+                self._save(live, mcp_key=old.record)
+                await asyncio.to_thread(
+                    self._revoke_key, live.session, key.key_id, "rotation failed"
+                )
+                return False
+            await asyncio.to_thread(
+                self._revoke_key, live.session, old.key_id, "renewed"
+            )
+            return True
+        # No rotation under a live agent: between turns only, stop it and load
+        # its session again; the new agent gets a new key in its header.
+        with self._lock:
+            if live.turn_id is not None or live.requests or live.stopping:
+                return False
+            live.stopping = True  # from now on, a prompt uses the new agent
+            fresh = _Live(session=live.session, context=live.context, predecessor=live)
+            fresh.bring_up_detail = "key renewal"
+            self._lives[live.session.id] = fresh
+        try:
+            await self._halt(live)  # revokes its key
+        finally:
+            self._forget(live)  # ``fresh`` stays held
+        self._submit(fresh, lambda: self._run_bring_up(fresh, load=True))
+        return True
 
 
 def _prompt_meta(profile: Profile) -> dict[str, Any]:

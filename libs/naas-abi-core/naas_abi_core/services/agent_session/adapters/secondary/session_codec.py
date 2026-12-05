@@ -14,6 +14,7 @@ from naas_abi_core.services.agent_session.AgentSessionPorts import (
     SCHEMA,
     AgentInfo,
     EventKind,
+    McpKeyRef,
     Session,
     SessionEvent,
     SessionState,
@@ -66,6 +67,14 @@ def session_to_data(session: Session) -> dict[str, Any]:
         "profile": None
         if session.profile is None
         else launch_profile_to_data(session.profile),
+        # The current MCP key: its id and reference, never its value.
+        "mcp_key": None
+        if session.mcp_key is None
+        else {
+            "key_id": session.mcp_key.key_id,
+            "ref": session.mcp_key.ref,
+            "expires_at": _utc(session.mcp_key.expires_at),
+        },
     }
 
 
@@ -104,7 +113,19 @@ def session_from_data(data: dict[str, Any], version: int) -> Session:
         direct=bool(data.get("direct")),
         # Absent in a session stored before profile copies: resolved again.
         profile=launch_profile_from_data(data.get("profile")),
+        # Absent in a session stored before MCP keys: none.
+        mcp_key=_mcp_key_from_data(data.get("mcp_key")),
         version=version,
+    )
+
+
+def _mcp_key_from_data(data: Any) -> McpKeyRef | None:
+    if not data:
+        return None
+    return McpKeyRef(
+        key_id=str(data["key_id"]),
+        ref=str(data["ref"]),
+        expires_at=_utc(data["expires_at"]),
     )
 
 

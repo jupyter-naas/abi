@@ -19,6 +19,10 @@ named in the container of the call, ``<container>/agent_session:profile/<id>``.
 ``UseProfile`` (write, a Member's) lets a caller start it; ``StartSession``
 checks it too. A Workspace Admin creates, updates and deletes the workspace's
 own profiles.
+
+``AskUser`` (write, in process only) is a question of a session's agent to its
+owner, through ABI's MCP tool ``ask``: the MCP route calls it with the
+session's key.
 """
 
 from __future__ import annotations
@@ -62,7 +66,7 @@ def _action(
 
 CATALOG = ActionCatalog(
     service=SERVICE,
-    version=3,
+    version=4,
     resource_types=(
         ResourceType(
             "session",
@@ -110,6 +114,15 @@ CATALOG = ActionCatalog(
         _action("Cancel", "write", ("session",), "cancel"),
         _action("Resume", "write", ("session",), "resume"),
         _action("CloseSession", "write", ("session",), "close"),
+        _action(
+            "AskUser",
+            "write",
+            ("session",),
+            description=(
+                "A question of the session's agent to its owner (the MCP tool "
+                "ask; in process only)."
+            ),
+        ),
         _action(
             "ListAllSessions",
             "admin",

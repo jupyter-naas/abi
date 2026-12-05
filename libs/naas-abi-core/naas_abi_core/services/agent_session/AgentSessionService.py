@@ -8,6 +8,7 @@ which runs on the serving engine. See ``AGENTS.md``.
 from __future__ import annotations
 
 import builtins
+import hmac
 import queue
 import threading
 import time
@@ -22,6 +23,7 @@ from naas_abi_core.engine.call_context import (
 )
 from naas_abi_core.services.agent_session.AgentSessionPorts import (
     FINAL_STATES,
+    LIVE_STATES,
     AgentSessionError,
     AgentSessions,
     AgentTransport,
@@ -33,6 +35,7 @@ from naas_abi_core.services.agent_session.AgentSessionPorts import (
     Ids,
     InvalidContentError,
     LivePublisher,
+    McpKeyRefusedError,
     ModelNotOfferedError,
     RandomIds,
     Session,
@@ -66,6 +69,10 @@ from naas_abi_core.services.agent_session.MachinePorts import (
     StoredMachineNotFound,
 )
 from naas_abi_core.services.agent_session.MachineService import MachineService
+from naas_abi_core.services.agent_session.McpKeyPorts import (
+    McpSessionKey,
+    parse_mcp_resource,
+)
 from naas_abi_core.services.agent_session.ontologies.modules.AgentSessionEventOntology import (
     AgentSessionAnswered,
     AgentSessionCancelled,
@@ -109,6 +116,21 @@ NO_OFFER_CHECK = (
     "(the host that knows the workspaces' offers registers it at its start; "
     "in NATS mode the Nexus API must be the serving engine)"
 )
+# The MCP tool ``ask``: a question of at most this many characters, and at
+# most this many choices of at most CHOICE_CHARS each.
+QUESTION_CHARS = 4000
+MAX_CHOICES = 20
+CHOICE_CHARS = 200
+
+
+def question_schema(choices: builtins.list[str] | None) -> dict[str, Any]:
+    """The form of a question of the MCP tool ``ask`` (the shape of
+    ``elicitation/create``'s): one string field ``answer``, one of
+    ``choices`` when given."""
+    answer: dict[str, Any] = {"type": "string", "title": "Answer"}
+    if choices:
+        answer["enum"] = list(choices)
+    return {"type": "object", "properties": {"answer": answer}, "required": ["answer"]}
 
 
 def text_content(content: str | list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -268,13 +290,17 @@ class AgentSessionService(ServiceBase, AgentSessions):
         offer_check: bool = True,
         credentials: CredentialDelivery | None = None,
         mcp_url: str | None = None,
+        mcp_keys: McpSessionKey | None = None,
     ) -> None:
         """``offers``: the workspaces' offer, or None until its host registers
         one (``register_offer_check``): until then every start, prompt and
         resume is refused. ``offer_check=False`` turns the check off: a
         single-user development setting only. ``credentials``: how an agent
         gets its profile's secrets and its MCP key (``CredentialDelivery``).
-        ``mcp_url``: ABI's MCP route as an agent sees it."""
+        ``mcp_url``: ABI's MCP route as an agent sees it. ``mcp_keys``: the
+        session keys of the agents' ABI tools (``McpSessionKey``); with no
+        ``mcp_url``, ``mcp_keys`` or ``credentials``, an agent gets no ABI
+        tools."""
         super().__init__()
         self.store, self.publisher, self.profiles = store, publisher, profiles
         self.transport, self.waits = transport, waits
@@ -285,6 +311,7 @@ class AgentSessionService(ServiceBase, AgentSessions):
         self.offer_check = offer_check
         self.credentials = credentials
         self.mcp_url = mcp_url
+        self.mcp_keys = mcp_keys
         self.runner = AcpRunner(
             store=store,
             transport=transport,
@@ -297,6 +324,8 @@ class AgentSessionService(ServiceBase, AgentSessions):
             offer_refusal=self.offer_refusal,
             credentials=credentials,
             audit=self._emit,
+            mcp_keys=mcp_keys,
+            mcp_url=mcp_url,
         )
         self._guard = ServiceGuard.of(CATALOG, self)
         self.profile_ops = ProfileService(
@@ -357,6 +386,7 @@ class AgentSessionService(ServiceBase, AgentSessions):
             self.machines.accounts,
             self.profiles.store,
             self.credentials,
+            self.mcp_keys,
         ):
             wire = getattr(adapter, "wire_services", None)
             if callable(wire):
@@ -854,6 +884,77 @@ class AgentSessionService(ServiceBase, AgentSessions):
         self._check("ReadEvents", session_id)
         return EventStream(
             self.store, self.publisher, session_id, after_seq, self.stream_poll_seconds
+        )
+
+    # -- ABI tools over MCP (in process: the MCP route of the serving engine) --------
+
+    def mcp_session(self, resource: str | None) -> Session:
+        """The live session that a session key is bound to (``resource``, from
+        the verified key or its token), for the MCP route. The key must be the
+        session's current one: a session that is not live (stopped, closed,
+        failed), a key replaced or expired, a session of another user, or one
+        the caller cannot read is ``McpKeyRefusedError`` (401), with one
+        message. A revoked key fails here at once, also while a token bought
+        with it is still valid: the session no longer names it."""
+        parsed = parse_mcp_resource(resource)
+        if parsed is None:
+            raise McpKeyRefusedError()
+        session_id, ref = parsed
+        try:
+            session = self.store.get_session(session_id)
+        except StoredSessionNotFound:
+            raise McpKeyRefusedError() from None
+        key = session.mcp_key
+        if (
+            key is None
+            or not hmac.compare_digest(key.ref, ref)
+            or session.state not in LIVE_STATES
+            or session.runner is None
+            or key.expires_at <= self.clock.now()
+            or (self._guard.enforcing and self._principal() != session.owner)
+        ):
+            raise McpKeyRefusedError()
+        try:
+            self._check("GetSession", session_id)
+        except (SessionNotFoundError, PermissionDeniedError):
+            raise McpKeyRefusedError() from None
+        return session
+
+    def ask(
+        self,
+        session_id: str,
+        message: str,
+        *,
+        choices: builtins.list[str] | None = None,
+    ) -> str:
+        """A question of the session's agent to its owner (the MCP tool
+        ``ask``): the ``question`` event and its wait, as ``elicitation/create``
+        writes them; its request id at once. The owner answers with
+        ``answer`` (``accept`` with ``{"answer": ...}``, ``decline``,
+        ``cancel``); a cancel or the end of the turn answers it ``cancel``.
+        Only the owner, during a turn (``NO_TURN``)."""
+        session, _principal = self._act("AskUser", session_id)
+        if session.state in FINAL_STATES:
+            raise SessionClosedError(f"Session {session_id} is {session.state.value}")
+        message = (message or "").strip()
+        if not message or len(message) > QUESTION_CHARS:
+            raise InvalidContentError(
+                f"A question has 1 to {QUESTION_CHARS} characters"
+            )
+        if choices is not None and (
+            len(choices) > MAX_CHOICES
+            or any(
+                not isinstance(c, str) or not c.strip() or len(c) > CHOICE_CHARS
+                for c in choices
+            )
+            or len(set(choices)) != len(choices)
+        ):
+            raise InvalidContentError(
+                f"At most {MAX_CHOICES} different choices of 1 to "
+                f"{CHOICE_CHARS} characters"
+            )
+        return self.runner.open_question(
+            session.id, {"message": message, "schema": question_schema(choices)}
         )
 
     # -- profiles -------------------------------------------------------------------

@@ -41,6 +41,7 @@ agent_session/
 ├── MachineService.py           # codes, enrolment, list, get, remove, heartbeats
 ├── ProfilePorts.py             # programs, profiles, their checks; ProfileStore, OfferCheck, CredentialDelivery
 ├── ProfileService.py           # ProfileCatalog (the resolver) and the profile operations, with IAM
+├── McpKeyPorts.py              # the session key of ABI's MCP tools: its resource, its scope, the McpSessionKey port
 ├── acp_transport.py            # ACP's Transport seam over the port's byte stream (NDJSON)
 ├── iam_catalog.py              # the agent_session:* actions
 ├── ontologies/modules/AgentSessionEventOntology.{ttl,py}   # audit events
@@ -61,6 +62,7 @@ agent_session/
 │   ├── ProfileStoreInMemoryAdapter.py
 │   ├── profile_codec.py                    # profiles, and a session's profile copy <-> documents
 │   ├── CredentialDeliveryAdapters.py       # in memory (tests), local (single-user development)
+│   ├── McpSessionKeyAdapters.py            # session keys: the engine's IAM (default), in memory (tests)
 │   ├── AgentTransportLocalProcessAdapter.py  # development only
 │   ├── AgentTransportInMemoryAdapter.py      # tests: agents as coroutines
 │   ├── AgentTransportMachineAdapter.py       # agents on enrolled machines (node/v1), and the routing
@@ -72,6 +74,7 @@ agent_session/
     ├── agent_session__session_store__generic_test.py   # SessionStore contract
     ├── agent_session__profile_store__generic_test.py   # ProfileStore contract
     ├── agent_session_profiles_test.py        # the offer check, the profile copy, prompts, credentials, CRUD
+    ├── agent_session_mcp_keys_test.py        # session keys: mint, revoke, renew, the route's check, ask
     ├── agent_session_transport__generic_test.py        # AgentTransport contract
     ├── AgentSessionService_test.py
     ├── agent_session_restart_test.py
@@ -126,6 +129,8 @@ does not change a session that runs, and a resume starts the same agent.
 | `stream(session, after_seq)` | An `EventStream`: stored events after `after_seq`, then live ones, with no gap and no duplicate. |
 | `list_profiles(workspace_id)`, `get_profile(id, workspace_id)` | The built-in and workspace profiles the caller may list (`ProfileView`: the profile, `usable`, `model_offered`). |
 | `create_profile(id, spec, workspace_id)`, `update_profile(id, spec, workspace_id, version?)`, `delete_profile(id, workspace_id, version?)` | A workspace's own profiles (a workspace admin), with compare-and-set on `version`. A built-in profile is read-only. |
+| `mcp_session(resource)` | For ABI's MCP route, in process: the live session a session key is bound to (the `resource` of the verified key or token). It must be the session's **current** key; else `MCP_KEY_REFUSED` (401). See [ABI's tools](#abis-tools-mcp-and-the-session-key). |
+| `ask(session, message, choices?)` | The MCP tool `ask`: checks `AskUser` (the owner only), writes a `question` event and opens its wait, as `elicitation/create` does; returns the request id at once. Only during a turn (`NO_TURN`). The owner answers with `answer`. |
 
 Errors (`AgentSessionPorts.py`) carry a wire `code` and an HTTP `status`:
 `TURN_RUNNING` 409, `REQUEST_NOT_OPEN` 409, `RESUME_UNSUPPORTED` 409,
@@ -135,7 +140,9 @@ that is not text blocks), `CAPACITY` 503, `PROFILE_NOT_FOUND` 404,
 built-in profile), `PROFILE_CONFLICT` 409 (a stale `version`),
 `MODEL_NOT_OFFERED` 403 (its message names the model), `FEATURE_NOT_OFFERED`
 403,
-`UNAVAILABLE` 503 (this engine does not run the runner), and
+`UNAVAILABLE` 503 (this engine does not run the runner), `NO_TURN` 409 (`ask`
+with no turn), `MCP_KEY_REFUSED` 401 (a session key that is not the session's
+current one), and
 `SessionNotFoundError` (a `ResourceNotFoundError`, 404). A caller who sees a
 session but cannot act on it gets `PermissionDeniedError` (403). On a
 machine: `MachineNotFoundError` (404), `MACHINE_REMOVED` 409,
@@ -273,7 +280,8 @@ effort; the store is the truth.
 | `ProfileResolver` | `ProfileCatalog` (`ProfileService.py`): the engine configuration's programs and built-in profiles, and the workspace profiles of a `ProfileStore` |
 | `ProfileStore` | `ProfileStoreDocumentAdapter` (the same namespace, collection `profiles`, id `<workspace id>:<profile id>`, index `workspace_id`; compare-and-set on `version`), `ProfileStoreInMemoryAdapter`. Contract: `tests/agent_session__profile_store__generic_test.py` |
 | `OfferCheck` | Registered by the host that knows the workspaces' offers (Nexus, at its start: `register_offer_check`); `OfferCheckStaticAdapter` for tests. No adapter: every check refuses |
-| `CredentialDelivery` | How an agent gets its profile's secrets and its MCP key: `CredentialDeliveryInMemoryAdapter` (tests), `CredentialDeliveryLocalAdapter` (`single_user_development` only: the secret service's values, by name, into the local agent's environment). A sandbox adapter delivers them its own way |
+| `CredentialDelivery` | How an agent gets its profile's secrets and its session key (`mcp_headers`, `rotate`; `rotates_live` says whether it can change the key under a live agent): `CredentialDeliveryInMemoryAdapter` (tests), `CredentialDeliveryLocalAdapter` (`single_user_development` only: the secret service's values, by name, into the local agent's environment; the real key in the header; no rotation). A sandbox adapter delivers them its own way |
+| `McpSessionKey` | `McpSessionKeyIAMAdapter` (default: personal keys of the session's owner, made and revoked by the engine's IAM as `engine`), `McpSessionKeyInMemoryAdapter` (tests) |
 | `Clock`, `Ids` | `SystemClock`, `RandomIds`; `FakeClock`, `SequentialIds` |
 | `MachineStore` | `MachineStoreDocumentAdapter` (the same namespace, collections `machines` (indexes `owner`, `state`, `created_at`, `subject_token`) and `machine_codes` (index `owner`)), `MachineStoreInMemoryAdapter`. Contract: `tests/agent_session__machine_store__generic_test.py` |
 | `MachineAccounts` | `MachineAccountsIAMAdapter`: the engine's IAM, as `engine` |
@@ -347,8 +355,9 @@ secret value:
 - a refusal never repeats the value, nor a slot or `env` name that is not a
   valid name.
 
-**Not used yet.** `tools` is stored and checked, and has no effect until the
-MCP server of a later version gives the agent ABI's tools. `runs: local`
+**Tools.** An agent whose profile has `tools` gets ABI's MCP server and a
+session key (see [ABI's tools](#abis-tools-mcp-and-the-session-key)); the
+server gives that agent only those tools. `runs: local`
 (the agent as a process on the engine host) is refused unless
 `single_user_development: true` (`INVALID_PROFILE`, and a built-in profile at
 load); `sandbox` is the only other value.
@@ -409,10 +418,12 @@ session's container, never a request field):
   workspace, the profile, the model, the reason, and where: `start`,
   `prompt`, `resume`).
 
-**Credentials.** A profile's secret slots, and the MCP key of a later
-version, reach the agent through `CredentialDelivery`: `launch(session,
+**Credentials.** A profile's secret slots, and the session key of ABI's
+tools, reach the agent through `CredentialDelivery`: `launch(session,
 profile)` gives the environment values for the slots (`LaunchSpec.secret_env`,
-never in a `repr`, never written), `revoke(session)` when the agent stops.
+never in a `repr`, never written), `mcp_headers(session, key)` the headers of
+ABI's MCP server, `rotate(session, key)` a renewed key, `revoke(session)` when
+the agent stops.
 The local adapter reads the secret service by name, for single-user
 development only. **A shared deployment's adapter resolves each secret name
 in the session's workspace, for the session's owner**: a workspace admin
@@ -426,12 +437,62 @@ gives its own credentials (`abi-node credential add NAME`). `resolve` names
 them in `placement["credentials"]`: the program's `machine_credentials`, then
 the variable of each filled slot (`ANTHROPIC_API_KEY`, never the secret's
 name in the workspace). A node without one refuses the open
-(`CREDENTIAL_MISSING`, with the variable's name). `mcp_url`: ABI's MCP
-route as an agent sees it (configured; used by the MCP key's delivery).
+(`CREDENTIAL_MISSING`, with the variable's name). An agent on an enrolled
+machine gets no ABI tools yet.
 
 A profile can set a first mode with `mode` (`session/set_mode` after
 `session/new`): Claude Code's adapter starts in mode `auto`, which runs shell
 commands with no permission request; its example program sets `default`.
+
+## ABI's tools (MCP) and the session key
+
+An agent whose profile has `tools` (`list_agents`, `ask_agent`, `ask`) calls
+them on ABI's MCP route (`mcp_url`, Nexus's `/api/agent-sessions/mcp`). The
+runner gives the route in `session/new` and `session/load` as one HTTP MCP
+server named `abi`, with the headers of `CredentialDelivery.mcp_headers`.
+
+**The session key** (`McpKeyPorts.py`, port `McpSessionKey`) is a personal key
+of the session's owner, audience `abi:delegated:agent-session`:
+
+- **Bound to the session.** Its `resource` is `agent_session/<session
+  id>/<reference>`, with a new reference at each mint. The session records
+  the key's id, its reference and its expiry (`Session.mcp_key`), never its
+  value. The MCP route takes only the session's **current** key
+  (`mcp_session`): a live session, a runner, the same reference, not expired,
+  the same owner, and `GetSession`. A key that is revoked or replaced fails
+  there at once, also while a token it bought is still valid.
+- **Narrowed.** Its `abi_scope`: the session itself (`GetSession`,
+  `ReadEvents`, `AskUser`); with `list_agents` or `ask_agent`, also the
+  session's workspace (its container and below it) and the platform's models
+  and discovery. A scope only narrows: the owner's own rights still decide.
+- **Its life.** Minted at each start of the agent (`session/new`, and
+  `session/load` at a resume), for `mcp_key_seconds` (8 h; IAM allows one
+  day at most). The idle check renews a key past half its life: a delivery
+  that rotates (`rotates_live`) gets the new key under the live agent, and
+  the old key is revoked; a failed rotation keeps the old key and tries
+  again at the next check. A delivery that does not rotate (the local one)
+  gets a new agent: between turns only (no turn, no open request), the
+  runner stops the agent and starts it again with `session/load` (status
+  detail `key renewal`).
+- **Revoked** when the agent stops: idle stop, close, failure, agent exit,
+  engine shutdown, and the cleanup of a crashed engine's session at an
+  adoption. IAM's `revoke_tokens` of the user ends these keys too. IAM caps
+  the active keys of this kind at 50 a user.
+- **Audit:** `AgentSessionMcpKeyMinted` (key id, expiry) and
+  `AgentSessionMcpKeyRevoked` (key id, reason): never the value. A failed
+  revocation is logged by error type only.
+- **None** for a profile without tools, a session on an enrolled machine, or
+  an engine with no `mcp_url`, no key adapter or no `CredentialDelivery` (a
+  warning: the agent starts without the server).
+
+**The tools** (Nexus's MCP route, in process: see
+`libs/naas-abi/naas_abi/apps/nexus/AGENTS.md`):
+
+| Tool | What it does |
+|---|---|
+| `list_agents` | The ABI agents the owner may use in the session's workspace |
+| `ask_agent(agent, message, conversation?)` | A turn of an ABI agent as the owner, in the session's workspace, through the OpenAI gateway's in-process path (the workspace's model offer applies); `conversation` continues an earlier one |
+| `ask(question, choices?)` | `AgentSessionService.ask`: a `question` event (form schema with one field, `answer`; `choices` makes it an enum) and its wait; the route follows the session's events until its `question_answer`, with MCP progress notifications as a keepalive. A cancel, the turn's end or a stop of the session ends the call (`action: cancel`) |
 
 ## Agents and their permissions
 
@@ -464,7 +525,7 @@ IAM; the guard is described in [`services/iam/AGENTS.md`](../iam/AGENTS.md).
 |---|---|
 | list | `ListSessions`: each of the caller's sessions (`list`) |
 | read | `GetSession` (`get`), `ReadEvents` (`events`, `stream`): `session` |
-| write | `StartSession`: `session/<the call's principal>/-` (creates, `start`); `Prompt`, `Answer`, `Cancel`, `Resume`, `CloseSession`: `session` |
+| write | `StartSession`: `session/<the call's principal>/-` (creates, `start`); `Prompt`, `Answer`, `Cancel`, `Resume`, `CloseSession`: `session`; `AskUser` (`ask`, in process only): `session` |
 | admin | `ListAllSessions`: each session (`list_all`), read only |
 | list | `ListMachines`: each of the caller's machines (`list_machines`) |
 | read | `GetMachine` (`get_machine`): `machine` |
@@ -500,7 +561,8 @@ IAM; the guard is described in [`services/iam/AGENTS.md`](../iam/AGENTS.md).
   `AgentSessionStartedDirectly` for each start in direct mode,
   `AgentSessionProfileCreated`, `AgentSessionProfileUpdated`,
   `AgentSessionProfileDeleted` (the program, the model and the version: no
-  secret value) and `AgentSessionOfferRefused`.
+  secret value), `AgentSessionOfferRefused`, `AgentSessionMcpKeyMinted` and
+  `AgentSessionMcpKeyRevoked` (a session key's id: never its value).
   `AgentSessionCancelled` is emitted only when a turn was cancelled.
 - Nexus's `api` and the `engine` hold the service's actions for the users they
   act for (`roles.py`); the group `service:agent_session` shows on Access ›
@@ -629,8 +691,9 @@ Server-Sent Events (`GET /api/agent-sessions/{id}/stream`: `id` = `seq`,
 `event` = kind, resume from `Last-Event-ID`). The session page is
 `/workspace/<workspace id>/agent-sessions/<session id>`. See the "Agent
 sessions" section of `libs/naas-abi/naas_abi/apps/nexus/AGENTS.md`. The
-profiles are under `/api/agent-sessions/profiles` (a router mounted first, so
-`profiles` is never read as a session id).
+profiles are under `/api/agent-sessions/profiles`, and ABI's MCP route is
+`/api/agent-sessions/mcp` (routers mounted first, so `profiles` and `mcp` are
+never read as a session id).
 
 ## Machines
 
@@ -866,7 +929,9 @@ services:
         model: fake-model
     offer_check: true            # false: single_user_development only
     credentials: none            # in_memory, or local (single_user_development only)
-    mcp_url: null                # ABI's MCP route as an agent sees it
+    mcp_url: null                # ABI's MCP route as an agent sees it (no URL: no ABI tools)
+    mcp_keys: iam                # session keys: iam, in_memory (tests) or none
+    mcp_key_seconds: 28800       # a session key's life (600 to 86400), renewed at half
     single_user_development: false  # true: offer_check false, credentials local, runs local
     max_live_agents: 8
     idle_stop_seconds: 1800
@@ -905,7 +970,9 @@ restart (`loadSession: true`). Words in the prompt choose what it does: `text`,
 `usage`, `mode`, `wait` (until a cancel), `hold` (until a file `release` in
 `DIR`), `error`, `env`, `system` (the system prompt the client gave in
 `_meta.systemPrompt`), `stderr`, `spawn` (a child `sleep 300`), `exit`
-(status 3). Modes: `auto` (first) and `default`. The in-memory transport runs
+(status 3), `servers` (the MCP servers it got: names, URLs, header names),
+`agents` (calls `list_agents` on the server `abi`), `ask` (calls `ask`; a
+cancel of the turn stops the call). Modes: `auto` (first) and `default`. The in-memory transport runs
 it as a coroutine (`serve`).
 
 ## Decisions
@@ -955,6 +1022,15 @@ uv run pytest libs/naas-abi-sdk/tests/test_agent_session.py
   `first_prompt`; the profile copy outlives an update and a delete; secrets
   from `CredentialDelivery` and their revoke; a workspace admin manages
   profiles, a member lists and uses them; the workspace is the container's.
+- `agent_session_mcp_keys_test.py`: an agent with tools gets the server and
+  a key (the agent without tools, or an engine with no route, none); the
+  key's scope and resource; the key is revoked at a close, an idle stop, an
+  agent exit, a failed start, an engine shutdown and a new engine's cleanup;
+  renewal by rotation (the old key refused, the new one taken), a failed
+  rotation, and a restart between turns with no rotation; the route takes
+  only the current key of a live session; `ask` writes a question and its
+  answer, a cancel closes it, a question out of bounds is refused; no key
+  value in a stored session, an event, an audit event or a log line.
 - `agent_session__profile_store__generic_test.py` and
   `adapters/secondary/ProfileStoreDocumentAdapter_test.py`: the
   `ProfileStore` contract in memory, on SQLite and on PostgreSQL documents.

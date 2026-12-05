@@ -105,6 +105,17 @@ class AgentInfo:
 
 
 @dataclass(frozen=True)
+class McpKeyRef:
+    """The session's current MCP key, as the session records it: its IAM key
+    id, the reference its ``resource`` binds (a new one at each mint), and its
+    expiry. Never its value."""
+
+    key_id: str
+    ref: str
+    expires_at: datetime
+
+
+@dataclass(frozen=True)
 class Session:
     id: str
     owner: str  # principal id
@@ -134,6 +145,10 @@ class Session:
     # change of the profile never changes a live session (None: a session
     # stored before profiles were copied, resolved again at each start).
     profile: Profile | None = None
+    # The MCP key of its live agent (None: no live agent, or no ABI tools).
+    # The MCP route takes only this key: a key revoked or replaced fails at
+    # once, also while a token bought with it is still valid.
+    mcp_key: McpKeyRef | None = None
 
     def but(self, **changes: Any) -> Session:
         return replace(self, **changes)
@@ -367,6 +382,25 @@ class ServiceNotRunningError(AgentSessionError):
     status = 503
 
 
+class McpKeyRefusedError(AgentSessionError):
+    """A session key that does not name a live session's current key: the
+    session ended, the key was replaced or revoked, or it is not the caller's.
+    One message for each case."""
+
+    code = "MCP_KEY_REFUSED"
+    status = 401
+
+    def __init__(self, message: str = "This session key is not valid") -> None:
+        super().__init__(message)
+
+
+class NoTurnError(AgentSessionError):
+    """A question of the agent (the MCP tool ``ask``) while no turn runs."""
+
+    code = "NO_TURN"
+    status = 409
+
+
 class InvalidContentError(AgentSessionError):
     """A prompt that is not text blocks, or a request field the service
     cannot take (a start whose workspace is not the call's)."""
@@ -394,6 +428,8 @@ ERRORS_BY_CODE: dict[str, type[AgentSessionError]] = {
         ProfileConflictError,
         ModelNotOfferedError,
         FeatureNotOfferedError,
+        McpKeyRefusedError,
+        NoTurnError,
     )
 }
 
@@ -695,9 +731,12 @@ class Clock(ABC):
     def now(self) -> datetime: ...
 
 
+IdKind = Literal["session", "turn", "request", "machine", "mcp_key"]
+
+
 class Ids(ABC):
     @abstractmethod
-    def new(self, kind: Literal["session", "turn", "request", "machine"]) -> str: ...
+    def new(self, kind: IdKind) -> str: ...
 
 
 class SystemClock(Clock):
@@ -706,5 +745,5 @@ class SystemClock(Clock):
 
 
 class RandomIds(Ids):
-    def new(self, kind: Literal["session", "turn", "request", "machine"]) -> str:
+    def new(self, kind: IdKind) -> str:
         return uuid.uuid4().hex
