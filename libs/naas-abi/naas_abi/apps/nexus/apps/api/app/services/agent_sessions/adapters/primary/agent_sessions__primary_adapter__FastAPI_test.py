@@ -154,6 +154,9 @@ def test_a_session_runs_over_acp_through_the_routes_and_its_stream_resumes(world
     service.stop_runner()
     assert _turn_end(second, turn).data["data"]["stop_reason"] == "interrupted"
     assert _state(alice, sid) == "stopped"
+    # With no runner in the process, a cancel is UNAVAILABLE, as a prompt is.
+    refused = alice.post(f"{PREFIX}/{sid}/cancel")
+    assert refused.status_code == 503 and refused.json()["detail"]["code"] == "UNAVAILABLE"
     service.start_runner("engine-1")
 
     # A new prompt resumes the stopped session with session/load; the updates it
