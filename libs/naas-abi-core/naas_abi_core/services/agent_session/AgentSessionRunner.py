@@ -978,6 +978,13 @@ class AcpRunner:
         for request_id, kind in live.session.open_requests:
             self._answered(live, request_id, EventKind(kind), None, by)
 
+    def _close_waits(self, session: Session) -> None:
+        """Close the waits of the requests ``session`` lists, which a write
+        cleared with no answer event (the turn's end was stored already). A
+        wait closed before stays closed: a second close does nothing."""
+        for request_id in session.open_request_ids:
+            self.waits.close(session, request_id)
+
     # -- agent life ---------------------------------------------------------------
 
     async def _run_bring_up(self, live: _Live, *, load: bool) -> None:
@@ -1002,6 +1009,7 @@ class AcpRunner:
             left = session.current_turn_id
             if left is not None and self._turn_end_stored(session, left):
                 self._save(live, current_turn_id=None, open_requests=())
+                self._close_waits(session)
             elif left is not None:
                 self._end_turn(
                     live,
@@ -1658,6 +1666,7 @@ class AcpRunner:
                         current_turn_id=None,
                         open_requests=(),
                     )
+                    self._close_waits(session)
                 elif left is not None:
                     live.turn_id = live.active_turn = left
                     self._end_turn(

@@ -20,6 +20,11 @@ services:
     machines: false            # true: sessions may run on enrolled machines
 ```
 
+Each open wait (a permission request, a question) goes to the owner's "Needs
+you" inbox when the engine has ``services.notification``; with no such
+service, waits send nothing. There is no key for it, and this service never
+makes the engine load ``notification``.
+
 With ``machines: true``, a session started with a ``machine_id`` runs on that
 enrolled machine's node over NATS (``AgentTransportMachineAdapter``); every
 other session uses ``transport``. It needs the engine's NATS.
@@ -177,7 +182,9 @@ class AgentSessionServiceConfiguration(BaseModel):
         )
         from naas_abi_core.services.agent_session.adapters.secondary.StaticAdapters import (
             ProfileResolverStaticAdapter,
-            WaitNotifierNoopAdapter,
+        )
+        from naas_abi_core.services.agent_session.adapters.secondary.WaitNotifierNotificationAdapter import (
+            WaitNotifierNotificationAdapter,
         )
         from naas_abi_core.services.agent_session.AgentSessionRunner import (
             RunnerSettings,
@@ -187,6 +194,7 @@ class AgentSessionServiceConfiguration(BaseModel):
         )
 
         transport = self.transport.load()
+        profiles = ProfileResolverStaticAdapter(p.profile() for p in self.profiles)
         if self.machines:
             from naas_abi_core.services.agent_session.adapters.secondary.AgentTransportMachineAdapter import (
                 AgentTransportMachineAdapter,
@@ -204,8 +212,10 @@ class AgentSessionServiceConfiguration(BaseModel):
             publisher=LivePublisherBusAdapter()
             if self.live == "bus"
             else LivePublisherInMemoryAdapter(),
-            waits=WaitNotifierNoopAdapter(),
-            profiles=ProfileResolverStaticAdapter(p.profile() for p in self.profiles),
+            # The owner's "Needs you" inbox when the engine has the notification
+            # service; else the waits send nothing.
+            waits=WaitNotifierNotificationAdapter(profiles),
+            profiles=profiles,
             settings=RunnerSettings(
                 max_live_agents=self.max_live_agents,
                 idle_stop_seconds=self.idle_stop_seconds,

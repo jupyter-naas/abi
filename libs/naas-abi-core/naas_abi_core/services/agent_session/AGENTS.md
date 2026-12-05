@@ -54,7 +54,8 @@ agent_session/
 │   ├── AgentTransportInMemoryAdapter.py      # tests: agents as coroutines
 │   ├── AgentTransportMachineAdapter.py       # agents on enrolled machines (node/v1), and the routing
 │   ├── LivePublisherAdapters.py            # bus (default) and in memory
-│   └── StaticAdapters.py                   # no-op waits, static profiles, fake clock and ids
+│   ├── StaticAdapters.py                   # no-op waits, static profiles, fake clock and ids
+│   └── WaitNotifierNotificationAdapter.py  # waits in the owner's "Needs you" inbox
 ├── testing/fake_acp_agent.py   # a fake ACP agent (python -m ...)
 └── tests/
     ├── agent_session__session_store__generic_test.py   # SessionStore contract
@@ -246,7 +247,7 @@ effort; the store is the truth.
 | `SessionStore` | `SessionStoreDocumentAdapter` (namespace `naas_abi_core.services.agent_session`, collections `sessions` and `events`; indexes `owner`, `workspace_id`, `state`, `created_at` and `session_id`, `seq`), `SessionStoreInMemoryAdapter` |
 | `AgentTransport` | `AgentTransportLocalProcessAdapter` (development), `AgentTransportInMemoryAdapter` (tests), `AgentTransportMachineAdapter` (enrolled machines, over `node/v1`), `AgentTransportRoutingAdapter` (a launch spec with a `machine_id` to the machine adapter, else the default). A sandbox adapter implements the same port. |
 | `LivePublisher` | `LivePublisherBusAdapter` (topic `agent_session`, routing key = session id; one bus subscription per process, to `#`, fanned out locally), `LivePublisherInMemoryAdapter`. The topic carries every user's sessions, and the bus checks no subscriber: it is a **reserved topic root** (`iam/broker.py` `RESERVED_TOPIC_ROOTS`), so no module manifest can be granted it, even approved. Clients read events through `events`/`stream` (`ReadEvents`). |
-| `WaitNotifier` | `WaitNotifierNoopAdapter`; `WaitNotifierRecordingAdapter` for tests. A notification adapter uses key `agent_session/<session id>/<request id>` and links to `/workspace/<workspace id>/agent-sessions/<session id>` |
+| `WaitNotifier` | `WaitNotifierNotificationAdapter` (default: the engine's notification service, see [Waits](#waits)); `WaitNotifierNoopAdapter`; `WaitNotifierRecordingAdapter` for tests |
 | `ProfileResolver` | `ProfileResolverStaticAdapter` (the engine configuration's `profiles`) |
 | `Clock`, `Ids` | `SystemClock`, `RandomIds`; `FakeClock`, `SequentialIds` |
 | `MachineStore` | `MachineStoreDocumentAdapter` (the same namespace, collections `machines` (indexes `owner`, `state`, `created_at`, `subject_token`) and `machine_codes` (index `owner`)), `MachineStoreInMemoryAdapter`. Contract: `tests/agent_session__machine_store__generic_test.py` |
@@ -648,6 +649,44 @@ compares its `open_sessions` with the store (at most once a minute) and
 sends `close_session` again for each session that is closed, unknown or on
 another machine. It does not close a session that is not final.
 
+## Waits
+
+A wait is an open permission request or question of a turn. Each one is an
+item in the session owner's "Needs you" inbox (the notification service,
+`services/notification/AGENTS.md`), until the request ends.
+`WaitNotifierNotificationAdapter`:
+
+- **Key** `agent_session/<session id>/<request id>`, category `needs_you`,
+  recipient `session.owner`, container `session.container`, link
+  `/workspace/<workspace id>/agent-sessions/<session id>` (ids URL-quoted).
+  It calls `notify` and `close` as the engine (`as_service_account("engine")`):
+  the producer is `engine`.
+- **Fixed text, no text from the agent.** The agent writes a request's title
+  (a command line, for example), which can hold a secret value; a push shows
+  the item on a lock screen and an email sends it when it stays unread. Title:
+  `<agent name> asks for permission` or `<agent name> has a question`, where
+  the agent name is the profile's `name` (from the `ProfileResolver`), or
+  `Your agent` when the profile cannot be found or has no name. Body:
+  `Session: <session title>`, or `Open the session to answer.` when the
+  session has no title. Both are cut to the service's limits. The request's
+  own text stays in the session's events.
+- **The owner can close the item** in the inbox (`closable_by_recipient`): a
+  stale item never stays for ever. That does not answer the agent: the
+  request stays open in the session, and its answer then closes nothing.
+- **Each end closes it:** an answer, a cancel, the turn's end, an engine
+  shutdown (before the runner lets the sessions go), the cleanup of a
+  crashed runner's session, the close of the session, and a bring-up or a
+  cleanup that finds the turn's end stored already (the requests the session
+  still lists are cleared with no answer event). A second close does nothing.
+- **Inline, never raises.** The runner calls the adapter on its own thread,
+  so a wait opens before it closes. A failure is a warning with the session
+  id and the request id, never the text, and the turn goes on.
+- **Off without the service.** With no `services.notification` in the engine,
+  or with the feature not offered (the gate is closed), a wait sends nothing.
+  `agent_session` never makes the engine load `notification`. In NATS mode
+  the adapter gets the notification facade, which calls the owner with the
+  engine's token.
+
 ## Engine configuration
 
 Off unless `services.agent_session` is set
@@ -680,7 +719,9 @@ services:
 
 With it, the engine loads the Document Service (store `document`), the bus
 (live `bus`) and the event service, and wires them as the activity log does
-(`set_services` → each adapter's `wire_services`). The machine store follows
+(`set_services` → each adapter's `wire_services`). Waits go to the inbox when
+the engine also has `services.notification` (see [Waits](#waits)); there is no
+key for it. The machine store follows
 `store` (document or in memory). `local_storage` reports the sessions, the
 enrolled machines and the agents' folders for deploys that hand over.
 
@@ -729,6 +770,10 @@ uv run pytest libs/naas-abi-sdk/tests/test_agent_session.py
   `TURN_RUNNING`, `CAPACITY`, an agent that never asks, a turn with no event
   for more than 600 s (fake clock), the stream with lost live messages,
   truncation, waits.
+- `agent_session_waits_test.py`: waits in a real notification service's
+  inbox: the fixed text, one item per wait, each end closes it, the owner
+  closes it in the inbox, a failing service, the feature off, the engine
+  wiring with and without `notification`.
 - `agent_session_restart_test.py`: shutdown → `interrupted`; a new engine
   cleans a crashed runner's session; the next prompt resumes; a fenced engine
   writes nothing.

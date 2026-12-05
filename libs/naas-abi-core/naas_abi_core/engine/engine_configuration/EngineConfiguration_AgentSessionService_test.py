@@ -25,6 +25,9 @@ from naas_abi_core.services.agent_session.adapters.secondary.LivePublisherAdapte
 from naas_abi_core.services.agent_session.adapters.secondary.SessionStoreDocumentAdapter import (
     SessionStoreDocumentAdapter,
 )
+from naas_abi_core.services.agent_session.adapters.secondary.WaitNotifierNotificationAdapter import (
+    WaitNotifierNotificationAdapter,
+)
 from naas_abi_core.services.agent_session.AgentSessionService import (
     AgentSessionService,
 )
@@ -55,6 +58,8 @@ def test_a_configured_service_and_its_adapters(tmp_path):
     assert service.runner.settings.max_live_agents == 3
     assert service.runner.settings.text_merge_seconds == pytest.approx(0.1)
     assert service.profiles.resolve("fake", "ws-1").mode == "default"
+    # Waits go to the inbox when the engine has a notification service.
+    assert isinstance(service.waits, WaitNotifierNotificationAdapter)
     found = configuration.local_backends(["agent_session"])
     assert str(tmp_path) in found["agent_session"]
 
