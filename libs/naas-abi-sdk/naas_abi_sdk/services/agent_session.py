@@ -97,9 +97,18 @@ class AgentSessionService:
         profile_id: str,
         title: str | None = None,
         prompt: Content | None = None,
+        machine_id: str | None = None,
+        direct: bool = False,
     ) -> AgentSession:
         """The session, state ``starting``, at once; the agent starts on the
-        serving engine, then takes ``prompt`` if given."""
+        serving engine, then takes ``prompt`` if given.
+
+        ``machine_id``: run the agent on that enrolled machine of the caller
+        (``MACHINE_OFFLINE`` when its node is away; not found when it is not
+        the caller's). ``direct``: ask to run there directly as the user; the
+        agent runs in the machine's sandbox unless the organisation and the
+        machine's node allow it too. The session's ``direct`` is its real
+        mode."""
         request = message(
             pb.StartRequest,
             {
@@ -107,6 +116,8 @@ class AgentSessionService:
                 "profile_id": profile_id,
                 "title": title,
                 "prompt": _blocks(prompt) if prompt else [],
+                "machine_id": machine_id,
+                "direct": direct,
             },
         )
         return decode((await self._call("start", request)).session)

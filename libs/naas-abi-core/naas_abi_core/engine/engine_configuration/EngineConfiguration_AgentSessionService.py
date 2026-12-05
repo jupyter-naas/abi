@@ -17,7 +17,12 @@ services:
         mode: default
     max_live_agents: 8
     idle_stop_seconds: 1800
+    machines: false            # true: sessions may run on enrolled machines
 ```
+
+With ``machines: true``, a session started with a ``machine_id`` runs on that
+enrolled machine's node over NATS (``AgentTransportMachineAdapter``); every
+other session uses ``transport``. It needs the engine's NATS.
 """
 
 from __future__ import annotations
@@ -143,6 +148,8 @@ class AgentSessionServiceConfiguration(BaseModel):
     text_merge_bytes: int = Field(default=4096, ge=1)
     max_event_bytes: int = Field(default=256 * 1024, ge=4096)
     stream_poll_seconds: float = Field(default=15.0, gt=0)
+    # Sessions on enrolled machines (their nodes, over NATS): off by default.
+    machines: bool = False
 
     @model_validator(mode="after")
     def unique_profiles(self) -> AgentSessionServiceConfiguration:
@@ -179,11 +186,21 @@ class AgentSessionServiceConfiguration(BaseModel):
             AgentSessionService,
         )
 
+        transport = self.transport.load()
+        if self.machines:
+            from naas_abi_core.services.agent_session.adapters.secondary.AgentTransportMachineAdapter import (
+                AgentTransportMachineAdapter,
+                AgentTransportRoutingAdapter,
+            )
+
+            transport = AgentTransportRoutingAdapter(
+                transport, AgentTransportMachineAdapter()
+            )
         return AgentSessionService(
             store=SessionStoreDocumentAdapter()
             if self.store == "document"
             else SessionStoreInMemoryAdapter(),
-            transport=self.transport.load(),
+            transport=transport,
             publisher=LivePublisherBusAdapter()
             if self.live == "bus"
             else LivePublisherInMemoryAdapter(),
@@ -215,4 +232,9 @@ class AgentSessionServiceConfiguration(BaseModel):
         transport = self.transport.local_storage()
         if transport:
             reasons.append(transport)
+        if self.machines:
+            reasons.append(
+                "agents on enrolled machines, reached through this engine's NATS "
+                "connection (a turn running there ends interrupted at a handover)"
+            )
         return "; ".join(reasons) or None

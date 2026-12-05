@@ -249,6 +249,7 @@ def test_output_and_input_go_as_frames_in_a_sandbox(broker, gateway, paths):
         assert opened.process_id and opened.output_inbox.startswith(
             f"abi.node.{TOKEN}.out."
         )
+        assert contract.output_subject_ok(TOKEN, opened.output_inbox, opened.process_id)
         assert not opened.direct and opened.cwd == "/sandbox"
         reader = FrameReader(engine.nc, opened.output_inbox)
         sent = await engine.call(

@@ -356,6 +356,8 @@ class AgentSession:
     last_seq: int = 0
     runner: str | None = None
     version: int = 0
+    machine_id: str | None = None
+    direct: bool = False
 
 
 @dataclass

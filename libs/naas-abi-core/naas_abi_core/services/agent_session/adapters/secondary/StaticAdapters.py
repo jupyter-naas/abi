@@ -1,4 +1,5 @@
-"""The simple adapters: no-op waits, static profiles, a fake clock and fake ids."""
+"""The simple adapters: no-op waits, static profiles, a fake clock and fake
+ids, and the machines' static direct-mode switch and network policy."""
 
 from __future__ import annotations
 
@@ -12,11 +13,16 @@ from naas_abi_core.services.agent_session.AgentSessionPorts import (
     Clock,
     EventKind,
     Ids,
+    LaunchSpec,
     Profile,
     ProfileNotFoundError,
     ProfileResolver,
     Session,
     WaitNotifier,
+)
+from naas_abi_core.services.agent_session.MachinePorts import (
+    DirectModeSwitch,
+    MachineNetworkPolicy,
 )
 
 
@@ -65,6 +71,29 @@ class ProfileResolverStaticAdapter(ProfileResolver):
             return self._profiles[profile_id]
         except KeyError:
             raise ProfileNotFoundError(f"Profile {profile_id!r} not found") from None
+
+
+class DirectModeSwitchStaticAdapter(DirectModeSwitch):
+    """One answer for every organisation: off by default. The organisation's
+    sandbox policy holds the real switch; until it is wired, no organisation
+    allows direct mode."""
+
+    def __init__(self, allowed: bool = False) -> None:
+        self.allowed = allowed
+
+    def allows_direct(self, *, workspace_id: str, container: str | None) -> bool:
+        return self.allowed
+
+
+class MachineNetworkPolicyStaticAdapter(MachineNetworkPolicy):
+    """One policy for every sandbox on a machine: no egress by default (empty
+    bytes). The organisation's sandbox policy composer replaces it."""
+
+    def __init__(self, policy: bytes = b"") -> None:
+        self.policy = policy
+
+    def for_session(self, spec: LaunchSpec) -> bytes:
+        return self.policy
 
 
 class FakeClock(Clock):

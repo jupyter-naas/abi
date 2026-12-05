@@ -1,6 +1,7 @@
 """The audit events of ``agent_session`` (``EventService.emit``): start, prompt,
-answer, cancel and close of a session, and the enrolment and removal of a
-machine. The session's own events are in its store."""
+answer, cancel and close of a session, a start directly as the user on an
+enrolled machine, and the enrolment and removal of a machine. The session's own
+events are in its store."""
 
 from __future__ import annotations
 
@@ -117,6 +118,23 @@ class AgentSessionClosed(_AgentSessionEvent):
     _name: ClassVar[str] = "AgentSessionClosed"
     _property_uris: ClassVar[dict] = _uris()
     _object_properties: ClassVar[set[str]] = set()
+
+
+class AgentSessionStartedDirectly(_AgentSessionEvent):
+    """A person started a session that runs directly as them on their enrolled
+    machine, with no sandbox (the organisation, the node and the call allowed
+    it). Emitted with ``AgentSessionStarted``."""
+
+    _class_uri: ClassVar[str] = f"{_NS}AgentSessionStartedDirectly"
+    _name: ClassVar[str] = "AgentSessionStartedDirectly"
+    _property_uris: ClassVar[dict] = _uris("workspace_id", "profile_id", "machine_id")
+    _object_properties: ClassVar[set[str]] = set()
+
+    workspace_id: (
+        Annotated[str, Field(description="The workspace of the session.")] | None
+    ) = None
+    profile_id: Annotated[str, Field(description="The agent profile.")] | None = None
+    machine_id: Annotated[str, Field(description="The machine.")] | None = None
 
 
 class MachineEnrolled(_AgentSessionEvent):

@@ -46,11 +46,19 @@ def session_to_pb(session: Session) -> pb.AgentSession:
         ],
         last_seq=session.last_seq,
         version=session.version,
+        direct=session.direct,
     )
     message.created_at.FromDatetime(session.created_at)
     message.updated_at.FromDatetime(session.updated_at)
     message.last_activity_at.FromDatetime(session.last_activity_at)
-    for name in ("container", "acp_session_id", "mode", "current_turn_id", "runner"):
+    for name in (
+        "container",
+        "acp_session_id",
+        "mode",
+        "current_turn_id",
+        "runner",
+        "machine_id",
+    ):
         value = getattr(session, name)
         if value is not None:
             setattr(message, name, value)
@@ -98,6 +106,8 @@ def pb_to_session(message: pb.AgentSession) -> Session:
         last_seq=message.last_seq,
         runner=_optional(message, "runner"),
         version=message.version,
+        machine_id=_optional(message, "machine_id"),
+        direct=message.direct,
     )
 
 

@@ -74,6 +74,11 @@ message AgentSession {
   optional string runner = 17;
   // The store's compare-and-set version.
   int64 version = 18;
+  // The enrolled machine whose node runs its agent; none: ABI (hosted).
+  optional string machine_id = 19;
+  // Its real mode on that machine: true when the agent runs directly as the
+  // user, false when it runs in the machine's sandbox (jailed).
+  bool direct = 20;
 }
 
 message AgentSessionEvent {
@@ -104,6 +109,11 @@ message StartRequest {
   optional string title = 4;
   // The first prompt; empty: none.
   repeated ContentBlock prompt = 5;
+  // Run the agent on this enrolled machine of the caller; none: ABI (hosted).
+  optional string machine_id = 6;
+  // Ask to run directly as the user on that machine. The agent runs jailed
+  // unless the organisation allows it and the machine's node allows it too.
+  bool direct = 7;
 }
 
 message StartResponse {

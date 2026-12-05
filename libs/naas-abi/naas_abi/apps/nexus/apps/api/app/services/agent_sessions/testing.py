@@ -42,6 +42,10 @@ from naas_abi_core.engine.IEngine import IEngine
 from naas_abi_core.services.agent_session.adapters.secondary.AgentTransportInMemoryAdapter import (  # noqa: E501
     AgentTransportInMemoryAdapter,
 )
+from naas_abi_core.services.agent_session.adapters.secondary.AgentTransportMachineAdapter import (  # noqa: E501
+    AgentTransportMachineAdapter,
+    AgentTransportRoutingAdapter,
+)
 from naas_abi_core.services.agent_session.adapters.secondary.LivePublisherAdapters import (
     LivePublisherInMemoryAdapter,
 )
@@ -128,11 +132,18 @@ def document_root(tmp_path: Path, kind: str = "sqlite") -> Iterator[DocumentServ
         adapter.close()
 
 
-def build_service(tmp_path: Path, nexus: NexusIam, root: DocumentService) -> AgentSessionService:
-    """The core service on the document store ``root``, wired with the test's IAM."""
+def build_service(
+    tmp_path: Path, nexus: NexusIam, root: DocumentService, *, machines: bool = False
+) -> AgentSessionService:
+    """The core service on the document store ``root``, wired with the test's IAM.
+    ``machines``: sessions may run on enrolled machines (no node: their agents do
+    not start)."""
+    transport: Any = AgentTransportInMemoryAdapter(state_root=str(tmp_path / "agents"))
+    if machines:
+        transport = AgentTransportRoutingAdapter(transport, AgentTransportMachineAdapter())
     service = AgentSessionService(
         store=SessionStoreDocumentAdapter(),
-        transport=AgentTransportInMemoryAdapter(state_root=str(tmp_path / "agents")),
+        transport=transport,
         publisher=LivePublisherInMemoryAdapter(),
         waits=WaitNotifierNoopAdapter(),
         profiles=ProfileResolverStaticAdapter((FAKE,)),

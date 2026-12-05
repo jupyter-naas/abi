@@ -483,7 +483,10 @@ class NodeServer:
         except OpenShellError as exc:
             raise CallFailed(f"SANDBOX_{exc.code}", str(exc)) from None
         process_id = secrets.token_hex(12)
-        inbox = f"{self.prefix}.out.{process_id}.{secrets.token_urlsafe(24)}"
+        # The engine refuses any other output subject (contract.output_subject_ok).
+        inbox = contract.output_subject(
+            self.token, process_id, secrets.token_urlsafe(24)
+        )
         source = _Source(
             self.nc, clock=self.clock, inbox=inbox, idle_seconds=math.inf, queue=QUEUE
         )

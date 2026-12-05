@@ -11,6 +11,7 @@ and gets every later event once, and a stopped session resumes with
 from __future__ import annotations
 
 from collections.abc import Iterator
+from datetime import UTC, datetime
 
 import pytest
 from fastapi.testclient import TestClient
@@ -32,10 +33,12 @@ from naas_abi.apps.nexus.apps.api.app.services.agent_sessions.testing import (
     sessions_iam,
     wait_for,
 )
+from naas_abi.apps.nexus.apps.api.app.services.coding_environment.testing import principal_of
 from naas_abi_core.services.agent_session.adapters.secondary.SessionStoreDocumentAdapter import (  # noqa: E501
     EVENTS,
     NAMESPACE,
 )
+from naas_abi_core.services.agent_session.MachinePorts import Machine, NodeFacts
 
 pytestmark = pytest.mark.usefixtures("engine_iam")
 
@@ -434,3 +437,65 @@ def test_in_a_view_the_sessions_are_private(world, monkeypatch):
     assert listed.status_code == 200 and listed.json() == {"items": [], "cursor": None}
     assert _send(client, "alice", "GET", f"{PREFIX}/{sid}", None).status_code == 404
     assert _send(client, "alice", "GET", f"{PREFIX}/{sid}/events", None).status_code == 404
+
+
+# -- a start on an enrolled machine ---------------------------------------------------------
+
+
+def _alices_machine(nexus, service) -> Machine:
+    return service.machines.store.create_machine(
+        Machine(
+            id="m-1",
+            owner=principal_of(nexus, "alice"),
+            name="Laptop",
+            account_id="sa_m1",
+            account_name="machine/laptop-abc123",
+            subject_token="NODE1",
+            os="linux",
+            arch="x86_64",
+            node_version="test",
+            created_at=datetime(2026, 12, 3, tzinfo=UTC),
+        )
+    )
+
+
+def test_a_start_on_a_machine_is_for_its_owner_and_needs_it_online(tmp_path):
+    with sessions_iam() as nexus, document_root(tmp_path) as documents:
+        service = build_service(tmp_path, nexus, documents, machines=True)
+        service.start_runner("engine-1")
+        try:
+            machine = _alices_machine(nexus, service)
+            client = TestClient(build_app(nexus, service))
+            body = {"workspace_id": "ws-1", "profile_id": "fake", "machine_id": machine.id}
+            offline = _send(client, "alice", "POST", PREFIX, body)
+            assert offline.status_code == 409, offline.text
+            assert offline.json()["detail"]["code"] == "MACHINE_OFFLINE"
+            service.machines.heartbeat(machine.subject_token, NodeFacts(os="linux"))
+            # Another user, and the platform admin: as a machine that does not exist.
+            for user in ("bob", "root"):
+                refused = _send(client, user, "POST", PREFIX, body)
+                assert refused.status_code == 404, (user, refused.text)
+                assert refused.json() == {"detail": "Not found"}
+            unknown = _send(client, "alice", "POST", PREFIX, {**body, "machine_id": "m-2"})
+            assert unknown.status_code == 404
+            # The organisation does not allow direct mode (by default): jailed.
+            started = _send(client, "alice", "POST", PREFIX, {**body, "direct": True})
+            assert started.status_code == 201, started.text
+            session = started.json()
+            assert (session["machine_id"], session["direct"]) == (machine.id, False)
+            got = _send(client, "alice", "GET", f"{PREFIX}/{session['id']}", None).json()
+            assert (got["machine_id"], got["direct"]) == (machine.id, False)
+            hosted = _send(client, "alice", "GET", f"{PREFIX}/{_started(client)}", None).json()
+            assert (hosted["machine_id"], hosted["direct"]) == (None, False)
+        finally:
+            service.stop_runner()
+
+
+def test_a_start_on_a_machine_where_machines_are_off_is_a_422(world):
+    nexus, service, _ = world
+    client = TestClient(build_app(nexus, service))
+    body = {"workspace_id": "ws-1", "profile_id": "fake"}
+    refused = _send(client, "alice", "POST", PREFIX, {**body, "machine_id": "m-1"})
+    assert refused.status_code == 422, refused.text
+    for bad in ({"machine_id": ""}, {"machine_id": "m" * 257}, {"direct": "maybe"}):
+        assert _send(client, "alice", "POST", PREFIX, {**body, **bad}).status_code == 422

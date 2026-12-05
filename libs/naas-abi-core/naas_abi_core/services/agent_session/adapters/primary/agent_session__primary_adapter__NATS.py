@@ -216,6 +216,7 @@ class AgentSessionPrimaryAdapterNATS(ServiceWithTransfers):
             ),
         }
         self._heartbeats: Any = None
+        self._nc: Any = None
         assert set(self._calls) == set(OPERATIONS)
 
     async def start(self, nc: nats.NATS) -> None:
@@ -241,6 +242,11 @@ class AgentSessionPrimaryAdapterNATS(ServiceWithTransfers):
             self._heartbeats = await nc.subscribe(
                 node_contract.HEARTBEATS, cb=self._on_heartbeat
             )
+        # The machines' nodes are reached through this connection.
+        attach = getattr(self._sessions, "attach_nodes", None)
+        if callable(attach):
+            self._nc = nc
+            attach(nc, asyncio.get_running_loop())
 
     async def stop_accepting(self) -> None:
         """New calls and follows go to the next engine; the open follows end
@@ -250,6 +256,10 @@ class AgentSessionPrimaryAdapterNATS(ServiceWithTransfers):
 
     async def stop(self) -> None:
         self._draining.set()
+        nc, self._nc = self._nc, None
+        detach = getattr(self._sessions, "detach_nodes", None)
+        if nc is not None and callable(detach):
+            detach(nc)
         subscription, self._heartbeats = self._heartbeats, None
         if subscription is not None:
             try:
@@ -346,6 +356,8 @@ class AgentSessionPrimaryAdapterNATS(ServiceWithTransfers):
             profile_id=req.profile_id,
             title=req.title if req.HasField("title") else None,
             prompt=pb_to_content(req.prompt) or None,
+            machine_id=req.machine_id if req.HasField("machine_id") else None,
+            direct=req.direct,
         )
         return pb.StartResponse(session=session_to_pb(session))
 

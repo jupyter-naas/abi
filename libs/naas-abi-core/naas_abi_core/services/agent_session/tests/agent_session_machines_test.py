@@ -425,6 +425,33 @@ def test_a_heartbeat_makes_a_machine_online_for_thirty_seconds(tmp_path):
         assert world.service.machines.get(machine.id).online is False
 
 
+def test_heard_from_reads_the_heartbeats_in_memory_only(tmp_path):
+    """The machine transport's check, on the runner's loop: no store read."""
+    world = machine_world(tmp_path)
+    machines = world.service.machines
+    ticks = [1000.0]
+    machines._monotonic = lambda: ticks[0]
+    machine = enrolled(world, world.alice).machine
+    assert machines.heard_from(machine.id) is False
+    machines.heartbeat(machine.subject_token, NodeFacts(os="linux"))
+
+    def no_read(machine_id: str) -> None:
+        raise AssertionError("heard_from read the store")
+
+    store_read, machines.store.get_machine = machines.store.get_machine, no_read
+    try:
+        assert machines.heard_from(machine.id) is True
+        ticks[0] += contract.OFFLINE_SECONDS
+        assert machines.heard_from(machine.id) is False
+        ticks[0] -= contract.OFFLINE_SECONDS
+        assert machines.heard_from("unknown") is False
+    finally:
+        machines.store.get_machine = store_read
+    with as_user(world.alice):
+        machines.remove(machine.id)
+    assert machines.heard_from(machine.id) is False  # a removal forgets it
+
+
 def test_last_seen_is_written_at_most_once_a_minute(tmp_path):
     clock = FakeClock()
     world = machine_world(tmp_path, clock=clock)

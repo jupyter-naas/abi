@@ -33,6 +33,11 @@ as:AgentSessionClosed a owl:Class ;
     rdfs:label "Agent Session Closed"@en ;
     rdfs:comment "A person closed an agent session."@en .
 
+as:AgentSessionStartedDirectly a owl:Class ;
+    rdfs:subClassOf abi:LogProcess ;
+    rdfs:label "Agent Session Started Directly"@en ;
+    rdfs:comment "A person started an agent session that runs directly as them on their enrolled machine, with no sandbox: the organisation, the machine's node and the start call allowed it."@en .
+
 as:MachineEnrolled a owl:Class ;
     rdfs:subClassOf abi:LogProcess ;
     rdfs:label "Machine Enrolled"@en ;
