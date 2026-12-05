@@ -173,11 +173,12 @@ same checkout first, so that a newer `naas-abi-proto` from PyPI does not take
 its place:
 
 ```bash
-uv build --wheel --out-dir dist libs/naas-abi-proto
-uv build --wheel --out-dir dist libs/naas-abi-sdk
+W=$(mktemp -d)    # an empty folder: one wheel of each package
+uv build --wheel --out-dir "$W" libs/naas-abi-proto
+uv build --wheel --out-dir "$W" libs/naas-abi-sdk
 pipx install --python python3.12 \
-  --preinstall "naas-abi-proto @ file://$PWD/$(ls dist/naas_abi_proto-*.whl)" \
-  "naas-abi-sdk[node] @ file://$PWD/$(ls dist/naas_abi_sdk-*.whl)"
+  --preinstall "naas-abi-proto @ file://$(ls "$W"/naas_abi_proto-*.whl)" \
+  "naas-abi-sdk[node] @ file://$(ls "$W"/naas_abi_sdk-*.whl)"
 ```
 
 A deployment whose certificate comes from a private CA (a test stack): put
