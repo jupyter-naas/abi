@@ -668,7 +668,7 @@ def test_a_failed_check_raises_and_keeps_nothing(monkeypatch):
     assert calls[0] == 2
 
 
-def test_a_stream_sends_one_reset_while_its_checks_fail(monkeypatch):
+def test_a_stream_resets_at_the_first_failed_check_and_when_iam_answers_again(monkeypatch):
     working = [False]
     asked = [0]
     iam = CountingIam()
@@ -694,29 +694,36 @@ def test_a_stream_sends_one_reset_while_its_checks_fail(monkeypatch):
                 sent.append(message)
 
         reading = asyncio.create_task(read())
-        # Three changes while IAM fails: one reset.
+        # Three changes while IAM fails: one reset, then the others are dropped.
         for project in (5, 6, 7):
             hub.deliver(a_change(project))
         await until(lambda: asked[0] == 3)
-        # IAM answers again: the next change is checked (nothing was kept).
+        assert len(sent) == 2
+        # IAM answers again: the first change checked gives a reset (for 6 and 7).
         working[0] = True
         hub.deliver(a_change(5))
         await until(lambda: len(sent) == 3)
-        # It fails again: one reset again.
+        # The next one goes as it is.
+        hub.deliver(a_change(6))
+        await until(lambda: len(sent) == 4)
+        # It fails again: a reset, a drop, then a reset when IAM answers.
         working[0] = False
         for project in (8, 9):
             hub.deliver(a_change(project))
-        await until(lambda: asked[0] == 6)
+        await until(lambda: asked[0] == 7)
+        working[0] = True
+        hub.deliver(a_change(10))
+        await until(lambda: len(sent) == 6)
         hub.stop()
         await reading
         return sent
 
     sent = asyncio.run(run())
     reset = changes.reset_message("ws-1")
-    assert sent[1] == reset
-    assert sent[2].startswith("event: work.changed\n") and '"project":5' in sent[2]
-    assert sent[3:] == [reset]
-    assert iam.calls == 1
+    assert sent[1:3] == [reset, reset]
+    assert sent[3].startswith("event: work.changed\n") and '"project":6' in sent[3]
+    assert sent[4:] == [reset, reset]
+    assert iam.calls == 3
 
 
 def test_a_stream_ends_when_the_feature_is_refused_again(monkeypatch):

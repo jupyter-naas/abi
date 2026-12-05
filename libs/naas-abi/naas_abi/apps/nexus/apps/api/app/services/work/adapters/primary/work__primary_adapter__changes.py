@@ -39,8 +39,8 @@ events of both deliveries share it), so a gap tells nothing. After each connect,
 the browser reads the board again. It opens the stream first, then reads, so
 that it hears every change after its read. ``event: reset`` says the same: this
 stream lost changes (its client was too slow, the bus subscription was lost, or
-IAM could not decide what it may hear: once until a check succeeds again), read
-the board again.
+IAM could not decide what it may hear: once at the first failure, and once when a
+check succeeds again, for the changes dropped in between), read the board again.
 
 **Who hears what.** The stream opens only when the caller may use the feature
 ``work`` in a workspace IAM knows (404 otherwise, as the other routes). It sends
@@ -673,8 +673,10 @@ _CHECKS = ThreadPoolExecutor(max_workers=CHECK_THREADS, thread_name_prefix="work
 
 class CheckFailed(Exception):
     """IAM could not decide what a stream may hear. ``first``: the first failure
-    since a check succeeded; the stream sends ``reset`` then, and not again until a
-    check succeeds (each ``reset`` makes the browser read the whole board)."""
+    since a check succeeded; the stream sends ``reset`` then, and drops the next
+    failing changes with no message (each ``reset`` makes the browser read the
+    whole board, through the same IAM). When a check succeeds again, the stream
+    sends ``reset`` in place of that change: it covers the changes dropped."""
 
     def __init__(self, message: str, *, first: bool = True) -> None:
         super().__init__(message)
@@ -897,6 +899,7 @@ class ChangeStream:
             # The headers and a first byte go out at once.
             yield f"retry: {RETRY_MS}\n: open\n\n"
             started = checked = quiet_since = time.monotonic()
+            dropped = False  # changes were dropped on a failed check, with no reset since
             while True:
                 now = time.monotonic()
                 if now - started >= hub.max_stream_seconds:
@@ -921,10 +924,17 @@ class ChangeStream:
                         visible = await rights.visible(item)
                     except CheckFailed as failed:
                         # Not known whether the caller may hear it: the client reads
-                        # again, once while IAM fails.
+                        # again, once while IAM fails; the changes after are dropped.
+                        dropped = True
                         message = reset_message(listener.workspace) if failed.first else None
                     else:
-                        message = sse_message(visible) if visible is not None else None
+                        if dropped and not rights.failing:
+                            # IAM answers again: a reset covers the changes dropped
+                            # meanwhile, and this one.
+                            dropped = False
+                            message = reset_message(listener.workspace)
+                        else:
+                            message = sse_message(visible) if visible is not None else None
                 elif time.monotonic() - quiet_since >= hub.keep_alive_seconds:
                     message = ": keep-alive\n\n"
                 if message is not None:
