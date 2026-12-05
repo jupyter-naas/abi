@@ -371,6 +371,40 @@ class AgentSessionEvent:
 
 
 @dataclass
+class ProfileSpec:
+    name: str = ""
+    description: str = ""
+    program: str = ""
+    model: str = ""
+    tools: list[str] = field(default_factory=list)
+    prompt: str = ""
+    mode: str | None = None
+    runs: str = ""
+    secrets: dict[str, str] = field(default_factory=dict)
+    env: dict[str, str] = field(default_factory=dict)
+
+
+@dataclass
+class AgentProfile:
+    id: str = ""
+    spec: ProfileSpec | None = None
+    builtin: bool = False
+    workspace_id: str | None = None
+    container: str | None = None
+    version: int = 0
+    created_by: str | None = None
+    created_at: datetime | None = None
+    updated_at: datetime | None = None
+
+
+@dataclass
+class ProfileView:
+    profile: AgentProfile | None = None
+    usable: bool = False
+    model_offered: bool = False
+
+
+@dataclass
 class FileWrite:
     path: str
     content: str | bytes
@@ -491,4 +525,7 @@ DTO_TYPES = {
     "abi.agent_session.v1.RequestRef": RequestRef,
     "abi.agent_session.v1.AgentSession": AgentSession,
     "abi.agent_session.v1.AgentSessionEvent": AgentSessionEvent,
+    "abi.agent_session.v1.ProfileSpec": ProfileSpec,
+    "abi.agent_session.v1.AgentProfile": AgentProfile,
+    "abi.agent_session.v1.ProfileView": ProfileView,
 }

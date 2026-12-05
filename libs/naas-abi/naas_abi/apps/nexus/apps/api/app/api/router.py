@@ -20,6 +20,9 @@ from naas_abi.apps.nexus.apps.api.app.api.endpoints import (
 )
 from naas_abi.apps.nexus.apps.api.app.services.accounts.handlers import router as accounts_router
 from naas_abi.apps.nexus.apps.api.app.services.agent_sessions.handlers import (
+    profiles_router as agent_profiles_router,
+)
+from naas_abi.apps.nexus.apps.api.app.services.agent_sessions.handlers import (
     router as agent_sessions_router,
 )
 from naas_abi.apps.nexus.apps.api.app.services.agents.handlers import router as agents_router
@@ -153,6 +156,8 @@ api_router.include_router(
     coding_environment_router, prefix="/coding-environments", tags=["coding-environments"]
 )
 # Agent sessions (the core agent_session service): behind the feature agent_session.
+# The profiles first: /agent-sessions/profiles is never read as a session id.
+api_router.include_router(agent_profiles_router, prefix="/agent-sessions", tags=["agent-sessions"])
 api_router.include_router(agent_sessions_router, prefix="/agent-sessions", tags=["agent-sessions"])
 api_router.include_router(machines_router, prefix="/machines", tags=["machines"])
 api_router.include_router(slides_router, prefix="/slides", tags=["slides"])

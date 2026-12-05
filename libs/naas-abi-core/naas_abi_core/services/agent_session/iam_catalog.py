@@ -12,6 +12,13 @@ reaches their own machines through ``builtin.self`` (``MACHINE_SELF_ACTIONS``,
 (``ListAllMachines``) and removes one. ``EnrolMachine`` makes an enrol code for
 the caller's next machine; the code itself enrols it (``enrol_machine``, first
 party callers only).
+
+A profile is placed, with an opaque id, in a workspace (or a project): how a
+session starts one agent. Every profile, built-in or of the workspace, is
+named in the container of the call, ``<container>/agent_session:profile/<id>``.
+``UseProfile`` (write, a Member's) lets a caller start it; ``StartSession``
+checks it too. A Workspace Admin creates, updates and deletes the workspace's
+own profiles.
 """
 
 from __future__ import annotations
@@ -22,6 +29,7 @@ SERVICE = "agent_session"
 SUBJECT_PREFIX = "abi.svc.agent_session.v1"
 
 MACHINE = "machine"
+PROFILE = "profile"
 # What every user may do on their own machines (``roles.PLATFORM_TYPES``).
 MACHINE_SELF_ACTIONS = ("ListMachines", "GetMachine", "EnrolMachine", "RemoveMachine")
 
@@ -54,7 +62,7 @@ def _action(
 
 CATALOG = ActionCatalog(
     service=SERVICE,
-    version=2,
+    version=3,
     resource_types=(
         ResourceType(
             "session",
@@ -71,6 +79,16 @@ CATALOG = ActionCatalog(
             description=(
                 "machine/<owner principal id>/<machine id>: one enrolled machine "
                 "of its owner."
+            ),
+        ),
+        ResourceType(
+            PROFILE,
+            id="opaque",
+            placement="placed",
+            description=(
+                "profile/<id>: how a session starts one agent (a program, a model, "
+                "its tools, a prompt, where it runs), named in the container of "
+                "the call: built in, or a workspace's own."
             ),
         ),
         ResourceType("service", id="singleton", placement="platform"),
@@ -128,6 +146,48 @@ CATALOG = ActionCatalog(
             (MACHINE,),
             "remove_machine",
             description="Remove a machine: revoke its keys and cut its node off.",
+        ),
+        _action(
+            "ListProfiles",
+            "list",
+            (PROFILE,),
+            "list_profiles",
+            description="List the agent profiles of a workspace.",
+        ),
+        _action(
+            "GetProfile",
+            "read",
+            (PROFILE,),
+            "get_profile",
+            description="Read one agent profile.",
+        ),
+        _action(
+            "UseProfile",
+            "write",
+            (PROFILE,),
+            description="Start a session with a profile (StartSession checks it too).",
+        ),
+        _action(
+            "CreateProfile",
+            "admin",
+            (PROFILE,),
+            "create_profile",
+            creates=True,
+            description="Create a workspace profile.",
+        ),
+        _action(
+            "UpdateProfile",
+            "admin",
+            (PROFILE,),
+            "update_profile",
+            description="Change a workspace profile.",
+        ),
+        _action(
+            "DeleteProfile",
+            "admin",
+            (PROFILE,),
+            "delete_profile",
+            description="Delete a workspace profile.",
         ),
         _action(
             "ListAllMachines",

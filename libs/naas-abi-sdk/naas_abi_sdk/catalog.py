@@ -19,6 +19,11 @@ OPERATIONS = {
         "list_all_machines",
         "get_machine",
         "remove_machine",
+        "list_profiles",
+        "get_profile",
+        "create_profile",
+        "update_profile",
+        "delete_profile",
     ],
     "cache": [
         "get",

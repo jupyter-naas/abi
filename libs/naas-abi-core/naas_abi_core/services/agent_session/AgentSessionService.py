@@ -14,6 +14,7 @@ import time
 from collections import deque
 from typing import TYPE_CHECKING, Any
 
+from naas_abi_core import logger
 from naas_abi_core.engine.call_context import (
     ANONYMOUS_PRINCIPAL,
     as_service_account,
@@ -21,16 +22,18 @@ from naas_abi_core.engine.call_context import (
 )
 from naas_abi_core.services.agent_session.AgentSessionPorts import (
     FINAL_STATES,
+    AgentSessionError,
     AgentSessions,
     AgentTransport,
     Answer,
     CapacityError,
     Clock,
     EventKind,
+    FeatureNotOfferedError,
     Ids,
     InvalidContentError,
     LivePublisher,
-    ProfileResolver,
+    ModelNotOfferedError,
     RandomIds,
     Session,
     SessionClosedError,
@@ -67,9 +70,22 @@ from naas_abi_core.services.agent_session.ontologies.modules.AgentSessionEventOn
     AgentSessionAnswered,
     AgentSessionCancelled,
     AgentSessionClosed,
+    AgentSessionOfferRefused,
     AgentSessionPrompted,
     AgentSessionStarted,
     AgentSessionStartedDirectly,
+)
+from naas_abi_core.services.agent_session.ProfilePorts import (
+    AgentProfile,
+    CredentialDelivery,
+    OfferCheck,
+    ProfileSpec,
+    ProfileView,
+)
+from naas_abi_core.services.agent_session.ProfileService import (
+    ProfileCatalog,
+    ProfileService,
+    workspace_of,
 )
 from naas_abi_core.services.iam.guard import ServiceGuard
 from naas_abi_core.services.iam.IAMPorts import PermissionDeniedError
@@ -88,6 +104,11 @@ DIRECT_MISSING = {
     "organisation": "the organisation does not allow direct mode on enrolled machines",
     "machine": "the machine's node was not started with --allow-direct",
 }
+NO_OFFER_CHECK = (
+    "Agent sessions are refused: no offer check is registered on this engine "
+    "(the host that knows the workspaces' offers registers it at its start; "
+    "in NATS mode the Nexus API must be the serving engine)"
+)
 
 
 def text_content(content: str | list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -235,7 +256,7 @@ class AgentSessionService(ServiceBase, AgentSessions):
         transport: AgentTransport,
         publisher: LivePublisher,
         waits: WaitNotifier,
-        profiles: ProfileResolver,
+        profiles: ProfileCatalog,
         clock: Clock | None = None,
         ids: Ids | None = None,
         settings: RunnerSettings | None = None,
@@ -243,13 +264,27 @@ class AgentSessionService(ServiceBase, AgentSessions):
         machine_store: MachineStore | None = None,
         machine_accounts: MachineAccounts | None = None,
         direct_switch: DirectModeSwitch | None = None,
+        offers: OfferCheck | None = None,
+        offer_check: bool = True,
+        credentials: CredentialDelivery | None = None,
+        mcp_url: str | None = None,
     ) -> None:
+        """``offers``: the workspaces' offer, or None until its host registers
+        one (``register_offer_check``): until then every start, prompt and
+        resume is refused. ``offer_check=False`` turns the check off: a
+        single-user development setting only. ``credentials``: how an agent
+        gets its profile's secrets and its MCP key (``CredentialDelivery``).
+        ``mcp_url``: ABI's MCP route as an agent sees it."""
         super().__init__()
         self.store, self.publisher, self.profiles = store, publisher, profiles
         self.transport, self.waits = transport, waits
         self.clock = clock or SystemClock()
         self.ids = ids or RandomIds()
         self.stream_poll_seconds = stream_poll_seconds
+        self.offers = offers
+        self.offer_check = offer_check
+        self.credentials = credentials
+        self.mcp_url = mcp_url
         self.runner = AcpRunner(
             store=store,
             transport=transport,
@@ -259,8 +294,18 @@ class AgentSessionService(ServiceBase, AgentSessions):
             clock=self.clock,
             ids=self.ids,
             settings=settings,
+            offer_refusal=self.offer_refusal,
+            credentials=credentials,
+            audit=self._emit,
         )
         self._guard = ServiceGuard.of(CATALOG, self)
+        self.profile_ops = ProfileService(
+            catalog=profiles,
+            guard=self._guard,
+            emit=self._emit,
+            clock=self.clock,
+            model_offered=self._model_offered,
+        )
         if machine_store is None:
             from naas_abi_core.services.agent_session.adapters.secondary.MachineStoreInMemoryAdapter import (
                 MachineStoreInMemoryAdapter,
@@ -310,10 +355,56 @@ class AgentSessionService(ServiceBase, AgentSessions):
             self.waits,
             self.machines.store,
             self.machines.accounts,
+            self.profiles.store,
+            self.credentials,
         ):
             wire = getattr(adapter, "wire_services", None)
             if callable(wire):
                 wire(services)
+
+    # -- the offer --------------------------------------------------------------------
+
+    def register_offer_check(self, offers: OfferCheck) -> None:
+        """The host that knows the workspaces' offers (Nexus) registers its
+        adapter at its start: until then, the check refuses."""
+        self.offers = offers
+
+    def offer_refusal(
+        self, container: str | None, model: str | None
+    ) -> AgentSessionError | None:
+        """Why the workspace of ``container`` refuses a session on ``model``
+        (``FEATURE_NOT_OFFERED``, ``MODEL_NOT_OFFERED``), or None. Fails
+        closed: no adapter, or an offer that cannot be read, refuses."""
+        if not self.offer_check:
+            return None
+        offers = self.offers
+        if offers is None:
+            return FeatureNotOfferedError(NO_OFFER_CHECK)
+        try:
+            if not offers.feature_offered(container):
+                return FeatureNotOfferedError()
+            if model is not None and not offers.model_offered(container, model):
+                return ModelNotOfferedError(model)
+        except Exception as exc:  # noqa: BLE001 - refused, never let through
+            logger.warning(
+                f"agent_session: the workspace's offer could not be read ({type(exc).__name__})"
+            )
+            return FeatureNotOfferedError(
+                "The workspace's offer could not be read: try again later"
+            )
+        return None
+
+    def _model_offered(self, container: str | None, model: str) -> bool:
+        """For a list of profiles: whether the workspace offers the model."""
+        if not self.offer_check:
+            return True
+        offers = self.offers
+        if offers is None:
+            return False
+        try:
+            return bool(offers.model_offered(container, model))
+        except Exception:  # noqa: BLE001 - not offered when unreadable
+            return False
 
     # -- the runner (the serving engine) ------------------------------------------------
 
@@ -411,6 +502,17 @@ class AgentSessionService(ServiceBase, AgentSessions):
         content = text_content(prompt) if prompt else None
         iam = self._guard.iam
         container = iam.call_container() if iam is not None else None
+        # The workspace whose profiles and offer apply: the call's container's,
+        # never a request field (``workspace_id`` must name it).
+        workspace = workspace_of(container) if self._guard.enforcing else workspace_id
+        if (
+            self._guard.enforcing
+            and workspace is not None
+            and workspace != workspace_id
+        ):
+            raise InvalidContentError(
+                "workspace_id is not the workspace of the call's container"
+            )
         machine: Machine | None = None
         missing: tuple[str, ...] = ()
         if machine_id:
@@ -421,7 +523,22 @@ class AgentSessionService(ServiceBase, AgentSessions):
                 "Direct mode runs a session on one of your enrolled machines: "
                 "give its machine_id"
             )
-        self.profiles.resolve(profile_id, workspace_id)  # PROFILE_NOT_FOUND
+        self.profile_ops.require("UseProfile", container, profile_id)
+        profile = self.profiles.resolve(profile_id, workspace)  # PROFILE_NOT_FOUND
+        refusal = self.offer_refusal(container, profile.model)
+        if refusal is not None:
+            # At once: no session, no agent, no sandbox.
+            self._emit(
+                AgentSessionOfferRefused(
+                    user=principal,
+                    workspace_id=workspace,
+                    profile_id=profile_id,
+                    model=profile.model,
+                    reason=refusal.code.lower(),
+                    at="start",
+                )
+            )
+            raise refusal
         runner = self.runner
         runner._require_loop()
         if runner.live_count() >= runner.settings.max_live_agents:
@@ -444,6 +561,7 @@ class AgentSessionService(ServiceBase, AgentSessions):
                 runner=runner.instance_id,
                 machine_id=machine.id if machine is not None else None,
                 direct=direct,
+                profile=profile,
             )
         )
         self._guard.place_new("session", [principal, session.id], action="StartSession")
@@ -737,3 +855,39 @@ class AgentSessionService(ServiceBase, AgentSessions):
         return EventStream(
             self.store, self.publisher, session_id, after_seq, self.stream_poll_seconds
         )
+
+    # -- profiles -------------------------------------------------------------------
+
+    def list_profiles(self, *, workspace_id: str) -> builtins.list[ProfileView]:
+        """The built-in and workspace profiles the caller may list (``ListProfiles``),
+        each with ``usable`` (``UseProfile``) and ``model_offered``."""
+        return self.profile_ops.list(workspace_id)
+
+    def get_profile(self, profile_id: str, *, workspace_id: str) -> ProfileView:
+        return self.profile_ops.get(profile_id, workspace_id)
+
+    def create_profile(
+        self, profile_id: str, spec: ProfileSpec, *, workspace_id: str
+    ) -> AgentProfile:
+        """A workspace profile (``CreateProfile``, a Workspace Admin's). Its id is
+        never a built-in id (``PROFILE_EXISTS``)."""
+        return self.profile_ops.create(profile_id, spec, workspace_id)
+
+    def update_profile(
+        self,
+        profile_id: str,
+        spec: ProfileSpec,
+        *,
+        workspace_id: str,
+        version: int | None = None,
+    ) -> AgentProfile:
+        """Replace what a workspace profile sets (``UpdateProfile``). A live
+        session keeps the copy it started with."""
+        return self.profile_ops.update(profile_id, spec, workspace_id, version)
+
+    def delete_profile(
+        self, profile_id: str, *, workspace_id: str, version: int | None = None
+    ) -> None:
+        """Delete a workspace profile (``DeleteProfile``). Its sessions keep
+        their copies."""
+        self.profile_ops.delete(profile_id, workspace_id, version)

@@ -6,6 +6,10 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from typing import Any
 
+from naas_abi_core.services.agent_session.adapters.secondary.profile_codec import (
+    launch_profile_from_data,
+    launch_profile_to_data,
+)
 from naas_abi_core.services.agent_session.AgentSessionPorts import (
     SCHEMA,
     AgentInfo,
@@ -58,6 +62,10 @@ def session_to_data(session: Session) -> dict[str, Any]:
         "last_activity_at": _utc(session.last_activity_at),
         "machine_id": session.machine_id,
         "direct": session.direct,
+        # The profile resolved at the start: names of secrets, never values.
+        "profile": None
+        if session.profile is None
+        else launch_profile_to_data(session.profile),
     }
 
 
@@ -94,6 +102,8 @@ def session_from_data(data: dict[str, Any], version: int) -> Session:
         # Absent in a session stored before machines: ABI (hosted).
         machine_id=data.get("machine_id"),
         direct=bool(data.get("direct")),
+        # Absent in a session stored before profile copies: resolved again.
+        profile=launch_profile_from_data(data.get("profile")),
         version=version,
     )
 

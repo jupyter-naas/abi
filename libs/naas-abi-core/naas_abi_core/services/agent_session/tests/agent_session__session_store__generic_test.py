@@ -14,6 +14,7 @@ from naas_abi_core.services.agent_session.AgentSessionPorts import (
     LIVE_STATES,
     AgentInfo,
     EventKind,
+    Profile,
     Session,
     SessionEvent,
     SessionState,
@@ -69,6 +70,31 @@ class GenericSessionStoreTest:
         raise NotImplementedError
 
     # -- sessions -----------------------------------------------------------------
+
+    def test_a_session_keeps_its_profile_copy(self, store: SessionStore):
+        """The profile resolved at the start, whole: secret key names, no value."""
+        profile = Profile(
+            id="reviewer",
+            command="/usr/local/bin/agent",
+            args=("acp",),
+            env={"AGENT_MODEL": "own-model-a", "AGENT_SETTING": "on"},
+            mode="default",
+            placement={"image": "registry.example/agent@sha256:" + "0" * 64},
+            name="Reviewer",
+            program="fake",
+            model="model-a",
+            tools=("list_agents", "ask"),
+            prompt="Be brief.",
+            prompt_method="acp_meta",
+            runs="sandbox",
+            secrets=(("AGENT_KEY", "vendor", "FAKE_MODEL_KEY"),),
+            builtin=False,
+            version=3,
+        )
+        stored = store.create_session(a_session("s1").but(profile=profile))
+        assert store.get_session("s1").profile == profile
+        assert store.get_session("s1") == stored
+        assert store.create_session(a_session("s2")).profile is None
 
     def test_a_session_round_trips(self, store: SessionStore):
         session = a_session("s1").but(

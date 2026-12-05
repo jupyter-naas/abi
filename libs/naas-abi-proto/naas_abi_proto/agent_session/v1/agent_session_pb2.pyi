@@ -465,3 +465,167 @@ class RemoveMachineResponse(_message.Message):
     error: _common_pb2.CallError
     machine: Machine
     def __init__(self, error: _Optional[_Union[_common_pb2.CallError, _Mapping]] = ..., machine: _Optional[_Union[Machine, _Mapping]] = ...) -> None: ...
+
+class ProfileSpec(_message.Message):
+    __slots__ = ("name", "description", "program", "model", "tools", "prompt", "mode", "runs", "secrets", "env")
+    class SecretsEntry(_message.Message):
+        __slots__ = ("key", "value")
+        KEY_FIELD_NUMBER: _ClassVar[int]
+        VALUE_FIELD_NUMBER: _ClassVar[int]
+        key: str
+        value: str
+        def __init__(self, key: _Optional[str] = ..., value: _Optional[str] = ...) -> None: ...
+    class EnvEntry(_message.Message):
+        __slots__ = ("key", "value")
+        KEY_FIELD_NUMBER: _ClassVar[int]
+        VALUE_FIELD_NUMBER: _ClassVar[int]
+        key: str
+        value: str
+        def __init__(self, key: _Optional[str] = ..., value: _Optional[str] = ...) -> None: ...
+    NAME_FIELD_NUMBER: _ClassVar[int]
+    DESCRIPTION_FIELD_NUMBER: _ClassVar[int]
+    PROGRAM_FIELD_NUMBER: _ClassVar[int]
+    MODEL_FIELD_NUMBER: _ClassVar[int]
+    TOOLS_FIELD_NUMBER: _ClassVar[int]
+    PROMPT_FIELD_NUMBER: _ClassVar[int]
+    MODE_FIELD_NUMBER: _ClassVar[int]
+    RUNS_FIELD_NUMBER: _ClassVar[int]
+    SECRETS_FIELD_NUMBER: _ClassVar[int]
+    ENV_FIELD_NUMBER: _ClassVar[int]
+    name: str
+    description: str
+    program: str
+    model: str
+    tools: _containers.RepeatedScalarFieldContainer[str]
+    prompt: str
+    mode: str
+    runs: str
+    secrets: _containers.ScalarMap[str, str]
+    env: _containers.ScalarMap[str, str]
+    def __init__(self, name: _Optional[str] = ..., description: _Optional[str] = ..., program: _Optional[str] = ..., model: _Optional[str] = ..., tools: _Optional[_Iterable[str]] = ..., prompt: _Optional[str] = ..., mode: _Optional[str] = ..., runs: _Optional[str] = ..., secrets: _Optional[_Mapping[str, str]] = ..., env: _Optional[_Mapping[str, str]] = ...) -> None: ...
+
+class AgentProfile(_message.Message):
+    __slots__ = ("id", "spec", "builtin", "workspace_id", "container", "version", "created_by", "created_at", "updated_at")
+    ID_FIELD_NUMBER: _ClassVar[int]
+    SPEC_FIELD_NUMBER: _ClassVar[int]
+    BUILTIN_FIELD_NUMBER: _ClassVar[int]
+    WORKSPACE_ID_FIELD_NUMBER: _ClassVar[int]
+    CONTAINER_FIELD_NUMBER: _ClassVar[int]
+    VERSION_FIELD_NUMBER: _ClassVar[int]
+    CREATED_BY_FIELD_NUMBER: _ClassVar[int]
+    CREATED_AT_FIELD_NUMBER: _ClassVar[int]
+    UPDATED_AT_FIELD_NUMBER: _ClassVar[int]
+    id: str
+    spec: ProfileSpec
+    builtin: bool
+    workspace_id: str
+    container: str
+    version: int
+    created_by: str
+    created_at: _timestamp_pb2.Timestamp
+    updated_at: _timestamp_pb2.Timestamp
+    def __init__(self, id: _Optional[str] = ..., spec: _Optional[_Union[ProfileSpec, _Mapping]] = ..., builtin: bool = ..., workspace_id: _Optional[str] = ..., container: _Optional[str] = ..., version: _Optional[int] = ..., created_by: _Optional[str] = ..., created_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., updated_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ...) -> None: ...
+
+class ProfileView(_message.Message):
+    __slots__ = ("profile", "usable", "model_offered")
+    PROFILE_FIELD_NUMBER: _ClassVar[int]
+    USABLE_FIELD_NUMBER: _ClassVar[int]
+    MODEL_OFFERED_FIELD_NUMBER: _ClassVar[int]
+    profile: AgentProfile
+    usable: bool
+    model_offered: bool
+    def __init__(self, profile: _Optional[_Union[AgentProfile, _Mapping]] = ..., usable: bool = ..., model_offered: bool = ...) -> None: ...
+
+class ListProfilesRequest(_message.Message):
+    __slots__ = ("context", "workspace_id")
+    CONTEXT_FIELD_NUMBER: _ClassVar[int]
+    WORKSPACE_ID_FIELD_NUMBER: _ClassVar[int]
+    context: _common_pb2.CallContext
+    workspace_id: str
+    def __init__(self, context: _Optional[_Union[_common_pb2.CallContext, _Mapping]] = ..., workspace_id: _Optional[str] = ...) -> None: ...
+
+class ListProfilesResponse(_message.Message):
+    __slots__ = ("error", "items")
+    ERROR_FIELD_NUMBER: _ClassVar[int]
+    ITEMS_FIELD_NUMBER: _ClassVar[int]
+    error: _common_pb2.CallError
+    items: _containers.RepeatedCompositeFieldContainer[ProfileView]
+    def __init__(self, error: _Optional[_Union[_common_pb2.CallError, _Mapping]] = ..., items: _Optional[_Iterable[_Union[ProfileView, _Mapping]]] = ...) -> None: ...
+
+class GetProfileRequest(_message.Message):
+    __slots__ = ("context", "workspace_id", "profile_id")
+    CONTEXT_FIELD_NUMBER: _ClassVar[int]
+    WORKSPACE_ID_FIELD_NUMBER: _ClassVar[int]
+    PROFILE_ID_FIELD_NUMBER: _ClassVar[int]
+    context: _common_pb2.CallContext
+    workspace_id: str
+    profile_id: str
+    def __init__(self, context: _Optional[_Union[_common_pb2.CallContext, _Mapping]] = ..., workspace_id: _Optional[str] = ..., profile_id: _Optional[str] = ...) -> None: ...
+
+class GetProfileResponse(_message.Message):
+    __slots__ = ("error", "profile")
+    ERROR_FIELD_NUMBER: _ClassVar[int]
+    PROFILE_FIELD_NUMBER: _ClassVar[int]
+    error: _common_pb2.CallError
+    profile: ProfileView
+    def __init__(self, error: _Optional[_Union[_common_pb2.CallError, _Mapping]] = ..., profile: _Optional[_Union[ProfileView, _Mapping]] = ...) -> None: ...
+
+class CreateProfileRequest(_message.Message):
+    __slots__ = ("context", "workspace_id", "profile_id", "spec")
+    CONTEXT_FIELD_NUMBER: _ClassVar[int]
+    WORKSPACE_ID_FIELD_NUMBER: _ClassVar[int]
+    PROFILE_ID_FIELD_NUMBER: _ClassVar[int]
+    SPEC_FIELD_NUMBER: _ClassVar[int]
+    context: _common_pb2.CallContext
+    workspace_id: str
+    profile_id: str
+    spec: ProfileSpec
+    def __init__(self, context: _Optional[_Union[_common_pb2.CallContext, _Mapping]] = ..., workspace_id: _Optional[str] = ..., profile_id: _Optional[str] = ..., spec: _Optional[_Union[ProfileSpec, _Mapping]] = ...) -> None: ...
+
+class CreateProfileResponse(_message.Message):
+    __slots__ = ("error", "profile")
+    ERROR_FIELD_NUMBER: _ClassVar[int]
+    PROFILE_FIELD_NUMBER: _ClassVar[int]
+    error: _common_pb2.CallError
+    profile: AgentProfile
+    def __init__(self, error: _Optional[_Union[_common_pb2.CallError, _Mapping]] = ..., profile: _Optional[_Union[AgentProfile, _Mapping]] = ...) -> None: ...
+
+class UpdateProfileRequest(_message.Message):
+    __slots__ = ("context", "workspace_id", "profile_id", "spec", "version")
+    CONTEXT_FIELD_NUMBER: _ClassVar[int]
+    WORKSPACE_ID_FIELD_NUMBER: _ClassVar[int]
+    PROFILE_ID_FIELD_NUMBER: _ClassVar[int]
+    SPEC_FIELD_NUMBER: _ClassVar[int]
+    VERSION_FIELD_NUMBER: _ClassVar[int]
+    context: _common_pb2.CallContext
+    workspace_id: str
+    profile_id: str
+    spec: ProfileSpec
+    version: int
+    def __init__(self, context: _Optional[_Union[_common_pb2.CallContext, _Mapping]] = ..., workspace_id: _Optional[str] = ..., profile_id: _Optional[str] = ..., spec: _Optional[_Union[ProfileSpec, _Mapping]] = ..., version: _Optional[int] = ...) -> None: ...
+
+class UpdateProfileResponse(_message.Message):
+    __slots__ = ("error", "profile")
+    ERROR_FIELD_NUMBER: _ClassVar[int]
+    PROFILE_FIELD_NUMBER: _ClassVar[int]
+    error: _common_pb2.CallError
+    profile: AgentProfile
+    def __init__(self, error: _Optional[_Union[_common_pb2.CallError, _Mapping]] = ..., profile: _Optional[_Union[AgentProfile, _Mapping]] = ...) -> None: ...
+
+class DeleteProfileRequest(_message.Message):
+    __slots__ = ("context", "workspace_id", "profile_id", "version")
+    CONTEXT_FIELD_NUMBER: _ClassVar[int]
+    WORKSPACE_ID_FIELD_NUMBER: _ClassVar[int]
+    PROFILE_ID_FIELD_NUMBER: _ClassVar[int]
+    VERSION_FIELD_NUMBER: _ClassVar[int]
+    context: _common_pb2.CallContext
+    workspace_id: str
+    profile_id: str
+    version: int
+    def __init__(self, context: _Optional[_Union[_common_pb2.CallContext, _Mapping]] = ..., workspace_id: _Optional[str] = ..., profile_id: _Optional[str] = ..., version: _Optional[int] = ...) -> None: ...
+
+class DeleteProfileResponse(_message.Message):
+    __slots__ = ("error",)
+    ERROR_FIELD_NUMBER: _ClassVar[int]
+    error: _common_pb2.CallError
+    def __init__(self, error: _Optional[_Union[_common_pb2.CallError, _Mapping]] = ...) -> None: ...

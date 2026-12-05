@@ -25,9 +25,21 @@ from naas_abi_core.services.agent_session.adapters.secondary.LivePublisherAdapte
 from naas_abi_core.services.agent_session.adapters.secondary.SessionStoreDocumentAdapter import (
     SessionStoreDocumentAdapter,
 )
+from naas_abi_core.services.agent_session.adapters.secondary.WaitNotifierNotificationAdapter import (
+    WaitNotifierNotificationAdapter,
+)
 from naas_abi_core.services.agent_session.AgentSessionService import (
     AgentSessionService,
 )
+
+FAKE_PROGRAM = {
+    "id": "fake",
+    "command": "python",
+    "args": ["-m", "naas_abi_core.services.agent_session.testing.fake_acp_agent"],
+    "model_env": "FAKE_MODEL",
+    "mode": "default",
+    "models": {"fake-model": "fake-own-model"},
+}
 
 
 def test_the_service_is_off_unless_configured():
@@ -42,7 +54,8 @@ def test_a_configured_service_and_its_adapters(tmp_path):
                 "adapter": "local_process",
                 "config": {"root": str(tmp_path), "single_user_development": True},
             },
-            "profiles": [{"id": "fake", "command": "python", "mode": "default"}],
+            "programs": [FAKE_PROGRAM],
+            "profiles": [{"id": "fake", "program": "fake", "model": "fake-model"}],
             "max_live_agents": 3,
             "text_merge_ms": 100,
         }
@@ -54,7 +67,12 @@ def test_a_configured_service_and_its_adapters(tmp_path):
     assert isinstance(service.transport, AgentTransportLocalProcessAdapter)
     assert service.runner.settings.max_live_agents == 3
     assert service.runner.settings.text_merge_seconds == pytest.approx(0.1)
-    assert service.profiles.resolve("fake", "ws-1").mode == "default"
+    resolved = service.profiles.resolve("fake", "ws-1")
+    assert resolved.mode == "default"
+    assert resolved.env["FAKE_MODEL"] == "fake-own-model"
+    assert service.offers is None and service.offer_check  # refused until registered
+    # Waits go to the inbox when the engine has a notification service.
+    assert isinstance(service.waits, WaitNotifierNotificationAdapter)
     found = configuration.local_backends(["agent_session"])
     assert str(tmp_path) in found["agent_session"]
 
@@ -77,7 +95,11 @@ def test_in_memory_adapters_and_unique_profiles(tmp_path):
     with pytest.raises(ValueError, match="each id once"):
         AgentSessionServiceConfiguration(
             transport={"adapter": "in_memory"},
-            profiles=[{"id": "a", "command": "x"}, {"id": "a", "command": "y"}],
+            programs=[FAKE_PROGRAM],
+            profiles=[
+                {"id": "a", "program": "fake", "model": "fake-model"},
+                {"id": "a", "program": "fake", "model": "fake-model"},
+            ],
         )
 
 
@@ -147,3 +169,126 @@ def test_the_api_process_serves_agent_sessions(monkeypatch):
     monkeypatch.setattr(api, "Engine", FakeEngine)
     api.LazyEngine().get()
     assert calls == ["load", "serve_agent_sessions", "serve_work"]
+
+
+def test_the_example_programs_are_valid_and_profiles_are_checked_at_load():
+    from naas_abi_core.engine.engine_configuration.EngineConfiguration_AgentSessionService import (
+        CLAUDE_CODE,
+        OPENCODE,
+    )
+
+    configuration = AgentSessionServiceConfiguration(
+        transport={"adapter": "in_memory"},
+        programs=[CLAUDE_CODE, OPENCODE],
+        profiles=[
+            {
+                "id": "claude-code",
+                "program": "claude-code",
+                "model": "claude-sonnet-5",
+                "tools": ["list_agents", "ask_agent", "ask"],
+                "secrets": {"model_key": "ANTHROPIC_API_KEY"},
+            },
+            {
+                "id": "opencode",
+                "program": "opencode",
+                "model": "claude-sonnet-5",
+                "secrets": {"model_key": "ANTHROPIC_API_KEY"},
+            },
+        ],
+    )
+    catalog = configuration.catalog()
+    claude = catalog.resolve("claude-code", None)
+    assert claude.env["ANTHROPIC_MODEL"] == "claude-sonnet-5"
+    assert claude.env["DISABLE_AUTOUPDATER"] == "1" and claude.mode == "default"
+    assert claude.secrets == (("ANTHROPIC_API_KEY", "anthropic", "ANTHROPIC_API_KEY"),)
+    assert "ANTHROPIC_API_KEY" not in claude.env  # a name, never a value in env
+    opencode = catalog.resolve("opencode", None)
+    assert (
+        '"model":"anthropic/claude-sonnet-5"' in opencode.env["OPENCODE_CONFIG_CONTENT"]
+    )
+    # A profile whose model its program does not run: refused at load.
+    with pytest.raises(ValueError, match="does not run the model"):
+        AgentSessionServiceConfiguration(
+            transport={"adapter": "in_memory"},
+            programs=[CLAUDE_CODE],
+            profiles=[
+                {
+                    "id": "x",
+                    "program": "claude-code",
+                    "model": "gpt-9",
+                    "secrets": {"model_key": "K"},
+                }
+            ],
+        )
+    # A program cannot let a profile set the model, an endpoint or a secret.
+    for key in ("ANTHROPIC_MODEL", "ANTHROPIC_BASE_URL", "ANTHROPIC_API_KEY", "MCP_X"):
+        with pytest.raises(ValueError, match="cannot be set by a profile"):
+            AgentSessionServiceConfiguration(
+                transport={"adapter": "in_memory"},
+                programs=[{**CLAUDE_CODE, "allowed_env": [key]}],
+            )
+
+
+def test_development_settings_need_single_user_development():
+    with pytest.raises(ValueError, match="single_user_development"):
+        AgentSessionServiceConfiguration(
+            transport={"adapter": "in_memory"}, offer_check=False
+        )
+    with pytest.raises(ValueError, match="single_user_development"):
+        AgentSessionServiceConfiguration(
+            transport={"adapter": "in_memory"}, credentials="local"
+        )
+    service = AgentSessionServiceConfiguration(
+        store="in_memory",
+        live="in_memory",
+        transport={"adapter": "in_memory"},
+        single_user_development=True,
+        offer_check=False,
+        credentials="local",
+        mcp_url="http://127.0.0.1:9879/api/agent-sessions/mcp",
+    ).load()
+    assert service.offer_refusal("abi:", "any-model") is None
+    assert service.mcp_url.endswith("/api/agent-sessions/mcp")
+
+
+def test_a_profile_runs_locally_only_in_single_user_development():
+    local = {"id": "here", "program": "fake", "model": "fake-model", "runs": "local"}
+    with pytest.raises(ValueError, match="single-user development"):
+        AgentSessionServiceConfiguration(
+            transport={"adapter": "in_memory"},
+            programs=[FAKE_PROGRAM],
+            profiles=[local],
+        )
+    configuration = AgentSessionServiceConfiguration(
+        transport={"adapter": "in_memory"},
+        programs=[FAKE_PROGRAM],
+        profiles=[local],
+        single_user_development=True,
+    )
+    assert configuration.catalog().resolve("here", None).id == "here"
+
+
+def test_the_old_profile_shape_points_to_programs():
+    for old in ({"command": "claude-agent-acp"}, {"placement": {"credentials": "x"}}):
+        with pytest.raises(ValueError, match="belong to a program now") as raised:
+            AgentSessionServiceConfiguration(
+                transport={"adapter": "in_memory"},
+                profiles=[{"id": "claude", "program": "x", "model": "m", **old}],
+            )
+        assert "services.agent_session.programs" in str(raised.value)
+
+
+def test_a_program_names_its_machine_credentials():
+    program = {**FAKE_PROGRAM, "machine_credentials": ["GH_TOKEN"]}
+    configuration = AgentSessionServiceConfiguration(
+        transport={"adapter": "in_memory"},
+        programs=[program],
+        profiles=[{"id": "fake", "program": "fake", "model": "fake-model"}],
+    )
+    profile = configuration.catalog().resolve("fake", None)
+    assert profile.placement["credentials"] == "GH_TOKEN"
+    with pytest.raises(ValueError, match="machine credential"):
+        AgentSessionServiceConfiguration(
+            transport={"adapter": "in_memory"},
+            programs=[{**FAKE_PROGRAM, "machine_credentials": ["not a name"]}],
+        )
