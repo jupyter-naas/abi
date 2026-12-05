@@ -19,6 +19,9 @@ import pytest
 from naas_abi_sdk.openshell.fake_gateway import FakeState, fake_gateway
 
 from naas_abi_core import logger
+from naas_abi_core.services.agent_session.adapters.secondary.McpSessionKeyAdapters import (
+    McpSessionKeyInMemoryAdapter,
+)
 from naas_abi_core.services.agent_session.adapters.secondary.OpenShellSandboxAdapters import (
     MCP_KEY_ENV,
     SANDBOX_PURPOSE,
@@ -26,6 +29,9 @@ from naas_abi_core.services.agent_session.adapters.secondary.OpenShellSandboxAda
     CredentialDeliveryOpenShellAdapter,
     SandboxUnavailableError,
     SessionSandboxesOpenShellAdapter,
+)
+from naas_abi_core.services.agent_session.adapters.secondary.StaticAdapters import (
+    FakeClock,
 )
 from naas_abi_core.services.agent_session.AgentSessionPorts import (
     PLACEMENT_ENVIRONMENT,
@@ -37,6 +43,7 @@ from naas_abi_core.services.agent_session.AgentSessionPorts import (
     SessionState,
 )
 from naas_abi_core.services.agent_session.AgentSessionRunner import RunnerSettings
+from naas_abi_core.services.agent_session.McpKeyPorts import mcp_resource
 from naas_abi_core.services.agent_session.tests.agent_session_transport__generic_test import (
     GenericAgentTransportTest,
     Rpc,
@@ -248,7 +255,22 @@ AGENT = Profile(
     args=FAKE_AGENT,
     name="Sandboxed",
     secrets=(("ANTHROPIC_API_KEY", "abi-claude-code", KEY),),
+    tools=("list_agents",),
 )
+HOUR = 3600.0
+
+
+class _Keys(McpSessionKeyInMemoryAdapter):
+    """Session keys in memory, with each value minted (the test's own)."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.values: list[str] = []
+
+    def mint(self, session, **kwargs):
+        key = super().mint(session, **kwargs)
+        self.values.append(key.value)
+        return key
 
 
 @dataclass
@@ -257,6 +279,8 @@ class Running:
     sandboxes: SessionSandboxesOpenShellAdapter
     credentials: CredentialDeliveryOpenShellAdapter
     keys: list[str]
+    mcp_keys: _Keys
+    clock: FakeClock
 
 
 @pytest.fixture
@@ -265,13 +289,7 @@ def running(world: World, tmp_path: Path) -> Iterator[Running]:
         template="agents", name_prefix="agent-", ready_timeout_seconds=5
     )
     credentials = CredentialDeliveryOpenShellAdapter()
-    keys: list[str] = []
-
-    def mcp_key(session) -> str:
-        key = "fake-mcp-key-" + secrets.token_hex(8)
-        keys.append(key)
-        return key
-
+    mcp_keys, clock = _Keys(), FakeClock()
     service = build(
         tmp_path,
         # Idle at once: the test stops the agents when it calls the check.
@@ -281,11 +299,12 @@ def running(world: World, tmp_path: Path) -> Iterator[Running]:
         credentials=credentials,
         sandboxes=sandboxes,
         mcp_url=MCP_URL,
-        mcp_key=mcp_key,
+        mcp_keys=mcp_keys,
+        clock=clock,
     )
     service.set_services(cast(Any, _EngineServices(world.ce)))
     service.start_runner("engine-1")
-    yield Running(service, sandboxes, credentials, keys)
+    yield Running(service, sandboxes, credentials, mcp_keys.values, mcp_keys, clock)
     service.stop_runner()
 
 
@@ -384,6 +403,87 @@ def test_a_new_key_reaches_the_sandbox_under_the_same_placeholder(world, running
             )
             == before
         )
+
+
+def _mcp_values(world: World, environment_id: str) -> list[dict[str, str]]:
+    workspace, _ = _split(environment_id)
+    return [
+        dict(p.credentials)
+        for (ws, _n), p in world.state.providers.items()
+        if ws == workspace and p.type == "abi-mcp"
+    ]
+
+
+def test_the_runner_rotates_the_key_in_the_sandbox_and_ends_the_old_one_after_its_grace(
+    world, running
+):
+    """``rotates_live``: the new key goes to the sandbox's MCP provider under
+    the live agent; the old key works for the grace (the agent sends the new
+    value at its next request), then it is revoked."""
+    assert running.credentials.rotates_live is True
+    alice = _owner(world)
+    session = _start(world, running, alice)
+    wait_state(running.service, session.id, "idle")
+    runner, keys = running.service.runner, running.mcp_keys
+    first = running.service.store.get_session(session.id)
+    assert _mcp_values(world, first.environment_id) == [{MCP_KEY_ENV: keys.values[-1]}]
+    running.clock.advance(4 * HOUR + 1)
+    assert runner.renew_keys() == [session.id]
+    renewed = running.service.store.get_session(session.id)
+    assert renewed.mcp_key.previous.key_id == first.mcp_key.key_id
+    assert _mcp_values(world, renewed.environment_id) == [
+        {MCP_KEY_ENV: keys.values[-1]}
+    ]
+    starts = [
+        e
+        for e in of_kind(running.service, session.id, EventKind.STATUS)
+        if e.data["state"] == "starting"
+    ]
+    assert len(starts) == 1  # the same agent: no restart
+    with world.h.as_(actor="api", on_behalf_of=alice):
+        for each in (first, renewed):  # both during the grace
+            ref = each.mcp_key.ref
+            assert running.service.mcp_session(mcp_resource(session.id, ref))
+    running.clock.advance(runner.settings.mcp_key_grace_seconds)
+    assert runner.renew_keys() == []  # ends the grace
+    assert not keys.is_active(first.mcp_key.key_id)
+    assert keys.is_active(renewed.mcp_key.key_id)
+    assert running.service.store.get_session(session.id).mcp_key.previous is None
+
+
+def test_a_sandbox_with_no_mcp_grant_backs_off_and_mints_no_key_at_each_check(
+    world, running
+):
+    """``rotate`` is false when the sandbox holds no MCP grant: the agent keeps
+    its key, the new one is revoked, and the next try waits (60 s, then twice
+    as long), not each idle check."""
+    alice = _owner(world)
+    session = _start(world, running, alice)
+    wait_state(running.service, session.id, "idle")
+    runner, keys = running.service.runner, running.mcp_keys
+    first = running.service.store.get_session(session.id)
+    workspace, _ = _split(first.environment_id)
+    for name in [
+        n
+        for (ws, n), p in world.state.providers.items()
+        if ws == workspace and p.type == "abi-mcp"
+    ]:
+        del world.state.providers[(workspace, name)]
+    running.clock.advance(4 * HOUR + 1)
+    assert runner.renew_keys() == []
+    assert len(keys.minted) == 2 and keys.revoked == [keys.minted[1]]
+    assert running.service.store.get_session(session.id).mcp_key == first.mcp_key
+    for _ in range(3):  # idle checks before the backoff ends: no mint
+        running.clock.advance(15)
+        assert runner.renew_keys() == []
+    assert len(keys.minted) == 2
+    running.clock.advance(15)  # 60 s after the failure: one more try
+    assert runner.renew_keys() == []
+    assert len(keys.minted) == 3
+    running.clock.advance(60)  # now 120 s: no try yet
+    assert runner.renew_keys() == []
+    assert len(keys.minted) == 3
+    assert running.service.store.get_session(session.id).state == SessionState.IDLE
 
 
 def test_the_sandbox_stays_while_stopped_and_goes_at_the_close(world, running):

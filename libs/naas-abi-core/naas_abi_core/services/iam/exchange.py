@@ -9,11 +9,13 @@ its own audience, a short life and, optionally, a narrower ``abi_scope``:
 | a signed-in user a first-party vouches for | ``abi:session`` and every delegated audience |
 | an ``abi:session`` token                   | every delegated audience, never back         |
 | an ``abi:delegated:agent`` token           | itself, renewed by its actor, 8 hours at most|
-| a personal key (``abi_pk_``)               | its own audience (``api-key``, ``coding``)   |
+| a personal key (``abi_pk_``)               | its own audience (``api-key``, ``coding``,   |
+|                                            | ``agent-session``)                           |
 | a link grant (``abi_gk_``)                 | its own audience (``app``, ``preview``)      |
 
 Anything else is refused: a delegated token never becomes another delegated
-audience, no token becomes a session but an IdP's, and a service account's key
+audience, a key-only audience (``agent-session``: one agent session's MCP key)
+comes from its key alone, no token becomes a session but an IdP's, and a service account's key
 has its own exchange (``IAMService.exchange_key``).
 
 An exchange never adds a permission: the token carries the user, and the user's
@@ -41,6 +43,7 @@ from naas_abi_core.engine.nats_auth import (
     CLOCK_SKEW_SECONDS,
     DELEGATED_AUDIENCES,
     EXCHANGE_AUDIENCES,
+    KEY_ONLY_AUDIENCES,
     MAX_DELEGATION_SECONDS,
     SESSION_AUDIENCE,
     InvalidServiceTokenError,
@@ -227,7 +230,7 @@ class TokenExchanger:
             raise ValueError("session_id is too long")
         return _Subject(
             user_id=user_id,
-            allowed=frozenset(EXCHANGE_AUDIENCES),
+            allowed=frozenset(EXCHANGE_AUDIENCES) - frozenset(KEY_ONLY_AUDIENCES),
             groups=self._groups(request.groups),
             session=session,
         )
@@ -251,7 +254,7 @@ class TokenExchanger:
             raise InvalidServiceTokenError("only a user's token is exchanged")
         self._require_active_user(claims.subject)
         if claims.audience == SESSION_AUDIENCE:
-            allowed = frozenset(DELEGATED_AUDIENCES)
+            allowed = frozenset(DELEGATED_AUDIENCES) - frozenset(KEY_ONLY_AUDIENCES)
             renewing = None
         elif claims.audience == AGENT_AUDIENCE and claims.actor:
             allowed = frozenset({AGENT_AUDIENCE})

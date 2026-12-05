@@ -256,6 +256,88 @@ def test_development_settings_need_single_user_development():
     assert service.mcp_url.endswith("/api/agent-sessions/mcp")
 
 
+def test_session_keys_come_from_the_engines_iam_and_live_eight_hours_by_default():
+    from naas_abi_core.services.agent_session.adapters.secondary.McpSessionKeyAdapters import (
+        McpSessionKeyIAMAdapter,
+        McpSessionKeyInMemoryAdapter,
+    )
+
+    base = {
+        "store": "in_memory",
+        "live": "in_memory",
+        "transport": {"adapter": "in_memory"},
+    }
+    service = AgentSessionServiceConfiguration(**base).load()
+    assert isinstance(service.mcp_keys, McpSessionKeyIAMAdapter)
+    assert service.runner.settings.mcp_key_seconds == 8 * 3600
+    service = AgentSessionServiceConfiguration(
+        **base, mcp_keys="in_memory", mcp_key_seconds=3600
+    ).load()
+    assert isinstance(service.mcp_keys, McpSessionKeyInMemoryAdapter)
+    assert service.runner.settings.mcp_key_seconds == 3600
+    assert (
+        AgentSessionServiceConfiguration(**base, mcp_keys="none").load().mcp_keys
+        is None
+    )
+    # IAM allows a day at most; less than ten minutes would renew all the time.
+    for seconds in (599, 86401):
+        with pytest.raises(ValueError):
+            AgentSessionServiceConfiguration(**base, mcp_key_seconds=seconds)
+
+
+def test_a_configured_engine_gives_its_agents_the_mcp_server_with_a_session_key(
+    tmp_path,
+):
+    """``load()`` wires the session keys: an agent whose profile has tools gets
+    ABI's MCP server in ``session/new``, with the key its delivery gives."""
+    import json
+
+    from naas_abi_core.services.agent_session.AgentSessionPorts import EventKind
+    from naas_abi_core.services.agent_session.tests.support import (
+        of_kind,
+        wait_state,
+        wait_turn_end,
+    )
+
+    mcp_url = "https://api.example.com/api/agent-sessions/mcp"
+    service = AgentSessionServiceConfiguration(
+        store="in_memory",
+        live="in_memory",
+        transport={"adapter": "in_memory", "config": {"state_root": str(tmp_path)}},
+        programs=[FAKE_PROGRAM],
+        profiles=[
+            {
+                "id": "tooled",
+                "program": "fake",
+                "model": "fake-model",
+                "tools": ["list_agents"],
+            }
+        ],
+        credentials="in_memory",
+        mcp_url=mcp_url,
+        mcp_keys="in_memory",
+        offer_check=False,
+        single_user_development=True,
+    ).load()
+    service.start_runner("engine-1")
+    try:
+        session = service.start(workspace_id="ws-1", profile_id="tooled")
+        wait_state(service, session.id, "idle")
+        stored = service.store.get_session(session.id)
+        assert stored.mcp_key is not None
+        assert service.mcp_keys.is_active(stored.mcp_key.key_id)
+        turn = service.prompt(session.id, "servers")
+        wait_turn_end(service, session.id, turn)
+        said = json.loads(of_kind(service, session.id, EventKind.TEXT)[-1].data["text"])
+        assert said["mcp_servers"] == [
+            {"name": "abi", "url": mcp_url, "headers": ["Authorization"]}
+        ]
+        service.close(session.id)
+        assert not service.mcp_keys.is_active(stored.mcp_key.key_id)
+    finally:
+        service.stop_runner()
+
+
 def test_a_profile_runs_locally_only_in_single_user_development():
     local = {"id": "here", "program": "fake", "model": "fake-model", "runs": "local"}
     with pytest.raises(ValueError, match="single-user development"):

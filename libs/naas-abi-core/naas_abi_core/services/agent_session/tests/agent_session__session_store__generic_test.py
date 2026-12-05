@@ -14,6 +14,7 @@ from naas_abi_core.services.agent_session.AgentSessionPorts import (
     LIVE_STATES,
     AgentInfo,
     EventKind,
+    McpKeyRef,
     Profile,
     Session,
     SessionEvent,
@@ -115,6 +116,28 @@ class GenericSessionStoreTest:
         read = store.get_session("s1")
         assert read == created
         assert read.open_request_ids == ("r1", "r2")
+
+    def test_a_session_keeps_its_key_record_and_clears_it(self, store: SessionStore):
+        """The session key's id, reference and expiry, and the previous key
+        during its grace: never a value."""
+        key = McpKeyRef(key_id="key_1", ref="ref_1", expires_at=T0 + timedelta(hours=8))
+        created = store.create_session(a_session("s1").but(mcp_key=key))
+        assert store.get_session("s1").mcp_key == key
+        old = McpKeyRef(
+            key_id="key_0", ref="ref_0", expires_at=T0 + timedelta(minutes=1)
+        )
+        renewed = McpKeyRef(
+            key_id="key_2",
+            ref="ref_2",
+            expires_at=T0 + timedelta(hours=9),
+            previous=old,
+        )
+        created = store.put_session(created.but(mcp_key=renewed))
+        assert store.get_session("s1").mcp_key == renewed  # the key in its grace too
+        cleared = store.put_session(created.but(mcp_key=None))
+        assert store.get_session("s1").mcp_key is None
+        assert cleared.mcp_key is None
+        assert store.create_session(a_session("s2")).mcp_key is None
 
     def test_create_is_create_only(self, store: SessionStore):
         store.create_session(a_session("s1"))

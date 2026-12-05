@@ -234,6 +234,10 @@ class CredentialDeliveryOpenShellAdapter(_CodingEnvironment, CredentialDelivery)
     revokes what the crashed one granted.
     """
 
+    # The key changes under the live agent (``rotate``); the runner keeps the
+    # old key for its grace, longer than the agent takes to send the new one.
+    rotates_live = True
+
     @staticmethod
     def _environment(session: Session) -> str:
         if not session.environment_id:

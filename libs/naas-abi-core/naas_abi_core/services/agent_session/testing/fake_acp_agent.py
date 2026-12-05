@@ -32,9 +32,20 @@ Words in the prompt choose what it does, in their order:
 ``stderr``      writes a line to stderr
 ``spawn``       starts a child ``sleep 300``, its pid in ``child.pid``
 ``exit``        stops with exit status 3
+``servers``     says the MCP servers of its ``session/new`` or ``session/load``:
+                name, URL and the names of their headers (never a value)
+``agents``      calls the tool ``list_agents`` of the MCP server ``abi`` and
+                says its answer
+``ask``         calls the tool ``ask`` of the MCP server ``abi`` (``Which
+                colour?``, red or blue) and says its answer; a cancel of the
+                turn stops the call
 ==============  ===========================================================
 
 With no known word, it answers ``echo: <the prompt>``.
+
+It declares ``loadSession`` and HTTP MCP servers (``mcpCapabilities.http``).
+Its environment can take them away: ``FAKE_ACP_NO_LOAD=1`` (no
+``loadSession``), ``FAKE_ACP_NO_HTTP_MCP=1`` (no HTTP MCP).
 """
 
 from __future__ import annotations
@@ -45,6 +56,7 @@ import json
 import os
 import sys
 import uuid
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, cast
 
@@ -66,6 +78,7 @@ from acp.schema import (
     Implementation,
     InitializeResponse,
     LoadSessionResponse,
+    McpCapabilities,
     NewSessionResponse,
     PermissionOption,
     PlanEntry,
@@ -120,8 +133,12 @@ class FakeAcpAgent:
         in_process: bool = False,
         stderr: Any = None,
         exit_hook: Any = None,
+        env: Mapping[str, str] | None = None,
     ):
         self.state = Path(state_dir)
+        given = os.environ if env is None else env
+        self._can_load = given.get("FAKE_ACP_NO_LOAD") != "1"
+        self._http_mcp = given.get("FAKE_ACP_NO_HTTP_MCP") != "1"
         self._exit_hook = exit_hook
         (self.state / "sessions").mkdir(parents=True, exist_ok=True)
         self.in_process = in_process
@@ -170,7 +187,10 @@ class FakeAcpAgent:
         self.capabilities = client_capabilities
         return InitializeResponse(
             protocol_version=PROTOCOL_VERSION,
-            agent_capabilities=AgentCapabilities(load_session=True),
+            agent_capabilities=AgentCapabilities(
+                load_session=self._can_load,
+                mcp_capabilities=McpCapabilities(http=self._http_mcp),
+            ),
             agent_info=Implementation(name=NAME, version=VERSION),
         )
 
@@ -461,6 +481,70 @@ class FakeAcpAgent:
         child = await asyncio.create_subprocess_exec("sleep", "300")  # a test child
         (self.state / "child.pid").write_text(str(child.pid))
 
+    async def _do_servers(self, session_id: str, cancelled: asyncio.Event) -> None:
+        """Say the MCP servers it got: never a header's value."""
+        await self._say(
+            session_id,
+            json.dumps(
+                {
+                    "mcp_servers": [
+                        {
+                            "name": server["name"],
+                            "url": server["url"],
+                            "headers": sorted(server["headers"]),
+                        }
+                        for server in self._mcp.get(session_id, [])
+                    ]
+                }
+            ),
+        )
+
+    async def _do_agents(self, session_id: str, cancelled: asyncio.Event) -> str | None:
+        return await self._tool(session_id, cancelled, "list_agents", {})
+
+    async def _do_ask(self, session_id: str, cancelled: asyncio.Event) -> str | None:
+        return await self._tool(
+            session_id,
+            cancelled,
+            "ask",
+            {"question": "Which colour?", "choices": ["red", "blue"]},
+        )
+
+    async def _tool(
+        self,
+        session_id: str,
+        cancelled: asyncio.Event,
+        name: str,
+        arguments: dict[str, Any],
+    ) -> str | None:
+        """Call a tool of the MCP server ``abi`` with the headers the client
+        gave, and say its answer; ``cancelled`` when the turn is cancelled
+        first."""
+        server = next(
+            (
+                s
+                for s in self._mcp.get(session_id, [])
+                if s["name"] == "abi" and s["url"]
+            ),
+            None,
+        )
+        if server is None:
+            await self._say(session_id, f"{name}: no MCP server abi")
+            return None
+        call = asyncio.ensure_future(
+            _call_tool(server["url"], server["headers"], name, arguments)
+        )
+        stop = asyncio.ensure_future(cancelled.wait())
+        try:
+            await asyncio.wait({call, stop}, return_when=asyncio.FIRST_COMPLETED)
+        finally:
+            stop.cancel()
+        if not call.done():
+            call.cancel()
+            return "cancelled"
+        await self._say(session_id, f"{name}: {call.result()}")
+        return None
+
     async def _do_exit(self, session_id: str, cancelled: asyncio.Event) -> None:
         if self._exit_hook is not None:
             self._exit_hook(3)
@@ -469,8 +553,44 @@ class FakeAcpAgent:
         os._exit(3)
 
 
-async def serve(end: Any, *, state_dir: str, in_process: bool = False) -> None:
-    """Serve ACP on an ``AgentConnection`` (the in-memory transport's agent end)."""
+async def _call_tool(
+    url: str, headers: dict[str, str], name: str, arguments: dict[str, Any]
+) -> str:
+    """One MCP tool call over streamable HTTP: its text and structured content,
+    or what failed (the error's type and HTTP status, never a header)."""
+    from fastmcp import Client
+    from fastmcp.client.transports import StreamableHttpTransport
+
+    try:
+        async with Client(StreamableHttpTransport(url, headers=headers)) as client:
+            result = await client.call_tool(name, arguments, raise_on_error=False)
+    except Exception as exc:  # noqa: BLE001 - said to the client, as a fact
+        status = getattr(getattr(exc, "response", None), "status_code", None)
+        for inner in getattr(exc, "exceptions", ()) or ():
+            status = status or getattr(
+                getattr(inner, "response", None), "status_code", None
+            )
+        return json.dumps({"error": type(exc).__name__, "status": status})
+    text = "".join(getattr(block, "text", "") for block in result.content)
+    return json.dumps(
+        {
+            "is_error": result.is_error,
+            "text": text,
+            "data": getattr(result, "structured_content", None),
+        },
+        default=str,
+    )
+
+
+async def serve(
+    end: Any,
+    *,
+    state_dir: str,
+    in_process: bool = False,
+    env: Mapping[str, str] | None = None,
+) -> None:
+    """Serve ACP on an ``AgentConnection`` (the in-memory transport's agent end);
+    ``env``: the environment of its launch (in process: not the test's)."""
     from naas_abi_core.services.agent_session.acp_transport import ByteStreamTransport
     from naas_abi_core.services.agent_session.adapters.secondary.AgentTransportInMemoryAdapter import (
         AgentExit,
@@ -487,6 +607,7 @@ async def serve(end: Any, *, state_dir: str, in_process: bool = False) -> None:
         in_process=in_process,
         stderr=getattr(end, "write_stderr", None),
         exit_hook=exit_hook if in_process else None,
+        env=env,
     )
     conn = AgentSideConnection(
         cast(Any, agent),

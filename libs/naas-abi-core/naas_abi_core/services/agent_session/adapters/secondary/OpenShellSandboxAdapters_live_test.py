@@ -35,6 +35,7 @@ import secrets
 import socket
 import threading
 import time
+from dataclasses import replace
 from pathlib import Path
 from typing import Any, Self, cast
 
@@ -50,6 +51,25 @@ TLS_KEYS = {
 }
 AGENT_NAMES = ["live-agent-alpha", "live-agent-beta"]
 TURN_SECONDS = 300
+
+
+def _live_keys() -> type:
+    from naas_abi_core.services.agent_session.adapters.secondary.McpSessionKeyAdapters import (
+        McpSessionKeyInMemoryAdapter,
+    )
+
+    class LiveKeys(McpSessionKeyInMemoryAdapter):
+        """Session keys in memory, each with the test's one value (the test
+        MCP server takes only it)."""
+
+        def __init__(self, value: str) -> None:
+            super().__init__()
+            self._value = value
+
+        def mint(self, session: Any, **kwargs: Any) -> Any:
+            return replace(super().mint(session, **kwargs), value=self._value)
+
+    return LiveKeys
 
 
 def _say(what: str) -> None:
@@ -312,6 +332,7 @@ def test_live_claude_code_and_opencode_in_sandboxes() -> None:
                     program=pid,
                     model="live-model",
                     secrets={"model_key": model_key},
+                    tools=("list_agents",),
                 ),
             )
             for pid in ("claude-code", "opencode")
@@ -331,7 +352,7 @@ def test_live_claude_code_and_opencode_in_sandboxes() -> None:
         credentials=CredentialDeliveryOpenShellAdapter(),
         sandboxes=sandboxes,
         mcp_url=mcp_url,
-        mcp_key=lambda _session: mcp_value,
+        mcp_keys=_live_keys()(mcp_value),
     )
     service.set_services(cast(Any, _Services(ce)))
 

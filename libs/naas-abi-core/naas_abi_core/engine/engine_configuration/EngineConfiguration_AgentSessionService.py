@@ -14,6 +14,8 @@ services:
     offer_check: true          # false: no offer check (single-user development only)
     credentials: local         # none, in_memory, local (single-user development only)
     mcp_url: https://api.example.com/api/agent-sessions/mcp
+    mcp_keys: iam              # the session keys of the ABI tools (iam, in_memory, none)
+    mcp_key_seconds: 28800     # a key's life (8 h, a day at most): renewed at half of it
     programs:                  # the agent programs a profile may run (none by default)
       - id: claude-code
         command: claude-agent-acp
@@ -373,6 +375,11 @@ class AgentSessionServiceConfiguration(BaseModel):
     credentials: Literal["none", "in_memory", "local", "openshell"] = "none"
     # ABI's MCP route as an agent sees it (its sessions' ABI tools).
     mcp_url: str | None = None
+    # The session keys an agent calls the MCP route with: the engine's IAM
+    # (personal keys of the session's owner), in memory (tests), or none (no
+    # ABI tools). A key lives ``mcp_key_seconds`` (renewed at half of it).
+    mcp_keys: Literal["iam", "in_memory", "none"] = "iam"
+    mcp_key_seconds: int = Field(default=8 * 3600, ge=600, le=24 * 3600)
     max_live_agents: int = Field(default=8, ge=1)
     idle_stop_seconds: float = Field(default=1800.0, gt=0)
     idle_check_seconds: float = Field(default=30.0, gt=0)
@@ -511,6 +518,7 @@ class AgentSessionServiceConfiguration(BaseModel):
                 text_merge_seconds=self.text_merge_ms / 1000,
                 text_merge_bytes=self.text_merge_bytes,
                 max_event_bytes=self.max_event_bytes,
+                mcp_key_seconds=float(self.mcp_key_seconds),
             ),
             stream_poll_seconds=self.stream_poll_seconds,
             machine_store=MachineStoreDocumentAdapter()
@@ -520,6 +528,7 @@ class AgentSessionServiceConfiguration(BaseModel):
             credentials=self._credentials(),
             mcp_url=self.mcp_url,
             sandboxes=self.transport.sandboxes(),
+            mcp_keys=self._mcp_keys(),
         )
 
     def _credentials(self) -> Any:
@@ -544,6 +553,18 @@ class AgentSessionServiceConfiguration(BaseModel):
         return CredentialDeliveryLocalAdapter(
             single_user_development=self.single_user_development
         )
+
+    def _mcp_keys(self) -> Any:
+        from naas_abi_core.services.agent_session.adapters.secondary.McpSessionKeyAdapters import (
+            McpSessionKeyIAMAdapter,
+            McpSessionKeyInMemoryAdapter,
+        )
+
+        if self.mcp_keys == "none":
+            return None
+        if self.mcp_keys == "in_memory":
+            return McpSessionKeyInMemoryAdapter()
+        return McpSessionKeyIAMAdapter()
 
     def local_storage(self, *, document: str | None = None) -> str | None:
         """Where the sessions and the agents live (single-serving-engine ADR)."""
