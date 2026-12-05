@@ -261,8 +261,9 @@ class IEngine:
 
         @property
         def work(self) -> Work:
-            """The work service, when configured: on the serving engine (it serves
-            in the process that holds the work lease)."""
+            """The work service, when configured: the owner on the serving engine
+            (it serves in the process that holds the work lease), its NATS client
+            on a client engine."""
             assert self.__work is not None, "Work service is not initialized"
             return self.__work
 

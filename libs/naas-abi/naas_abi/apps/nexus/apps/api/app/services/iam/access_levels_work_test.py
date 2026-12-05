@@ -143,3 +143,17 @@ def test_a_read_cap_refuses_every_write_of_an_admin_and_allows_every_read(h, wor
         assert work.read_file(task.id, added.id).data == b"# Spec"
         assert standard.id in [w.id for w in work.list_workflows(WS)]
         assert work.get_workflow(WS, standard.id).id == standard.id
+
+
+@pytest.mark.parametrize("level", ["read", "write"])
+def test_the_work_tests_over_nats_cap_work_as_nexus_does(level):
+    """The NATS tests of the work service write the cap themselves (``work/tests/caps.py``): it is Nexus's."""
+    from naas_abi_core.services.work.tests.caps import cap_statements
+
+    nexus = levels.statements({"service:work": level}, "cap")
+    assert [
+        {key: s[key] for key in ("effect", "actions", "resources")} for s in nexus
+    ] == [
+        {key: s[key] for key in ("effect", "actions", "resources")}
+        for s in cap_statements(level)
+    ]

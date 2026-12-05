@@ -18,7 +18,7 @@ Concepts:
 | Sandbox | One per task, holding its checkout |
 
 The engine serves it when `services.work` is configured (see "The service and its host"). Nexus's feature key `work`
-ships off. No route, NATS subject or SDK client calls it yet.
+ships off. Over NATS, a client engine and the SDK's `services.work` call it (see "NATS"); no route calls it yet.
 
 ## Layout
 
@@ -37,6 +37,7 @@ Each domain is hexagonal:
 | `WorkPorts.py` | The primary port `Work` (sync), its plain models and errors, and the `History` port |
 | `WorkService.py` | `Work` in the process that holds the work lease: the IAM checks, then the domains on the host |
 | `iam_catalog.py` | The `work` action catalog: its types, actions, levels and NATS subjects |
+| `adapters/` | `Work` over NATS: the contract and its error codes (`work_nats_contract.py`), the models on the wire (`work_codec.py`), the primary adapter (`primary/`) and the client (`secondary/WorkSecondaryAdapterNATSClient.py`) |
 | `host/` | The host: the composition of a workspace (`composition.py`), the work lease (`lease.py`), the loop, the adoption and the sweeps (`host.py`), `History` adapters (`history.py`) |
 | `store/change_events.py` | The change event of each write of a project's or a workspace's documents |
 | `actor.py`, `branches.py`, `sizes.py` | Shared kernel: the actor, task branch names (`work/<number>-<slug>`), file sizes |
@@ -165,7 +166,35 @@ coordinators in a project, a workspace or an organisation. Kernel catalog (`kern
 | `projects.BranchLister`, `projects.ForgeDetector` | None | `source_control` adapters |
 | `runs.SecretSource`, `board.ProjectSecrets`, `board.TaskSecrets` | None | The secret service |
 | Schedules, coordinators, waits, the Masters, the conductor of split tasks | Not composed: no operation of `Work` reaches them | Their own operations of `Work` |
-| The routes, the NATS adapter, the SDK client | None | They call `Work` |
+| The routes | None | They call `Work` |
+
+## NATS
+
+**The contract.** `naas_abi_proto/work/v1/work.proto`: one request and one reply for each operation of `Work`, on
+`abi.svc.work.v1.<operation>` (`OPERATIONS` in `adapters/work_nats_contract.py`; the subjects of each action in
+`iam_catalog.py`). The caller is the call's `CallContext` (its token): never a field of the message. A file's bytes
+(at most 25 MB) travel on the transfer stream `abi.svc.work.v1.transfer`, operations `add_file` (an upload; the
+service checks `AddFile` at the open, before a byte is spooled) and `read_file` (the file, then its bytes in 1 MB
+frames). A workflow's `definition` is one JSON object (`JSON_OBJECT_FIELDS`): integers stay exact.
+
+**Errors.** Each reply has `error` (a `CallError`) and, for a conflict, `conflict_detail.stored_version`:
+
+| Code | Error | Retryable |
+|---|---|---|
+| `NOT_FOUND` | `WorkNotFound` (also what the caller may not see) | No |
+| `PERMISSION_DENIED`, `UNAUTHENTICATED` | `PermissionDeniedError` | No |
+| `INVALID_ARGUMENT`, `PAYLOAD_TOO_LARGE` | `WorkInvalid` | No |
+| `VERSION_CONFLICT` | `WorkConflict`; its `version` is the stored version, when the service knows it | No |
+| `UNAVAILABLE` | `WorkUnavailable`: this engine does not hold the work lease, or no engine answers. Nothing was done | Yes |
+| `RESULT_UNKNOWN`, `INTERNAL` | `WorkUnknown`: it may have been done. An `INTERNAL` reply says "internal error" only; the log has the cause | No |
+
+**The engine.** The engine that has `services.work` serves it: `EngineNATSLoader` starts
+`WorkPrimaryAdapterNATS` on it. Each engine answers, and only the holder of the work lease does the work: the others
+refuse with `UNAVAILABLE`. A client engine (an API process without the work service) gets
+`WorkSecondaryAdapterNATSClient` as its `services.work` from `EngineNATSDependencies.build_clients`. The client sends
+a call again while it is refused with `UNAVAILABLE` (0.05 s, doubled, at most 1 s, for `unavailable_seconds`,
+default its timeout), never after a timeout. A module calls it through the SDK's `services.work`
+(`naas_abi_sdk/services/work.py`), which does the same.
 
 ## Storage rules
 
@@ -485,6 +514,10 @@ DOCUMENT_TEST_POSTGRES_DSN='postgresql://localhost/test' make test-work-core
   `work_store` in another.
 - Domain tests use the in-memory adapters.
 - PR CI runs `make test-work-core` on Python 3.11 and 3.12 with a PostgreSQL 17 service.
+- `tests/work_contract.py` is the generic contract of `Work`: `tests/work__service__generic_test.py` binds it to the
+  service in process and to the NATS client over a local `nats-server` (skipped without one; CI's job "Kernel services
+  and their NATS clients over a real broker" runs it, and fails a skip). `tests/work_nats_test.py` checks the error
+  codes, the caller, IAM and a workspace's cap over NATS; `tests/work_sdk_test.py` the SDK's `services.work`.
 
 ## In-memory only
 

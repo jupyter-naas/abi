@@ -9,16 +9,27 @@ in its project, its workspace or its organisation.
 The service never takes a project or a workspace from a request: it names a task by the project of its stored card,
 and a project by the workspace of its stored document (``WorkService``).
 
-Each action names the NATS subjects of its operations (``abi.svc.work.v1.<operation>``). The schedules, coordinators,
-landing and import subjects are named now; their operations come with the tasks that serve them.
+Each action names the NATS subjects of its operations (``abi.svc.work.v1.<operation>``). A file's bytes travel on the
+transfer stream ``abi.svc.work.v1.transfer`` (operations ``add_file`` and ``read_file``): ``AddFile`` names its
+subjects with the upload's ``write``, ``GetTask`` without it. The schedules, coordinators, landing and import subjects
+are named now; their operations come with the tasks that serve them.
 """
 
 from __future__ import annotations
 
-from naas_abi_core.services.iam.catalog import ActionCatalog, ActionSpec, ResourceType
+from naas_abi_core.services.iam.catalog import (
+    ActionCatalog,
+    ActionSpec,
+    ResourceType,
+    stream_subjects,
+)
 
 SERVICE = "work"
 SUBJECT_PREFIX = "abi.svc.work.v1"
+# The transfer/v1 stream of a file's bytes: an upload (add_file) or a read (read_file).
+TRANSFER_PREFIX = f"{SUBJECT_PREFIX}.transfer"
+UPLOAD = stream_subjects(TRANSFER_PREFIX)
+DOWNLOAD = tuple(subject for subject in UPLOAD if not subject.endswith(".write"))
 
 PROJECT = "project"
 TASK = "task"
@@ -34,6 +45,7 @@ def _action(
     *operations: str,
     creates: bool = False,
     deletes: bool = False,
+    streams: tuple[str, ...] = (),
     description: str = "",
 ) -> ActionSpec:
     return ActionSpec(
@@ -42,7 +54,10 @@ def _action(
         resource_types=(resource_type,),
         creates=creates,
         deletes=deletes,
-        subjects=tuple(f"{SUBJECT_PREFIX}.{operation}" for operation in operations),
+        subjects=(
+            *(f"{SUBJECT_PREFIX}.{operation}" for operation in operations),
+            *streams,
+        ),
         description=description,
     )
 
@@ -98,7 +113,7 @@ CATALOG = ActionCatalog(
             "read",
             TASK,
             "get_task",
-            "read_file",
+            streams=DOWNLOAD,
             description="Read a task with its notes, files, links, history and runs.",
         ),
         _action("CreateTask", "write", TASK, "create_task", creates=True),
@@ -106,7 +121,7 @@ CATALOG = ActionCatalog(
         _action("MoveTask", "write", TASK, "move_task"),
         _action("ArchiveTask", "write", TASK, "archive_task", "unarchive_task"),
         _action("AddNote", "write", TASK, "add_note"),
-        _action("AddFile", "write", TASK, "add_file"),
+        _action("AddFile", "write", TASK, streams=UPLOAD),
         _action("LinkTasks", "write", TASK, "link_tasks", "unlink_tasks"),
         _action("StartRun", "write", TASK, "start_run"),
         _action("StopRun", "write", TASK, "stop_run"),

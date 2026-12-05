@@ -31,6 +31,9 @@ from naas_abi_core.services.secret.adaptors.secondary.SecretSecondaryAdapterNATS
 )
 from naas_abi_core.services.secret.Secret import Secret
 from naas_abi_core.services.secret.SecretPorts import ISecretAdapter
+from naas_abi_core.services.work.adapters.secondary.WorkSecondaryAdapterNATSClient import (
+    WorkSecondaryAdapterNATSClient,
+)
 
 
 def test_domains_receive_only_network_dependencies_and_no_local_model_objects(tmp_path):
@@ -269,6 +272,7 @@ def test_a_client_engine_gets_the_facades_a_serving_engine_gives_its_modules():
             if service is not services.iam
             and service is not services.identity
             and service is not services.agent_session
+            and service is not services.work
         ]
 
     try:
@@ -277,6 +281,7 @@ def test_a_client_engine_gets_the_facades_a_serving_engine_gives_its_modules():
             cache_tiers=["hot", "cold"],
             emit_message_events=True,
             agent_session=True,
+            work=True,
         )
         built = serving.build(owners)
         assert shape(facades) == shape(built)
@@ -291,6 +296,10 @@ def test_a_client_engine_gets_the_facades_a_serving_engine_gives_its_modules():
         # serving engine's over NATS on a client.
         assert built.agent_session is owners.agent_session
         assert isinstance(facades.agent_session, AgentSessionSecondaryAdapterNATSClient)
+        # Work too: the owner checks the caller in process; a client engine
+        # reaches the serving engine's.
+        assert built.work is owners.work
+        assert isinstance(facades.work, WorkSecondaryAdapterNATSClient)
         assert client.module_services is facades
         assert [tier for tier, _ in facades.cache.adapters] == ["hot", "cold"]
         assert facades.bus.emit_message_events
@@ -362,3 +371,19 @@ def test_a_client_engine_reaches_agent_sessions_only_when_configured():
         assert not facades.agent_session_available()
     finally:
         client.close()
+
+
+def test_a_client_engine_reaches_the_work_service_only_when_configured():
+    client = EngineNATSDependencies(NATSConfiguration(), TEST_TOKENS.source("engine"))
+    try:
+        assert not client.build_clients(
+            MagicMock(), cache_tiers=[], emit_message_events=False
+        ).work_available()
+        facades = client.build_clients(
+            MagicMock(), cache_tiers=[], emit_message_events=False, work=True
+        )
+        assert isinstance(facades.work, WorkSecondaryAdapterNATSClient)
+    finally:
+        client.close()
+    # Its connection is closed with the others.
+    assert not client.clients

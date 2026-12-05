@@ -9,7 +9,11 @@ from naas_abi_core.services.iam.catalog import ActionCatalog, CatalogError, Reso
 from naas_abi_core.services.iam.IAMService import IAMService
 from naas_abi_core.services.iam.kernel_catalogs import kernel_catalogs
 from naas_abi_core.services.iam.tests.iam_harness import NEXUS, IAMHarness
-from naas_abi_core.services.work.iam_catalog import CATALOG, SUBJECT_PREFIX
+from naas_abi_core.services.work.iam_catalog import (
+    CATALOG,
+    SUBJECT_PREFIX,
+    TRANSFER_PREFIX,
+)
 
 LEVELS = {
     "ListProjects": "list",
@@ -58,7 +62,20 @@ def test_each_action_names_its_subjects_under_the_prefix():
     subjects = [s for a in CATALOG.actions for s in a.subjects]
     assert all(a.subjects for a in CATALOG.actions)
     assert all(s.startswith(f"{SUBJECT_PREFIX}.") for s in subjects)
-    assert len(subjects) == len(set(subjects))
+    # One action for each operation; the transfer stream is shared by the file operations.
+    operations = [s for s in subjects if not s.startswith(f"{TRANSFER_PREFIX}.")]
+    assert len(operations) == len(set(operations))
+
+
+def test_a_file_s_bytes_travel_on_the_transfer_stream():
+    """`AddFile` uploads (its `write` included); `GetTask` reads a file, and never uploads."""
+    actions = {a.name: set(a.subjects) for a in CATALOG.actions}
+    stream = {
+        f"{TRANSFER_PREFIX}.open",
+        *(f"{TRANSFER_PREFIX}.*.{step}" for step in ("start", "read", "close")),
+    }
+    assert actions["AddFile"] == stream | {f"{TRANSFER_PREFIX}.*.write"}
+    assert actions["GetTask"] == stream | {f"{SUBJECT_PREFIX}.get_task"}
 
 
 def test_a_project_is_a_container_of_a_workspace_and_a_part_of_it():

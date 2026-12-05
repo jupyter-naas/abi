@@ -11,7 +11,8 @@ the stored documents, never from the request. A workspace id names a Nexus works
 
 Errors: `WorkUnavailable` (retriable: this process does not serve now, and did nothing), `WorkUnknown` (not
 retriable as is: the call began, and whether it was done is not known), `WorkNotFound`, `WorkInvalid` (the work rules
-refuse the request; the message says what to change), `WorkConflict` (the resource changed since it was read). A
+refuse the request; the message says what to change), `WorkConflict` (the resource changed since it was read; its
+`version` is the stored one when known). A
 refused action raises IAM's `PermissionDeniedError`, or `WorkNotFound` when the caller may not see the resource.
 """
 
@@ -50,7 +51,12 @@ class WorkInvalid(WorkError, ValueError):
 
 
 class WorkConflict(WorkError):
-    """The resource changed since it was read: read it again, then retry."""
+    """The resource changed since it was read: read it again, then retry. `version`: the version of the resource as
+    it is stored now (`Project.version`, `Task.version`, `Workflow.version`), when the service knows it."""
+
+    def __init__(self, message: str = "", *, version: int | None = None) -> None:
+        super().__init__(message)
+        self.version = version
 
 
 # Projects

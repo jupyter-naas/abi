@@ -342,6 +342,7 @@ class Engine(IEngine):
                 for entry in services.secret.secret_adapters
             ],
             agent_session=services.agent_session is not None,
+            work=services.work is not None,
         )
 
     def __serve(self) -> None:

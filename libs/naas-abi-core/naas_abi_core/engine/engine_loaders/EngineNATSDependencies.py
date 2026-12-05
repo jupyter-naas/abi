@@ -213,6 +213,10 @@ class EngineNATSDependencies:
             # The owner itself, as IAM: it checks the caller's CallContext in
             # this process, and its runner is this engine's.
             values["agent_session"] = owners.agent_session
+        if owners.work_available():
+            # The owner itself too: it checks the caller's CallContext in this
+            # process.
+            values["work"] = owners.work
         if owners.source_control_available():
             values["source_control"] = SourceControlService(
                 self._adapter(
@@ -322,6 +326,7 @@ class EngineNATSDependencies:
         emit_message_events: bool,
         secret_routes: Sequence[ISecretAdapter | None] = (None,),
         agent_session: bool = False,
+        work: bool = False,
     ) -> IEngine.Services:
         """A client engine's services: the serving engine's, through NATS.
 
@@ -332,7 +337,8 @@ class EngineNATSDependencies:
         ``secret_routes`` is the configured secret fanout in order: an upstream
         ``nats_rpc`` adapter, or None for one the serving engine exposes.
         ``agent_session``: ``services.agent_session`` is configured; the client
-        then reaches the serving engine's sessions.
+        then reaches the serving engine's sessions. ``work``: ``services.work`` is
+        configured; the client then reaches the serving engine's work service.
         """
         from naas_abi_core.services.model_registry.adapters.secondary.model_registry_client import (
             ModelRegistryNATSClient,
@@ -384,6 +390,12 @@ class EngineNATSDependencies:
             values["agent_session"] = self._client(
                 AgentSessionSecondaryAdapterNATSClient
             )
+        if work:
+            from naas_abi_core.services.work.adapters.secondary.WorkSecondaryAdapterNATSClient import (
+                WorkSecondaryAdapterNATSClient,
+            )
+
+            values["work"] = self._client(WorkSecondaryAdapterNATSClient)
         if cache_tiers:
             values["cache"] = CacheService(
                 adapters=[

@@ -288,7 +288,14 @@ class WorkService(ServiceBase):
             await work.workflows.assign(project_id, changes.workflow_id)
             return await work.projects.project(project_id)
 
-        updated = self._in(workspace, update)
+        updated = self._stored(
+            lambda: self._in(workspace, update),
+            lambda: (
+                self._in(
+                    workspace, lambda work: work.projects.project(project_id)
+                ).version
+            ),
+        )
         self._record("update_project", workspace, project=project_id)
         return _project(updated)
 
@@ -428,17 +435,20 @@ class WorkService(ServiceBase):
     def update_task(self, task_id: int, changes: TaskChanges) -> Task:
         card, workspace = self._task_place(task_id)
         self._require_task("UpdateTask", card, workspace)
-        updated = self._in(
-            workspace,
-            lambda work: work.board.edit(
-                task_id,
-                title=changes.title,
-                description=changes.description,
-                links=changes.links,
-                summary=changes.summary,
-                by=_actor(),
-                versions=changes.versions,
+        updated = self._stored(
+            lambda: self._in(
+                workspace,
+                lambda work: work.board.edit(
+                    task_id,
+                    title=changes.title,
+                    description=changes.description,
+                    links=changes.links,
+                    summary=changes.summary,
+                    by=_actor(),
+                    versions=changes.versions,
+                ),
             ),
+            lambda: self._task_version(task_id),
         )
         self._record("update_task", workspace, project=card.project_id, task=task_id)
         return _task(updated, workspace)
@@ -456,11 +466,14 @@ class WorkService(ServiceBase):
         current, crosses = self._in(workspace, gate)
         if crosses:
             self._require_task("ApproveStage", card, workspace)
-        moved = self._in(
-            workspace,
-            lambda work: work.board.move(
-                task_id, stage, before, by=_actor(), expect=current
+        moved = self._stored(
+            lambda: self._in(
+                workspace,
+                lambda work: work.board.move(
+                    task_id, stage, before, by=_actor(), expect=current
+                ),
             ),
+            lambda: self._task_version(task_id),
         )
         self._record(
             "move_task",
@@ -498,7 +511,9 @@ class WorkService(ServiceBase):
             )
             return task.stage, moved
 
-        source, moved = self._in(workspace, approve)
+        source, moved = self._stored(
+            lambda: self._in(workspace, approve), lambda: self._task_version(task_id)
+        )
         self._record(
             "approve_stage",
             workspace,
@@ -518,11 +533,14 @@ class WorkService(ServiceBase):
     def _archive(self, task_id: int, action: str, archive: bool) -> Task:
         card, workspace = self._task_place(task_id)
         self._require_task("ArchiveTask", card, workspace)
-        done = self._in(
-            workspace,
-            lambda work: (work.board.archive if archive else work.board.unarchive)(
-                task_id, by=_actor()
+        done = self._stored(
+            lambda: self._in(
+                workspace,
+                lambda work: (work.board.archive if archive else work.board.unarchive)(
+                    task_id, by=_actor()
+                ),
             ),
+            lambda: self._task_version(task_id),
         )
         self._record(action, workspace, project=card.project_id, task=task_id)
         return _task(done, workspace)
@@ -558,6 +576,12 @@ class WorkService(ServiceBase):
             "add_file", workspace, project=card.project_id, task=task_id, file=added.id
         )
         return _file(added)
+
+    def check_add_file(self, task_id: int) -> None:
+        """Refuses as `add_file` does, before its bytes arrive: no such task (or one the caller may not see), or no
+        `AddFile` on it. A NATS upload calls it at its open."""
+        card, workspace = self._task_place(task_id)
+        self._require_task("AddFile", card, workspace)
 
     def read_file(self, task_id: int, file_id: int) -> FileContent:
         card, workspace = self._task_place(task_id)
@@ -727,10 +751,16 @@ class WorkService(ServiceBase):
             )
         except workflow_models.InvalidWorkflow as invalid:
             raise WorkInvalid(str(invalid)) from invalid
-        # Only an admin of the workspace updates a workflow (`UpdateWorkflow`): it may choose the default.
-        updated = self._in(
-            workspace_id,
-            lambda work: work.workflows.update(changed, chooses_default=True),
+
+        async def update(work: WorkspaceWork) -> workflow_models.Workflow:
+            # Only an admin of the workspace updates a workflow (`UpdateWorkflow`): it may choose the default.
+            await work.workflows.update(changed, chooses_default=True)
+            # As saved: the next change starts from its new version.
+            return await work.workflows.workflow(workflow_id)
+
+        updated = self._stored(
+            lambda: self._in(workspace_id, update),
+            lambda: self._workflow_version(workspace_id, workflow_id),
         )
         self._record("update_workflow", workspace_id, workflow=workflow_id)
         return _workflow(updated, workspace_id)
@@ -747,11 +777,15 @@ class WorkService(ServiceBase):
 
         async def choose(work: WorkspaceWork) -> workflow_models.Workflow:
             workflow = await work.workflows.workflow(workflow_id)
-            return await work.workflows.update(
+            await work.workflows.update(
                 dataclasses.replace(workflow, default=True), chooses_default=True
             )
+            return await work.workflows.workflow(workflow_id)
 
-        chosen = self._in(workspace_id, choose)
+        chosen = self._stored(
+            lambda: self._in(workspace_id, choose),
+            lambda: self._workflow_version(workspace_id, workflow_id),
+        )
         self._record("set_default_workflow", workspace_id, workflow=workflow_id)
         return _workflow(chosen, workspace_id)
 
@@ -800,6 +834,30 @@ class WorkService(ServiceBase):
         if card is None or workspace is None:
             raise WorkNotFound(f"No task #{task_id}")
         return card, workspace
+
+    def _stored(self, change: Callable[[], T], version: Callable[[], int]) -> T:
+        """`change`; a `WorkConflict` it raises says the version stored now, read after it (`version`), when it
+        can be read."""
+        try:
+            return change()
+        except WorkConflict as changed:
+            if changed.version is None:
+                try:
+                    changed.version = version()
+                except WorkError:
+                    pass
+            raise
+
+    def _task_version(self, task_id: int) -> int:
+        card = self._run(lambda: self.host.task(task_id))
+        if card is None:
+            raise WorkNotFound(f"No task #{task_id}")
+        return card.version
+
+    def _workflow_version(self, workspace_id: str, workflow_id: int) -> int:
+        return self._in(
+            workspace_id, lambda work: work.workflows.workflow(workflow_id)
+        ).version
 
     # IAM
 
