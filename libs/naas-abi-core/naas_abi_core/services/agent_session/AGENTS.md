@@ -610,7 +610,10 @@ machine (`start_failed`).
 own subject `abi.node.<token>.out.<process id>.<secret>` (`output_inbox` of
 the answer to `open`); the adapter pulls them (`FrameReader`), writes stdin
 with `input` (256 KiB at most each), reads the exit status with `status` at
-the end of the stream, and `close()` sends `kill`.
+the end of the stream, and `close()` sends `kill`. At the end of the output,
+`read` waits for that `status` (5 s at most) before it gives the end: the
+answer holds the stderr tail, so a start that fails (an agent that cannot
+start) shows what the agent wrote in its `start_failed` event.
 
 **The engine refuses an output subject outside the node's subtree.** The
 adapter pulls the output with the serving engine's own NATS connection,

@@ -456,6 +456,34 @@ def test_a_node_that_started_again_has_lost_the_process(rig):
     assert (rig.node.folder("s9") / "state").is_dir()
 
 
+def test_the_stderr_tail_is_there_when_the_output_ends(tmp_path):
+    """An agent that stops at once (it cannot start): when ``read`` gives the
+    end of the output, ``stderr_tail`` already holds what the process wrote,
+    because the runner reads it then for its ``start_failed`` event. The
+    status polls are far apart here, as in a deployment."""
+    failing = (
+        "-c",
+        "import sys; sys.stderr.write('agent: cannot start\\n'); sys.exit(2)",
+    )
+    with nats_server() as url:
+        rig = Rig(url, tmp_path, status_seconds=600)
+        try:
+
+            async def run() -> None:
+                connection = await rig.transport.open(fake_spec(args=failing))
+                try:
+                    while await asyncio.wait_for(connection.read(), TIMEOUT):
+                        pass
+                    assert "agent: cannot start" in connection.stderr_tail()
+                    assert await asyncio.wait_for(connection.wait(), TIMEOUT) == 2
+                finally:
+                    await connection.close()
+
+            asyncio.run(run())
+        finally:
+            rig.close()
+
+
 def test_an_ended_process_the_node_forgot_keeps_its_exit_status(rig):
     """``status`` gives NOT_FOUND after the close frame ``exit <n>`` (a
     concurrent ``close_session``, or the node's 10 minutes): that exit, not a

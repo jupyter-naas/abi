@@ -81,6 +81,9 @@ INPUT_BYTES = 256 * 1024
 STDERR_TAIL_BYTES = 4096
 # How long ``close`` waits for the node to report the end of a killed process.
 CLOSE_WAIT_SECONDS = 10.0
+# How long ``read`` waits, at the end of the output, for the exit status and
+# the stderr tail (one ``status`` call) before it gives the end of the output.
+END_STATUS_WAIT_SECONDS = 5.0
 # A call on the link's loop that gets no result in this time more than its own
 # timeout fails: a stopped loop never answers.
 LINK_GRACE_SECONDS = 5.0
@@ -253,6 +256,12 @@ class MachineProcess(AgentConnection):
             return b""
         if received.closed:
             self._eof = True
+            # The process ended. Its exit status and its stderr tail come from
+            # the node's ``status``, which the watch asks for now: wait for it
+            # (a short time), so that a caller that reads the tail at the end
+            # of the output (a start that failed) gets what the agent wrote.
+            with contextlib.suppress(asyncio.TimeoutError):
+                await asyncio.wait_for(self._ended.wait(), END_STATUS_WAIT_SECONDS)
             return b""
         return received.data
 
