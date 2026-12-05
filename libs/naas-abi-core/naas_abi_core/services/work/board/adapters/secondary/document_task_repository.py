@@ -251,6 +251,10 @@ class _Read:
     committed: bool = False
 
 
+# The reads of a card and its body that `get` makes, at most, while saves change the body between the two.
+_READS = 3
+
+
 class DocumentTaskRepository:
     """TaskRepository on the work service's documents (see the module's docstring)."""
 
@@ -266,9 +270,18 @@ class DocumentTaskRepository:
 
     async def get(self, task_id: int) -> Task | None:
         read = await self._read(task_id)
-        if read is None or read.effect is None:
-            return None
-        return await self._task(read)
+        for _ in range(_READS):
+            if read is None or read.effect is None:
+                return None
+            task = await self._task(read)
+            if task is not None:
+                return task
+            # A save between the two reads wrote a new body and deleted the one this card names: read the card again.
+            again = await self._read(task_id)
+            if again is None or again.card.version == read.card.version:
+                return None
+            read = again
+        return None
 
     async def of_agent(self, agent: AgentLink) -> Task | None:
         reservation = await self._store.get(AGENTS, agent.session_id)
