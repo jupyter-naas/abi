@@ -214,6 +214,8 @@ class RunService:
         self._pending: set[asyncio.Task] = set()
         self._task_locks: dict[int, asyncio.Lock] = {}
         self._stopping: set[str] = set()
+        # One read and change of a session's state at a time (`report`), with how many wait for it.
+        self._reading: dict[str, tuple[asyncio.Lock, int]] = {}
         self._reminding: set[str] = set()
         self._leaving: dict[
             tuple[int, str], int
@@ -907,12 +909,9 @@ class RunService:
         resuming) is read now, once."""
         assert run.session_id is not None
         try:
-            state = await self._sessions.state(run.session_id)
+            await self.report(run.task_id, run.session_id)
         except Exception:
             log.exception("could not read the state of %s", run.id)
-            return
-        if state is not None:
-            await self.session_changed(run.task_id, run.session_id, state)
 
     async def _record_base(
         self,
@@ -938,7 +937,7 @@ class RunService:
         if run.live and run.status is not RunStatus.STARTING and run.session_id:
             try:
                 await self._stop(run_id, reason)
-            except (RunRefused, RunNotFound) as error:
+            except (RunRefused, RunNotFound, SessionUnavailable) as error:
                 # Keep the live run tracked if its session can't be stopped.
                 why = f"{reason} {error}"
                 await self._update(run_id, lambda r: dataclasses.replace(r, error=why))
@@ -1058,11 +1057,21 @@ class RunService:
         return stopped
 
     async def _stop_quietly(self, run_id: str, reason: str) -> None:
-        """Automatic stops: a refusal is kept on the session, which stays live."""
+        """Automatic stops: a refusal is kept on the session, which stays live. So is a stop that this process cannot
+        do now (no agent runs here): nothing was done, and the run says why."""
         try:
             await self._stop(run_id, reason)
         except (RunRefused, RunNotFound) as refusal:
             log.info("did not stop %s: %s", run_id, refusal)
+        except SessionUnavailable as unavailable:
+            log.warning("could not stop %s (%s): %s", run_id, reason, unavailable)
+            problem = f"Couldn't stop it: {unavailable}"
+            try:
+                await self._update(
+                    run_id, lambda r: dataclasses.replace(r, error=problem)
+                )
+            except (RunNotFound, RunChanged):
+                pass  # gone, or changed past the attempts: the log keeps it
 
     async def _unlink(self, run: Run) -> None:
         if run.session_id is None:
@@ -1344,7 +1353,9 @@ class RunService:
         asked = self._clock()
         assert run.session_id is not None
         try:
-            resumed = await self._sessions.resume(run.session_id, note)
+            resumed = await self._sessions.resume(
+                run.session_id, note, task_id=run.task_id
+            )
         except Exception as error:
             if not isinstance(error, SessionFailed):
                 log.exception("could not resume the agent session of %s", run.id)
@@ -1933,10 +1944,27 @@ class RunService:
             return
         await self._update(run.id, lambda r: _as_reported(r, session_id, state))
 
+    async def report(self, task_id: int, session_id: str) -> None:
+        """The session's state changed: reads it now and acts on it (`session_changed`). One read and change of a
+        session at a time, so that a change is never made from a state older than the one the last change read."""
+        lock, waiting = self._reading.get(session_id, (asyncio.Lock(), 0))
+        self._reading[session_id] = (lock, waiting + 1)
+        try:
+            async with lock:
+                state = await self._sessions.state(session_id)
+                if state is not None:
+                    await self.session_changed(task_id, session_id, state)
+        finally:
+            lock, waiting = self._reading[session_id]
+            if waiting == 1:
+                del self._reading[session_id]
+            else:
+                self._reading[session_id] = (lock, waiting - 1)
+
     async def follow_up(self, project_id: int) -> dict[str, int]:
         """Reads again the state of each live session of the project's tasks, and acts on it as on a report
         (`session_changed`): a report that never came is late, not lost. The live sessions, by id, with their task's
-        id."""
+        id: all of them, also when the read or the change of one failed (logged; the next one tries again)."""
         live: dict[str, int] = {}
         for task_id, runs in (await self.project_sessions(project_id)).items():
             for run in runs:
@@ -1945,9 +1973,10 @@ class RunService:
                 live[run.session_id] = task_id
                 if run.status is RunStatus.STARTING:
                     continue
-                state = await self._sessions.state(run.session_id)
-                if state is not None:
-                    await self.session_changed(task_id, run.session_id, state)
+                try:
+                    await self.report(task_id, run.session_id)
+                except Exception:
+                    log.exception("could not follow up the agent session of %s", run.id)
         return live
 
     async def _exited(self, run: Run, state: SessionState) -> None:

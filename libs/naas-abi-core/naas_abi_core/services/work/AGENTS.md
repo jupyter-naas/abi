@@ -175,24 +175,42 @@ start and resume fails with "agent sessions are not available"); `WorkHost(..., 
   read of the state are the work service's account's (`work`, policy `builtin.work`): `GetSession`, `ReadEvents` and
   `Cancel` on the sessions under a `work:project`, and no other `agent_session` action. Only the session's owner
   prompts it or answers its requests.
+- **A move is not checked for `StartSession`.** A move into a column whose agents start on entry needs only
+  `MoveTask` (and `ApproveStage` where it approves): a person who may move tasks but not start sessions there moves
+  the task, and the run of that column's agent is `failed` with the `agent_session` service's refusal. The move is
+  the person's to make; the run says why its agent did not start.
 - **A stop** cancels the turn in progress (the session stays open, and can be resumed). In a process that does not run
   the agent (no runner) the `agent_session` service refuses the cancel: the stop is `WorkUnavailable` (`SessionUnavailable`)
   and the run is unchanged, so the user sees the true result. With the work lease, the serving engine runs both the
-  work host and the `agent_session` runner, so a stop through the API reaches the engine that runs the agent.
+  work host and the `agent_session` runner, so a stop through the API reaches the engine that runs the agent. An
+  automatic stop (a task that leaves a column, is archived or deleted, a base refused) that this process cannot do
+  keeps the run live, with `error` "Couldn't stop it: ..." (logged); the next one tries again.
 - **Profiles.** `services.work.profiles` (`EngineConfiguration_WorkService.py`) gives the `agent_session` profile of
   each agent provider (`claude: claude-code`); a provider it does not name is a profile id itself.
 - **States.** `stopped` and `closed` are an ended session to the stage engine (`SessionState.CLOSED`), `failed` is
-  `FAILED`.
+  `FAILED`. A session whose agent the engine brings up again (a resume, a prompt on `stopped`) reads `starting`
+  (`AgentSessionService.get`), though the store says `stopped` until the agent is up: a resumed run is not ended by
+  its own catch-up, a late report or a sweep.
 - **RunEvents.** `AgentSessionRunEvents` subscribes once per process to the `agent_session` bus topic (every routing
   key) and gives the session id of each `status` event to `WorkHost.session_reported`, from the bus's thread. The host
-  reads the session's state (as the engine) and calls `RunService.session_changed` for the sessions its workspaces
-  started. Delivery is at least once, in no set order, and a message can be lost, so each handler acts on the state it
-  reads then and is idempotent: a report of a state the run has already changes nothing, and a run still `starting`
-  is left to its start. `RunService._catch_up` reads the state once after a start goes live (a report before the run
-  names its session is lost), and `RunService.follow_up`, at each adoption and each sweep, reads every live run's
-  session again.
-- **The events of a run** are its session's: Nexus's `GET /api/work/tasks/{task_id}/runs/{run_id}/events` (SSE) checks
-  `work:GetTask` and reads them as the `work` account.
+  follows the sessions its workspaces started or resumed (`_Followed`; `Runs.resume` takes the run's `task_id` for
+  that) and calls `RunService.report` (as the engine) for each: it reads the session's state then and acts on it
+  (`session_changed`). Delivery is at least once, in no set order, and a message can be lost, so each handler acts
+  on the state it reads then and is idempotent: a report of a state the run has already changes nothing, and a run
+  still `starting` is left to its start. `report` reads and changes one session at a time, so that a change is never
+  made from a state older than the last one read. `RunService._catch_up` reads the state once after a start or a
+  resume goes live (a report before the run names its session is lost), and `RunService.follow_up`, at each
+  adoption and each sweep, reads every live run's session again: a run that fails to read is logged and the others
+  go on, and a project that fails is logged too. The host then forgets the sessions it followed before that read
+  whose runs ended, and only after a read of every project: a session started or resumed during the read stays
+  followed.
+- **The events of a run** are its session's while the run had it: Nexus's
+  `GET /api/work/tasks/{task_id}/runs/{run_id}/events` (SSE) checks `work:GetTask` and reads them as the `work`
+  account, from the run's last start or resume (`Run.asked_at`, on the wire `TaskRun.asked_at`) to its end and the
+  end of the turn that ran then. What its owner does with the session after the run ended is not given.
+- **Not used yet.** `AgentSessionRuns.start` starts the session in the agent's own working folder: it does not use
+  the task's sandbox (`SessionStart.branch`, `base`, `new_branch`, `setup`) and gives no base, so a build records no
+  base (`_record_base`). It comes with landing (see "Not composed yet").
 
 **Not composed yet**, each with what binds it later:
 
@@ -200,6 +218,7 @@ start and resume fails with "agent sessions are not available"); `WorkHost(..., 
 |---|---|---|
 | `board.ArchiveRules` | `InMemoryArchiveRules`: nothing lands, so a final task archives | `LandingArchiveRules` on the landing service |
 | `board.Landings`, `board.Retargets`, `runs.Lands`, `runs.Forges`, `runs.ForgeTokens`, `runs.TaskIssues` | None: no task lands, no pull request opens | Landing, on the `source_control` adapters and the secret service |
+| The sandbox of a run's agent session (`SessionStart.branch`, `base`, `new_branch`, `setup`; `SessionStarted.base`) | `AgentSessionRuns` starts the session without them: no task branch, no base recorded | Landing: the task's sandbox and branch on the `source_control` adapters |
 | `workflows.RecipeCheck`, `runs.OfferedModels` | `InMemoryRecipeCheck`: known providers only | The workspace's offered models |
 | `workflows.SeedSource` | `InMemorySeedSource`: the Standard defaults | Workspace settings |
 | `projects.BranchLister`, `projects.ForgeDetector` | None | `source_control` adapters |

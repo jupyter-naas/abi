@@ -181,6 +181,7 @@ message TaskRun {
   optional string session_id = 7;
   google.protobuf.Timestamp ended_at = 8;  // unset: not ended
   optional string error = 9;
+  google.protobuf.Timestamp asked_at = 10;  // its last start or resume: its current stay began then
 }
 
 message TaskDetail {

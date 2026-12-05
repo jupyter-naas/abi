@@ -502,6 +502,7 @@ class TaskRun:
     session_id: str | None = None
     ended_at: datetime | None = None
     error: str | None = None
+    asked_at: datetime | None = None
 
 
 @dataclass

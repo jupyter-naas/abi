@@ -228,6 +228,9 @@ class Run:
     session_id: str | None = None
     ended_at: datetime | None = None
     error: str | None = None
+    asked_at: datetime | None = (
+        None  # its last start or resume: its current stay began then
+    )
 
 
 @dataclass(frozen=True)

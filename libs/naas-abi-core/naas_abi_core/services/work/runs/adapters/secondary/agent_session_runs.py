@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections import OrderedDict
 from collections.abc import Callable, Mapping
 from typing import Any
 
@@ -45,6 +46,7 @@ from naas_abi_core.services.agent_session.adapters.secondary.LivePublisherAdapte
 from naas_abi_core.services.agent_session.AgentSessionPorts import (
     AgentSessionError,
     EventKind,
+    NotOwnerError,
     ServiceNotRunningError,
     SessionNotFoundError,
     TurnRunningError,
@@ -70,6 +72,8 @@ NOT_THE_OWNER = (
     "Only the person this run's agent session belongs to resumes it or prompts it."
 )
 NO_TASK = "Only the agent sessions of tasks start here."
+# The starts a repeat is answered for: a repeat comes soon after its start (a retry).
+REMEMBERED_STARTS = 1024
 
 _STATES: dict[AgentState, SessionState] = {
     AgentState.STARTING: SessionState.STARTING,
@@ -101,8 +105,8 @@ class AgentSessionRuns:
         self._sessions = sessions
         self._project_container = project_container
         self._profiles = dict(profiles or {})
-        # The session of each run started here: a repeat of a start gives it again.
-        self._by_run: dict[str, str] = {}
+        # The session of each run started here lately: a repeat of a start gives it again.
+        self._by_run: OrderedDict[str, str] = OrderedDict()
 
     def profile_of(self, provider: str) -> str:
         return self._profiles.get(provider, provider)
@@ -129,9 +133,13 @@ class AgentSessionRuns:
 
         session = await _as_caller(start)
         self._by_run[spec.run_id] = session.id
+        while len(self._by_run) > REMEMBERED_STARTS:
+            self._by_run.popitem(last=False)
         return SessionStarted(session.id)
 
-    async def resume(self, session_id: str, prompt: str) -> SessionStarted:
+    async def resume(
+        self, session_id: str, prompt: str, task_id: int | None = None
+    ) -> SessionStarted:
         if prompt:
             # A prompt starts a stopped session's agent again first.
             await self.prompt(session_id, prompt)
@@ -174,7 +182,7 @@ def _first_prompt(spec: SessionStart) -> str:
 
 async def _as_caller(call: Callable[[], Any]) -> Any:
     """`call` in a worker thread, with the caller's `CallContext`; its refusals as `SessionFailed`."""
-    return await asyncio.to_thread(_failing, call, caller=True)
+    return await asyncio.to_thread(_failing, call)
 
 
 async def _as_account(call: Callable[[], Any]) -> Any:
@@ -184,20 +192,20 @@ async def _as_account(call: Callable[[], Any]) -> Any:
         with as_service_account(WORK_ACCOUNT):
             return call()
 
-    return await asyncio.to_thread(_failing, as_account, caller=False)
+    return await asyncio.to_thread(_failing, as_account)
 
 
-def _failing(call: Callable[[], Any], *, caller: bool) -> Any:
+def _failing(call: Callable[[], Any]) -> Any:
     try:
         return call()
     except ServiceNotRunningError as exc:
         raise SessionUnavailable(str(exc)) from exc
     except SessionNotFoundError as exc:
         raise SessionFailed("There is no such agent session.") from exc
+    except NotOwnerError as exc:
+        raise SessionFailed(NOT_THE_OWNER) from exc
     except PermissionDeniedError as exc:
-        raise SessionFailed(
-            NOT_THE_OWNER if caller and "owner" in str(exc) else str(exc)
-        ) from exc
+        raise SessionFailed(str(exc)) from exc
     except (AgentSessionError, IAMError) as exc:
         raise SessionFailed(str(exc)) from exc
 

@@ -15,7 +15,9 @@ class RefusingRuns:
     async def start(self, spec: SessionStart) -> SessionStarted:
         raise SessionFailed(NOT_AVAILABLE)
 
-    async def resume(self, session_id: str, prompt: str) -> SessionStarted:
+    async def resume(
+        self, session_id: str, prompt: str, task_id: int | None = None
+    ) -> SessionStarted:
         raise SessionFailed(NOT_AVAILABLE)
 
     async def prompt(self, session_id: str, text: str) -> None:

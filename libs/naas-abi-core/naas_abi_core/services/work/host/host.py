@@ -276,19 +276,24 @@ class WorkHost:
         if work is None:
             return
         try:
-            state = await self._sessions.state(session_id)
-            if state is not None:
-                await work.runs.session_changed(task_id, session_id, state)
+            await work.runs.report(task_id, session_id)
         except Exception:
             log.exception(
                 "work host: the report of agent session %s failed", session_id
             )
 
     async def _follow_up(self, workspace: str, work: WorkspaceWork) -> None:
-        """Follows the workspace's live sessions, each one's state read again (`WorkspaceWork.follow_up`)."""
-        live = await work.follow_up()
-        for session_id, place in list(self._following.items()):
-            if place[0] == workspace and session_id not in live:
+        """Follows the workspace's live sessions, each one's state read again (`WorkspaceWork.follow_up`). It forgets
+        only what it followed before the read, and only after a complete read: a session started or resumed during the
+        read stays followed, and so do those of a project that could not be read."""
+        before = {
+            session_id: place
+            for session_id, place in self._following.items()
+            if place[0] == workspace
+        }
+        live, complete = await work.follow_up()
+        for session_id, place in before.items() if complete else ():
+            if session_id not in live and self._following.get(session_id) is place:
                 del self._following[session_id]
         for session_id, task_id in live.items():
             self._following[session_id] = (workspace, task_id)
@@ -418,9 +423,14 @@ class WorkHost:
                 return
             try:
                 await work.sweep(now)
-                await self._follow_up(workspace, work)
             except Exception:
                 log.exception("work host: the sweep of workspace %s failed", workspace)
+            try:
+                await self._follow_up(workspace, work)
+            except Exception:
+                log.exception(
+                    "work host: the sessions of workspace %s were not read", workspace
+                )
 
     async def _close(self, timeout: float) -> None:
         """`stop`, on the loop. The keeper renews the lease until the end: the work this host waits for never
@@ -460,7 +470,7 @@ class WorkHost:
 
 
 class _Followed:
-    """The agent sessions of one workspace's stage engine: the host follows each session it starts."""
+    """The agent sessions of one workspace's stage engine: the host follows each session it starts or resumes."""
 
     def __init__(
         self, sessions: Runs, following: dict[str, tuple[str, int]], workspace: str
@@ -475,8 +485,14 @@ class _Followed:
             self._following[started.session_id] = (self._workspace, spec.task_id)
         return started
 
-    async def resume(self, session_id: str, prompt: str) -> SessionStarted:
-        return await self._sessions.resume(session_id, prompt)
+    async def resume(
+        self, session_id: str, prompt: str, task_id: int | None = None
+    ) -> SessionStarted:
+        resumed = await self._sessions.resume(session_id, prompt, task_id=task_id)
+        if task_id is not None:
+            # A sweep forgets a session once its run ended: the resumed run is followed again.
+            self._following[resumed.session_id] = (self._workspace, task_id)
+        return resumed
 
     async def prompt(self, session_id: str, text: str) -> None:
         await self._sessions.prompt(session_id, text)

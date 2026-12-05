@@ -17,6 +17,7 @@ The ports of later phases stay on in-memory or refusing adapters (the work servi
 from __future__ import annotations
 
 import asyncio
+import logging
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -105,6 +106,8 @@ from naas_abi_core.services.work.workflows.adapters.secondary.in_memory_seed_sou
 )
 from naas_abi_core.services.work.workflows.domain.catalog import WorkflowCatalog
 
+log = logging.getLogger(__name__)
+
 
 @dataclass
 class WorkspaceWork:
@@ -144,14 +147,22 @@ class WorkspaceWork:
             changed += await self.board.sweep_history(project_id, now)
         return changed
 
-    async def follow_up(self) -> dict[str, int]:
+    async def follow_up(self) -> tuple[dict[str, int], bool]:
         """Each live agent session of the workspace's runs, its state read again and acted on as a report
         (`RunService.follow_up`): a report the bus lost is late, not lost. The live sessions, by id, with their task's
-        id."""
+        id, and whether every project was read (a project whose runs could not be read is logged, and the others are
+        read still)."""
         live: dict[str, int] = {}
+        complete = True
         for project_id in await self.board.project_ids():
-            live.update(await self.runs.follow_up(project_id))
-        return live
+            try:
+                live.update(await self.runs.follow_up(project_id))
+            except Exception:
+                complete = False
+                log.exception(
+                    "work: the runs of project %s were not followed up", project_id
+                )
+        return live, complete
 
     async def settled(self) -> None:
         """Waits for the work the domains started in the background (tests, shutdown)."""

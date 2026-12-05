@@ -1190,6 +1190,7 @@ def _run(run: run_models.Run) -> Run:
         run.session_id,
         run.ended_at,
         run.error,
+        run.asked_at,
     )
 
 

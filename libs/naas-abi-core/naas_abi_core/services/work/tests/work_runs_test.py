@@ -10,24 +10,37 @@ from __future__ import annotations
 
 import dataclasses
 import threading
+import time
 from collections.abc import Callable, Iterator
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
-from naas_abi_core.engine.call_context import as_service_account
+from naas_abi_core.engine.call_context import (
+    CallContext,
+    Principal,
+    as_service_account,
+    use_call_context,
+)
 from naas_abi_core.engine.IEngine import IEngine
 from naas_abi_core.services.agent_session.adapters.secondary.LivePublisherAdapters import (
     LivePublisherBusAdapter,
+)
+from naas_abi_core.services.agent_session.adapters.secondary.StaticAdapters import (
+    FakeClock,
+    OfferCheckStaticAdapter,
 )
 from naas_abi_core.services.agent_session.AgentSessionPorts import (
     Answer,
     EventKind,
     SessionNotFoundError,
 )
+from naas_abi_core.services.agent_session.AgentSessionRunner import RunnerSettings
 from naas_abi_core.services.agent_session.AgentSessionService import (
     AgentSessionService,
+    _cancels_for_owners,
 )
 from naas_abi_core.services.agent_session.iam_catalog import (
     CATALOG as AGENT_SESSION_CATALOG,
@@ -60,7 +73,6 @@ HOLD = "hold"
 
 
 def wait_for(check: Callable[[], Any], seconds: float = 20.0, what: str = "") -> Any:
-    import time
 
     end = time.monotonic() + seconds
     while True:
@@ -70,6 +82,17 @@ def wait_for(check: Callable[[], Any], seconds: float = 20.0, what: str = "") ->
         if time.monotonic() > end:
             raise AssertionError(f"Timed out waiting for {what or check}")
         time.sleep(0.02)
+
+
+class SlowOffers(OfferCheckStaticAdapter):
+    """Every workspace offers everything, after `delay` seconds: an agent brought up again checks the offer first,
+    and its session says `stopped` until then."""
+
+    delay = 0.0
+
+    def feature_offered(self, container: str | None) -> bool:
+        time.sleep(self.delay)
+        return super().feature_offered(container)
 
 
 class LocalBus:
@@ -105,6 +128,8 @@ class World:
     bus: LocalBus
     people: dict[str, Any]
     state_root: Path
+    offers: SlowOffers
+    clock: FakeClock
 
     def as_(self, name: str):
         return self.h.as_(self.people[name])
@@ -186,7 +211,16 @@ def world(work_store, object_storage, tmp_path) -> Iterator[World]:
 
     bus = LocalBus()
     state_root = tmp_path / "agents"
-    agent = build(tmp_path, publisher=LivePublisherBusAdapter(bus), profiles=(FAKE,))
+    offers = SlowOffers()
+    clock = FakeClock(datetime.now(UTC))
+    agent = build(
+        tmp_path,
+        offers=offers,
+        publisher=LivePublisherBusAdapter(bus),
+        profiles=(FAKE,),
+        clock=clock,
+        settings=RunnerSettings(idle_check_seconds=0, idle_stop_seconds=60),
+    )
     agent.set_services(IEngine.Services(iam=iam))
     agent.start_runner("engine-1")
 
@@ -204,7 +238,7 @@ def world(work_store, object_storage, tmp_path) -> Iterator[World]:
     host.start()
     wait_for(lambda: host.serving, what="the work lease")
     try:
-        yield World(h, work, agent, runs, bus, people, state_root)
+        yield World(h, work, agent, runs, bus, people, state_root, offers, clock)
     finally:
         host.stop()
         agent.stop_runner()
@@ -428,3 +462,157 @@ def test_a_person_without_get_task_reads_no_run(world: World, project):
     )
     with world.as_("sam"), pytest.raises(PermissionDeniedError):
         world.work.get_task(task_id)
+
+
+def _agent_moves(world: World, session_id: str, stage: str) -> None:
+    """The agent of `session_id` moves its task (its `task.move`)."""
+
+    async def moves() -> Any:
+        work = await world.work.host.workspace(WS)
+        return await work.board.agent_move(AgentLink(session_id), stage)
+
+    with world.as_("mia"):
+        world.work.host.run(moves)
+
+
+def _sweep(world: World) -> None:
+    """The host's follow-up of the workspace, as a sweep runs it."""
+    host = world.work.host
+
+    async def sweep() -> None:
+        await host._follow_up(WS, await host.workspace(WS))
+
+    with as_service_account("engine"):
+        host.run(sweep)
+
+
+def test_a_task_sent_back_resumes_its_agent_that_stopped_when_idle(
+    world: World, project
+):
+    """The build's agent stopped when idle (`stopped`), and a sweep forgot its ended run. The task comes back to In
+    progress: the session is brought up again, slowly, and the run stays live meanwhile; the host follows it again,
+    so a request reaches the run with no sweep."""
+    task_id, started = _started_task(world, project)
+    session_id = sid(started)
+    _agent_moves(world, session_id, "review")
+    world.release(session_id)
+    wait_for(
+        lambda: world.run_of(task_id).status == "stopped", what="the build to stop"
+    )
+    wait_for(lambda: world.state(session_id) == "idle", what="the build's turn end")
+    world.clock.advance(61)
+    world.agent.runner.check_idle()
+    wait_for(lambda: world.state(session_id) == "stopped", what="the idle stop")
+    world.work.host.run_settled()
+    _sweep(world)
+    assert session_id not in world.work.host._following
+
+    world.offers.delay = 0.5
+    with world.as_("mia"):
+        world.work.move_task(task_id, "in_progress")
+    wait_for(
+        lambda: world.run_of(task_id).status in ("running", "needs_you"),
+        what="the resume",
+    )
+    assert sid(world.run_of(task_id)) == session_id
+    world.work.host.run_settled()
+    assert world.run_of(task_id).status in ("running", "needs_you")
+    wait_for(lambda: world.state(session_id) == "idle", what="the agent up again")
+    world.work.host.run_settled()
+    assert world.run_of(task_id).status == "running"
+    assert session_id in world.work.host._following
+
+    world.offers.delay = 0.0
+    with world.as_("mia"):
+        world.agent.prompt(session_id, "permission")
+    wait_for(
+        lambda: world.run_of(task_id).status == "needs_you",
+        what="the request, with no sweep",
+    )
+
+
+def test_a_session_followed_during_a_sweep_stays_followed(world: World, project):
+    host = world.work.host
+
+    class Racing:
+        """A follow-up during which a session starts; `complete`: every project was read."""
+
+        def __init__(self, complete: bool) -> None:
+            self.complete = complete
+
+        async def follow_up(self) -> tuple[dict[str, int], bool]:
+            host._following["started-meanwhile"] = (WS, 7)
+            return {}, self.complete
+
+    def follow(complete: bool) -> None:
+        with as_service_account("engine"):
+            host.run(lambda: host._follow_up(WS, cast(Any, Racing(complete))))
+
+    host._following["ended-before"] = (WS, 1)
+    follow(complete=False)  # a project was not read: nothing is forgotten
+    assert {"ended-before", "started-meanwhile"} <= set(host._following)
+    follow(complete=True)
+    assert "started-meanwhile" in host._following
+    assert "ended-before" not in host._following
+
+
+def test_an_automatic_stop_where_no_agent_runs_keeps_the_run_and_says_why(
+    world: World, project, tmp_path, monkeypatch
+):
+    task_id, started = _started_task(world, project)
+    elsewhere = build(tmp_path / "elsewhere", store=world.agent.store, profiles=(FAKE,))
+    elsewhere.set_services(IEngine.Services(iam=world.h.iam))  # no runner
+    monkeypatch.setattr(world.runs, "_sessions", elsewhere)
+    with world.as_("ada"):
+        world.work.move_task(task_id, "done")  # its build stops once its turn ends
+        world.work.archive_task(task_id)  # its build stops now
+    run = wait_for(
+        lambda: (r := world.run_of(task_id)).error is not None and r,
+        what="the reason it did not stop",
+    )
+    assert run.status in ("running", "needs_you")
+    assert run.error.startswith("Couldn't stop it")
+    assert "turn_end" not in world.kinds(sid(started))
+    world.release(sid(started))  # the stop at the turn's end is refused too
+    wait_for(lambda: world.turn_ends(sid(started)) == ["end_turn"], what="the turn end")
+    world.work.host.run_settled()
+    assert world.run_of(task_id).status in ("running", "needs_you")
+
+
+def test_one_run_that_cannot_be_read_does_not_stop_the_follow_up(
+    world: World, project, monkeypatch
+):
+    _, unreadable = _started_task(world, project)
+    closed_task, closed = _started_task(world, project)
+    world.bus.dropping = True
+    with world.as_("mia"):
+        world.agent.close(sid(closed))
+    world.work.host.run_settled()
+    state = world.runs.state
+
+    async def failing(session_id: str) -> Any:
+        if session_id == sid(unreadable):
+            raise RuntimeError("unreadable")
+        return await state(session_id)
+
+    monkeypatch.setattr(world.runs, "state", failing)
+
+    async def follow_up() -> tuple[dict[str, int], bool]:
+        return await (await world.work.host.workspace(WS)).follow_up()
+
+    with as_service_account("engine"):
+        live, complete = world.work.host.run(follow_up)
+    assert complete and {sid(unreadable), sid(closed)} <= set(live)
+    assert world.run_of(closed_task).status == "exited"
+
+
+def test_only_the_built_in_work_account_in_process_cancels_for_owners():
+    with as_service_account("work"):
+        assert _cancels_for_owners()
+    named_work = CallContext(
+        principal=Principal(
+            id="sa_0123456789abcdef", kind="service_account", name="work"
+        )
+    )
+    with use_call_context(named_work):
+        assert not _cancels_for_owners()
