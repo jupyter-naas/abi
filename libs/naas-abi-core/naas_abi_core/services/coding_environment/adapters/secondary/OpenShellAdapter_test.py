@@ -179,6 +179,7 @@ def test_a_sandbox_is_made_in_the_workspace_of_its_abi_workspace(gateway):
         "abi-claude-code",
         "abi-codex",
         "abi-opencode",
+        "abi-opencode-anthropic",
         GIT_PROFILE,
     }
     made = state.sandboxes[(workspace, sandbox)]

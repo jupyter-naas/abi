@@ -549,6 +549,64 @@ def test_a_cancel_of_the_turn_ends_the_ask_call(world: World):
     world.wait_state(session.id, "idle")  # stored just after the turn's end
 
 
+async def _call_and_go_away(url: str, value: str, tool: str, arguments: dict[str, Any]) -> None:
+    """A client that gives up on its call (as an agent's tool timeout does) and
+    closes its connection."""
+    transport = StreamableHttpTransport(url, headers={"Authorization": f"Bearer {value}"})
+    with pytest.raises(TimeoutError):
+        async with asyncio.timeout(3):
+            async with Client(transport) as client:
+                await client.call_tool(tool, arguments, raise_on_error=False)
+
+
+def test_an_ask_call_that_ends_with_no_answer_withdraws_its_question(world: World):
+    session = world.start()
+    value = world.key(session.id)
+    with world.as_user():
+        turn = world.service.prompt(session.id, "hold")
+    world.wait_state(session.id, "running")
+    asyncio.run(_call_and_go_away(world.mcp_url, value, "ask", {"question": "Still there?"}))
+    question = _question(world, session.id)
+    request_id = question.data["request_id"]
+    closed = wait_for(
+        lambda: next(
+            (
+                e
+                for e in world.events(session.id, EventKind.QUESTION_ANSWER)
+                if e.data["request_id"] == request_id
+            ),
+            None,
+        ),
+        timeout=30,
+        what="the question withdrawn",
+    )
+    assert (closed.data["action"], closed.data["by"]) == ("cancel", "service")
+    world.wait_state(session.id, "running")  # the turn goes on, with no question
+    assert world.service.store.get_session(session.id).open_requests == ()
+    # The withdrawn question cannot be answered; the turn still ends.
+    with world.as_user():
+        with pytest.raises(Exception, match="not open"):
+            world.service.answer(session.id, request_id, Answer(action="decline"))
+        world.service.cancel(session.id)
+    world.turn_end(session.id, turn)
+
+
+def test_only_a_question_of_ask_is_withdrawn(world: World):
+    """A permission request of the agent is not a question of ``ask``."""
+    session = world.start()
+    with world.as_user():
+        turn = world.service.prompt(session.id, "permission")
+    request = wait_for(
+        lambda: (world.events(session.id, EventKind.PERMISSION) or [None])[-1],
+        timeout=30,
+        what="the permission request",
+    )
+    with world.as_user():
+        assert world.service.withdraw_question(session.id, request.data["request_id"]) is False
+        world.service.answer(session.id, request.data["request_id"], Answer(option_id="allow"))
+    world.turn_end(session.id, turn)
+
+
 def test_ask_with_no_turn_is_a_tool_error(world: World):
     session = world.start()
     result = world.call(world.key(session.id), "ask", {"question": "Now?"})

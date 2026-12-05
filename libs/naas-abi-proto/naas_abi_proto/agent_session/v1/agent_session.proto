@@ -439,6 +439,9 @@ message GetProfileRequest {
   abi.common.v1.CallContext context = 1;
   string workspace_id = 2;
   string profile_id = 3;
+  // The workspace's stored profile, also one that a built-in profile with the
+  // same id hides (what an update changes); else the profile a start uses.
+  bool stored = 4;
 }
 
 message GetProfileResponse {

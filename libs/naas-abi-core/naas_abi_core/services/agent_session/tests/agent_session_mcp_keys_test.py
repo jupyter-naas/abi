@@ -556,6 +556,44 @@ def test_with_no_rotation_the_agent_restarts_between_turns_with_a_new_key(
         w.service.stop_runner()
 
 
+def test_a_key_renewal_restart_that_the_offer_refuses_leaves_the_session_stopped(
+    tmp_path: Path,
+):
+    w = world(tmp_path, rotates=False)
+    w.service.start_runner("engine-1")
+    try:
+        session = started(w)
+        w.service.offers.feature = False  # the workspace stops offering it
+        w.clock.advance(4 * HOUR)
+        assert w.service.runner.renew_keys() == [session.id]
+        _revoked(w, session.mcp_key.key_id, "agent stopped")
+        wait_state(w.service, session.id, "stopped")
+        stopped = w.service.store.get_session(session.id)
+        # As an idle stop leaves it: no engine, no session key, no turn.
+        assert (stopped.runner, stopped.mcp_key, stopped.current_turn_id) == (
+            None,
+            None,
+            None,
+        )
+        refusals = [
+            e.data
+            for e in of_kind(w.service, session.id, EventKind.ERROR)
+            if e.data.get("code") == "offer_refused"
+        ]
+        assert [r["reason"] for r in refusals] == ["FEATURE_NOT_OFFERED"]
+        assert len(w.service.runner.transport.opened) == 1  # no new agent
+        assert w.service.runner.renew_keys() == []  # nothing live to renew
+        with pytest.raises(McpKeyRefusedError):
+            w.service.mcp_session(resource_of(session))
+        # Offered again: a prompt loads the session in a new agent.
+        w.service.offers.feature = True
+        turn = w.service.prompt(session.id, "text")
+        wait_turn_end(w.service, session.id, turn)
+        assert len(w.service.runner.transport.opened) == 2
+    finally:
+        w.service.stop_runner()
+
+
 def test_an_agent_that_cannot_load_is_never_restarted_for_its_key(tmp_path: Path):
     w = world(tmp_path, rotates=False)
     w.service.start_runner("engine-1")

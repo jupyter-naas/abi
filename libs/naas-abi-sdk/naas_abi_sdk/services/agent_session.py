@@ -222,8 +222,14 @@ class AgentSessionService:
         request = pb.ListProfilesRequest(workspace_id=workspace_id)
         return [decode(v) for v in (await self._call("list_profiles", request)).items]
 
-    async def get_profile(self, profile_id: str, *, workspace_id: str) -> ProfileView:
-        request = pb.GetProfileRequest(workspace_id=workspace_id, profile_id=profile_id)
+    async def get_profile(
+        self, profile_id: str, *, workspace_id: str, stored: bool = False
+    ) -> ProfileView:
+        """``stored``: the workspace's stored profile, also one that a built-in
+        profile with the same id hides (what ``update_profile`` changes)."""
+        request = pb.GetProfileRequest(
+            workspace_id=workspace_id, profile_id=profile_id, stored=stored
+        )
         return decode((await self._call("get_profile", request)).profile)
 
     async def create_profile(

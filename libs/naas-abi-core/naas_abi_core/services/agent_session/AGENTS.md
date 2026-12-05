@@ -390,7 +390,9 @@ value is refused. It passes the transport contract with the fake gateway.
 slot's secret goes to this one sandbox with `coding_environment.grant_secret`
 (`GrantSecret` on the environment, `secret:Use` on the key, for the owner),
 as the **provider type that the program's slot names** (`abi-claude-code`,
-`abi-opencode`), never a type of a request or of a workspace profile. The
+`abi-opencode-anthropic`), never a type of a request or of a workspace profile.
+Each of these has one credential, the slot's variable, and one vendor's host:
+the key reaches no other vendor. The
 agent's environment holds a placeholder (`openshell:resolve:env:...`); the
 sandbox's proxy puts the value in place at the provider's endpoints only, for
 its binaries only. `launch` returns no value.
@@ -1106,13 +1108,15 @@ enrolled machines and the agents' folders for deploys that hand over.
 `DISABLE_AUTOUPDATER`, `TMPDIR`, `MCP_TOOL_TIMEOUT`, slot provider
 `abi-claude-code`) and `OPENCODE` (`opencode acp`, its model and
 `experimental.mcp_timeout` in `OPENCODE_CONFIG_CONTENT`, `first_prompt`, slot
-provider `abi-opencode`), and its docstring shows them in YAML.
+provider `abi-opencode-anthropic`), and its docstring shows them in YAML.
 `credentials: openshell` and `transport.adapter: openshell` go together: the
 engine needs `coding_environment` on its OpenShell adapter. With them, each
-program's slot names one of ABI's OpenShell provider profiles for a program
-(`abi-claude-code`, `abi-codex`, `abi-opencode`: the SDK's
-`naas_abi_sdk/openshell/profiles`, not the forge's or the MCP endpoint's),
-checked at load. Unique ids; a profile is checked against its program at load.
+program's slot names one of ABI's OpenShell provider profiles for an agent
+(`abi-claude-code`, `abi-codex`, `abi-opencode-anthropic`: the SDK's
+`naas_abi_sdk/openshell/profiles`, not the forge's or the MCP endpoint's)
+that has **one credential, the slot's `env`**, checked at load. So a slot's
+secret reaches only that profile's hosts: `abi-opencode` (OpenRouter,
+Anthropic and OpenAI keys, and the three hosts) is refused for a slot. Unique ids; a profile is checked against its program at load.
 A profile in the shape of earlier versions (`command`, `args`, `cwd`,
 `placement` or `image` under `profiles:`) is refused with a message that
 points to `programs:`: declare the program there, then set the profile's

@@ -200,8 +200,10 @@ coding_environment_adapter:
 - **Provider profiles.** `naas_abi_sdk/openshell/profiles/*.yaml`, imported
   into each workspace (updated when they exist): `abi-claude-code`, `abi-codex`
   (an API key; with a `websocket` endpoint for `/v1/responses`, else Codex falls
-  back to HTTPS), `abi-opencode` (OpenRouter, Anthropic or OpenAI key) and
-  `abi-forgejo-git`, and `abi-mcp` (ABI's MCP route: a bearer credential
+  back to HTTPS), `abi-opencode` (OpenRouter, Anthropic or OpenAI key, and
+  the three hosts: for a person's own grant), `abi-opencode-anthropic` (an
+  Anthropic key, api.anthropic.com only: the model key slot of agent
+  sessions' OpenCode program) and `abi-forgejo-git`, and `abi-mcp` (ABI's MCP route: a bearer credential
   `ABI_MCP_KEY` with a **stable placeholder**, its endpoint the host of the
   MCP URL; imported once `use_mcp_endpoint` sets it). A profile names binaries by their real path: OpenShell
   checks the kernel path of the process, not a link, so the image puts the real

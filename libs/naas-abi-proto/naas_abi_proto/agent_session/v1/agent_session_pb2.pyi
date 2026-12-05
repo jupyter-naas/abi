@@ -563,14 +563,16 @@ class ListProfilesResponse(_message.Message):
     def __init__(self, error: _Optional[_Union[_common_pb2.CallError, _Mapping]] = ..., items: _Optional[_Iterable[_Union[ProfileView, _Mapping]]] = ...) -> None: ...
 
 class GetProfileRequest(_message.Message):
-    __slots__ = ("context", "workspace_id", "profile_id")
+    __slots__ = ("context", "workspace_id", "profile_id", "stored")
     CONTEXT_FIELD_NUMBER: _ClassVar[int]
     WORKSPACE_ID_FIELD_NUMBER: _ClassVar[int]
     PROFILE_ID_FIELD_NUMBER: _ClassVar[int]
+    STORED_FIELD_NUMBER: _ClassVar[int]
     context: _common_pb2.CallContext
     workspace_id: str
     profile_id: str
-    def __init__(self, context: _Optional[_Union[_common_pb2.CallContext, _Mapping]] = ..., workspace_id: _Optional[str] = ..., profile_id: _Optional[str] = ...) -> None: ...
+    stored: bool
+    def __init__(self, context: _Optional[_Union[_common_pb2.CallContext, _Mapping]] = ..., workspace_id: _Optional[str] = ..., profile_id: _Optional[str] = ..., stored: bool = ...) -> None: ...
 
 class GetProfileResponse(_message.Message):
     __slots__ = ("error", "profile")

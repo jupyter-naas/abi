@@ -1,0 +1,25 @@
+# OpenCode with an Anthropic API key only: the key reaches api.anthropic.com,
+# and only from /usr/local/bin/opencode. The model key slot of ABI's OpenCode
+# program uses it, so a workspace's key never goes to another vendor's host
+# (abi-opencode lets each of its three keys reach all three hosts).
+id: abi-opencode-anthropic
+display_name: OpenCode (Anthropic)
+description: OpenCode with an Anthropic API key
+category: agent
+inference_capable: true
+credentials:
+  - name: api_key
+    description: Anthropic API key used by OpenCode
+    env_vars: [ANTHROPIC_API_KEY]
+    required: true
+    auth_style: header
+    header_name: x-api-key
+discovery:
+  credentials: [api_key]
+endpoints:
+  - host: api.anthropic.com
+    port: 443
+    protocol: rest
+    access: read-write
+    enforcement: enforce
+binaries: [/usr/local/bin/opencode]

@@ -18,6 +18,8 @@ from fastapi.testclient import TestClient
 from naas_abi.apps.nexus.apps.api.app.core.workspace_catalog_seed import live_settings
 from naas_abi.apps.nexus.apps.api.app.services.agent_sessions.testing import (
     FAKE_MODEL,
+    FAKE_PROGRAM,
+    FAKE_SPEC,
     OTHER_MODEL,
     WITHOUT_FEATURE,
     build_app,
@@ -27,9 +29,14 @@ from naas_abi.apps.nexus.apps.api.app.services.agent_sessions.testing import (
     sessions_iam,
     wait_for,
 )
+from naas_abi_core.services.agent_session.adapters.secondary.ProfileStoreDocumentAdapter import (  # noqa: E501
+    ProfileStoreDocumentAdapter,
+)
 from naas_abi_core.services.agent_session.adapters.secondary.StaticAdapters import (
     OfferCheckStaticAdapter,
 )
+from naas_abi_core.services.agent_session.ProfilePorts import ProfileSpec
+from naas_abi_core.services.agent_session.ProfileService import ProfileCatalog
 
 pytestmark = pytest.mark.usefixtures("engine_iam")
 
@@ -133,6 +140,55 @@ def test_an_admin_creates_updates_and_deletes_a_profile(world):
     gone = _send(client, "alice", "GET", f"{PROFILES}/mine{WS}")
     assert gone.status_code == 404
     assert gone.json()["detail"]["code"] == "PROFILE_NOT_FOUND"
+
+
+def test_a_patch_changes_the_stored_profile_that_a_built_in_profile_hides(tmp_path):
+    """A built-in profile added later with a workspace profile's id hides it:
+    a start uses the built-in one, and a PATCH still changes the stored one,
+    from its own fields and version (never the built-in's)."""
+    with sessions_iam() as nexus, document_root(tmp_path) as documents:
+        before = build_service(tmp_path, nexus, documents)
+        created = _send(
+            TestClient(build_app(nexus, before)),
+            "ada",
+            "POST",
+            f"{PROFILES}/mine{WS}",
+            _mine(prompt="Be brief.", tools=["ask"]),
+        )
+        assert created.status_code == 201, created.text
+        hiding = ProfileSpec(name="Built in", program="fake", model=OTHER_MODEL, mode="default")
+        after = build_service(
+            tmp_path,
+            nexus,
+            documents,
+            profiles=ProfileCatalog(
+                programs=[FAKE_PROGRAM],
+                builtins=[("fake", FAKE_SPEC), ("mine", hiding)],
+                store=ProfileStoreDocumentAdapter(),
+            ),
+        )
+        client = TestClient(build_app(nexus, after))
+        got = _send(client, "alice", "GET", f"{PROFILES}/mine{WS}").json()
+        assert (got["builtin"], got["name"]) == (True, "Built in")
+
+        # No version: the stored one's; the stored fields stay.
+        patched = _send(client, "ada", "PATCH", f"{PROFILES}/mine{WS}", {"prompt": "Be kind."})
+        assert patched.status_code == 200, patched.text
+        body = patched.json()
+        assert (body["builtin"], body["version"], body["name"]) == (False, 2, "Mine")
+        assert (body["model"], body["tools"], body["prompt"]) == (FAKE_MODEL, ["ask"], "Be kind.")
+        # The stored one's version, not the built-in's.
+        again = _send(
+            client, "ada", "PATCH", f"{PROFILES}/mine{WS}", {"prompt": "Be calm.", "version": 2}
+        )
+        assert again.status_code == 200, again.text
+        assert again.json()["version"] == 3
+        deleted = _send(client, "ada", "DELETE", f"{PROFILES}/mine{WS}&version=3")
+        assert deleted.status_code == 204, deleted.text
+        # The built-in one alone is read-only.
+        alone = _send(client, "ada", "PATCH", f"{PROFILES}/mine{WS}", {"prompt": "x"})
+        assert alone.status_code == 409
+        assert alone.json()["detail"]["code"] == "PROFILE_READ_ONLY"
 
 
 def test_a_member_may_not_change_profiles(world):

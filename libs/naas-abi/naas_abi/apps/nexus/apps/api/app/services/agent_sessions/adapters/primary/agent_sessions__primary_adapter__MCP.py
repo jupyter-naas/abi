@@ -30,6 +30,10 @@ key's scope: at most the owner's rights.
   the session's events until the ``question_answer`` of that request, and
   sends MCP progress notifications as a keepalive (with a progress token). A
   cancel of the turn, the turn's end or a stop of the session ends the call.
+  A call that ends with no answer (the agent's tool timeout, a dropped
+  request, a cancel of the client) withdraws its question: it answers
+  ``cancel`` (by the service), so no question stays open that nothing waits
+  for.
 
 **Where.** The tools use the ``agent_session`` service in process: the Nexus API
 must be the serving engine (as for the offer check). Elsewhere: 503.
@@ -224,14 +228,32 @@ async def ask(
         stream = await run_in_threadpool(service.stream, session_id, after_seq=fresh.last_seq)
     except AgentSessionError as exc:
         raise ToolError(str(exc)) from None
+    request_id: str | None = None
+    answered = False
     try:
         try:
             request_id = await run_in_threadpool(service.ask, session_id, question, choices=choices)
         except AgentSessionError as exc:
             raise ToolError(str(exc)) from None
-        return await _answer(stream, request_id, ctx)
+        answer = await _answer(stream, request_id, ctx)
+        answered = True
+        return answer
     finally:
         stream.close()
+        if request_id is not None and not answered:
+            # Shielded: a cancelled call still withdraws its question.
+            with anyio.CancelScope(shield=True):
+                await _withdraw(service, session_id, request_id)
+
+
+async def _withdraw(service: Any, session_id: str, request_id: str) -> None:
+    """The question of a call that ended with no answer answers ``cancel``."""
+    try:
+        await run_in_threadpool(service.withdraw_question, session_id, request_id)
+    except Exception as exc:  # noqa: BLE001 - the turn's end closes it anyway
+        logger.warning(
+            f"agent_session MCP: question {request_id} not withdrawn ({type(exc).__name__})"
+        )
 
 
 async def _answer(stream: Any, request_id: str, ctx: Context | None) -> dict[str, Any]:
