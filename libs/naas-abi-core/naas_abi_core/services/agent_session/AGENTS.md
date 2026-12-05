@@ -675,9 +675,13 @@ item in the session owner's "Needs you" inbox (the notification service,
   request stays open in the session, and its answer then closes nothing.
 - **Each end closes it:** an answer, a cancel, the turn's end, an engine
   shutdown (before the runner lets the sessions go), the cleanup of a
-  crashed runner's session, the close of the session, and a bring-up or a
-  cleanup that finds the turn's end stored already (the requests the session
-  still lists are cleared with no answer event). A second close does nothing.
+  crashed runner's session, the close of the session (also of one with no
+  live agent, whose requests are cleared with no answer event), and a
+  bring-up or a cleanup that finds the turn's end stored already (the
+  requests the session still lists are cleared with no answer event). Where a
+  write clears the requests, the waits close after it, and also when its
+  outcome is unknown; a write lost to another engine closes nothing. A second
+  close does nothing.
 - **Inline, never raises.** The runner calls the adapter on its own thread,
   so a wait opens before it closes. A failure is a warning with the session
   id and the request id, never the text, and the turn goes on.
@@ -773,7 +777,8 @@ uv run pytest libs/naas-abi-sdk/tests/test_agent_session.py
 - `agent_session_waits_test.py`: waits in a real notification service's
   inbox: the fixed text, one item per wait, each end closes it, the owner
   closes it in the inbox, a failing service, the feature off, the engine
-  wiring with and without `notification`.
+  wiring with and without `notification`, the close of a session with no
+  live agent, and a write whose reply is lost.
 - `agent_session_restart_test.py`: shutdown → `interrupted`; a new engine
   cleans a crashed runner's session; the next prompt resumes; a fenced engine
   writes nothing.

@@ -423,6 +423,68 @@ def test_the_bring_up_closes_the_item_when_the_turn_s_end_is_stored(
         second.stop_runner()
 
 
+def left_stopped_with_a_wait(store: SessionStoreInMemoryAdapter, session_id: str):
+    """A cleanup that failed: the session is stopped, names no runner, and
+    still lists its turn and its open request."""
+    left = store.get_session(session_id)
+    store.put_session(left.but(state=SessionState.STOPPED, runner=None))
+
+
+def test_the_close_of_a_session_with_no_live_agent_closes_the_item(
+    tmp_path, notifications
+):
+    store, session, request = crashed_with_a_wait(tmp_path, notifications)
+    left_stopped_with_a_wait(store, session.id)
+    second = wired(tmp_path, notifications, store=store)
+    second.start_runner("engine-2")  # it adopts nothing: the session is stopped
+    try:
+        assert len(needs_you(notifications)) == 1
+        assert not second.runner.is_live(session.id)
+        with as_user(OWNER):
+            closed = second.close(session.id)
+        assert closed.state == SessionState.CLOSED and closed.open_requests == ()
+        assert store.get_session(session.id).open_requests == ()
+        wait_closed(notifications, key(session.id, request))
+    finally:
+        second.stop_runner()
+
+
+class _CommitsThenFails(SessionStoreInMemoryAdapter):
+    """A write that clears the open requests is stored, then its reply is lost."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.armed = False
+
+    def put_session(self, session: Session) -> Session:
+        stored = super().put_session(session)
+        if self.armed and not session.open_requests:
+            self.armed = False
+            raise RuntimeError("the reply was lost")
+        return stored
+
+
+def test_a_write_with_an_unknown_outcome_still_closes_the_item(tmp_path, notifications):
+    store = _CommitsThenFails()
+    first = wired(tmp_path, notifications, store=store)
+    first.start_runner("engine-1")
+    session = start(first, "permission")
+    request = wait_request(first, session.id, EventKind.PERMISSION)
+    wait_state(first, session.id, "waiting")
+    crash(first)
+    left_stopped_with_a_wait(store, session.id)
+    second = wired(tmp_path, notifications, store=store)
+    second.start_runner("engine-2")
+    try:
+        store.armed = True
+        with as_user(OWNER), pytest.raises(RuntimeError):
+            second.close(session.id)
+        assert store.get_session(session.id).state == SessionState.CLOSED
+        wait_closed(notifications, key(session.id, request))
+    finally:
+        second.stop_runner()
+
+
 # -- the owner closes it in the inbox ------------------------------------------------
 
 
