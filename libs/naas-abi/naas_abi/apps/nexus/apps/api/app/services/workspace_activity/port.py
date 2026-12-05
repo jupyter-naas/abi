@@ -26,6 +26,11 @@ TASK = "task"
 FILE = "file"
 APP = "app"
 ORCHESTRATION = "orchestration"
+# The work service's: a project (its id), a task (``<project id>/<task id>``, its stored
+# project) and a workflow (its id, which counts per workspace).
+WORK_PROJECT = "work_project"
+WORK_TASK = "work_task"
+WORK_WORKFLOW = "work_workflow"
 RESOURCE_TYPES = (
     GRAPH,
     ONTOLOGY,
@@ -37,6 +42,9 @@ RESOURCE_TYPES = (
     FILE,
     APP,
     ORCHESTRATION,
+    WORK_PROJECT,
+    WORK_TASK,
+    WORK_WORKFLOW,
 )
 
 

@@ -1,0 +1,949 @@
+"""Work over HTTP: ``/api/work``.
+
+The routes of the core ``work`` service (``naas_abi_core.services.work``), for the
+board: projects, the board, a task with its notes, files, links, history and runs
+(move, archive, approve, start and stop a run), and workflows. They call the
+engine's ``Work`` port (``engine.services.work``): in the process that serves the
+work service, the service itself; in a client engine, its NATS client. Both have
+the same interface, so the routes do not know which one they call.
+
+Paths (under ``/api/work``):
+
+* ``/workspaces/{workspace_id}/projects`` (list, create), ``/projects/{project_id}``
+  (read, change, delete) and ``/projects/{project_id}/tasks`` (create a task);
+* ``/workspaces/{workspace_id}/board`` (``project_id``, ``stage``, ``archived``);
+* ``/tasks/{task_id}`` (read, change, delete), with ``/notes``, ``/files`` (and
+  ``/files/{file_id}``), ``/links`` (and ``/links/{other_id}``), ``/history``,
+  ``/runs`` (and ``/runs/{run_id}/stop``), ``/move``, ``/archive``, ``/unarchive``
+  and ``/approve``;
+* ``/workspaces/{workspace_id}/workflows`` (list, create) and
+  ``/workspaces/{workspace_id}/workflows/{workflow_id}`` (read, replace, delete),
+  with ``/default``. A workflow's id counts per workspace, so its path names the
+  workspace too.
+
+Off unless both are true; else every route is a 404, as for an id that does not
+exist:
+
+* the engine has the service (``services.work`` is configured);
+* the caller may use the feature ``work`` in the workspace (IAM's
+  ``nexus:UseFeature``). A route that names a workspace checks it first; a route
+  that names a project or a task reads it first (``GetProject``, ``GetTask``) and
+  checks the workspace the stored object names.
+
+The service checks every action itself (``work:<Action>``, as ``api`` for the
+signed-in user) on the stored resource: a body never names a workspace, a project
+or an owner, and a request model refuses a field it does not name (422). An id the
+caller may not see (another workspace's) is a 404, a refused action a 403.
+
+Errors: 404 ``Not found``; 403 for a refused action; 409 ``CONFLICT`` with the
+stored ``version`` (and a task's ``edits``) for a resource changed since it was
+read; 422 ``INVALID`` for a request the work rules refuse (and FastAPI's own 422
+for a body of the wrong shape); 413 ``TOO_LARGE`` for a file over 25 MB; 503
+``UNAVAILABLE`` with ``Retry-After`` when this process cannot reach the service
+now (retriable: nothing was done); 504 ``UNKNOWN`` when the call began and its
+result is not known (read the resource before a retry).
+
+Each write records one change in the workspace's activity (``work_project``,
+``work_task`` as ``<project id>/<task id>``, ``work_workflow``); recording never
+fails a write.
+
+The service is synchronous: each call runs in a worker thread
+(``run_in_threadpool``).
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import AsyncIterator, Callable
+from typing import Any, TypeVar
+
+from fastapi import APIRouter, Body, Depends, HTTPException, Path, Query, Request, Response
+from fastapi.concurrency import run_in_threadpool
+from fastapi.responses import StreamingResponse
+from naas_abi.apps.nexus.apps.api.app.api.endpoints.auth import (
+    User,
+    get_current_user_required,
+)
+from naas_abi.apps.nexus.apps.api.app.core.user_content import user_content_headers
+from naas_abi.apps.nexus.apps.api.app.services.coding_environment.adapters.primary.coding_environment__primary_adapter__guard import (  # noqa: E501
+    KernelRoute,
+)
+from naas_abi.apps.nexus.apps.api.app.services.iam import authz
+from naas_abi.apps.nexus.apps.api.app.services.iam.guards import declares
+from naas_abi.apps.nexus.apps.api.app.services.work.adapters.primary.work__primary_adapter__models import (  # noqa: E501
+    MAX_ID,
+    SHORT,
+    ApproveRequest,
+    BoardResponse,
+    ErrorResponse,
+    EventList,
+    EventResponse,
+    FileList,
+    FileResponse,
+    LinkList,
+    LinkRequest,
+    LinkResponse,
+    MoveRequest,
+    NewProjectRequest,
+    NewTaskRequest,
+    NewWorkflowRequest,
+    NoteList,
+    NoteRequest,
+    NoteResponse,
+    ProjectChangesRequest,
+    ProjectList,
+    ProjectResponse,
+    RunList,
+    RunRequest,
+    RunResponse,
+    TaskChangesRequest,
+    TaskDetailResponse,
+    TaskResponse,
+    WorkflowChangesRequest,
+    WorkflowList,
+    WorkflowResponse,
+)
+from naas_abi.apps.nexus.apps.api.app.services.workspace_activity.port import (
+    WORK_PROJECT,
+    WORK_TASK,
+    WORK_WORKFLOW,
+)
+from naas_abi.apps.nexus.apps.api.app.services.workspace_activity.recorder import (
+    record_activity,
+    settings_summary,
+)
+from naas_abi_core.services.iam.IAMPorts import PermissionDeniedError
+from naas_abi_core.services.work.board.domain.files import MAX_FILE_SIZE
+from naas_abi_core.services.work.sizes import human_size
+from naas_abi_core.services.work.WorkPorts import (
+    NewProject,
+    NewTask,
+    Project,
+    ProjectChanges,
+    Task,
+    TaskChanges,
+    TaskDetail,
+    Work,
+    WorkConflict,
+    WorkInvalid,
+    WorkNotFound,
+    WorkUnavailable,
+    WorkUnknown,
+)
+
+FEATURE = "work"
+T = TypeVar("T")
+
+# A file's bytes go back in pieces of this size.
+CHUNK = 64 * 1024
+# How long a client waits before it calls again after a 503.
+RETRY_AFTER_SECONDS = 1
+# A file's type as a client sends it: ``type/subtype``, its parameters left out.
+_MEDIA_TYPE = re.compile(
+    r"^[A-Za-z0-9][A-Za-z0-9!#$&^_.+-]{0,126}/[A-Za-z0-9][A-Za-z0-9!#$&^_.+-]{0,126}$"
+)
+OCTET_STREAM = "application/octet-stream"
+
+# What every 404 says: an id that does not exist, one the caller may not see, a
+# feature that is not offered and a service that is off look the same.
+NOT_FOUND = "Not found"
+
+ERRORS: dict[int | str, dict[str, Any]] = {
+    403: {"description": "The caller may not do this", "model": ErrorResponse},
+    404: {"description": "No such resource, or the caller may not see it", "model": ErrorResponse},
+    409: {"description": "Changed since it was read", "model": ErrorResponse},
+    422: {"description": "The request is refused", "model": ErrorResponse},
+    503: {"description": "Unavailable now: retry after Retry-After", "model": ErrorResponse},
+    504: {"description": "The result is not known", "model": ErrorResponse},
+}
+
+router = APIRouter(
+    dependencies=[Depends(get_current_user_required)], route_class=KernelRoute, responses=ERRORS
+)
+
+TaskId = Path(ge=1, le=MAX_ID)
+ProjectId = Path(ge=1, le=MAX_ID)
+WorkflowId = Path(ge=1, le=MAX_ID)
+WorkspaceId = Path(min_length=1, max_length=SHORT)
+
+
+def _not_found() -> HTTPException:
+    return HTTPException(status_code=404, detail=NOT_FOUND)
+
+
+def _error(status: int, code: str, message: str, **extra: Any) -> HTTPException:
+    return HTTPException(status_code=status, detail={"code": code, "message": message, **extra})
+
+
+# -- the service -------------------------------------------------------------------
+
+
+def get_work_service(request: Request) -> Work | None:
+    """The engine's ``work`` service (or its NATS client), or None when it is not
+    configured."""
+    service = getattr(request.app.state, "work", None)
+    if service is not None:
+        return service
+    try:
+        from naas_abi import ABIModule  # noqa: PLC0415
+
+        services = ABIModule.get_instance().engine.services
+        service = services.work if services.work_available() else None
+    except Exception:
+        return None
+    if service is not None:
+        request.app.state.work = service
+    return service
+
+
+def _service(service: Work | None = Depends(get_work_service)) -> Work:
+    if service is None:
+        raise _not_found()
+    return service
+
+
+async def _call(
+    fn: Callable[..., T],
+    *args: Any,
+    stored: Callable[[], Any] | None = None,
+    edits: bool = False,
+    **kwargs: Any,
+) -> T:
+    """A call of the service in a worker thread, its errors as HTTP. ``stored``
+    reads the resource again after a conflict, for its stored version (and a task's
+    edit counts, with ``edits``)."""
+    try:
+        return await run_in_threadpool(fn, *args, **kwargs)
+    except WorkNotFound as exc:
+        raise _not_found() from exc
+    except PermissionDeniedError as exc:
+        raise HTTPException(
+            status_code=403, detail="You do not have permission to do this"
+        ) from exc
+    except WorkInvalid as exc:
+        raise _error(422, "INVALID", str(exc)) from exc
+    except WorkConflict as exc:
+        raise await _conflict(exc, stored, edits=edits) from exc
+    except WorkUnavailable as exc:
+        raise HTTPException(
+            status_code=503,
+            detail={"code": "UNAVAILABLE", "message": str(exc)},
+            headers={"Retry-After": str(RETRY_AFTER_SECONDS)},
+        ) from exc
+    except WorkUnknown as exc:
+        raise _error(504, "UNKNOWN", str(exc)) from exc
+
+
+async def _conflict(
+    exc: WorkConflict, stored: Callable[[], Any] | None, edits: bool = False
+) -> HTTPException:
+    """A 409 with the version of the stored resource: the one the service gives with
+    the conflict, else read again (``stored``) when the caller may read it. ``edits``:
+    read the task again for its edit counts too."""
+    extra: dict[str, Any] = {}
+    if exc.version is not None:
+        extra["version"] = exc.version
+    if stored is not None and (edits or exc.version is None):
+        try:
+            found = await run_in_threadpool(stored)
+        except Exception:  # noqa: BLE001 - gone, or not readable: nothing more to give
+            found = None
+        if found is not None:
+            extra.setdefault("version", found.version)
+            if edits:
+                extra["edits"] = dict(found.edits)
+    return _error(409, "CONFLICT", str(exc), **extra)
+
+
+async def _require_feature(user: User, workspace_id: str) -> None:
+    """The caller may use ``work`` in ``workspace_id``, or 404."""
+    if not await authz.AUTHZ.allowed("UseFeature", user=user, workspace=workspace_id, id=FEATURE):
+        raise _not_found()
+
+
+async def _project(service: Work, user: User, project_id: int) -> Project:
+    """The stored project, if the caller sees it and may use the feature in its
+    workspace."""
+    project = await _call(service.get_project, project_id)
+    await _require_feature(user, project.workspace_id)
+    return project
+
+
+async def _task(service: Work, user: User, task_id: int) -> TaskDetail:
+    """The stored task, if the caller sees it and may use the feature in its
+    workspace."""
+    detail = await _call(service.get_task, task_id)
+    await _require_feature(user, detail.task.workspace_id)
+    return detail
+
+
+def _stored_task(service: Work, task_id: int) -> Callable[[], Task]:
+    return lambda: service.get_task(task_id).task
+
+
+async def _task_changed(task: Task, action: str, summary: str = "") -> None:
+    await record_activity(
+        task.workspace_id,
+        action,
+        WORK_TASK,
+        f"{task.project_id}/{task.id}",
+        summary,
+        label=task.title,
+    )
+
+
+def _media_type(value: str | None) -> str:
+    base = (value or "").split(";", 1)[0].strip().lower()
+    return base if _MEDIA_TYPE.match(base) else OCTET_STREAM
+
+
+async def _file_body(request: Request) -> bytes:
+    """The request's body, refused (413) past ``MAX_FILE_SIZE`` before it is all read."""
+    too_large = _error(413, "TOO_LARGE", f"A file is at most {human_size(MAX_FILE_SIZE)}.")
+    declared = request.headers.get("content-length")
+    if declared is not None and declared.isdigit() and int(declared) > MAX_FILE_SIZE:
+        raise too_large
+    chunks: list[bytes] = []
+    size = 0
+    async for chunk in request.stream():
+        size += len(chunk)
+        if size > MAX_FILE_SIZE:
+            raise too_large
+        chunks.append(chunk)
+    return b"".join(chunks)
+
+
+async def _pieces(data: bytes) -> AsyncIterator[bytes]:
+    for start in range(0, len(data), CHUNK):
+        yield data[start : start + CHUNK]
+
+
+# -- projects ----------------------------------------------------------------------
+
+
+@router.get(
+    "/workspaces/{workspace_id}/projects",
+    response_model=ProjectList,
+    dependencies=[declares("work:ListProjects")],
+)
+async def list_projects(
+    workspace_id: str = WorkspaceId,
+    user: User = Depends(get_current_user_required),
+    service: Work = Depends(_service),
+) -> ProjectList:
+    """The workspace's projects the caller may list."""
+    await _require_feature(user, workspace_id)
+    found = await _call(service.list_projects, workspace_id)
+    return ProjectList(items=[ProjectResponse.model_validate(p) for p in found])
+
+
+@router.post(
+    "/workspaces/{workspace_id}/projects",
+    status_code=201,
+    response_model=ProjectResponse,
+    dependencies=[declares("work:CreateProject")],
+)
+async def create_project(
+    body: NewProjectRequest,
+    workspace_id: str = WorkspaceId,
+    user: User = Depends(get_current_user_required),
+    service: Work = Depends(_service),
+) -> ProjectResponse:
+    await _require_feature(user, workspace_id)
+    created = await _call(service.create_project, workspace_id, NewProject(**body.model_dump()))
+    await record_activity(
+        workspace_id, "created", WORK_PROJECT, str(created.id), created.name, label=created.name
+    )
+    return ProjectResponse.model_validate(created)
+
+
+@router.get(
+    "/projects/{project_id}",
+    response_model=ProjectResponse,
+    dependencies=[declares("work:GetProject")],
+)
+async def get_project(
+    project_id: int = ProjectId,
+    user: User = Depends(get_current_user_required),
+    service: Work = Depends(_service),
+) -> ProjectResponse:
+    return ProjectResponse.model_validate(await _project(service, user, project_id))
+
+
+@router.patch(
+    "/projects/{project_id}",
+    response_model=ProjectResponse,
+    dependencies=[declares("work:UpdateProject")],
+)
+async def update_project(
+    body: ProjectChangesRequest,
+    project_id: int = ProjectId,
+    user: User = Depends(get_current_user_required),
+    service: Work = Depends(_service),
+) -> ProjectResponse:
+    """Change the fields the body names."""
+    await _project(service, user, project_id)
+    updated = await _call(
+        service.update_project,
+        project_id,
+        ProjectChanges(**body.model_dump()),
+        stored=lambda: service.get_project(project_id),
+    )
+    await record_activity(
+        updated.workspace_id,
+        "updated",
+        WORK_PROJECT,
+        str(updated.id),
+        settings_summary(title=body.name),
+        label=updated.name,
+    )
+    return ProjectResponse.model_validate(updated)
+
+
+@router.delete(
+    "/projects/{project_id}", status_code=204, dependencies=[declares("work:DeleteProject")]
+)
+async def delete_project(
+    project_id: int = ProjectId,
+    user: User = Depends(get_current_user_required),
+    service: Work = Depends(_service),
+) -> Response:
+    """Delete a project with no tasks (archived ones included)."""
+    project = await _project(service, user, project_id)
+    await _call(service.delete_project, project_id)
+    await record_activity(
+        project.workspace_id, "deleted", WORK_PROJECT, str(project.id), label=project.name
+    )
+    return Response(status_code=204)
+
+
+@router.post(
+    "/projects/{project_id}/tasks",
+    status_code=201,
+    response_model=TaskResponse,
+    dependencies=[declares("work:CreateTask")],
+)
+async def create_task(
+    body: NewTaskRequest,
+    project_id: int = ProjectId,
+    user: User = Depends(get_current_user_required),
+    service: Work = Depends(_service),
+) -> TaskResponse:
+    """A task in the project; a repeat of an ``idempotency_key`` gives back its task."""
+    await _project(service, user, project_id)
+    fields = body.model_dump()
+    fields["links"] = tuple(fields["links"])
+    created = await _call(service.create_task, project_id, NewTask(**fields))
+    await _task_changed(created, "created", created.title)
+    return TaskResponse.model_validate(created)
+
+
+# -- the board ---------------------------------------------------------------------
+
+
+@router.get(
+    "/workspaces/{workspace_id}/board",
+    response_model=BoardResponse,
+    dependencies=[declares("work:ListTasks")],
+)
+async def board(
+    workspace_id: str = WorkspaceId,
+    project_id: int | None = Query(default=None, ge=1, le=MAX_ID),
+    stage: str | None = Query(default=None, min_length=1, max_length=SHORT),
+    archived: bool = False,
+    user: User = Depends(get_current_user_required),
+    service: Work = Depends(_service),
+) -> BoardResponse:
+    """The tasks the caller may see: of one project, in one stage, archived ones."""
+    await _require_feature(user, workspace_id)
+    found = await _call(service.board, workspace_id, project_id, stage, archived)
+    return BoardResponse.model_validate(found)
+
+
+# -- a task ------------------------------------------------------------------------
+
+
+@router.get(
+    "/tasks/{task_id}", response_model=TaskDetailResponse, dependencies=[declares("work:GetTask")]
+)
+async def get_task(
+    task_id: int = TaskId,
+    user: User = Depends(get_current_user_required),
+    service: Work = Depends(_service),
+) -> TaskDetailResponse:
+    """The task panel: the task, its notes, files, links, history and runs."""
+    return TaskDetailResponse.model_validate(await _task(service, user, task_id))
+
+
+@router.patch(
+    "/tasks/{task_id}", response_model=TaskResponse, dependencies=[declares("work:UpdateTask")]
+)
+async def update_task(
+    body: TaskChangesRequest,
+    task_id: int = TaskId,
+    user: User = Depends(get_current_user_required),
+    service: Work = Depends(_service),
+) -> TaskResponse:
+    """Change the fields the body names."""
+    await _task(service, user, task_id)
+    fields = body.model_dump()
+    if fields["links"] is not None:
+        fields["links"] = tuple(fields["links"])
+    updated = await _call(
+        service.update_task,
+        task_id,
+        TaskChanges(**fields),
+        stored=_stored_task(service, task_id),
+        edits=True,
+    )
+    await _task_changed(updated, "updated", "Edited")
+    return TaskResponse.model_validate(updated)
+
+
+@router.delete("/tasks/{task_id}", status_code=204, dependencies=[declares("work:DeleteTask")])
+async def delete_task(
+    task_id: int = TaskId,
+    user: User = Depends(get_current_user_required),
+    service: Work = Depends(_service),
+) -> Response:
+    detail = await _task(service, user, task_id)
+    await _call(service.delete_task, task_id, stored=_stored_task(service, task_id))
+    await _task_changed(detail.task, "deleted")
+    return Response(status_code=204)
+
+
+@router.post(
+    "/tasks/{task_id}/move", response_model=TaskResponse, dependencies=[declares("work:MoveTask")]
+)
+async def move_task(
+    body: MoveRequest,
+    task_id: int = TaskId,
+    user: User = Depends(get_current_user_required),
+    service: Work = Depends(_service),
+) -> TaskResponse:
+    """To ``stage``, in front of ``before``. A move that approves a stage (over an
+    edge that waits for you, after the work started) needs ``ApproveStage`` too."""
+    await _task(service, user, task_id)
+    moved = await _call(
+        service.move_task, task_id, body.stage, body.before, stored=_stored_task(service, task_id)
+    )
+    await _task_changed(moved, "updated", f"Moved to {moved.stage}")
+    return TaskResponse.model_validate(moved)
+
+
+@router.post(
+    "/tasks/{task_id}/approve",
+    response_model=TaskResponse,
+    dependencies=[declares("work:ApproveStage")],
+)
+async def approve_stage(
+    task_id: int = TaskId,
+    body: ApproveRequest | None = Body(default=None),
+    user: User = Depends(get_current_user_required),
+    service: Work = Depends(_service),
+) -> TaskResponse:
+    """Over the edge of the task's column that waits for you: to ``stage``, or the
+    only one."""
+    await _task(service, user, task_id)
+    stage = body.stage if body is not None else None
+    moved = await _call(
+        service.approve_stage, task_id, stage, stored=_stored_task(service, task_id)
+    )
+    await _task_changed(moved, "updated", f"Approved, moved to {moved.stage}")
+    return TaskResponse.model_validate(moved)
+
+
+@router.post(
+    "/tasks/{task_id}/archive",
+    response_model=TaskResponse,
+    dependencies=[declares("work:ArchiveTask")],
+)
+async def archive_task(
+    task_id: int = TaskId,
+    user: User = Depends(get_current_user_required),
+    service: Work = Depends(_service),
+) -> TaskResponse:
+    await _task(service, user, task_id)
+    done = await _call(service.archive_task, task_id, stored=_stored_task(service, task_id))
+    await _task_changed(done, "updated", settings_summary(archived=True))
+    return TaskResponse.model_validate(done)
+
+
+@router.post(
+    "/tasks/{task_id}/unarchive",
+    response_model=TaskResponse,
+    dependencies=[declares("work:ArchiveTask")],
+)
+async def unarchive_task(
+    task_id: int = TaskId,
+    user: User = Depends(get_current_user_required),
+    service: Work = Depends(_service),
+) -> TaskResponse:
+    await _task(service, user, task_id)
+    done = await _call(service.unarchive_task, task_id, stored=_stored_task(service, task_id))
+    await _task_changed(done, "updated", settings_summary(archived=False))
+    return TaskResponse.model_validate(done)
+
+
+# notes
+
+
+@router.get(
+    "/tasks/{task_id}/notes", response_model=NoteList, dependencies=[declares("work:GetTask")]
+)
+async def list_notes(
+    task_id: int = TaskId,
+    user: User = Depends(get_current_user_required),
+    service: Work = Depends(_service),
+) -> NoteList:
+    detail = await _task(service, user, task_id)
+    return NoteList(items=[NoteResponse.model_validate(n) for n in detail.notes])
+
+
+@router.post(
+    "/tasks/{task_id}/notes",
+    status_code=201,
+    response_model=NoteResponse,
+    dependencies=[declares("work:AddNote")],
+)
+async def add_note(
+    body: NoteRequest,
+    task_id: int = TaskId,
+    user: User = Depends(get_current_user_required),
+    service: Work = Depends(_service),
+) -> NoteResponse:
+    detail = await _task(service, user, task_id)
+    note = await _call(service.add_note, task_id, body.body)
+    await _task_changed(detail.task, "updated", "Added a note")
+    return NoteResponse.model_validate(note)
+
+
+# files
+
+
+@router.get(
+    "/tasks/{task_id}/files", response_model=FileList, dependencies=[declares("work:GetTask")]
+)
+async def list_files(
+    task_id: int = TaskId,
+    user: User = Depends(get_current_user_required),
+    service: Work = Depends(_service),
+) -> FileList:
+    detail = await _task(service, user, task_id)
+    return FileList(items=[FileResponse.model_validate(f) for f in detail.files])
+
+
+@router.post(
+    "/tasks/{task_id}/files",
+    status_code=201,
+    response_model=FileResponse,
+    dependencies=[declares("work:AddFile")],
+    responses={413: {"description": "Over 25 MB", "model": ErrorResponse}},
+    openapi_extra={
+        "requestBody": {
+            "required": True,
+            "description": "The file's bytes; its type in Content-Type.",
+            "content": {
+                "application/octet-stream": {"schema": {"type": "string", "format": "binary"}}
+            },
+        }
+    },
+)
+async def add_file(
+    request: Request,
+    task_id: int = TaskId,
+    name: str = Query(min_length=1, max_length=SHORT, description="The file's name"),
+    user: User = Depends(get_current_user_required),
+    service: Work = Depends(_service),
+) -> FileResponse:
+    """Add a file to the task: the request's body, up to 25 MB, read as it arrives (a
+    larger one is refused before it is all read). A name the task has already gets
+    a number."""
+    detail = await _task(service, user, task_id)
+    data = await _file_body(request)
+    added = await _call(
+        service.add_file, task_id, name, _media_type(request.headers.get("content-type")), data
+    )
+    await _task_changed(detail.task, "updated", f"Added the file {added.name}")
+    return FileResponse.model_validate(added)
+
+
+@router.get(
+    "/tasks/{task_id}/files/{file_id}",
+    response_class=StreamingResponse,
+    dependencies=[declares("work:GetTask")],
+    responses={200: {"description": "The file's bytes", "content": {OCTET_STREAM: {}}}},
+)
+async def read_file(
+    task_id: int = TaskId,
+    file_id: int = Path(ge=1, le=MAX_ID),
+    user: User = Depends(get_current_user_required),
+    service: Work = Depends(_service),
+) -> StreamingResponse:
+    """The file's bytes, in pieces. A type a browser could run (markup, SVG, script)
+    is a download, and every file is served in a sandbox."""
+    await _task(service, user, task_id)
+    content = await _call(service.read_file, task_id, file_id)
+    media = _media_type(content.file.content_type)
+    headers = user_content_headers(content.file.name, media)
+    headers["Content-Length"] = str(len(content.data))
+    return StreamingResponse(_pieces(content.data), media_type=media, headers=headers)
+
+
+# links
+
+
+@router.get(
+    "/tasks/{task_id}/links", response_model=LinkList, dependencies=[declares("work:GetTask")]
+)
+async def list_links(
+    task_id: int = TaskId,
+    user: User = Depends(get_current_user_required),
+    service: Work = Depends(_service),
+) -> LinkList:
+    """The tasks it comes after; one the caller may not see has no title."""
+    detail = await _task(service, user, task_id)
+    return LinkList(items=[LinkResponse.model_validate(link) for link in detail.links])
+
+
+@router.post(
+    "/tasks/{task_id}/links",
+    status_code=201,
+    response_model=LinkResponse,
+    dependencies=[declares("work:LinkTasks")],
+)
+async def link_tasks(
+    body: LinkRequest,
+    task_id: int = TaskId,
+    user: User = Depends(get_current_user_required),
+    service: Work = Depends(_service),
+) -> LinkResponse:
+    """The task comes after ``other_id``, which the caller must see."""
+    detail = await _task(service, user, task_id)
+    link = await _call(service.link_tasks, task_id, body.other_id, body.kind)
+    await _task_changed(detail.task, "updated", f"Linked after #{body.other_id}")
+    return LinkResponse.model_validate(link)
+
+
+@router.delete(
+    "/tasks/{task_id}/links/{other_id}",
+    status_code=204,
+    dependencies=[declares("work:LinkTasks")],
+)
+async def unlink_tasks(
+    task_id: int = TaskId,
+    other_id: int = Path(ge=1, le=MAX_ID),
+    user: User = Depends(get_current_user_required),
+    service: Work = Depends(_service),
+) -> Response:
+    detail = await _task(service, user, task_id)
+    await _call(service.unlink_tasks, task_id, other_id)
+    await _task_changed(detail.task, "updated", f"Removed the link to #{other_id}")
+    return Response(status_code=204)
+
+
+# history
+
+
+@router.get(
+    "/tasks/{task_id}/history", response_model=EventList, dependencies=[declares("work:GetTask")]
+)
+async def history(
+    task_id: int = TaskId,
+    user: User = Depends(get_current_user_required),
+    service: Work = Depends(_service),
+) -> EventList:
+    detail = await _task(service, user, task_id)
+    return EventList(items=[EventResponse.model_validate(e) for e in detail.history])
+
+
+# runs
+
+
+@router.get(
+    "/tasks/{task_id}/runs", response_model=RunList, dependencies=[declares("work:GetTask")]
+)
+async def list_runs(
+    task_id: int = TaskId,
+    user: User = Depends(get_current_user_required),
+    service: Work = Depends(_service),
+) -> RunList:
+    """The agent sessions of the task's stages."""
+    detail = await _task(service, user, task_id)
+    return RunList(items=[RunResponse.model_validate(r) for r in detail.runs])
+
+
+@router.post(
+    "/tasks/{task_id}/runs",
+    status_code=201,
+    response_model=RunResponse,
+    dependencies=[declares("work:StartRun")],
+)
+async def start_run(
+    body: RunRequest,
+    task_id: int = TaskId,
+    user: User = Depends(get_current_user_required),
+    service: Work = Depends(_service),
+) -> RunResponse:
+    """Start ``agent`` on the task. An agent of a later column moves the task there:
+    a move that approves a stage needs ``ApproveStage`` too."""
+    detail = await _task(service, user, task_id)
+    run = await _call(service.start_run, task_id, body.agent, stored=_stored_task(service, task_id))
+    await _task_changed(detail.task, "run", f"Started {run.agent}")
+    return RunResponse.model_validate(run)
+
+
+@router.post(
+    "/tasks/{task_id}/runs/{run_id}/stop",
+    response_model=RunResponse,
+    dependencies=[declares("work:StopRun")],
+)
+async def stop_run(
+    task_id: int = TaskId,
+    run_id: str = Path(min_length=1, max_length=SHORT),
+    user: User = Depends(get_current_user_required),
+    service: Work = Depends(_service),
+) -> RunResponse:
+    detail = await _task(service, user, task_id)
+    run = await _call(service.stop_run, task_id, run_id)
+    await _task_changed(detail.task, "updated", f"Stopped the run of {run.agent}")
+    return RunResponse.model_validate(run)
+
+
+# -- workflows ---------------------------------------------------------------------
+
+
+@router.get(
+    "/workspaces/{workspace_id}/workflows",
+    response_model=WorkflowList,
+    dependencies=[declares("work:ListWorkflows")],
+)
+async def list_workflows(
+    workspace_id: str = WorkspaceId,
+    user: User = Depends(get_current_user_required),
+    service: Work = Depends(_service),
+) -> WorkflowList:
+    await _require_feature(user, workspace_id)
+    found = await _call(service.list_workflows, workspace_id)
+    return WorkflowList(items=[WorkflowResponse.model_validate(w) for w in found])
+
+
+@router.post(
+    "/workspaces/{workspace_id}/workflows",
+    status_code=201,
+    response_model=WorkflowResponse,
+    dependencies=[declares("work:CreateWorkflow")],
+)
+async def create_workflow(
+    body: NewWorkflowRequest,
+    workspace_id: str = WorkspaceId,
+    user: User = Depends(get_current_user_required),
+    service: Work = Depends(_service),
+) -> WorkflowResponse:
+    """A new workflow of the workspace, a copy of ``copy_of`` when given."""
+    await _require_feature(user, workspace_id)
+    created = await _call(service.create_workflow, workspace_id, body.name, body.copy_of)
+    await record_activity(
+        workspace_id, "created", WORK_WORKFLOW, str(created.id), created.name, label=created.name
+    )
+    return WorkflowResponse.model_validate(created)
+
+
+@router.get(
+    "/workspaces/{workspace_id}/workflows/{workflow_id}",
+    response_model=WorkflowResponse,
+    dependencies=[declares("work:GetWorkflow")],
+)
+async def get_workflow(
+    workspace_id: str = WorkspaceId,
+    workflow_id: int = WorkflowId,
+    user: User = Depends(get_current_user_required),
+    service: Work = Depends(_service),
+) -> WorkflowResponse:
+    await _require_feature(user, workspace_id)
+    return WorkflowResponse.model_validate(
+        await _call(service.get_workflow, workspace_id, workflow_id)
+    )
+
+
+@router.put(
+    "/workspaces/{workspace_id}/workflows/{workflow_id}",
+    response_model=WorkflowResponse,
+    dependencies=[declares("work:UpdateWorkflow")],
+)
+async def update_workflow(
+    body: WorkflowChangesRequest,
+    workspace_id: str = WorkspaceId,
+    workflow_id: int = WorkflowId,
+    user: User = Depends(get_current_user_required),
+    service: Work = Depends(_service),
+) -> WorkflowResponse:
+    """Replace the workflow with ``definition``, if it is still at ``version``."""
+    await _require_feature(user, workspace_id)
+    updated = await _call(
+        service.update_workflow,
+        workspace_id,
+        workflow_id,
+        body.definition,
+        body.version,
+        stored=lambda: service.get_workflow(workspace_id, workflow_id),
+    )
+    await record_activity(
+        workspace_id, "updated", WORK_WORKFLOW, str(workflow_id), "Edited", label=updated.name
+    )
+    return WorkflowResponse.model_validate(updated)
+
+
+@router.post(
+    "/workspaces/{workspace_id}/workflows/{workflow_id}/default",
+    response_model=WorkflowResponse,
+    dependencies=[declares("work:UpdateWorkflow")],
+)
+async def set_default_workflow(
+    workspace_id: str = WorkspaceId,
+    workflow_id: int = WorkflowId,
+    user: User = Depends(get_current_user_required),
+    service: Work = Depends(_service),
+) -> WorkflowResponse:
+    """Make it the workflow of the workspace's new projects."""
+    await _require_feature(user, workspace_id)
+    chosen = await _call(
+        service.set_default_workflow,
+        workspace_id,
+        workflow_id,
+        stored=lambda: service.get_workflow(workspace_id, workflow_id),
+    )
+    await record_activity(
+        workspace_id,
+        "updated",
+        WORK_WORKFLOW,
+        str(workflow_id),
+        "Made the default",
+        label=chosen.name,
+    )
+    return WorkflowResponse.model_validate(chosen)
+
+
+@router.delete(
+    "/workspaces/{workspace_id}/workflows/{workflow_id}",
+    status_code=204,
+    dependencies=[declares("work:DeleteWorkflow")],
+)
+async def delete_workflow(
+    workspace_id: str = WorkspaceId,
+    workflow_id: int = WorkflowId,
+    user: User = Depends(get_current_user_required),
+    service: Work = Depends(_service),
+) -> Response:
+    await _require_feature(user, workspace_id)
+    await _call(
+        service.delete_workflow,
+        workspace_id,
+        workflow_id,
+        stored=lambda: service.get_workflow(workspace_id, workflow_id),
+    )
+    await record_activity(workspace_id, "deleted", WORK_WORKFLOW, str(workflow_id))
+    return Response(status_code=204)
+
+
+__all__ = ["router", "get_work_service"]

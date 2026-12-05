@@ -10,7 +10,10 @@ resource's own pages decide it:
 - slides, documents, sheets: the feature, then ``GetProject`` on the project;
 - task: ``ListTasks``; file (a path in Workspace Files): ``GetFile`` on the path;
 - app: ``GetAppProject``; orchestration (``<module>/<name>``): what the workspace's
-  Orchestrations page lists for the user.
+  Orchestrations page lists for the user;
+- work_project, work_task, work_workflow: the feature ``work``, then the work
+  service's ``GetProject``, ``ListTasks`` (on the task's stored project) and
+  ``GetWorkflow`` (``services/work``'s ``work_activity_access``).
 
 A type it does not know is never shown.
 """
@@ -124,4 +127,10 @@ class IamReadAccess(port.ReadAccessPort):
             )
         if resource_type == port.ORCHESTRATION:
             return await _orchestrations(user, workspace_id, ids)
+        if resource_type in (port.WORK_PROJECT, port.WORK_TASK, port.WORK_WORKFLOW):
+            from naas_abi.apps.nexus.apps.api.app.services.work.adapters.secondary import (
+                work_activity_access,
+            )
+
+            return await work_activity_access.readable(resource_type, user, workspace_id, ids)
         return set()

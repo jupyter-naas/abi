@@ -230,6 +230,53 @@ curl -s -H "$H" "$API/api/machines" && curl -s -X DELETE -H "$H" "$API/api/machi
 
 Tests: `machines__primary_adapter__FastAPI_test.py` (SQLite; PostgreSQL too with `DOCUMENT_TEST_POSTGRES_DSN`): a code, an enrolment, the list and a removal; the one answer for a failed code and the rate limit; a session's enrolment still makes the code owner's machine; the 401s; session only for a code; the code limit; another user's 404s; the admin's list and removal; the 404s with the feature or the service off; a view; the 422s; the cursor. Web: `src/lib/machines.test.ts`, `src/app/account/machines/machines-view.test.ts`, `src/app/account/lib/nav.test.ts`.
 
+## Work (`/api/work`)
+
+The routes of the core `work` service (projects, the board, tasks and workflows). The service, its host, the work lease and its IAM catalog: `libs/naas-abi-core/naas_abi_core/services/work/AGENTS.md`. The routes: `apps/api/app/services/work/adapters/primary/` (`work__primary_adapter__FastAPI.py` for the routes, `work__primary_adapter__models.py` for their request and response models).
+
+**Off by default.** Every route is a 404 (`{"detail": "Not found"}`) unless:
+
+- the engine has the service: `services.work` is configured. Nexus reads it from its module's engine services (`EngineProxy.work`, `work_available()`). The routes call the `Work` port: the service itself in the process that serves it, or its NATS client in a client engine; both have the same interface;
+- the caller may use the feature `work` in the workspace (`nexus:UseFeature`). The key ships off (not in the default `enabled_features`). A route that names a workspace checks the feature first; a route that names a project or a task reads it first (`GetProject`, `GetTask`) and checks the workspace the stored object names.
+
+| Route | Action (`work:`) | Gives |
+| --- | --- | --- |
+| `GET /api/work/workspaces/{workspace_id}/projects` | `ListProjects` | `{items}`: the projects the caller may list |
+| `POST /api/work/workspaces/{workspace_id}/projects` (`name`, `instructions?`, `setup?`, ...) | `CreateProject` | 201, the project |
+| `GET /api/work/projects/{project_id}` | `GetProject` | the project |
+| `PATCH /api/work/projects/{project_id}` (the fields that change, `workflow_id?`) | `UpdateProject` | the project |
+| `DELETE /api/work/projects/{project_id}` | `DeleteProject` | 204; 422 while it has tasks |
+| `POST /api/work/projects/{project_id}/tasks` (`title`, `description?`, `stage?`, `links?`, `workflow_id?`, `idempotency_key?`) | `CreateTask` | 201, the task (a repeat of the key in the project: the same task) |
+| `GET /api/work/workspaces/{workspace_id}/board?project_id=&stage=&archived=` | `ListTasks` | `{tasks}`: the tasks the caller may see, in board order |
+| `GET /api/work/tasks/{task_id}` | `GetTask` | the task panel: `{task, notes, files, links, history, runs}` |
+| `PATCH /api/work/tasks/{task_id}` (`title?`, `description?`, `links?`, `summary?`, `versions?`) | `UpdateTask` | the task |
+| `DELETE /api/work/tasks/{task_id}` | `DeleteTask` | 204 |
+| `GET /api/work/tasks/{task_id}/notes`, `/files`, `/links`, `/history`, `/runs` | `GetTask` | `{items}` of the panel's part |
+| `POST /api/work/tasks/{task_id}/notes` (`body`) | `AddNote` | 201, the note |
+| `POST /api/work/tasks/{task_id}/files?name=` (the bytes; the type in `Content-Type`) | `AddFile` | 201, the file; 413 over 25 MB |
+| `GET /api/work/tasks/{task_id}/files/{file_id}` | `GetTask` | the bytes, in pieces, in a sandbox (`user_content_headers`) |
+| `POST /api/work/tasks/{task_id}/links` (`other_id`, `kind`: `starts` or `lands`) | `LinkTasks` | 201, the link |
+| `DELETE /api/work/tasks/{task_id}/links/{other_id}` | `LinkTasks` | 204 |
+| `POST /api/work/tasks/{task_id}/move` (`stage`, `before?`) | `MoveTask` (and `ApproveStage` for a move that approves a stage) | the task |
+| `POST /api/work/tasks/{task_id}/approve` (`stage?`) | `ApproveStage` | the task, moved over the edge that waits for you |
+| `POST /api/work/tasks/{task_id}/archive`, `/unarchive` | `ArchiveTask` | the task |
+| `POST /api/work/tasks/{task_id}/runs` (`agent`) | `StartRun` | 201, the run |
+| `POST /api/work/tasks/{task_id}/runs/{run_id}/stop` | `StopRun` | the run |
+| `GET /api/work/workspaces/{workspace_id}/workflows` | `ListWorkflows` | `{items}` |
+| `POST /api/work/workspaces/{workspace_id}/workflows` (`name?`, `copy_of?`) | `CreateWorkflow` | 201, the workflow |
+| `GET /api/work/workspaces/{workspace_id}/workflows/{workflow_id}` | `GetWorkflow` | the workflow (`definition`, `version`) |
+| `PUT /api/work/workspaces/{workspace_id}/workflows/{workflow_id}` (`definition`, `version`) | `UpdateWorkflow` | the workflow at its next version |
+| `POST /api/work/workspaces/{workspace_id}/workflows/{workflow_id}/default` | `UpdateWorkflow` | the workflow, now the default |
+| `DELETE /api/work/workspaces/{workspace_id}/workflows/{workflow_id}` | `DeleteWorkflow` | 204 |
+
+- **Why these paths.** A workflow's id counts per workspace (the service names a workflow by its workspace and its id), so the workflow paths name the workspace. A task is made in a project, so its create path is the project's. Restoring an archived task is its own route (`/unarchive`), as `GET` and each write declare one action.
+- **Who.** The service checks each action itself, as `api` for the signed-in user, on the stored resource: a task on its stored project, a project on its stored workspace. A body never names a workspace, a project or an owner: a request model refuses a field it does not name (422). An id the caller may not see (another workspace's task, file, project or workflow) is a 404; a refused action is a 403. A workspace that caps `service:work` at `read` (Access › Services) refuses every write route, its admins' too; the reads still work.
+- **Errors.** 404 `Not found` (an unknown id, one the caller may not see, the feature off, the service off). 403. 409 `{"detail": {"code": "CONFLICT", "message", "version", "edits"?}}`: the resource changed since it was read; `version` is the stored one (the service gives it with the conflict, else the route reads it again), and a task's edit gives its stored `edits` too. 422 `INVALID` (the work rules refuse the request; the message says what to change) and FastAPI's own 422. 413 `TOO_LARGE`. 503 `UNAVAILABLE` with `Retry-After`: this process cannot reach the service now and did nothing; retry. 504 `UNKNOWN`: the call began and its result is not known; read the resource before a retry (a create can repeat its `idempotency_key`).
+- **Files.** An upload is the request's body (`application/octet-stream` or its own type), read as it arrives and refused (413) past 25 MB before it is all read, also with no `Content-Length`. The service takes the bytes; a download goes back in 64 KB pieces. A type a browser could run (markup, SVG, script) is a download.
+- **Workspace activity.** Each write route records one change (`record_activity`), after the write: `work_project` (its id), `work_task` (`<project id>/<task id>`, the task's stored project) and `work_workflow` (its id), with the resource's name as its label. The Activity panel shows a change to a reader who may use the feature `work` and may `GetProject` the project, `ListTasks` the task in its recorded project, or `GetWorkflow` the workflow (`apps/api/app/services/work/adapters/secondary/work_activity_access.py`). The web panel gives these types no link yet: the board pages bind them.
+
+Tests: `work__primary_adapter__FastAPI_test.py` runs the routes over the core service on the document store (SQLite; PostgreSQL too with `DOCUMENT_TEST_POSTGRES_DSN`) with a real IAM: each operation, the read cap of "<W> access" (each write route a 403 for its admin, member and viewer, each read route a 200), the ids of another workspace, the bodies that name a workspace, project or owner, the feature off and the service off, 503 and 504, the 25 MB limit, one activity change for each write route and the activity's checks, and the OpenAPI models. `work__primary_adapter__FastAPI_nats_test.py` runs the routes of a client engine (the `Work` they call is the NATS client) against the serving engine's service on a local `nats-server`.
+
 ## Multi-tenancy and IAM
 
 Everything below `organizations` is scoped to `workspace_id`: agents, conversations, secrets, graph nodes, inference servers.

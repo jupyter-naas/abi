@@ -18,7 +18,8 @@ Concepts:
 | Sandbox | One per task, holding its checkout |
 
 The engine serves it when `services.work` is configured (see "The service and its host"). Nexus's feature key `work`
-ships off. Over NATS, a client engine and the SDK's `services.work` call it (see "NATS"); no route calls it yet.
+ships off. Over NATS, a client engine and the SDK's `services.work` call it (see "NATS"); Nexus's routes `/api/work`
+call it (the Nexus `AGENTS.md`, section "Work").
 
 ## Layout
 
