@@ -177,8 +177,14 @@ coding_environment_adapter:
 - **Images.** A template is an image pinned by digest
   (`<name>@sha256:<digest>`); a reference without a digest is refused, in the
   configuration and in the constructor. ABI's agent image is
-  `docker/images/agent-sandbox`, published by
-  `.github/workflows/build_agent_sandbox_image.yml`, which prints its digest.
+  `docker/images/agent-sandbox`, for `linux/amd64` and `linux/arm64`,
+  published by `.github/workflows/build_agent_sandbox_image.yml`: each
+  platform builds on a runner of its own architecture and its CLIs must start
+  (`--version`, ACP `initialize`); then one multi-arch index joins them, and
+  the workflow prints the index digest. Use that digest: the runtime pulls the
+  platform of its host. The CLI versions are in the image folder's
+  `package.json`, with the sha512 of each package (both architectures'
+  binaries too) in its `package-lock.json`, which `npm ci` checks.
 - **Policy.** The adapter writes the whole policy at create: files read-write
   on `/sandbox` and `/tmp` only (not `/var/tmp`), the network denied except the
   `egress` hosts (by host, port and binary), the forge for `/usr/bin/git`, and
