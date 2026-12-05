@@ -54,16 +54,18 @@ READ_FILE = "read_file"
 # The largest file of a task.
 MAX_FILE_SIZE = 25 * 1024 * 1024
 
-# The work service's own refusals: the operation was not done. After a
-# transfer's start, any other refusal leaves it unknown.
-_REFUSED = frozenset(
+# After a transfer's start, the engine may have done the operation. Only the
+# work service's own refusals prove that it did nothing: these codes keep their
+# class (UNAVAILABLE: this engine does not hold the work, and is sent again).
+# Any other is "result unknown": NOT_FOUND too, which the transfer host also
+# gives for a session that is gone. The engine's client has the same rule.
+_NOTHING_DONE_AFTER_START = frozenset(
     {
-        "NOT_FOUND",
         "PERMISSION_DENIED",
-        "UNAUTHENTICATED",
         "INVALID_ARGUMENT",
         "PAYLOAD_TOO_LARGE",
         "VERSION_CONFLICT",
+        "UNAVAILABLE",
     }
 )
 
@@ -433,8 +435,9 @@ class WorkService:
         """The frames of a transfer. Before its start, nothing is done: no
         engine (``WorkUnavailable``) or a refusal. After its start, the engine
         may have done the operation: a lost engine, a timeout or a broken
-        stream is ``WorkResultUnknown``, never sent again, as is a refusal
-        that is not the work service's own (``_REFUSED``)."""
+        stream is ``WorkResultUnknown``, never sent again, as is a refusal of
+        an upload that is not the work service's own
+        (``_NOTHING_DONE_AFTER_START``). A read's refusals keep their class."""
         started = False
         try:
             async with open_stream(
@@ -445,7 +448,12 @@ class WorkService:
                 started = True
                 return [frame async for frame in frames]
         except RPCError as exc:  # a refusal (the SDK's errors are RPCErrors too)
-            if started and exc.code not in _REFUSED:
+            # A read changes nothing: its refusals always keep their class.
+            if (
+                upload is not None
+                and started
+                and exc.code not in _NOTHING_DONE_AFTER_START
+            ):
                 raise WorkResultUnknown(
                     "RESULT_UNKNOWN", exc.message, response=exc.response
                 ) from exc

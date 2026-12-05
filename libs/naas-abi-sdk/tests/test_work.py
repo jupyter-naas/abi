@@ -55,6 +55,7 @@ class Streams:
         self.frames: list[bytes] = []
         self.refuse: BaseException | None = None
         self.fail: BaseException | str | None = None
+        self.fail_once = False
         self.opened: list[tuple[str, bytes]] = []
         self.uploaded = b""
         self._left: list[bytes] = []
@@ -82,7 +83,10 @@ class Streams:
                 data=b"x", frame_end=True, sequence=request.sequence + 5
             )
         if isinstance(self.fail, BaseException):
-            raise self.fail
+            fail = self.fail
+            if self.fail_once:
+                self.fail = None
+            raise fail
         if not self._left:
             return response_type(done=True, sequence=request.sequence)
         return response_type(
@@ -297,8 +301,12 @@ def test_a_default_grant_never_approves_a_gate():
     [
         NoRespondersError(),  # the engine that stored it stopped
         asyncio.TimeoutError(),
-        RPCError("UNAVAILABLE", "draining"),
+        # The transfer host's own refusals: the file may be stored.
+        RPCError("NOT_FOUND", "Transfer expired or closed"),
         RPCError("CONFLICT", "Transfer already started; do not replay"),
+        RPCError("RESOURCE_EXHAUSTED", "Transfer request capacity reached"),
+        RPCError("DEADLINE_EXCEEDED", "Configured operation deadline exceeded"),
+        RPCError("UNAUTHENTICATED", "Invalid service token"),
         "sequence",
     ],
 )
@@ -312,14 +320,33 @@ def test_an_upload_that_breaks_after_its_start_is_never_sent_again(fail):
     assert len(engine._transport.opened) == 1
 
 
-def test_the_work_service_s_refusal_after_the_start_keeps_its_class():
+@pytest.mark.parametrize(
+    ("code", "error"),
+    [
+        ("PERMISSION_DENIED", PermissionDenied),
+        ("INVALID_ARGUMENT", WorkInvalid),
+        ("PAYLOAD_TOO_LARGE", WorkInvalid),
+        ("VERSION_CONFLICT", WorkConflict),
+    ],
+)
+def test_the_work_service_s_refusal_after_the_start_keeps_its_class(code, error):
+    """The service's own refusals prove that it added nothing."""
     engine = Engine()
-    engine._transport.fail = RPCError("NOT_FOUND", "no task")
-    with pytest.raises(NotFound):
+    engine._transport.frames = [_file(3)]
+    engine._transport.fail = RPCError(code, "refused")
+    with pytest.raises(error):
         asyncio.run(_work(engine).add_file(7, "a.bin", "", b"abc"))
-    engine._transport.fail = RPCError("INVALID_ARGUMENT", "size")
-    with pytest.raises(WorkInvalid):
-        asyncio.run(_work(engine).add_file(7, "a.bin", "", b"abc"))
+    assert len(engine._transport.opened) == 1
+
+
+def test_an_upload_the_engine_did_not_hold_after_its_start_is_sent_again():
+    """UNAVAILABLE after the start is the service's own: that engine does not hold the work, and added nothing."""
+    engine = Engine()
+    engine._transport.frames = [_file(3)]
+    engine._transport.fail = RPCError("UNAVAILABLE", "not the holder")
+    engine._transport.fail_once = True
+    added = asyncio.run(_work(engine).add_file(7, "a.bin", "", b"abc"))
+    assert added.id == 5 and len(engine._transport.opened) == 2
 
 
 def test_an_upload_no_engine_opens_is_sent_again():
@@ -334,3 +361,11 @@ def test_an_upload_no_engine_opens_is_sent_again():
     engine._transport.refuse = RPCError("UNAVAILABLE", "not the holder")
     with pytest.raises(WorkUnavailable):
         asyncio.run(_work(engine, unavailable_seconds=0.2).add_file(7, "a", "", b"a"))
+
+
+def test_a_read_s_refusal_after_the_start_keeps_its_class():
+    """A read changes nothing: a file the work service does not find is not found."""
+    engine = Engine()
+    engine._transport.fail = RPCError("NOT_FOUND", "no file")
+    with pytest.raises(NotFound):
+        asyncio.run(_work(engine).read_file(7, 5))
