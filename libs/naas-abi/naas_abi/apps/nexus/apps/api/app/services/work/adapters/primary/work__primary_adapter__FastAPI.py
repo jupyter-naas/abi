@@ -49,13 +49,15 @@ Each write records one change in the workspace's activity (``work_project``,
 ``work_task`` as ``<project id>/<task id>``, ``work_workflow``); recording never
 fails a write.
 
-A run's events (``/runs/{run_id}/events``) are its agent session's, as SSE (the
-format of ``/api/agent-sessions/{session_id}/stream``). Whoever may read the task
-(``GetTask``) reads them: the route reads them as the work service's account
-(``work``), which may read the sessions under a project. Only the session's owner
-prompts it or answers its requests, through the agent session routes. The events are
-read in the process that runs the ``agent_session`` service: elsewhere the route is a
-503.
+A run's events (``/runs/{run_id}/events``) are its agent session's while the run had
+it (its current stay: ``work__primary_adapter__run_events``), as SSE (the format of
+``/api/agent-sessions/{session_id}/stream``). Whoever may read the task (``GetTask``)
+reads them: the route reads them as the work service's account (``work``), which may
+read the sessions under a project. Only the session's owner prompts it or answers its
+requests, through the agent session routes; what the owner does with it after the run
+ended is not the run's. The events are read in the process that runs the
+``agent_session`` service: elsewhere (a client engine) the route is a 503
+``NOT_SERVED_HERE``, with no ``Retry-After``.
 
 The service is synchronous: each call runs in a worker thread
 (``run_in_threadpool``).
@@ -63,6 +65,7 @@ The service is synchronous: each call runs in a worker thread
 
 from __future__ import annotations
 
+import contextvars
 import re
 from collections.abc import AsyncIterator, Callable
 from typing import Any, TypeVar
@@ -132,6 +135,9 @@ from naas_abi.apps.nexus.apps.api.app.services.work.adapters.primary.work__prima
     WorkflowList,
     WorkflowResponse,
 )
+from naas_abi.apps.nexus.apps.api.app.services.work.adapters.primary.work__primary_adapter__run_events import (  # noqa: E501
+    RunEventStream,
+)
 from naas_abi.apps.nexus.apps.api.app.services.workspace_activity.port import (
     WORK_PROJECT,
     WORK_TASK,
@@ -158,6 +164,7 @@ from naas_abi_core.services.work.WorkPorts import (
     NewTask,
     Project,
     ProjectChanges,
+    Run,
     Task,
     TaskChanges,
     TaskDetail,
@@ -953,14 +960,15 @@ async def run_events(
     if run is None or run.session_id is None:
         raise _not_found()
     if not isinstance(sessions, AgentSessionService):
-        # Only the process that runs the service reads as the work service's account.
+        # Only the process that runs the service reads as the work service's account
+        # (a client engine never does): no Retry-After, as a retry here fails again.
         raise HTTPException(
             status_code=503,
             detail={
-                "code": "UNAVAILABLE",
-                "message": "This process does not serve agent sessions now.",
+                "code": "NOT_SERVED_HERE",
+                "message": "This API process does not serve the events of runs: "
+                "the one that runs the agent session service does.",
             },
-            headers={"Retry-After": str(RETRY_AFTER_SECONDS)},
         )
     start = sse.start_seq(last_event_id, after_seq)
     if not sse.OPEN_STREAMS.take(sse.MAX_OPEN_STREAMS):
@@ -973,9 +981,25 @@ async def run_events(
     except BaseException:
         sse.OPEN_STREAMS.give_back()
         raise
+    of_the_run = RunEventStream(stream, run, _run_reader(service, task_id, run_id))
     return StreamingResponse(
-        sse.SseBody(stream).events(), media_type="text/event-stream", headers=sse.SSE_HEADERS
+        sse.SseBody(of_the_run).events(), media_type="text/event-stream", headers=sse.SSE_HEADERS
     )
+
+
+def _run_reader(service: Work, task_id: int, run_id: str) -> Callable[[], Run | None]:
+    """The run as stored now, read as the caller of the route (from the stream's worker
+    thread): None when it is gone or the caller may no longer read its task."""
+    context = contextvars.copy_context()
+
+    def read() -> Run | None:
+        try:
+            detail = context.copy().run(service.get_task, task_id)
+        except Exception:  # noqa: BLE001 - gone, refused or unreachable: the stream ends
+            return None
+        return next((r for r in detail.runs if r.id == run_id), None)
+
+    return read
 
 
 async def _run_stream(

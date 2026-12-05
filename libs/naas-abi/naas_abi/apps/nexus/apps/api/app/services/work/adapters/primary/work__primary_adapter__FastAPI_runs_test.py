@@ -178,6 +178,19 @@ def _started(world: World, who: str = "mia") -> tuple[int, dict[str, Any]]:
     return task_id, run
 
 
+def _ends_cancelled(reader: SseReader) -> bool:
+    """The stream's last turn end is a cancel, and only the session's state comes after it.
+    The stop cancels the turn, then ends the run: when the cancel is quick, the
+    session's ``idle`` comes before the run's end, so it is part of the run."""
+    ends = [i for i, e in enumerate(reader.events) if e.event == "turn_end"]
+    assert ends, [e.event for e in reader.events]
+    last = reader.events[ends[-1]]
+    after = [e.event for e in reader.events[ends[-1] + 1 :]]
+    assert last.data["data"]["stop_reason"] == "cancelled", last.data
+    assert set(after) <= {"status"}, after
+    return True
+
+
 @pytest.mark.parametrize("world", ["sqlite", "postgresql"], indirect=True)
 def test_a_reader_of_the_task_follows_its_run_and_only_the_owner_prompts(world):
     task_id, run = _started(world)
@@ -217,25 +230,50 @@ def test_a_reader_of_the_task_follows_its_run_and_only_the_owner_prompts(world):
     assert mia.post(f"{SESSIONS}/{session_id}/prompt", json=prompt).status_code == 202
 
 
-def test_a_stop_of_the_run_cancels_its_turn(world):
+def test_a_stop_of_the_run_cancels_its_turn_and_ends_its_events(world):
     task_id, run = _started(world)
     session_id = run["session_id"]
-    reader = SseReader(
-        world.events_url(task_id, run["id"]),
-        user="max",
-        stop_when=lambda e: e.event == "turn_end",
-    ).start()
+    reader = SseReader(world.events_url(task_id, run["id"]), user="max").start()
     reader.wait(lambda e: e.event == "user_message", "the brief")
 
     stopped = world.client("max").post(f"{PREFIX}/tasks/{task_id}/runs/{run['id']}/stop")
 
     assert stopped.status_code == 200, stopped.text
-    reader.join()
-    assert reader.events[-1].data["data"]["stop_reason"] == "cancelled"
+    reader.join()  # the server ends the stream: the run ended, and its last turn
+    assert reader.ended
+    assert _ends_cancelled(reader)
     assert world.turn_ends(session_id) == ["cancelled"]
     # Vera reads the task but may not stop its run.
     vera = world.client("vera").post(f"{PREFIX}/tasks/{task_id}/runs/{run['id']}/stop")
     assert vera.status_code == 403
+
+
+def test_what_the_owner_does_with_the_session_after_the_run_is_not_given(world):
+    """A stop ends the run, not the session: it stays its owner's. What she does with it then is hers."""
+    task_id, run = _started(world)
+    session_id = run["session_id"]
+    stopped = world.client("max").post(f"{PREFIX}/tasks/{task_id}/runs/{run['id']}/stop")
+    assert stopped.status_code == 200, stopped.text
+    wait_for(lambda: world.turn_ends(session_id) == ["cancelled"], what="the cancel")
+    wait_for(lambda: world.state(session_id) == "idle", what="idle")
+    mia = world.client("mia")
+    later = mia.post(f"{SESSIONS}/{session_id}/prompt", json={"content": "text"})
+    assert later.status_code == 202, later.text
+    turn = later.json()["turn_id"]
+    wait_for(lambda: len(world.turn_ends(session_id)) == 2, what="her own turn")
+
+    reader = SseReader(world.events_url(task_id, run["id"]), user="vera").start().join()
+
+    assert reader.status == 200 and reader.ended
+    assert turn not in {e.data["turn_id"] for e in reader.events}
+    assert _ends_cancelled(reader)
+    # Her own stream of the session has it.
+    own = SseReader(
+        f"{world.served.url}{SESSIONS}/{session_id}/stream",
+        user="mia",
+        stop_when=lambda e: e.event == "turn_end" and e.data["turn_id"] == turn,
+    ).start()
+    assert own.join().stopped
 
 
 def test_without_the_task_or_the_service_the_events_are_not_given(world):
@@ -257,5 +295,7 @@ def test_without_the_task_or_the_service_the_events_are_not_given(world):
     elsewhere = Served(build_app(world.nexus, world.work, object()))
     with elsewhere:
         answer = elsewhere.client("ada").get(url)
-    assert answer.status_code == 503 and answer.headers["retry-after"] == "1"
+    # Never served by this process: a retry here fails again, so no Retry-After.
+    assert answer.status_code == 503 and "retry-after" not in answer.headers
+    assert answer.json()["detail"]["code"] == "NOT_SERVED_HERE"
     world.release(run["session_id"])

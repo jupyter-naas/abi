@@ -212,6 +212,7 @@ class RunResponse(_Response):
     session_id: str | None
     ended_at: datetime | None
     error: str | None
+    asked_at: datetime | None = None  # its last start or resume: its current stay began then
 
 
 class TaskDetailResponse(_Response):
