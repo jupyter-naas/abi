@@ -13,6 +13,7 @@ from naas_abi_core.services.document.DocumentPort import IDocumentOutbox
 from naas_abi_core.services.work.board.adapters.secondary.document_task_repository import (
     DocumentTaskRepository,
 )
+from naas_abi_core.services.work.board.domain.board import TaskBoard
 from naas_abi_core.services.work.host.history import InMemoryHistory
 from naas_abi_core.services.work.host.host import WorkHost
 from naas_abi_core.services.work.runs.adapters.secondary.refusing_runs import (
@@ -216,6 +217,54 @@ def test_a_run_is_refused_until_agent_sessions_are_bound(work, host, project):
         assert all(NOT_AVAILABLE in (r.error or "") for r in failed)
         with pytest.raises(WorkNotFound):
             work.stop_run(task.id, "no-such-run")
+
+
+def test_a_run_does_not_start_from_a_stage_other_than_the_one_checked(
+    work, host, project, monkeypatch
+):
+    with as_service_account("engine"):
+        task = work.create_task(project.id, NewTask("Fix the login", stage="ready"))
+    workflow_of = TaskBoard.workflow_of
+    moved: list[str] = []
+
+    async def then_moved(self, read):  # the task moves after the check read it
+        if read.id == task.id and not moved:
+            moved.append(read.stage)
+            await self.move(task.id, "scoping", None, expect=read.stage)
+        return await workflow_of(self, read)
+
+    monkeypatch.setattr(TaskBoard, "workflow_of", then_moved)
+    with (
+        as_service_account("engine"),
+        pytest.raises(WorkConflict, match="read it again"),
+    ):
+        work.start_run(task.id, "build")
+
+    host.run_settled()
+    with as_service_account("engine"):
+        detail = work.get_task(task.id)
+    assert moved == ["ready"]
+    # The move into Scoping starts its own agent; no build started.
+    assert detail.task.stage == "scoping"
+    assert "build" not in [r.agent for r in detail.runs]
+
+
+def test_a_refused_project_change_does_not_assign_its_workflow(work, project):
+    with as_service_account("engine"):
+        work.create_project(WS, NewProject("api"))
+        standard = next(w for w in work.list_workflows(WS) if w.default)
+        light = work.create_workflow(WS, "Light", copy_of=standard.id)
+
+        with pytest.raises((WorkConflict, WorkInvalid)):
+            work.update_project(
+                project.id, ProjectChanges(name="api", workflow_id=light.id)
+            )
+        assert work.get_project(project.id).workflow_id == standard.id
+        with pytest.raises(WorkInvalid, match="no workflow"):
+            work.update_project(project.id, ProjectChanges(workflow_id=999_999))
+
+        changed = work.update_project(project.id, ProjectChanges(workflow_id=light.id))
+    assert changed.workflow_id == light.id
 
 
 def test_workflows_are_listed_copied_changed_made_default_and_deleted(work):

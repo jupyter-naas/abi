@@ -238,10 +238,19 @@ class WorkService(ServiceBase):
                     str(created.id),
                     parent=self._workspace_name(workspace_id),
                 )
-            except BaseException:
-                self._in(
-                    workspace_id, lambda work: work.projects.delete_project(created.id)
-                )
+            except Exception:
+                # The project goes again: one without its container is reached by no one. The IAM error is the
+                # caller's, even when this delete fails too (then the project stays, logged).
+                try:
+                    self._in(
+                        workspace_id,
+                        lambda work: work.projects.delete_project(created.id),
+                    )
+                except Exception:
+                    log.exception(
+                        "work: project %s has no IAM container and was not deleted",
+                        created.id,
+                    )
                 raise
         self._record("create_project", workspace_id, project=created.id)
         return _project(created)
@@ -255,9 +264,15 @@ class WorkService(ServiceBase):
         )
 
         async def update(work: WorkspaceWork) -> project_models.Project:
+            # The workflow is checked first and assigned last: a refused change of the project stores nothing.
             if changes.workflow_id is not None:
-                await work.workflows.assign(project_id, changes.workflow_id)
-            return await work.projects.update_project(
+                try:
+                    await work.workflows.workflow(changes.workflow_id)
+                except workflow_models.WorkflowNotFound:
+                    raise WorkInvalid(
+                        f"There is no workflow {changes.workflow_id}: choose a saved one."
+                    ) from None
+            updated = await work.projects.update_project(
                 project_id,
                 name=changes.name,
                 instructions=changes.instructions,
@@ -268,6 +283,10 @@ class WorkService(ServiceBase):
                 issues=changes.issues,
                 default_branch=changes.default_branch,
             )
+            if changes.workflow_id is None:
+                return updated
+            await work.workflows.assign(project_id, changes.workflow_id)
+            return await work.projects.project(project_id)
 
         updated = self._in(workspace, update)
         self._record("update_project", workspace, project=project_id)
@@ -596,19 +615,35 @@ class WorkService(ServiceBase):
     def start_run(self, task_id: int, agent: str) -> Run:
         card, workspace = self._task_place(task_id)
         self._require_task("StartRun", card, workspace)
+        approves = self._allowed(
+            "ApproveStage",
+            lambda: self._task_name(card.id, card.project_id, workspace),
+        )
+        actor = _actor()
 
-        async def gate(work: WorkspaceWork) -> bool:
+        async def start(work: WorkspaceWork) -> run_models.Run:
+            # An agent of a later column moves the task there as it starts: an approval when the move is one. The
+            # check and the start are one operation, and the start leaves from the stage checked here.
             task = await work.board.task(task_id)
             workflow = await work.board.workflow_of(task)
             column = _column_of(workflow, agent)
-            return column is not None and _crosses_a_gate(workflow, task.stage, column)
+            if (
+                not approves
+                and column is not None
+                and _crosses_a_gate(workflow, task.stage, column)
+            ):
+                raise _NeedsApproval()
+            return await work.runs.start(
+                task_id, agent, by=actor, expect_stage=task.stage
+            )
 
-        # An agent of a later column moves the task there as it starts: an approval when the move is one.
-        if self._in(workspace, gate):
+        try:
+            started = self._in(workspace, start)
+        except _NeedsApproval:
             self._require_task("ApproveStage", card, workspace)
-        started = self._in(
-            workspace, lambda work: work.runs.start(task_id, agent, by=_actor())
-        )
+            raise WorkConflict(
+                "The rights changed while the run started: try again."
+            ) from None
         self._record(
             "start_run",
             workspace,
@@ -884,6 +919,10 @@ class WorkService(ServiceBase):
     def _record(self, action: str, workspace: str, **attributes: Any) -> None:
         if self._history is not None:
             self._history.record(action, {"workspace": workspace, **attributes})
+
+
+class _NeedsApproval(Exception):
+    """A start that approves a stage, by a caller without `ApproveStage`."""
 
 
 def _actor() -> Actor | None:

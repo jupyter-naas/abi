@@ -263,13 +263,20 @@ class RunService:
         *,
         lift_hold: bool = True,
         by: Actor | None = None,
+        expect_stage: str | None = None,
     ) -> Run:
         """Checks the session of `agent`, an agent of the task's workflow, can work, then starts it in the background.
         Raises RunRefused. Started by you, a held task is yours again; `lift_hold=False` (a coordinator) refuses a held
         task instead, since only the owner lifts a hold. `by`: who started it, whose move it is when the task leaves a
-        column waiting for you."""
+        column waiting for you. `expect_stage`: the stage the caller decided on; RunChanged when the task is in another
+        one now (the move the start makes leaves from the stage read here)."""
         return await self._start(
-            task_id, agent, manual=True, lift_hold=lift_hold, by=by
+            task_id,
+            agent,
+            manual=True,
+            lift_hold=lift_hold,
+            by=by,
+            expect_stage=expect_stage,
         )
 
     async def _start(
@@ -282,13 +289,19 @@ class RunService:
         lift_hold: bool = True,
         by: Actor | None = None,
         in_column: str | None = None,
+        expect_stage: str | None = None,
     ) -> Run:
         """`in_column`: a start the work service decided on as the task entered that column, which it no longer does
-        once the task left it (`_LeftColumn`)."""
+        once the task left it (`_LeftColumn`). `expect_stage`: see `start`."""
         async with self._task_lock(task_id):
             c = await self._checked_start(
                 task_id, agent_id, recipe, lift_hold=lift_hold
             )
+            if expect_stage is not None and c.task.stage != expect_stage:
+                raise RunChanged(
+                    f"#{task_id} is in {c.task.workflow.label(c.task.stage)} now, not "
+                    f"{c.task.workflow.label(expect_stage)}: read it again."
+                )
             if in_column is not None and c.task.stage != in_column:
                 raise _LeftColumn(
                     f"#{task_id} left {c.task.workflow.label(in_column)} before its agent started."
