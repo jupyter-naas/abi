@@ -27,6 +27,13 @@ the next serving engine.
 every node's heartbeat (``abi.node.*.heartbeat``, ``node/v1``): the broker
 lets only a node's own account publish on its subtree, so the token of the
 subject names the machine.
+
+**Profiles.** ``list_profiles``, ``get_profile``, ``create_profile``,
+``update_profile`` and ``delete_profile`` read the workspace of the call's
+container (``workspace_of``), never a request field: a call outside a
+workspace, or a ``workspace_id`` that names another one, is
+``INVALID_REQUEST``. A spec's fields are checked as a Nexus request's are
+(``spec_from_input``).
 """
 
 from __future__ import annotations
@@ -68,7 +75,10 @@ from naas_abi_core.services.agent_session.adapters.agent_session_codec import (
     machine_to_pb,
     pb_to_answer,
     pb_to_content,
+    pb_to_spec_input,
+    profile_to_pb,
     session_to_pb,
+    view_to_pb,
 )
 from naas_abi_core.services.agent_session.adapters.agent_session_nats_contract import (
     AUTH_HEADER,
@@ -87,6 +97,8 @@ from naas_abi_core.services.agent_session.AgentSessionPorts import (
     SessionState,
 )
 from naas_abi_core.services.agent_session.MachinePorts import NodeFacts
+from naas_abi_core.services.agent_session.ProfilePorts import spec_from_input
+from naas_abi_core.services.agent_session.ProfileService import workspace_of
 from naas_abi_core.services.iam.guard import authorization_error_code
 from naas_abi_core.services.iam.names import parse_container
 
@@ -151,6 +163,21 @@ def call_workspace(workspace_id: str) -> str:
     return last.value
 
 
+def profile_workspace(workspace_id: str) -> str:
+    """The workspace of the call's container (a project's is the workspace it
+    sits in), which ``workspace_id`` (if set) must name."""
+    workspace = workspace_of(current_call_context().container)
+    if workspace is None:
+        raise InvalidContentError(
+            "Profiles belong to a workspace: make the call in that workspace's container"
+        )
+    if workspace_id and workspace_id != workspace:
+        raise InvalidContentError(
+            "workspace_id is not the workspace of the call's container"
+        )
+    return workspace
+
+
 class AgentSessionPrimaryAdapterNATS(ServiceWithTransfers):
     """Serves ``AgentSessions`` (the serving engine's ``AgentSessionService``)."""
 
@@ -213,6 +240,31 @@ class AgentSessionPrimaryAdapterNATS(ServiceWithTransfers):
                 pb.RemoveMachineRequest,
                 pb.RemoveMachineResponse,
                 self._remove_machine,
+            ),
+            "list_profiles": (
+                pb.ListProfilesRequest,
+                pb.ListProfilesResponse,
+                self._list_profiles,
+            ),
+            "get_profile": (
+                pb.GetProfileRequest,
+                pb.GetProfileResponse,
+                self._get_profile,
+            ),
+            "create_profile": (
+                pb.CreateProfileRequest,
+                pb.CreateProfileResponse,
+                self._create_profile,
+            ),
+            "update_profile": (
+                pb.UpdateProfileRequest,
+                pb.UpdateProfileResponse,
+                self._update_profile,
+            ),
+            "delete_profile": (
+                pb.DeleteProfileRequest,
+                pb.DeleteProfileResponse,
+                self._delete_profile,
             ),
         }
         self._heartbeats: Any = None
@@ -568,3 +620,44 @@ class AgentSessionPrimaryAdapterNATS(ServiceWithTransfers):
     def _remove_machine(self, req: pb.RemoveMachineRequest) -> pb.RemoveMachineResponse:
         machine = self._sessions.machines.remove(req.machine_id)
         return pb.RemoveMachineResponse(machine=machine_to_pb(machine))
+
+    # -- profiles ------------------------------------------------------------------
+
+    def _list_profiles(self, req: pb.ListProfilesRequest) -> pb.ListProfilesResponse:
+        views = self._sessions.list_profiles(
+            workspace_id=profile_workspace(req.workspace_id)
+        )
+        return pb.ListProfilesResponse(items=[view_to_pb(v) for v in views])
+
+    def _get_profile(self, req: pb.GetProfileRequest) -> pb.GetProfileResponse:
+        view = self._sessions.get_profile(
+            req.profile_id, workspace_id=profile_workspace(req.workspace_id)
+        )
+        return pb.GetProfileResponse(profile=view_to_pb(view))
+
+    def _create_profile(self, req: pb.CreateProfileRequest) -> pb.CreateProfileResponse:
+        workspace = profile_workspace(req.workspace_id)
+        profile = self._sessions.create_profile(
+            req.profile_id,
+            spec_from_input(pb_to_spec_input(req.spec)),
+            workspace_id=workspace,
+        )
+        return pb.CreateProfileResponse(profile=profile_to_pb(profile))
+
+    def _update_profile(self, req: pb.UpdateProfileRequest) -> pb.UpdateProfileResponse:
+        workspace = profile_workspace(req.workspace_id)
+        profile = self._sessions.update_profile(
+            req.profile_id,
+            spec_from_input(pb_to_spec_input(req.spec)),
+            workspace_id=workspace,
+            version=req.version if req.HasField("version") else None,
+        )
+        return pb.UpdateProfileResponse(profile=profile_to_pb(profile))
+
+    def _delete_profile(self, req: pb.DeleteProfileRequest) -> pb.DeleteProfileResponse:
+        self._sessions.delete_profile(
+            req.profile_id,
+            workspace_id=profile_workspace(req.workspace_id),
+            version=req.version if req.HasField("version") else None,
+        )
+        return pb.DeleteProfileResponse()

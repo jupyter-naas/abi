@@ -1,4 +1,4 @@
-"""The simple adapters: no-op waits, static profiles, a fake clock and fake
+"""The simple adapters: no-op waits, a static offer, a fake clock and fake
 ids, and the machines' static direct-mode switch and network policy."""
 
 from __future__ import annotations
@@ -14,9 +14,6 @@ from naas_abi_core.services.agent_session.AgentSessionPorts import (
     EventKind,
     Ids,
     LaunchSpec,
-    Profile,
-    ProfileNotFoundError,
-    ProfileResolver,
     Session,
     WaitNotifier,
 )
@@ -24,6 +21,7 @@ from naas_abi_core.services.agent_session.MachinePorts import (
     DirectModeSwitch,
     MachineNetworkPolicy,
 )
+from naas_abi_core.services.agent_session.ProfilePorts import OfferCheck
 
 
 class WaitNotifierNoopAdapter(WaitNotifier):
@@ -60,17 +58,33 @@ class WaitNotifierRecordingAdapter(WaitNotifier):
         self.history.append(("close", self.key(session, request_id)))
 
 
-class ProfileResolverStaticAdapter(ProfileResolver):
-    """Profiles from the engine configuration, the same in every workspace."""
+class OfferCheckStaticAdapter(OfferCheck):
+    """One offer for every workspace (tests, single-user development): the
+    feature on or off, and the models offered (None: every model). Change it
+    in a test to see the refusals."""
 
-    def __init__(self, profiles: Iterable[Profile]) -> None:
-        self._profiles = {profile.id: profile for profile in profiles}
+    def __init__(
+        self,
+        *,
+        feature: bool = True,
+        models: Iterable[str] | None = None,
+        default: str | None = None,
+    ) -> None:
+        self.feature = feature
+        self.models = None if models is None else frozenset(models)
+        self.default = default
+        self.asked: list[tuple[str, str | None]] = []  # (what, container)
 
-    def resolve(self, profile_id: str, workspace_id: str) -> Profile:
-        try:
-            return self._profiles[profile_id]
-        except KeyError:
-            raise ProfileNotFoundError(f"Profile {profile_id!r} not found") from None
+    def feature_offered(self, container: str | None) -> bool:
+        self.asked.append(("feature", container))
+        return self.feature
+
+    def model_offered(self, container: str | None, model: str) -> bool:
+        self.asked.append(("model", container))
+        return self.models is None or model in self.models
+
+    def default_model(self, container: str | None) -> str | None:
+        return self.default
 
 
 class DirectModeSwitchStaticAdapter(DirectModeSwitch):

@@ -44,6 +44,12 @@ OPERATIONS = (
     "list_all_machines",
     "get_machine",
     "remove_machine",
+    # Agent profiles.
+    "list_profiles",
+    "get_profile",
+    "create_profile",
+    "update_profile",
+    "delete_profile",
 )
 
 # The header that carries the caller's engine token (``engine.nats_auth``).
@@ -67,7 +73,7 @@ def raise_for_error(code: str, message: str, session_id: str | None) -> None:
     # (``MACHINE_OFFLINE``, ``MACHINE_REMOVED``).
     cls = ERRORS_BY_CODE.get(code) or MACHINE_ERRORS_BY_CODE.get(code)
     if cls is not None:
-        raise cls(message)
+        raise cls.from_wire(message)
     raise RuntimeError(f"agent_session NATS RPC failed ({code}): {message}")
 
 
@@ -95,5 +101,5 @@ def raise_for_machine_error(code: str, message: str, machine_id: str | None) -> 
         raise error
     cls = MACHINE_ERRORS_BY_CODE.get(code)
     if cls is not None:
-        raise cls(message)
+        raise cls.from_wire(message)
     raise_for_error(code, message, None)

@@ -667,6 +667,34 @@ def _install_workspace_models() -> None:
     workspace_models.install_substitute(registry, asyncio.get_running_loop())
 
 
+def _install_agent_session_offer_check() -> None:
+    """The engine's ``agent_session`` service asks Nexus whether a session's workspace
+    offers the feature and the profile's model (``agent_sessions/offer_check``), read on
+    this loop. Until a host registers it, the service refuses every start. With no
+    engine, or no such service, nothing to register."""
+    import asyncio
+
+    from naas_abi.apps.nexus.apps.api.app.services.agent_sessions import offer_check
+
+    try:
+        from naas_abi import ABIModule
+
+        engine = ABIModule.get_instance().engine
+        services = engine.services
+        if not services.agent_session_available():
+            return
+        service = services.agent_session
+        configured = engine.configuration.services.agent_session
+    except Exception:  # noqa: BLE001 - no engine here: no agent sessions either
+        return
+    # A NATS client of another engine with the offer check on: refused (NOT_SERVING).
+    offer_check.install(
+        service,
+        asyncio.get_running_loop(),
+        offer_check=configured is None or configured.offer_check,
+    )
+
+
 async def _offer_moves() -> None:
     """What moves into each access policy, once each (``search_sources_offer``,
     ``ontologies_offer``, ``files_offer``, ``graphs_offer``, ``models_offer``,
@@ -742,6 +770,7 @@ async def _startup(app: FastAPI) -> None:
     await _prepare_iam()
     await _offer_moves()
     _install_workspace_models()
+    _install_agent_session_offer_check()
     _watch_upgrade()
     await _hint_unlinked_users()
     _warn_of_the_shared_pages_sso_secret()
