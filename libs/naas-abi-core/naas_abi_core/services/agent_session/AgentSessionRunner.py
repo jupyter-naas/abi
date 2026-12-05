@@ -24,7 +24,7 @@ import contextlib
 import json
 import math
 import threading
-from collections.abc import Awaitable, Callable, Coroutine
+from collections.abc import Awaitable, Callable, Coroutine, Iterator
 from concurrent.futures import Future
 from dataclasses import dataclass, field
 from typing import Any, cast
@@ -1002,6 +1002,27 @@ class AcpRunner:
         for request_id, kind in live.session.open_requests:
             self._answered(live, request_id, EventKind(kind), None, by)
 
+    def _close_waits(self, session: Session) -> None:
+        """Close the waits of the requests ``session`` lists, which a write
+        cleared with no answer event. A wait closed before stays closed: a
+        second close does nothing."""
+        for request_id in session.open_request_ids:
+            self.waits.close(session, request_id)
+
+    @contextlib.contextmanager
+    def _waits_closed_after(self, session: Session) -> Iterator[None]:
+        """Close ``session``'s waits after the write in the block clears its
+        requests, and also when the write's outcome is unknown (the store may
+        have it). A lost write keeps them: another engine runs the session."""
+        try:
+            yield
+        except (_Fenced, StoreConflict):
+            raise
+        except BaseException:
+            self._close_waits(session)
+            raise
+        self._close_waits(session)
+
     # -- agent life ---------------------------------------------------------------
 
     async def _run_bring_up(self, live: _Live, *, load: bool) -> None:
@@ -1042,7 +1063,8 @@ class AcpRunner:
             # A turn or requests that an earlier failure left open end first.
             left = session.current_turn_id
             if left is not None and self._turn_end_stored(session, left):
-                self._save(live, current_turn_id=None, open_requests=())
+                with self._waits_closed_after(session):
+                    self._save(live, current_turn_id=None, open_requests=())
             elif left is not None:
                 self._end_turn(
                     live,
@@ -1716,13 +1738,16 @@ class AcpRunner:
             if current.runner not in (None, self.instance_id):
                 raise SessionClosedError(f"Session {session.id} runs on another engine")
             live = _Live(session=current, context=_current_context())
-            self._status(
-                live,
-                SessionState.CLOSED,
-                f"closed by {by}",
-                runner=None,
-                current_turn_id=None,
-            )
+            # No agent answers its requests: they close with the session.
+            with self._waits_closed_after(current):
+                self._status(
+                    live,
+                    SessionState.CLOSED,
+                    f"closed by {by}",
+                    runner=None,
+                    current_turn_id=None,
+                    open_requests=(),
+                )
             return live.session
         try:
             await self._halt(live)
@@ -1822,14 +1847,15 @@ class AcpRunner:
                 left = session.current_turn_id
                 if left is not None and self._turn_end_stored(live.session, left):
                     # Its end is stored (a session write failed after it).
-                    self._status(
-                        live,
-                        final,
-                        "engine restart",
-                        runner=None,
-                        current_turn_id=None,
-                        open_requests=(),
-                    )
+                    with self._waits_closed_after(session):
+                        self._status(
+                            live,
+                            final,
+                            "engine restart",
+                            runner=None,
+                            current_turn_id=None,
+                            open_requests=(),
+                        )
                 elif left is not None:
                     live.turn_id = live.active_turn = left
                     self._end_turn(

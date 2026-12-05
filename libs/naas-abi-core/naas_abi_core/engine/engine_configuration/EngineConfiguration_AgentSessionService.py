@@ -42,6 +42,11 @@ services:
 ``CLAUDE_CODE`` and ``OPENCODE`` below are the example programs (see the
 service's ``AGENTS.md``, "Programs").
 
+Each open wait (a permission request, a question) goes to the owner's "Needs
+you" inbox when the engine has ``services.notification``; with no such
+service, waits send nothing. There is no key for it, and this service never
+makes the engine load ``notification``.
+
 With ``machines: true``, a session started with a ``machine_id`` runs on that
 enrolled machine's node over NATS (``AgentTransportMachineAdapter``); every
 other session uses ``transport``. It needs the engine's NATS.
@@ -386,8 +391,8 @@ class AgentSessionServiceConfiguration(BaseModel):
         from naas_abi_core.services.agent_session.adapters.secondary.SessionStoreInMemoryAdapter import (
             SessionStoreInMemoryAdapter,
         )
-        from naas_abi_core.services.agent_session.adapters.secondary.StaticAdapters import (
-            WaitNotifierNoopAdapter,
+        from naas_abi_core.services.agent_session.adapters.secondary.WaitNotifierNotificationAdapter import (
+            WaitNotifierNotificationAdapter,
         )
         from naas_abi_core.services.agent_session.AgentSessionRunner import (
             RunnerSettings,
@@ -398,6 +403,14 @@ class AgentSessionServiceConfiguration(BaseModel):
         from naas_abi_core.services.agent_session.ProfileService import ProfileCatalog
 
         transport = self.transport.load()
+        profiles = ProfileCatalog(
+            programs=[p.program() for p in self.programs],
+            builtins=[p.spec() for p in self.profiles],
+            local_runs=self.single_user_development,
+            store=ProfileStoreDocumentAdapter()
+            if self.store == "document"
+            else ProfileStoreInMemoryAdapter(),
+        )
         if self.machines:
             from naas_abi_core.services.agent_session.adapters.secondary.AgentTransportMachineAdapter import (
                 AgentTransportMachineAdapter,
@@ -415,15 +428,10 @@ class AgentSessionServiceConfiguration(BaseModel):
             publisher=LivePublisherBusAdapter()
             if self.live == "bus"
             else LivePublisherInMemoryAdapter(),
-            waits=WaitNotifierNoopAdapter(),
-            profiles=ProfileCatalog(
-                programs=[p.program() for p in self.programs],
-                builtins=[p.spec() for p in self.profiles],
-                local_runs=self.single_user_development,
-                store=ProfileStoreDocumentAdapter()
-                if self.store == "document"
-                else ProfileStoreInMemoryAdapter(),
-            ),
+            # The owner's "Needs you" inbox when the engine has the notification
+            # service; else the waits send nothing.
+            waits=WaitNotifierNotificationAdapter(profiles),
+            profiles=profiles,
             settings=RunnerSettings(
                 max_live_agents=self.max_live_agents,
                 idle_stop_seconds=self.idle_stop_seconds,

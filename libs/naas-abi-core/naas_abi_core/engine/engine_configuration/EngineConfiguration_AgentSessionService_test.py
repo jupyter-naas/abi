@@ -25,6 +25,9 @@ from naas_abi_core.services.agent_session.adapters.secondary.LivePublisherAdapte
 from naas_abi_core.services.agent_session.adapters.secondary.SessionStoreDocumentAdapter import (
     SessionStoreDocumentAdapter,
 )
+from naas_abi_core.services.agent_session.adapters.secondary.WaitNotifierNotificationAdapter import (
+    WaitNotifierNotificationAdapter,
+)
 from naas_abi_core.services.agent_session.AgentSessionService import (
     AgentSessionService,
 )
@@ -68,6 +71,8 @@ def test_a_configured_service_and_its_adapters(tmp_path):
     assert resolved.mode == "default"
     assert resolved.env["FAKE_MODEL"] == "fake-own-model"
     assert service.offers is None and service.offer_check  # refused until registered
+    # Waits go to the inbox when the engine has a notification service.
+    assert isinstance(service.waits, WaitNotifierNotificationAdapter)
     found = configuration.local_backends(["agent_session"])
     assert str(tmp_path) in found["agent_session"]
 
