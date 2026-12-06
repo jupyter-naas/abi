@@ -1257,12 +1257,16 @@ attachment per scope.
   `work:StopRun`); the `agent_session` service lets it cancel a session it does not own
   (`CANCELS_FOR_OWNERS`, in process only). It is not a first-party account: it vouches for no user.
 - **Built-in account names are reserved.** `create_service_account` refuses each name of
-  `roles.SERVICE_ACCOUNTS`. Boot adopts the stored account of a built-in name: always for
-  those of the first boot (`roles.FIRST_BOOT_ACCOUNTS`: `engine`, `api`, `idp`), and for a
-  later one (`work`) only when it already holds its built-in policy (an earlier boot made
-  it). An account someone made under that name before it was built in gets none of the
-  built-in rights: boot renames it `<name>-previous-<id>` (with its rights and keys, which
-  go by id), logs a warning, and makes the built-in account. An admin can then delete the
+  `roles.SERVICE_ACCOUNTS`. IAM makes a built-in account with a fixed id
+  (`roles.builtin_account_id(name)`, the same in every engine), so two engines that boot at
+  once make one account (the second create fails, and boot reads the account; an attach
+  another engine made first is kept). Boot adopts the stored account of a built-in name
+  that IAM made: one of the first boot (`roles.FIRST_BOOT_ACCOUNTS`: `engine`, `api`,
+  `idp`), one with the fixed id, or one that holds its built-in policy. No one detaches a
+  built-in policy from its built-in account (`detach_policy`: 409), so that mark stays. An
+  account someone made under that name before it was built in gets none of the built-in
+  rights: boot renames it `<name>-previous-<id>` (with its rights and keys, which go by
+  id), logs a warning, and makes the built-in account. An admin can then delete the
   renamed account like any other.
 - **First-party accounts.** `builtin.engine`, `builtin.api` and `builtin.job` are
   enumerated: one statement per service, each with a `sid` saying what needs it. The

@@ -20,6 +20,8 @@ turns, for the people who read and stop a run through its task.
 
 from __future__ import annotations
 
+import base64
+import hashlib
 import re
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
@@ -99,9 +101,18 @@ SERVICE_ACCOUNTS: dict[str, str] = {
 }
 # The built-in accounts the first boot made, before anyone could name an account: boot
 # adopts the stored one. A later built-in name may already belong to an account someone
-# made: boot adopts it only once it holds its built-in policy (boot made it), else it
-# renames that account and makes the built-in one.
+# made: boot adopts it only if IAM made it (its id is `builtin_account_id`, or it holds
+# its built-in policy, which no one can detach from it), else it renames that account
+# and makes the built-in one.
 FIRST_BOOT_ACCOUNTS = frozenset({"engine", "api", "idp"})
+
+
+def builtin_account_id(name: str) -> str:
+    """The id IAM gives the built-in account ``name`` it makes: the same in every
+    engine, so two engines that boot at once make one account."""
+    digest = hashlib.sha256(f"builtin-service-account:{name}".encode()).digest()
+    return "sa_" + base64.b32encode(digest).decode().lower()[:26]
+
 
 _ATTACHMENT_TYPE = ("iam", "attachment")
 # Viewing as a principal is its own statement, so that the statements the roles

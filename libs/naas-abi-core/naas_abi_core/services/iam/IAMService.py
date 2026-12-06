@@ -3617,6 +3617,7 @@ class IAMService(IIAMService, PolicySource):
             scope,
             restricts_caller=lambda: self._caller_is(principal_id),
         )
+        self._refuse_builtin_detach(policy_id, principal_id, scope)
         detached = self.store.detach(policy_id, principal_id, scope)
         if detached:
             if policy_id in roles.ROLES:
@@ -5789,23 +5790,63 @@ class IAMService(IIAMService, PolicySource):
         self._retire_policies()
         for name, policy_id in roles.SERVICE_ACCOUNTS.items():
             record = self.store.find_service_account(name)
-            if record is None:
-                record = self.store.create_principal(
-                    PrincipalRecord(id=new_id("sa"), kind="service_account", name=name)
-                )
-            elif (
-                name not in roles.FIRST_BOOT_ACCOUNTS
-                and self._find_attachment(policy_id, record.id, None) is None
-            ):
+            if record is not None and not self._made_by_iam(record, policy_id):
                 # Someone made an account of this name before it was built in: it gets
                 # none of the built-in account's rights, and gives the name up.
                 self._rename_previous(record)
-                record = self.store.create_principal(
-                    PrincipalRecord(id=new_id("sa"), kind="service_account", name=name)
-                )
+                record = None
+            if record is None:
+                record = self._make_builtin_account(name)
             if self._find_attachment(policy_id, record.id, None) is None:
-                self.store.attach(Attachment(new_id("att"), policy_id, record.id))
+                try:
+                    self.store.attach(Attachment(new_id("att"), policy_id, record.id))
+                except IAMConflictError:
+                    pass  # another engine that boots now attached it
         self._changed()
+
+    def _made_by_iam(self, record: PrincipalRecord, policy_id: str) -> bool:
+        """An account of a built-in name that IAM made: one the first boot made, one
+        with the built-in id, or one that holds its built-in policy (no one detaches it
+        from the built-in account: ``detach_policy``)."""
+        return (
+            record.name in roles.FIRST_BOOT_ACCOUNTS
+            or record.id == roles.builtin_account_id(record.name or "")
+            or self._find_attachment(policy_id, record.id, None) is not None
+        )
+
+    def _make_builtin_account(self, name: str) -> PrincipalRecord:
+        """Its id is the same in every engine: when two engines boot at once, one makes
+        it and the other reads it."""
+        try:
+            return self.store.create_principal(
+                PrincipalRecord(
+                    id=roles.builtin_account_id(name), kind="service_account", name=name
+                )
+            )
+        except IAMConflictError:
+            found = self.store.find_service_account(name)
+            if found is None or found.id != roles.builtin_account_id(name):
+                raise
+            return found
+
+    def _refuse_builtin_detach(
+        self, policy_id: str, principal_id: str, scope: str | None
+    ) -> None:
+        """A built-in account keeps its built-in policy: boot reads it as the mark of
+        the account IAM made (``_made_by_iam``)."""
+        if scope is not None:
+            return
+        try:
+            record = self._get_principal(principal_id)
+        except IAMNotFoundError:
+            return
+        if (
+            record.kind == "service_account"
+            and roles.SERVICE_ACCOUNTS.get(record.name or "") == policy_id
+        ):
+            raise IAMConflictError(
+                f"The built-in service account {record.name!r} keeps {policy_id}"
+            )
 
     def _rename_previous(self, record: PrincipalRecord) -> None:
         """An account that holds a name before it was built in: boot renames it to

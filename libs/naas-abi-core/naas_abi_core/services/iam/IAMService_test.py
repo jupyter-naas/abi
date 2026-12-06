@@ -119,6 +119,38 @@ def test_a_built_in_account_name_is_never_taken_by_another_account(kind, tmp_pat
     assert store.find_service_account("work") == built_in
 
 
+def test_an_engine_that_boots_while_another_makes_the_account_adopts_it():
+    """The built-in account has the same id in every engine: one made by another engine
+    that has not attached its policy yet is IAM's, not renamed."""
+    store = IAMStoreMemory()
+    made = store.create_principal(
+        PrincipalRecord(
+            id=roles.builtin_account_id(roles.WORK_ACCOUNT),
+            kind="service_account",
+            name=roles.WORK_ACCOUNT,
+        )
+    )
+    IAMService(store).bootstrap()
+    assert store.find_service_account(roles.WORK_ACCOUNT) == made
+    assert [a.policy_id for a in store.list_attachments(principal_id=made.id)] == [
+        roles.WORK
+    ]
+
+
+def test_a_built_in_account_keeps_its_built_in_policy():
+    """Boot reads the policy as the mark of the account IAM made: no one detaches it."""
+    store = IAMStoreMemory()
+    service = IAMService(store)
+    service.bootstrap()
+    account = store.find_service_account(roles.WORK_ACCOUNT)
+    assert account is not None
+    with as_service_account("engine"), pytest.raises(IAMConflictError, match="keeps"):
+        service.detach_policy(roles.WORK, account.id)
+    assert [a.policy_id for a in store.list_attachments(principal_id=account.id)] == [
+        roles.WORK
+    ]
+
+
 def test_the_built_in_work_account_holds_its_policy_from_boot():
     store = IAMStoreMemory()
     IAMService(store).bootstrap()
