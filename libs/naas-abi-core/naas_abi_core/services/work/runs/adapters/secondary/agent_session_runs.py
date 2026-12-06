@@ -6,7 +6,8 @@ states (`AgentSessionRunEvents`, the `RunEvents` port's binding).
 - A start, a resume and a prompt are the caller's, as its `CallContext` gives it: the session belongs to the person
   the run acts for (the call's user), and is placed under the task's project
   (`.../nexus:workspace/W/work:project/P/agent_session:session/<owner>/<id>`). The `agent_session` service checks
-  `StartSession`, `UseProfile` and the workspace's offer as that person. A call for no person starts nothing. Only the
+  `StartSession`, `UseProfile`, the offer of the project's workspace and that person's own use of the feature
+  (`OfferCheck.caller_may_use`) as that person; a resume and a prompt check that use again. A call for no person starts nothing. Only the
   session's owner resumes or prompts it: anyone else's call fails (`SessionFailed`).
 - A cancel, a stop, a read of the state and a read of the events (`events`) are the work service's account's (`work`, `builtin.work`): it holds
   `GetSession`, `ReadEvents` and `Cancel` on the sessions under a `work:project`, and no other `agent_session` action.

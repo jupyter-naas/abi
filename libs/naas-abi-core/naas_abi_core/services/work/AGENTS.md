@@ -181,7 +181,10 @@ start and resume fails with "agent sessions are not available"); `WorkHost(..., 
 - **Who acts.** A start, a resume and a prompt are the caller's: the session belongs to the person the run acts for,
   and is placed under the task's project (`.../nexus:workspace/W/work:project/P/agent_session:session/<owner>/<id>`).
   `work:StartRun` also needs `agent_session:StartSession` there, as the caller (`WorkService._require_session_start`),
-  and the `agent_session` service checks it again with `UseProfile` and the workspace's offer. A cancel, a stop and a
+  and the `agent_session` service checks it again with `UseProfile`, the offer of the project's workspace and the
+  caller's own use of the feature (`OfferCheck.caller_may_use`: a level or a Deny that keeps a person from agent
+  sessions keeps them from a run's session too, started by hand or by a move; the run is `failed` with the refusal,
+  and the board still reads). A resume and a prompt are checked so too. A cancel, a stop and a
   read of the state are the work service's account's (`work`, policy `builtin.work`): `GetSession`, `ReadEvents` and
   `Cancel` on the sessions under a `work:project`, and no other `agent_session` action. Only the session's owner
   prompts it or answers its requests.
