@@ -1,0 +1,232 @@
+"""The work catalog: the actions and levels of its design, its subjects, and what the built-in roles of a workspace
+give in its projects."""
+
+import pytest
+
+from naas_abi_core.engine.call_context import as_service_account
+from naas_abi_core.services.iam.adapters.secondary.IAMStoreMemory import IAMStoreMemory
+from naas_abi_core.services.iam.catalog import ActionCatalog, CatalogError, ResourceType
+from naas_abi_core.services.iam.IAMService import IAMService
+from naas_abi_core.services.iam.kernel_catalogs import kernel_catalogs
+from naas_abi_core.services.iam.tests.iam_harness import NEXUS, IAMHarness
+from naas_abi_core.services.work.iam_catalog import (
+    CATALOG,
+    EVENTS_PREFIX,
+    SUBJECT_PREFIX,
+    TRANSFER_PREFIX,
+)
+
+LEVELS = {
+    "ListProjects": "list",
+    "GetProject": "read",
+    "CreateProject": "admin",
+    "UpdateProject": "admin",
+    "DeleteProject": "admin",
+    "ImportProject": "admin",
+    "ListTasks": "list",
+    "GetTask": "read",
+    "CreateTask": "write",
+    "UpdateTask": "write",
+    "MoveTask": "write",
+    "ArchiveTask": "write",
+    "AddNote": "write",
+    "AddFile": "write",
+    "LinkTasks": "write",
+    "StartRun": "write",
+    "StopRun": "write",
+    "DeleteTask": "admin",
+    "ApproveStage": "admin",
+    "LandTask": "admin",
+    "ListWorkflows": "list",
+    "GetWorkflow": "read",
+    "CreateWorkflow": "admin",
+    "UpdateWorkflow": "admin",
+    "DeleteWorkflow": "admin",
+    "ListSchedules": "list",
+    "GetSchedule": "read",
+    "CreateSchedule": "admin",
+    "UpdateSchedule": "admin",
+    "DeleteSchedule": "admin",
+    "GetCoordinator": "read",
+    "TalkToCoordinator": "write",
+    "ConfigureCoordinator": "admin",
+    "ApproveRequest": "admin",
+}
+
+
+def test_every_action_of_the_design_at_its_level():
+    assert {a.name: a.level for a in CATALOG.actions} == LEVELS
+    assert (CATALOG.service, CATALOG.version) == ("work", 1)
+
+
+def test_each_action_names_its_subjects_under_the_prefix():
+    subjects = [s for a in CATALOG.actions for s in a.subjects]
+    assert all(a.subjects for a in CATALOG.actions)
+    assert all(s.startswith(f"{SUBJECT_PREFIX}.") for s in subjects)
+    # One action for each operation; the transfer stream is shared by the file operations.
+    operations = [
+        s
+        for s in subjects
+        if not s.startswith((f"{TRANSFER_PREFIX}.", f"{EVENTS_PREFIX}."))
+    ]
+    assert len(operations) == len(set(operations))
+
+
+def test_a_file_s_bytes_travel_on_the_transfer_stream():
+    """`AddFile` uploads (its `write` included); `GetTask` reads a file and a run's events, and never uploads."""
+    actions = {a.name: set(a.subjects) for a in CATALOG.actions}
+    stream = {
+        f"{TRANSFER_PREFIX}.open",
+        *(f"{TRANSFER_PREFIX}.*.{step}" for step in ("start", "read", "close")),
+    }
+    assert actions["AddFile"] == stream | {f"{TRANSFER_PREFIX}.*.write"}
+    events = {
+        f"{EVENTS_PREFIX}.open",
+        *(f"{EVENTS_PREFIX}.*.{step}" for step in ("start", "read", "close")),
+    }
+    assert actions["GetTask"] == stream | events | {f"{SUBJECT_PREFIX}.get_task"}
+
+
+def test_a_run_s_events_travel_on_their_own_stream_that_only_get_task_names():
+    """A reader of the task reads its runs' events; no action uploads on that stream."""
+    named = {
+        a.name
+        for a in CATALOG.actions
+        for s in a.subjects
+        if s.startswith(EVENTS_PREFIX)
+    }
+    assert named == {"GetTask"}
+    assert not any(
+        s.startswith(EVENTS_PREFIX) and s.endswith(".write")
+        for a in CATALOG.actions
+        for s in a.subjects
+    )
+
+
+def test_a_project_is_a_container_of_a_workspace_and_a_part_of_it():
+    project = CATALOG.resource_type("project")
+    assert project is not None
+    assert (project.container, project.parents, project.parent_roles) == (
+        True,
+        ("nexus:workspace",),
+        True,
+    )
+    assert CATALOG.container_action("project", "creates").name == "CreateProject"
+    assert CATALOG.container_action("project", "deletes").name == "DeleteProject"
+
+
+def test_the_kernel_registers_it():
+    assert CATALOG in kernel_catalogs()
+
+
+def test_only_a_container_in_containers_takes_its_parent_roles():
+    for resource_type in (
+        ResourceType("thing", parent_roles=True),
+        ResourceType("box", container=True, parent_roles=True),
+        ResourceType("box", container=True, parents=("-",), parent_roles=True),
+    ):
+        with pytest.raises(CatalogError, match="parent's roles"):
+            ActionCatalog(
+                "demo",
+                1,
+                resource_types=(resource_type,),
+                actions=(),
+            )
+
+
+def test_the_flag_survives_the_stored_format_and_the_wire():
+    from naas_abi_core.services.iam.adapters.iam_nats_codec import (
+        catalog_from_pb,
+        catalog_to_pb,
+    )
+
+    stored = ActionCatalog.from_dict(CATALOG.to_dict(stored=True), stored=True)
+    assert stored.resource_type("project").parent_roles is True
+    assert stored == CATALOG
+    assert catalog_from_pb(catalog_to_pb(CATALOG)) == CATALOG
+
+
+@pytest.fixture
+def h() -> IAMHarness:
+    iam = IAMService(IAMStoreMemory())
+    iam.bootstrap()
+    iam._register_catalog(NEXUS)
+    iam._register_catalog(CATALOG)
+    return IAMHarness(iam)
+
+
+def _project(h: IAMHarness, ws: str, project_id: str) -> str:
+    workspace = h.register(ws)
+    with as_service_account("engine"):
+        return h.iam.register_container(
+            "work", "project", project_id, parent=workspace
+        ).name
+
+
+@pytest.mark.parametrize(
+    "role, allowed",
+    [
+        ("viewer", {"ListTasks", "GetTask", "GetProject", "GetWorkflow"}),
+        (
+            "member",
+            {
+                "ListTasks",
+                "GetTask",
+                "GetProject",
+                "GetWorkflow",
+                "CreateTask",
+                "MoveTask",
+                "StartRun",
+            },
+        ),
+        (
+            "admin",
+            {
+                "ListTasks",
+                "GetTask",
+                "GetProject",
+                "GetWorkflow",
+                "CreateTask",
+                "MoveTask",
+                "StartRun",
+                "UpdateWorkflow",
+                "ApproveStage",
+                "CreateProject",
+                "DeleteProject",
+            },
+        ),
+    ],
+)
+def test_the_roles_of_a_workspace_reach_its_projects(h, role, allowed):
+    project = _project(h, "ws-1", "7")
+    workspace = project.rsplit("/work:project/", 1)[0]
+    user = h.user(role)
+    h.attach(f"builtin.{role}", user.id, workspace)
+    names = {
+        "ListTasks": f"{project}/work:task/3",
+        "GetTask": f"{project}/work:task/3",
+        "GetProject": project,
+        "GetWorkflow": f"{workspace}/work:workflow/1",
+        "CreateTask": f"{project}/work:task/-",
+        "MoveTask": f"{project}/work:task/3",
+        "StartRun": f"{project}/work:task/3",
+        "UpdateWorkflow": f"{workspace}/work:workflow/1",
+        "ApproveStage": f"{project}/work:task/3",
+        "CreateProject": f"{workspace}/work:project/8",
+        "DeleteProject": project,
+    }
+    held = {
+        action
+        for action, name in names.items()
+        if h.allowed(f"work:{action}", name, user)
+    }
+    assert held == allowed
+
+
+def test_a_role_of_another_workspace_reaches_nothing_in_a_project(h):
+    project = _project(h, "ws-1", "7")
+    other = h.register("ws-2")
+    user = h.user("eve")
+    h.attach("builtin.admin", user.id, other)
+    assert not h.allowed("work:GetTask", f"{project}/work:task/3", user)
+    assert not h.allowed("work:GetProject", project, user)

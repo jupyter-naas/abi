@@ -42,6 +42,7 @@ from naas_abi_core.services.work.runs.domain.models import (
     SecretInfo,
     SessionFailed,
     SessionState,
+    SessionUnavailable,
     StageAgent,
     StageRecipe,
     Start,
@@ -2382,6 +2383,36 @@ async def test_leaving_qa_has_its_helper_stop_what_it_started_before_its_session
         "the task left QA",
     )
     assert w.tasks.agents() == ()
+
+
+async def test_a_helper_whose_state_is_not_read_is_not_taken_to_have_its_note():
+    """No answer is no telling: the helper may not have begun its turn on the note yet."""
+    w = await setup(task(stage="ready"), wake_wait=5.0, stop_wait=5.0)
+    await in_qa(w)
+    helper = await started(w, "qa")
+    at_rest(w, helper)
+    read = w.sessions.state
+    unanswered = [helper.session_id]
+
+    async def state(session_id):
+        if w.sessions.prompted and unanswered:
+            unanswered.pop()
+            # The turn on the note has not begun: the next read finds it at rest.
+            w.sessions.set_state(session_id, SessionState.IDLE)
+            raise SessionUnavailable("the agent session service does not answer")
+        return await read(session_id)
+
+    w.sessions.state = state
+    w.service.task_moved(12, "done", w.tasks.put_in("done"))
+    await asyncio.sleep(0.05)
+    assert not unanswered
+    assert (await session(w, helper.id)).live  # it is still to take the note
+    w.sessions.set_state(helper.session_id, SessionState.RUNNING)  # it takes it
+    await asyncio.sleep(0.02)
+    at_rest(w, helper)  # it stopped what it started
+    await w.service.settled()
+
+    assert (await session(w, helper.id)).status is RunStatus.STOPPED
 
 
 async def test_a_helper_asking_you_to_allow_its_teardown_waits_for_you():

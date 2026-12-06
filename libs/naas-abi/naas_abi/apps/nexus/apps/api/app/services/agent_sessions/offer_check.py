@@ -2,7 +2,9 @@
 ``OfferCheck`` port): Nexus registers it at start.
 
 The service asks with a session's container, the container of its start call,
-at a start, at a resume, and at each prompt:
+at a start, at a resume, and at each prompt. That container is a workspace's,
+or a work project's in a workspace (``.../nexus:workspace/W/work:project/P``: a
+work run's session), whose workspace's offer applies:
 
 * the feature ``agent_session`` is offered when the deployment enables it
   (``feature_exists``) and the workspace's offer ("<W> access") names it, or
@@ -10,8 +12,14 @@ at a start, at a resume, and at each prompt:
 * a model is offered when the offer's Models section names it, or names
   every model (``workspace_models.models_of``).
 
-Outside a workspace, nothing is offered. The routes check the caller's own use
-of the feature (``nexus:UseFeature``) on top of this, at each call.
+Outside a workspace, and in any other container, nothing is offered.
+
+``caller_may_use``: the caller's own use of the feature, ``nexus:UseFeature`` on
+the workspace's ``nexus:feature/agent_session``, as the call's context gives the
+caller. The service asks it at a start, a resume, a prompt and an answer, so
+that a level or a Deny that keeps someone from the feature holds for every
+caller of the service (a work run's start, a call over NATS), not only for the
+agent session routes, which check it too.
 
 The offer is read on Nexus's loop, where its database sessions live, from the
 service's worker thread, which waits. An offer this cannot read raises: the
@@ -24,14 +32,56 @@ import asyncio
 import time
 from typing import Any
 
-from naas_abi.apps.nexus.apps.api.app.services.iam import authz
-from naas_abi.apps.nexus.apps.api.app.services.iam.names import is_workspace_container
+from naas_abi.apps.nexus.apps.api.app.services.iam import authz, runtime
+from naas_abi.apps.nexus.apps.api.app.services.iam.names import (
+    SERVICE,
+    WORKSPACE,
+    is_workspace_container,
+    nexus_resource,
+)
 from naas_abi.apps.nexus.apps.api.app.services.iam.workspace_models import models_of
 from naas_abi_core.services.agent_session.ProfilePorts import OfferCheck
+from naas_abi_core.services.iam import names as core_names
 
 FEATURE = "agent_session"
 # How long the service waits for a workspace's offer before it refuses.
 READ_SECONDS = 10.0
+USE_FEATURE = "nexus:UseFeature"
+# The containers in a workspace whose sessions use the workspace's offer: a work project.
+NESTED = frozenset({("work", "project")})
+
+
+def workspace_container_of(container: str | None) -> str | None:
+    """The container of the workspace whose offer applies to ``container``: the
+    workspace's own, or the workspace of a work project in it. None for any other
+    container (a scope below one, an organization, the platform): nothing is
+    offered there."""
+    if not container:
+        return None
+    if is_workspace_container(container):
+        return container
+    if core_names.is_below(container):
+        return None
+    try:
+        steps = core_names.parse_container(container)
+    except (TypeError, ValueError):
+        return None
+    at = next(
+        (
+            i
+            for i in range(len(steps) - 1, -1, -1)
+            if (steps[i].service, steps[i].type) == (SERVICE, WORKSPACE)
+        ),
+        None,
+    )
+    if at is None or at == len(steps) - 1:
+        return None
+    if any((step.service, step.type) not in NESTED for step in steps[at + 1 :]):
+        return None
+    workspace = core_names.PLATFORM
+    for step in steps[: at + 1]:
+        workspace = core_names.container_name(step.service, step.type, step.value, parent=workspace)
+    return workspace if is_workspace_container(workspace) else None
 
 
 class OfferNotReadError(RuntimeError):
@@ -59,25 +109,33 @@ class WorkspaceOfferCheck(OfferCheck):
         future = asyncio.run_coroutine_threadsafe(authz.AUTHZ.offer_of(container), self._loop)
         return future.result(READ_SECONDS)
 
-    @staticmethod
-    def _in_workspace(container: str | None) -> bool:
-        return bool(container) and is_workspace_container(container or "")
-
     def feature_offered(self, container: str | None) -> bool:
-        if not authz.feature_exists(FEATURE) or not self._in_workspace(container):
+        workspace = workspace_container_of(container)
+        if not authz.feature_exists(FEATURE) or workspace is None:
             return False
-        offer = self._offer(container or "")
+        offer = self._offer(workspace)
         return offer is None or FEATURE in offer.features
 
     def model_offered(self, container: str | None, model: str) -> bool:
-        if not self._in_workspace(container):
+        workspace = workspace_container_of(container)
+        if workspace is None:
             return False
-        return models_of(self._offer(container or "")).allows(model)
+        return models_of(self._offer(workspace)).allows(model)
 
     def default_model(self, container: str | None) -> str | None:
-        if not self._in_workspace(container):
+        workspace = workspace_container_of(container)
+        if workspace is None:
             return None
-        return models_of(self._offer(container or "")).default
+        return models_of(self._offer(workspace)).default
+
+    def caller_may_use(self, container: str | None) -> bool:
+        """Whether the call's caller may use the feature in the workspace of
+        ``container`` (IAM, as the call's context: a person through ``api``)."""
+        workspace = workspace_container_of(container)
+        if not authz.feature_exists(FEATURE) or workspace is None:
+            return False
+        switch = nexus_resource("feature", container=workspace, id=FEATURE)
+        return bool(runtime.iam().authorize(USE_FEATURE, switch).allowed)
 
 
 NOT_SERVING = (
@@ -104,4 +162,11 @@ def install(service: Any, loop: asyncio.AbstractEventLoop, *, offer_check: bool 
         raise RuntimeError(NOT_SERVING)
 
 
-__all__ = ["FEATURE", "NOT_SERVING", "OfferNotReadError", "WorkspaceOfferCheck", "install"]
+__all__ = [
+    "FEATURE",
+    "NOT_SERVING",
+    "OfferNotReadError",
+    "WorkspaceOfferCheck",
+    "install",
+    "workspace_container_of",
+]

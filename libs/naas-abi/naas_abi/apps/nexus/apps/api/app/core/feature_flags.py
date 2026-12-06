@@ -52,6 +52,10 @@ KNOWN_FEATURE_KEYS: tuple[str, ...] = (
     "agent_session",
     # The workspace's vector collections: list, inspect, search; owners and admins write.
     "vectors",
+    # Work: projects, tasks and workflows (the core work service). Ships off: not in the
+    # default enabled_features; the platform admin offers it in Platform settings › Access ›
+    # Features. "tasks" (/api/tasks) stays until Workspace Tasks retires.
+    "work",
 )
 
 # Settings always stayed reachable: the workspace feature sets an override made

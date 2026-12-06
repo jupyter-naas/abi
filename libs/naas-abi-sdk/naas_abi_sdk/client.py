@@ -25,6 +25,7 @@ from naas_abi_sdk.source_control import SourceControlClient
 from naas_abi_sdk.transport import Transport
 from naas_abi_sdk.triple_store import TripleStoreClient
 from naas_abi_sdk.vector_store import VectorStoreClient
+from naas_abi_sdk.work import WorkClient
 
 
 class ABIClient:
@@ -56,6 +57,7 @@ class ABIClient:
         self.source_control = SourceControlClient(self._transport)
         self.triple_store = TripleStoreClient(self._transport)
         self.vector_store = VectorStoreClient(self._transport)
+        self.work = WorkClient(self._transport)
 
     async def __aenter__(self) -> ABIClient:  # noqa: PYI034 - Python 3.10 without typing_extensions
         return self

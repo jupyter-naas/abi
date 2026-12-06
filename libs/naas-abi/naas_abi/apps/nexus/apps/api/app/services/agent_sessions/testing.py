@@ -291,6 +291,8 @@ class SseReader:
     stop_when: Callable[[SseEvent], bool] | None = None
     events: list[SseEvent] = field(default_factory=list)
     comments: list[str] = field(default_factory=list)
+    # The messages with no ``id`` (a run stream's ``end``), as (event, data).
+    without_id: list[tuple[str, dict[str, Any]]] = field(default_factory=list)
     status: int | None = None
     response_headers: dict[str, str] = field(default_factory=dict)
     ended: bool = False
@@ -333,6 +335,10 @@ class SseReader:
                         message[name] = value
                         continue
                     if not message:
+                        continue
+                    if "id" not in message:
+                        self.without_id.append((message["event"], json.loads(message["data"])))
+                        message = {}
                         continue
                     event = SseEvent(
                         id=int(message["id"]),

@@ -75,6 +75,10 @@ class ResourceType:
     # ``-`` for the platform; empty: any (Nexus's workspace: an organization or
     # the platform).
     parents: tuple[str, ...] = ()
+    # A container type that is a part of its parent: the built-in roles of its
+    # parent count at it and at what it holds, as if attached at it (``roles.py``;
+    # a work project in a workspace, whose people reach its tasks).
+    parent_roles: bool = False
 
 
 @dataclass(frozen=True)
@@ -181,6 +185,7 @@ class ActionCatalog:
                     **({"platform_companions": True} if t.platform_companions else {}),
                     **({"no_membership_roles": True} if t.no_membership_roles else {}),
                     **({"parents": list(t.parents)} if t.parents else {}),
+                    **({"parent_roles": True} if t.parent_roles else {}),
                 }
                 for t in self.resource_types
             ],
@@ -249,6 +254,7 @@ class ActionCatalog:
                         platform_companions=bool(t.get("platform_companions", False)),
                         no_membership_roles=bool(t.get("no_membership_roles", False)),
                         parents=tuple(t.get("parents", ()) or ()),
+                        parent_roles=bool(t.get("parent_roles", False)),
                     )
                     for t in data.get("resource_types", ())
                 ),
@@ -319,7 +325,9 @@ def _catalog_errors(catalog: ActionCatalog) -> list[str]:
                 "creates on it (registering one)"
             )
         if t.parents and not t.container:
-            errors.append(f"resource type {t.name}: only a container type names parents")
+            errors.append(
+                f"resource type {t.name}: only a container type names parents"
+            )
         for parent in t.parents:
             service, colon, type_name = parent.partition(":")
             if parent != "-" and not (
@@ -338,6 +346,11 @@ def _catalog_errors(catalog: ActionCatalog) -> list[str]:
             errors.append(
                 f"resource type {t.name}: only a container type keeps out the "
                 "roles at ${my workspaces}"
+            )
+        if t.parent_roles and (not t.container or not t.parents or "-" in t.parents):
+            errors.append(
+                f"resource type {t.name}: only a container type whose parents are "
+                "containers takes its parent's roles"
             )
     action_names = [a.name for a in catalog.actions]
     if len(set(action_names)) != len(action_names):

@@ -82,6 +82,7 @@ help:
 	@echo "  test-document-core       Run document tests (set DOCUMENT_TEST_POSTGRES_DSN for PostgreSQL)"
 	@echo "  test-event-core          Run event and activity log tests (set EVENT_TEST_POSTGRES_DSN, DOCUMENT_TEST_POSTGRES_DSN)"
 	@echo "  test-work-core           Run work service tests (set DOCUMENT_TEST_POSTGRES_DSN for PostgreSQL)"
+	@echo "  test-work-nexus          Run the work routes and their live changes (needs nats-server; set DOCUMENT_TEST_POSTGRES_DSN)"
 	@echo "  test-agent-memory-core   Run agent memory migration tests (set DOCUMENT_TEST_POSTGRES_DSN for PostgreSQL)"
 	@echo "  test-api-init            Test API initialization with production secrets"
 	@echo "  test-api-init-container  Test API initialization in containerized environment"
@@ -413,6 +414,13 @@ test-work-core:
 	@ uv run --project libs/naas-abi-core --all-extras python -m pytest -c libs/naas-abi-core/pyproject.toml libs/naas-abi-core/naas_abi_core/services/work -q
 
 .PHONY: test-work-core
+
+# The work routes (/api/work) and their live changes across two API processes, on SQLite documents and on
+# PostgreSQL when the DSN is set; the tests over NATS need nats-server on PATH
+test-work-nexus:
+	@ uv run python -m pytest --import-mode=importlib libs/naas-abi/naas_abi/apps/nexus/apps/api/app/services/work -q
+
+.PHONY: test-work-nexus
 
 # Event log and activity log adapters, on PostgreSQL when the DSNs are set
 test-event-core:
