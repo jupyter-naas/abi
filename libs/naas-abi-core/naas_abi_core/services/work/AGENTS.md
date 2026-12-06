@@ -187,7 +187,11 @@ start and resume fails with "agent sessions are not available"); `WorkHost(..., 
 - **A stop** cancels the turn in progress (the session stays open, and can be resumed). In a process that does not run
   the agent (no runner) the `agent_session` service refuses the cancel: the stop is `WorkUnavailable` (`SessionUnavailable`)
   and the run is unchanged, so the user sees the true result. So is a stop where the session's state cannot be read
-  (a service that does not answer): `state` raises `SessionUnavailable`, never "nothing to stop". With the work lease,
+  (a service that does not answer): `state` raises `SessionUnavailable`, never "nothing to stop". An agent session is
+  never deleted, so a stop whose read of the session is refused for the `work` account (IAM's refusal, or "no such
+  session", which IAM gives a caller that may not see it: a session not under a `work:project`, or no `builtin.work`
+  on the account yet) cancels nothing and is not "stopped": the stop says "Couldn't stop it: ..." (`SessionFailed`).
+  A refused read of the state is `SessionUnavailable` (no telling), and only "no such session" reads None. With the work lease,
   the serving engine runs both the work host and the `agent_session` runner, so a stop through the API reaches the
   engine that runs the agent. An automatic stop (a task that leaves a column, is archived or deleted, a base refused)
   that this process cannot do keeps the run live, with `error` "Couldn't stop it: ..." (logged) and `stop_due`: its

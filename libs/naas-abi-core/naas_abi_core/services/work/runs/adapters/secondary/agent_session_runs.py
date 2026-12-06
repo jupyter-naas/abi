@@ -12,7 +12,10 @@ states (`AgentSessionRunEvents`, the `RunEvents` port's binding).
   `GetSession`, `ReadEvents` and `Cancel` on the sessions under a `work:project`, and no other `agent_session` action.
   A stop cancels the turn in progress: the session stays open until the `agent_session` service stops its idle agent,
   and it can be resumed. A stop in a process that runs no agent fails with `SessionUnavailable`: nothing was done. So
-  does a read of the state that does not reach the service: it is never "nothing to stop".
+  does a read of the state that does not reach the service: it is never "nothing to stop". An agent session is never
+  deleted, so a stop that the account may not read the session for (a refusal, or "no such session", which is what
+  IAM gives a caller that may not see it) fails with `SessionFailed`: it is never "ended already" either. A read of
+  the state that is refused is `SessionUnavailable` (no telling); only "no such session" reads None.
 - A refusal to a person who does not own the session says so (`NOT_THE_OWNER`) for the caller's own calls. A call as
   the account, and each refusal over NATS (a plain `PermissionDeniedError`), gives the service's own text.
 
@@ -76,6 +79,7 @@ NOT_THE_OWNER = (
     "Only the person this run's agent session belongs to resumes it or prompts it."
 )
 NO_TASK = "Only the agent sessions of tasks start here."
+NOT_READ = "The work service cannot read this agent session, so it was not stopped."
 # The starts a repeat is answered for: a repeat comes soon after its start (a retry).
 REMEMBERED_STARTS = 1024
 
@@ -170,9 +174,17 @@ class AgentSessionRuns:
         await _as_account(lambda: self._sessions.cancel(session_id))
 
     async def stop(self, session_id: str) -> None:
-        state = await self.state(session_id)
-        if state is None or state.ended:
-            return  # ended already, or never seen: nothing to stop
+        try:
+            session = await _as_account(lambda: self._sessions.get(session_id))
+        except SessionUnavailable:
+            raise  # no telling: never read as "nothing to stop"
+        except SessionFailed as failed:
+            # A run's session is never deleted: one the account cannot read is not stopped, and is not "ended".
+            if isinstance(failed.__cause__, SessionNotFoundError):
+                raise SessionFailed(NOT_READ) from failed.__cause__
+            raise
+        if run_state(session.state).ended:
+            return  # ended already: nothing to stop
         await self.cancel(session_id)
 
     async def state(self, session_id: str) -> SessionState | None:
@@ -180,8 +192,11 @@ class AgentSessionRuns:
             session = await _as_account(lambda: self._sessions.get(session_id))
         except SessionUnavailable:
             raise  # no telling: never read as "nothing to stop"
-        except SessionFailed:
-            return None
+        except SessionFailed as failed:
+            if isinstance(failed.__cause__, SessionNotFoundError):
+                return None
+            # A refusal tells nothing of the state: never read as "gone".
+            raise SessionUnavailable(str(failed)) from failed.__cause__
         return run_state(session.state)
 
     def events(self, session_id: str, after_seq: int = 0) -> SessionEventStream:

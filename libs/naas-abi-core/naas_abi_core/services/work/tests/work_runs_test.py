@@ -75,6 +75,7 @@ from naas_abi_core.services.work.WorkPorts import (
     NewProject,
     NewTask,
     Run,
+    WorkInvalid,
     WorkNotFound,
     WorkUnavailable,
 )
@@ -895,3 +896,78 @@ def test_a_prompt_while_a_turn_runs_says_so_when_the_state_cannot_be_read():
         asyncio.run(runs.prompt("s1", "text"))
     assert not isinstance(failed.value, SessionUnavailable)
     assert isinstance(failed.value.__cause__, TurnRunningError)
+
+
+class ReadRefused:
+    """The `agent_session` service as an account that may not read a session finds it: `error` for each read of a
+    session, the service itself for the rest."""
+
+    def __init__(self, inner: Any, error: Callable[[str], Exception]) -> None:
+        self._inner = inner
+        self._error = error
+
+    def get(self, session_id: str) -> Any:
+        raise self._error(session_id)
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._inner, name)
+
+
+def _not_seen(session_id: str) -> Exception:
+    # What IAM gives a caller that may not see the session.
+    return SessionNotFoundError(session_id)
+
+
+def _refused(session_id: str) -> Exception:
+    return PermissionDeniedError(
+        "agent_session:GetSession", f"agent_session:session/u/{session_id}"
+    )
+
+
+@pytest.mark.parametrize("refusal", [_not_seen, _refused], ids=["not_seen", "refused"])
+def test_a_stop_that_may_not_read_the_session_is_not_done(
+    world: World, project, monkeypatch, refusal
+):
+    """A run's agent session is never deleted: a stop whose read of it is refused (the session is not under a
+    project, or the work account has no `builtin.work` yet) cancels nothing, and never says "stopped"."""
+    task_id, started = _started_task(world, project)
+    monkeypatch.setattr(world.runs, "_sessions", ReadRefused(world.agent, refusal))
+    with world.as_("max"), pytest.raises(WorkInvalid) as refused:
+        world.work.stop_run(task_id, started.id)
+    assert "Couldn't stop it" in str(refused.value)
+    run = world.run_of(task_id)
+    assert run.status in ("running", "needs_you")
+    assert run.error is not None and "Couldn't stop it" in run.error
+    assert "turn_end" not in world.kinds(sid(started))
+    monkeypatch.undo()
+    world.release(sid(started))
+
+
+def test_a_refused_read_of_a_session_s_state_is_no_telling_and_not_gone():
+    class Sessions:
+        def __init__(self, error: Exception) -> None:
+            self.error = error
+            self.cancels: list[str] = []
+
+        def get(self, session_id: str) -> Any:
+            raise self.error
+
+        def cancel(self, session_id: str) -> bool:
+            self.cancels.append(session_id)
+            return True
+
+    refused = Sessions(_refused("s1"))
+    runs = AgentSessionRuns(refused, lambda workspace, project: "c")
+    with pytest.raises(SessionUnavailable):
+        asyncio.run(runs.state("s1"))
+    with pytest.raises(SessionFailed) as failed:
+        asyncio.run(runs.stop("s1"))
+    assert not isinstance(failed.value, SessionUnavailable)
+
+    not_seen = Sessions(_not_seen("s1"))
+    runs = AgentSessionRuns(not_seen, lambda workspace, project: "c")
+    assert asyncio.run(runs.state("s1")) is None
+    with pytest.raises(SessionFailed) as failed:
+        asyncio.run(runs.stop("s1"))
+    assert not isinstance(failed.value, SessionUnavailable)
+    assert refused.cancels == not_seen.cancels == []
