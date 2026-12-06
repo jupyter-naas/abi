@@ -88,7 +88,9 @@ class RunEventStream(SessionEventStream):
     ``stream``, which starts at most ``REPLAY_EVENTS`` events before it (``replay_from``):
     the events up to ``after_seq`` are read for the turn in progress, never given.
     ``read_run``: the run as stored now; None when it is gone, or the caller may no
-    longer read it (the stream then ends)."""
+    longer read it (the stream then ends). ``checked_at``: the time taken just before
+    ``run`` was read (now by default): the events up to it are of the stay ``run`` shows,
+    and a later one waits for a read of the run."""
 
     def __init__(
         self,
@@ -100,6 +102,7 @@ class RunEventStream(SessionEventStream):
         sleep: Callable[[float], None] = time.sleep,
         *,
         after_seq: int = 0,
+        checked_at: datetime | None = None,
     ) -> None:
         self._stream = stream
         self._after = after_seq
@@ -109,7 +112,7 @@ class RunEventStream(SessionEventStream):
         self._sleep = sleep
         self._session_id = run.session_id
         self._since = stay_start(run)
-        self._checked_at = clock()
+        self._checked_at = checked_at if checked_at is not None else clock()
         self._checked_mono = monotonic()
         # An event later than the last read: it waits for the next one.
         self._held: SessionEvent | None = None

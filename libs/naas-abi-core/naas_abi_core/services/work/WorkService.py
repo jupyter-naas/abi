@@ -36,6 +36,7 @@ import contextvars
 import dataclasses
 import logging
 from collections.abc import Awaitable, Callable, Mapping, Sequence
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, TypeVar
 
 from naas_abi_core.engine.call_context import call_subject, current_call_context
@@ -769,6 +770,9 @@ class WorkService(ServiceBase):
         serving) is raised by the stream's `read`, which does not end it: the reader opens it again after the last
         `seq` it got (over NATS, on the next engine). Open it, `WorkNotFound`: no such run, or it has no session yet;
         `WorkUnavailable`: the agent sessions of runs are not read in this process."""
+        # Taken before the run is read: an event after it waits for the stream's next read of the run, also when
+        # opening the session takes long (over NATS) and the run ends meanwhile.
+        read_at = datetime.now(UTC)
         run = self._run_of(task_id, run_id)
         if run is None or run.session_id is None:
             raise WorkNotFound(f"No run {run_id} with a session on task #{task_id}")
@@ -790,7 +794,9 @@ class WorkService(ServiceBase):
                 # now, so the stream must not end (the reader opens it again).
                 return None
 
-        return RunEventStream(stream, run, read_run, after_seq=after_seq)
+        return RunEventStream(
+            stream, run, read_run, after_seq=after_seq, checked_at=read_at
+        )
 
     def _run_of(self, task_id: int, run_id: str) -> Run | None:
         """The run of the task, as the caller reads it (`GetTask`, as `get_task` checks it). It reads the task's

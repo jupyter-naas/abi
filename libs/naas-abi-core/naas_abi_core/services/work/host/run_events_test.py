@@ -143,6 +143,28 @@ def test_a_live_run_is_read_at_most_once_in_the_check_time():
     assert not stream.ended
 
 
+def test_events_after_the_first_read_of_the_run_wait_for_the_next_one():
+    """The run was read at 11, and the stream was made at 14 (the session took long to open): the run ended at 12,
+    and what its owner did at 13 is not of the stay."""
+    time = Time(14)
+    ended = dataclasses.replace(RUN, status="stopped", ended_at=at(12))
+    stream = RunEventStream(
+        Events(
+            time,
+            event(1, 10.5, turn=None),
+            event(2, 13, EventKind.USER_MESSAGE, turn="t2"),
+        ),
+        RUN,
+        Stored(time, (0, ended)),
+        clock=time.clock,
+        monotonic=time.monotonic,
+        sleep=time.sleep,
+        checked_at=at(11),
+    )
+    assert [seq for seq, _ in read_all(stream, time, until=30)] == [1]
+    assert stream.ended
+
+
 def test_a_run_that_ended_meanwhile_gives_its_last_turn_then_nothing():
     time = Time(11)
     ended = ended_at_30()
