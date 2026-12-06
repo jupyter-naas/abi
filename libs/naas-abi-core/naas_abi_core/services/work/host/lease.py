@@ -9,15 +9,26 @@ A process sees an expiry on its own clock: the version did not move for the leas
 version. So the hosts' clocks are never compared, as with the engine's lease. The holder counts its time from before
 its write, and another process counts from after its read of that write: the holder stops before the other takes it.
 A process that loses a renewal stops serving at once.
+
+A renewal is lost only when another process wrote the lease first (a version conflict), or when the lease runs out on
+this process's clock. A renewal that gets no answer (a timeout, a dropped connection) may have been written: the
+holder keeps the lease while its time lasts, and its next renewal finds the stored lease its own by its `owner`, at
+whatever version it has, and renews it there.
 """
 
 from __future__ import annotations
 
+import logging
 import time
 import uuid
 from collections.abc import Callable
 
-from naas_abi_core.services.document.DocumentPort import DocumentError, FieldSpec
+from naas_abi_core.services.document.DocumentPort import (
+    DocumentNotFound,
+    FieldSpec,
+    UniqueViolation,
+    VersionConflict,
+)
 from naas_abi_core.services.work.store.documents import (
     Collection,
     Partition,
@@ -30,8 +41,12 @@ LEASES = Collection(
     "platform",
     (FieldSpec(name="owner", type="string"),),
 )
+log = logging.getLogger(__name__)
+
 LEASE_ID = "work"
 LEASE_SECONDS = 30.0
+# What a write of the lease raises when another process wrote it first.
+_TAKEN = (VersionConflict, UniqueViolation, DocumentNotFound)
 
 
 class WorkLease:
@@ -70,23 +85,27 @@ class WorkLease:
 
     async def hold(self) -> bool:
         """Takes the lease when it is free, or renews it once a third of it is gone. False when another process
-        holds it, or when the store refuses: this process then does not hold it."""
+        holds it (it wrote first), or when a read or a write gets no answer and this process's time ran out: this
+        process then does not hold it. A read or a write that gets no answer while its time lasts keeps it."""
         now = self._monotonic()
         if self._version is not None and now < self._until - (2 * self.seconds / 3):
             return True
         try:
             await self._store.ensure(LEASES)
             current = await self._store.get(LEASES, LEASE_ID)
-            if current is None:
-                version = 0
-            elif self._version is not None and current.version == self._version:
-                version = current.version  # this process's own: a renewal
-            elif self._free(current):
-                version = current.version
-            else:
-                self._lose()
-                return False
-            taking = self._version is None
+        except Exception:  # noqa: BLE001 - no answer: no telling who holds it
+            return self._kept()
+        if current is None:
+            version = 0
+        elif self._mine(current):
+            version = current.version  # a renewal, also after one whose reply was lost
+        elif self._free(current):
+            version = current.version
+        else:
+            self._lose()
+            return False
+        taking = self._version is None
+        try:
             self._version = await self._store.put(
                 LEASES,
                 LEASE_ID,
@@ -94,9 +113,11 @@ class WorkLease:
                 {"owner": self.owner, "seconds": self.seconds, "released": False},
                 if_version=version,
             )
-        except DocumentError:  # a conflict: another process took it first
+        except _TAKEN:  # another process wrote it first
             self._lose()
             return False
+        except Exception:  # noqa: BLE001 - no answer: it may have been written
+            return self._kept()
         if taking:
             self.term += 1
         self._until = now + self.seconds
@@ -110,19 +131,51 @@ class WorkLease:
         if version is None:
             return
         try:
-            await self._store.put(
-                LEASES,
-                LEASE_ID,
-                Partition.platform(),
-                {"owner": self.owner, "seconds": self.seconds, "released": True},
-                if_version=version,
-            )
-        except DocumentError:
-            pass  # another took it, or it expires anyway
+            await self._write_released(version)
+        except _TAKEN:
+            # A renewal whose reply was lost moved the version: the stored lease may still be this process's.
+            try:
+                current = await self._store.get(LEASES, LEASE_ID)
+                if (
+                    current is not None
+                    and current.data.get("owner") == self.owner
+                    and current.data.get("released") is not True
+                ):
+                    await self._write_released(current.version)
+            except Exception as exc:  # noqa: BLE001 - another took it, or it expires anyway
+                log.info("work lease: not released (%r): it expires", exc)
+        except Exception as exc:  # noqa: BLE001 - it expires anyway
+            log.info("work lease: not released (%r): it expires", exc)
+
+    async def _write_released(self, version: int) -> None:
+        await self._store.put(
+            LEASES,
+            LEASE_ID,
+            Partition.platform(),
+            {"owner": self.owner, "seconds": self.seconds, "released": True},
+            if_version=version,
+        )
 
     def forget(self) -> None:
         """Stops holding it without a write: it expires for the others."""
         self._lose()
+
+    def _mine(self, current: Stored) -> bool:
+        """Whether the stored lease is the one this process holds: its `owner`, not released, while this process
+        holds a lease. Its version may be past the one this process knows, when a renewal's reply was lost."""
+        return (
+            self._version is not None
+            and current.data.get("owner") == self.owner
+            and current.data.get("released") is not True
+        )
+
+    def _kept(self) -> bool:
+        """After a read or a write that got no answer: whether this process still holds the lease, by its own
+        count. It loses it once its time is out."""
+        if self.held:
+            return True
+        self._lose()
+        return False
 
     def _free(self, current: Stored) -> bool:
         """Whether another's lease is free: released, or its version did not move for its time since this process

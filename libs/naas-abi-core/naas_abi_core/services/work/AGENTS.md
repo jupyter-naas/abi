@@ -115,7 +115,11 @@ with its holder, how long the lease lasts, and whether it was released. Only the
 each call raises `WorkUnavailable`. The holder renews it once a third of it is gone (a new version each time), and
 counts its time from before its write. Another process takes it when it was released, or when its version did not
 move for the lease's time since it first read that version, on its own clock: the hosts' clocks are never compared.
-Each take starts a new term.
+Each take starts a new term. The holder loses it only when another process wrote it first (a version conflict), or
+when it runs out on the holder's clock. A read or a renewal that gets no answer (a timeout, a dropped connection, a
+short database fault) keeps it while its time lasts; a renewal written whose reply was lost is found at the next
+renewal: the stored lease with this process's `owner` is its own, at whatever version, and is renewed there (a
+release too).
 
 **The host** (`host/host.py`). The domains run on the host's own event loop, in a thread of its own; each operation
 runs there with the caller's `CallContext` (`WorkHost.run`). One task renews the lease, and it never waits for the
