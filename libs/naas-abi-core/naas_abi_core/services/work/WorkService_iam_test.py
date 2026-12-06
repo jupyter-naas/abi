@@ -159,6 +159,55 @@ def test_the_levels_of_a_workspace_on_its_board(h, work, people):
             work.link_tasks(task.id, mine.id)
 
 
+def test_a_create_past_a_gate_of_you_needs_approve_stage(h, work, people):
+    """A task made in Done (past QA to Done, on Standard) is an approval, as a move there is: a Member makes none, an
+    Admin does. Made in In progress, it approves nothing (Ready to In progress starts the work)."""
+    with h.as_(people["admin"]):
+        project = work.create_project(WS, NewProject("web"))
+        standard = next(w for w in work.list_workflows(WS) if w.default)
+        # A copy of Standard whose agents take QA to Done: no gate of you.
+        light = work.create_workflow(WS, "Light", copy_of=standard.id)
+        edges = [
+            {**edge, "by": "agents"}
+            if (edge["from"], edge["to"]) == ("qa", "done")
+            else edge
+            for edge in light.definition["edges"]
+        ]
+        assert edges != light.definition["edges"]
+        light = work.update_workflow(
+            WS, light.id, {**light.definition, "edges": edges}, light.version
+        )
+    with h.as_(people["member"]):
+        with pytest.raises(PermissionDeniedError):
+            work.create_task(project.id, NewTask("Ship it", stage="done"))
+        with pytest.raises(PermissionDeniedError):
+            work.create_task(
+                project.id, NewTask("Ship it", stage="done", idempotency_key="k1")
+            )
+        assert work.board(WS).tasks == ()
+        started = work.create_task(project.id, NewTask("Build it", stage="in_progress"))
+        assert started.stage == "in_progress"
+        # The gate is the chosen workflow's: on Light, Done approves nothing.
+        light_done = work.create_task(
+            project.id, NewTask("Ship it", stage="done", workflow_id=light.id)
+        )
+        assert light_done.stage == "done"
+    with h.as_(people["admin"]):
+        done = work.create_task(
+            project.id, NewTask("Ship it", stage="done", idempotency_key="k1")
+        )
+        assert done.stage == "done"
+    with h.as_(people["member"]):
+        # The repeat of the admin's keyed create is an approval too: the member gets nothing.
+        with pytest.raises(PermissionDeniedError):
+            work.create_task(
+                project.id, NewTask("Ship it", stage="done", idempotency_key="k1")
+            )
+        assert sorted(t.id for t in work.board(WS).tasks) == sorted(
+            [started.id, light_done.id, done.id]
+        )
+
+
 def test_a_link_to_a_task_the_caller_may_not_read_has_no_title(h, work, people):
     other_admin = h.user("other-admin")
     h.attach("builtin.admin", other_admin.id, h.register("ws-2"))

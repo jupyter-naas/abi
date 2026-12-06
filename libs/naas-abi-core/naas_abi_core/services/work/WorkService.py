@@ -16,7 +16,8 @@ workspace (`register_container`), and its container is deleted with it. An idemp
 A list gives what the caller may list (`ListProjects`, `ListTasks`, `ListWorkflows` on each item). A link to a task
 the caller may not read gives no title. A move that approves a stage (over a `you` edge at or after
 the first column that builds: QA to Done, on Standard) needs `ApproveStage` as well as `MoveTask`; so does a run
-start that moves the task over one.
+start that moves the task over one, and a create in a column past one (from the workflow's first column: Done, on
+Standard), on the new task's name.
 
 A run's agent session belongs to the person who starts the run (or moves its task), and is placed under the task's
 project: a run start also needs `agent_session:StartSession` there, as the caller, when runs start agent sessions
@@ -442,25 +443,34 @@ class WorkService(ServiceBase):
 
     def create_task(self, project_id: int, new: NewTask) -> Task:
         workspace = self._project_workspace(project_id)
-        self._require(
-            "CreateTask",
-            lambda: resource_name(
+
+        def new_task() -> str:
+            return resource_name(
                 SERVICE,
                 TASK,
                 NEW_ID,
                 container=self._project_name(project_id, workspace),
-            ),
-            f"No project {project_id}",
-        )
+            )
+
+        self._require("CreateTask", new_task, f"No project {project_id}")
         key = (
             f"{KEY_PREFIX}/{project_id}/{new.idempotency_key}"
             if new.idempotency_key
             else None
         )
         owner = call_subject()
+        # A task made past a gate of `you` (in Done, on Standard) is an approval, as a move there is: it needs
+        # `ApproveStage` on the new task. The workflow it follows is read in the same host operation as the create.
+        approves = new.stage is None or self._allowed("ApproveStage", new_task)
 
         async def create(work: WorkspaceWork) -> board_models.Task:
             async with work.project_lock(project_id):
+                if not approves and new.stage is not None:
+                    workflow = await work.board.new_workflow(
+                        project_id, new.workflow_id
+                    )
+                    if _crosses_a_gate(workflow, workflow.first, new.stage):
+                        raise _NeedsApproval()
                 return await work.board.create(
                     project_id,
                     new.title,
@@ -472,7 +482,13 @@ class WorkService(ServiceBase):
                     idempotency_key=key,
                 )
 
-        created = self._in(workspace, create)
+        try:
+            created = self._in(workspace, create)
+        except _NeedsApproval:
+            self._require("ApproveStage", new_task, f"No project {project_id}")
+            raise WorkConflict(
+                "The rights changed while the task was made: try again."
+            ) from None
         if created.project_id != project_id:
             raise WorkConflict(
                 "The idempotency key names a task of another project: use another key."
@@ -1096,7 +1112,7 @@ class WorkService(ServiceBase):
 
 
 class _NeedsApproval(Exception):
-    """A start that approves a stage, by a caller without `ApproveStage`."""
+    """A start, or a create, that approves a stage, by a caller without `ApproveStage`."""
 
 
 def _actor() -> Actor | None:

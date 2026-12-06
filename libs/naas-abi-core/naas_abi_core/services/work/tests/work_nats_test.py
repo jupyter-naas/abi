@@ -416,6 +416,25 @@ def test_over_nats_a_caller_without_the_right_is_refused(world: World, monkeypat
     assert uploads == []
 
 
+def test_over_nats_a_member_s_create_past_a_gate_of_you_is_refused(world: World):
+    """A task made in Done (past QA to Done, on Standard) is an approval: a Member's is refused over NATS and nothing
+    is made; an Admin's is made. Made in In progress, it approves nothing."""
+    work = world.served.client("api")
+    with world.as_("admin"):
+        project = work.create_project(WS, NewProject("web"))
+    with world.as_("member"):
+        with pytest.raises(PermissionDeniedError):
+            work.create_task(project.id, NewTask("Ship it", stage="done"))
+        assert work.board(WS).tasks == ()
+        started = work.create_task(project.id, NewTask("Build it", stage="in_progress"))
+        assert started.stage == "in_progress"
+    with world.as_("admin"):
+        assert (
+            work.create_task(project.id, NewTask("Ship it", stage="done")).stage
+            == "done"
+        )
+
+
 def test_over_nats_a_workspace_that_caps_work_at_read_refuses_each_write(world: World):
     """With `service:work` at `read` on Access › Services, every write over NATS is refused for everyone in the
     workspace, its admins too. Reads still work."""

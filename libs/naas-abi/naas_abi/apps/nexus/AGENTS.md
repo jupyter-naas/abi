@@ -251,7 +251,7 @@ The routes of the core `work` service (projects, the board, tasks and workflows)
 | `GET /api/work/projects/{project_id}` | `GetProject` | the project |
 | `PATCH /api/work/projects/{project_id}` (the fields that change, `workflow_id?`) | `UpdateProject` | the project |
 | `DELETE /api/work/projects/{project_id}` | `DeleteProject` | 204; 422 while it has tasks |
-| `POST /api/work/projects/{project_id}/tasks` (`title`, `description?`, `stage?`, `links?`, `workflow_id?`, `idempotency_key?`) | `CreateTask` | 201, the task (a repeat of the key in the project: the same task) |
+| `POST /api/work/projects/{project_id}/tasks` (`title`, `description?`, `stage?`, `links?`, `workflow_id?`, `idempotency_key?`) | `CreateTask` (and `ApproveStage` for a `stage` past a gate of you, from the workflow's first column: Done, on Standard) | 201, the task (a repeat of the key in the project: the same task) |
 | `GET /api/work/workspaces/{workspace_id}/board?project_id=&stage=&archived=` | `ListTasks` | `{tasks}`: the tasks the caller may see, in board order |
 | `GET /api/work/tasks/{task_id}` | `GetTask` | the task panel: `{task, notes, files, links, history, runs}` |
 | `PATCH /api/work/tasks/{task_id}` (`title?`, `description?`, `links?`, `summary?`, `versions?`) | `UpdateTask` | the task |

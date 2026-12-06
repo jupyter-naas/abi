@@ -702,9 +702,12 @@ class TaskBoard:
                 hear_move(changed, before)
         return changed
 
-    async def new_workflow(self, project_id: int) -> Workflow:
-        """The workflow a new task of the project follows when nothing chooses another. Raises InvalidTask before there is one."""
-        return await self._new_workflow(project_id)
+    async def new_workflow(
+        self, project_id: int, workflow_id: int | None = None
+    ) -> Workflow:
+        """The workflow a new task of the project follows: the one `workflow_id` names, or the project's when nothing
+        chooses another. Raises InvalidTask for an unknown workflow, or before there is one."""
+        return await self._new_workflow(project_id, workflow_id)
 
     async def _new_workflow(
         self, project_id: int, workflow_id: int | None = None

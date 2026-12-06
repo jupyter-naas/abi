@@ -580,6 +580,28 @@ def test_a_caller_who_may_not_add_a_file_is_refused_before_the_upload_is_read(wo
     assert answer.status_code == 403, answer.text
 
 
+def test_a_member_s_create_past_a_gate_of_you_is_refused(world):
+    """A task made in Done (past QA to Done, on Standard) is an approval, as a move there
+    is: a Member's create is a 403 and makes nothing; an Admin's is made. Made in In
+    progress, it approves nothing."""
+    seeded = seed(world.as_)
+    ada, max_ = world.as_("ada"), world.as_("max")
+    tasks = f"/projects/{seeded.project}/tasks"
+
+    def board() -> list[int]:
+        return sorted(t["id"] for t in max_.get("/workspaces/ws-1/board").json()["tasks"])
+
+    before = board()
+    refused = max_.post(tasks, json={"title": "Ship it", "stage": "done"})
+    assert refused.status_code == 403, refused.text
+    assert board() == before
+    started = max_.post(tasks, json={"title": "Build it", "stage": "in_progress"})
+    assert started.status_code == 201 and started.json()["stage"] == "in_progress", started.text
+    done = ada.post(tasks, json={"title": "Ship it", "stage": "done"})
+    assert done.status_code == 201 and done.json()["stage"] == "done", done.text
+    assert board() == sorted([*before, started.json()["id"], done.json()["id"]])
+
+
 def test_a_repeated_keyed_create_records_one_change(world):
     seeded = seed(world.as_)
     max_ = world.as_("max")

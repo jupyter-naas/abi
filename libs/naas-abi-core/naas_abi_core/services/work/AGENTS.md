@@ -21,6 +21,12 @@ The engine serves it when `services.work` is configured (see "The service and it
 ships off. Over NATS, a client engine and the SDK's `services.work` call it (see "NATS"); Nexus's routes `/api/work`
 call it (the Nexus `AGENTS.md`, section "Work").
 
+**The feature key and the cap.** The service does not check the feature key `work`: it gates only Nexus's routes and
+their change stream (Access › Features). A client over NATS (the SDK, a module) is not stopped by "Nobody" in
+Workspace settings › Features. To stop every caller, over HTTP and NATS, cap `service:work` on Access › Services: the
+service checks each `work:<Action>`, and the cap holds on both. A check of the feature key in the service too (as
+`agent_session` checks the caller's use of its feature) would be a change of its own.
+
 ## Layout
 
 Each domain is hexagonal:
@@ -73,9 +79,12 @@ plain values, so the NATS adapter, the routes and an SDK client can carry them. 
   refused change of the project stores none of it.
 - **Approvals.** A move over a `you` edge at or after the first column that builds (QA to Done, on Standard) approves
   a stage: it needs `ApproveStage` (admin) as well as `MoveTask`, and so does a run start that moves the task over
-  one. Ready to In progress starts the work: `MoveTask` (or `StartRun`) is enough. A move leaves from the stage its
-  check read (`expect`), and so does a run start (one host operation, `RunService.start(expect_stage=)`): a task
-  that moved meanwhile gives `WorkConflict`.
+  one. So does a create in a `stage` past one, from the first column of the workflow the task follows (its
+  `workflow_id`, or the project's): a task made in Done, on Standard, needs `ApproveStage` on `.../work:task/-`, over
+  HTTP and NATS, and a refused create makes nothing (a repeat of a keyed create is checked the same way). Ready to
+  In progress starts the work: `MoveTask` (or `StartRun`, or `CreateTask` for a task made in In progress) is enough.
+  A move leaves from the stage its check read (`expect`), and so does a run start (one host operation,
+  `RunService.start(expect_stage=)`): a task that moved meanwhile gives `WorkConflict`.
 - **Idempotency keys** are kept per project (`project/<id>/<key>`), and the task that comes back must be in the
   call's project: a key never finds a task of another project.
 - **History.** Each change is recorded after it is done (`work.<operation>`, with the ids it names): the activity log
