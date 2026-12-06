@@ -311,29 +311,30 @@ class WorkService(ServiceBase):
         )
 
         async def update(work: WorkspaceWork) -> project_models.Project:
-            # The workflow is checked first and assigned last: a refused change of the project stores nothing.
-            if changes.workflow_id is not None:
-                try:
-                    await work.workflows.workflow(changes.workflow_id)
-                except workflow_models.WorkflowNotFound:
-                    raise WorkInvalid(
-                        f"There is no workflow {changes.workflow_id}: choose a saved one."
-                    ) from None
-            updated = await work.projects.update_project(
-                project_id,
-                name=changes.name,
-                instructions=changes.instructions,
-                setup=changes.setup,
-                use_workspace=changes.use_workspace,
-                use_organisation=changes.use_organisation,
-                pull_requests=changes.pull_requests,
-                issues=changes.issues,
-                default_branch=changes.default_branch,
-            )
-            if changes.workflow_id is None:
-                return updated
-            await work.workflows.assign(project_id, changes.workflow_id)
-            return await work.projects.project(project_id)
+            # One write of the project, its workflow with it: the workflow is kept (not deleted) from its check to
+            # the write, so a refused change of the project stores nothing.
+            async with contextlib.AsyncExitStack() as kept:
+                if changes.workflow_id is not None:
+                    try:
+                        await kept.enter_async_context(
+                            work.workflows.kept(changes.workflow_id)
+                        )
+                    except workflow_models.WorkflowNotFound:
+                        raise WorkInvalid(
+                            f"There is no workflow {changes.workflow_id}: choose a saved one."
+                        ) from None
+                return await work.projects.update_project(
+                    project_id,
+                    name=changes.name,
+                    instructions=changes.instructions,
+                    setup=changes.setup,
+                    use_workspace=changes.use_workspace,
+                    use_organisation=changes.use_organisation,
+                    workflow_id=changes.workflow_id,
+                    pull_requests=changes.pull_requests,
+                    issues=changes.issues,
+                    default_branch=changes.default_branch,
+                )
 
         updated = self._stored(
             lambda: self._in(workspace, update),

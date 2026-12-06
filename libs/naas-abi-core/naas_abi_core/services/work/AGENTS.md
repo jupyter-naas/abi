@@ -68,8 +68,9 @@ plain values, so the NATS adapter, the routes and an SDK client can carry them. 
   workflow is `.../nexus:workspace/W/work:workflow/F`. A request gives ids only. A list gives what the caller may
   list. A create is checked on `.../-` in its container. A project is registered as an IAM container at its create
   (undone when that fails: the caller gets the IAM error, even when the undo fails too, which is logged) and its
-  container is deleted with it; a project with tasks is not deleted. A change of a project's workflow is checked
-  first and assigned last: a refused change of the project stores none of it.
+  container is deleted with it; a project with tasks is not deleted. A change of a project and of its workflow is
+  one write, while the workflow is kept (`WorkflowCatalog.kept`: no delete or change of it until the write ends): a
+  refused change of the project stores none of it.
 - **Approvals.** A move over a `you` edge at or after the first column that builds (QA to Done, on Standard) approves
   a stage: it needs `ApproveStage` (admin) as well as `MoveTask`, and so does a run start that moves the task over
   one. Ready to In progress starts the work: `MoveTask` (or `StartRun`) is enough. A move leaves from the stage its

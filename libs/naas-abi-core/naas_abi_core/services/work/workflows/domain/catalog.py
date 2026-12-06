@@ -356,6 +356,14 @@ class WorkflowCatalog:
             await self._repository.delete(workflow_id)
             self._changed()
 
+    @contextlib.asynccontextmanager
+    async def kept(self, workflow_id: int) -> AsyncIterator[Workflow]:
+        """The workflow, which no one deletes or changes while the block runs: a project's change that puts it on
+        the workflow is one write inside it, never refused after another field was stored. Raises WorkflowNotFound.
+        In one process only, as every write of the catalog."""
+        async with self._writing:
+            yield await self.workflow(workflow_id)
+
     async def assign(self, project_id: int, workflow_id: int) -> None:
         """The project's new tasks follow it. Raises InvalidWorkflow for an unknown workflow,
         ProjectNotFound for an unknown project."""
