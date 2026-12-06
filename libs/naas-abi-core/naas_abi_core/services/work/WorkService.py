@@ -172,10 +172,10 @@ class WorkService(ServiceBase):
             self._host = self._build_host(owner)
         self._host.start()
 
-    def stop(self) -> None:
-        """Stops serving and releases the lease."""
+    def stop(self, timeout: float = 30.0) -> None:
+        """Stops serving and releases the lease: the calls in flight have `timeout` seconds to end."""
         if self._host is not None:
-            self._host.stop()
+            self._host.stop(timeout)
 
     @property
     def serving(self) -> bool:

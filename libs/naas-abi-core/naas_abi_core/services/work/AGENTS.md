@@ -103,7 +103,12 @@ takes over); without NATS, the API process does (`Engine.serve_work`, as `serve_
 no work service yet. The engine stops it before its own lease goes, which releases the work lease. A fenced engine
 (NATS out of reach) stops it too, as the work lease is in the document store that it may still reach: the engine
 that serves now serves the work service too. A restored engine starts it again, and a lost one stops it before the
-process ends.
+process ends. The lease callbacks do not wait for these starts and stops: one background thread of the engine does
+them, in order (`Engine.__switch_work`). The engine lease's renewals wait for each callback, and a stop can wait for
+the calls in flight for longer than the engine lease lasts: a fence that waited would let the engine lease expire,
+where the engine could have been restored. A restore starts the host after the stop that the fence began has ended.
+A lost engine gives the host 2 s to end its calls and waits at most 10 s for the release, then stops the process (the
+work lease expires anyway). Shutdown stops the host after what the callbacks queued.
 
 **The work lease** (`host/lease.py`): a CAS document `work_lease/work` in the work namespace, platform partition,
 with its holder, how long the lease lasts, and whether it was released. Only the holder serves: in any other process

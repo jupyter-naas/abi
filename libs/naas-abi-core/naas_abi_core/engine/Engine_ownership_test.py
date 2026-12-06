@@ -1,16 +1,23 @@
 """Engine.load and shutdown with the ownership lease (NATS mode)."""
 
 import asyncio
+import threading
 import time
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+from naas_abi_core.engine.engine_loaders.EngineOwnershipLoader import _in_thread
 from naas_abi_core.engine.nats_sessions import SessionHost
+from naas_abi_core.engine.ownership.adapters.secondary.lease_memory import InMemoryLease
 from naas_abi_core.engine.ownership.ownership_service import (
     Claim,
     EngineAlreadyServing,
+    EngineOwnership,
+    OwnershipState,
+    OwnershipTiming,
 )
+from naas_abi_core.engine.ownership.ownership_service_test import FlakyLease
 from naas_abi_core.engine.ownership.tests.lease__secondary_adapter__generic_test import (
     holder,
 )
@@ -317,9 +324,14 @@ def with_work(engine, order: list[str]) -> MagicMock:
     """A work service on the loaded engine, recording its starts and stops."""
     work = MagicMock()
     work.start.side_effect = lambda owner: order.append("start_work")
-    work.stop.side_effect = lambda: order.append("stop_work")
+    work.stop.side_effect = lambda **_: order.append("stop_work")
     engine._Engine__services._Services__work = work
     return work
+
+
+def work_switched(engine) -> None:
+    """Waits for the starts and stops of the work host that the lease callbacks queued."""
+    engine._Engine__switch_work(lambda: None).result(10)
 
 
 def test_fencing_releases_the_work_lease_and_restoring_takes_it_again(parts):
@@ -332,9 +344,11 @@ def test_fencing_releases_the_work_lease_and_restoring_takes_it_again(parts):
     # The work lease is in the document store, which a fenced engine may still reach: it goes all the same, so
     # that the engine that serves now serves the work service too.
     callbacks["on_fenced"]()
+    work_switched(engine)
     assert parts.order == ["stop_primary", "stop_work"]
 
     callbacks["on_restored"]()
+    work_switched(engine)
     assert parts.order[-1] == "start_work"
     (owner,) = work.start.call_args.args
     assert owner == engine.instance_id
@@ -358,6 +372,75 @@ def test_a_lost_lease_releases_the_work_lease_before_the_process_stops(
 
     assert parts.order == ["stop_work", "terminate"]
     engine.shutdown()
+
+
+def test_a_fence_while_a_work_call_runs_still_lets_the_engine_lease_be_renewed(parts):
+    """The work host waits for its calls in flight at a stop, for longer than the fence time: the fence callback
+    does not wait for it, so the renewals go on, and the engine serves again once NATS answers."""
+    engine = new_engine()
+    engine.load()
+    callbacks = parts.keep.call_args.kwargs
+    call_ends = threading.Event()
+    stopping = threading.Event()
+    work = with_work(engine, parts.order)
+
+    def stop_after_the_call(**_) -> None:
+        stopping.set()
+        assert call_ends.wait(10)
+        parts.order.append("stop_work")
+
+    work.stop.side_effect = stop_after_the_call
+    timing = OwnershipTiming(lease_seconds=0.4, standby_timeout_seconds=5)
+
+    async def scenario() -> None:
+        lease = FlakyLease(InMemoryLease())
+        ownership = EngineOwnership(lease, holder("me"), timing)
+        assert await ownership.claim() is Claim.SERVING
+        keeping = asyncio.create_task(
+            ownership.keep(
+                on_fenced=_in_thread(callbacks["on_fenced"], "on_fenced"),
+                on_restored=_in_thread(callbacks["on_restored"], "on_restored"),
+            )
+        )
+        lease.failing = True
+        await asyncio.sleep(timing.lease_seconds * 0.75)
+        assert ownership.state is OwnershipState.FENCED
+        assert await asyncio.to_thread(stopping.wait, 5)
+
+        # NATS answers again while the work call still runs: the lease is renewed.
+        lease.failing = False
+        await asyncio.sleep(timing.lease_seconds)
+        assert ownership.state is OwnershipState.SERVING
+        assert not call_ends.is_set()
+        assert (await lease.read()).holder == holder("me")
+        call_ends.set()
+        await ownership.release()
+        await keeping
+
+    asyncio.run(scenario())
+    work_switched(engine)
+    # The work host starts again only after its stop ended.
+    assert parts.order[-2:] == ["stop_work", "start_work"]
+    engine.shutdown()
+
+
+def test_shutdown_stops_the_work_host_after_what_the_lease_callbacks_queued(parts):
+    engine = new_engine()
+    engine.load()
+    with_work(engine, parts.order)
+    callbacks = parts.keep.call_args.kwargs
+    busy = threading.Event()
+    engine._Engine__switch_work(lambda: busy.wait(10))  # what the callbacks queue waits
+    parts.order.clear()
+    callbacks["on_fenced"]()
+    callbacks["on_restored"]()
+    assert [step for step in parts.order if step.endswith("_work")] == []
+    busy.set()
+
+    engine.shutdown()
+
+    work_order = [step for step in parts.order if step.endswith("_work")]
+    assert work_order == ["stop_work", "start_work", "stop_work"]
 
 
 def test_shutdown_releases_the_lease_after_jobs_and_before_the_primaries(parts):
