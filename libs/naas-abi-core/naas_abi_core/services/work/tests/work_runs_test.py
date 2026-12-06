@@ -8,6 +8,7 @@ reads it and cancels its turn; only its owner prompts it.
 
 from __future__ import annotations
 
+import asyncio
 import dataclasses
 import threading
 import time
@@ -38,6 +39,7 @@ from naas_abi_core.services.agent_session.AgentSessionPorts import (
     NotOwnerError,
     ServiceNotRunningError,
     SessionNotFoundError,
+    TurnRunningError,
 )
 from naas_abi_core.services.agent_session.AgentSessionRunner import RunnerSettings
 from naas_abi_core.services.agent_session.AgentSessionService import (
@@ -62,7 +64,11 @@ from naas_abi_core.services.work.runs.adapters.secondary.agent_session_runs impo
     AgentSessionRuns,
     _failing,
 )
-from naas_abi_core.services.work.runs.domain.models import SessionFailed
+from naas_abi_core.services.work.runs.domain.models import (
+    SessionFailed,
+    SessionUnavailable,
+)
+from naas_abi_core.services.work.runs.domain.service import RunService
 from naas_abi_core.services.work.WorkPorts import (
     NewProject,
     NewTask,
@@ -506,6 +512,7 @@ def _sweep(world: World) -> None:
 
     with as_service_account("engine"):
         host.run(sweep)
+    host.run_settled()  # what it started in the background (a stop tried again)
 
 
 def test_a_task_sent_back_resumes_its_agent_that_stopped_when_idle(
@@ -606,6 +613,113 @@ def test_an_automatic_stop_where_no_agent_runs_keeps_the_run_and_says_why(
     assert (run.status, run.error) == ("stopped", None)
 
 
+def _no_runner(world: World, tmp_path: Path, monkeypatch) -> None:
+    """From now on, the work service's sessions are those of a process that runs no agent."""
+    elsewhere = build(tmp_path / "elsewhere", store=world.agent.store, profiles=(FAKE,))
+    elsewhere.set_services(IEngine.Services(iam=world.h.iam))
+    monkeypatch.setattr(world.runs, "_sessions", elsewhere)
+
+
+def _run_service(world: World) -> RunService:
+    async def runs() -> RunService:
+        return (await world.work.host.workspace(WS)).runs
+
+    with as_service_account("engine"):
+        return cast(RunService, world.work.host.run(runs))
+
+
+def _idle_task(world: World, project) -> tuple[int, Run]:
+    task_id, started = _started_task(world, project)
+    world.release(sid(started))
+    wait_for(lambda: world.state(sid(started)) == "idle", what="idle")
+    world.work.host.run_settled()
+    return task_id, started
+
+
+def test_a_task_back_in_its_column_keeps_the_run_whose_stop_was_missed(
+    world: World, project, tmp_path, monkeypatch
+):
+    task_id, started = _idle_task(world, project)
+    _no_runner(world, tmp_path, monkeypatch)
+    with world.as_("ada"):
+        world.work.move_task(task_id, "ready")  # leaving In progress stops its build
+    world.work.host.run_settled()
+    error = world.run_of(task_id).error
+    assert error is not None and error.startswith("Couldn't stop it")
+    with world.as_("ada"):
+        world.work.move_task(task_id, "in_progress")  # its build is the column's again
+    world.work.host.run_settled()
+    monkeypatch.undo()
+    _sweep(world)
+    run = world.run_of(task_id)
+    assert run.id == started.id and run.status in ("running", "needs_you")
+    _sweep(world)  # nothing is due any more
+    assert world.run_of(task_id).status in ("running", "needs_you")
+
+
+def test_a_stop_tried_again_and_refused_is_not_tried_again(
+    world: World, project, tmp_path, monkeypatch
+):
+    task_id, _ = _idle_task(world, project)
+    _no_runner(world, tmp_path, monkeypatch)
+    with world.as_("ada"):
+        world.work.move_task(task_id, "ready")
+    world.work.host.run_settled()
+    monkeypatch.undo()
+    tries: list[str] = []
+
+    async def refused(session_id: str) -> None:
+        tries.append(session_id)
+        raise SessionFailed("There is no such agent session.")
+
+    monkeypatch.setattr(world.runs, "stop", refused)
+    _sweep(world)
+    _sweep(world)
+    assert len(tries) == 1
+    run = world.run_of(task_id)
+    assert run.status in ("running", "needs_you")
+    assert run.error is not None and "There is no such agent session" in run.error
+
+
+def test_a_base_refusal_tried_again_fails_the_run(
+    world: World, project, tmp_path, monkeypatch
+):
+    task_id, started = _idle_task(world, project)
+    _no_runner(world, tmp_path, monkeypatch)
+    runs = _run_service(world)
+
+    async def refuse() -> None:
+        await runs._reject_base(started.id, "Its base is not the task's.")
+
+    with as_service_account("engine"):
+        world.work.host.run(refuse)
+    assert world.run_of(task_id).status in ("running", "needs_you")
+    monkeypatch.undo()
+    _sweep(world)
+    run = world.run_of(task_id)
+    assert (run.status, run.error) == ("failed", "Its base is not the task's.")
+
+
+def test_an_agent_that_does_not_answer_gets_its_time_before_its_stop(
+    world: World, project, monkeypatch
+):
+    """No answer is no telling: it may still write its reply, as a busy agent does."""
+    task_id, _ = _idle_task(world, project)
+    runs = _run_service(world)
+    monkeypatch.setattr(runs, "_stop_wait", 2.0)
+    monkeypatch.setattr(world.runs, "_sessions", Unreachable())
+    asked = time.monotonic()
+    with world.as_("ada"):
+        world.work.move_task(task_id, "ready")
+    run = wait_for(
+        lambda: (r := world.run_of(task_id)).error is not None and r,
+        what="the stop that is not done",
+    )
+    assert time.monotonic() - asked >= 2.0
+    assert run.error.startswith("Couldn't stop it")
+    world.work.host.run_settled()
+
+
 def test_one_run_that_cannot_be_read_does_not_stop_the_follow_up(
     world: World, project, monkeypatch
 ):
@@ -662,3 +776,20 @@ def test_a_refusal_to_a_non_owner_names_the_run_only_for_the_callers_own_calls()
     with pytest.raises(SessionFailed) as as_account:
         _failing(refused)
     assert "Only the owner of a session acts on it" in str(as_account.value)
+
+
+def test_a_prompt_while_a_turn_runs_says_so_when_the_state_cannot_be_read():
+    """The state tells only whether the turn waits for an answer: no answer keeps "a turn runs"."""
+
+    class Busy:
+        def prompt(self, session_id: str, text: str) -> None:
+            raise TurnRunningError("A turn runs")
+
+        def get(self, session_id: str) -> None:
+            raise ServiceNotRunningError("the agent session service does not answer")
+
+    runs = AgentSessionRuns(Busy(), lambda workspace, project: "c")
+    with pytest.raises(SessionFailed) as failed:
+        asyncio.run(runs.prompt("s1", "text"))
+    assert not isinstance(failed.value, SessionUnavailable)
+    assert isinstance(failed.value.__cause__, TurnRunningError)

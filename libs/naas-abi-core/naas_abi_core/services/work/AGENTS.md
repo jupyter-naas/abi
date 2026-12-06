@@ -185,9 +185,16 @@ start and resume fails with "agent sessions are not available"); `WorkHost(..., 
   (a service that does not answer): `state` raises `SessionUnavailable`, never "nothing to stop". With the work lease,
   the serving engine runs both the work host and the `agent_session` runner, so a stop through the API reaches the
   engine that runs the agent. An automatic stop (a task that leaves a column, is archived or deleted, a base refused)
-  that this process cannot do keeps the run live, with `error` "Couldn't stop it: ..." (logged) and `stop_due` (the
-  stop's reason). Each follow-up (each adoption and sweep, `RunService.follow_up`) tries that stop again, before it
-  reads the session's state; a stop or a resume clears it.
+  that this process cannot do keeps the run live, with `error` "Couldn't stop it: ..." (logged) and `stop_due`: its
+  kind (`StopKind`: `gone`, `column`, `base`), its reason and the task as it was then (`task_stamp`: stage, time in
+  it, landing, hold, archive, workflow). Each follow-up (each adoption and sweep, `RunService.follow_up`) tries it
+  again in the background (`_retry_stop`, once at a time for a run), only if it is still due: `gone` while the task is
+  deleted or archived; `base` always (the run then fails, as `_reject_base` ends it); `column` while the run is out of
+  its task's column (or its agent out of that column's agents) or the task has not changed since (a task back in its
+  column keeps its run). A `column` stop waits for the agent's turn as the first stop did (`_stop_once_done`). A stop,
+  a resume, a refusal of the stop (only "no agent runs here" is tried again) or a follow-up that finds it no longer
+  due clears it. A state that cannot be read (`SessionUnavailable`) counts as busy: the agent gets its `stop_wait`
+  (and a helper its wind-down) before the stop.
 - **Profiles.** `services.work.profiles` (`EngineConfiguration_WorkService.py`) gives the `agent_session` profile of
   each agent provider (`claude: claude-code`); a provider it does not name is a profile id itself.
 - **States.** `stopped` and `closed` are an ended session to the stage engine (`SessionState.CLOSED`), `failed` is

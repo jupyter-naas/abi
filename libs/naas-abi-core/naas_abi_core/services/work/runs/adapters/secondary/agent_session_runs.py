@@ -156,7 +156,11 @@ class AgentSessionRuns:
             await _as_caller(lambda: self._sessions.prompt(session_id, text))
         except SessionFailed as failed:
             if isinstance(failed.__cause__, TurnRunningError):
-                if await self.state(session_id) is SessionState.WAITING:
+                try:
+                    waiting = await self.state(session_id) is SessionState.WAITING
+                except SessionUnavailable:
+                    raise failed from failed.__cause__  # "a turn runs" is the answer: no telling more
+                if waiting:
                     raise SessionBlocked(
                         "The agent waits for an answer to a request."
                     ) from failed.__cause__

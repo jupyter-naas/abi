@@ -24,6 +24,8 @@ from naas_abi_core.services.work.runs.domain.models import (
     Run,
     RunChanged,
     RunStatus,
+    StopDue,
+    StopKind,
 )
 from naas_abi_core.services.work.runs.domain.providers import AgentPreset
 from naas_abi_core.services.work.store.documents import (
@@ -67,7 +69,9 @@ def run_data(run: Run) -> dict[str, Value]:
         "base_remote": run.base_remote,
         "asked_at": run.asked_at,
         "reminded_at": run.reminded_at,
-        "stop_due": run.stop_due,
+        "stop_due": run.stop_due.reason if run.stop_due else None,
+        "stop_kind": run.stop_due.kind.value if run.stop_due else None,
+        "stop_stamp": run.stop_due.stamp if run.stop_due else None,
         "op": run.op,
         "task_version": run.task_version,
         "real": run.real,
@@ -96,11 +100,23 @@ def run_of(stored: Stored) -> Run:
         base_remote=data["base_remote"],
         asked_at=data["asked_at"],
         reminded_at=data["reminded_at"],
-        stop_due=data.get("stop_due"),  # none in a run stored before it
+        stop_due=_stop_due(data),
         op=data["op"],
         task_version=data["task_version"],
         real=data["real"],
         version=stored.version,
+    )
+
+
+def _stop_due(data: dict[str, Any]) -> StopDue | None:
+    """None also in a run stored before the field."""
+    reason = data.get("stop_due")
+    if reason is None:
+        return None
+    return StopDue(
+        StopKind(data.get("stop_kind") or StopKind.COLUMN),
+        reason,
+        data.get("stop_stamp") or "",
     )
 
 
