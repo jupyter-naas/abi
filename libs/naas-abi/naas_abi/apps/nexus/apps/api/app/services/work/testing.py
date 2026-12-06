@@ -66,6 +66,8 @@ from naas_abi_core.services.work.store.documents import NAMESPACE, WorkStore
 from naas_abi_core.services.work.WorkService import WorkService
 
 PREFIX = "/api/work"
+# The work lease of the hosts these tests serve (seconds).
+TEST_LEASE_SECONDS = 10.0
 ROLES = ("owner", "admin", "member", "viewer")
 WITHOUT_FEATURE = "dave"
 PEOPLE = {"vera": "viewer", "max": "member", "mia": "member", "ada": "admin"}
@@ -180,7 +182,9 @@ def served_work(nexus: NexusIam, root: DocumentService, tmp_path: Path) -> Itera
     """The core service, serving (it holds the work lease), wired with the test's IAM."""
     store = WorkStore(root.for_namespace(NAMESPACE), OutboxChangeEvents())
     objects = ObjectStorageService(ObjectStorageSecondaryAdapterFS(str(tmp_path / "objects")))
-    host = WorkHost(store, objects, lease_seconds=1.0)
+    # No test here waits for the lease to expire: a lease long enough that a slow renewal on a busy runner never
+    # fences the host during a test.
+    host = WorkHost(store, objects, lease_seconds=TEST_LEASE_SECONDS)
     service = WorkService(host, InMemoryHistory())
     service.set_services(IEngine.Services(iam=nexus.iam))
     host.start()

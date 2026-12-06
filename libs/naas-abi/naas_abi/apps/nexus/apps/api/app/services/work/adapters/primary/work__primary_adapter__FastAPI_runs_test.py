@@ -33,6 +33,7 @@ from naas_abi.apps.nexus.apps.api.app.services.work.adapters.primary import (
 )
 from naas_abi.apps.nexus.apps.api.app.services.work.testing import (
     PREFIX,
+    TEST_LEASE_SECONDS,
     WITHOUT_FEATURE,
     activity,
     document_root,
@@ -144,7 +145,9 @@ def _served_work(
     store = WorkStore(root.for_namespace(NAMESPACE), OutboxChangeEvents())
     objects = ObjectStorageService(ObjectStorageSecondaryAdapterFS(str(tmp_path / "objects")))
     service = WorkService(None, InMemoryHistory(), profiles={"claude": "fake"})
-    host = WorkHost(store, objects, sessions=service.agent_sessions(agent), lease_seconds=1.0)
+    host = WorkHost(
+        store, objects, sessions=service.agent_sessions(agent), lease_seconds=TEST_LEASE_SECONDS
+    )
     service._host = host
     service.set_services(IEngine.Services(iam=nexus.iam))
     host.start()
