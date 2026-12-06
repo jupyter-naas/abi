@@ -101,6 +101,7 @@ from naas_abi_core.services.coding_environment.CodingEnvironmentPorts import (
     repository_ok,
 )
 from naas_abi_core.services.iam.guard import ServiceGuard
+from naas_abi_core.services.iam.IAMPorts import PermissionDeniedError
 from naas_abi_core.services.iam.roles import WORK_ACCOUNT
 from naas_abi_core.services.ServiceBase import ServiceBase
 
