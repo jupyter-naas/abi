@@ -69,10 +69,13 @@ class OfferCheckStaticAdapter(OfferCheck):
         feature: bool = True,
         models: Iterable[str] | None = None,
         default: str | None = None,
+        usable: bool = True,
     ) -> None:
+        """``usable``: whether every caller may use the feature."""
         self.feature = feature
         self.models = None if models is None else frozenset(models)
         self.default = default
+        self.usable = usable
         self.asked: list[tuple[str, str | None]] = []  # (what, container)
 
     def feature_offered(self, container: str | None) -> bool:
@@ -85,6 +88,9 @@ class OfferCheckStaticAdapter(OfferCheck):
 
     def default_model(self, container: str | None) -> str | None:
         return self.default
+
+    def caller_may_use(self, container: str | None) -> bool:
+        return self.usable
 
 
 class DirectModeSwitchStaticAdapter(DirectModeSwitch):

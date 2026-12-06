@@ -128,6 +128,7 @@ NO_OFFER_CHECK = (
     "(the host that knows the workspaces' offers registers it at its start; "
     "in NATS mode the Nexus API must be the serving engine)"
 )
+FEATURE_NOT_USABLE = "You may not use agent sessions in this workspace"
 # The MCP tool ``ask``: a question of at most this many characters, and at
 # most this many choices of at most CHOICE_CHARS each.
 QUESTION_CHARS = 4000
@@ -466,6 +467,31 @@ class AgentSessionService(ServiceBase, AgentSessions):
             )
         return None
 
+    def _require_use(self, container: str | None) -> None:
+        """The caller may use agent sessions in the workspace of ``container``
+        (``OfferCheck.caller_may_use``, in this call), or
+        ``PermissionDeniedError``. A start, a resume, a prompt and an answer ask
+        it: whoever calls the service (a route, a work run, a call over NATS).
+        Fails closed: a check that cannot be made refuses. Nothing is checked
+        without the offer check (single-user development) or without IAM."""
+        if not self.offer_check or not self._guard.enforcing:
+            return
+        offers = self.offers
+        if offers is None:
+            raise FeatureNotOfferedError(NO_OFFER_CHECK)
+        try:
+            allowed = bool(offers.caller_may_use(container))
+        except Exception as exc:  # noqa: BLE001 - refused, never let through
+            logger.warning(
+                "agent_session: the caller's use of the feature could not be "
+                f"checked ({type(exc).__name__})"
+            )
+            allowed = False
+        if not allowed:
+            raise PermissionDeniedError(
+                "UseFeature", "agent_session", message=FEATURE_NOT_USABLE
+            )
+
     def _model_offered(self, container: str | None, model: str) -> bool:
         """For a list of profiles: whether the workspace offers the model."""
         if not self.offer_check:
@@ -609,6 +635,7 @@ class AgentSessionService(ServiceBase, AgentSessions):
             )
         repository, branch = repository or None, branch or None
         self._check_clone(repository, branch, machine_id)
+        self._require_use(container)
         self.profile_ops.require("UseProfile", container, profile_id)
         profile = self.profiles.resolve(profile_id, workspace)  # PROFILE_NOT_FOUND
         refusal = self.offer_refusal(container, profile.model)
@@ -848,6 +875,7 @@ class AgentSessionService(ServiceBase, AgentSessions):
     def prompt(self, session_id: str, content: str | list[dict[str, Any]]) -> str:
         """Start a turn; its id at once. On ``stopped``, the agent resumes first."""
         session, principal = self._act("Prompt", session_id)
+        self._require_use(session.container)
         if session.state in FINAL_STATES:
             raise SessionClosedError(f"Session {session_id} is {session.state.value}")
         direct_on = self._machine_ready(session)
@@ -863,6 +891,7 @@ class AgentSessionService(ServiceBase, AgentSessions):
         """Answer an open permission (an option id) or question (accept with
         content, decline, cancel)."""
         session, principal = self._act("Answer", session_id)
+        self._require_use(session.container)
         kind = self.runner.answer(session.id, request_id, answer, principal)
         self._emit(
             AgentSessionAnswered(
@@ -888,6 +917,7 @@ class AgentSessionService(ServiceBase, AgentSessions):
     def resume(self, session_id: str) -> SessionState:
         """On ``stopped``: start the agent and load its session again."""
         session, principal = self._act("Resume", session_id)
+        self._require_use(session.container)
         direct_on = None
         if session.state not in FINAL_STATES:
             direct_on = self._machine_ready(session)

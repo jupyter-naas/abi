@@ -524,6 +524,17 @@ session's container, never a request field):
 - **It fails closed.** No adapter registered, or an offer that cannot be
   read: refused. Only `offer_check: false`, which needs
   `single_user_development: true`, turns it off.
+- **The caller's own use of the feature** (`OfferCheck.caller_may_use`, in
+  the caller's call): a level or a Deny can keep a person from the feature
+  that the workspace offers. A start, a resume, a prompt and an answer ask it,
+  whoever calls the service (a route, a work run, a call over NATS), with the
+  session's container; a refusal is a `PermissionDeniedError` ("You may not
+  use agent sessions in this workspace"), and nothing is done. A check that
+  cannot be made refuses. The runner's own checks (at a resume and at each
+  prompt) read the offer only: they run for no caller. Without IAM, or with
+  `offer_check: false`, nothing is checked; the base class allows everyone (a
+  host with no grants of features). Nexus checks `nexus:UseFeature` on the
+  workspace's `nexus:feature/agent_session`.
 - **Its host registers it** (`register_offer_check`) on the in-process
   service. Nexus does it at its start, and only Nexus can read the offers. In
   NATS mode the **Nexus API must be the serving engine** (role `serve`), or
